@@ -1370,19 +1370,31 @@ def test_light_runner_fails_on_any_red_file_and_warns_on_an_empty_one(
     monkeypatch, capsys
 ):
     """Review M1/M4: exit 5 warns and passes; any other non-zero fails, all reported."""
+    canvas = "Tests/Backup_Recovery/test_canvas_recovery_validation.py"
+    one_lineage = f"{canvas}::test_all_four_frozen_lineages_remain_accepted_and_migrate[81]"
     retry_tests = "Tests/Chat/test_console_failed_call_retry_ownership.py"
     hook_trace_tests = "Tests/Chat/test_console_hook_context_trace_component.py"
     trace_tests = "Tests/Chat/test_console_trace_action_calls.py"
     recovery_tests = "Tests/UI/test_console_trace_recovery_after_provider_error.py"
+    native_journeys = "Tests/Chat/test_workflow_native_journeys.py"
+    phase_wave = "Tests/Chat/test_workflow_phase_wave_native.py"
+    controls = "Tests/UI/test_console_workflow_controls.py"
+    scheduling = "Tests/Chat/test_console_workflow_scheduling.py"
     codes = {
         "Tests/CI": 0,
         "Tests/a.py": 5,
         "Tests/b.py": 1,
         "Tests/c.py": 2,
+        canvas: 1,
+        one_lineage: 0,
         retry_tests: 0,
         hook_trace_tests: 0,
         trace_tests: 0,
         recovery_tests: 0,
+        native_journeys: 0,
+        phase_wave: 1,
+        controls: 2,
+        scheduling: 0,
     }
     calls = []
 
@@ -1397,29 +1409,80 @@ def test_light_runner_fails_on_any_red_file_and_warns_on_an_empty_one(
                 "Tests/a.py",
                 "Tests/b.py",
                 "Tests/c.py",
+                canvas,
                 retry_tests,
                 hook_trace_tests,
                 trace_tests,
                 recovery_tests,
+                native_journeys,
+                phase_wave,
+                controls,
+                scheduling,
             ]
         ),
     )
     assert runner.main(run=fake_run) == 1
     out = capsys.readouterr().out
     assert "::warning::Tests/a.py collected no tests" in out
-    assert "Failed: Tests/b.py, Tests/c.py" in out
+    assert f"Failed: Tests/b.py, Tests/c.py, {canvas}, {phase_wave}, {controls}" in out
     assert all(argv[-2:] == ["--timeout=180", "--tb=short"] for argv in calls)
     parallel = [argv for argv in calls if "-n" in argv]
     assert [argv[3] for argv in parallel] == [
         "Tests/CI",
+        canvas,
         retry_tests,
         hook_trace_tests,
         trace_tests,
         recovery_tests,
+        native_journeys,
+        phase_wave,
+        controls,
+        scheduling,
     ]
-    assert all(argv[4:6] == ["-n", "4"] for argv in parallel)
-    monkeypatch.setenv("CI_TEST_TARGETS", json.dumps(["Tests/a.py"]))
+    assert all(argv[4:6] == ["-n", "4"] for argv in parallel[:-1])
+    assert parallel[-1][4:6] == ["-n", "2"]
+    one_scheduled_case = (
+        f"{scheduling}::test_actual_foreign_finish_notifies_same_armed_workflow_event"
+    )
+    codes[one_scheduled_case] = 0
+    monkeypatch.setenv(
+        "CI_TEST_TARGETS", json.dumps(["Tests/a.py", one_lineage, one_scheduled_case])
+    )
     assert runner.main(run=fake_run) == 0
+    assert [argv[3:] for argv in calls[-2:]] == [
+        [node, "--timeout=180", "--tb=short"]
+        for node in (one_lineage, one_scheduled_case)
+    ]
+
+
+@pytest.mark.parametrize(
+    "suite",
+    [
+        "Tests/Architecture/test_backup_owner_inventory.py",
+        "Tests/Backup_Recovery/test_home_citation_retirement.py",
+        "Tests/Chat/test_workflow_activity_admission.py",
+        "Tests/UI/test_console_workflow_navigation.py",
+    ],
+)
+def test_light_workers_apply_to_the_qualified_whole_file_only(monkeypatch, suite):
+    calls = []
+
+    def run(argv):
+        calls.append(argv[3:])
+        return subprocess.CompletedProcess(argv, 1 if argv[3] == suite else 0)
+
+    later = "Tests/test_smoke.py"
+    monkeypatch.setenv("CI_TEST_TARGETS", json.dumps([suite, later]))
+    assert runner.main(run=run) == 1
+    assert calls[1:] == [
+        [suite, "-n", "4", "--timeout=180", "--tb=short"],
+        [later, "--timeout=180", "--tb=short"],
+    ]
+
+    node = f"{suite}::test_selected_case"
+    monkeypatch.setenv("CI_TEST_TARGETS", json.dumps([node]))
+    assert runner.main(run=run) == 0
+    assert calls[-1] == [node, "--timeout=180", "--tb=short"]
 
 
 def test_light_job_runs_the_tested_runner_with_the_lanes_plugin_setup():

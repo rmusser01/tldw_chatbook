@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from Tests.Backup_Recovery.test_home_citation_retirement import _run
+from Tests.Backup_Recovery.test_home_citation_retirement import _run, _run_child
 from Tests.Chat.workflow_rig import WorkflowProvider, build_workflow_rig
 from Tests.Chat.console_controller_factory import bound_app
 
@@ -123,7 +123,7 @@ async def correction_journey(private, mode="correction"):
     session = rig.store.sessions()[0]
     raw = app.raw_cli_runtime
     assert rig.runtime.ensure_run_hooks() is rig.runtime.run_hooks_engine
-    retained_refusal = False
+    original_shell_source = rig.runtime.raw_cli_source
     try:
         app.app_config.setdefault("console", {})["raw_cli_permitted"] = True
         assert rig.runtime.raw_cli_source.raw is raw
@@ -268,8 +268,11 @@ async def correction_journey(private, mode="correction"):
                     ).fetchone()[0]
                     == 0
                 )
+            # A refused, never-launched preparation retires as a failed phase.
+            assert snapshot.status == "paused"
+            assert rig.workflow.id not in rig.coordinator._runs
+            assert not rig.runtime._workflow_preparations
             print("SHELL_NATIVE_REVOKED_NO_CHILD_EFFECT_" + mode, flush=True)
-            retained_refusal = bool(rig.coordinator._runs)
             return
         initial = await execute("diagnose", expected="paused")
         assert initial.results[0].status == "failed"
@@ -400,14 +403,9 @@ async def correction_journey(private, mode="correction"):
         )
         await capture_profile(app, Path.home() / "retained-temporary.tldw-backup.zip")
     finally:
-        if retained_refusal:
-            with pytest.raises(
-                RuntimeError, match="workflow_original_shutdown_unresolved"
-            ):
-                await rig.close()
-            print("SHELL_RETAINED_ORIGINAL_NO_CREATOR_" + mode, flush=True)
-        else:
-            await rig.close()
+        if mode == "source":
+            rig.runtime._raw_cli_source = original_shell_source
+        await rig.close()
 
 
 def test_native_correction_keeps_failed_check_and_fresh_passing_handoff(tmp_path):
@@ -425,16 +423,13 @@ def test_native_correction_keeps_failed_check_and_fresh_passing_handoff(tmp_path
 
 @pytest.mark.parametrize("mode", ["disarm", "kill", "source"])
 def test_public_workflow_shell_revocation_prevents_child_effect(tmp_path, mode):
-    from Tests.Chat.test_console_workflow_scheduling import (
-        _expect_retained_planning_child,
-    )
-
-    _expect_retained_planning_child(
-        (tmp_path, mode, "native"),
-        {"script": _PRIVATE_JOURNEY, "timeout": 60},
-        "SHELL_NATIVE_REVOKED_NO_CHILD_EFFECT_" + mode,
-        "SHELL_RETAINED_ORIGINAL_NO_CREATOR_" + mode,
-    )
+    result = _run_child(tmp_path, mode, "native", script=_PRIVATE_JOURNEY, timeout=60)
+    assert result.returncode == 0, result.stdout[-7000:]
+    rows = result.stdout.splitlines()
+    assert (
+        rows.count("SHELL_NATIVE_REVOKED_NO_CHILD_EFFECT_" + mode) == 1
+    ), result.stdout[-7000:]
+    assert rows.count("retired and reopened") == 1, result.stdout[-7000:]
 
 
 async def hook_validation_journey(private, mode):

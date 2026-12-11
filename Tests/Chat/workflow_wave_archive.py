@@ -30,8 +30,8 @@ async def capture_profile(app, destination):
     preview = preview_capture((selector,), options=options)
     assert preview.complete, preview.issues
     monitor = asyncio.create_task(monitor_app(app))
+    # Both callers already bound their private process through capture and packaging.
     cancel = threading.Event()
-    watchdog = asyncio.get_running_loop().call_later(30, cancel.set)
     try:
         captured = await asyncio.to_thread(
             capture,
@@ -55,7 +55,6 @@ async def capture_profile(app, destination):
         )
         assert destination.is_file()
     finally:
-        watchdog.cancel()
         cancel.set()
         monitor.cancel()
         try:
@@ -116,7 +115,8 @@ def restore_and_rebackup(original):
     )
     restore = restore.replace(
         "'agents.history':'tool_sandbox'",
-        "'workspaces.change_tracking':'change_review','tokenizers.custom':'tokenizers','agents.history':'tool_sandbox'",
+        "'workspaces.change_tracking':'change_review','tokenizers.custom':'tokenizers',"
+        "'rag.definitions':'rag_profiles','agents.history':'tool_sandbox'",
     )
     restore = restore.replace(
         "mapping[f'profile:{profile}:paths.data_dir']",
