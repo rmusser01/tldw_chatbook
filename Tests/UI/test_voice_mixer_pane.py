@@ -735,6 +735,24 @@ async def test_edit_over_unsaved_changes_asks_first(store_file, service) -> None
 
 
 @pytest.mark.asyncio
+async def test_a_voice_change_its_select_no_longer_holds_is_ignored(store_file, service) -> None:
+    """A rebuilt row posts Changed from mount; an edit can set its select before it lands."""
+    app = _Host()
+    async with app.run_test(size=(160, 50)) as pilot:
+        pane = app.query_one(VoiceMixerPane)
+        await _set(pilot, app, "#voice-mixer-recipe", "af_sky+af_bella(0.5)")
+        await _until(pilot, lambda: _voices(app) == ["af_sky", "af_bella"])
+        before = pane.draft
+        select = app.query_one("#voice-mixer-voice-0", Select)
+        handled = asyncio.Event()
+        pane.post_message(Select.Changed(select, "am_adam"))  # the select holds af_sky
+        pane.call_later(handled.set)  # queued behind it: runs once its handler returns
+        await asyncio.wait_for(handled.wait(), 5)
+        assert pane.draft == before
+        assert _voices(app) == ["af_sky", "af_bella"]
+
+
+@pytest.mark.asyncio
 async def test_edit_and_duplicate_read_the_store_after_the_discard_prompt(store_file, service) -> None:
     """The draft is built once the user agrees, from the file as it is then."""
     mix = SavedMix("abababababab", "Calm", (MixTerm("af_heart", 1.0),), 0.85)
