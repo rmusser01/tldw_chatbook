@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 
 
-def _plan(acknowledged=()):
+def _plan(acknowledged=(), fingerprint="fingerprint"):
     from tldw_chatbook.Backup_Recovery.models import Inventory
     from tldw_chatbook.Backup_Recovery.restore_plan import RestorePlan
 
@@ -24,7 +24,7 @@ def _plan(acknowledged=()):
         (("profile:p:config", Path("/fixture/config.toml")),),
         (),
         (),
-        "fingerprint",
+        fingerprint,
         target=Inventory((), True, "scope", ()),
         acknowledged_credential_issues=tuple(sorted(acknowledged)),
     )
@@ -105,3 +105,42 @@ def test_a_cancelled_review_runs_no_pass(service):
             "inspection", _plan(), cancel=cancelled, acknowledged_credential_issues=()
         )
     assert state["runs"] == 0, state
+
+
+def test_findings_belong_to_the_plan_the_pass_read(service, monkeypatch):
+    """A target that changed while the pass ran is checked again (code review item 6).
+
+    Findings were cached under the plan refreshed after the pass, so a target
+    that changed during the pass got the old content's findings reused on the
+    next Review. They are now keyed by the plan the pass read: a fingerprint
+    that moved while it ran makes the next Review run the pass again.
+    """
+    instance, state = service
+    state["release"].set()
+    monkeypatch.setattr(
+        instance,
+        "preview_restore",
+        lambda inspection, **choices: _plan(
+            choices["acknowledged_credential_issues"], fingerprint="after"
+        ),
+    )
+    refreshed, _ = instance.review_restore_credentials(
+        "inspection",
+        _plan(fingerprint="before"),
+        cancel=None,
+        acknowledged_credential_issues=(),
+    )
+    assert refreshed.target_fingerprint == "after"
+    assert state["runs"] == 1
+    instance.review_restore_credentials(
+        "inspection", refreshed, cancel=None, acknowledged_credential_issues=()
+    )
+    assert state["runs"] == 2, state
+    # An unchanged plan still reuses its findings.
+    instance.review_restore_credentials(
+        "inspection",
+        _plan(fingerprint="before"),
+        cancel=None,
+        acknowledged_credential_issues=(),
+    )
+    assert state["runs"] == 2, state
