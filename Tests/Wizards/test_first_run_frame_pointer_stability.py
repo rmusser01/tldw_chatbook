@@ -396,13 +396,26 @@ async def test_providers_computed_head_is_the_head_laid_out(width, monkeypatch):
             return viewport._provider_head_rows(step, choices), laid_out + step.gutter.bottom
 
         computed, laid_out = computed_and_laid_out()
-        assert computed == laid_out, f"{width} columns: head {computed} computed, {laid_out} laid out"
+        assert computed == laid_out, (
+            f"{width} columns: head {computed} computed, {laid_out} laid out"
+        )
         await pick_provider(pilot, step, "llama_cpp")
         await wait_until(pilot, lambda: bool(banner.display))
         await _settle(pilot, rounds=15)
         computed, laid_out = computed_and_laid_out()
         assert computed == laid_out, (
             f"{width} columns, banner shown: head {computed} computed, {laid_out} laid out"
+        )
+        # Re-review 4, item 5: neighbours' margins collapse to the larger, as
+        # Textual lays them out, not their sum (none of the head's widgets
+        # has two meeting margins today, so this sets them).
+        step.query_one(".setup-subtitle").styles.margin = (0, 0, 1, 0)
+        step.query_one(".setup-provider-filter-row").styles.margin = (1, 0, 0, 0)
+        await _settle(pilot, rounds=15)
+        computed, laid_out = computed_and_laid_out()
+        assert computed == laid_out, (
+            f"{width} columns, meeting margins: head {computed} computed, "
+            f"{laid_out} laid out"
         )
 
 

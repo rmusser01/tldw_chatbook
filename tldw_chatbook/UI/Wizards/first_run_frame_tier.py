@@ -801,11 +801,19 @@ class SetupStepViewport(Container):
             width -= margin.left + margin.right + parent.gutter.width
             rows += parent.gutter.height
             below = path[depth + 1] if depth + 1 < len(path) else choices
+            # Neighbours' margins collapse to the larger, as Textual's vertical
+            # layout does (re-review 4, item 5), down to the next container
+            # on the way to the list, or the list itself.
+            previous: int | None = None
             for sibling in parent.children:
+                if sibling is not below and not sibling.display:
+                    continue
+                gap = sibling.styles.margin
+                rows += gap.top if previous is None else max(previous, gap.top)
                 if sibling is below:
                     break
-                if sibling.display:
-                    rows += _stacked_rows(sibling, width, viewport)
+                rows += _box_rows(sibling, width - gap.left - gap.right, viewport)
+                previous = gap.bottom
         return rows
 
     def on_resize(self, event: Resize) -> None:
@@ -982,29 +990,29 @@ def provider_top(available: int, terminal_rows: int, fixed_rows: int) -> int:
     return max(0, min(available - reserve, other_steps_top))
 
 
-def _stacked_rows(widget: Widget, width: int, viewport: Size) -> int:
-    """The rows ``widget`` takes, margins included, stacked ``width`` columns wide.
+def _box_rows(widget: Widget, width: int, viewport: Size) -> int:
+    """The rows ``widget``'s box takes ``width`` columns wide, margins excluded.
 
-    As Textual's layout sizes a border-box widget whose width fills its
-    container: a fixed cell height as given, otherwise its content at the
-    width left inside its margins and gutter plus that gutter, within any
-    cell min/max height. Used for Provider's head (re-review 3, item 2),
-    whose widgets are all of that kind.
+    As Textual's layout sizes a border-box widget whose width fills the
+    ``width`` its margins leave: a fixed cell height as given, otherwise its
+    content inside its gutter plus that gutter, within any cell min/max
+    height. Used for Provider's head (re-review 3, item 2), whose widgets
+    are all of that kind; the caller collapses the margins (re-review 4,
+    item 5).
     """
     styles = widget.styles
-    margin = styles.margin
     height = styles.height
     if height is not None and height.unit is Unit.CELLS:
         rows = int(height.value)
     else:
-        inner = max(1, width - margin.left - margin.right - widget.gutter.width)
+        inner = max(1, width - widget.gutter.width)
         rows = widget.gutter.height + widget.get_content_height(
             Size(width, viewport.height), viewport, inner
         )
     for bound, pick in ((styles.min_height, max), (styles.max_height, min)):
         if bound is not None and bound.unit is Unit.CELLS:
             rows = pick(rows, int(bound.value))
-    return rows + margin.top + margin.bottom
+    return rows
 
 
 def _is_frame_chrome(widget: Widget) -> bool:
