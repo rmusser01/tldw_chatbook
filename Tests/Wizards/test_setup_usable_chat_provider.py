@@ -243,12 +243,23 @@ class TestCredentialsResolveLikeTheRuntime:
         assert _usable(config, {"OPENAI_API_KEY": "sk-g08-env"}) is False
 
     def test_environment_source_ignores_a_stored_key(self):
+        """Delta 2 (code review item 3): the offer and the notice follow the
+        variable, not the leftover stored key. Dev skipped the offer on any
+        stored key and showed no notice beside one."""
         config = _template()
         config["api_settings"]["openai"]["credential_source"] = "environment"
         config["api_settings"]["openai"]["api_key"] = "sk-g08-stored"
+        environ = {"OPENAI_API_KEY": "sk-g08-env"}
+
+        # Only the stored key, which this source never sends: setup is offered.
+        assert should_offer_wizard(config, {}) is True
+        assert env_keys_that_silenced_first_run(config, {}) == ()
+        # The variable exported beside it: no offer, and the notice names it.
+        assert should_offer_wizard(config, environ) is False
+        assert env_keys_that_silenced_first_run(config, environ) == ("OPENAI_API_KEY",)
 
         assert _usable(config, {}) is False
-        assert _usable(config, {"OPENAI_API_KEY": "sk-g08-env"}) is True
+        assert _usable(config, environ) is True
 
     def test_the_default_variable_name_counts_without_api_key_env_var(self):
         config = _template()
