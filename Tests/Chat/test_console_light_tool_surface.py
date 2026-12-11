@@ -682,11 +682,14 @@ def test_a_refusal_the_loop_records_as_failed_does_not_count_as_agent_use(
 def test_a_dispatched_discovery_call_does_not_count_as_agent_use(tmp_path, tool, args):
     """TASK-34100.5.3.2 review v5r2 (G532-R2-3, LV2-1), on the real trace.
 
-    The loop dispatches ``find_tools``/``load_tools`` even on the light
-    surface, which never offers them, and small models call them for a plain
-    "hi" (live round (a) of review v5r1). Unlike a refused call the trace
-    shows them as run; they are still the runtime's own scaffolding, not an
-    agent feature the user used. A real call to a non-light tool still counts.
+    Small models call ``find_tools``/``load_tools`` for a plain "hi" (live
+    round (a) of review v5r1), though the light surface never offers them.
+    Since 704454a45e a reviewed Console run refuses them before they run
+    (pinned in test_console_unoffered_runtime_tools.py). This send has no
+    review hook, so it still dispatches them, as runs recorded before that
+    commit did: the trace shows them as run, and they are still the
+    runtime's own scaffolding, not an agent feature the user used. A real
+    call to a non-light tool still counts.
     """
     from tldw_chatbook.Agents.full_agent_tools_upgrade import (
         SIGNAL_TOOL_CALL,
