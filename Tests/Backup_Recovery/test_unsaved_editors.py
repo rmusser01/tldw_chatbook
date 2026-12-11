@@ -887,6 +887,34 @@ def test_speech_window_answers_then_asks_its_mounted_pane(case, answer, monkeypa
     assert tuple((i.label, i.reason) for i in issues) == answer
 
 
+@pytest.mark.parametrize("dirty", [False, True])
+def test_speech_window_asks_the_voice_mixer(dirty):
+    """The Voice Mixer answers for its draft instead of reading as unknown."""
+    import asyncio
+
+    from textual.widget import Widget
+
+    from tldw_chatbook.Backup_Recovery.unsaved_editors import probe_unsaved_editors
+    from tldw_chatbook.TTS.kokoro_voice_mix import MixTerm
+    from tldw_chatbook.UI.Speech.voice_mixer_model import MixerDraft
+    from tldw_chatbook.UI.Speech.voice_mixer_pane import VoiceMixerPane
+    from tldw_chatbook.UI.STTS_Window import STTSWindow
+
+    pane = VoiceMixerPane()
+    if dirty:
+        pane.draft = MixerDraft(terms=(MixTerm("af_sky", 1.0),))
+    window = object.__new__(STTSWindow)
+    Widget.__init__(window)
+    window._view_mount_lock = asyncio.Lock()
+    window._mounted_view = "blends"
+    window.set_reactive(STTSWindow.current_view, "blends")
+    window._pending_adopted_preset = None
+    window.query_one = lambda cls: pane if cls is VoiceMixerPane else None
+    issues = probe_unsaved_editors(editors=(window,))
+    expected = [("Voice Mixer", "needs-user-save-discard")] if dirty else []
+    assert [(i.label, i.reason) for i in issues] == expected
+
+
 @pytest.mark.parametrize("changed", [False, True])
 def test_speech_preferences_reads_visible_controls_without_staging(changed):
     from textual.widget import Widget
@@ -1359,6 +1387,7 @@ OWNERS = [
     ("UI.Screens.personas_screen", "PersonasScreen"),
     ("UI.STTS_Window", "STTSWindow"),
     ("UI.Speech.speech_playground_pane", "SpeechPlaygroundPane"),
+    ("UI.Speech.voice_mixer_pane", "VoiceMixerPane"),
 ]
 
 

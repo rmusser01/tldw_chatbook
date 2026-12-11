@@ -1,0 +1,489 @@
+"""The Kokoro Voice Mixer view, mounted in a minimal app with a scratch store."""
+
+from __future__ import annotations
+
+import asyncio
+import io
+import json
+import wave
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+from textual.app import App, ComposeResult
+from textual.content import Content
+from textual.widgets import Button, Input, Select, Static
+
+from tldw_chatbook.TTS import kokoro_voice_mix_store as store_module
+from tldw_chatbook.TTS.adapter_types import ProviderHealth
+from tldw_chatbook.TTS.audio_output_ownership import AudioOutputOwnership
+from tldw_chatbook.TTS.kokoro_voice_mix import MixTerm, starter_by_id
+from tldw_chatbook.TTS.kokoro_voice_mix_store import (
+    MixStore,
+    SavedMix,
+    load_mix_store,
+    resolve_mix_voice,
+)
+from tldw_chatbook.TTS.legacy_catalogs import legacy_catalog
+from tldw_chatbook.UI.file_output_attempt import FileOutputSurface
+from tldw_chatbook.UI.Speech import voice_mixer_pane as pane_module
+from tldw_chatbook.UI.Speech.voice_mixer_pane import KokoroMixUseRequested, VoiceMixerPane
+from tldw_chatbook.Utils.private_paths import (
+    PrivatePathError,
+    PrivatePathResult,
+    PrivatePathStatus,
+)
+from tldw_chatbook.Widgets.confirmation_dialog import ConfirmationDialog
+
+SPEC_DELETE_COPY = (
+    "Screens already using this mix keep using it, but it leaves the voice lists. "
+    "Some screens may switch to another voice the next time they open."
+)
+
+
+def _wav() -> bytes:
+    buffer = io.BytesIO()
+    with wave.open(buffer, "wb") as handle:
+        handle.setnchannels(1)
+        handle.setsampwidth(2)
+        handle.setframerate(8000)
+        handle.writeframes(b"\x00\x00" * 80)
+    return buffer.getvalue()
+
+
+class _Service:
+    def __init__(self) -> None:
+        self.requests: list[tuple[object, str]] = []
+        self.catalog_error: Exception | None = None
+        self.catalog = legacy_catalog("kokoro")
+        self.gate: asyncio.Event | None = None
+        self.body = _wav()
+
+    async def get_catalog(self, provider_id: str, refresh: bool = False):
+        assert provider_id == "kokoro"
+        if self.catalog_error is not None:
+            raise self.catalog_error
+        return self.catalog
+
+    async def generate_audio_stream(self, request, internal_model_id, progress_sink=None):
+        self.requests.append((request, internal_model_id))
+        if self.gate is not None:
+            await self.gate.wait()
+        yield self.body
+
+
+class _Host(App[None]):
+    def __init__(self) -> None:
+        super().__init__()
+        self.audio_output = AudioOutputOwnership()
+        self.used: list[str] = []
+        self.notes: list[tuple[str, dict]] = []
+
+    def compose(self) -> ComposeResult:
+        yield VoiceMixerPane(id="speech-voice-mixer-pane")
+
+    def notify(self, message, **kwargs) -> None:  # type: ignore[override]
+        self.notes.append((message, kwargs))
+        super().notify(message, **kwargs)
+
+    def on_kokoro_mix_use_requested(self, message: KokoroMixUseRequested) -> None:
+        self.used.append(message.voice_id)
+
+
+@pytest.fixture
+def store_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    path = tmp_path / "kokoro_voice_blends.json"
+    monkeypatch.setattr(store_module, "kokoro_ui_blend_file", lambda: path)
+    monkeypatch.setattr(
+        store_module, "write_kokoro_ui_blends", lambda payload: path.write_text(json.dumps(payload))
+    )
+    return path
+
+
+@pytest.fixture
+def service(monkeypatch: pytest.MonkeyPatch) -> _Service:
+    fake = _Service()
+
+    async def get_service(*_args: object) -> _Service:
+        return fake
+
+    monkeypatch.setattr(pane_module, "get_tts_service", get_service)
+    monkeypatch.setattr(
+        pane_module,
+        "speech_local_dependency_availability",
+        lambda **_: SimpleNamespace(kokoro=True),
+    )
+    return fake
+
+
+@pytest.fixture
+def played(monkeypatch: pytest.MonkeyPatch) -> list[tuple[Path, str]]:
+    calls: list[tuple[Path, str]] = []
+
+    async def fake_play(self, attempt, path, owner, current, *, retain_handoff=None, release=None):
+        calls.append((path, owner))
+        if release is not None:
+            release()
+        return True
+
+    monkeypatch.setattr(FileOutputSurface, "play", fake_play)
+    return calls
+
+
+def _seed(path: Path, *mixes: SavedMix) -> None:
+    store_module.save_mix_store(MixStore(mixes), path)
+
+
+async def _until(pilot, predicate, tries: int = 100) -> None:
+    for _ in range(tries):
+        if predicate():
+            return
+        await pilot.pause(0.02)
+    raise AssertionError("condition never held")
+
+
+def _text(app: App, selector: str) -> str:
+    return str(app.query_one(selector, Static).render())
+
+
+def _voices(app: App) -> list[str]:
+    return [select.value for select in app.query(".voice-mixer-voice").results(Select)]
+
+
+async def _set(pilot, app: App, selector: str, value: str) -> None:
+    app.query_one(selector, Input).value = value
+    await pilot.pause()
+
+
+async def _press(pilot, app: App, selector: str) -> None:
+    app.query_one(selector, Button).press()
+    await pilot.pause()
+    await pilot.pause()
+
+
+@pytest.mark.asyncio
+async def test_add_remove_and_base_promotion_update_shares(store_file, service) -> None:
+    app = _Host()
+    async with app.run_test(size=(160, 50)) as pilot:
+        await _press(pilot, app, "#voice-mixer-add")
+        await _press(pilot, app, "#voice-mixer-add")
+        assert len(_voices(app)) == 2
+        assert [_text(app, f"#voice-mixer-share-{i}") for i in range(2)] == ["50%", "50%"]
+
+        await _set(pilot, app, "#voice-mixer-recipe", "af_nicole+af_aoede(0.2)")
+        assert _voices(app) == ["af_nicole", "af_aoede"]
+        assert [_text(app, f"#voice-mixer-share-{i}") for i in range(2)] == ["83%", "17%"]
+
+        await _press(pilot, app, "#voice-mixer-base-1")
+        assert _voices(app) == ["af_aoede", "af_nicole"]
+        assert _text(app, "#voice-mixer-share-0") == "17%"
+        assert app.query_one("#voice-mixer-base-0", Button).label.plain == "★"
+
+        await _press(pilot, app, "#voice-mixer-remove-0")
+        assert _voices(app) == ["af_nicole"]
+        assert _text(app, "#voice-mixer-share-0") == "100%"
+        assert app.query_one("#voice-mixer-recipe", Input).value == "af_nicole"
+
+
+@pytest.mark.asyncio
+async def test_weight_buttons_and_arrow_keys_step_weight(store_file, service) -> None:
+    app = _Host()
+    async with app.run_test(size=(160, 50)) as pilot:
+        await _set(pilot, app, "#voice-mixer-recipe", "af_nicole+af_aoede(0.2)")
+        recipe = app.query_one("#voice-mixer-recipe", Input)
+
+        await _press(pilot, app, "#voice-mixer-plus-1")
+        assert recipe.value == "af_nicole+af_aoede(0.25)"
+        assert _text(app, "#voice-mixer-share-1") == "20%"
+        await _press(pilot, app, "#voice-mixer-minus-1")
+        assert recipe.value == "af_nicole+af_aoede(0.2)"
+        assert _text(app, "#voice-mixer-share-1") == "17%"
+
+        app.query_one("#voice-mixer-weight-0").focus()
+        await pilot.press("left", "left")
+        await pilot.pause()
+        assert recipe.value == "af_nicole(0.9)+af_aoede(0.2)"
+        assert _text(app, "#voice-mixer-share-0") == "82%"
+        await pilot.press("right")
+        await pilot.pause()
+        assert recipe.value == "af_nicole(0.95)+af_aoede(0.2)"
+        assert app.focused is app.query_one("#voice-mixer-weight-0")
+
+
+@pytest.mark.asyncio
+async def test_choosing_starter_fills_sample_line(store_file, service) -> None:
+    app = _Host()
+    async with app.run_test(size=(160, 50)) as pilot:
+        app.query_one("#voice-mixer-starter-select", Select).value = "mix:starter-emily"
+        await pilot.pause()
+        sample = app.query_one("#voice-mixer-sample", Input).value
+        assert sample == starter_by_id("mix:starter-emily").sample_text
+
+
+@pytest.mark.asyncio
+async def test_surprise_me_stays_in_base_language(store_file, service) -> None:
+    app = _Host()
+    async with app.run_test(size=(160, 50)) as pilot:
+        await _set(pilot, app, "#voice-mixer-recipe", "jf_alpha")
+        for _ in range(3):
+            await _press(pilot, app, "#voice-mixer-surprise")
+            voices = _voices(app)
+            assert 2 <= len(voices) <= 3
+            assert all(voice.startswith("j") for voice in voices)
+
+
+@pytest.mark.asyncio
+async def test_recipe_paste_valid_and_invalid(store_file, service) -> None:
+    app = _Host()
+    async with app.run_test(size=(160, 50)) as pilot:
+        await _set(pilot, app, "#voice-mixer-recipe", "bf_lily+af_nicole(0.3)")
+        assert _voices(app) == ["bf_lily", "af_nicole"]
+        assert _text(app, "#voice-mixer-recipe-error") == ""
+
+        await _set(pilot, app, "#voice-mixer-recipe", "af_bella+af_bella")
+        assert "Duplicate voice 'af_bella'" in _text(app, "#voice-mixer-recipe-error")
+        assert _voices(app) == ["bf_lily", "af_nicole"]
+
+
+@pytest.mark.asyncio
+async def test_save_new_then_edit_then_save(store_file, service) -> None:
+    app = _Host()
+    async with app.run_test(size=(160, 50)) as pilot:
+        await _set(pilot, app, "#voice-mixer-recipe", "af_nicole+af_aoede(0.2)")
+        await _set(pilot, app, "#voice-mixer-name", "Narrator")
+        await _press(pilot, app, "#voice-mixer-save-new")
+        (first,) = load_mix_store().active()
+        assert (first.name, first.recipe, first.speed) == ("Narrator", "af_nicole+af_aoede(0.2)", 0.9)
+
+        await _press(pilot, app, "#voice-mixer-plus-1")
+        await _press(pilot, app, "#voice-mixer-save")
+        (updated,) = load_mix_store().active()
+        assert (updated.id, updated.recipe) == (first.id, "af_nicole+af_aoede(0.25)")
+
+        await _set(pilot, app, "#voice-mixer-name", "Narrator 2")
+        await _press(pilot, app, "#voice-mixer-save-new")
+        mixes = load_mix_store().active()
+        assert len(mixes) == 2 and len({m.id for m in mixes}) == 2
+        assert app.query_one("#voice-mixer-mine-select", Select).value == f"mix:{mixes[1].id}"
+
+
+@pytest.mark.asyncio
+async def test_duplicate_starter_creates_copy(store_file, service) -> None:
+    app = _Host()
+    async with app.run_test(size=(160, 50)) as pilot:
+        app.query_one("#voice-mixer-starter-select", Select).value = "mix:starter-grace"
+        await pilot.pause()
+        await _press(pilot, app, "#voice-mixer-starter-duplicate")
+        await _press(pilot, app, "#voice-mixer-starter-duplicate")
+        mixes = load_mix_store().active()
+        assert [m.name for m in mixes] == ["Grace copy", "Grace copy (2)"]
+        assert {(m.recipe, m.speed) for m in mixes} == {("af_nicole+af_aoede(0.2)", 0.9)}
+        assert app.query_one("#voice-mixer-name", Input).value == "Grace copy (2)"
+
+
+@pytest.mark.asyncio
+async def test_save_as_new_with_taken_name_shows_error(store_file, service) -> None:
+    _seed(store_file, SavedMix("aaaaaaaaaaaa", "Narrator", (MixTerm("af_bella", 1.0),), 0.9))
+    before = store_file.read_bytes()
+    app = _Host()
+    async with app.run_test(size=(160, 50)) as pilot:
+        await _set(pilot, app, "#voice-mixer-recipe", "af_sky")
+        await _set(pilot, app, "#voice-mixer-name", "narrator")
+        await _press(pilot, app, "#voice-mixer-save-new")
+        assert "A mix named 'narrator' already exists" in _text(app, "#voice-mixer-name-error")
+    assert store_file.read_bytes() == before
+
+
+@pytest.mark.asyncio
+async def test_save_write_failure_is_shown(store_file, service, monkeypatch) -> None:
+    def refuse(payload):
+        raise PrivatePathError(
+            PrivatePathResult(store_file, PrivatePathStatus.UNSAFE_PARENT, "unsafe_parent")
+        )
+
+    monkeypatch.setattr(store_module, "write_kokoro_ui_blends", refuse)
+    app = _Host()
+    async with app.run_test(size=(160, 50)) as pilot:
+        await _set(pilot, app, "#voice-mixer-recipe", "af_sky+af_bella(0.5)")
+        await _set(pilot, app, "#voice-mixer-name", "Bedtime")
+        await _press(pilot, app, "#voice-mixer-save-new")
+        status = _text(app, "#voice-mixer-status")
+        assert "Could not save" in status and "unsafe_parent" in status
+        message, kwargs = app.notes[-1]
+        assert message == status and kwargs["markup"] is False and kwargs["severity"] == "error"
+        pane = app.query_one(VoiceMixerPane)
+        assert pane.draft.recipe == "af_sky+af_bella(0.5)" and pane.draft.mix_id is None
+        assert pane.has_unsaved_editor_state() is True
+    assert not store_file.exists()
+
+
+@pytest.mark.asyncio
+async def test_unsaved_state_tracks_draft(store_file, service) -> None:
+    mix = SavedMix("bbbbbbbbbbbb", "Calm", (MixTerm("af_heart", 1.0), MixTerm("af_sky", 0.4)), 0.85)
+    _seed(store_file, mix)
+    app = _Host()
+    async with app.run_test(size=(160, 50)) as pilot:
+        pane = app.query_one(VoiceMixerPane)
+        assert pane.has_unsaved_editor_state() is False
+        app.query_one("#voice-mixer-mine-select", Select).value = mix.voice_id
+        await pilot.pause()
+        await _press(pilot, app, "#voice-mixer-mine-edit")
+        assert pane.draft.recipe == "af_heart+af_sky(0.4)" and pane.draft.speed == 0.85
+        assert pane.has_unsaved_editor_state() is False
+        await _press(pilot, app, "#voice-mixer-minus-1")
+        assert pane.has_unsaved_editor_state() is True
+        await _press(pilot, app, "#voice-mixer-save")
+        assert pane.has_unsaved_editor_state() is False
+        assert load_mix_store().by_voice_id(mix.voice_id).recipe == "af_heart+af_sky(0.35)"
+
+
+@pytest.mark.asyncio
+async def test_delete_confirms_with_spec_copy_and_soft_deletes(store_file, service) -> None:
+    mix = SavedMix("cccccccccccc", "Bedtime", (MixTerm("af_sky", 1.0),), 0.9)
+    _seed(store_file, mix)
+    app = _Host()
+    async with app.run_test(size=(160, 50)) as pilot:
+        mine = app.query_one("#voice-mixer-mine-select", Select)
+        mine.value = mix.voice_id
+        await pilot.pause()
+        await _press(pilot, app, "#voice-mixer-mine-delete")
+        await _until(pilot, lambda: isinstance(app.screen, ConfirmationDialog))
+        assert app.screen.message == SPEC_DELETE_COPY
+        app.screen.query_one("#confirm-button", Button).press()
+        await _until(pilot, lambda: not isinstance(app.screen, ConfirmationDialog))
+        await pilot.pause()
+        assert mine.is_blank()
+        assert app.query_one("#voice-mixer-mine-delete", Button).disabled
+        assert not load_mix_store().active()
+    assert resolve_mix_voice(mix.voice_id) == "af_sky"
+
+
+@pytest.mark.asyncio
+async def test_markup_name_round_trips_through_mixer(store_file, service) -> None:
+    app = _Host()
+    async with app.run_test(size=(160, 50)) as pilot:
+        await _set(pilot, app, "#voice-mixer-recipe", "af_sky")
+        await _set(pilot, app, "#voice-mixer-name", "[b]x[/]")
+        await _press(pilot, app, "#voice-mixer-save-new")
+        (saved,) = load_mix_store().active()
+        assert saved.name == "[b]x[/]"
+        assert ("Saved mix '[b]x[/]'", {"markup": False}) in app.notes
+        mine = app.query_one("#voice-mixer-mine-select", Select)
+        assert mine.value == saved.voice_id
+        await pilot.pause()
+        label = str(mine.query_one("SelectCurrent #label", Static).render())
+        assert label == "[b]x[/] · mix"
+
+
+@pytest.mark.asyncio
+async def test_preview_disabled_when_kokoro_not_ready(store_file, service, monkeypatch) -> None:
+    monkeypatch.setattr(
+        pane_module,
+        "speech_local_dependency_availability",
+        lambda **_: SimpleNamespace(kokoro=False),
+    )
+    app = _Host()
+    async with app.run_test(size=(160, 50)) as pilot:
+        await pilot.pause()
+        preview = app.query_one("#voice-mixer-preview", Button)
+        assert preview.disabled
+        assert "tldw_chatbook[local_tts]" in Content.from_markup(preview.tooltip).plain
+    assert service.requests == []
+
+    monkeypatch.setattr(
+        pane_module,
+        "speech_local_dependency_availability",
+        lambda **_: SimpleNamespace(kokoro=True),
+    )
+    service.catalog_error = RuntimeError("not bound")
+    app = _Host()
+    async with app.run_test(size=(160, 50)) as pilot:
+        preview = app.query_one("#voice-mixer-preview", Button)
+        await _until(pilot, lambda: preview.tooltip == "The TTS service is unavailable")
+        assert preview.disabled
+
+    service.catalog_error = None
+    service.catalog = SimpleNamespace(
+        health=ProviderHealth(state="not_configured", fresh=True, diagnostic="Model [files] missing"),
+        models=(),
+    )
+    app = _Host()
+    async with app.run_test(size=(160, 50)) as pilot:
+        preview = app.query_one("#voice-mixer-preview", Button)
+        await _until(pilot, lambda: "Model" in str(preview.tooltip))
+        assert preview.disabled
+        assert Content.from_markup(preview.tooltip).plain == "Model [files] missing"
+
+
+@pytest.mark.asyncio
+async def test_preview_plays_in_mixer_and_refuses_overlap(store_file, service, played) -> None:
+    service.gate = asyncio.Event()
+    app = _Host()
+    async with app.run_test(size=(160, 50)) as pilot:
+        preview = app.query_one("#voice-mixer-preview", Button)
+        await _until(pilot, lambda: not preview.disabled)
+        await _set(pilot, app, "#voice-mixer-recipe", "af_nicole+af_aoede(0.2)")
+        pane = app.query_one(VoiceMixerPane)
+
+        preview.press()
+        preview.press()
+        await _until(pilot, lambda: len(service.requests) == 1)
+        await pilot.pause()
+        assert "already" in _text(app, "#voice-mixer-preview-status")
+        service.gate.set()
+        await _until(pilot, lambda: len(played) == 1)
+        await _until(pilot, lambda: _text(app, "#voice-mixer-preview-status") == "Playing preview.")
+
+        assert len(service.requests) == 1
+        request, internal_model_id = service.requests[0]
+        assert request.voice == pane.draft.recipe == "af_nicole+af_aoede(0.2)"
+        assert request.speed == pane.draft.speed == 0.9
+        assert internal_model_id
+        path, owner = played[0]
+        assert owner == "Voice Mixer preview" and not path.exists()
+        assert app.query(VoiceMixerPane)
+
+
+@pytest.mark.asyncio
+async def test_preview_synthesis_error_is_shown_inline(store_file, service, played) -> None:
+    service.body = b"ID3 not a wav"
+    app = _Host()
+    async with app.run_test(size=(160, 50)) as pilot:
+        preview = app.query_one("#voice-mixer-preview", Button)
+        await _until(pilot, lambda: not preview.disabled)
+        await _set(pilot, app, "#voice-mixer-recipe", "af_sky")
+        preview.press()
+        await _until(pilot, lambda: "Preview failed" in _text(app, "#voice-mixer-preview-status"))
+        assert "Kokoro returned audio that could not be played." in _text(
+            app, "#voice-mixer-preview-status"
+        )
+        assert played == []
+
+
+@pytest.mark.asyncio
+async def test_unreadable_store_blocks_save(store_file, service) -> None:
+    store_file.write_text("not json")
+    app = _Host()
+    async with app.run_test(size=(160, 50)) as pilot:
+        assert "can't be read" in _text(app, "#voice-mixer-status")
+        await _set(pilot, app, "#voice-mixer-recipe", "af_sky")
+        await _set(pilot, app, "#voice-mixer-name", "Mine")
+        await _press(pilot, app, "#voice-mixer-save-new")
+        assert "Could not save" in _text(app, "#voice-mixer-status")
+        assert "can't be read" in _text(app, "#voice-mixer-status")
+    assert store_file.read_text() == "not json"
+
+
+@pytest.mark.asyncio
+async def test_use_posts_message(store_file, service) -> None:
+    mix = SavedMix("dddddddddddd", "Warm", (MixTerm("am_adam", 1.0),), 0.9)
+    _seed(store_file, mix)
+    app = _Host()
+    async with app.run_test(size=(160, 50)) as pilot:
+        app.query_one("#voice-mixer-mine-select", Select).value = mix.voice_id
+        await pilot.pause()
+        await _press(pilot, app, "#voice-mixer-mine-use")
+        app.query_one("#voice-mixer-starter-select", Select).value = "mix:starter-grace"
+        await pilot.pause()
+        await _press(pilot, app, "#voice-mixer-starter-use")
+        assert app.used == [mix.voice_id, "mix:starter-grace"]

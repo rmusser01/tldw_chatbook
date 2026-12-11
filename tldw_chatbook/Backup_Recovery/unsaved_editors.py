@@ -608,6 +608,8 @@ def _editor(owner: object) -> list[UnsavedEditor]:
             dirty = control.value != initial or dirty
     elif _exact(owner, "UI.Speech.speech_playground_pane", "SpeechPlaygroundPane"):
         label, dirty = "Speech Playground", owner.has_unsaved_editor_state()
+    elif _exact(owner, "UI.Speech.voice_mixer_pane", "VoiceMixerPane"):
+        label, dirty = "Voice Mixer", owner.has_unsaved_editor_state()
     else:
         for module, name, known_label in (
             ("UI.Screens.stts_screen", "STTSScreen", "Speech Studio"),

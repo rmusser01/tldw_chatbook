@@ -17640,8 +17640,7 @@ Input.speech-setting-control:focus {
 }
 
 #speech-settings-actions Button.workbench-action,
-#studio-tts-voice-destination-actions Button.workbench-action,
-#voice-blends-actions Button.workbench-action {
+#studio-tts-voice-destination-actions Button.workbench-action {
     width: auto;
     min-width: $ds-size-0;
     height: $ds-size-1;
@@ -17705,8 +17704,7 @@ Input.speech-setting-control:focus {
     height: auto;
 }
 
-#studio-tts-voice-destination-actions,
-#voice-blends-actions {
+#studio-tts-voice-destination-actions {
     height: auto;
     min-height: $ds-size-1;
     margin: $ds-space-0 $ds-space-1 $ds-space-1 $ds-space-1;
@@ -17720,6 +17718,81 @@ Input.speech-setting-control:focus {
 .studio-tts-settings-stacked #studio-tts-voice-destination-actions Button.workbench-action {
     width: $ds-width-full;
     margin-right: $ds-space-0;
+}
+
+
+
+
+.voice-mixer-row,
+.voice-mixer-header,
+.voice-mixer-actions,
+.voice-mixer-hint {
+    height: $ds-size-1;
+    padding: $ds-space-0 $ds-space-1;
+}
+
+#voice-mixer-rows {
+    height: auto;
+}
+
+
+.voice-mixer-cell,
+.voice-mixer-base-col {
+    width: $ds-size-3;
+    min-width: $ds-size-3;
+}
+
+.voice-mixer-voice {
+    width: $ds-size-32;
+}
+
+.voice-mixer-weight {
+    width: $ds-size-10;
+}
+
+
+.voice-mixer-weight:focus {
+    outline: none;
+    background: $ds-input-focus-bg;
+    color: $ds-input-focus-accent;
+}
+
+.voice-mixer-weight-head {
+    width: $ds-size-16;
+}
+
+.voice-mixer-share,
+#voice-mixer-speed-value {
+    width: $ds-size-6;
+    text-align: center;
+}
+
+.voice-mixer-action {
+    width: auto;
+    min-width: $ds-size-0;
+    margin-left: $ds-space-1;
+}
+
+
+.voice-mixer-error,
+.voice-mixer-status {
+    display: none;
+    height: auto;
+    padding: $ds-space-0 $ds-space-1;
+}
+
+.voice-mixer-error {
+    color: $ds-status-error;
+}
+
+.voice-mixer-status,
+.voice-mixer-hint,
+.voice-mixer-header {
+    color: $ds-text-muted;
+}
+
+.voice-mixer-library {
+    margin-top: $ds-space-1;
 }
 
 .studio-tts-helper {

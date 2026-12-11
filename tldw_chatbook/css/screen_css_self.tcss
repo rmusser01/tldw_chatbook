@@ -72,9 +72,3 @@ FileExtractionDialog > Vertical {
     background: $surface;
     padding: 1;
 }
-
-/* ===== WIDGET: VoiceBlendDialog (Widgets/voice_blend_dialog.py) ===== */
-
-VoiceBlendDialog {
-    align: center middle;
-}

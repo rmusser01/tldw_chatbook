@@ -475,14 +475,6 @@ SPEECH_TTS_OWNERSHIP_INVENTORY: tuple[SpeechTTSOwnershipRecord, ...] = (
         "kokoro-use-onnx-switch",
     ),
     *_owned(
-        "kokoro",
-        SpeechTTSOwnershipScope.VOICE_PROFILE_OPERATION,
-        "add-voice-blend-btn",
-        "export-blends-btn",
-        "import-blends-btn",
-        "kokoro-voice-blends-list",
-    ),
-    *_owned(
         "chatterbox",
         SpeechTTSOwnershipScope.GLOBAL_CONFIGURATION,
         "chatterbox-browse-voice-dir-btn",

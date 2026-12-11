@@ -36,7 +36,7 @@ from tldw_chatbook.UI.Speech.speech_playground_pane import (
 from tldw_chatbook.UI.Speech.speech_settings_contracts import (
     SpeechTTSNavigationIntent,
 )
-from tldw_chatbook.UI.Speech.speech_settings_pane import VoiceBlendsPane
+from tldw_chatbook.UI.Speech.voice_mixer_pane import VoiceMixerPane
 from tldw_chatbook.UI.stts_profile_library import STTSProfileLibrary
 from tldw_chatbook.UI.STTS_Window import VoiceProfilePickerModal
 
@@ -440,20 +440,17 @@ async def test_voice_blends_opens_kokoro_tool_and_returns_to_origin() -> None:
             pilot,
             lambda: (
                 screen.stts_window.current_view == "blends"
-                and len(screen.query(VoiceBlendsPane)) == 1
+                and len(screen.query(VoiceMixerPane)) == 1
             ),
         )
 
-        pane = screen.query_one(VoiceBlendsPane)
-        assert str(pane.query_one("#voice-blends-heading", Static).render()) == (
-            "Voice Blends"
-        )
-        assert "Kokoro only" in str(
-            pane.query_one("#voice-blends-scope", Static).render()
+        pane = screen.query_one(VoiceMixerPane)
+        assert str(pane.query_one(".speech-pane-title", Static).render()) == (
+            "Voice Mixer · Kokoro"
         )
         assert not pane.query(STTSProfileLibrary)
 
-        pane.query_one("#speech-destination-back", Button).press()
+        screen.query_one("#speech-destination-back", Button).press()
         await _wait_until(
             pilot,
             lambda: (
@@ -515,7 +512,10 @@ async def test_voice_tool_back_is_single_flight_and_recovers_after_failure(
         screen.query_one("#voice-blends", Button).press()
         await _wait_until(
             pilot,
-            lambda: screen.stts_window.current_view == "blends",
+            lambda: (
+                screen.stts_window.current_view == "blends"
+                and len(screen.query("#speech-destination-back")) == 1
+            ),
         )
         window = screen.stts_window
         origin = window._voice_tool_origin

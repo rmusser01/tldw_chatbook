@@ -78,7 +78,6 @@ from tldw_chatbook.UI.Speech.speech_settings_pane import (
     SpeechDestinationRequested,
     SpeechSettingsPane,
     StudioPreferencesSaved,
-    VoiceBlendsPane,
 )
 from tldw_chatbook.UI.Speech.speech_settings_mixin import (
     normalize_provider_voice_selection,
@@ -2036,8 +2035,16 @@ class STTSWindow(Container):
             if self._voice_tool_origin is not None:
                 self.call_after_refresh(self._enable_profile_destination_back)
         elif new_view == "blends":
+            # Imported with its view, never at module level: the Speech
+            # route's pre-import closure must not grow (ADR-097 ratchet).
+            from tldw_chatbook.UI.Speech.voice_mixer_pane import VoiceMixerPane
+
+            if self._voice_tool_origin is not None:
+                await content_container.mount(
+                    Button("Back to previous Speech view", id="speech-destination-back")
+                )
             await content_container.mount(
-                VoiceBlendsPane(id="speech-voice-blends-pane")
+                VoiceMixerPane(id="speech-voice-mixer-pane")
             )
         elif new_view == "settings":
             adopted = self._pending_adopted_preset
@@ -2122,6 +2129,11 @@ class STTSWindow(Container):
         Raises:
             TypeError: The view has no such pane.
         """
+        if self.current_view == "blends":
+            # Lazy for the same reason as the "blends" mount above.
+            from tldw_chatbook.UI.Speech.voice_mixer_pane import VoiceMixerPane
+
+            return self.query_one(VoiceMixerPane)
         cls = {
             "settings": SpeechSettingsPane,
             "profiles": STTSProfileLibrary,
