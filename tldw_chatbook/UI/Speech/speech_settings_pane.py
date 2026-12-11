@@ -104,24 +104,6 @@ VOICE_DESTINATION_ACTIONS: tuple[WorkbenchAction, ...] = (
     ),
 )
 
-VOICE_BLEND_ACTIONS: tuple[WorkbenchAction, ...] = (
-    WorkbenchAction(
-        id="add-voice-blend-btn",
-        label="Add Voice Blend",
-        tooltip="Create a reusable Kokoro voice blend",
-    ),
-    WorkbenchAction(
-        id="import-blends-btn",
-        label="Import Voice Blends",
-        tooltip="Import Kokoro voice blends",
-    ),
-    WorkbenchAction(
-        id="export-blends-btn",
-        label="Export Voice Blends",
-        tooltip="Export Kokoro voice blends",
-    ),
-)
-
 LeaveChoice = Literal["save", "discard", "cancel"]
 
 
@@ -228,47 +210,6 @@ def _field_row(
         ),
         classes="speech-setting-row studio-tts-setting-row",
     )
-
-
-class VoiceBlendsPane(SpeechSettingsMixin, Vertical):
-    """Manage Kokoro-only voice blends without presenting them as profiles."""
-
-    def __init__(self, **kwargs: Any) -> None:
-        classes = kwargs.pop("classes", "")
-        super().__init__(classes=f"speech-settings-pane {classes}".strip(), **kwargs)
-        self.init_settings_state()
-
-    def compose(self) -> ComposeResult:
-        yield Static(
-            "Voice Blends",
-            id="voice-blends-heading",
-            classes="speech-pane-title",
-            markup=False,
-        )
-        yield Static(
-            "Kokoro only. Blend IDs are available only while Kokoro is selected.",
-            id="voice-blends-scope",
-            classes="studio-tts-scope",
-            markup=False,
-        )
-        yield SpeechActionStrip(VOICE_BLEND_ACTIONS, id="voice-blends-actions")
-        yield Static(
-            "Loading Kokoro voice blends…",
-            id="kokoro-voice-blends-list",
-            classes="studio-tts-helper",
-        )
-        yield Button(
-            "Back to previous Speech view",
-            id="speech-destination-back",
-        )
-
-    def on_mount(self) -> None:
-        self._load_kokoro_voice_blends()
-
-    @on(Button.Pressed, "#speech-destination-back")
-    def _request_back(self, event: Button.Pressed) -> None:
-        event.stop()
-        self.post_message(SpeechDestinationBackRequested())
 
 
 class SpeechSettingsPane(SpeechSettingsMixin, Vertical):
@@ -1536,9 +1477,6 @@ class SpeechSettingsPane(SpeechSettingsMixin, Vertical):
         elif button_id in {"voice-profiles", "voice-blends"}:
             event.stop()
             self.post_message(SpeechDestinationRequested(button_id))
-        # Voice blend ids are handled once by the inherited legacy operation
-        # handler.  Textual dispatches that handler separately through the MRO;
-        # calling it here as well would open two file pickers or dialogs.
 
 
 __all__ = [
@@ -1547,7 +1485,5 @@ __all__ = [
     "SpeechSettingsPane",
     "StudioPreferencesSaved",
     "StudioTTSLeaveModal",
-    "VOICE_BLEND_ACTIONS",
     "VOICE_DESTINATION_ACTIONS",
-    "VoiceBlendsPane",
 ]
