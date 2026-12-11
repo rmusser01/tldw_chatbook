@@ -59,6 +59,9 @@ _GLYPHS = ("✓", "✗", "–", "!")
 #: the tall tier, on every step of both tracks (review r2 R2-3/F2,
 #: coordinator ruling B: the panel sizes to its step, so Next sits right
 #: under the content; a fixed 50-row panel left 23-31 here at 260x70).
+#: Provider reaches it with nothing picked: one of its two rows is the
+#: horizontal-scrollbar row Textual adds to a stable-gutter step's auto
+#: height, which stays (re-review 3, item 3; see ``_wizards.tcss``).
 CONTENT_NAV_GAP_MAX = 2
 
 #: The Model list's tall-tier cap (``_wizards.tcss``): 18 rows, against 7
@@ -1027,7 +1030,11 @@ async def test_tall_tier_panel_hugs_every_step_from_a_pinned_top(track, size):
     tracks (Next moving between steps is accepted). The
     widest gap is reported; a fixed 50-row panel left Protect keys 30-31
     blank rows and Welcome 23-24 at 260x70. Provider's panel may pass the
-    cap, by dev's list height only (ruling A, the next test).
+    cap, by dev's list height only (ruling A, the next test). Provider's gap
+    with nothing picked is 2: the second row is the horizontal-scrollbar row
+    Textual adds to its stable-gutter auto height. It stays, because it also
+    covers the wrap Textual's auto height does not count inside the gutter
+    (re-review 3, item 3).
     """
     async with _opened(track, size) as (pilot, wizard):
         container = wizard.query_one(SetupWizardContainer)
