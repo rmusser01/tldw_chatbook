@@ -29,7 +29,7 @@ from keyring.backends.null import Keyring
 keyring.set_keyring(Keyring())
 from tldw_chatbook.Backup_Recovery import bootstrap, credentials
 from tldw_chatbook.Backup_Recovery.control_records import admission_authority
-from tldw_chatbook.Backup_Recovery.recovery_service import RecoveryService, issue_message
+from tldw_chatbook.Backup_Recovery.recovery_service import RecoveryService, credential_row_cause
 
 KEYCHAIN = sys.argv[3] if len(sys.argv) > 3 else 'null'
 if KEYCHAIN == 'secure':
@@ -193,9 +193,9 @@ try:
         # process cannot use would show, so every one is reported.
         prefix = 'credential_keychain_unavailable'
         assert generation == 8 and len(codes) == 12, labels
-        assert 'No secure system keychain' in issue_message(prefix)
+        assert 'No secure system keychain' in credential_row_cause(prefix)
         assert all(code.startswith(prefix + ':') for code in codes), codes
-        assert all(row.cause == issue_message(prefix) for row in found.rows)
+        assert all(row.cause == credential_row_cause(prefix) for row in found.rows)
     # Review wrote nothing: no operation journal and no pending fence.
     assert journals() == [], journals()
     assert not bootstrap._records(bootstrap.default_bootstrap_root())[0]

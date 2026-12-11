@@ -45,12 +45,13 @@ async def test_review_lists_named_omissions_and_holds_start_until_ticked(
     )
     from tldw_chatbook.Backup_Recovery.recovery_service import (
         RecoveryService,
+        credential_row_cause,
         issue_message,
     )
     from tldw_chatbook.UI.Screens.backup_restore_screen import BackupRestoreScreen
 
-    unavailable = issue_message("credential_keychain_unavailable")
-    missing = issue_message("credential_missing")
+    unavailable = credential_row_cause("credential_keychain_unavailable")
+    missing = credential_row_cause("credential_missing")
     rows = (
         CredentialReviewRow("credential_keychain_unavailable:" + "1" * 64, _SERVER, unavailable),
         CredentialReviewRow("credential_keychain_unavailable:" + "2" * 64, _IMAGE, unavailable),
@@ -252,11 +253,11 @@ async def test_review_holds_start_when_the_listed_credentials_changed(
     )
     from tldw_chatbook.Backup_Recovery.recovery_service import (
         RecoveryService,
-        issue_message,
+        credential_row_cause,
     )
     from tldw_chatbook.UI.Screens.backup_restore_screen import BackupRestoreScreen
 
-    unavailable = issue_message("credential_keychain_unavailable")
+    unavailable = credential_row_cause("credential_keychain_unavailable")
     rows = (
         CredentialReviewRow("credential_keychain_unavailable:" + "1" * 64, _SERVER, unavailable),
         CredentialReviewRow("credential_keychain_unavailable:" + "2" * 64, _IMAGE, unavailable),
@@ -374,7 +375,7 @@ async def test_locked_personal_context_ticks_survive_reviews_credential_list(
     )
     from tldw_chatbook.Backup_Recovery.recovery_service import (
         RecoveryService,
-        issue_message,
+        credential_row_cause,
     )
     from tldw_chatbook.UI.Screens.backup_restore_screen import BackupRestoreScreen
 
@@ -382,7 +383,7 @@ async def test_locked_personal_context_ticks_survive_reviews_credential_list(
         "credential_personal_context_restore_locked:"
         "personal_context_keyring_unavailable:profile:p:personal_context"
     )
-    unavailable = issue_message("credential_keychain_unavailable")
+    unavailable = credential_row_cause("credential_keychain_unavailable")
     rows = (
         CredentialReviewRow("credential_keychain_unavailable:" + "1" * 64, _SERVER, unavailable),
     )
@@ -487,11 +488,11 @@ async def test_a_revision_bump_while_rows_rebuild_does_not_strand_review(
     )
     from tldw_chatbook.Backup_Recovery.recovery_service import (
         RecoveryService,
-        issue_message,
+        credential_row_cause,
     )
     from tldw_chatbook.UI.Screens.backup_restore_screen import BackupRestoreScreen
 
-    unavailable = issue_message("credential_keychain_unavailable")
+    unavailable = credential_row_cause("credential_keychain_unavailable")
     rows = (
         CredentialReviewRow("credential_keychain_unavailable:" + "1" * 64, _SERVER, unavailable),
         CredentialReviewRow("credential_keychain_unavailable:" + "2" * 64, _IMAGE, unavailable),
@@ -598,12 +599,12 @@ async def test_check_all_ticks_every_row_listed_under_one_cause(tmp_path, monkey
     )
     from tldw_chatbook.Backup_Recovery.recovery_service import (
         RecoveryService,
-        issue_message,
+        credential_row_cause,
     )
     from tldw_chatbook.UI.Screens.backup_restore_screen import BackupRestoreScreen
 
-    unavailable = issue_message("credential_keychain_unavailable")
-    unreadable = issue_message("credential_unreadable")
+    unavailable = credential_row_cause("credential_keychain_unavailable")
+    unreadable = credential_row_cause("credential_unreadable")
     keychain = tuple(
         CredentialReviewRow(
             "credential_keychain_unavailable:" + str(digit) * 64,
@@ -720,12 +721,12 @@ async def test_credentials_with_nothing_stored_are_not_listed(tmp_path, monkeypa
     )
     from tldw_chatbook.Backup_Recovery.recovery_service import (
         RecoveryService,
-        issue_message,
+        credential_row_cause,
     )
     from tldw_chatbook.UI.Screens.backup_restore_screen import BackupRestoreScreen
 
     listed = CredentialReviewRow(
-        "credential_unreadable:" + "1" * 64, _SERVER, issue_message("credential_unreadable")
+        "credential_unreadable:" + "1" * 64, _SERVER, credential_row_cause("credential_unreadable")
     )
     settled = ("credential_missing:" + "2" * 64, "credential_missing:" + "3" * 64)
     service = RecoveryService(tmp_path / "control")

@@ -351,56 +351,81 @@ _ISSUE_MESSAGES = {
         "nothing has been changed yet. Check what is listed above the plan now, "
         "then choose Review restore again."
     ),
-    "credential_keychain_unavailable": (
-        "No secure system keychain is available here: recovery mode runs without "
-        "one, as does a null or plaintext keyring backend. So the safety copy "
-        "cannot read or keep this value. The restore does not change the keychain "
-        "entry itself; only a later rollback could not bring this value back."
-    ),
-    "credential_missing": (
-        "Nothing is stored for it in the keychain, so there is nothing to keep."
-    ),
-    # Review r1: Replace reviews in recovery mode, which opens no secure
-    # keychain and cannot unlock settings encryption, so neither cause below
-    # promises a fix the user cannot make there.
-    "credential_unreadable": (
-        "It could not be read: the keychain refused it, or what is stored is not "
-        "in the expected form or no longer matches the setting that refers to "
-        "it. So the safety copy cannot keep it."
-    ),
-    "credential_unlock_required": (
-        "It is encrypted with your settings password, which is not unlocked in "
-        "this recovery session, so the safety copy cannot read it."
-    ),
-    "credential_manual_recovery_required": (
-        "The safety copy keeps it encrypted, but after a rollback you enter it "
-        "again yourself."
-    ),
-    "credential_format_unreadable": (
-        "A settings file could not be read for credentials. Its contents are "
-        "kept; keychain values it refers to are not."
-    ),
-    "credential_skill_trust_manual_unlock_required": (
-        "Skill trust keys live only in the keychain cache; after a rollback the "
-        "trust store asks you to unlock it again."
-    ),
-    "credential_rag_definition_format_unsupported": (
-        "A retrieval definition has a format the safety copy cannot check for "
-        "credentials, so any it holds are not kept."
-    ),
-    "credential_connection_format_unsupported": (
-        "A connection file has a format the safety copy cannot check, so "
-        "credentials it names are not kept."
-    ),
-    "credential_processing_unavailable": (
-        "The safety copy could not check credentials, so none are kept."
-    ),
     "rollback_credential_review_unavailable": (
         "Credentials could not be checked before replacement. The safety copy "
         "checks them when you confirm, and stops before replacing anything if it "
         "cannot keep one you have not reviewed."
     ),
 }
+
+
+# TASK-34100.16.1.3: the cause Review restore shows above each credential a
+# Replace safety copy cannot keep, one per code prefix. Kept apart from
+# _ISSUE_MESSAGES on purpose (code review item 1): that table is also
+# issue_code's allowlist, and several of these codes are raised bare elsewhere
+# (credential_processing_unavailable from exclude-mode publication, which an
+# isolated restore with no safety copy reaches; credential_unlock_required
+# from config decryption), where the safety-copy wording would be wrong.
+_CREDENTIAL_ROW_CAUSES = MappingProxyType(
+    {
+        "credential_keychain_unavailable": (
+            "No secure system keychain is available here: recovery mode runs without "
+            "one, as does a null or plaintext keyring backend. So the safety copy "
+            "cannot read or keep this value. The restore does not change the keychain "
+            "entry itself; only a later rollback could not bring this value back."
+        ),
+        "credential_missing": (
+            "Nothing is stored for it in the keychain, so there is nothing to keep."
+        ),
+        # Review r1: Replace reviews in recovery mode, which opens no secure
+        # keychain and cannot unlock settings encryption, so neither cause below
+        # promises a fix the user cannot make there.
+        "credential_unreadable": (
+            "It could not be read: the keychain refused it, or what is stored is not "
+            "in the expected form or no longer matches the setting that refers to "
+            "it. So the safety copy cannot keep it."
+        ),
+        "credential_unlock_required": (
+            "It is encrypted with your settings password, which is not unlocked in "
+            "this recovery session, so the safety copy cannot read it."
+        ),
+        "credential_manual_recovery_required": (
+            "The safety copy keeps it encrypted, but after a rollback you enter it "
+            "again yourself."
+        ),
+        "credential_format_unreadable": (
+            "A settings file could not be read for credentials. Its contents are "
+            "kept; keychain values it refers to are not."
+        ),
+        "credential_skill_trust_manual_unlock_required": (
+            "Skill trust keys live only in the keychain cache; after a rollback the "
+            "trust store asks you to unlock it again."
+        ),
+        "credential_rag_definition_format_unsupported": (
+            "A retrieval definition has a format the safety copy cannot check for "
+            "credentials, so any it holds are not kept."
+        ),
+        "credential_connection_format_unsupported": (
+            "A connection file has a format the safety copy cannot check, so "
+            "credentials it names are not kept."
+        ),
+        "credential_processing_unavailable": (
+            "The safety copy could not check credentials, so none are kept."
+        ),
+    }
+)
+
+
+def credential_row_cause(code: str) -> str:
+    """Review's wording for why one listed credential cannot be kept.
+
+    Args:
+        code: The issue code's prefix, such as ``credential_keychain_unavailable``.
+
+    Returns:
+        The row cause; an unknown code falls back to ``issue_message``.
+    """
+    return _CREDENTIAL_ROW_CAUSES.get(code) or issue_message(code)
 
 
 def _verify_personal_context(service, operation, plan) -> None:

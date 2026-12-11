@@ -167,13 +167,14 @@ def test_installing_a_credential_keeps_its_own_failure_code():
     because the incoming credential could not be installed.
     """
     from tldw_chatbook.Backup_Recovery.recovery_service import (
+        credential_row_cause,
         issue_code,
         issue_message,
     )
 
     installing = issue_code(ValueError("credential_store_unavailable"))
     assert installing == "backup_operation_failed"
-    row = issue_message("credential_keychain_unavailable")
+    row = credential_row_cause("credential_keychain_unavailable")
     assert "No secure system keychain" in row
     assert issue_message(installing) != row
 
@@ -193,7 +194,7 @@ def test_restore_reports_a_keychain_unavailable_record_with_a_copied_code(
         plan_credential_scopes,
         restore_credential_values,
     )
-    from tldw_chatbook.Backup_Recovery.recovery_service import _ISSUE_MESSAGES
+    from tldw_chatbook.Backup_Recovery.recovery_service import _CREDENTIAL_ROW_CAUSES
 
     staging, inventory = _staged_config(tmp_path, _SHIPPED)
     captured = process_credentials(staging, inventory, mode="include", encrypted=True)
@@ -204,7 +205,8 @@ def test_restore_reports_a_keychain_unavailable_record_with_a_copied_code(
     ids = {code.split(":", 1)[1] for code in captured}
     assert {code.split(":", 1)[1] for code in restored} == ids
     assert all(code.startswith("credential_unreadable:") for code in restored)
-    assert "credential_unreadable" in _ISSUE_MESSAGES
+    # Its copy is a Review row cause (code review item 1), not an issue code.
+    assert "credential_unreadable" in _CREDENTIAL_ROW_CAUSES
 
 
 # What version-1 builds (base f566302143, ``credentials._material``) accept as
@@ -243,3 +245,42 @@ def test_keychain_unavailable_material_stays_readable_by_version_1_builds(
     (staging / "credential-recovery.json").write_text(json.dumps(data))
     with pytest.raises(ValueError, match="unsupported_credential_material"):
         _material(staging)
+
+
+# Every cause Review can show for a listed credential (TASK-34100.16.1.3).
+_ROW_CAUSES = (
+    "credential_keychain_unavailable",
+    "credential_missing",
+    "credential_unreadable",
+    "credential_unlock_required",
+    "credential_manual_recovery_required",
+    "credential_format_unreadable",
+    "credential_skill_trust_manual_unlock_required",
+    "credential_rag_definition_format_unsupported",
+    "credential_connection_format_unsupported",
+    "credential_processing_unavailable",
+)
+
+
+@pytest.mark.parametrize("code", _ROW_CAUSES)
+def test_review_row_causes_do_not_become_issue_codes(code):
+    """Review's per-row wording stays out of ``issue_code`` (code review item 1).
+
+    ``_ISSUE_MESSAGES`` doubles as ``issue_code``'s allowlist. With Review's
+    causes in it, a bare ``ValueError("credential_processing_unavailable")``
+    from exclude-mode publication (staging.py, detached_layout.py), which an
+    isolated restore with no safety copy can raise, or a bare
+    ``credential_unlock_required`` from config decryption, rendered "The
+    safety copy could not check credentials…" instead of the generic failure
+    base f566302143 gave. The causes now live in their own table.
+    """
+    from tldw_chatbook.Backup_Recovery.recovery_service import issue_code
+
+    assert issue_code(ValueError(code)) == "backup_operation_failed"
+
+    from tldw_chatbook.Backup_Recovery.recovery_service import (
+        credential_row_cause,
+        issue_message,
+    )
+
+    assert credential_row_cause(code) != issue_message("backup_operation_failed")
