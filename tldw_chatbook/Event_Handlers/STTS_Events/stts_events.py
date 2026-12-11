@@ -185,9 +185,6 @@ _TTS_SETTING_BINDINGS = {
         "KOKORO_ONNX_VOICES_JSON_DEFAULT", "kokoro"
     ),
     "KOKORO_MAX_TOKENS": _app_tts_binding("KOKORO_MAX_TOKENS", "kokoro"),
-    "KOKORO_ENABLE_VOICE_MIXING": _app_tts_binding(
-        "KOKORO_ENABLE_VOICE_MIXING", "kokoro"
-    ),
     "KOKORO_TRACK_PERFORMANCE": _app_tts_binding("KOKORO_TRACK_PERFORMANCE", "kokoro"),
     "CHATTERBOX_DEVICE": _app_tts_binding("CHATTERBOX_DEVICE", "chatterbox"),
     "CHATTERBOX_VOICE_DIR": _app_tts_binding("CHATTERBOX_VOICE_DIR", "chatterbox"),

@@ -174,7 +174,6 @@ GLOBAL_TTS_PROVIDER_FIELD_IDS = MappingProxyType(
             "onnx_model_path",
             "voices_json_path",
             "max_tokens",
-            "voice_mixing",
             "track_performance",
         ),
         "chatterbox": (
@@ -244,7 +243,6 @@ _PROVIDER_NON_SECRET_DEFAULTS: dict[str, dict[str, object]] = {
         "onnx_model_path": "",
         "voices_json_path": "",
         "max_tokens": 500,
-        "voice_mixing": False,
         "track_performance": True,
     },
     "chatterbox": {
@@ -1050,7 +1048,6 @@ def load_global_speech_tts_state(
             "onnx_model_path": _value(app_tts, "KOKORO_ONNX_MODEL_PATH_DEFAULT", ""),
             "voices_json_path": _value(app_tts, "KOKORO_ONNX_VOICES_JSON_DEFAULT", ""),
             "max_tokens": _value(app_tts, "KOKORO_MAX_TOKENS", 500),
-            "voice_mixing": _value(app_tts, "KOKORO_ENABLE_VOICE_MIXING", False),
             "track_performance": _value(app_tts, "KOKORO_TRACK_PERFORMANCE", True),
         }
     )
@@ -1919,9 +1916,6 @@ def _validated_provider_values(
             "max_tokens": _integer(
                 provider_id, "max_tokens", values.get("max_tokens"), 1, 10_000
             ),
-            "voice_mixing": _boolean(
-                provider_id, "voice_mixing", values.get("voice_mixing")
-            ),
             "track_performance": _boolean(
                 provider_id,
                 "track_performance",
@@ -2155,7 +2149,6 @@ def _provider_event_settings(
             "KOKORO_ONNX_MODEL_PATH_DEFAULT": values["onnx_model_path"],
             "KOKORO_ONNX_VOICES_JSON_DEFAULT": values["voices_json_path"],
             "KOKORO_MAX_TOKENS": values["max_tokens"],
-            "KOKORO_ENABLE_VOICE_MIXING": values["voice_mixing"],
             "KOKORO_TRACK_PERFORMANCE": values["track_performance"],
         }
     if provider_id == "chatterbox":

@@ -3512,7 +3512,6 @@ class SpeechTTSSettingsPanel(Vertical):
                     placeholder="voices.json",
                 )
                 yield self._input(provider_id, "max_tokens", "Max tokens")
-                yield self._switch(provider_id, "voice_mixing", "Voice mixing")
                 yield self._switch(
                     provider_id, "track_performance", "Performance tracking"
                 )
