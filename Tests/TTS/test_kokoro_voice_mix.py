@@ -115,3 +115,14 @@ def test_validate_mix_keeps_exact_weight_and_names_duplicate():
         m.validate_mix([m.MixTerm("af_bella", 1), m.MixTerm("af_bella", 2)], 1.0)
     with pytest.raises(m.KokoroMixError, match="xx_nobody"):
         m.validate_mix([m.MixTerm("xx_nobody", 1)], 1.0)
+
+def test_validate_mix_rejects_weight_whose_recipe_would_not_parse():
+    """Server parity (normalize_voice_mix_config): the formatted recipe must re-parse.
+
+    ``{w:g}`` writes 1e-05 in exponent form, which the grammar rejects, so a mix
+    saved with it could never be spoken or edited again.
+    """
+    with pytest.raises(m.KokoroMixError, match=r"af_sky\(1e-05\)"):
+        m.validate_mix([m.MixTerm("af_bella", 1.0), m.MixTerm("af_sky", 1e-05)], 1.0)
+    terms, _ = m.validate_mix([m.MixTerm("af_bella", 1.0), m.MixTerm("af_sky", 0.0001)], 1.0)
+    assert terms[1].weight == 0.0001
