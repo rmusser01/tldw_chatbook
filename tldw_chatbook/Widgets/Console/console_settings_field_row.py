@@ -185,7 +185,9 @@ _SUPPORT_CONTROL_FIELDS = _CHOICE_FIELDS | {"thinking_budget_tokens"}
 #: blank for Use saved defaults too.
 REQUIRED_FIELDS = ("temperature", "top_p")
 #: Recovery actions that are not a connection blocker: tuning opens first.
-_TUNING_RECOVERY_ACTIONS = frozenset({None, "wait_for_active_run"})
+#: 'No reply' (``send_again``, TASK-34100.5 re-review) has nothing to fix, so
+#: Chat settings opens on it as on a ready model.
+_TUNING_RECOVERY_ACTIONS = frozenset({None, "wait_for_active_run", "send_again"})
 #: A capacity verdict (replies fill the context window) is fixed on the
 #: CORE Max tokens row, not inside Connection (TASK-34100.2 review F5).
 _LIMITS_RECOVERY = "adjust_model_limits"

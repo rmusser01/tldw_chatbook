@@ -74,3 +74,82 @@ async def test_no_reply_offers_no_model_switch_on_the_header_or_empty_chat(
         ]
 
     assert actions == ([] if empty_action is None else [empty_action])
+
+
+# Re-review (2026-12-10, on e44ab66d13): Chat settings itself still treated
+# 'no reply' like a 404. ``connection_blocked`` counts every recovery action
+# outside its tuning set as a connection blocker, and ``send_again`` was not
+# in it: the modal opened with Connection expanded and focus on the model's
+# Change, from the header and from the recovery route alike. It now opens as
+# it does for a ready model, collapsed, on the first tuning field.
+
+
+@pytest.mark.parametrize("route", ["header", "ctrl+o", "recovery"])
+@pytest.mark.parametrize(
+    ("outcome", "collapsed", "focused"),
+    [
+        ("no_reply", True, "console-settings-temperature"),
+        ("404", False, "console-settings-model-change"),
+    ],
+)
+@private_profile_test
+async def test_chat_settings_opens_on_tuning_for_no_reply_and_on_the_fix_for_404(
+    request, route, outcome, collapsed, focused
+) -> None:
+    from textual.widgets import Collapsible
+
+    from Tests.UI.test_console_setup_card_switcher import (
+        _console_app,
+        _Harness,
+        _until,
+        _wait_for_selector,
+    )
+    from tldw_chatbook.Chat.console_session_settings import CONSOLE_SEND_OUTCOMES
+    from tldw_chatbook.Widgets.Console.console_settings_modal import (
+        ConsoleSettingsModal,
+    )
+
+    app = _console_app(
+        {
+            "chat_defaults": {"provider": "llama_cpp", "model": "model-a"},
+            "api_settings.llama_cpp": {"api_url": _SAVED_LLAMA, "model": "model-a"},
+        },
+        {"llama_cpp": ["model-a", "model-b"]},
+    )
+    harness = _Harness(app)
+    async with harness.run_test(size=(211, 44)) as pilot:
+        console = harness.screen
+        await _wait_for_selector(console, pilot, "#console-settings-open")
+        if outcome == "no_reply":
+            CONSOLE_SEND_OUTCOMES.record_no_reply("llama_cpp", "model-a")
+        else:
+            CONSOLE_SEND_OUTCOMES.record_status("llama_cpp", "model-a", None, 404)
+        console._sync_console_settings_summary()
+        console._sync_console_transcript_guidance()
+        await pilot.pause()
+        if route == "header":
+            # The Chat settings header's button (in the Inspector, collapsed at
+            # this size): its own handler, with the real button.
+            button = console.query_one("#console-settings-open", Button)
+            await console.on_console_settings_open(Button.Pressed(button))
+        elif route == "ctrl+o":
+            await pilot.press("ctrl+o")
+        else:
+            await console._open_console_provider_recovery()
+        await _until(
+            pilot,
+            lambda: isinstance(harness.screen, ConsoleSettingsModal),
+            "Chat settings",
+        )
+        modal = harness.screen
+        disclosure = modal.query_one(
+            "#console-settings-connection-disclosure", Collapsible
+        )
+        await _until(
+            pilot,
+            lambda: getattr(harness.focused, "id", None) == focused,
+            f"focus on #{focused}",
+        )
+        is_collapsed = disclosure.collapsed
+
+    assert is_collapsed is collapsed
