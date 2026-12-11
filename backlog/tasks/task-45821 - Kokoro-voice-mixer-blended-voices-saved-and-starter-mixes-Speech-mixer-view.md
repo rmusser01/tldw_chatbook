@@ -2,13 +2,13 @@
 id: TASK-45821
 title: 'Kokoro voice mixer: blended voices, saved and starter mixes, Speech mixer
   view'
-status: In Progress
+status: Done
 created_date: 2026-12-10 23:11
 labels:
 - tts
 - speech
 priority: medium
-updated_date: 2026-12-11 05:50
+updated_date: 2026-12-11 07:33
 ---
 
 ## Description
@@ -61,6 +61,19 @@ Verified (feat/kokoro-voice-mixer at 8d2f80542c plus the Task 9 commits, 2026-12
 - Pre-existing, also on dev: Tests/Performance first-send warm-up 203 > 202, ui_ready census 1042 > 1041 (both trees, run alone), boot CSS 609,286 B on the branch vs 609,623 B on dev (limit 608,090). Tests/CI test_ci_queue_pressure_contract (2) fails on the branch's base and passes on origin/dev (fixed there by 669a68ee19); a rebase picks it up.
 - Gates: ./scripts/preflight.sh all passed; ruff --select F on changed files clean; Tests/lint/ruff_gate.py RATCHET OK; check_markup_interpolation OK; R2 grep (voice_mixing) shows only the old-key test and Docs history.
 - Live check (verify skill, tmux, sandboxed scratch HOME, real ONNX model.onnx + voices-v1.0.bin from tldw_server2): the playground showed "Mix a voice" under the text box with Kokoro selected and "Kokoro (Local) is ready". Lab > Speech > Voice Mixer opened from the sidebar row and from the link. A seeded old-format blend ("Old Narrator") was listed under My mixes and its file stayed byte-identical through reads. Duplicate on Grace saved "Grace copy" (rows Nicole 83% / Aoede 17%); two + presses gave 77% / 23% and recipe af_nicole+af_aoede(0.3). Preview went "Generating preview..." to "Playing preview." in about 8 s (log: 13.46 s of audio, voice=af_nicole+af_aoede(0.3)); a second Preview during the next one said "A preview is already being generated.". Save wrote the v1 format with legacy_blends kept and Old Narrator's SHA-1 id e375d7d00415. The playground voice list ended with the seven starters, "Grace copy · mix" and "Old Narrator · mix"; Generate with Grace copy (WAV) gave "Ready · WAV ... Voice: mix:9504000a4e57", Play showed "Playing current result..." then returned to Ready. Use on Old Narrator switched the playground to Kokoro with that mix and it generated (9.24 s audio). The AudioBook narrator list (default Alloy) and Settings > Speech & TTS voice list also showed the starters and both mixes. MP3 generation failed in conversion because pydub is not installed in this venv (unrelated to mixes). Before the Task 9 fix the mixer showed "Local Kokoro isn't installed" here. No writes to ~/.config/tldw_cli or ~/.local/share/tldw_cli.
+- Final whole-branch review (2026-12-11, rebased onto dev de1e1eca1b): server parity byte-identical against tldw_server PR #4466 head 0fa74a0fbd. Fixed after it:
+  - a saved recipe must re-parse, as on the server, so a 10,000:1 weight ratio (written as `1e-05`) is refused at save and skipped on migration;
+  - the store reader treats an OverflowError as an unreadable file, and an old blend named "format" no longer passes for the new format;
+  - `unique_mix_name` falls back to "Untitled mix";
+  - mixer steps never move against the button pressed;
+  - Edit/Duplicate build the draft after the discard prompt;
+  - saving a mix another instance deleted saves it as a new mix;
+  - old `voice:weight` text fails as request_invalid on PyTorch before any I/O;
+  - Settings escapes stored values in its "(custom)" labels;
+  - a stale row Changed is ignored;
+  - Preview follows the engine's ONNX-to-PyTorch fallback;
+  - the boot-budget snapshots drop the deleted dialog's modules and CSS (only those entries).
+- Follow-up: the playground status row, the Settings dependency rows and the Speech status chip still check only the ONNX runtime. They are display-only and unchanged from base.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 
 ## Final Summary
