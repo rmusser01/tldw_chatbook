@@ -74,6 +74,15 @@ def test_scan_diagnostic_defaults():
     assert d["budget_exceeded"] is False and d["books_scanned"] == 0
 
 
+def _cost(content):
+    """An entry's budget cost as the processor counts it. Since 0ac1d435fc
+    (task-32808.10) that is the shared estimator (tiktoken when available),
+    not len // 4, so the budgets below are sized from it (TASK-45918)."""
+    return WorldInfoProcessor(world_books=[])._estimate_entry_tokens(
+        {"content": content}
+    )
+
+
 def _book(book_id, name, entries, **kw):
     return {
         "id": book_id,
@@ -184,23 +193,24 @@ def test_diagnostics_result_equals_plain_process_messages():
 
 
 def test_diagnostics_classifies_disabled_secondary_and_budget():
+    budget = _cost("AAAA " * 200) * 3 // 2  # fits one entry, not two
     book = _book(
         1,
         "B",
         [
-            _entry(1, ["Warden"], "AAAA " * 200),  # ~200 tokens, fires first
+            _entry(1, ["Warden"], "AAAA " * 200),  # fires first
             _entry(2, ["Warden"], "BBBB " * 200),  # matched but past the budget break
             _entry(3, ["Ghost"], "pale", enabled=False),
             _entry(4, ["Vault"], "sealed", selective=True, secondary_keys=["gold"]),
         ],
-        token_budget=250,
+        token_budget=budget,
     )
     proc = WorldInfoProcessor(world_books=[book])
     # `_process_world_books` takes max(self.token_budget, book_budget), and the
     # constructor's own default is already 500, so a single book with a *lower*
     # budget than 500 can never pull the effective budget down (pre-existing
     # behavior, unrelated to this task). Set it directly to exercise the break.
-    proc.token_budget = 250
+    proc.token_budget = budget
     _result, diag = proc.process_messages_with_diagnostics("Warden Ghost Vault", [])
     by_id = {e.entry_id: e for e in diag.entries}
     assert by_id[1].status == "fired"
@@ -290,12 +300,12 @@ def test_high_priority_entry_survives_budget_over_low_priority():
         [
             _entry(
                 1, ["low"], "AAAA " * 200, insertion_order=0, priority=0
-            ),  # ~250 tok, first by order
+            ),  # first by order
             _entry(
                 2, ["high"], "BBBB " * 200, insertion_order=1, priority=90
-            ),  # ~250 tok, high priority
+            ),  # high priority
         ],
-        token_budget=300,
+        token_budget=_cost("AAAA " * 200) * 3 // 2,
     )  # fits exactly one entry, not two
     proc = WorldInfoProcessor(world_books=[book])
     result = proc.process_messages("low high", [])
@@ -306,16 +316,16 @@ def test_high_priority_entry_survives_budget_over_low_priority():
 
 def test_low_book_token_budget_is_honored():
     """A book token_budget below the old 500 default is honored (floor fix)."""
+    budget = _cost("AAAA " * 30) * 3 // 2  # fits one entry, not two
+    assert budget < 500
     book = _book(
         1,
         "B",
         [
-            _entry(1, ["a"], "AAAA " * 30, insertion_order=0),  # ~30 tok
-            _entry(
-                2, ["b"], "BBBB " * 30, insertion_order=1
-            ),  # ~30 tok, over a 40-token budget
+            _entry(1, ["a"], "AAAA " * 30, insertion_order=0),
+            _entry(2, ["b"], "BBBB " * 30, insertion_order=1),  # over the budget
         ],
-        token_budget=40,
+        token_budget=budget,
     )
     proc = WorldInfoProcessor(world_books=[book])
     result = proc.process_messages("a b", [])
