@@ -571,6 +571,15 @@ def resolve_root_collision(
     return _rebase_root(plan, collision, choice, resolved_label)
 
 
+def reopen_root_collision(plan: NoteImportPlan) -> NoteImportPlan:
+    """Undo the reviewed root rewrite before applying a different choice."""
+    _require_plan(plan)
+    collision = plan.root_collision
+    if collision is None or not collision.collides:
+        raise ValueError("A colliding directory root is required.")
+    return _rebase_root(plan, collision, None, collision.proposed_label)
+
+
 def confirm_uncertain_match(plan: NoteImportPlan, item_id: str) -> NoteImportPlan:
     """Confirm one uncertain match without changing its classification.
 
@@ -795,7 +804,7 @@ def _unique_sibling_label(
 def _rebase_root(
     plan: NoteImportPlan,
     collision: RootCollisionState,
-    choice: RootCollisionChoice,
+    choice: RootCollisionChoice | None,
     resolved_label: str,
 ) -> NoteImportPlan:
     original_label = plan.proposed_folder_paths[0][0]
@@ -826,7 +835,7 @@ def _rebase_root(
             proposed_label=collision.proposed_label,
             collides=True,
             choice=choice,
-            resolved_label=resolved_label,
+            resolved_label=resolved_label if choice is not None else None,
         ),
     )
 
@@ -934,4 +943,5 @@ __all__ = [
     "discover_import_sources",
     "parse_import_sources",
     "resolve_root_collision",
+    "reopen_root_collision",
 ]

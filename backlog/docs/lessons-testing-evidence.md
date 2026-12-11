@@ -27623,3 +27623,20 @@ selector after `build_css.py`; claim a shared token in the split exactly (the
 Roleplay split's `input--placeholder` is the precedent) and keep every such
 selector anchored to the screen, as `Tests/UI/test_css_generated_comments.py`
 now checks for the Library split.
+
+## A native backup test can still assert a retired portability contract (TASK-21533, 2026-12-11)
+
+**Incident.** The Notes import roundtrip test stopped first on a required
+Research database: the fixture selected its path, but Research now opens
+that store only on first use. After a real Research list read, the production
+capture succeeded and the test still failed. Its manifest assertion expected
+the Notes receipt ledger to transfer, even though the installed Notes backup
+adapter explicitly excludes device-local roots and receipts. The corrected
+native roundtrip recovered the imported note and folder membership, verified
+that the original ledger stayed byte-identical, and verified the restored
+profile contained no copy of it.
+
+**What to do.** Exercise lazy required stores through their ordinary APIs in
+native fixtures. When a present owner does not appear in a manifest, inspect
+its discovery status and current owner declaration before changing capture.
+Test both what survives and what must remain on the source device.

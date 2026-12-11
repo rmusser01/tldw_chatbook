@@ -252,6 +252,9 @@ class LifecycleMixin:
         # Set shutdown flag to prevent new operations
         self._shutting_down = True
         begin_audio_shutdown(self)
+        import_owner = vars(self).get("_library_note_import_controller")
+        if import_owner is not None:
+            import_owner.close_admission()
 
         # TASK-22215: stop admitting staggered boot workers before cancelling
         # the live ones, so a completion arriving mid-teardown cannot start a
@@ -722,6 +725,9 @@ class LifecycleMixin:
         """Drain durable app-owned work before Textual closes screen state."""
         from .Workspaces.project_index.runtime import close_project_index_service
 
+        import_owner = vars(self).get("_library_note_import_controller")
+        if import_owner is not None:
+            await import_owner.shutdown()
         await close_project_index_service(self)
         actor_recovery_cancellation = await self._shutdown_actor_pack_recovery()
         await self._shutdown_workflow_session()
@@ -2098,6 +2104,9 @@ class LifecycleMixin:
     async def _run_approved_quit_cleanup(self) -> None:
         """Preserve quit ordering without blocking the Textual event loop."""
 
+        import_owner = vars(self).get("_library_note_import_controller")
+        if import_owner is not None:
+            import_owner.close_admission()
         try:
             await self._cleanup_audio_for_quit()
             media_timer = getattr(self, "_media_cleanup_timer", None)

@@ -37,6 +37,7 @@ from textual.widgets import Button, Input, Label, Static
 import tldw_chatbook
 from Tests.UI.consolidated_css import ConsolidatedCSSApp
 from Tests.UI.app_factory import _build_test_app
+from Tests.private_profile import private_profile_test
 from Tests.UI.test_library_shell import (
     LIBRARY_TEST_SIZE,
     LibraryHarness,
@@ -318,7 +319,12 @@ async def test_tab_from_the_selection_pane_cycles_the_three_actions(
 # --- AC#4: the whole flow, keyboard only -----------------------------------
 
 
-async def test_import_once_completes_by_keyboard_alone(tmp_path) -> None:
+@private_profile_test
+@pytest.mark.parametrize("columns", [60, 120])
+async def test_import_once_completes_by_keyboard_alone(
+    tmp_path: Path, request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch,
+    columns: int,
+) -> None:
     """AC#4. Add from files… → receipt with ``pilot.press`` only.
 
     The AC starts at **Add from files…**, so reaching the notes list presses
@@ -331,7 +337,8 @@ async def test_import_once_completes_by_keyboard_alone(tmp_path) -> None:
     from tldw_chatbook.Notes.note_folder_repository import LocalNoteFolderRepository
     from tldw_chatbook.Notes.Notes_Library import NotesInteropService
     from tldw_chatbook.Notes.notes_scope_service import NotesScopeService
-    from tldw_chatbook.UI.Screens import library_screen as library_screen_module
+    from tldw_chatbook.UI.Library_Modules import library_note_import_wiring
+    from tldw_chatbook.UI.Screens.library_screen import LibraryScreen
 
     folder = tmp_path / "vault"
     folder.mkdir()
@@ -357,10 +364,16 @@ async def test_import_once_completes_by_keyboard_alone(tmp_path) -> None:
     app.notes_scope_service = scope_service
     host = LibraryHarness(app)
 
-    original = library_screen_module.get_notes_sync_state_db_path
-    library_screen_module.get_notes_sync_state_db_path = lambda: receipt_path
+    monkeypatch.setattr(
+        library_note_import_wiring, "get_notes_sync_state_db_path", lambda: receipt_path
+    )
+    # Keep the picker's legitimate folder-summary workers under the same
+    # private fixture tree while the path field is being edited.
+    monkeypatch.setattr(
+        LibraryScreen, "_library_note_import_browse_location", lambda _self: str(folder)
+    )
     try:
-        async with host.run_test(size=LIBRARY_TEST_SIZE) as pilot:
+        async with host.run_test(size=(columns, 40)) as pilot:
             screen = _active_library_screen(host)
             await _wait_for_library_shell(screen, pilot)
             screen.query_one("#library-row-browse-notes").press()
@@ -373,9 +386,7 @@ async def test_import_once_completes_by_keyboard_alone(tmp_path) -> None:
             await _press_until_focused(pilot, "notes-add-import-once")
             await pilot.press("enter")
 
-            dialog = await _wait_for_picker(pilot)
-            await pilot.press(*str(folder))
-            await pilot.pause()
+            await _wait_for_picker(pilot)
             await _press_until_focused(pilot, "select-current-folder")
             await pilot.press("enter")
             await _wait_for_selector(screen, pilot, "#note-import-check")
@@ -401,7 +412,6 @@ async def test_import_once_completes_by_keyboard_alone(tmp_path) -> None:
                 screen._library_note_import_controller.snapshot.phase == "receipt"
             )
     finally:
-        library_screen_module.get_notes_sync_state_db_path = original
         interop.close_all_user_connections()
         database.close_connection()
 

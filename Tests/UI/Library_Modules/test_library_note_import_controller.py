@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-import difflib
 import threading
 from dataclasses import replace
 from pathlib import Path
@@ -33,9 +32,6 @@ from tldw_chatbook.Notes.note_import_plan_models import (
 from tldw_chatbook.Notes import note_import_planner
 from tldw_chatbook.UI.Library_Modules.library_note_import_controller import (
     LibraryNoteImportController,
-)
-from tldw_chatbook.UI.Library_Modules import (
-    library_note_import_controller as controller_module,
 )
 
 
@@ -104,13 +100,26 @@ class _Executor:
         self.receipt = receipt
         self.error = error
 
-    async def execute_async(self, approved, *, cancel_event, progress_callback):
+    session_id = str(uuid4())
+
+    def execute(self, approved, *, cancel_event, progress_callback, on_admitted):
         self.calls.append(("execute", approved, cancel_event))
         if self.error is not None:
             raise self.error
+        on_admitted(self.session_id)
         return replace(self.receipt, approval_id=approved.approval_id)
 
-    def retry_failed(self, approved, *, cancel_event, progress_callback):
+    def retry_failed(
+        self,
+        approved,
+        *,
+        cancel_event,
+        progress_callback,
+        expected_session_id,
+        on_admitted,
+    ):
+        assert expected_session_id == self.session_id
+        on_admitted(self.session_id)
         self.calls.append(("retry", approved, cancel_event))
         return replace(self.receipt, approval_id=approved.approval_id)
 
@@ -181,6 +190,14 @@ def _controller(
             calls.append(("observe-read-only", preview))
             return ("prior",)
 
+        def inspect_approved_read_only(self, approved):
+            return None
+
+        def close(self):
+            pass
+
+    ledger = Receipts()
+
     def analyze(preview, names):
         calls.append(("analyze", preview, tuple(names)))
         return preview
@@ -194,7 +211,7 @@ def _controller(
         bounds=bounds,
         database=lambda: "database",
         folder_repository=lambda: repository,
-        receipt_repository=lambda: Receipts(),
+        receipt_repository=lambda: ledger,
         discover_import_sources=discover,
         parse_import_sources=parse,
         classify_import_batch=classify,
@@ -255,7 +272,7 @@ def test_destination_depth_uses_controller_import_bounds_inline(tmp_path: Path) 
 
 
 @pytest.mark.asyncio
-async def test_check_builds_bounded_existing_note_diff_and_effect_context(
+async def test_check_builds_target_context_without_reading_note_body(
     tmp_path: Path,
 ) -> None:
     source = tmp_path / "one.md"
@@ -276,7 +293,7 @@ async def test_check_builds_bounded_existing_note_diff_and_effect_context(
             note_id="existing-1",
             note_version=7,
         ),
-        replace_content=True,
+        replace_content=False,
     )
     plan = replace(base, items=(matched,))
     controller = _controller(
@@ -285,7 +302,6 @@ async def test_check_builds_bounded_existing_note_diff_and_effect_context(
         repository=_FolderRepository(),
         review_note_reader=lambda note_id: SimpleNamespace(
             title="Existing title",
-            content="Old body",
             version=7,
         ),
     )
@@ -298,69 +314,8 @@ async def test_check_builds_bounded_existing_note_diff_and_effect_context(
     item = controller.presentation_snapshot.preview_items[0]
     assert item.name == "alpha/one.md"
     assert item.target_label == "Existing note: Existing title (version 7)."
-    assert "-Old body" in item.content_diff
-    assert "+Body" in item.content_diff
-    assert len(item.content_diff) <= 1_600
-
-
-@pytest.mark.asyncio
-async def test_large_review_diff_bounds_inputs_and_marks_truncated_preview(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    source = tmp_path / "one.md"
-    plan = _plan(source)
-    plan = replace(
-        plan,
-        items=(
-            replace(
-                plan.items[0],
-                payloads=(
-                    replace(plan.items[0].payloads[0], content="new\n" * 100_000),
-                ),
-                match=ImportMatch(
-                    kind=ImportMatchKind.EXACT,
-                    note_id="note-1",
-                    note_version=7,
-                ),
-                classification=ImportClassification.CHANGED_REPEAT,
-                allowed_actions=(
-                    ImportAction.SKIP,
-                    ImportAction.CREATE_NEW,
-                    ImportAction.UPDATE_EXISTING,
-                ),
-                # task-32262: the diff is shown on the row it describes --
-                # the one replacing an existing note's content.
-                selected_action=ImportAction.UPDATE_EXISTING,
-                replace_content=True,
-            ),
-        ),
-    )
-    observed: list[tuple[int, int]] = []
-    real_diff = difflib.unified_diff
-
-    def bounded_diff(before, after, *args, **kwargs):
-        observed.append((sum(map(len, before)), sum(map(len, after))))
-        return real_diff(before, after, *args, **kwargs)
-
-    monkeypatch.setattr(controller_module.difflib, "unified_diff", bounded_diff)
-    controller = _controller(
-        plan=plan,
-        calls=[],
-        repository=_FolderRepository(),
-        review_note_reader=lambda note_id: SimpleNamespace(
-            title="Existing", content="old\n" * 100_000, version=7
-        ),
-    )
-    controller.begin_selection()
-    controller.accept_selected_path(source, is_folder=False)
-    controller.set_destination("Inbox")
-
-    await controller.check()
-
-    preview = controller.presentation_snapshot.preview_items[0].content_diff
-    assert observed and max(observed[0]) <= 16_000
-    assert len(preview) <= 1_600
-    assert "Diff preview truncated" in preview
+    assert item.effect_summary == "Keep existing content."
+    assert item.membership_summary == "Folder placement: add Inbox."
 
 
 @pytest.mark.asyncio
@@ -463,15 +418,17 @@ async def test_duplicate_execution_admission_runs_once_and_survives_outer_cancel
     controller.set_destination("Inbox")
     await controller.check()
     started = asyncio.Event()
-    release = asyncio.Event()
+    release = threading.Event()
+    loop = asyncio.get_running_loop()
     execute_count = 0
 
     class GatedExecutor:
-        async def execute_async(self, approved, *, cancel_event, progress_callback):
+        def execute(self, approved, *, cancel_event, progress_callback, on_admitted):
             nonlocal execute_count
             execute_count += 1
-            started.set()
-            await release.wait()
+            on_admitted(str(uuid4()))
+            loop.call_soon_threadsafe(started.set)
+            assert release.wait(5)
             return replace(_receipt(), approval_id=approved.approval_id)
 
     controller._executor_factory = lambda *args: GatedExecutor()
@@ -483,7 +440,9 @@ async def test_duplicate_execution_admission_runs_once_and_survives_outer_cancel
     await wait_for_signal(started, what="note import execution start")
     admitted.cancel()
     release.set()
-    await admitted
+    with pytest.raises(asyncio.CancelledError):
+        await admitted
+    await asyncio.shield(controller._execution)
 
     assert execute_count == 1
     assert controller.snapshot.phase.value == "receipt"
@@ -564,11 +523,20 @@ async def test_duplicate_retry_admission_keeps_one_to_thread_call_running(
     retry_count = 0
 
     class GatedRetryExecutor:
-        def retry_failed(self, approved, *, cancel_event, progress_callback):
+        def retry_failed(
+            self,
+            approved,
+            *,
+            cancel_event,
+            progress_callback,
+            expected_session_id,
+            on_admitted,
+        ):
             nonlocal retry_count
             retry_count += 1
             started.set()
-            release.wait()
+            assert release.wait(5)
+            on_admitted(expected_session_id)
             return replace(_receipt(), approval_id=approved.approval_id)
 
     controller._executor_factory = lambda *args: GatedRetryExecutor()
@@ -577,10 +545,12 @@ async def test_duplicate_retry_admission_keeps_one_to_thread_call_running(
 
     assert admitted is not None
     assert duplicate is None
-    await asyncio.to_thread(started.wait)
+    assert await asyncio.to_thread(started.wait, 5)
     admitted.cancel()
     release.set()
-    await admitted
+    with pytest.raises(asyncio.CancelledError):
+        await admitted
+    await asyncio.shield(controller._execution)
 
     assert retry_count == 1
     assert controller.snapshot.phase.value == "receipt"
@@ -604,12 +574,11 @@ async def test_executor_failure_restores_review_with_bounded_recovery_copy(
     controller.set_destination("Inbox")
     await controller.check()
 
-    with pytest.raises(RuntimeError):
-        await controller.approve_and_execute()
+    await controller.approve_and_execute()
 
     assert controller.snapshot.phase.value == "review"
     assert controller.presentation_snapshot.status_line == (
-        "Import could not start or finish safely. Review the plan and try again."
+        "Import did not start. Review the plan and try again."
     )
     assert "private path" not in repr(controller.presentation_snapshot)
 
@@ -691,11 +660,10 @@ async def test_executor_construction_failure_restores_review_and_clears_cancel(
         raise RuntimeError("private authority detail")
 
     controller._executor_factory = unavailable
-    with pytest.raises(RuntimeError):
-        await controller.approve_and_execute()
+    await controller.approve_and_execute()
 
     assert controller.snapshot.phase.value == "review"
-    assert controller._cancel_event is None
+    assert controller._attempt is None
     assert "private authority" not in repr(controller.presentation_snapshot)
 
 
@@ -713,15 +681,17 @@ async def test_cancel_sets_the_executor_event_and_waits_for_partial_receipt(
     controller.set_destination("Inbox")
     await controller.check()
     started = asyncio.Event()
-    release = asyncio.Event()
+    release = threading.Event()
+    loop = asyncio.get_running_loop()
     passed_cancel_event = None
 
     class GatedExecutor:
-        async def execute_async(self, approved, *, cancel_event, progress_callback):
+        def execute(self, approved, *, cancel_event, progress_callback, on_admitted):
             nonlocal passed_cancel_event
             passed_cancel_event = cancel_event
-            started.set()
-            await release.wait()
+            on_admitted(str(uuid4()))
+            loop.call_soon_threadsafe(started.set)
+            assert release.wait(5)
             return replace(_receipt(), approval_id=approved.approval_id)
 
     controller._executor_factory = lambda *args: GatedExecutor()
@@ -866,9 +836,7 @@ async def test_group_action_refuses_a_classification_it_cannot_name(
     with pytest.raises(ValueError):
         controller.set_group_action("not-a-classification", "skip")
 
-    assert [
-        item.selected_action for item in controller.snapshot.plan.items
-    ] == before
+    assert [item.selected_action for item in controller.snapshot.plan.items] == before
 
 
 @pytest.mark.asyncio
@@ -984,103 +952,282 @@ async def test_a_detected_collision_opens_with_the_safe_default_selected(
     assert projected.can_import is True
 
 
-# --- task-32262 AC#2, second clause: one comparison basis ------------------
-
-
-def _linked_update_plan(source: Path) -> NoteImportPlan:
-    """One UPDATE_EXISTING + replace_content row whose source carries links."""
-    base = _plan(source)
-    item = replace(
-        base.items[0],
-        payloads=(
-            ParsedNotePayload(
-                title="Index",
-                content=(
-                    "See [[Meeting notes]] and [[Meeting notes|the minutes]] "
-                    "and `[[Meeting notes]]`.\n"
+def _with_update_target(plan: NoteImportPlan) -> NoteImportPlan:
+    item = plan.items[0]
+    return replace(
+        plan,
+        items=(
+            replace(
+                item,
+                classification=ImportClassification.CHANGED_REPEAT,
+                match=ImportMatch(
+                    kind=ImportMatchKind.EXACT, note_id="note-1", note_version=7
                 ),
-                wikilinks=("Meeting notes",),
+                allowed_actions=(*item.allowed_actions, ImportAction.UPDATE_EXISTING),
             ),
         ),
-        match=ImportMatch(
-            kind=ImportMatchKind.EXACT, note_id="note-1", note_version=7
+    )
+
+
+async def _folder_only_review(plan: NoteImportPlan, *, as_folder: bool = False):
+    calls = []
+    controller = _controller(
+        plan=plan,
+        calls=calls,
+        repository=_FolderRepository(),
+        review_note_reader=lambda _note_id: SimpleNamespace(
+            title="Existing", content="Existing body", version=7
         ),
-        classification=ImportClassification.CHANGED_REPEAT,
-        allowed_actions=(
-            ImportAction.SKIP,
-            ImportAction.CREATE_NEW,
+    )
+    controller._apply_override = note_import_planner.apply_item_override
+    controller._analyze_collision = note_import_planner.analyze_root_collision
+    controller._resolve_collision = note_import_planner.resolve_root_collision
+    controller.begin_selection()
+    selection = plan.items[0].source.source_path
+    controller.accept_selected_path(
+        selection.parent if as_folder else selection, is_folder=as_folder
+    )
+    if not as_folder:
+        controller.set_destination("Inbox")
+    await controller.check()
+    return controller, calls
+
+
+@pytest.mark.asyncio
+async def test_folder_only_update_uses_the_reviewed_membership(tmp_path: Path) -> None:
+    draft = _with_update_target(_plan(tmp_path / "one.md"))
+    controller, _calls = await _folder_only_review(draft)
+    item = draft.items[0]
+    controller.set_item_action(item.item_id, ImportAction.SKIP.value)
+    controller.set_item_action(item.item_id, ImportAction.UPDATE_EXISTING.value)
+
+    chosen = controller.snapshot.plan.items[0]
+    assert chosen.selected_action is ImportAction.UPDATE_EXISTING
+    assert (chosen.replace_content, chosen.add_membership) == (False, True)
+    assert chosen.memberships == item.memberships
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("durable", "admitted", "phase", "action"),
+    [
+        ("absent", False, "review", ""),
+        ("absent", True, "interrupted", "Retry recovery"),
+        ("unreadable", False, "interrupted", "Retry recovery"),
+        ("running", True, "interrupted", "Retry unfinished items"),
+        ("all_settled", True, "interrupted", "Finish recovery"),
+        ("completed", True, "receipt", ""),
+        ("cancelled", True, "receipt", "Retry unfinished items"),
+        ("needs_attention", True, "receipt", "Retry 1 failure"),
+    ],
+)
+async def test_interrupted_execution_follows_exact_durable_outcome(
+    tmp_path: Path,
+    durable: str,
+    admitted: bool,
+    phase: str,
+    action: str,
+) -> None:
+    from tldw_chatbook.Notes.note_import_receipts import VerifiedImportReceipt
+
+    controller, calls = await _folder_only_review(_plan(tmp_path / "private-name.md"))
+    session_id = str(uuid4())
+    reads = []
+
+    def inspect(approved):
+        reads.append(approved)
+        if durable == "absent":
+            return None
+        if durable == "unreadable":
+            raise RuntimeError("private ledger material")
+        state = (
+            ImportSessionState.RUNNING
+            if durable == "all_settled"
+            else ImportSessionState(durable)
+        )
+        settled = durable in {"completed", "all_settled", "needs_attention"}
+        receipt = ImportExecutionReceipt(
+            approval_id=approved.approval_id,
+            state=state,
+            total=1,
+            completed=int(settled),
+            imported=int(settled and durable != "needs_attention"),
+            updated=0,
+            skipped=0,
+            failed=int(durable == "needs_attention"),
+            retryable=int(durable == "needs_attention"),
+        )
+        return VerifiedImportReceipt(session_id, receipt)
+
+    class BrokenExecutor:
+        def execute(self, approved, *, on_admitted, **_kwargs):
+            if admitted:
+                on_admitted(session_id)
+            raise RuntimeError("private target material")
+
+    controller._binding.receipts.inspect_approved_read_only = inspect
+    controller._executor_factory = lambda *_: BrokenExecutor()
+    await controller.approve_and_execute()
+    assert len(reads) == 1
+    assert controller.snapshot.phase.value == phase
+    assert controller.presentation_snapshot.retry_label == action
+    original_approval = next(
+        call[2] for call in calls if isinstance(call, tuple) and call[0] == "approve"
+    )
+    assert reads[0] is original_approval
+    if phase != "review":
+        assert controller.snapshot.approved_plan is original_approval
+        projected = controller.presentation_snapshot
+        assert projected.selected_names == () and projected.preview_items == ()
+        assert "private" not in repr(projected)
+    if phase == "interrupted":
+        with pytest.raises(ValueError, match="Resolve the current import"):
+            controller.clear_selection()
+        if action == "Retry recovery":
+            await controller.retry_failed()
+            assert reads == [original_approval, original_approval]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("substitution", ["destructive_draft", "other_plan"])
+async def test_substituted_approval_cannot_start_execution(
+    tmp_path: Path, substitution: str
+) -> None:
+    draft = _with_update_target(_plan(tmp_path / "one.md"))
+    controller, calls = await _folder_only_review(draft)
+    if substitution == "destructive_draft":
+        bad_plan = note_import_planner.apply_item_override(
+            draft,
+            draft.items[0].item_id,
             ImportAction.UPDATE_EXISTING,
-        ),
-        selected_action=ImportAction.UPDATE_EXISTING,
-        replace_content=True,
-    )
-    return replace(base, items=(item,))
+            replace_content=True,
+        )
+        controller._state = replace(controller.snapshot, plan=bad_plan)
+    else:
+        controller._approve = lambda plan: approve_note_import_plan(replace(plan))
 
-
-def _stored_body(extra: str = "") -> str:
-    """The same note as this importer stores it: links already rewritten."""
-    return (
-        "See [[Meeting notes|2026 Q3 Meeting notes]](note://1111) and "
-        "[[Meeting notes|the minutes]](note://1111) and `[[Meeting notes]]`.\n"
-        f"{extra}"
+    with pytest.raises(ValueError, match="Import approval"):
+        controller.admit_execution(retry=False)
+    assert not any(
+        call[0] in {"execute", "retry"} for call in calls if isinstance(call, tuple)
     )
 
 
 @pytest.mark.asyncio
-async def test_an_unchanged_source_shows_no_diff_against_its_stored_note(
-    tmp_path: Path,
-) -> None:
-    """The two sides of the diff must speak one spelling (task-32262 AC#2).
+@pytest.mark.parametrize("renamed", [False, True])
+async def test_reopened_collision_matches_the_effective_root(renamed: bool) -> None:
+    draft = _with_update_target(_directory_plan())
+    item_id = draft.items[0].item_id
+    if not renamed:
+        draft = note_import_planner.apply_item_override(
+            draft, item_id, ImportAction.SKIP
+        )
+    controller, _calls = await _folder_only_review(draft, as_folder=True)
+    if renamed:
+        controller.set_collision_name("Reviewed root")
+        controller.set_collision_choice("renamed_root")
+        controller.set_item_action(item_id, "skip")
+    controller.set_item_action(item_id, "update_existing")
 
-    `before` is the stored note, whose links this importer rewrote; `after` is
-    the raw file, which still says `[[target]]`. Every line carrying a link
-    therefore read as changed when nothing had changed at all.
-    """
-    source = tmp_path / "one.md"
-    source.write_text("# One\nBody", encoding="utf-8")
-    controller = _controller(
-        plan=_linked_update_plan(source),
-        calls=[],
-        repository=_FolderRepository(),
-        review_note_reader=lambda note_id: SimpleNamespace(
-            title="Index", content=_stored_body(), version=7
-        ),
-    )
-    controller.begin_selection()
-    controller.accept_selected_path(source, is_folder=False)
-    controller.set_destination("Inbox")
-
-    await controller.check()
-
-    assert controller.presentation_snapshot.preview_items[0].content_diff == ""
+    expected = "Reviewed root" if renamed else "Inbox (2)"
+    assert expected in controller.presentation_snapshot.collision_reason
+    assert controller.snapshot.plan.proposed_folder_paths == ((expected,),)
 
 
 @pytest.mark.asyncio
-async def test_a_changed_source_still_shows_only_its_real_change(
+async def test_retry_inspection_press_cannot_authorize_writes_after_readback(
     tmp_path: Path,
 ) -> None:
-    """Normalising the link spelling must not hide a genuine edit."""
-    source = tmp_path / "one.md"
-    source.write_text("# One\nBody", encoding="utf-8")
-    controller = _controller(
-        plan=_linked_update_plan(source),
-        calls=[],
-        repository=_FolderRepository(),
-        review_note_reader=lambda note_id: SimpleNamespace(
-            title="Index",
-            content=_stored_body("A line only the stored note has.\n"),
-            version=7,
-        ),
+    from tldw_chatbook.Notes.note_import_receipts import VerifiedImportReceipt
+
+    controller, calls = await _folder_only_review(_plan(tmp_path / "one.md"))
+    session_id = _Executor.session_id
+    observe = []
+
+    def inspect(approved):
+        observe.append(approved)
+        if len(observe) == 1:
+            raise OSError("Readback unavailable")
+        return VerifiedImportReceipt(
+            session_id,
+            replace(
+                _receipt(),
+                approval_id=approved.approval_id,
+                state=ImportSessionState.RUNNING,
+                completed=0,
+                imported=0,
+            ),
+        )
+
+    class Broken:
+        def execute(self, approved, *, on_admitted, **_kwargs):
+            on_admitted(session_id)
+            raise OSError("Interrupted")
+
+    real_factory = controller._executor_factory
+    controller._executor_factory = lambda *_: Broken()
+    controller._binding.receipts.inspect_approved_read_only = inspect
+    await controller.approve_and_execute()
+    approved = controller.snapshot.approved_plan
+    inspect_revision = controller.presentation_snapshot.command_revision
+    inspect_wait = controller.admit_execution(
+        retry=True, expected_revision=inspect_revision
     )
-    controller.begin_selection()
-    controller.accept_selected_path(source, is_folder=False)
-    controller.set_destination("Inbox")
+    assert inspect_wait is not None
+    await inspect_wait
+    assert controller.presentation_snapshot.retry_label == "Retry unfinished items"
+    assert (
+        controller.presentation_snapshot.receipt_detail
+        == "0 of 1 planned change accounted for."
+    )
 
-    await controller.check()
+    controller._executor_factory = real_factory
+    assert (
+        controller.admit_execution(retry=True, expected_revision=inspect_revision)
+        is None
+    )
+    assert not any(isinstance(call, tuple) and call[0] == "retry" for call in calls)
+    resumed = controller.admit_execution(
+        retry=True, expected_revision=controller.presentation_snapshot.command_revision
+    )
+    assert resumed is not None
+    await resumed
+    assert controller.snapshot.approved_plan is approved
+    assert controller.snapshot.receipt.imported == 1
 
-    diff = controller.presentation_snapshot.preview_items[0].content_diff
-    assert "-A line only the stored note has." in diff
-    # The rewritten links are the same note on both sides, so no line that
-    # merely carries one is reported.
-    assert "[[Meeting notes|the minutes]]" not in diff
-    assert "note://" not in diff
+
+@pytest.mark.asyncio
+async def test_shutdown_join_survives_repeated_waiter_cancellation(
+    tmp_path: Path,
+) -> None:
+    controller, _ = await _folder_only_review(_plan(tmp_path / "one.md"))
+    reached, release = threading.Event(), threading.Event()
+
+    class Held:
+        def execute(self, approved, *, on_admitted, cancel_event, **_kwargs):
+            on_admitted(_Executor.session_id)
+            reached.set()
+            assert release.wait(8)
+            assert cancel_event.is_set()
+            return replace(_receipt(), approval_id=approved.approval_id)
+
+    controller._executor_factory = lambda *_: Held()
+    started = controller.admit_execution(retry=False)
+    assert started is not None
+    shutdown = None
+    try:
+        assert await asyncio.to_thread(reached.wait, 5)
+        stop = controller._attempt.stop
+        shutdown = asyncio.create_task(controller.shutdown())
+        assert await asyncio.to_thread(stop.wait, 5)
+        for _ in range(2):
+            shutdown.cancel()
+            await asyncio.sleep(0)
+            assert not shutdown.done()
+            assert not controller._execution.done()
+    finally:
+        release.set()
+    with pytest.raises(asyncio.CancelledError):
+        await shutdown
+    await started
+    assert controller.snapshot.approved_plan is None

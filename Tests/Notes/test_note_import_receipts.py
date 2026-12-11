@@ -62,6 +62,24 @@ _PRIVATE_TEMPLATE = "Private journal template"
 _RAW_EXCEPTION = "raw exception /private/alice/Project/notes.json"
 
 
+@pytest.fixture(autouse=True)
+def close_fixture_receipt_owners(monkeypatch: pytest.MonkeyPatch):
+    """Retire this test's finite ledger handles even after assertion failures."""
+    owners = []
+    initialize = NoteImportReceiptRepository.__init__
+
+    def track(repository, database_path):
+        initialize(repository, database_path)
+        owners.append(repository)
+
+    monkeypatch.setattr(NoteImportReceiptRepository, "__init__", track)
+    try:
+        yield
+    finally:
+        for repository in reversed(owners):
+            repository._store.close()
+
+
 def test_public_effect_api_exposes_semantic_categories_and_lightweight_batch_result() -> (
     None
 ):
@@ -502,7 +520,8 @@ def test_notes_sync_state_path_is_profile_local_and_not_a_generic_database_path(
         Path(__file__).parents[2] / "tldw_chatbook/Chatbooks/database_paths.py"
     ).read_text(encoding="utf-8")
     settings_backup = (
-        Path(__file__).parents[2] / "tldw_chatbook/UI/Tools_Settings_Window.py"
+        Path(__file__).parents[2]
+        / "tldw_chatbook/Backup_Recovery/settings_backup_helpers.py"
     ).read_text(encoding="utf-8")
     for source in (generic_paths, settings_backup):
         assert "get_notes_sync_state_db_path" not in source
@@ -795,6 +814,47 @@ def test_read_only_prior_observation_lookup_does_not_create_a_missing_database(
     assert not database.exists()
 
 
+def test_recovery_inspection_returns_absence_without_creating_a_ledger(
+    tmp_path: Path,
+) -> None:
+    repository = _repository(tmp_path)
+    assert repository.inspect_approved_read_only(_approved()) is None
+    assert not repository.db_path.exists()
+
+
+def test_recovery_inspection_proves_exact_approval_and_reads_wal(tmp_path: Path) -> None:
+    repository = _repository(tmp_path)
+    approved = _approved()
+    session = repository.begin(approved, batch_size=25)
+    before = repository.db_path.read_bytes()
+    repository.transition_session(approved.approval_id, ImportSessionState.RUNNING)
+    assert repository.db_path.read_bytes() == before
+    observed = repository.inspect_approved_read_only(approved)
+    assert observed.session_id == session.session_id
+    assert observed.receipt.state is ImportSessionState.RUNNING
+    assert repository.db_path.read_bytes() == before
+    with pytest.raises(ImportReceiptConflictError):
+        repository.inspect_approved_read_only(_approved(content="Different text"))
+    absent = approve_note_import_plan(approved.plan)
+    assert repository.inspect_approved_read_only(absent) is None
+
+
+def test_recovery_inspection_does_not_treat_foreign_schema_as_absent(
+    tmp_path: Path,
+) -> None:
+    repository = _repository(tmp_path)
+    with repository.db_path.open("xb"):
+        pass
+    repository.db_path.chmod(0o600)
+    assert repository.inspect_approved_read_only(_approved()) is None
+    with sqlite3.connect(repository.db_path) as connection:
+        connection.execute("CREATE TABLE foreign_objects (value TEXT)")
+    before = repository.db_path.read_bytes()
+    with pytest.raises(ImportReceiptError, match="schema"):
+        repository.inspect_approved_read_only(_approved())
+    assert repository.db_path.read_bytes() == before
+
+
 def test_read_only_prior_observation_lookup_leaves_schema_less_database_unchanged(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -870,6 +930,9 @@ def test_read_only_prior_observation_lookup_uses_sqlite_enforced_read_only_mode(
         if read_only:
             with pytest.raises(sqlite3.OperationalError):
                 connection.execute("DELETE FROM import_sessions")
+            # Python's legacy transaction control may start an implicit
+            # transaction before SQLite rejects the write.
+            connection.rollback()
         return connection
 
     monkeypatch.setattr(repository, "_connect", traced_connect)

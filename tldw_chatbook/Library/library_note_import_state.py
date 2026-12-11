@@ -68,6 +68,7 @@ class NoteImportPhase(str, Enum):
     CHECKING = "checking"
     REVIEW = "review"
     IMPORTING = "importing"
+    INTERRUPTED = "interrupted"
     RECEIPT = "receipt"
 
 
@@ -143,6 +144,8 @@ class NoteImportWorkflowSnapshot:
     # note a source creates), while the review counted sources. Keeping the
     # source count is what lets the receipt reconcile the two out loud.
     latest_source_count: int = 0
+    count_only_receipt: bool = False
+    latest_count_only_receipt: bool = False
     cancel_requested: bool = False
     decision_item_ids: frozenset[str] = frozenset()
     collision_rename_input: str = field(default="", repr=False)
@@ -179,6 +182,15 @@ class NoteImportWorkflowSnapshot:
     def approval_blocker(self) -> str:
         if self.phase is not NoteImportPhase.REVIEW or self.plan is None:
             return "Check the selection before importing."
+        if any(
+            item.replace_content
+            or (
+                item.selected_action is ImportAction.UPDATE_EXISTING
+                and (not item.add_membership or not item.memberships)
+            )
+            for item in self.plan.items
+        ):
+            return "Updates can only add folder placement."
         collision = self.plan.root_collision
         if collision is not None and collision.collides and collision.choice is None:
             return "Choose how to handle the folder name collision."
@@ -203,14 +215,18 @@ class NoteImportWorkflowSnapshot:
 
     @property
     def can_retry(self) -> bool:
+        if self.approved_plan is None or self.approved_plan.plan is not self.plan:
+            return False
+        if self.phase is NoteImportPhase.INTERRUPTED:
+            return True
         return bool(
             self.phase is NoteImportPhase.RECEIPT
             and self.receipt is not None
+            and self.receipt.approval_id == self.approved_plan.approval_id
             and (
                 self.receipt.retryable > 0
                 or self.receipt.completed < self.receipt.total
             )
-            and self.approved_plan is not None
         )
 
     @property
@@ -245,22 +261,18 @@ class LibraryNoteImportItemSnapshot:
     can_update: bool = False
     uncertain: bool = False
     confirmed: bool = False
-    replace_content: bool = False
-    add_membership: bool = False
     target_label: str = field(default="", repr=False)
     effect_summary: str = field(default="", repr=False)
     membership_summary: str = field(default="", repr=False)
-    content_diff: str = field(default="", repr=False)
 
 
 @dataclass(frozen=True, slots=True)
 class NoteImportReviewEffect:
-    """Bounded private comparison data for one immutable review item."""
+    """Private target context for one immutable review item."""
 
     item_id: str
     target_title: str = field(default="", repr=False)
     target_version: int | None = None
-    content_diff: str = field(default="", repr=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -308,10 +320,11 @@ class LibraryNoteImportSnapshot:
     skipped_count: int = 0
     skipped_items: tuple[tuple[str, str], ...] = field(default=(), repr=False)
     resolved_links: int = 0
-    #: task-32622 AC#1: how many notes this receipt actually put in the
-    #: Library, so the receipt can offer a way to them instead of ending at
-    #: "esc back to notes" after the biggest thing the user has done.
-    notes_written: int = 0
+    notes_created: int = 0
+    existing_notes_filed: int = 0
+    reopen_label: str = ""
+    inspecting_receipt: bool = False
+    command_revision: int = 0
 
 
 def _review_order(plan: NoteImportPlan | None) -> tuple[ImportPreviewItem, ...]:
@@ -486,6 +499,8 @@ def clear_selection(
         latest_skipped_items=state.latest_skipped_items,
         latest_resolved_links=state.latest_resolved_links,
         latest_dead_embeds=state.latest_dead_embeds,
+        latest_source_count=state.latest_source_count,
+        latest_count_only_receipt=state.latest_count_only_receipt,
         revision=state.revision + 1,
     )
 
@@ -794,6 +809,7 @@ def begin_importing(state: NoteImportWorkflowSnapshot) -> NoteImportWorkflowSnap
         phase=NoteImportPhase.IMPORTING,
         progress=progress,
         cancel_requested=False,
+        revision=state.revision + 1,
     )
 
 
@@ -835,25 +851,66 @@ def request_import_cancellation(
 
 
 def settle_import(
-    state: NoteImportWorkflowSnapshot, receipt: ImportExecutionReceipt
+    state: NoteImportWorkflowSnapshot,
+    receipt: ImportExecutionReceipt,
+    *,
+    recovered: bool = False,
 ) -> NoteImportWorkflowSnapshot:
     if state.phase is not NoteImportPhase.IMPORTING or state.approved_plan is None:
         raise ValueError("An active approved import is required.")
     if receipt.approval_id != state.approved_plan.approval_id:
         raise ValueError("Receipt approval does not match the active import.")
+    if receipt.state in {ImportSessionState.PENDING, ImportSessionState.RUNNING}:
+        raise ValueError("Only a terminal receipt can settle an import.")
+    count_only = recovered or state.count_only_receipt
+    complete = receipt.state is ImportSessionState.COMPLETED and not count_only
     return replace(
         state,
         phase=NoteImportPhase.RECEIPT,
         progress=None,
         receipt=receipt,
         latest_receipt=receipt,
-        latest_skipped_items=_skipped_items(
-            state, min(receipt.skipped, MAX_RECEIPT_SKIPPED_ROWS)
-        ),
-        latest_resolved_links=resolved_wikilink_count(state.approved_plan.plan),
-        latest_dead_embeds=embedded_file_plan_count(state.approved_plan.plan),
+        latest_skipped_items=()
+        if count_only
+        else _skipped_items(state, min(receipt.skipped, MAX_RECEIPT_SKIPPED_ROWS)),
+        latest_resolved_links=resolved_wikilink_count(state.approved_plan.plan)
+        if complete
+        else 0,
+        latest_dead_embeds=embedded_file_plan_count(state.approved_plan.plan)
+        if complete
+        else 0,
         latest_source_count=len(state.approved_plan.plan.items),
+        count_only_receipt=count_only,
+        latest_count_only_receipt=count_only,
         cancel_requested=False,
+        revision=state.revision + 1,
+    )
+
+
+def interrupt_import(
+    state: NoteImportWorkflowSnapshot, receipt: ImportExecutionReceipt | None
+) -> NoteImportWorkflowSnapshot:
+    """Retain the exact approval without granting a fresh review or retry."""
+    approved = state.approved_plan
+    if (
+        state.phase is not NoteImportPhase.IMPORTING
+        or approved is None
+        or approved.plan is not state.plan
+    ):
+        raise ValueError("An active approved import is required.")
+    if receipt is not None and (
+        receipt.approval_id != approved.approval_id
+        or receipt.state not in {ImportSessionState.PENDING, ImportSessionState.RUNNING}
+    ):
+        raise ValueError("Recovery requires an exact nonterminal receipt.")
+    return replace(
+        state,
+        phase=NoteImportPhase.INTERRUPTED,
+        progress=None,
+        receipt=receipt,
+        cancel_requested=False,
+        count_only_receipt=True,
+        revision=state.revision + 1,
     )
 
 
@@ -877,13 +934,14 @@ def begin_retry(state: NoteImportWorkflowSnapshot) -> NoteImportWorkflowSnapshot
         phase=NoteImportPhase.IMPORTING,
         progress=progress,
         cancel_requested=False,
+        revision=state.revision + 1,
     )
 
 
 def revisit_latest_receipt(
     state: NoteImportWorkflowSnapshot,
 ) -> NoteImportWorkflowSnapshot:
-    if state.latest_receipt is None:
+    if not state.can_revisit_receipt:
         raise ValueError("There is no receipt to revisit.")
     return replace(
         state,
@@ -891,6 +949,8 @@ def revisit_latest_receipt(
         receipt=state.latest_receipt,
         progress=None,
         cancel_requested=False,
+        count_only_receipt=state.latest_count_only_receipt,
+        revision=state.revision + 1,
     )
 
 
@@ -899,7 +959,58 @@ def project_library_note_import_snapshot(
 ) -> LibraryNoteImportSnapshot:
     """Project private workflow authority into bounded, path-safe UI copy."""
 
-    effects = {effect.item_id: effect for effect in state.review_effects}
+    if state.phase is NoteImportPhase.INTERRUPTED or (
+        state.count_only_receipt and state.phase is NoteImportPhase.RECEIPT
+    ):
+        receipt = state.receipt
+        status = _receipt_status(receipt)
+        retry = _retry_label(state)
+        if state.phase is NoteImportPhase.INTERRUPTED:
+            status = (
+                "⚠ Import status could not be verified."
+                if receipt is None
+                else "⚠ Import interrupted."
+            )
+        return LibraryNoteImportSnapshot(
+            phase=state.phase.value,
+            status_line=status,
+            selected_names=(),
+            selection_kind="",
+            destination="",
+            preview_items=(),
+            page=1,
+            page_count=1,
+            can_check=False,
+            check_disabled_reason="",
+            can_import=False,
+            import_disabled_reason="",
+            receipt_line=_format_counts(_change_counts(receipt))
+            if receipt is not None
+            else "",
+            receipt_detail=_receipt_detail(
+                receipt,
+                state.latest_source_count
+                if state.phase is NoteImportPhase.RECEIPT
+                else 0,
+            ),
+            retry_available=state.can_retry,
+            retry_label=retry,
+            notes_created=receipt.imported
+            if receipt and state.phase is NoteImportPhase.RECEIPT
+            else 0,
+            existing_notes_filed=receipt.updated
+            if receipt and state.phase is NoteImportPhase.RECEIPT
+            else 0,
+        )
+
+    review = state.phase is NoteImportPhase.REVIEW
+    shows_source = review or state.phase in {
+        NoteImportPhase.SELECT,
+        NoteImportPhase.DESTINATION,
+    }
+    effects = (
+        {effect.item_id: effect for effect in state.review_effects} if review else {}
+    )
     items = tuple(
         LibraryNoteImportItemSnapshot(
             item_id=item.item_id,
@@ -908,6 +1019,7 @@ def project_library_note_import_snapshot(
             action=item.selected_action.value,
             reason=item.reason,
             can_update=ImportAction.UPDATE_EXISTING in item.allowed_actions
+            and bool(item.memberships)
             and item.match is not None
             and item.match.kind
             in {ImportMatchKind.EXACT, ImportMatchKind.USER_CONFIRMED},
@@ -918,16 +1030,13 @@ def project_library_note_import_snapshot(
                 item.match is not None
                 and item.match.kind is ImportMatchKind.USER_CONFIRMED
             ),
-            replace_content=item.replace_content,
-            add_membership=item.add_membership,
             target_label=_target_label(effects.get(item.item_id)),
             effect_summary=_effect_summary(item),
             membership_summary=_membership_summary(item),
-            content_diff=_review_diff(item, effects.get(item.item_id)),
         )
-        for item in state.page.items
+        for item in (state.page.items if review else ())
     )
-    collision = state.plan.root_collision if state.plan is not None else None
+    collision = state.plan.root_collision if review and state.plan is not None else None
     progress = state.progress
     receipt = state.receipt
     if state.phase is NoteImportPhase.CHECKING:
@@ -972,11 +1081,11 @@ def project_library_note_import_snapshot(
         # would overflow every reasonable pane width.
         selected_names=tuple(
             str(path) if state.selection_is_folder else path.name
-            for path in state.selected_paths
+            for path in (state.selected_paths if shows_source else ())
         ),
-        selection_kind=selection_kind,
-        destination=state.destination_input,
-        destination_error=state.destination_error,
+        selection_kind=selection_kind if shows_source else "",
+        destination=state.destination_input if shows_source else "",
+        destination_error=state.destination_error if shows_source else "",
         status_line=status,
         preview_items=items,
         page=state.page.page_number,
@@ -1010,12 +1119,7 @@ def project_library_note_import_snapshot(
         ),
         progress_completed=progress.completed if progress else 0,
         progress_total=progress.total if progress else 0,
-        progress_detail=(
-            f"{progress.imported} imported · {progress.updated} updated · "
-            f"{progress.skipped} skipped · {progress.failed} failed"
-            if progress
-            else ""
-        ),
+        progress_detail=_format_counts(_change_counts(progress)) if progress else "",
         # task-32258: the receipt used to state one outcome three times --
         # "Import completed." in the header, a counted line, then the same
         # counts again in other words. The outcome is stated once, here; the
@@ -1027,22 +1131,34 @@ def project_library_note_import_snapshot(
         skipped_count=receipt.skipped if receipt else 0,
         skipped_items=state.latest_skipped_items if receipt else (),
         resolved_links=state.latest_resolved_links if receipt else 0,
-        notes_written=(receipt.imported + receipt.updated) if receipt else 0,
+        notes_created=receipt.imported if receipt else 0,
+        existing_notes_filed=receipt.updated if receipt else 0,
         retryable_failures=receipt.retryable if receipt else 0,
         retry_available=state.can_retry,
         obsidian_available=state.vault_detected,
         obsidian_mode=state.obsidian_mode,
         obsidian_reason=_obsidian_reason(state),
-        retry_label=(
-            f"Retry {receipt.retryable} "
-            f"{'failure' if receipt.retryable == 1 else 'failures'}"
-            if receipt and receipt.retryable
-            else "Retry unfinished items"
-            if receipt and receipt.completed < receipt.total
-            else ""
-        ),
+        retry_label=_retry_label(state),
         can_cancel=state.can_cancel,
     )
+
+
+def _retry_label(state: NoteImportWorkflowSnapshot) -> str:
+    if not state.can_retry:
+        return ""
+    receipt = state.receipt
+    if state.phase is NoteImportPhase.INTERRUPTED:
+        if receipt is None:
+            return "Retry recovery"
+        if receipt.completed == receipt.total and not receipt.retryable:
+            return "Finish recovery"
+        return "Retry unfinished items"
+    if receipt is not None and receipt.completed < receipt.total:
+        return "Retry unfinished items"
+    if receipt is not None and receipt.retryable:
+        noun = "failure" if receipt.retryable == 1 else "failures"
+        return f"Retry {receipt.retryable} {noun}"
+    return "Retry unfinished items"
 
 
 def _collision_reason(collision: RootCollisionState | None) -> str:
@@ -1076,27 +1192,6 @@ def _target_label(effect: NoteImportReviewEffect | None) -> str:
     return f"Existing note: {title}{version}."
 
 
-def _review_diff(
-    item: ImportPreviewItem,
-    effect: NoteImportReviewEffect | None,
-) -> str:
-    """Return the existing-note diff only where it governs this row's outcome.
-
-    task-32262: the diff compares the stored note to the raw source, while the
-    classification compares this source to the last import of it. On an
-    "Unchanged repeat" row those are different questions, and the answers
-    disagreed on screen -- "Content: no change." printed directly above a diff
-    showing a changed line, because the stored note carries rewritten links the
-    source file does not. The diff is shown on the one row it describes: the
-    one about to replace an existing note's content.
-    """
-    if effect is None or not effect.content_diff:
-        return ""
-    if item.selected_action is not ImportAction.UPDATE_EXISTING:
-        return ""
-    return effect.content_diff if item.replace_content else ""
-
-
 def _membership_summary(item: ImportPreviewItem) -> str:
     if item.selected_action is not ImportAction.UPDATE_EXISTING:
         if item.selected_action is ImportAction.SKIP:
@@ -1127,7 +1222,9 @@ def _effect_summary(item: ImportPreviewItem) -> str:
         return "No change."
     if item.selected_action is ImportAction.CREATE_NEW:
         count = len(item.payloads)
-        titles = ", ".join(_bounded_title(payload.title) for payload in item.payloads[:2])
+        titles = ", ".join(
+            _bounded_title(payload.title) for payload in item.payloads[:2]
+        )
         if count > 2:
             titles = f"{titles}, and {count - 2} more"
         keywords = tuple(
@@ -1136,9 +1233,7 @@ def _effect_summary(item: ImportPreviewItem) -> str:
             )
         )
         links = sum(len(payload.wikilinks) for payload in item.payloads)
-        parts = [
-            f"Create {count} new {'note' if count == 1 else 'notes'}: {titles}"
-        ]
+        parts = [f"Create {count} new {'note' if count == 1 else 'notes'}: {titles}"]
         if keywords:
             shown = ", ".join(keywords[:4])
             if len(keywords) > 4:
@@ -1164,12 +1259,7 @@ def _effect_summary(item: ImportPreviewItem) -> str:
         if embeds:
             parts.append(embeds)
         return f"{' · '.join(parts)}."
-    if not item.replace_content:
-        return "Keep existing content."
-    embeds = _embed_clause(item)
-    return f"Replace existing content · {embeds}." if embeds else (
-        "Replace existing content."
-    )
+    return "Keep existing content."
 
 
 def _embed_clause(item: ImportPreviewItem) -> str:
@@ -1192,8 +1282,10 @@ def _embed_clause(item: ImportPreviewItem) -> str:
     if not count:
         return ""
     noun = "embed" if count == 1 else "embeds"
-    return f"{count} {noun} shows as ![[…]] text, not the file" if count == 1 else (
-        f"{count} {noun} show as ![[…]] text, not the files"
+    return (
+        f"{count} {noun} shows as ![[…]] text, not the file"
+        if count == 1
+        else (f"{count} {noun} show as ![[…]] text, not the files")
     )
 
 
@@ -1323,6 +1415,25 @@ def _skipped_items(
     )[:limit]
 
 
+def _change_counts(
+    counts: ImportExecutionProgress | ImportExecutionReceipt,
+) -> tuple[tuple[int, str, str, str], ...]:
+    return (
+        (counts.imported, "note", "notes", "created"),
+        (counts.updated, "existing note", "existing notes", "filed"),
+        (counts.skipped, "file", "files", "skipped"),
+        (counts.failed, "file", "files", "failed"),
+    )
+
+
+def _format_counts(counts: tuple[tuple[int, str, str, str], ...]) -> str:
+    return " · ".join(
+        f"{count} {singular if count == 1 else plural} {verb}"
+        for count, singular, plural, verb in counts
+        if count
+    )
+
+
 def _receipt_outcome(
     receipt: ImportExecutionReceipt | None,
     resolved_links: int = 0,
@@ -1347,10 +1458,7 @@ def _receipt_outcome(
     # visible link rows were nowhere near 54, so the number read as either a
     # different thing or the same thing twice (B cap 25, A cap 22).
     counts = (
-        (receipt.imported, "note", "notes", "created"),
-        (receipt.updated, "note", "notes", "updated"),
-        (receipt.skipped, "file", "files", "skipped"),
-        (receipt.failed, "file", "files", "failed"),
+        *_change_counts(receipt),
         # task-32178/task-32622: Obsidian links that found a note in the same
         # batch, now named as what they are -- they are counted per link
         # occurrence, across every note the batch creates.
@@ -1365,12 +1473,7 @@ def _receipt_outcome(
         # ![[…]] syntax on screen.
         (dead_embeds, "embedded file", "embedded files", "left as text"),
     )
-    parts = [
-        f"{count} {singular if count == 1 else plural} {verb}"
-        for count, singular, plural, verb in counts
-        if count
-    ]
-    return " · ".join(parts or ["Nothing changed"])
+    return _format_counts(counts) or "Nothing changed"
 
 
 def _receipt_detail(
@@ -1389,6 +1492,9 @@ def _receipt_detail(
     """
     if receipt is None:
         return ""
+    if receipt.state in {ImportSessionState.PENDING, ImportSessionState.RUNNING}:
+        unit = "planned change" if receipt.total == 1 else "planned changes"
+        return f"{receipt.completed} of {receipt.total} {unit} accounted for."
     caveat = (
         "Cancelled. Finished items were not rolled back."
         if receipt.state is ImportSessionState.CANCELLED

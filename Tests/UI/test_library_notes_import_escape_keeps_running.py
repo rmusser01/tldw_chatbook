@@ -58,7 +58,7 @@ from tldw_chatbook.Notes.note_import_executor import (
 )
 from tldw_chatbook.Notes.Notes_Library import NotesInteropService
 from tldw_chatbook.Notes.notes_scope_service import NotesScopeService
-from tldw_chatbook.UI.Screens import library_screen as library_screen_module
+from tldw_chatbook.UI.Library_Modules import library_note_import_wiring
 from tldw_chatbook.UI.Library_Modules.library_skills_browse_controller import (
     LibrarySkillsBrowseController,
 )
@@ -139,7 +139,7 @@ class _Profile:
             folder_repository=folders,
         )
         monkeypatch.setattr(
-            library_screen_module,
+            library_note_import_wiring,
             "get_notes_sync_state_db_path",
             lambda: tmp_path / "import-receipts.sqlite",
         )
@@ -382,7 +382,7 @@ async def test_escape_during_an_import_keeps_it_running(
             )
             assert controller.snapshot.phase is NoteImportPhase.IMPORTING
             assert controller.snapshot.cancel_requested is False
-            cancel_event = controller._cancel_event  # noqa: SLF001
+            cancel_event = controller._attempt.stop  # noqa: SLF001
             assert cancel_event is not None and not cancel_event.is_set()
 
             # T10-c: re-entry while it still runs shows the running import.

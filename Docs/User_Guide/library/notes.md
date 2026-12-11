@@ -1210,16 +1210,12 @@ for a CSV), so a 200-note export does not have to be bisected by hand. The
 whole file is refused, not partly imported: fix the named record and import
 again. A structured source states how many notes it will
 create, so a two-row CSV reads "create 2 new notes". You can still skip an
-item, create a new note, or, when an existing match is authorized, update its
-content and/or add its folder placement; **Confirm this match**, **Replace note
-content** and **Add folder placement** sit on their own line under the row, so
-they stay reachable in a narrow pane. **Update existing** works on an unchanged
-repeat too — it replaces the note's content and leaves its folder placement
-alone. The difference between the stored note and the file is shown on the one
-row that would write it: choose **Update existing** with **Replace note
-content** to see it. A row that says "No change." never carries a
-diff, because the two answer different questions — whether this *file* changed
-since it was last imported, and whether the *note* now differs from it. Uncertain matches must be confirmed. If
+item, create a new note, or select **Update existing** to add the reviewed
+folder placement to a matched note. This is folder-only: it leaves the note's
+title, content, and other placements intact. Choose **Create new** if you want
+to keep a file's changed content. Unchanged files still default to **Skip**;
+filing a match does not change what counts as an unchanged file next time.
+For uncertain matches, use **Confirm this match** before filing. If
 the imported top-level folder already exists, the review opens with the
 non-destructive default already chosen — a unique sibling — and says where the
 notes will go ("A folder with this name already exists. These notes will go
@@ -1251,20 +1247,28 @@ reason. The links figure counts every `[[link]]` that found a note the same
 batch created, across all of them, which is why it can be larger than the
 number of notes that carry one. When the batch imported notes containing
 Obsidian embeds, the receipt says so too ("3 embedded files left as text").
-The receipt's own action, **View N imported notes**, takes you to the Notes
-list with the import's destination folder opened and its first imported
-note focused and in view. If that note can no longer be found, focus lands
-where leaving Import once does: on the first note row. A key or click of
-yours before the note opens keeps focus where you put it. A file the app skipped for you — an unchanged repeat, an empty or
+The receipt counts created notes separately from existing notes filed.
+**View N imported notes** opens the destination and focuses the first note
+created, unless you already moved focus or the note can no longer be found.
+For filed-only and recovery receipts, **View Notes** returns to the normal
+Notes list without revealing a particular note.
+A file the app skipped for you — an unchanged repeat, an empty or
 unsupported source — keeps its own reason there; only a row you set to Skip
 yourself reads "Skipped by you." A partial receipt states what finished. Retryable failures show
 **Retry N failures**; a cancelled batch with unfinished items shows **Retry
 unfinished items**. **‹ Notes** or Escape may hide a running import without
-stopping it; the list then offers **View import** or **Continue import** until
-it settles, and **View import** reopens the running import with its progress
+stopping it; **View import** reopens the running import with its progress
 and **Cancel import**. Focus lands on the progress, not on **Cancel import**,
 so pressing Enter there does not stop the import; **Cancel import** is one Tab
-away. **Last import** reopens the same-session receipt afterward.
+away. If execution is interrupted, open **Recover import**. **Retry recovery**
+checks the saved receipt without applying changes; once verified, **Retry
+unfinished items** resumes the same approval, or **Finish recovery** settles
+it if all planned changes already landed. A verified finished result opens its
+receipt directly. Recovery shows counts without source names and is available
+only while this Chatbook session is open. **Last import** reopens the latest
+receipt from that session.
+Backups include the imported notes and their placements. The import receipt
+stays on this device and does not grant permission to resume after a restart.
 
 #### Obsidian vaults
 
@@ -1377,8 +1381,9 @@ stayed as text and are not counted.
 3. Click **Check selection** and review classifications, actions, matches, and
    any top-level folder collision. For an Obsidian vault, check the
    **Obsidian vault** toggle first — see "Obsidian vaults" above.
-4. Click **Import selected items**. You can cancel cooperatively, retry work
-   identified by the receipt, or return to Notes and reopen **Last import**.
+4. Click **Import selected items**. You can cancel after the current item,
+   recover the same approval if interrupted, or reopen **Last import** after
+   the run settles.
 
 #### The same import, keyboard only
 

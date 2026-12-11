@@ -1025,7 +1025,10 @@ _BUDGETS: dict[str, int] = {
     # (+15), a BEHAVIOUR ADD -- `set_obsidian_mode` (6 lines) plus the
     # vault-detection flag and the two `obsidian_mode` arguments threaded
     # through `_plan_selection`/`check`.
-    "tldw_chatbook/UI/Library_Modules/library_note_import_controller.py": 793,
+    # 2026-12-11, TASK-21533: app-scoped attempt/visit coordination, retained
+    # review and interruption transitions; native work is in the recovery
+    # helper and old replacement-diff controls were removed. 793 -> 1057.
+    "tldw_chatbook/UI/Library_Modules/library_note_import_controller.py": 1057,
     # 2026-09-11, task-32243 (refused Check names its reason): 2023 -> 2024
     # (+1), and that one line is the `check_failure_line` import. The refusal
     # copy table and its two helpers live in

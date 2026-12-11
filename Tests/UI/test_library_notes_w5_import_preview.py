@@ -302,7 +302,7 @@ def _receipt_snapshot(*, notes_written: int):
         can_import=False,
         import_disabled_reason="",
         receipt_line=f"{notes_written} notes created",
-        notes_written=notes_written,
+        notes_created=notes_written,
     )
 
 
@@ -854,7 +854,7 @@ async def test_the_receipt_offers_a_way_to_the_notes_it_created():
     async with app.run_test(size=(80, 24)) as pilot:
         await pilot.pause()
         button = app.query_one("#note-import-view-notes", Button)
-        assert "54" in str(button.label)
+        assert str(button.label) == "View Notes"
         button.press()
         await pilot.pause()
 

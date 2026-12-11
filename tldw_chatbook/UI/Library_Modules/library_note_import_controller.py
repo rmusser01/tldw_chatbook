@@ -3,9 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-import difflib
 import inspect
-import threading
 from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
@@ -13,6 +11,7 @@ from typing import Any
 
 from loguru import logger
 
+from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
 from tldw_chatbook.Library.library_note_import_state import (
     NoteImportPhase,
     NoteImportReviewEffect,
@@ -24,6 +23,7 @@ from tldw_chatbook.Library.library_note_import_state import (
     begin_retry,
     clear_selection,
     initial_note_import_snapshot,
+    interrupt_import,
     project_library_note_import_snapshot,
     request_import_cancellation,
     revisit_latest_receipt,
@@ -37,6 +37,10 @@ from tldw_chatbook.Library.library_note_import_state import (
     vault_recognition_line,
 )
 from tldw_chatbook.Notes.note_import_discovery import folder_is_obsidian_vault
+from tldw_chatbook.Notes.note_import_execution_models import (
+    ApprovedNoteImportPlan,
+    ImportSessionState,
+)
 from tldw_chatbook.Notes.note_import_executor import LocalNoteImportTarget
 from tldw_chatbook.Notes.note_folder_models import (
     FolderValidationError,
@@ -46,8 +50,21 @@ from tldw_chatbook.Notes.note_import_plan_models import (
     ImportAction,
     ImportBounds,
     ImportClassification,
+    NoteImportPlan,
     RootCollisionChoice,
-    wikilink_only,
+    RootCollisionState,
+    planned_plan_change_count,
+)
+from tldw_chatbook.Notes.note_import_planner import reopen_root_collision
+from tldw_chatbook.Notes.note_import_receipts import VerifiedImportReceipt
+from .library_note_import_recovery import (
+    ImportAttempt,
+    ImportBinding,
+    ImportBindingChanged,
+    execute_attempt,
+    inspect_attempt,
+    join_owned,
+    validate_binding,
 )
 
 #: task-32641: the vault-owned folders a reader sees named on the
@@ -84,8 +101,8 @@ class LibraryNoteImportController:
         apply_item_override: Callable[..., Any],
         approve_note_import_plan: Callable[..., Any],
         executor_factory: Callable[[Any, Any, Any], Any],
-        publish_snapshot: Callable[[Any], None],
-        refresh_after_settlement: Callable[[], Any],
+        publish_snapshot: Callable[[Any], None] | None = None,
+        refresh_after_settlement: Callable[[], Any] | None = None,
         review_note_reader: Callable[[str], Any] | None = None,
     ) -> None:
         """Bind the narrow planning/execution seams used by this workflow."""
@@ -104,8 +121,6 @@ class LibraryNoteImportController:
             apply_item_override,
             approve_note_import_plan,
             executor_factory,
-            publish_snapshot,
-            refresh_after_settlement,
         )
         if not all(callable(dependency) for dependency in dependencies):
             raise TypeError("Import controller dependencies must be callable.")
@@ -125,6 +140,16 @@ class LibraryNoteImportController:
         self._executor_factory = executor_factory
         self._publish_snapshot = publish_snapshot
         self._refresh_after_settlement = refresh_after_settlement
+        self._view = object()
+        self._refresh_owed = False
+        self._closed = False
+        self._drain: asyncio.Task[None] | None = None
+        self._reads: set[asyncio.Task[Any]] = set()
+        self._binding: ImportBinding | None = None
+        self._attempt: ImportAttempt | None = None
+        self._execution: asyncio.Task[None] | None = None
+        self._needs_review = False
+        self._approval_review: NoteImportWorkflowSnapshot | None = None
         self._review_note_reader = review_note_reader
 
         self._state = initial_note_import_snapshot()
@@ -134,8 +159,8 @@ class LibraryNoteImportController:
         self._vault_recognition = ""
         self._before_check: NoteImportWorkflowSnapshot | None = None
         self._check_task: asyncio.Task[Any] | None = None
-        self._cancel_event: threading.Event | None = None
         self._existing_top_level_names: tuple[str, ...] = ()
+        self._held_collision: RootCollisionState | None = None
         self._error_message = ""
 
     @property
@@ -147,19 +172,92 @@ class LibraryNoteImportController:
     def presentation_snapshot(self) -> Any:
         """Return the frozen redacted canvas projection."""
         projected = project_library_note_import_snapshot(self._state)
-        if self._vault_recognition:
-            projected = replace(
-                projected, vault_recognition=self._vault_recognition
-            )
-        return (
-            replace(projected, status_line=self._error_message)
-            if self._error_message
-            else projected
+        visible_selection = self._state.phase in {
+            NoteImportPhase.SELECT,
+            NoteImportPhase.DESTINATION,
+        }
+        return replace(
+            projected,
+            vault_recognition=self._vault_recognition if visible_selection else "",
+            status_line=self._error_message or projected.status_line,
+            reopen_label=self.reopen_label,
+            command_revision=self._state.revision,
+            inspecting_receipt=bool(
+                self._attempt is not None
+                and self._attempt.inspect_only
+                and self._state.phase is NoteImportPhase.IMPORTING
+            ),
         )
 
     def publish(self) -> None:
         """Publish the current redacted projection to the screen owner."""
-        self._publish_snapshot(self.presentation_snapshot)
+        if self._publish_snapshot is not None and not self._closed:
+            try:
+                self._publish_snapshot(self.presentation_snapshot)
+            except Exception:  # The observer cannot change a durable outcome.
+                logger.debug("note_import_view_update_failed")
+
+    @property
+    def reopen_label(self) -> str:
+        if self._state.phase is NoteImportPhase.IMPORTING:
+            return "View import"
+        if self._state.phase is NoteImportPhase.INTERRUPTED:
+            return "Recover import"
+        if self._needs_review and self._state.phase is NoteImportPhase.REVIEW:
+            return "Review import"
+        return ""
+
+    @property
+    def selection_locked(self) -> bool:
+        return self._closed or self._state.phase in {
+            NoteImportPhase.IMPORTING,
+            NoteImportPhase.INTERRUPTED,
+        }
+
+    def attach_view(self, publish, refresh) -> object:
+        """Attach presentation for the current Library visit only."""
+        if self._closed:
+            raise RuntimeError("Notes import is closed.")
+        self._view = object()
+        self._publish_snapshot = publish
+        self._refresh_after_settlement = refresh
+        self.publish()
+        return self._view
+
+    def is_current_view(self, token: object) -> bool:
+        return self._view is token and not self._closed
+
+    def detach_view(self, token: object) -> None:
+        """Retire only this visit; approved work continues independently."""
+        if self._view is token:
+            self._view = object()
+            self._publish_snapshot = self._refresh_after_settlement = None
+            self.cancel_check()
+
+    def _require_no_unresolved_import(self) -> None:
+        if self.selection_locked:
+            raise ValueError(
+                "Resolve the current import before changing the selection."
+            )
+
+    def _forget_approval(self) -> None:
+        self._attempt = None
+        self._binding = None
+        self._approval_review = None
+        self._needs_review = False
+
+    def _start_read(self, function, *args) -> asyncio.Task[Any]:
+        task = asyncio.create_task(
+            asyncio.to_thread(run_finite_local_worker, function, *args)
+        )
+        self._reads.add(task)
+        task.add_done_callback(self._read_finished)
+        return task
+
+    def _read_finished(self, task: asyncio.Task[Any]) -> None:
+        self._reads.discard(task)
+        if not task.cancelled():
+            task.exception()  # A cancelled view waiter cannot own this failure.
 
     def begin_selection(self) -> None:
         """Start a new selection while retaining the latest session receipt."""
@@ -188,6 +286,7 @@ class LibraryNoteImportController:
             ValueError: If the selection rules reject the path, such as adding
                 a file to an exclusive folder import.
         """
+        self._require_no_unresolved_import()
         if not isinstance(path, Path):
             raise TypeError("path must be a Path.")
         folder = path.is_dir() if is_folder is None else is_folder
@@ -196,6 +295,8 @@ class LibraryNoteImportController:
         if replace:
             self._state = clear_selection(self._state)
             self._existing_top_level_names = ()
+            self._held_collision = None
+        self._forget_approval()
         # task-32641 AC#3: the recognition belongs to the selection that was
         # scanned. A new pick has not been scanned yet, and last pick's
         # sentence over this pick's folder is worse than no sentence.
@@ -224,14 +325,20 @@ class LibraryNoteImportController:
                 and the sync sides; the AC's other half (already imported)
                 is read here, from Import once's own receipt ledger.
         """
+        if self._closed or self._state.phase not in {
+            NoteImportPhase.SELECT,
+            NoteImportPhase.DESTINATION,
+        }:
+            return
         state = self._state
+        view = self._view
         if not state.selection_is_folder or not state.selected_paths:
             return
         folder = state.selected_paths[0]
         revision = state.revision
         try:
-            line = await asyncio.to_thread(
-                self._recognise_folder, folder, already_synced
+            line = await asyncio.shield(
+                self._start_read(self._recognise_folder, folder, already_synced)
             )
         except Exception:  # noqa: BLE001 - one advisory line, never the flow
             # Metadata only: the thing that failed here is a path.
@@ -239,7 +346,11 @@ class LibraryNoteImportController:
             return
         # The user may have changed or cleared the selection while the scan
         # ran; a sentence about the folder they left is worse than none.
-        if self._state.revision != revision or not self._state.selection_is_folder:
+        if (
+            not self.is_current_view(view)
+            or self._state.revision != revision
+            or self._state.phase is not state.phase
+        ):
             return
         self._vault_recognition = line
         self.publish()
@@ -281,15 +392,23 @@ class LibraryNoteImportController:
         Args:
             enabled: True to read the selection as an Obsidian vault.
         """
+        self._require_no_unresolved_import()
         if type(enabled) is not bool:
             raise TypeError("enabled must be a boolean.")
-        self._state = replace(self._state, obsidian_mode=enabled)
+        if enabled != self._state.obsidian_mode:
+            self._state = replace(
+                self._state, obsidian_mode=enabled, revision=self._state.revision + 1
+            )
         self.publish()
 
     def clear_selection(self) -> None:
         """Drop the current selection without leaving the import workflow."""
+        self._require_no_unresolved_import()
+        self.cancel_check()
+        self._forget_approval()
         self._state = clear_selection(self._state)
         self._existing_top_level_names = ()
+        self._held_collision = None
         self._error_message = ""
         self._vault_recognition = ""
         self.publish()
@@ -315,6 +434,8 @@ class LibraryNoteImportController:
         # unequal to every group and change nothing at all.
         group = ImportClassification(classification)
         selected = ImportAction(action)
+        if selected not in {ImportAction.CREATE_NEW, ImportAction.SKIP}:
+            raise ValueError("Group actions can only create or skip notes.")
         for rendered in self._state.page.items:
             if (
                 rendered.classification is not group
@@ -333,6 +454,7 @@ class LibraryNoteImportController:
 
     def set_destination(self, value: str) -> None:
         """Retain exact destination input and its mutation-free validation."""
+        self._require_no_unresolved_import()
         self._state = set_destination_input(
             self._state,
             value,
@@ -343,38 +465,60 @@ class LibraryNoteImportController:
 
     async def check(self) -> None:
         """Build a read-only review in the exact approved planner sequence."""
+        self._require_no_unresolved_import()
         before = self._state
+        view = self._view
+        checking = begin_checking(before)
         self._error_message = ""
         self._before_check = before
-        self._state = begin_checking(before)
+        self._state = checking
         self.publish()
-        self._check_task = asyncio.current_task()
+        waiter = asyncio.current_task()
+        self._check_task = waiter
+
+        def current() -> bool:
+            return self.is_current_view(view) and self._state is checking
+
         try:
-            plan, names, effects, vault_detected = await asyncio.to_thread(
-                self._plan_selection, before
+            plan, names, effects, vault_detected, binding = await asyncio.shield(
+                self._start_read(self._plan_selection, before)
             )
         except asyncio.CancelledError:
-            self._state = before
-            self.publish()
+            if current():
+                self._state = replace(before, revision=checking.revision + 1)
+                self.publish()
             raise
         except Exception:
-            self._state = before
+            if not current():
+                return
+            self._state = replace(before, revision=checking.revision + 1)
             self._error_message = (
                 "Could not check these sources. Review the selection and try again."
             )
             self.publish()
             raise
         finally:
-            self._check_task = None
-            self._before_check = None
+            if self._check_task is waiter:
+                self._check_task = None
+                self._before_check = None
+        if not current():
+            return
+        self._forget_approval()
+        self._binding = binding
         self._existing_top_level_names = names
+        self._held_collision = plan.root_collision
         self._state = show_review(self._state, plan, review_effects=effects)
         self._state = replace(self._state, vault_detected=vault_detected)
         self.publish()
 
     def _plan_selection(
         self, selected: NoteImportWorkflowSnapshot
-    ) -> tuple[Any, tuple[str, ...], tuple[NoteImportReviewEffect, ...], bool]:
+    ) -> tuple[
+        Any, tuple[str, ...], tuple[NoteImportReviewEffect, ...], bool, ImportBinding
+    ]:
+        binding = ImportBinding(
+            self._database(), self._folder_repository(), self._receipt_repository()
+        )
         discovery = self._discover(
             selected.selected_paths,
             self._bounds,
@@ -390,7 +534,7 @@ class LibraryNoteImportController:
             obsidian_mode=selected.obsidian_mode,
         )
         preliminary = self._classify(batch, self._bounds)
-        observations = self._receipt_repository().prior_observations_for_plan_read_only(
+        observations = binding.receipts.prior_observations_for_plan_read_only(
             preliminary
         )
         plan = self._classify(
@@ -398,10 +542,16 @@ class LibraryNoteImportController:
             self._bounds,
             prior_observations=observations,
         )
-        names = self._top_level_folder_names()
+        names = self._top_level_folder_names(binding.folders)
         plan = self._analyze_collision(plan, names)
         plan = self._default_collision_resolution(plan, names)
-        return plan, names, self._build_review_effects(plan), discovery.vault_detected
+        return (
+            plan,
+            names,
+            self._build_review_effects(plan, binding),
+            discovery.vault_detected,
+            binding,
+        )
 
     def _default_collision_resolution(self, plan: Any, names: tuple[str, ...]) -> Any:
         """Pre-select the non-destructive collision default (task-32262).
@@ -425,15 +575,17 @@ class LibraryNoteImportController:
             # with the choice unresolved and approval still blocked on it.
             return plan
 
-    def _build_review_effects(self, plan: Any) -> tuple[NoteImportReviewEffect, ...]:
+    def _build_review_effects(
+        self, plan: NoteImportPlan, binding: ImportBinding
+    ) -> tuple[NoteImportReviewEffect, ...]:
         matched = tuple(item for item in plan.items if item.match is not None)
         if not matched:
             return ()
         reader = self._review_note_reader
         if reader is None:
             target = LocalNoteImportTarget(
-                db=self._database(),
-                folder_repository=self._folder_repository(),
+                db=binding.database,
+                folder_repository=binding.folders,
             )
 
             def reader(note_id: str) -> Any:
@@ -449,62 +601,11 @@ class LibraryNoteImportController:
                     item_id=item.item_id,
                     target_title=note.title,
                     target_version=note.version,
-                    content_diff=self._bounded_note_diff(note, item),
                 )
             )
         return tuple(effects)
 
-    @staticmethod
-    def _bounded_note_diff(note: Any, item: Any) -> str:
-        if not item.payloads:
-            return ""
-        payload = item.payloads[0]
-        max_input_chars = 16_000
-        max_output_chars = 1_600
-        marker = "\n… Diff preview truncated."
-
-        def bounded_document(title: str, content: str) -> tuple[str, bool]:
-            # task-32262 AC#2: one comparison basis. The stored note carries
-            # links this importer rewrote; the file on disk does not. Reduce
-            # both to the bare `[[target]]` spelling before diffing, or every
-            # line with a link reads as changed and drowns the real change.
-            content = wikilink_only(content)
-            prefix = "Title: "
-            total = len(prefix) + len(title) + 2 + len(content)
-            bounded = f"{prefix}{title[: max_input_chars - len(prefix)]}"
-            if len(bounded) < max_input_chars:
-                separator = "\n\n"[: max_input_chars - len(bounded)]
-                bounded += separator
-                bounded += content[: max_input_chars - len(bounded)]
-            return bounded, total > max_input_chars
-
-        before_text, before_truncated = bounded_document(note.title, note.content)
-        after_text, after_truncated = bounded_document(payload.title, payload.content)
-        truncated = before_truncated or after_truncated
-        before = before_text.splitlines()
-        after = after_text.splitlines()
-        chunks: list[str] = []
-        size = 0
-        budget = max_output_chars - len(marker)
-        for line in difflib.unified_diff(
-            before,
-            after,
-            fromfile="Existing note",
-            tofile="Imported source",
-            n=2,
-            lineterm="",
-        ):
-            chunk = line if not chunks else f"\n{line}"
-            if size + len(chunk) > budget:
-                truncated = True
-                break
-            chunks.append(chunk)
-            size += len(chunk)
-        preview = "".join(chunks)
-        return f"{preview}{marker}" if truncated else preview
-
-    def _top_level_folder_names(self) -> tuple[str, ...]:
-        repository = self._folder_repository()
+    def _top_level_folder_names(self, repository) -> tuple[str, ...]:
         names: list[str] = []
         offset = 0
         while True:
@@ -517,10 +618,18 @@ class LibraryNoteImportController:
 
     def set_collision_name(self, name: str) -> None:
         """Retain and validate an exact proposed collision rename."""
+        self._require_review_plan()
         if not isinstance(name, str):
             raise TypeError("name must be text.")
         error = self._collision_rename_error(name)
-        self._state = set_collision_rename(self._state, name, error=error)
+        previous = self._state.plan
+        state = set_collision_rename(self._state, name, error=error)
+        if state.plan is not previous and previous is not None:
+            # The invalidated rename also rewrote memberships, including
+            # skipped rows. Restore the original root before the next choice.
+            self._replace_review_plan(reopen_root_collision(previous), state=state)
+            return
+        self._state = state
         self.publish()
 
     def _collision_rename_error(self, name: str) -> str:
@@ -554,6 +663,14 @@ class LibraryNoteImportController:
             not renamed or self._state.collision_rename_error
         ):
             raise ValueError("Enter a valid different folder name before renaming.")
+        collision = plan.root_collision
+        if collision is not None and collision.choice is not None:
+            if collision.choice is collision_choice and (
+                collision_choice is not RootCollisionChoice.RENAMED_ROOT
+                or collision.resolved_label == renamed
+            ):
+                return
+            plan = reopen_root_collision(plan)
         updated = self._resolve_collision(
             plan,
             collision_choice,
@@ -569,61 +686,57 @@ class LibraryNoteImportController:
         )
 
     def set_item_action(self, item_id: str, action: str) -> None:
-        """Apply one item action, choosing a valid update effect by default."""
+        """Apply one reviewed action; updating can only add folder placement."""
         plan = self._require_review_plan()
         item = next((entry for entry in plan.items if entry.item_id == item_id), None)
         if item is None:
             raise ValueError("The review item is unavailable.")
         selected = ImportAction(action)
-        replace_content = item.replace_content
-        add_membership = item.add_membership
-        if selected is ImportAction.UPDATE_EXISTING and not (
-            replace_content or add_membership
-        ):
-            replace_content = True
+        if selected is ImportAction.UPDATE_EXISTING and not item.memberships:
+            raise ValueError("Update existing requires a reviewed folder placement.")
         updated = self._apply_override(
             plan,
             item_id,
             selected,
-            replace_content=replace_content,
-            add_membership=add_membership,
+            replace_content=False,
+            add_membership=selected is not ImportAction.SKIP,
         )
         self._replace_review_plan(updated)
 
-    def set_item_choice(self, item_id: str, choice: str, enabled: bool) -> None:
-        """Apply one independent update-content or folder-membership choice."""
-        if type(enabled) is not bool:
-            raise TypeError("enabled must be a boolean.")
-        plan = self._require_review_plan()
-        item = next((entry for entry in plan.items if entry.item_id == item_id), None)
-        if item is None:
-            raise ValueError("The review item is unavailable.")
-        if choice not in {"replace_content", "add_membership"}:
-            raise ValueError("The review choice is unavailable.")
-        kwargs = {
-            "replace_content": item.replace_content,
-            "add_membership": item.add_membership,
-        }
-        kwargs[choice] = enabled
-        updated = self._apply_override(
-            plan,
-            item_id,
-            item.selected_action,
-            **kwargs,
-        )
-        self._replace_review_plan(updated)
-
-    def _require_review_plan(self) -> Any:
-        if self._state.phase is not NoteImportPhase.REVIEW or self._state.plan is None:
+    def _require_review_plan(self) -> NoteImportPlan:
+        if (
+            self._closed
+            or self._state.phase is not NoteImportPhase.REVIEW
+            or self._state.plan is None
+        ):
             raise ValueError("Import review is not active.")
         return self._state.plan
 
-    def _replace_review_plan(self, plan: Any) -> None:
-        page_number = self._state.page.page_number
-        effects = self._state.review_effects
-        rename_input = self._state.collision_rename_input
-        rename_error = self._state.collision_rename_error
+    def _replace_review_plan(
+        self, plan: NoteImportPlan, *, state: NoteImportWorkflowSnapshot | None = None
+    ) -> None:
+        state = self._state if state is None else state
+        rename_input = state.collision_rename_input
+        rename_error = state.collision_rename_error
+        if (
+            plan.root_collision is None
+            and state.selection_is_folder
+            and plan.proposed_folder_paths
+        ):
+            held = self._held_collision
+            if held is not None and all(
+                path[0] == (held.resolved_label or held.proposed_label)
+                for path in plan.proposed_folder_paths
+            ):
+                plan = replace(plan, root_collision=held)
+            else:
+                names = self._existing_top_level_names
+                plan = self._default_collision_resolution(
+                    self._analyze_collision(plan, names), names
+                )
         collision = plan.root_collision
+        if collision is not None:
+            self._held_collision = collision
         if collision is not None and collision.choice in {
             RootCollisionChoice.USE_EXISTING,
             RootCollisionChoice.UNIQUE_SIBLING,
@@ -632,11 +745,11 @@ class LibraryNoteImportController:
             rename_error = ""
         self._state = set_review_page(
             show_review(
-                begin_checking(self._state),
+                begin_checking(state),
                 plan,
-                review_effects=effects,
+                review_effects=state.review_effects,
             ),
-            page_number,
+            state.page.page_number,
         )
         self._state = replace(
             self._state,
@@ -647,41 +760,93 @@ class LibraryNoteImportController:
 
     def set_page(self, page_number: int) -> None:
         """Move the bounded review page."""
+        self._require_review_plan()
         self._state = set_review_page(self._state, page_number)
         self.publish()
 
-    def admit_execution(self, *, retry: bool) -> asyncio.Task[None] | None:
-        """Synchronously admit one execution before a UI worker is scheduled."""
-        if self._state.phase is NoteImportPhase.IMPORTING:
+    def admit_execution(
+        self, *, retry: bool, expected_revision: int | None = None
+    ) -> asyncio.Future[None] | None:
+        """Admit one owned attempt and return a cancellable waiter for it."""
+        if (
+            self._closed
+            or (
+                expected_revision is not None
+                and self._state.revision != expected_revision
+            )
+            or (self._execution is not None and not self._execution.done())
+        ):
             return None
-        self._error_message = ""
-        restore_state = self._state
+        previous = self._attempt
+        binding = self._binding
+        if binding is None:
+            return None
+        inspect_only = False
         if retry:
             if not self._state.can_retry:
                 return None
-            self._state = begin_retry(self._state)
             approved = self._state.approved_plan
-            if approved is None:
-                self._state = restore_state
-                return None
+            self._validate_approval(approved, self._require_execution_plan())
+            inspect_only = (
+                (
+                    self._state.phase is NoteImportPhase.INTERRUPTED
+                    and self._state.receipt is None
+                )
+                or previous is None
+                or previous.session_id is None
+            )
+            self._state = begin_retry(self._state)
         else:
             if (
                 self._state.phase is not NoteImportPhase.REVIEW
                 or self._state.plan is None
             ):
                 return None
-            approved = self._approve(self._state.plan)
+            plan = self._state.plan
+            self._require_folder_only_plan(plan)
+            approved = self._approve(plan)
+            self._validate_approval(approved, self._require_review_plan())
+            self._approval_review = self._state
             self._state = begin_importing(set_approved_plan(self._state, approved))
-        self._cancel_event = threading.Event()
-        self.publish()
-        return asyncio.create_task(
-            self._execute_admitted(
-                approved,
-                restore_state=restore_state,
-                retry=retry,
-                cancel_event=self._cancel_event,
-            )
+        attempt = ImportAttempt(
+            approved,
+            binding,
+            retry,
+            inspect_only,
+            previous.session_id if retry and previous is not None else None,
+            seen_durable=bool(retry and previous is not None and previous.seen_durable),
         )
+        self._attempt = attempt
+        self._needs_review = False
+        self._error_message = "Checking the import receipt…" if inspect_only else ""
+        self._execution = asyncio.create_task(self._execute_admitted(attempt))
+        self.publish()
+        return asyncio.shield(self._execution)
+
+    def _require_execution_plan(self) -> NoteImportPlan:
+        if self._state.plan is None:
+            raise ValueError("Import approval no longer has a reviewed plan.")
+        return self._state.plan
+
+    @staticmethod
+    def _require_folder_only_plan(plan: NoteImportPlan) -> None:
+        if type(plan) is not NoteImportPlan or any(
+            item.replace_content
+            or (
+                item.selected_action is ImportAction.UPDATE_EXISTING
+                and (not item.add_membership or not item.memberships)
+            )
+            for item in plan.items
+        ):
+            raise ValueError(
+                "Import approval only permits creation and folder placement."
+            )
+
+    @classmethod
+    def _validate_approval(cls, approved: Any, plan: NoteImportPlan) -> None:
+        if type(approved) is not ApprovedNoteImportPlan or approved.plan is not plan:
+            raise ValueError("Import approval does not match this review.")
+        cls._require_folder_only_plan(approved.plan)
 
     async def approve_and_execute(self) -> None:
         """Admit and execute the exact current review once."""
@@ -689,82 +854,143 @@ class LibraryNoteImportController:
         if execution is not None:
             await execution
 
-    async def _execute_admitted(
-        self,
-        approved: Any,
-        *,
-        restore_state: NoteImportWorkflowSnapshot,
-        retry: bool,
-        cancel_event: threading.Event,
-    ) -> None:
+    async def _execute_admitted(self, attempt: ImportAttempt) -> None:
         loop = asyncio.get_running_loop()
 
         def progress_callback(progress: Any) -> None:
-            loop.call_soon_threadsafe(self._apply_progress, progress)
+            loop.call_soon_threadsafe(self._apply_progress, attempt, progress)
 
-        operation: asyncio.Task[Any] | None = None
-        try:
-            executor = self._new_executor()
-            operation = asyncio.create_task(
-                asyncio.to_thread(
-                    executor.retry_failed,
-                    approved,
-                    cancel_event=cancel_event,
-                    progress_callback=progress_callback,
-                )
-                if retry
-                else executor.execute_async(
-                    approved,
-                    cancel_event=cancel_event,
-                    progress_callback=progress_callback,
-                )
-            )
-            try:
-                receipt = await asyncio.shield(operation)
-            except asyncio.CancelledError:
-                cancel_event.set()
-                try:
-                    receipt = await operation
-                except asyncio.CancelledError:
-                    self._state = restore_state
-                    self.publish()
-                    return
-        except Exception:
-            self._state = restore_state
-            self._error_message = (
-                "Retry could not finish safely. Review the receipt and try again."
-                if retry
-                else "Import could not start or finish safely. Review the plan and try again."
-            )
-            self.publish()
-            raise
-        finally:
-            if self._cancel_event is cancel_event:
-                self._cancel_event = None
-        self._state = settle_import(self._state, receipt)
-        self.publish()
-        await self._refresh()
-
-    def _apply_progress(self, progress: Any) -> None:
-        if self._state.phase is not NoteImportPhase.IMPORTING:
+        if attempt.inspect_only:
+            await self._recover_attempt(attempt)
             return
-        self._state = apply_import_progress(self._state, progress)
+        try:
+            receipt = await asyncio.to_thread(
+                run_finite_local_worker,
+                execute_attempt,
+                attempt,
+                self._executor_factory,
+                self._validate_binding,
+                progress_callback,
+            )
+            attempt.accepting_progress = False
+            if receipt.total != planned_plan_change_count(attempt.approved.plan):
+                raise ValueError(
+                    "The receipt count does not match the import approval."
+                )
+            self._state = settle_import(self._state, receipt)
+        except ImportBindingChanged:
+            attempt.accepting_progress = False
+            self._state = interrupt_import(self._state, None)
+        except Exception:
+            attempt.accepting_progress = False
+            if not attempt.invoked and not attempt.retry and not attempt.seen_durable:
+                self._restore_review()
+            else:
+                await self._recover_attempt(attempt)
+            return
         self.publish()
+        if attempt.invoked:
+            self._refresh_owed = True
+            await self.refresh_view()
+
+    def _validate_binding(self, binding: ImportBinding) -> None:
+        validate_binding(
+            binding, self._database, self._folder_repository, self._receipt_repository
+        )
+
+    async def _recover_attempt(self, attempt: ImportAttempt) -> None:
+        verified = False
+        attempt.accepting_progress = False
+        try:
+            result = await asyncio.to_thread(
+                run_finite_local_worker,
+                inspect_attempt,
+                attempt,
+                self._validate_binding,
+            )
+            if result is None:
+                if not attempt.seen_durable and (
+                    not attempt.retry or attempt.inspect_only
+                ):
+                    self._restore_review()
+                    return
+                raise ValueError("The admitted import receipt is missing.")
+            if (
+                type(result) is not VerifiedImportReceipt
+                or result.receipt.approval_id != attempt.approved.approval_id
+                or result.receipt.total
+                != planned_plan_change_count(attempt.approved.plan)
+            ):
+                raise ValueError("Unexpected import recovery observation.")
+            attempt.record_admission(result.session_id)
+            receipt = result.receipt
+            if receipt.state in {
+                ImportSessionState.PENDING,
+                ImportSessionState.RUNNING,
+            }:
+                self._state = interrupt_import(self._state, receipt)
+            else:
+                self._state = settle_import(self._state, receipt, recovered=True)
+            verified = True
+        except Exception:
+            self._state = interrupt_import(self._state, None)
+        self._error_message = ""
+        self.publish()
+        if attempt.invoked or (attempt.inspect_only and verified):
+            self._refresh_owed = True
+            await self.refresh_view()
+
+    def _restore_review(self) -> None:
+        before = self._approval_review
+        if before is None:
+            self._state = interrupt_import(self._state, None)
+        else:
+            self._state = replace(before, revision=self._state.revision + 1)
+            self._attempt = None
+            self._needs_review = True
+            self._error_message = "Import did not start. Review the plan and try again."
+        self.publish()
+
+    def _apply_progress(self, attempt: ImportAttempt, progress: Any) -> None:
+        if (
+            self._state.phase is not NoteImportPhase.IMPORTING
+            or attempt is not self._attempt
+            or not attempt.accepting_progress
+            or self._state.approved_plan is not attempt.approved
+        ):
+            return
+        try:
+            if progress.total != planned_plan_change_count(attempt.approved.plan):
+                return
+            self._state = apply_import_progress(self._state, progress)
+        except (TypeError, ValueError):
+            return
+        if progress.state is not ImportSessionState.PENDING:
+            attempt.seen_durable = True
+        self.publish()
+
+    def cancel_check(self) -> None:
+        """Retire a check waiter without cancelling its native read."""
+        if self._state.phase is not NoteImportPhase.CHECKING:
+            return
+        task, before = self._check_task, self._before_check
+        self._check_task = self._before_check = None
+        if before is not None:
+            self._state = replace(before, revision=self._state.revision + 1)
+            self.publish()
+        if task is not None and task is not asyncio.current_task():
+            task.cancel()
 
     def cancel(self) -> None:
         """Request cooperative cancellation of checking or execution."""
         if self._state.phase is NoteImportPhase.CHECKING:
-            task = self._check_task
-            if task is not None:
-                task.cancel()
-            if self._before_check is not None:
-                self._state = self._before_check
-                self.publish()
+            self.cancel_check()
             return
-        if self._state.phase is not NoteImportPhase.IMPORTING:
+        if self._state.phase is not NoteImportPhase.IMPORTING or self._attempt is None:
             return
-        if self._cancel_event is not None:
-            self._cancel_event.set()
+        if self._attempt.inspect_only:
+            return
+        self._attempt.stop.set()
         self._state = request_import_cancellation(self._state)
         self.publish()
 
@@ -776,18 +1002,56 @@ class LibraryNoteImportController:
 
     def revisit_receipt(self) -> None:
         """Reopen the latest durable receipt retained in this app session."""
+        self._require_no_unresolved_import()
         self._state = revisit_latest_receipt(self._state)
         self.publish()
 
-    async def _refresh(self) -> None:
-        result = self._refresh_after_settlement()
-        if inspect.isawaitable(result):
-            await result
+    async def refresh_view(self) -> None:
+        """Deliver one owed Notes refresh when the attached route can take it."""
+        refresh = self._refresh_after_settlement
+        if not self._refresh_owed or refresh is None or self._closed:
+            return
+        self._refresh_owed = False
+        try:
+            result = refresh()
+            if inspect.isawaitable(result):
+                result = await result
+            if result is False:
+                self._refresh_owed = True
+        except Exception:
+            self._refresh_owed = True
+            logger.debug("note_import_view_refresh_failed")
 
-    def _new_executor(self) -> Any:
-        """Build an executor from the current app-owned local authorities."""
-        return self._executor_factory(
-            self._database(),
-            self._folder_repository(),
-            self._receipt_repository(),
-        )
+    def mark_notes_refresh_scheduled(self) -> None:
+        """A visible Notes route already scheduled its usual list/tree refresh."""
+        self._refresh_owed = False
+
+    @property
+    def notes_refresh_owed(self) -> bool:
+        return self._refresh_owed
+
+    def close_admission(self) -> None:
+        """Fence commands and cooperatively stop an owned worker."""
+        self._closed = True
+        self.cancel_check()
+        if self._attempt is not None:
+            self._attempt.stop.set()
+
+    async def shutdown(self) -> None:
+        """Join accepted effects and finite reads before releasing authority."""
+        self.close_admission()
+        if self._drain is None:
+            self._drain = asyncio.create_task(self._drain_owned())
+        await join_owned(self._drain)
+
+    async def _drain_owned(self) -> None:
+        try:
+            if self._execution is not None:
+                await join_owned(self._execution)
+            if self._reads:
+                await asyncio.gather(*self._reads, return_exceptions=True)
+        finally:
+            self._execution = None
+            self._publish_snapshot = self._refresh_after_settlement = None
+            self._forget_approval()
+            self._state = initial_note_import_snapshot()

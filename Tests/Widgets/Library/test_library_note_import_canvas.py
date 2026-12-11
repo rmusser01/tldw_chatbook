@@ -6,7 +6,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from textual.app import App, ComposeResult
+from textual.app import ComposeResult
 from textual.containers import Container, VerticalScroll
 from textual.widgets import Button, Input, Static
 
@@ -14,7 +14,6 @@ from Tests.UI.consolidated_css import ConsolidatedCSSApp
 
 from tldw_chatbook.Library.library_shell_state import (
     LIBRARY_GLYPH_SELECTED,
-    LIBRARY_GLYPH_UNSELECTED,
 )
 from tldw_chatbook.Library.library_note_import_state import (
     LibraryNoteImportItemSnapshot,
@@ -100,8 +99,8 @@ class _CanvasApp(ConsolidatedCSSApp):
     ) -> None:
         self.messages.append(message)
 
-    def on_library_note_import_canvas_item_choice_requested(
-        self, message: LibraryNoteImportCanvas.ItemChoiceRequested
+    def on_library_note_import_canvas_view_imported_notes_requested(
+        self, message: LibraryNoteImportCanvas.ViewImportedNotesRequested
     ) -> None:
         self.messages.append(message)
 
@@ -428,39 +427,27 @@ async def test_uncertain_update_requires_explicit_match_confirmation() -> None:
     assert message.item_id == "item-1"
 
 
-async def test_update_choices_are_independent_and_post_item_scoped_messages() -> None:
+@pytest.mark.parametrize("columns", [48, 60])
+async def test_folder_only_review_posts_one_item_scoped_action(columns: int) -> None:
     item = _item(
         classification="changed_repeat",
         action="update_existing",
         can_update=True,
-        replace_content=True,
-        add_membership=False,
     )
     app = _CanvasApp(_snapshot(phase="review", preview_items=(item,)))
 
-    async with app.run_test(size=(80, 34)) as pilot:
+    async with app.run_test(size=(columns, 34)) as pilot:
+        app.query_one(LibraryNoteImportCanvas).compact = True
         await pilot.pause()
-        replace_button = app.query_one("#note-import-replace-item-1", Button)
-        membership_button = app.query_one("#note-import-membership-item-1", Button)
-        # task-32235 AC#2: the legend's checkbox pair, not the outcome "✓"
-        # and the blocked-action "○" these labels used to borrow.
-        assert replace_button.label.plain.startswith(LIBRARY_GLYPH_SELECTED)
-        assert membership_button.label.plain.startswith(LIBRARY_GLYPH_UNSELECTED)
-        assert await pilot.click(replace_button)
-        assert await pilot.click(membership_button)
+        assert not app.query("#note-import-replace-item-1, #note-import-membership-item-1")
+        update = app.query_one("#note-import-action-item-1-update", Button)
+        assert update.label.plain.startswith(LIBRARY_GLYPH_SELECTED)
+        assert await pilot.click(update)
         await pilot.pause()
 
-    choices = [
-        message
-        for message in app.messages
-        if isinstance(message, LibraryNoteImportCanvas.ItemChoiceRequested)
-    ]
-    assert [
-        (message.item_id, message.choice, message.enabled) for message in choices
-    ] == [
-        ("item-1", "replace_content", False),
-        ("item-1", "add_membership", True),
-    ]
+    message = app.messages[-1]
+    assert isinstance(message, LibraryNoteImportCanvas.ItemActionRequested)
+    assert (message.item_id, message.action) == ("item-1", "update_existing")
 
 
 async def test_review_pages_are_bounded_and_navigation_posts_direction() -> None:
@@ -579,6 +566,8 @@ async def test_receipt_is_truthful_about_partial_cancel_and_retryable_failures()
             receipt_line="7 imported · 2 updated · 1 skipped · 2 failed",
             receipt_detail="Partial completion. Finished items were not rolled back.",
             retryable_failures=2,
+            retry_available=True,
+            retry_label="Retry 2 failures",
         )
     )
 
@@ -898,12 +887,9 @@ async def test_review_item_shows_source_target_membership_and_content_effect() -
         classification="changed_repeat",
         action="update_existing",
         target_label="Existing note: Draft (version 4).",
-        effect_summary="Content: replace existing content.",
+        effect_summary="Keep existing content.",
         membership_summary="Folder placement: add Imported / Alpha.",
-        content_diff="--- Existing\n+++ Imported\n-Old\n+New",
         can_update=True,
-        replace_content=True,
-        add_membership=True,
     )
     app = _CanvasApp(
         _snapshot(
@@ -920,9 +906,23 @@ async def test_review_item_shows_source_target_membership_and_content_effect() -
             for widget in app.query(".note-import-row-text, .note-import-quiet")
         )
         assert "Existing note: Draft" in text
-        assert "replace existing content" in text
+        assert "Keep existing content" in text
         assert "Imported / Alpha" in text
-        assert "-Old" in text
+        assert "only adds folder placement" in text
+        assert "Replace note content" not in text
+
+
+@pytest.mark.parametrize(("created", "filed"), [(1, 0), (0, 1), (2, 1)])
+async def test_created_or_filed_receipt_offers_view_notes(created: int, filed: int) -> None:
+    app = _CanvasApp(
+        _snapshot(phase="receipt", notes_created=created, existing_notes_filed=filed)
+    )
+    async with app.run_test(size=(60, 24)) as pilot:
+        button = app.query_one("#note-import-view-notes", Button)
+        assert button.label.plain == "View Notes"
+        assert await pilot.click(button)
+        await pilot.pause()
+    assert isinstance(app.messages[-1], LibraryNoteImportCanvas.ViewImportedNotesRequested)
 
 
 async def test_canvas_module_has_no_planner_storage_or_filesystem_dependencies() -> (
