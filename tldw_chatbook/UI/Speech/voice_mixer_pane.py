@@ -441,7 +441,10 @@ class VoiceMixerPane(Vertical):
         event.stop()
         i, voice = self._live_row(event.select), event.value
         terms = list(self.draft.terms)
-        if i is None or voice == terms[i].voice_id or not isinstance(voice, str):
+        # A new row's Changed from mount can arrive after a faster edit set the
+        # select in place; a select that no longer holds the value makes it stale.
+        stale = voice != event.select.value
+        if i is None or stale or voice == terms[i].voice_id or not isinstance(voice, str):
             return
         if any(t.voice_id == voice for t in terms):
             with event.select.prevent(Select.Changed):
