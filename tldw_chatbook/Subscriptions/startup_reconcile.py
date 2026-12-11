@@ -104,6 +104,30 @@ _BOUNDED_TABLES = (
 )
 
 
+def latest_row_id(db: "SubscriptionsDB", table: str) -> int:
+    """The highest ``id`` in one of ``_BOUNDED_TABLES`` now, ``0`` if empty.
+
+    A UI-gated zombie sweep snapshots the live claims on the event loop and
+    runs its UPDATE later, on a worker thread; a generation that claims and
+    inserts in between is in neither. Read this BEFORE the snapshot and pass
+    it as the sweep's ``max_row_id``: a row inserted after the read is above
+    it and spared, and a live row at or below it already holds a claim the
+    snapshot names (TASK-45545). ``0`` sweeps nothing. Sound only for the
+    AUTOINCREMENT tables above, so any other table is refused. Blocking; run
+    it off the event loop.
+
+    Raises:
+        ValueError: ``table`` is not one of ``_BOUNDED_TABLES``.
+    """
+    if table not in {name for _key, name in _BOUNDED_TABLES}:
+        raise ValueError(f"no MAX(id) ceiling for table {table!r}")
+    with db.transaction() as conn:
+        row = conn.execute(
+            f"SELECT COALESCE(MAX(id), 0) AS max_id FROM {table}"
+        ).fetchone()
+    return int(row["max_id"])
+
+
 @dataclass(frozen=True)
 class PriorProcessBoundary:
     """The highest row id each table held before this process could write.
@@ -146,9 +170,8 @@ def capture_prior_process_boundary(db: "SubscriptionsDB") -> PriorProcessBoundar
     boundaries: dict[str, int | None] = {}
     for key, table in _BOUNDED_TABLES:
         try:
-            with db.transaction() as conn:
-                row = conn.execute(f"SELECT MAX(id) AS max_id FROM {table}").fetchone()
-            boundaries[key] = None if row is None else row["max_id"]
+            # 0 (empty) becomes None: nothing a previous process stranded.
+            boundaries[key] = latest_row_id(db, table) or None
         except Exception as exc:  # noqa: BLE001 - a launch never dies on this
             logger.warning(
                 f"Could not read the startup reconcile boundary for {table} "

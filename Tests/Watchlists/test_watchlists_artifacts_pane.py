@@ -193,7 +193,7 @@ async def _settle_workers(host) -> None:
     test. Same helper as ``Tests/UI/test_console_agent_rail.py``, but it also
     waits on workers started while it waits, for a bounded number of rounds:
     a worker that keeps restarting fails here instead of hanging the test.
-    The waits themselves stay unbounded; the caller bounds them.
+    Each wait itself has no deadline; the test's pytest timeout is the bound.
     """
     for _ in range(_SETTLE_ROUNDS):
         pending = [worker for worker in list(host.workers) if not worker.is_finished]
@@ -720,7 +720,7 @@ async def test_generation_refresh_selects_the_generated_briefing(monkeypatch):
     screen.tree_scope = TreeScope(kind="watchlist", watchlist_id=7)
     screen._sweep_and_guard = Mock(return_value=([], []))
     # The sweep ceiling is read off this Mock db too (TASK-45545).
-    monkeypatch.setattr(screen_module, "latest_briefing_id", lambda _db: 0)
+    monkeypatch.setattr(screen_module, "latest_row_id", lambda _db, _table: 0)
     screen._request_briefings_refresh = Mock()
     monkeypatch.setattr(
         screen_module,
@@ -744,7 +744,7 @@ async def test_detached_cast_does_not_request_artifacts_refresh(monkeypatch):
     screen = WatchlistsCollectionsScreen(app)
     screen._sweep_and_guard_cast = Mock(return_value=([], []))
     # The sweep ceiling is read off this Mock db too (TASK-45545).
-    monkeypatch.setattr(screen_module, "latest_script_id", lambda _db: 0)
+    monkeypatch.setattr(screen_module, "latest_row_id", lambda _db, _table: 0)
     screen._request_briefings_refresh = Mock()
     cast = AsyncMock(return_value={"id": 51, "status": "complete"})
     monkeypatch.setattr(screen_module, "generate_script", cast)
@@ -761,15 +761,15 @@ async def test_detached_audio_does_not_request_artifacts_refresh(monkeypatch):
     app = _build_test_app()
     screen = WatchlistsCollectionsScreen(app)
     screen._sweep_and_guard_audio = Mock(return_value=([], []))
+    # The sweep ceiling is read off this Mock db too (TASK-45545).
+    monkeypatch.setattr(screen_module, "latest_row_id", lambda _db, _table: 0)
     screen._request_briefings_refresh = Mock()
-    monkeypatch.setattr(
-        screen_module,
-        "generate_script_audio",
-        AsyncMock(return_value={"id": 61, "status": "complete"}),
-    )
+    synthesize = AsyncMock(return_value={"id": 61, "status": "complete"})
+    monkeypatch.setattr(screen_module, "generate_script_audio", synthesize)
 
     await screen._synthesize_audio(Mock(), 51, Mock(), Mock())
 
+    synthesize.assert_awaited_once()
     assert not screen.is_attached
     screen._request_briefings_refresh.assert_not_called()
 
@@ -2762,10 +2762,14 @@ async def test_casting_with_presets_but_no_default_refuses_with_actionable_copy(
         cast_button = pane.query_one("#artifacts-cast-button", Button)
         assert cast_button.disabled is False, "a preset exists, so Cast stays enabled"
 
+        notes_before = app.notify.call_count
         cast_button.press()
-        await _until(pilot, lambda: app.notify.called, "the Cast refusal toast")
+        await _until(
+            pilot,
+            lambda: app.notify.call_count > notes_before,
+            "the Cast refusal toast",
+        )
 
-        assert app.notify.called, "a refusal must be visible, not silent"
         args, kwargs = app.notify.call_args
         message = args[0] if args else str(kwargs.get("message", ""))
         assert "default preset" in message.lower(), (
@@ -2838,10 +2842,14 @@ async def test_casting_refuses_before_dispatch_when_the_default_preset_is_dangli
         cast_button = pane.query_one("#artifacts-cast-button", Button)
         assert cast_button.disabled is False, "presets is non-empty; Cast stays enabled"
 
+        notes_before = app.notify.call_count
         cast_button.press()
-        await _until(pilot, lambda: app.notify.called, "the Cast refusal toast")
+        await _until(
+            pilot,
+            lambda: app.notify.call_count > notes_before,
+            "the Cast refusal toast",
+        )
 
-        assert app.notify.called, "a refusal must be visible, not silent"
         args, kwargs = app.notify.call_args
         message = args[0] if args else str(kwargs.get("message", ""))
         assert "no longer exists" in message.lower()
@@ -4789,9 +4797,30 @@ async def test_stop_resolves_held_row_after_refused_replay(
         assert len(played) == 1
         assert original.stops == ([original.token] if blocked else [])
         if other_row:
+            # `original.stops` already holds the blocked attempt's token, so
+            # it cannot show this press was handled. Wrap the lookup the
+            # press goes through: the screen calls `stop()` on what it
+            # returns, which forwards to the real attempt (if any). A Stop
+            # that wrongly reached the original would add a second token.
+            handled: list[object] = []
+            real_lookup = pane.playback_attempt_for
+
+            class _Handled:
+                def __init__(self, attempt):
+                    self._attempt = attempt
+
+                def stop(self):
+                    handled.append(self._attempt)
+                    if self._attempt is not None:
+                        self._attempt.stop()
+
+            pane.playback_attempt_for = lambda key: _Handled(real_lookup(key))
             pane.query_one("#artifacts-stop-button", Button).press()
-            await _until(pilot, lambda: original.stops, "Stop to reach the player")
-            assert original.stops == [original.token]
+            await _until(pilot, lambda: handled, "Stop to reach the screen")
+            pane.playback_attempt_for = real_lookup
+            assert original.stops == [original.token], (
+                "another row's Stop must not stop this playback"
+            )
             await _select_briefing_and_script(screen, pilot, host, *first)
         original.can_stop = True
         expected = [original.token] * (2 if blocked else 1)

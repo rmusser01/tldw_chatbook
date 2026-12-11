@@ -23,16 +23,22 @@ import pytest
 from Tests.UI.app_factory import _build_test_app
 from Tests.Watchlists.test_watchlists_artifacts_pane import (
     ONE_SPEAKER_ROSTER,
+    _FakeAudioService,
     _FakeChat,
     _open_artifacts,
     _prepare_cast,
     _press_cast,
     _press_generate,
+    _press_synthesize,
+    _seed_complete_script,
     _seed_watchlist,
+    _select_briefing_and_script,
+    _use_fake_audio_service,
     _use_fake_cast_chat,
     _use_fake_chat,
 )
 from tldw_chatbook.Subscriptions.briefing_cast import dump_roster
+from tldw_chatbook.Subscriptions.startup_reconcile import latest_row_id
 from tldw_chatbook.UI.Screens import watchlists_collections_screen as screen_module
 
 pytestmark = [pytest.mark.ui, pytest.mark.bootstrap_profile]
@@ -54,6 +60,30 @@ def _briefing_status(db, briefing_id: int) -> str:
 def _script_status(db, briefing_id: int, script_id: int) -> str:
     rows = {row["id"]: row for row in db.list_briefing_scripts(briefing_id)}
     return rows[script_id]["status"]
+
+
+def _new_audio(db, script_id: int) -> int:
+    return db.create_briefing_audio(script_id, voice_snapshot_json="[]")
+
+
+def _audio_status(db, audio_id: int) -> str:
+    return db.get_briefing_audio(audio_id)["status"]
+
+
+def test_the_ceiling_is_zero_for_an_empty_table_and_refuses_other_tables():
+    """`0` is the empty-table ceiling, and it sweeps nothing: every row that
+    appears after the read is above it. Only AUTOINCREMENT tables have a
+    sound ceiling, so any other name is refused rather than interpolated."""
+    app = _build_test_app()
+    db = app.watchlist_bundle_service.db
+    assert latest_row_id(db, "briefings") == 0
+    watchlist_id = _seed_watchlist(app)
+    live = db.insert_briefing(watchlist_id)
+    assert screen_module.fail_interrupted_briefings(db, max_row_id=0) == 0
+    assert _briefing_status(db, live) == "generating"
+    assert latest_row_id(db, "briefings") == live
+    with pytest.raises(ValueError):
+        latest_row_id(db, "briefings; DROP TABLE briefings")
 
 
 @pytest.mark.asyncio
@@ -121,7 +151,6 @@ async def test_generate_refuses_over_a_briefing_inserted_after_its_snapshot(
     app = _build_test_app()
     app.notify = Mock()
     watchlist_id = _seed_watchlist(app)
-    db = app.watchlist_bundle_service.db
     chat = _FakeChat()
     _use_fake_chat(monkeypatch, chat)
 
@@ -159,7 +188,6 @@ async def test_cast_refuses_over_a_script_inserted_after_its_snapshot(monkeypatc
     app = _build_test_app()
     app.notify = Mock()
     watchlist_id = _seed_watchlist(app)
-    db = app.watchlist_bundle_service.db
     _use_fake_chat(monkeypatch, _FakeChat())
 
     async with _open_artifacts(app, watchlist_id) as (screen, pilot, _host):
@@ -187,3 +215,67 @@ async def test_cast_refuses_over_a_script_inserted_after_its_snapshot(monkeypatc
             "Cast's sweep must spare a row inserted after its snapshot"
         )
         assert cast_chat.calls == [], "Cast must refuse over a live cast"
+
+
+@pytest.mark.asyncio
+async def test_the_load_sweep_spares_audio_inserted_after_its_snapshot(monkeypatch):
+    app = _build_test_app()
+    watchlist_id = _seed_watchlist(app)
+    db = app.watchlist_bundle_service.db
+    _briefing_id, script_id = _seed_complete_script(app, watchlist_id)
+
+    async with _open_artifacts(app, watchlist_id) as (screen, _pilot, _host):
+        zombie_id = _new_audio(db, script_id)
+        assert await screen._fail_interrupted_audio_if_safe(db, script_id) == 1
+        assert _audio_status(db, zombie_id) == "failed"
+
+        late: list[int] = []
+        real_sweep = screen_module.fail_interrupted_audio
+
+        def _insert_then_sweep(db_arg, script_id_arg=None, **kwargs):
+            late.append(_new_audio(db_arg, script_id_arg))
+            return real_sweep(db_arg, script_id_arg, **kwargs)
+
+        monkeypatch.setattr(screen_module, "fail_interrupted_audio", _insert_then_sweep)
+
+        assert await screen._fail_interrupted_audio_if_safe(db, script_id) == 0
+        assert _audio_status(db, late[0]) == "generating"
+
+
+@pytest.mark.asyncio
+async def test_synthesize_refuses_over_audio_inserted_after_its_snapshot(
+    monkeypatch,
+):
+    """The Synthesize sibling of the Generate and Cast tests above. Unlike
+    Generate, this path runs in the shipped app too: no coordinator owns
+    audio."""
+    app = _build_test_app()
+    app.notify = Mock()
+    watchlist_id = _seed_watchlist(app)
+    briefing_id, script_id = _seed_complete_script(app, watchlist_id)
+    fake_audio = _FakeAudioService()
+    _use_fake_audio_service(monkeypatch, fake_audio)
+
+    async with _open_artifacts(app, watchlist_id) as (screen, pilot, host):
+        await _select_briefing_and_script(screen, pilot, host, briefing_id, script_id)
+
+        late: list[int] = []
+        after_sweep: list[str] = []
+        real_sweep = screen_module.fail_interrupted_audio
+
+        def _insert_then_sweep(db_arg, script_id_arg=None, **kwargs):
+            if not screen._audio_in_flight or late:
+                return real_sweep(db_arg, script_id_arg, **kwargs)
+            late.append(_new_audio(db_arg, script_id_arg))
+            count = real_sweep(db_arg, script_id_arg, **kwargs)
+            after_sweep.append(_audio_status(db_arg, late[0]))
+            return count
+
+        monkeypatch.setattr(screen_module, "fail_interrupted_audio", _insert_then_sweep)
+
+        await _press_synthesize(screen, pilot, app, script_id)
+
+        assert after_sweep == ["generating"], (
+            "Synthesize's sweep must spare a row inserted after its snapshot"
+        )
+        assert fake_audio.calls == [], "Synthesize must refuse over a live render"

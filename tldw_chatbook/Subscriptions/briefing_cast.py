@@ -871,22 +871,6 @@ async def generate_script(
         )
 
 
-def latest_script_id(db: Any) -> int:
-    """The highest ``briefing_scripts.id`` right now, ``0`` for an empty table.
-
-    The script sibling of ``briefing_service.latest_briefing_id``: read it
-    BEFORE a UI sweep's claim snapshot and pass it as
-    ``fail_interrupted_scripts``'s ``max_row_id``, so a cast that claims and
-    inserts after the snapshot is spared (TASK-45545). Blocking; run it off
-    the event loop.
-    """
-    with db.transaction() as conn:
-        row = conn.execute(
-            "SELECT COALESCE(MAX(id), 0) AS max_id FROM briefing_scripts"
-        ).fetchone()
-    return int(row["max_id"])
-
-
 def fail_interrupted_scripts(
     db: Any,
     briefing_id: int | None = None,
@@ -946,7 +930,7 @@ def fail_interrupted_scripts(
             could insert anything (``Subscriptions/startup_reconcile.py``),
             which is what stops it failing rows this process's own scheduler
             created moments earlier (Qodo, PR #1972). The UI-gated callers
-            pass ``latest_script_id`` read before their claim snapshot,
+            pass ``startup_reconcile.latest_row_id`` read before their claim snapshot,
             which spares a row a cast inserts after that snapshot
             (TASK-45545). ``None`` is unbounded.
 

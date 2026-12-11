@@ -54,7 +54,6 @@ from ...Subscriptions.briefing_cast import (
     active_cast_claim_row_ids,
     fail_interrupted_scripts,
     generate_script,
-    latest_script_id,
     pending_cast_claim_briefing_ids,
 )
 from ...Subscriptions.briefing_export import (
@@ -75,9 +74,9 @@ from ...Subscriptions.briefing_service import (
     extract_citation_ids,
     fail_interrupted_briefings,
     generate_briefing,
-    latest_briefing_id,
     pending_briefing_claim_watchlist_ids,
 )
+from ...Subscriptions.startup_reconcile import latest_row_id
 from ...Subscriptions.feed_server import (
     FeedDirectoryServer,
     FeedServerError,
@@ -2669,13 +2668,18 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         except NoMatches:
             await workbench.refresh_header_content()
             return
-        if strip.active_section != self.active_section:
+        section = strip.active_section
+        if section != self.active_section:
             await workbench.refresh_header_content()
             return
+        # Built before anything is removed, for the strip's own section: a
+        # raise leaves the old markers, and a press landing during the await
+        # cannot pair the new section's markers with the old strip (its
+        # queued section swap rebuilds the header).
+        markers = self._centre_status_markers(section)
         await header.remove_children(
             [child for child in header.children if child is not strip]
         )
-        markers = self._centre_status_markers(self.active_section)
         if markers:
             await header.mount_all(markers)
 
@@ -10631,7 +10635,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         # The ceiling comes first: a generation that claims and inserts after
         # the snapshot below is in neither claim set, but its row is above
         # this id, so the sweep spares it (TASK-45545).
-        ceiling = await asyncio.to_thread(latest_briefing_id, db)
+        ceiling = await asyncio.to_thread(latest_row_id, db, "briefings")
         if not self._zombie_sweep_is_safe():
             return 0
         claims = active_briefing_claim_row_ids()
@@ -10761,7 +10765,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
                 # Ceiling before the claim snapshot (TASK-45545): another
                 # caller's row inserted after it survives, so `blocking`
                 # names it and this press refuses instead of failing it.
-                ceiling = await asyncio.to_thread(latest_briefing_id, db)
+                ceiling = await asyncio.to_thread(latest_row_id, db, "briefings")
                 recovered, blocking = await asyncio.to_thread(
                     self._sweep_and_guard,
                     db,
@@ -10991,7 +10995,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         briefings`, never in place of `exclude`.
         """
         # Ceiling first, as in `_fail_interrupted_briefings_if_safe`.
-        ceiling = await asyncio.to_thread(latest_script_id, db)
+        ceiling = await asyncio.to_thread(latest_row_id, db, "briefing_scripts")
         if not self._cast_sweep_is_safe():
             return 0
         claims = active_cast_claim_row_ids()
@@ -11229,7 +11233,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         try:
             try:
                 # Ceiling before the claim snapshot, as in Generate.
-                ceiling = await asyncio.to_thread(latest_script_id, db)
+                ceiling = await asyncio.to_thread(latest_row_id, db, "briefing_scripts")
                 _recovered, blocking = await asyncio.to_thread(
                     self._sweep_and_guard_cast,
                     db,
@@ -11352,6 +11356,8 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         `to_thread` call. Passed as `exclude_scripts`, never in place of
         `exclude`.
         """
+        # Ceiling first, as in `_fail_interrupted_briefings_if_safe`.
+        ceiling = await asyncio.to_thread(latest_row_id, db, "briefing_audio")
         if not self._audio_sweep_is_safe():
             return 0
         claims = active_audio_claim_row_ids()
@@ -11362,6 +11368,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
             script_id,
             exclude=claims,
             exclude_scripts=pending,
+            max_row_id=ceiling,
         )
 
     @staticmethod
@@ -11381,6 +11388,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         script_id: int,
         exclude: Collection[int],
         exclude_scripts: Collection[int] = (),
+        max_row_id: int | None = None,
     ) -> tuple[list[str], list[str]]:
         """Zombie sweep, then the generating-check, for a synthesis. Runs
         off the UI thread. Sibling of `_sweep_and_guard_cast` -- see that
@@ -11401,7 +11409,11 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
             if str(row.get("status") or "").strip().lower() == STATUS_GENERATING
         ]
         fail_interrupted_audio(
-            db, script_id, exclude=exclude, exclude_scripts=exclude_scripts
+            db,
+            script_id,
+            exclude=exclude,
+            exclude_scripts=exclude_scripts,
+            max_row_id=max_row_id,
         )
         blocking = [
             self._audio_row_label(row)
@@ -11502,12 +11514,17 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         """
         try:
             try:
+                # Ceiling before the claim snapshot, as in Generate.
+                ceiling = await asyncio.to_thread(
+                    latest_row_id, db, "briefing_audio"
+                )
                 _recovered, blocking = await asyncio.to_thread(
                     self._sweep_and_guard_audio,
                     db,
                     script_id,
                     active_audio_claim_row_ids(),
                     pending_audio_claim_script_ids(),
+                    ceiling,
                 )
             except Exception as exc:  # noqa: BLE001 - reported, not raised
                 logger.warning(
