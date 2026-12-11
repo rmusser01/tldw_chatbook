@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-12-10 22:05'
-updated_date: '2026-12-11 02:10'
+updated_date: '2026-12-11 06:14'
 labels:
   - follow-up
   - dev-red
@@ -34,7 +34,7 @@ Each red is grouped by cause. Every group fails on dev for one of two reasons:
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [x] #1 Raw related-source preparation (7 nodes): installed MCP and hook-permission members are admitted in one grouped acquisition, so test_raw_related_source_preparation.py passes.
+- [x] #1 Raw related-source preparation (7 nodes): installed MCP and hook-permission members are admitted in one grouped acquisition, so test_raw_related_source_preparation.py passes. The installed permission read's filesystem-wait test (test_console_permission_filesystem_waits.py) pins that same grouped acquisition.
 - [x] #2 Tab publication drain (1 node): the read-barrier test follows the drain to its current owner module and still fails if the re-export stops being that function.
 - [x] #3 Received custody (4 nodes): the custody tests expect the attachment to stay in the tray until physical admission, and still fail if accept moves it.
 - [x] #4 Hook stdout row (1 node): the controller test expects the run-hook origin marker on the gateway row, and still fails without it.
@@ -60,12 +60,12 @@ Each red is grouped by cause. Every group fails on dev for one of two reasons:
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Eight cause groups are fixed: 25 of the 36 nodes. Group 9 (11 MCP composition nodes) needs an owner decision (AC #9, still open); the options are below. Every process ran through `run.sh`. The full report is `.worktrees/_arch-sdd/fu-DRD-report.md`.
+31 of the 36 nodes are fixed: groups 1-8 (25 nodes), plus 6 of group 9's 11 MCP composition nodes, re-pinned after the owner chose option A. The other 5 group-9 nodes stay red, waiting on an owner product decision (AC #9, still open; see Round 2). Every process ran through `run.sh`. The full report is `.worktrees/_arch-sdd/fu-DRD-report.md`.
 
 **Reproduced.** Plain dev 91f85e4513 with `-n 4`: 36 failed. Introducing commits were found by first-parent bisects in a separate detached worktree.
 
 **Product fixes (the unchanged red tests prove them):**
-- **#1 Raw related sources (7).** TASK-34563.20/.21's tests reached dev via PR #3023 (2e43ef2b66/3e618d7119) without their product half, so they were red from birth. I ported a6cf09dc62 (TASK-39402.95, which only exists on codex/release-0.2.4-20261107). Installed MCP catalog/permission and hook-permission scopes now acquire the primary and related members once, through the original `acquire_storage`. The port is qualified only by the registered binding, `storage.acquire_storage is _RAW_MEMBER_ACQUIRE`. a6cf09dc62's code/globals/defaults reads added 11 identity sites, which `test_code_identity_ratchet` refuses (ADR-356 rule 4). Dev: 7 failed. Head: 7 passed. Negative control (qualifier forced to None, so the per-member route): 7 failed.
+- **#1 Raw related sources (7).** TASK-34563.20/.21's tests reached dev via PR #3023 (2e43ef2b66/3e618d7119) without their product half, so they were red from birth. I ported a6cf09dc62 (TASK-39402.95, which only exists on codex/release-0.2.4-20261107). Installed MCP catalog/permission and hook-permission scopes now acquire the primary and related members once, through the original `acquire_storage`. The port is qualified only by the registered binding, `storage.acquire_storage is _RAW_MEMBER_ACQUIRE`. a6cf09dc62's code/globals/defaults reads added 9 identity sites, which `test_code_identity_ratchet` refuses (ADR-356 rule 4). Dev: 7 failed. Head: 7 passed. Negative control (qualifier forced to None, so the per-member route): 7 failed.
 - **#7 Native send pump (owner/reader, 2).** 077e5bfa09 (PR #3050) added these nodes red. `ConsoleHooksController._continue` dispatched a ready Send even after `_on_state` publication had replaced the hook owner or its reader. The continuation now keeps (owner, reader) and refuses with the existing "Draft, chat or hooks changed; Send again." copy. The HeldAdmission test proxy is now one per real owner, as the real accessor is. Without that, `test_a_key_typed_while_the_hook_read_is_held_joins_the_next_draft` failed 2/2; with it, the 10 consumer files ran 178 passed.
 
 **Re-pins.** Each one is red under a temporary revert of its product change; the reverts were restored with `git checkout`.
@@ -86,7 +86,7 @@ Eight cause groups are fixed: 25 of the 36 nodes. Group 9 (11 MCP composition no
 
 **Open PRs.** #3345 touches hooks.py only at lines 21-31; it lists raw_participants.py and storage_admission.py with +0 -0. #3766's storage_admission.py hunks start at line 2325; mine is at 2110. No hunk overlaps.
 
-**Lanes.** tab-publication and stop-feedback join the UI census (MINIMUM_FILES 3136). Each passed three concurrent census streams with my files last. poll-tab and native-send-pump stay off:
+**Lanes.** tab-publication and stop-feedback join the UI census. Each passed three concurrent census streams with my files last. poll-tab and native-send-pump stay off:
 - poll-tab: stream 1 hit `rebuild-store` with 0 ensures at line 588. That is an interleaving the test only tolerates for `active-session`. It also failed 1 of 10 serial runs at load 50-60.
 - native-send-pump: stream 2 had `[reader]` publish nothing after a ui_dispatch refusal.
 
@@ -98,7 +98,7 @@ Other lane proposals, with serial seconds: in the report.
 - `ruff check --select F`: clean.
 - `ruff_gate.py`: rc 0.
 - Tests/CI at `-n 4`: 2446 passed.
-- `check_ui_pr_gate_census.py`: OK at 3136.
+- `check_ui_pr_gate_census.py`: passes.
 - Tests/Architecture serially (`-p no:xdist --timeout=2400`, load 50-90), head and dev: 2 failed, 1607 passed each.
   - The shared failure is `test_code_identity_ratchet` (`__func__` 130 > pin 128). It is dev's own, from PR #4035 (a891ce4427).
   - The only head-only excess was my identity reads, now removed. Rerun on the ratchet, participants, backup-inventory and Chat identity files: the same 2 dev failures, 145 passed.
@@ -107,7 +107,7 @@ Other lane proposals, with serial seconds: in the report.
 **Round 2 (2026-12-11).**
 
 - **Rebase.** The branch is rebased onto dev ad87944714 (#4058, TASK-34100.3.1).
-  - The only conflict was the UI gate census. Both sides' rows are kept, and the floor is the merged count, 3150.
+  - The only conflict was the UI gate census. Both sides' rows are kept, and the floor is the merged count; the census check passes.
   - #4058 changed none of raw_participants.py, storage_admission.py, hooks.py or the MCP composition modules (0-line diff), so the G1 and G7 hunks apply unchanged.
   - After the rebase, the 9 files at -n 4 gave 475 passed, with the 11 G9 nodes red as before.
 - **G1 hunk accounting (a6cf09dc62).**
@@ -145,12 +145,12 @@ Other lane proposals, with serial seconds: in the report.
   - `test_empty_mcp_maximum_preserves_plugin_route[plugin_maximum0|1]`
     - Property: a plugin run start keeps the original `_compose_catalog` route, runs it once and is refused at plugin authority.
     - Dev: the run start gets a non-shared token from capture_run_tool_read(plugins=True) (3e618d7119; dev's own test_plugin_maximum_even_empty_keeps_ordinary_route).
-    - Changed witness: wave2 showed the route by "catalog sources read". The node now asserts `read_threads == []`, because dev omits the external read for an empty frozen bound (3e618d7119: "A builtin-only frozen maximum omits unused external reads"). The owner may veto this witness.
+    - Changed witness: wave2 showed the route by "catalog sources read". The node now asserts `read_threads == []`, because dev omits the external read for an empty frozen bound (077e5bfa09, PR #3050: "A builtin-only frozen maximum omits unused external reads", the `include_external` gate on `_maximum_needs_external_catalog`). The owner may veto this witness.
     - Control: sharing the plugin token turns both red.
 - **G9: not re-pinned (5), possible product gaps, still red.**
   - `test_empty_stock_mcp_maximum_skips_catalog_work[dispatch|preview]` and `test_empty_mcp_live_clears_previous_counts`
     - Wave2: returned before constructing MCPToolProvider (`publish(None, None); return None`).
-    - Dev: `_compose_mcp_provider` always constructs the provider and runs prepare_console_tools, which reads the permission payload and the built-in inventory off the loop. It skips only the external catalog read (maximum_needs_external_catalog).
+    - Dev: `_compose_mcp_provider` always constructs the provider and runs prepare_console_tools, which reads the permission payload and the built-in inventory off the loop. It skips only the external catalog read (maximum_needs_external_catalog, 077e5bfa09).
     - Measured on dev: 1 construction, 1 preparation, 0 catalog-source reads, provider None. Counts are cleared on dispatch and kept on preview.
     - Only the run-start path through capture_run_tool_read (`_include_mcp=False`) skips the preparation. The direct composer, which compose_prospective_hook_context and workflow preparation call with `configuration.mcp_tool_maximum`, does not.
   - `test_empty_mcp_maximum_keeps_ordinary_bounds[custom-empty-set]`
@@ -169,5 +169,33 @@ Other lane proposals, with serial seconds: in the report.
   - Tests/CI: 2446 passed.
   - Preflight passed.
   - `ruff --select F` on the changed .py files is clean, and ruff_gate rc is 0.
+
+**Round 3 (2026-12-11): review fixes (fu-DRD-rev1.md).**
+
+- **I1: the G1 port moved two more nodes.** Both are `Tests/MCP/test_console_permission_filesystem_waits.py::test_real_permission_read_keeps_every_gate_and_retires_owners[False-12-15|True-14-19]`.
+  - They are re-pinned to the grouped acquisition: one scope() acquisition covering the permission source's three distinct member paths, and 10 acquisitions in all instead of 12. The probe now records each scope() acquisition's members. The comment cites TASK-34563.20/.21, a6cf09dc62 and this port.
+  - Negative control: forcing `_related_member_acquirer()` to None brings back per-member admission (3 scope acquisitions) and turns both red. The product was then restored.
+  - The file is now in the G1 covering set and the lane proposals.
+- **Widened G1 coverage.** I grepped Tests/ for `acquire_storage`, `_related_member_acquirer`, `related_paths`, `_RAW_MEMBER_ACQUIRE`, `acquisitions` and `raw_participants.scope`, plus the installed owner names `hooks.permissions`, `mcp.permissions`, `"mcp.local"` and `hook_permissions`. That gives 148 test files, leaving out Architecture and Live. I ran all of them at -n 4 on head eefeaa457d and on dev ad87944714:
+  - head: 123 failed, 3435 passed;
+  - dev: 132 failed, 3426 passed.
+
+  The differences:
+  - **Head-only:** I1's 2 nodes. Also `test_replacement_publication_scopes.py::...[False]`, which passed 3 of 3 times at -n 4 on head and on dev, and serially on both.
+  - **Dev-only:** this task's fixed nodes (7 raw, 3 pump, 3 poll-tab) and one hooks_review flake.
+
+  `test_console_hooks_review.py::test_partial_approval_keeps_review_open_and_settings_cancels_send` fails serially on dev too (3 of 5 runs). The 31 other head failures among the MCP and hook files fail serially on dev in the same way, so they are dev's own reds. No other node moves.
+- **M1.** "A builtin-only frozen maximum omits unused external reads" and `_maximum_needs_external_catalog` are now cited to 077e5bfa09 (PR #3050), in the test comment and in these notes.
+- **M2.** The opening summary now says 31 of 36 with 5 open, the identity count is now 9, and no census floor is pinned.
+- **M3.** The successor-recovery case holds a transferred attachment again.
+  - The test drives a real controller send (SequencedGateway), holds it just after `admit_received_attachments`, at `_prepare_native_references`, and cancels there. The recovery entry then carries the transferred attachment, and the original tray is empty.
+  - Negative control: making Restore re-stage attachments before its owner check turns both parametrizations red. The round-2 version stayed green under the same leak.
+
+- **Round 3 verification on c5376b18de.**
+  - The 9 files plus test_console_permission_filesystem_waits.py at -n 4: 483 passed, 5 failed (exactly the 5 G9 gap nodes).
+  - Tests/CI: 2446 passed.
+  - Preflight passed.
+  - `ruff --select F` on the changed .py files is clean, and ruff_gate rc is 0.
+  - No product code changed this round, so Tests/Architecture was not re-run.
 
 <!-- SECTION:NOTES:END -->
