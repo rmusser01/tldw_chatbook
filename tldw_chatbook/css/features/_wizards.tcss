@@ -1745,18 +1745,27 @@ FirstRunSetupWizard.setup-frame-tall SetupStep {
 }
 /* Re-review 2, item 4: Provider's sections differ in height, and a vertical
    scrollbar that came with a tall one (llama.cpp) stayed after a short one
-   (BytePlus) replaced it: the narrower step wrapped the key note onto one
-   more row and clipped the Authentication box while the panel still had
-   room. A stable gutter keeps the step's width whatever it overflows. */
+   (BytePlus) replaced it, clipping the Authentication box while the panel
+   still had room. Textual sizes an auto height at the width inside the
+   padding but lays the content out inside the scrollbar gutter as well, so
+   a line that wraps onto one more row there goes uncounted; a stable gutter
+   keeps that width the same whether or not the step overflows.
+   Re-review 3, item 3: with the gutter stable, Textual also adds a row for a
+   horizontal scrollbar to the step's auto height, and that row stays. It is
+   the blank row under Provider's content: two blank rows above Next with
+   nothing picked, one after a pick. Zeroing it (scrollbar-size-horizontal:
+   0) leaves the uncounted wrap above uncovered, and BytePlus after
+   llama.cpp overflows by a row again at 260x70 and 220x100; overflow-x has
+   no effect on either. */
 FirstRunSetupWizard.setup-frame-tall ProviderStep {
     scrollbar-gutter: stable;
 }
 /* The Model list grows from 7 rows to 18, which keeps the whole Model step
    (the list, the custom-model field and its notes) inside the 50-row panel.
-   The provider list has no rule here: the tier module sizes it from the
-   step's leftover rows, never shorter than its regular 40vh, and lets the
-   Provider panel grow past 50 rows by what that needs (review r2,
-   coordinator ruling A). */
+   The provider list has no rule here: the tier module holds it at its
+   regular 40vh for the whole visit and lets the Provider panel grow past 50
+   rows by what that needs (coordinator ruling A', which superseded ruling
+   A's leftover rows). */
 FirstRunSetupWizard.setup-frame-tall SetupRadioSet {
     max-height: $ds-size-18;
 }
