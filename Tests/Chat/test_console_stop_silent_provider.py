@@ -485,7 +485,20 @@ async def test_a_stop_inside_the_grace_window_ends_the_turn_at_once(
 ):
     """Review round r1 (g06-TE-5), through the real controller: a Stop raised
     after the first-token window, while the grace is still open, ends the run
-    within a poll, records nothing for readiness, and is not retried."""
+    within a poll, records nothing for readiness, and is not retried.
+
+    ``submit_draft`` returns as soon as the Stop settles the reply, so the
+    pin reads the agent run's own record: it finishes only once the run
+    thread has left the provider wait (TASK-33666)."""
+    import sqlite3
+
+    def unfinished_runs() -> list[str]:
+        with closing(sqlite3.connect(tmp_path / "runs.sqlite")) as runs_db:
+            statuses = [row[0] for row in runs_db.execute("SELECT status FROM agent_runs")]
+        return [status for status in statuses if status == "running"] or (
+            [] if statuses else ["none yet"]
+        )
+
     monkeypatch.setattr(
         watchdog, "FIRST_TOKEN_OUTCOME_GRACE_SECONDS", 20.0, raising=False
     )
@@ -502,6 +515,8 @@ async def test_a_stop_inside_the_grace_window_ends_the_turn_at_once(
         stopped_at = time.monotonic()
         assert app.controller.stop_active_run()
         result = await asyncio.wait_for(task, 15)
+        while unfinished_runs() and time.monotonic() - stopped_at < 15:
+            await asyncio.sleep(0.1)
         ended = time.monotonic() - stopped_at
         system = [
             message.content
@@ -510,6 +525,7 @@ async def test_a_stop_inside_the_grace_window_ends_the_turn_at_once(
         ]
 
     assert result.accepted
+    assert not unfinished_runs()
     assert ended < 2 * watchdog.STOP_POLL_SECONDS + 5, ended
     assert not any(STALL_COPY in copy for copy in system), system
     assert len(provider.posts) == 1
