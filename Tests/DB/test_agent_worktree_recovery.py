@@ -5,6 +5,7 @@ import threading
 
 import pytest
 
+from Tests.DB.test_automatic_work_migration import _drop_later_history
 from tldw_chatbook.Agents.agent_models import AgentDefinition, ToolResult
 from tldw_chatbook.Agents.agent_service import _call_with_timeout
 from tldw_chatbook.Agents.agent_worktree import _worktree_root_identity
@@ -453,6 +454,10 @@ def test_runtime_reopen_migrates_v19_and_preserves_definition_cap(tmp_path):
     try:
         connection.execute("DROP TABLE agent_worktrees")
         connection.execute("DELETE FROM schema_version WHERE version >= 20")
+        # 175ea27008 (workflow admission): the workflow steps re-run once their
+        # version rows are gone, and a step creates tables without IF NOT
+        # EXISTS. A genuine pre-workflow database has none of these tables.
+        _drop_later_history(connection)
         for column in ("provider", "params_json"):
             connection.execute(f"ALTER TABLE agent_definitions DROP COLUMN {column}")
         for column in ("resolved_provider", "resolved_model", "resolved_base_url", "resolved_params_json"):

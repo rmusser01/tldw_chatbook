@@ -43,8 +43,11 @@ def test_frozen_completion_schema_migrates_linearly_to_progress(tmp_path, versio
     path.chmod(0o600)
     assert validate_candidate(owner(), path, Event(), migrate=True) == ()
     with sqlite3.connect(path) as conn:
+        # v23 added progress wakes; 7bc9bd4398 (schema24 goal ledger) and later
+        # steps extend the same linear chain, so the upgrade lands at current.
         assert (
-            conn.execute("SELECT MAX(version) FROM schema_version").fetchone()[0] == 23
+            conn.execute("SELECT MAX(version) FROM schema_version").fetchone()[0]
+            == AgentRunsDB._CURRENT_SCHEMA_VERSION
         )
         assert conn.execute(
             "SELECT state,cause,message_ids_json FROM automatic_wake_attempts"

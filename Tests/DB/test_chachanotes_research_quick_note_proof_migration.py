@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+from Tests.ChaChaNotesDB.historical_bootstrap import chachanotes_db_at_version
 from tldw_chatbook.DB.ChaChaNotes_DB import ConsoleLibraryMigrationSeed
 from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB, CharactersRAGDBError
 from tldw_chatbook.Notes.Notes_Library import NotesInteropService
@@ -36,19 +37,35 @@ def _version(connection: sqlite3.Connection) -> int:
     return int(row[0])
 
 
-def _seed_v42_database(path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[str, str]:
-    """Create a genuine v42 owner database before the private proof table exists."""
+def _add_keyword_as_v42(db: CharactersRAGDB, keyword: str) -> int:
+    """Insert a keyword with the columns a v42 table has; its triggers log it."""
+    now = db._get_current_utc_timestamp_iso()
+    with db.transaction() as cursor:
+        cursor.execute(
+            "INSERT INTO keywords (keyword, created_at, last_modified, client_id, "
+            "version, deleted) VALUES (?, ?, ?, ?, 1, 0)",
+            (keyword, now, now, db.client_id),
+        )
+        return int(cursor.lastrowid)
 
-    with monkeypatch.context() as v42_patch:
-        v42_patch.setattr(CharactersRAGDB, "_CURRENT_SCHEMA_VERSION", 42)
-        db = CharactersRAGDB(path, client_id="migration-seed")
+
+def _seed_v42_database(path: Path) -> tuple[str, str]:
+    """Create a genuine v42 owner database before the private proof table exists.
+
+    Seeded through ``chachanotes_db_at_version``: today's note writers keep
+    ``note_links`` (v73, 2bf446152d), which only that bootstrap provides at v42.
+    Keywords are inserted with the v42 columns because today's ``add_keyword``
+    also writes ``keywords.sync_id``, a v58 column.
+    """
+
+    with chachanotes_db_at_version(path, 42, client_id="migration-seed") as db:
         note_id = str(db.add_note("Preserve note", "Preserve body"))
         conversation_id = str(db.add_conversation({"title": "Preserve chat"}))
-        legacy_keyword_id = db.add_keyword(EXACT_LEGACY_PROOF_KEYWORD)
+        legacy_keyword_id = _add_keyword_as_v42(db, EXACT_LEGACY_PROOF_KEYWORD)
         assert legacy_keyword_id is not None
         assert db.link_note_to_keyword(note_id, legacy_keyword_id)
         for ordinary_tag in ORDINARY_NEAR_PROOF_TAGS:
-            ordinary_keyword_id = db.add_keyword(ordinary_tag)
+            ordinary_keyword_id = _add_keyword_as_v42(db, ordinary_tag)
             assert ordinary_keyword_id is not None
             assert db.link_note_to_keyword(note_id, ordinary_keyword_id)
         connection = db.get_connection()
@@ -72,16 +89,15 @@ def _seed_v42_database(path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[str
             ).fetchone()[0]
             == 1
         )
-        db.close_connection()
     return note_id, conversation_id
 
 
 @pytest.mark.asyncio
 async def test_v42_to_v43_purges_only_exact_proof_and_preserves_near_prefix_tags(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
 ) -> None:
     path = tmp_path / "proof-migration.sqlite"
-    note_id, conversation_id = _seed_v42_database(path, monkeypatch)
+    note_id, conversation_id = _seed_v42_database(path)
 
     db = CharactersRAGDB(
         path,
@@ -214,19 +230,20 @@ async def test_v42_to_v43_purges_only_exact_proof_and_preserves_near_prefix_tags
 
 
 def test_v42_to_v43_inline_sql_matches_artifact_and_rolls_back(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
 ) -> None:
+    # ADR-208 (256ac9ca9f): this step needs Python orchestration, so its
+    # decorative .sql twin was deleted and the inline constant is the only
+    # executed source. A twin that comes back is misdirection again.
     migration_path = (
         Path(__file__).parents[2]
         / "tldw_chatbook/DB/migrations/chachanotes_v42_to_v43_research_quick_note_proofs.sql"
     )
-    assert (
-        migration_path.read_text(encoding="utf-8")
-        == CharactersRAGDB._MIGRATE_V42_TO_V43_SQL
-    )
+    assert not migration_path.exists()
+    assert "CREATE TABLE" in CharactersRAGDB._MIGRATE_V42_TO_V43_SQL
 
     path = tmp_path / "proof-rollback.sqlite"
-    _seed_v42_database(path, monkeypatch)
+    _seed_v42_database(path)
     connection = sqlite3.connect(path)
     connection.execute(
         """

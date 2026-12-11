@@ -906,6 +906,11 @@ def test_get_url_snapshots_returns_empty_when_none_exist(db):
 # crash at boot with no recovery hint.
 
 
+# An unknown version is one this build has never heard of. These tests once
+# wrote 3, which cd65558bc9 (Dreams URL provenance) made the current version.
+_UNKNOWN_FUTURE_VERSION = _CURRENT_SCHEMA_VERSION + 1
+
+
 def _seed_schema_version(path, versions) -> None:
     """Write only a bare schema_version table with the given rows.
 
@@ -943,30 +948,30 @@ def test_schema_version_current_plus_stale_row_normalizes_to_current(tmp_path):
 
 def test_schema_version_unknown_future_version_raises_actionable_error(tmp_path):
     path = tmp_path / "future-version.db"
-    _seed_schema_version(path, [3])
+    _seed_schema_version(path, [_UNKNOWN_FUTURE_VERSION])
 
     with pytest.raises(SubscriptionError) as exc_info:
         SubscriptionsDB(path)
 
     message = str(exc_info.value)
     assert str(path) in message
-    assert "[3]" in message
+    assert f"[{_UNKNOWN_FUTURE_VERSION}]" in message
     assert str(_CURRENT_SCHEMA_VERSION) in message
 
 
 def test_schema_version_unknown_version_beside_v1_still_raises(tmp_path):
-    """[1, 3] contains no current-version row and isn't a pure v1 table, so
+    """[1, newer] contains no current-version row and isn't a pure v1 table, so
     it must not silently take the v1 migration path -- migrating a v1 table
     that also carries a version this build has never heard of would run
     untested code over unknown data.
     """
     path = tmp_path / "unknown-plus-v1.db"
-    _seed_schema_version(path, [1, 3])
+    _seed_schema_version(path, [1, _UNKNOWN_FUTURE_VERSION])
 
     with pytest.raises(SubscriptionError) as exc_info:
         SubscriptionsDB(path)
 
-    assert "[1, 3]" in str(exc_info.value)
+    assert f"[1, {_UNKNOWN_FUTURE_VERSION}]" in str(exc_info.value)
 
 
 def test_schema_version_empty_table_raises_actionable_error(tmp_path):
@@ -1001,14 +1006,14 @@ def test_schema_version_current_plus_newer_unknown_row_is_refused_untouched(tmp_
     still normalizes.
     """
     path = tmp_path / "current-plus-newer.db"
-    _seed_schema_version(path, [_CURRENT_SCHEMA_VERSION, 3])
+    _seed_schema_version(path, [_CURRENT_SCHEMA_VERSION, _UNKNOWN_FUTURE_VERSION])
 
     with pytest.raises(SubscriptionError) as exc_info:
         SubscriptionsDB(path)
 
     message = str(exc_info.value)
     assert str(path) in message
-    assert f"[{_CURRENT_SCHEMA_VERSION}, 3]" in message
+    assert f"[{_CURRENT_SCHEMA_VERSION}, {_UNKNOWN_FUTURE_VERSION}]" in message
 
     # The refusal touched nothing: both rows are still on disk.
     with closing(sqlite3.connect(path)) as conn:
@@ -1016,7 +1021,7 @@ def test_schema_version_current_plus_newer_unknown_row_is_refused_untouched(tmp_
             row[0] for row in conn.execute("SELECT version FROM schema_version")
         ] == [
             _CURRENT_SCHEMA_VERSION,
-            3,
+            _UNKNOWN_FUTURE_VERSION,
         ]
 
 

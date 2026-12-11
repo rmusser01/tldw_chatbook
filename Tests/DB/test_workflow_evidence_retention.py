@@ -51,7 +51,11 @@ def test_legacy_near_bound_payload_keeps_exact_bytes_and_hash(tmp_path, kind):
 
 
 @pytest.mark.bootstrap_profile
-@pytest.mark.parametrize("version", [25, 26])
+# The first workflow catalog and the admission catalog after it. Written as
+# [25, 26]; 6125fbc5b8 renumbered the workflow steps one up
+# (agent_runs_v24_to_v25_workflow_runs.sql became v25_to_v26), so v25 now
+# predates every workflow table and could not hold these rows.
+@pytest.mark.parametrize("version", [26, 27])
 def test_actual_historical_catalog_near_bound_payloads_upgrade_without_rewriting(
     tmp_path, version
 ):

@@ -140,7 +140,7 @@ def test_read_only_uses_dedicated_owner_and_only_safe_connection_pragmas(
     db.assert_agent_read_ready()
     assert [
         tuple(row) for row in db.conn.execute("SELECT version FROM schema_version")
-    ] == [(2,)]
+    ] == [(subscriptions_module._CURRENT_SCHEMA_VERSION,)]
 
     assert calls == [
         (
