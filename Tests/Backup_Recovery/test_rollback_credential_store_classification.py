@@ -259,6 +259,7 @@ _ROW_CAUSES = (
     "credential_rag_definition_format_unsupported",
     "credential_connection_format_unsupported",
     "credential_processing_unavailable",
+    "credential_scope_unsupported",
 )
 
 
@@ -284,3 +285,67 @@ def test_review_row_causes_do_not_become_issue_codes(code):
     )
 
     assert credential_row_cause(code) != issue_message("backup_operation_failed")
+
+
+def test_review_rows_name_codes_that_carry_no_record():
+    """A code with no record id is named by its source (code review item 2).
+
+    Codes such as ``credential_connection_format_unsupported`` carry no record
+    id, so Review labelled them "Replace without: Saved settings": wrong for
+    an MCP connections file, and for ``credential_processing_unavailable`` it
+    read as if settings were dropped. ``credential_scope_unsupported`` also
+    had no copy, so its cause heading was the generic failure.
+    """
+    from pathlib import Path
+
+    from tldw_chatbook.Backup_Recovery.credential_review import _rows
+    from tldw_chatbook.Backup_Recovery.models import StorageItem
+    from tldw_chatbook.Backup_Recovery.recovery_service import (
+        credential_row_cause,
+        issue_message,
+    )
+
+    rag = StorageItem("rag.definitions", "profile:p:rag", Path("/x/r.json"), "included", ())
+    record = {
+        "id": "a" * 64,
+        "kind": "citation",
+        "file": "payload/db",
+    }
+    rows, settled = _rows(
+        (
+            "credential_connection_format_unsupported",
+            "credential_scope_unsupported",
+            "credential_processing_unavailable",
+            "credential_format_unreadable",
+            "credential_rag_definition_format_unsupported:profile:p:rag",
+            "credential_keychain_unavailable:" + "a" * 64,
+            "credential_missing:" + "b" * 64,
+        ),
+        {record["id"]: record},
+        {"payload/db": "db.chachanotes.primary"},
+        (rag,),
+    )
+    labels = {row.code.split(":", 1)[0]: row.label for row in rows}
+    assert labels["credential_connection_format_unsupported"] == (
+        "Credentials named in MCP connections (MCP definitions)"
+    )
+    assert labels["credential_scope_unsupported"] == (
+        "An MCP server's credential reference (MCP server settings)"
+    )
+    assert labels["credential_processing_unavailable"] == (
+        "All credentials in this safety copy"
+    )
+    assert labels["credential_format_unreadable"] == (
+        "Credentials in a settings file that could not be read"
+    )
+    assert labels["credential_rag_definition_format_unsupported"] == (
+        "Retrieval definitions"
+    )
+    assert labels["credential_keychain_unavailable"] == (
+        "Citation provenance key (Notes and chats)"
+    )
+    assert "Saved settings" not in labels.values()
+    assert settled == ("credential_missing:" + "b" * 64,)
+    generic = issue_message("backup_operation_failed")
+    assert all(row.cause != generic for row in rows), [row.cause for row in rows]
+    assert "MCP server" in credential_row_cause("credential_scope_unsupported")
