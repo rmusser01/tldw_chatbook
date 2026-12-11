@@ -115,6 +115,69 @@ async def test_pushing_the_wizard_does_not_restyle_the_whole_app(monkeypatch):
         )
 
 
+def _drop_the_tier_sheet(stylesheet) -> None:
+    if stylesheet.has_source(frame_tier.FRAME_SHEET, ""):
+        stylesheet.source.pop((frame_tier.FRAME_SHEET, ""))
+        stylesheet.reparse()
+
+
+@pytest.mark.asyncio
+async def test_preloading_the_tier_sheet_reuses_the_parse_cache(monkeypatch):
+    """Code review item 5: the preload parses one new sheet, not every sheet.
+
+    ``Stylesheet.reparse`` builds a fresh stylesheet with an empty parse
+    cache and re-parses every source (about 138 ms in a minimal host, more
+    in the full app, on the first wizard open); ``read`` plus ``parse``
+    reuses the cache for the sources already parsed (about 2 ms).
+    """
+    host = _BusyHost()
+    async with host.run_test(size=(120, 40)) as pilot:
+        await pilot.pause()
+        stylesheet = host.stylesheet
+        _drop_the_tier_sheet(stylesheet)
+        reparses: list[object] = []
+        original = type(stylesheet).reparse
+
+        def counting_reparse(self):
+            reparses.append(self)
+            return original(self)
+
+        monkeypatch.setattr(type(stylesheet), "reparse", counting_reparse)
+        FirstRunSetupWizard(app_instance(), rerun=True)
+        assert stylesheet.has_source(frame_tier.FRAME_SHEET, "")
+        assert any("setup-frame" in rule.selectors for rule in stylesheet.rules)
+        assert reparses == [], "the preload re-parsed every stylesheet source"
+
+
+@pytest.mark.asyncio
+async def test_a_setup_rerun_from_settings_gets_the_tier_rules():
+    """Code review item 5: on a rerun (Settings > Diagnostics > Run setup
+    again builds ``FirstRunSetupWizard(app, rerun=True)`` inside the running
+    app) the preload is the only load of the tier sheet -- the push finds it
+    read -- so its rules must apply: at 80x24 the short tier's header row
+    shows, the 3-row title is hidden and the bottom row docks."""
+    host = _BusyHost()
+    async with host.run_test(size=(80, 24)) as pilot:
+        await pilot.pause()
+        _drop_the_tier_sheet(host.stylesheet)
+        wizard = FirstRunSetupWizard(app_instance(), rerun=True)
+        host.push_screen(wizard)
+        for _ in range(50):
+            await pilot.pause(0.02)
+            if wizard.is_current and wizard.query("SetupWizardContainer"):
+                break
+        await wait_for_step(pilot, wizard, wizard_state.STEP_WELCOME)
+        for _ in range(5):
+            await pilot.pause(0.02)
+        assert wizard.has_class(frame_tier.SHORT_TIER_CLASS)
+        header = wizard.query_one(frame_tier.SetupFrameHeader)
+        title = wizard.query_one(".setup-frame-title")
+        bottom = wizard.query_one(frame_tier.SetupFrameBottomRow)
+        assert header.display and header.region.height == 1
+        assert not title.display
+        assert bottom.styles.dock == "bottom" and bottom.region.y == 23
+
+
 def test_every_tier_sheet_rule_names_a_setup_frame_class():
     """Review r1 (B-F7): "nothing outside the wizard can match" as a static
     rule, not a sample. Every selector in the generated sheet carries a
