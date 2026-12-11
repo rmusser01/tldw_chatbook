@@ -2828,11 +2828,6 @@ DELETE FROM keywords
         + _MIGRATE_V42_TO_V43_PURGE_KEYWORD_SQL
     )
 
-    @staticmethod
-    def continuation_round_trip_version() -> int:
-        """Return the maximum whole-record continuation wire version retained."""
-        return 4
-
     def __init__(
         self,
         db_path: Union[str, Path],
@@ -14490,7 +14485,6 @@ DELETE FROM keywords
     @staticmethod
     def _advance_semantic_graph_epoch(cursor: sqlite3.Cursor) -> None:
         """Fence a visibility/ownership mutation without changing lineage."""
-
         cursor.execute(
             """INSERT OR IGNORE INTO console_trace_graph_epoch(singleton_id, epoch)
                VALUES (1, 0)"""
@@ -14500,6 +14494,11 @@ DELETE FROM keywords
                   SET epoch = epoch + 1, updated_at = CURRENT_TIMESTAMP
                 WHERE singleton_id = 1"""
         )
+
+    @staticmethod
+    def continuation_round_trip_version() -> int:
+        """Return the maximum whole-record continuation wire version retained."""
+        return 4
 
     def create_assistant_with_continuation(
         self,

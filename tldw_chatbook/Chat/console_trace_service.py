@@ -6801,12 +6801,9 @@ def _surface_reference_domain(key: SurfaceReferenceKey) -> str:
 
 def _response_projection_profile(resolution: object | None) -> dict[str, object] | None:
     """Freeze only the existing supported typed-thinking response contract."""
-    if (
-        getattr(resolution, "thinking_stream_disposition", None)
-        not in {"displayable", "proprietary"}
-        or type(getattr(resolution, "thinking_round_trip_version", None)) is not int
-        or getattr(resolution, "thinking_round_trip_version", None) not in (1, 2)
-    ):
+    version = getattr(resolution, "thinking_round_trip_version", None)
+    disposition = getattr(resolution, "thinking_stream_disposition", None)
+    if disposition not in {"displayable", "proprietary"} or type(version) is not int or version not in (1, 2):
         return None
     from tldw_chatbook.Chat.console_provider_gateway import (
         _thinking_protocol,
@@ -6814,7 +6811,6 @@ def _response_projection_profile(resolution: object | None) -> dict[str, object]
     )
 
     execution_key = getattr(resolution, "execution_key", "")
-    disposition = getattr(resolution, "thinking_stream_disposition", None)
     model = getattr(resolution, "model", None)
     profile = {
         "version": 1,

@@ -68,8 +68,8 @@ _STORE = _CHAT / "console_chat_store.py"
 #: TASK-37653 put the managed pre-seal (``_presealed_continuation_finalizer``,
 #: applied by ``_continuation_event_owner_scope``) on the path.
 _PERSIST_PATH = {
-    _STORE: {
-        "persist_provider_continuation_event",
+    _STORE: {"persist_provider_continuation_event"},
+    _CHAT / "console_reasoning_store.py": {
         "_continuation_write_value",
         "_presealed_continuation_finalizer",
         "ensure_provider_continuation_durable",

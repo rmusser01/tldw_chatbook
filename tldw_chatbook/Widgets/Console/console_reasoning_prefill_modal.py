@@ -229,27 +229,36 @@ class ConsoleReasoningPrefillModal(SafeModalDismissMixin, ModalScreen[None]):
         self.query_one("#reasoning-pinned-clear", Button).disabled = recovery
         self.query_one("#reasoning-pinned-reset", Button).display = recovery
 
+    def _owns_mounted_editor(self) -> bool:
+        return self.is_mounted and self in self.app.screen_stack
+
+    def _set_status(self, message: str) -> None:
+        if self._owns_mounted_editor():
+            for status in self.query("#reasoning-status").results(Static):
+                status.update(message)
+
+    def _set_summary(self, summary: str) -> None:
+        if self._owns_mounted_editor():
+            for label in self.query("#reasoning-summary").results(Static):
+                label.update(summary)
+
     async def _review(self) -> None:
         if self._refresh is None:
             return
         try:
             revision, summary, baselines = await self._refresh(durable=True)
         except Exception:  # noqa: BLE001 - callback failures must not expose authored inputs
-            if not self.is_mounted or self not in self.app.screen_stack:
-                return
-            self.query_one("#reasoning-status", Static).update(
-                "Refresh unavailable. Drafts retained."
-            )
+            self._set_status("Refresh unavailable. Drafts retained.")
             return
-        if not self.is_mounted or self not in self.app.screen_stack:
+        if not self._owns_mounted_editor():
             return
         self.expected_revision = revision
         for scope, value in baselines.items():
             self._baselines[scope] = (
                 (value.text, value.enabled) if value else ("", True)
             )
-        self.query_one("#reasoning-summary", Static).update(summary)
-        self.query_one("#reasoning-status", Static).update(
+        self._set_summary(summary)
+        self._set_status(
             "Latest state reviewed. Drafts retained; Save explicitly applies them."
         )
 
@@ -261,7 +270,7 @@ class ConsoleReasoningPrefillModal(SafeModalDismissMixin, ModalScreen[None]):
         except Exception:  # noqa: BLE001 - summary failure must not change save result
             return
         if current_revision == revision:
-            self.query_one("#reasoning-summary", Static).update(summary)
+            self._set_summary(summary)
 
     async def _submit(self, scope: Scope, action: str) -> None:
         submitted = self._draft(scope) if action == "save" else ("", True)
@@ -277,26 +286,28 @@ class ConsoleReasoningPrefillModal(SafeModalDismissMixin, ModalScreen[None]):
                     self.session_id, self.expected_revision, scope, value
                 )
             )
+            if not self._owns_mounted_editor():
+                return
             if result.applied:
                 self.expected_revision = result.revision
                 self._baselines[scope] = submitted
                 await self._refresh_summary(result.revision)
+                if not self._owns_mounted_editor():
+                    return
                 if action != "save" and self._draft(scope) == before:
                     self.query_one(f"#reasoning-{scope}-text", TextArea).load_text("")
                     self.query_one(f"#reasoning-{scope}-enabled", Checkbox).value = True
-                self.query_one("#reasoning-status", Static).update(
-                    "Section saved. Other drafts retained."
-                )
+                self._set_status("Section saved. Other drafts retained.")
             else:
-                self.query_one("#reasoning-status", Static).update(
+                self._set_status(
                     "Save not applied. Drafts retained; Refresh / review before retrying."
                 )
         except PrefillValidationError:
-            self.query_one("#reasoning-status", Static).update(
+            self._set_status(
                 "Use 1–4,000 characters with nonblank text and no invalid controls."
             )
         except Exception:  # noqa: BLE001 - callback failures must not expose authored inputs
-            self.query_one("#reasoning-status", Static).update(
+            self._set_status(
                 "Save failed. Drafts retained; Refresh / review before retrying."
             )
         finally:
@@ -306,6 +317,7 @@ class ConsoleReasoningPrefillModal(SafeModalDismissMixin, ModalScreen[None]):
             if (
                 scope == "pinned"
                 and action == "reset"
+                and self._owns_mounted_editor()
                 and "result" in locals()
                 and result.applied
             ):
