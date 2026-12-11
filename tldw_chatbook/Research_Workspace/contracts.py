@@ -531,6 +531,7 @@ class ResearchWorkspacePort(Protocol):
         ref: QualifiedWorkspaceRef,
         *,
         name: str | None = None,
+        description: str | None = None,
         expected_version: int | None = None,
     ) -> ResearchWorkspaceSummary: ...
 

@@ -315,6 +315,12 @@ def user_data_dir(config: Mapping[str, object]) -> Path:
     return data_base(config) / user_folder_name(name)
 
 
+PRODUCT_SYNC_LOCK_SUFFIXES = {
+    "db.library_collections": "reading-sync.lock",
+    "db.prompts.primary": "prompt-sync.lock",
+    "db.workspaces": "workspace-sync.lock",
+}
+
 # owner, setting, canonical profile leaf, legacy shipped sentinel (None = no sentinel).
 DATABASE_PATHS = (
     ("db.dreams", "dreams_db_path", "dreams.sqlite", None),

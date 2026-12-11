@@ -19,6 +19,7 @@ from tldw_chatbook.Backup_Recovery.models import (
     storage_logical_id,
 )
 from tldw_chatbook.Backup_Recovery.profile_paths import database_path, user_data_dir
+from tldw_chatbook.DB.recovery_core_schema import _installed_schema_order
 from tldw_chatbook.DB.recovery_sqlite import (
     _SQLiteDeclaration,
     _checked_capture,
@@ -28,6 +29,7 @@ from tldw_chatbook.DB.recovery_workflow_schema import (
     WORKFLOW_MIGRATION,
     workflow_catalog,
 )
+from tldw_chatbook.DB.workspace_sync_migration import owned_workspace_migration
 
 
 def _sqlite_inventory_status(
@@ -173,6 +175,20 @@ _WORKSPACES_ARCHIVE_V9_TO_V10_SQL = (
     "INSERT INTO schema_version (version) VALUES (10)",
 )
 
+_WORKSPACES_OWNED_V10_TO_V11_SQL = owned_workspace_migration()
+_WORKSPACES_SCHEMA = (
+    (
+        11,
+        tuple(
+            sorted(
+                _WORKSPACES_SCHEMA[0][1] + _WORKSPACES_OWNED_V10_TO_V11_SQL[:-1],
+                key=_installed_schema_order,
+            )
+        ),
+    ),
+    *_WORKSPACES_SCHEMA,
+)
+
 
 class _WorkspacesAdapter(_SQLiteDeclaration):
     def schema_policy(self) -> SchemaPolicy:
@@ -180,7 +196,10 @@ class _WorkspacesAdapter(_SQLiteDeclaration):
             self.owner_id,
             self.versions,
             self.schemas,
-            ((9, 10, _WORKSPACES_ARCHIVE_V9_TO_V10_SQL),),
+            (
+                (9, 10, _WORKSPACES_ARCHIVE_V9_TO_V10_SQL),
+                (10, 11, _WORKSPACES_OWNED_V10_TO_V11_SQL),
+            ),
         )
 
     def validate(self, candidate: Path) -> tuple[str, ...]:
@@ -1367,7 +1386,7 @@ def recovery_adapters() -> tuple[OwnerAdapter, ...]:
             "db.workspaces",
             "workspaces_db_path",
             "tldw_chatbook_workspaces.db",
-            (10, 9, 8),
+            (11, 10, 9, 8),
             _WORKSPACES_SCHEMA,
             (),
         ),
@@ -1698,7 +1717,6 @@ from .recovery_core_schema import (
     CHACHANOTES_V92_SCHEMAS,
     CHACHANOTES_V98_SCHEMAS,
     CHACHANOTES_CHECKPOINT_SCHEMAS,
-    _installed_schema_order,
     with_note_graph,
     without_note_graph,
 )

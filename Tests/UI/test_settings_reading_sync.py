@@ -4,6 +4,20 @@ import pytest
 from Tests.private_profile import private_profile_test
 
 
+async def _wait_for_dialog_control(pilot, app, dialog_type, selector, *, title=None):
+    from Tests.UI.library_quit_guard_support import _until
+
+    def ready():
+        dialog = app.screen
+        return (
+            isinstance(dialog, dialog_type)
+            and (title is None or dialog.title_text == title)
+            and any(widget.is_mounted for widget in dialog.query(selector))
+        )
+
+    await _until(pilot, ready, f"{dialog_type.__name__} {selector}")
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     "selected, title",
@@ -66,9 +80,7 @@ async def test_settings_overview_button_cancel_and_confirm(request):
         button = screen.query_one("#settings-reading-bookmarks", Button)
         for choice in ("#cancel-button", "#confirm-button"):
             button.press()
-            await pilot.pause()
-            await screen.workers.wait_for_complete()
-            assert isinstance(host.screen, ConfirmationDialog)
+            await _wait_for_dialog_control(pilot, host, ConfirmationDialog, choice)
             assert host.screen.title == "Enable Reading List bookmarks"
             host.screen.query_one(choice, Button).press()
             await pilot.pause()
@@ -100,6 +112,10 @@ async def test_settings_overview_button_cancel_and_confirm(request):
         (
             "capture_prompts", "#settings-prompts", "#settings-prompts-review",
             "Enable prompts and recipes", ("system and user text", "keywords"), "Compare prompt versions",
+        ),
+        (
+            "capture_workspaces", "#settings-owned-workspaces", "#settings-owned-workspaces-review",
+            "Enable owned workspaces", ("descriptions", "visible to collaborators"), "Compare workspace versions",
         ),
     ],
 )
@@ -143,28 +159,17 @@ async def test_content_consent_and_review_are_separate_mounted_settings_actions(
         screen = _active_destination_screen(host)
         for choice in ("#cancel-button", "#confirm-button"):
             screen.query_one(button, Button).press()
-            await _until(
-                pilot,
-                lambda: isinstance(host.screen, ConfirmationDialog),
-                "content consent",
-            )
+            await _wait_for_dialog_control(pilot, host, ConfirmationDialog, choice)
             assert host.screen.title == title
             assert all(label in host.screen.message for label in shared)
             host.screen.query_one(choice, Button).press()
-            await pilot.pause()
+            await _until(pilot, lambda: host.screen is screen, "return to settings")
             await screen.workers.wait_for_complete()
         assert calls == [(False, None)]
         screen.query_one(review_button, Button).press()
-        await _until(pilot, lambda: isinstance(host.screen, ChoiceModal), "review list")
+        await _wait_for_dialog_control(pilot, host, ChoiceModal, OptionList)
         host.screen.query_one(OptionList).action_select()
-        await _until(
-            pilot,
-            lambda: (
-                isinstance(host.screen, ChoiceModal)
-                and host.screen.title_text == comparison
-            ),
-            "version comparison",
-        )
+        await _wait_for_dialog_control(pilot, host, ChoiceModal, OptionList, title=comparison)
         assert (
             "Desktop value" in host.screen.detail and "Home value" in host.screen.detail
         )
