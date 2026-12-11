@@ -29,6 +29,7 @@ from tldw_chatbook.runtime_policy.server_context import (
     ServerCredentialsUnavailable,
     ServerContextUnavailable,
 )
+from Tests.Backup_Recovery.config_test_support import select_config_source
 from tldw_chatbook import config as config_module
 from tldw_chatbook.runtime_policy.types import (
     RuntimeSourceState,
@@ -3089,7 +3090,9 @@ def test_boot_rewrite_placeholder_auth_token_does_not_outrank_real_api_key(
         ),
         encoding="utf-8",
     )
-    monkeypatch.setenv("TLDW_CONFIG_PATH", str(config_path))
+    # TASK-45911: a bare TLDW_CONFIG_PATH setenv fails the config admission
+    # (raw_source_selection_changed); select the file as a config source.
+    select_config_source(monkeypatch, config_path, globals())
 
     app_config = config_module.load_settings(force_reload=True)
     tldw_api_config = config_module.resolve_tldw_api_config(app_config)

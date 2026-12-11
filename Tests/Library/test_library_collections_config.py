@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from Tests.Backup_Recovery.config_test_support import select_config_source
 import tldw_chatbook.config as config_module
 from tldw_chatbook.UI.Screens.settings_appearance_defaults import (
     build_appearance_save_sections,
@@ -15,7 +16,9 @@ def test_collections_reader_defaults_are_source_neutral_and_fixed(
     tmp_path: Path,
     monkeypatch,
 ) -> None:
-    monkeypatch.setenv("TLDW_CONFIG_PATH", str(tmp_path / "config.toml"))
+    # TASK-45911: a bare TLDW_CONFIG_PATH setenv fails the config admission
+    # (raw_source_selection_changed); select the file as a config source.
+    select_config_source(monkeypatch, tmp_path / "config.toml", globals())
 
     library = config_module.load_settings(force_reload=True)["library"]
     appearance = load_appearance_defaults({"library": library})
@@ -42,9 +45,10 @@ items_width = 68
 """,
         encoding="utf-8",
     )
-    monkeypatch.setenv("TLDW_CONFIG_PATH", str(config_path))
     monkeypatch.setenv("TLDW_LIBRARY_COLLECTIONS_READER_ITEMS_OPEN", "false")
     monkeypatch.setenv("TLDW_LIBRARY_COLLECTIONS_READER_ITEMS_WIDTH", "54")
+    # TASK-45911: select the file as a config source (see above).
+    select_config_source(monkeypatch, config_path, globals())
 
     collections = config_module.load_settings(force_reload=True)["library"][
         "collections_reader"

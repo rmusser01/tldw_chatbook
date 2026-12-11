@@ -13,11 +13,12 @@ zero monkeypatching of the accessor (the C1 lesson: accessor mocks hid an
 inert feature through five review gates).
 """
 
-import os
+import sys
 from contextlib import contextmanager
 from types import SimpleNamespace
 
 
+from Tests.Backup_Recovery.config_test_support import select_config_source
 import tldw_chatbook.config as config_mod
 from tldw_chatbook.config import get_cli_setting
 
@@ -47,21 +48,18 @@ custom_image_path = "/tmp/custom.png"
 
 
 @contextmanager
-def _real_config(tmp_path, monkeypatch, toml_text: str):
-    """Point the real loader at a scratch TOML; restore + reload afterwards."""
+def _real_config(tmp_path, monkeypatch, toml_text: str, *consumers):
+    """Point the real loader at a scratch TOML; monkeypatch restores it.
+
+    TASK-45911: a bare TLDW_CONFIG_PATH setenv fails the config admission
+    (raw_source_selection_changed); select the file as a config source and
+    bind this module plus any production ``consumers`` namespaces to it.
+    """
     config_path = tmp_path / "scratch-nested-config.toml"
     config_path.write_text(toml_text, encoding="utf-8")
-    original_env = os.environ.get("TLDW_CONFIG_PATH")
-    monkeypatch.setenv("TLDW_CONFIG_PATH", str(config_path))
-    config_mod.load_cli_config_and_ensure_existence(force_reload=True)
-    try:
-        yield
-    finally:
-        if original_env is not None:
-            monkeypatch.setenv("TLDW_CONFIG_PATH", original_env)
-        else:
-            monkeypatch.delenv("TLDW_CONFIG_PATH", raising=False)
-        config_mod.load_cli_config_and_ensure_existence(force_reload=True)
+    source = select_config_source(monkeypatch, config_path, globals(), *consumers)
+    source.load_cli_config_and_ensure_existence(force_reload=True)
+    yield
 
 
 class TestRepairedReaderTuples:
@@ -162,7 +160,9 @@ class TestConsumerPath:
     def test_document_generator_reads_configured_prompt(self, tmp_path, monkeypatch):
         from tldw_chatbook.Chat.document_generator import DocumentGenerator
 
-        with _real_config(tmp_path, monkeypatch, SCRATCH_TOML):
+        with _real_config(
+            tmp_path, monkeypatch, SCRATCH_TOML, vars(sys.modules[DocumentGenerator.__module__])
+        ):
             generator = DocumentGenerator(
                 str(tmp_path / "docgen-test.db"), client_id="task-229-test"
             )
@@ -250,6 +250,7 @@ class TestDottedFormStringDefaultRegression:
         method only needs the current ingest path field, so it can be invoked
         unbound with a minimal empty-form receiver.
         """
+        from tldw_chatbook.Library import library_browse_location
         from tldw_chatbook.UI.Screens.library_screen import LibraryScreen
 
         remembered_dir = tmp_path / "last-imported"
@@ -258,6 +259,8 @@ class TestDottedFormStringDefaultRegression:
             tmp_path,
             monkeypatch,
             f'[library.ingest]\nlast_directory = "{remembered_dir}"\nbackend = "local"\n',
+            vars(sys.modules[LibraryScreen.__module__]),
+            vars(library_browse_location),
         ):
             receiver = SimpleNamespace(
                 _ingest_state=SimpleNamespace(form=SimpleNamespace(path=""))

@@ -8,6 +8,7 @@ import tomllib
 from pathlib import Path
 from types import SimpleNamespace
 
+from Tests.Backup_Recovery.config_test_support import select_config_source
 from tldw_chatbook import config as config_module
 from tldw_chatbook.Agents.agent_models import RUN_DONE
 from tldw_chatbook.Chat.console_agent_bridge import ConsoleAgentBridge
@@ -109,7 +110,13 @@ def test_console_agent_reads_then_updates_configured_workspace_note(
         f"workspace_root = {json.dumps(str(workspace))}\n",
         encoding="utf-8",
     )
-    monkeypatch.setenv("TLDW_CONFIG_PATH", str(config_path))
+    # TASK-45911: a bare TLDW_CONFIG_PATH setenv fails the config admission
+    # (raw_source_selection_changed); select the file as a config source.
+    from tldw_chatbook.Chat import console_chat_controller
+
+    select_config_source(
+        monkeypatch, config_path, globals(), vars(console_chat_controller)
+    )
     assert tomllib.loads(config_path.read_text(encoding="utf-8"))
     config_module.load_cli_config_and_ensure_existence(force_reload=True)
     settings = config_module.load_settings(force_reload=True)

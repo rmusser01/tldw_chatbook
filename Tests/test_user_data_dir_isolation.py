@@ -21,6 +21,7 @@ ignored.
 
 import pytest
 
+from Tests.Backup_Recovery.config_test_support import select_config_source
 from tldw_chatbook import config
 
 
@@ -56,7 +57,9 @@ def _isolate(monkeypatch, tmp_path, *, home_name="scratch_home", xdg_data=None):
     # instead of picking up a data_dir configured by an earlier test/session.
     scratch_config = tmp_path / "config" / "config.toml"
     scratch_config.parent.mkdir(parents=True, exist_ok=True)
-    monkeypatch.setenv("TLDW_CONFIG_PATH", str(scratch_config))
+    # TASK-45911: a bare TLDW_CONFIG_PATH setenv fails the config admission
+    # (raw_source_selection_changed); select the file as a config source.
+    select_config_source(monkeypatch, scratch_config, globals())
     return home_dir
 
 

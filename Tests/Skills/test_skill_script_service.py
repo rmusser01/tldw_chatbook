@@ -308,7 +308,11 @@ async def test_scratch_root_config_knob_is_reachable(
     config_path.write_text(
         f'[skills]\nscript_scratch_root = "{custom_root}"\n', encoding="utf-8"
     )
-    monkeypatch.setenv("TLDW_CONFIG_PATH", str(config_path))
+    # TASK-45911: a bare TLDW_CONFIG_PATH setenv fails the config admission
+    # (raw_source_selection_changed); select the file as a config source.
+    from Tests.Backup_Recovery.config_test_support import select_config_source
+
+    select_config_source(monkeypatch, config_path)
 
     service, name = script_service
     (service._skill_dir(name) / "scripts" / "cwd.py").write_text(
@@ -546,6 +550,7 @@ def test_plan_for_script_does_not_read_the_whole_file_into_memory(
     def _forbidden_read_bytes(self, *args, **kwargs):
         raise AssertionError("_plan_for_script must not read_bytes() the whole file")
 
+    real_read_bytes = PathModule.read_bytes
     monkeypatch.setattr(PathModule, "read_bytes", _forbidden_read_bytes)
 
     read_calls: list[tuple[tuple, dict]] = []
@@ -565,6 +570,10 @@ def test_plan_for_script_does_not_read_the_whole_file_into_memory(
     monkeypatch.setattr(PathModule, "open", _spy_open)
 
     plan = service._plan_for_script(name, "scripts/hello.py", path)
+    # TASK-45911: unpatch before teardown, which restores the shared
+    # bootstrap config through these same Path methods.
+    monkeypatch.setattr(PathModule, "read_bytes", real_read_bytes)
+    monkeypatch.setattr(PathModule, "open", real_open)
 
     assert plan.mechanism == "interpreter"
     assert read_calls, "_plan_for_script must sniff the file via fh.read(...)"

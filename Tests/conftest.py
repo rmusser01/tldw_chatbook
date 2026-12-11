@@ -1603,6 +1603,101 @@ def refuse_real_profile_writes():
         )
 
 
+# TASK-45911 continuation. Unlaned Tests/ subdirectories whose reds were
+# RecoveryRequired("raw_source_selection_changed"): the per-test
+# TLDW_CONFIG_PATH redirect no longer matches the config source selected at
+# collection (#2642). Found by the sweep of dev 4d35801ee9, attributed node
+# by node with a raise-site probe, fixed on dev 9fa0329ed0. A directory
+# matches on its FIRST component under Tests/, so a nested directory of the
+# same name elsewhere is not enrolled. Enrolled tests that write the shared
+# config (app start-up stamps it, settings saves) get its bytes back after
+# each test from _restore_bootstrap_profile_config; the probe's write hook saw
+# that restore after every such write. Tests that re-selected config with a
+# bare TLDW_CONFIG_PATH setenv now call select_config_source. Counts: red nodes in
+# the directory's -n 4 run on dev 9fa0329ed0 without -> with this block (the
+# worse of two shuffled runs), of its total. Every red left has a different
+# cause; the task notes list them.
+_T45911_DIRECTORIES = frozenset(
+    {
+        "Collections",  # 1 -> 0 of 15
+        "Diarization",  # 2 -> 0 of 26
+        "Evals",  # 64 -> 6 of 937
+        "Evaluations_Interop",  # 1 -> 0 of 46
+        "External_Connectors",  # 1 -> 0 of 10
+        "Feedback",  # 1 -> 0 of 15
+        "integration",  # 40 -> 19 of 164
+        "Internal_Prompts",  # 15 -> 13 of 88
+        "Library",  # 47 -> 9 of 4189
+        "LLM_Calls",  # 7 -> 4 of 2560
+        "MCP",  # 45 -> 21 of 2081
+        "MCP_Governance",  # 1 -> 0 of 14
+        "Media",  # 5 -> 0 of 358
+        "Outputs",  # 1 -> 0 of 12
+        "ProductionApp",  # 35 -> 19 of 106
+        "QA",  # 8 -> 7 of 90
+        "RAG_Admin",  # 21 -> 0 of 89
+        "RAG_Eval",  # 4 -> 3 of 372
+        "Research",  # 8 -> 1 of 268
+        "RuntimePolicy",  # 33 -> 1 of 445
+        "Scheduling",  # 54 -> 11 of 1130
+        "Server_Runtime",  # 2 -> 0 of 13
+        "Skills",  # 52 -> 6 of 602
+        "STT",  # 36 -> 1 of 946
+        "Study_Interop",  # 2 -> 0 of 146
+        "Sync_Interop",  # 3 -> 1 of 680
+        "Text2SQL_Interop",  # 1 -> 0 of 12
+        "Tools_Interop",  # 1 -> 0 of 10
+        "Translation",  # 1 -> 0 of 11
+        "User_Governance",  # 1 -> 0 of 10
+        "Utils",  # 40 -> 76 of 2616
+        "Web_Scraping_Interop",  # 1 -> 0 of 11
+        "Web_Server",  # 1 -> 0 of 335
+        "WebClipper",  # 1 -> 0 of 11
+        "Widgets",  # 15 -> 9 of 884
+        "Workspaces",  # 11 -> 28 of 1118
+        "Writing_Interop",  # 1 -> 0 of 58
+    }
+)
+# Files directly under Tests/, enrolled one by one (same counts).
+_T45911_ROOT_FILES = frozenset(
+    {
+        "test_database_path_privacy.py",  # 26 -> 23 of 57
+        "test_prompt_dump_storage.py",  # 4 -> 4 of 4
+        "test_websearch_config.py",  # 1 -> 0 of 1
+    }
+)
+# Files in an enrolled directory that keep the per-test sandbox: they select
+# their own config, or the enrollment would hide a different-cause red.
+_T45911_NOT_ENROLLED = frozenset(
+    {
+        "integration/test_first_run_pocket_tts_flow.py",  # selects its own config
+        "Library/test_library_collections_config.py",  # selects its own config
+        "MCP/test_permission_store.py",  # patches Path.read_bytes past the bootstrap restore
+        "QA/test_console_notes_workspace_uat.py",  # selects its own config
+        "Skills/test_skill_script_runner.py",  # WindowsPath teardown red, fixed by #4092
+        "Utils/test_config_api_key_resolution.py",  # selects its own config
+        "Utils/test_config_import_hygiene.py",  # selects its own config
+        "Utils/test_config_nested_settings.py",  # selects its own config
+        "Utils/test_optional_deps.py",  # asserts the per-test redirect raises
+        "Widgets/test_console_endpoint_template_params.py",  # selects its own config
+    }
+)
+
+
+def _t45911_keeps_bootstrap_profile(path: Path) -> bool:
+    """Whether the TASK-45911 continuation block enrolls the test file ``path``."""
+    try:
+        relative = path.relative_to(Path(__file__).parent)
+    except ValueError:
+        return False
+    if len(relative.parts) == 1:
+        return relative.name in _T45911_ROOT_FILES
+    return (
+        relative.parts[0] in _T45911_DIRECTORIES
+        and relative.as_posix() not in _T45911_NOT_ENROLLED
+    )
+
+
 @pytest.fixture(autouse=True)
 def isolate_test_environment(monkeypatch, tmp_path, request):
     """Automatically isolate test environment to prevent production data access.
@@ -1641,6 +1736,8 @@ def isolate_test_environment(monkeypatch, tmp_path, request):
         # their fixtures; redirecting the already imported config blinds the
         # DB/migration assertions, UI setup and benchmark Console controller.
         or request.node.path.parent.name in {"DB", "ChaChaNotesDB"}
+        # TASK-45911 continuation: by path under Tests/ (block above).
+        or _t45911_keeps_bootstrap_profile(request.node.path)
         or (
             request.node.path.parent == Path(__file__).parent
             and request.node.path.name.startswith("test_config_")

@@ -38,6 +38,7 @@ from tldw_chatbook.Library.library_media_state import (
 from tldw_chatbook.Media import LocalMediaReadingService, MediaReadingScopeService
 from tldw_chatbook.UI.Screens.library_screen import LibraryScreen
 from tldw_chatbook.app import TldwCli
+from Tests.Backup_Recovery.config_test_support import select_config_source
 from tldw_chatbook.config import get_cli_config_path, get_cli_log_file_path, get_user_data_dir
 
 
@@ -1388,7 +1389,11 @@ def test_live_real_database_media_trash_walkthrough(
     authority_roots = (tmp_path.resolve(), isolated_home)
     _assert_path_allowed(scratch_config, authority_roots)
     scratch_config.parent.mkdir(parents=True)
-    monkeypatch.setenv("TLDW_CONFIG_PATH", str(scratch_config))
+    # TASK-45911: a bare TLDW_CONFIG_PATH setenv fails the config admission
+    # (raw_source_selection_changed); select the file as a config source.
+    select_config_source(
+        monkeypatch, scratch_config, globals(), vars(app_factory_module)
+    )
     monkeypatch.setenv("TASK_18918_LIVE_CREDENTIAL", CREDENTIAL_SENTINEL)
     assert _assert_path_allowed(get_cli_config_path(), authority_roots) == (
         scratch_config.resolve()

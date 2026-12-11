@@ -23,9 +23,9 @@ The one exception is the flat-dotted fallback, which no TOML file can
 produce -- see that test's own comment.
 """
 
-import os
 from contextlib import contextmanager
 
+from Tests.Backup_Recovery.config_test_support import select_config_source
 import tldw_chatbook.config as config_mod
 from tldw_chatbook.config import get_api_key
 
@@ -57,27 +57,20 @@ openai_api_key = "sk-test-legacy-section-key"
 
 @contextmanager
 def _real_config(tmp_path, monkeypatch, toml_text: str):
-    """Point the real loader at a scratch TOML; restore + reload afterwards.
+    """Point the real loader at a scratch TOML; monkeypatch restores it.
 
     Copied deliberately from `test_config_nested_settings.py` -- same
     isolation contract, same teardown, so the two suites cannot drift on
-    how "the real loader" is driven.
+    how "the real loader" is driven. TASK-45911: a bare TLDW_CONFIG_PATH
+    setenv fails the config admission (raw_source_selection_changed);
+    select the file as a config source and bind this module to it.
     """
     config_path = tmp_path / "scratch-api-key-config.toml"
     config_path.write_text(toml_text, encoding="utf-8")
-    original_env = os.environ.get("TLDW_CONFIG_PATH")
-    monkeypatch.setenv("TLDW_CONFIG_PATH", str(config_path))
-    config_mod.load_cli_config_and_ensure_existence(force_reload=True)
-    config_mod.load_settings(force_reload=True)
-    try:
-        yield
-    finally:
-        if original_env is not None:
-            monkeypatch.setenv("TLDW_CONFIG_PATH", original_env)
-        else:
-            monkeypatch.delenv("TLDW_CONFIG_PATH", raising=False)
-        config_mod.load_cli_config_and_ensure_existence(force_reload=True)
-        config_mod.load_settings(force_reload=True)
+    source = select_config_source(monkeypatch, config_path, globals())
+    source.load_cli_config_and_ensure_existence(force_reload=True)
+    source.load_settings(force_reload=True)
+    yield
 
 
 def _clear_provider_env(monkeypatch) -> None:
