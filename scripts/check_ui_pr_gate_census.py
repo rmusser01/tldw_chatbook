@@ -1604,6 +1604,9 @@ MINIMUM_FILES = 3148
 MINIMUM_FILES = 3186
 # TASK-34100.35 review r1: register the Settings RAG card's keyword-search copy render.
 MINIMUM_FILES = 3187
+# TASK-45820: lane the three approval files that drifted red off every lane.
+# Re-counted after rebasing onto dev de1e1eca1b (TASK-34100.35's 3187 + these 3).
+MINIMUM_FILES = 3190
 
 
 def read_census(path: Path) -> list[str]:
