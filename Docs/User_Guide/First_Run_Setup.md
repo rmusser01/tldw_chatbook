@@ -342,7 +342,11 @@ Setup fits the terminal it runs in:
   it rather than pulling anything up, and its scroll bar can stay. Rows that
   a line under the step takes, such as a refused Next's explanation, stay
   taken from the step until you leave Provider or resize the terminal, even
-  after the line goes away. Picking a provider
+  after the line goes away. On a terminal too short for a tall section, a
+  shorter provider picked after it can leave the step scrolled, with its
+  heading and filter above the fold over blank rows, until you leave
+  Provider; Shift+Tab back to the filter scrolls it into view, and the mouse
+  wheel scrolls up to the rest. Picking a provider
   does not move the list under the pointer, with three exceptions, each
   tracked for a fix: below 55 rows (57 at 100 columns), a pick can scroll
   the step up a few rows to show the provider's key field
