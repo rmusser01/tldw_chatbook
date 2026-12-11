@@ -106,6 +106,11 @@ ALLOWED_CONSTRUCT_IMPORTS: frozenset[str] = frozenset(
         "tldw_chatbook.Scheduling.db.migrations.v2_to_v3",
         # Subscriptions startup reconcile.
         "tldw_chatbook.Subscriptions.startup_reconcile",
+        # build_file_notes_session_owner -> FileNotesGitService.__init__ finds
+        # git with find_path_program, never the current directory (TASK-43260,
+        # 318d1bdc27; the same construct-time lookup was shutil.which before).
+        # Standard library only; already resident at UI-ready.
+        "tldw_chatbook.Utils.path_programs",
         # build_default_tts_service binds the default clone-reference
         # materializer there.
         "tldw_chatbook.TTS.profile_source",
