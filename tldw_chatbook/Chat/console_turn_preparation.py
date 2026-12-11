@@ -987,8 +987,7 @@ def _execution_context_with_attempt(
     attempt_id: str,
 ) -> ConsoleTurnExecutionContext:
     """Return the same detached context with one fresh authority attempt."""
-    return ConsoleTurnExecutionContext(
-        configuration=context.configuration,
+    return replace(
+        context,
         library_authority=replace(context.library_authority, attempt_id=attempt_id),
-        resolved_destination=context.resolved_destination,
     )

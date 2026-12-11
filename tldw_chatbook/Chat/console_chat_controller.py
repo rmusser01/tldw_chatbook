@@ -6417,6 +6417,34 @@ class ConsoleChatController:
             )
             raise
 
+    async def _refresh_native_continuation_identity(
+        self,
+        session_id: str,
+        resolution: Any,
+        *,
+        has_prefill: bool = False,
+    ) -> None:
+        """Refresh only sends with a native seed or saved native continuation."""
+        from .provider_endpoint_contract import normalize_provider_key_for_contract
+
+        refresh = getattr(
+            self.provider_gateway, "refresh_native_continuation_identity", None
+        )
+        provider = getattr(resolution, "execution_key", None) or getattr(
+            resolution, "provider", ""
+        )
+        if (
+            not getattr(resolution, "ready", False)
+            or not callable(refresh)
+            or normalize_provider_key_for_contract(provider) != "llama_cpp"
+        ):
+            return
+        if has_prefill or any(
+            item.checkpoint.native_target is not None
+            for item in self._provider_continuation_sidecar_for_session(session_id)
+        ):
+            await refresh(resolution)
+
     def _revalidate_reasoning_prefill(
         self,
         configuration: ConsoleTurnConfigurationSnapshot,
@@ -7615,6 +7643,7 @@ class ConsoleChatController:
         if not getattr(resolution, "ready", False):
             return saved
         try:
+            await self._refresh_native_continuation_identity(session_id, resolution)
             sidecar, _target = self._provider_continuation_history_for_resolution(
                 session_id,
                 resolution,
@@ -7782,6 +7811,11 @@ class ConsoleChatController:
         selection = preparation.execution_context.configuration.provider_selection
         try:
             resolution = await self._resolve_for_send_bounded(selection)
+            await self._refresh_native_continuation_identity(
+                preparation.session_id,
+                resolution,
+                has_prefill=preparation.execution_context.reasoning_prefill is not None,
+            )
         except BaseException:
             return self._prepared_action_refusal(
                 preparation,
@@ -8018,10 +8052,9 @@ class ConsoleChatController:
             preparation.session_id,
             preparation.execution_context.configuration,
         )
-        promoted_context = ConsoleTurnExecutionContext(
-            configuration=preparation.execution_context.configuration,
+        promoted_context = replace(
+            preparation.execution_context,
             library_authority=promoted_authority,
-            resolved_destination=preparation.execution_context.resolved_destination,
         )
         promoted = self.store.publish_promoted_capture_preparation(
             preparation_id,
@@ -8147,6 +8180,11 @@ class ConsoleChatController:
         committed = preparation_id in self._durable_postcommit_continuations
         try:
             resolution = await self._resolve_for_send_bounded(selection)
+            await self._refresh_native_continuation_identity(
+                preparation.session_id,
+                resolution,
+                has_prefill=preparation.execution_context.reasoning_prefill is not None,
+            )
         except BaseException:
             if not committed:
                 self._pause_prepared_commit(
@@ -10782,6 +10820,9 @@ class ConsoleChatController:
                     session_id=session.id,
                 )
             try:
+                await self._refresh_native_continuation_identity(
+                    session.id, native_resolution, has_prefill=True
+                )
                 self._revalidate_reasoning_prefill(
                     configuration,
                     reasoning_prefill_custody.reasoning_prefill_target,
@@ -10946,6 +10987,8 @@ class ConsoleChatController:
                 else native_resolution if native_resolution is not None
                 else await self._resolve_for_send_bounded(turn_selection)
             )
+            # Capture-On freezes the same continuation rows the reply will use.
+            await self._refresh_native_continuation_identity(session.id, resolution)
             require_mixin_current()
         except BaseException as exc:
             # A readiness probe that raises or is cancelled AFTER the optimistic
@@ -12993,6 +13036,9 @@ class ConsoleChatController:
             self.store.mark_message_failed(continuation.commit.assistant_message_id)
         except KeyError:
             pass
+        native = continuation.turn_context.reasoning_prefill
+        if native is not None:
+            self.release_reasoning_prefill(continuation.session_id, native.submission_id)
         terminal_copy = "Accepted turn failed before provider dispatch."
         self._set_run_state(
             ConsoleRunState(ConsoleRunStatus.FAILED, terminal_copy),
@@ -18960,6 +19006,9 @@ class ConsoleChatController:
             )
             if getattr(resolution, "ready", False):
                 try:
+                    await self._refresh_native_continuation_identity(
+                        session_id, resolution, has_prefill=True
+                    )
                     self._revalidate_reasoning_prefill(
                         turn_context.configuration,
                         turn_context.reasoning_prefill_target,
@@ -21101,6 +21150,7 @@ class ConsoleChatController:
                 resolution = await self.provider_gateway.resolve_for_send(
                     provider_selection
                 )
+                await self._refresh_native_continuation_identity(session_id, resolution)
                 continuation_sidecar, continuation_target = (
                     self._provider_continuation_history_for_resolution(
                         session_id, resolution
@@ -25769,6 +25819,8 @@ class ConsoleChatController:
         from tldw_chatbook.Agents.automatic_work_runtime import current_automatic_work
 
         automatic = current_automatic_work()
+        if automatic is None or automatic.goal is None:
+            await self._refresh_native_continuation_identity(owner_id, resolution)
         try:
             continuation_sidecar, continuation_target = (
                 ((), None)
