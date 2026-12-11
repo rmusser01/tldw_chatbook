@@ -61,7 +61,7 @@ Reason: reuse checked config admission and the existing Console replay for an un
 
 ## Implementation Notes
 
-<!-- SECTION:NOTES:BEGIN -->
+<!-- SECTION:IMPLEMENTATION_NOTES:BEGIN -->
 **Status: partly done; all three criteria still open (reasons below).** Base is dev 9bbd5c2515. The gate files now hold 17 nodes: 14 run the loop probe, and `custom_reader`, `custom_body` and `malformed` take the direct route.
 
 **What stalled the loop.** Every probe failure whose stack I captured was the UI loop doing config work inside the gate's window. The gate holds a compact read inside the guarded config scope and edits `config.toml` while holding it. Any UI-loop `load_settings()` in that window either waits for that read (lock wait at `config_participants.operation` line 427) or rebuilds the now-cold settings on the UI loop. The triage stack `_sync_native_console_chat_ui -> _build_console_provider_selection` is this case. The leads show it bottoming out in `load_settings()`, called from `sync_console_core_state`. That function probed `config_read_would_wait()` and then read without holding the locks, so a worker read could start in between (a TOCTOU race), and it never checked whether the read would be cold.
@@ -148,4 +148,5 @@ The queue-head smoke job reported two fixtures reading state before a checked Co
 Rebased onto dev `82280a724f` on 2026-12-11. #4060 (`6d4fa17874`, `77133eb2c3`) had already changed the same tool-cost completion callback: it publishes the repaint through `publish_console_presentation` (the checked whole Console sync, run as a worker) and holds the first load until the UI is ready. Both edits covered the same lines, so the rebase keeps dev's `context_spend.py` and `Tests/Chat/test_console_tool_cost_isolation.py` and drops this PR's versions of both. This PR now changes tests and this file only. Dev's Perf Guard passed the compact-setup gates on `d8e6e3b175`, its first run with #4060; one run is weak evidence at the 5-in-68 failure rate measured on dev before it.
 
 Local Windows checks after the rebase: the 17 compact-setup gate cases passed. The six affected test files had 20 failures, against 26 on unchanged dev and 20 on the pre-rebase head. `test_idle_draft_edit_burst_coalesces_one_cost_refresh` failed 13 of 16 repeats after the rebase and 5 of 8 on the pre-rebase head, against 4 of 16 for dev's version of the test: its wait for the visible "On next send ~+$" text times out at 10 s, although the cost state and the visible chip both show the estimate after a single 2 s pause (8 of 8). Not looked into further.
-<!-- SECTION:NOTES:END -->
+The first hosted smoke run after the test-only rebase failed the cost-chip geometry check at 235×52 (https://github.com/rmusser01/tldw_chatbook/actions/runs/48882184675/job/150339636811). The test now awaits the existing checked control-bar render before checking the chip geometry and opening the Inspector. Both viewport sizes passed three local runs before and after the fix, and local review confirmed that the click and draft-preservation assertions are intact.
+<!-- SECTION:IMPLEMENTATION_NOTES:END -->
