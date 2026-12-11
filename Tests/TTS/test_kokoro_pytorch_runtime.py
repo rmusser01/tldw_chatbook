@@ -534,13 +534,11 @@ async def test_backend_blends_full_local_packs_before_official_inference(
     torch.save(torch.ones(510, 1, 256), checkpoint.parent / "af_sky.pt")
     state.voices = torch.full((510, 1, 256), 0.8125)
     backend.voice_dir = str(checkpoint.parent)
-    backend.enable_voice_mixing = True
     backend.model_loaded = True
     backend.kokoro_model_pt = kokoro_pytorch.build_model(str(checkpoint))
     backend._kokoro_pt_modules = {
         "generate": kokoro_pytorch.generate,
         "load_voice": kokoro_pytorch.load_voice,
-        "mix_voices": kokoro_pytorch.mix_voices,
     }
 
     async def installed_voice(name):
@@ -550,7 +548,7 @@ async def test_backend_blends_full_local_packs_before_official_inference(
     request = OpenAISpeechRequest(
         input=state.text,
         model="kokoro",
-        voice="af_heart:1,af_sky:3",
+        voice="af_heart+af_sky(3)",
         response_format="pcm",
     )
     data = b"".join([chunk async for chunk in backend.generate_speech_stream(request)])
@@ -559,9 +557,7 @@ async def test_backend_blends_full_local_packs_before_official_inference(
     )
 
 
-def test_pytorch_without_model_path_does_not_select_the_onnx_file(
-    tmp_path, monkeypatch
-):
+def test_pytorch_without_model_path_does_not_select_the_onnx_file(monkeypatch):
     from tldw_chatbook.TTS.backends import kokoro
 
     def setting(section, key, default=None):
@@ -570,9 +566,7 @@ def test_pytorch_without_model_path_does_not_select_the_onnx_file(
         )
 
     monkeypatch.setattr(kokoro, "get_cli_setting", setting)
-    backend = KokoroTTSBackend(
-        {"KOKORO_USE_ONNX": False, "KOKORO_VOICE_BLENDS_DIR": str(tmp_path / "blend")}
-    )
+    backend = KokoroTTSBackend({"KOKORO_USE_ONNX": False})
     assert backend.model_path is None
 
 
@@ -606,7 +600,6 @@ def backend(tmp_path):
         {
             "KOKORO_USE_ONNX": False,
             "KOKORO_MODEL_PATH": str(tmp_path / "model.pth"),
-            "KOKORO_VOICE_BLENDS_DIR": str(tmp_path / "blends"),
         }
     )
 

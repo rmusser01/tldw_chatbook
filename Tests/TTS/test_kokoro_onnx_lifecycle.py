@@ -13,8 +13,15 @@ from tldw_chatbook.TTS.audio_schemas import OpenAISpeechRequest
 from tldw_chatbook.TTS.backends.kokoro import KokoroTTSBackend
 
 
+def voice_style(_voice):
+    """kokoro-onnx's per-voice style array, as a blended ("mixed") voice reads it."""
+    return np.zeros((510, 1, 256), dtype=np.float32)
+
+
 class ExecutorStream:
     """Model boundary with the cancellation behavior of kokoro-onnx 0.6.1."""
+
+    get_voice_style = staticmethod(voice_style)
 
     def __init__(self, native):
         self.native = native
@@ -41,9 +48,7 @@ class ExecutorStream:
 
 
 def make_backend(tmp_path, runtime):
-    backend = KokoroTTSBackend(
-        {"KOKORO_USE_ONNX": True, "KOKORO_VOICE_BLENDS_DIR": str(tmp_path / "blends")}
-    )
+    backend = KokoroTTSBackend({"KOKORO_USE_ONNX": True})
     backend.kokoro_instance = runtime
     backend.model_loaded = True
     return backend
@@ -55,7 +60,7 @@ async def collect(backend, mode, text="first|second"):
     request = OpenAISpeechRequest(
         input=text,
         model="kokoro",
-        voice="af_heart:1,bf_emma:1" if mode == "mixed" else "af_heart",
+        voice="af_heart+bf_emma" if mode == "mixed" else "af_heart",
         response_format="wav" if mode == "mixed" else mode,
     )
     return b"".join([chunk async for chunk in backend.generate_speech_stream(request)])
@@ -512,7 +517,9 @@ async def test_native_failure_is_retryable_instead_of_error_text_audio(tmp_path,
         raise RuntimeError("PRIVATE native failure")
         yield  # Make this the same async-generator boundary as the runtime.
 
-    backend = make_backend(tmp_path, SimpleNamespace(create_stream=create_stream))
+    backend = make_backend(
+        tmp_path, SimpleNamespace(create_stream=create_stream, get_voice_style=voice_style)
+    )
     try:
         with pytest.raises(TTSOperationError) as caught:
             await collect(backend, mode)
