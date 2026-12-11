@@ -82,6 +82,7 @@ _LOCAL_CAPABILITIES: Mapping[str, ResearchCapability] = {
     "search_catalog": _LOCAL_AVAILABLE,
     "attach_existing": _LOCAL_AVAILABLE,
     "remove_source": _LOCAL_AVAILABLE,
+    "reorder_sources": _LOCAL_AVAILABLE,
     "preview_source": _LOCAL_AVAILABLE,
     "get_readiness": _LOCAL_AVAILABLE,
     "set_selected_scope": _LOCAL_AVAILABLE,
@@ -1179,15 +1180,12 @@ class LocalResearchWorkspaceAdapter:
         ordered_source_ids: tuple[str, ...],
     ) -> tuple[ResearchSourceSummary, ...]:
         self._require_local_ref(ref)
-        raise CapabilityUnavailableError(
-            ResearchCapability(
-                available=False,
-                reason_code="local_order_unavailable",
-                user_message="Local source order is unavailable.",
-                owner="local",
-                recovery_action="Sort the source list instead.",
-            )
+        require_capability(_LOCAL_CAPABILITIES, "reorder_sources")
+        self._require_media_scope()
+        await asyncio.to_thread(
+            self._service.reorder_workspace_sources, ref.workspace_id, ordered_source_ids
         )
+        return (await self.list_sources(ref)).items
 
     def _require_media_scope(self) -> Any:
         if self._media_scope is None:

@@ -8,4 +8,14 @@ Both libraries can already contain workspaces. Each gets its own portable identi
 
 If a workspace is held because its metadata cannot be represented, edit the affected record in its own library and sync again. Existing records with an empty name, leading or trailing whitespace, embedded nulls, or more than 64 KiB of encoded metadata are held with their original contents intact.
 
-This selection covers workspace metadata. Research sources and their order, Quick Notes, conversation membership and studio artifacts have separate owners. Folder paths, SSH bindings, tools and sharing permissions are configured by the installation or server that grants them. [Workspace ownership decision](../../backlog/decisions/382-owned-workspace-sync.md)
+## Research sources
+
+On each Chatbook installation, sync **Owned workspaces** and **Media files** with the same personal home. In the Default workspace, open **Settings → Overview → Research workspace sources…** and choose **Enable**. Open it again and choose **Sync** after adding, moving, removing, or selecting sources in Research. On the server, open the owned workspace in Research to see the results. For a returning Chatbook, run Media file sync before source sync so it can resolve the references.
+
+The exchange carries membership, manual order, and direct selection. A workspace using all sources by default includes newly attached sources. An explicit selection, including an empty one, survives restart. Removing a source unlinks it and keeps the Media item in both libraries. Edits to an owned shared workspace are visible through the existing share.
+
+Older servers stored a selected flag on each source. On upgrade, a workspace with any deselected source retains its explicit selection. An empty workspace or one with every source selected starts in implicit-all mode because those older records did not record how the selection was made.
+
+The exchange supports up to 4,096 sources per workspace. If any target is missing, trashed, private to the device, or outside the enrolled Media library, that workspace's source list is held together. Resolve the target or unlink it in the originating workspace and sync again. **Review source changes…** compares independently edited lists. Source folders and annotations stay on the device. A workspace with a mixed Notes and Media retrieval scope needs that scope resolved before its direct source selection can travel.
+
+Quick Notes, conversation membership and studio artifacts have separate owners. Folder paths, SSH bindings, tools and sharing permissions are configured by the installation or server that grants them. [Workspace ownership decision](../../backlog/decisions/382-owned-workspace-sync.md)
