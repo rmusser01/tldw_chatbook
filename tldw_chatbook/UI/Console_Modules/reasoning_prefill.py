@@ -6,11 +6,6 @@ from dataclasses import replace
 
 from tldw_chatbook.Chat.reasoning_prefill import require_native_prefill
 from tldw_chatbook.LLM_Calls.reasoning_prefill import resolve_native_prefill
-from tldw_chatbook.Widgets.Console.console_reasoning_prefill_modal import (
-    ConsoleReasoningPrefillModal,
-    ReasoningPrefillApplyResult,
-)
-
 
 def compatibility(screen, session_id: str) -> tuple[bool, str]:
     """Return structured admission capability separately from presentation text."""
@@ -86,6 +81,11 @@ def summary(screen, session_id: str) -> str:
 
 def open_editor(screen, *, session_id: str | None = None) -> None:
     """Open the shared editor with an originating owner and combined revision."""
+    from tldw_chatbook.Widgets.Console.console_reasoning_prefill_modal import (
+        ConsoleReasoningPrefillModal,
+        ReasoningPrefillApplyResult,
+    )
+
     controller = screen._ensure_console_chat_controller()
     store = controller.store
     session_id = session_id or store.ensure_session().id

@@ -12,13 +12,14 @@ from __future__ import annotations
 from copy import deepcopy
 from dataclasses import dataclass, field, replace
 from types import MappingProxyType
-from typing import Any, Literal, Mapping, Sequence
+from typing import TYPE_CHECKING, Any, Literal, Mapping, Sequence
 
 from loguru import logger
 
 from .console_prompt_mixins import MixinAttemptSnapshot
 
-from tldw_chatbook.Chat.reasoning_prefill import PrefillSnapshot, PrefillTarget
+if TYPE_CHECKING:
+    from tldw_chatbook.Chat.reasoning_prefill import PrefillSnapshot, PrefillTarget
 from tldw_chatbook.Chat.console_chat_models import (
     ConsoleProviderSelection,
     ConsoleStagedSource,

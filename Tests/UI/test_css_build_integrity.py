@@ -1046,6 +1046,7 @@ def _split_spec(module: str) -> "css_builder.ScreenOwnedSplit":
 @pytest.mark.parametrize(
     "module",
     [
+        "components/_agentic_terminal.tcss",
         "features/_evals.tcss",
         "features/_scheduling.tcss",
         "features/_workflows.tcss",
@@ -1062,7 +1063,7 @@ def test_screen_owned_module_is_exactly_partitioned(request, module: str) -> Non
     ahead of the expected tail -- Qodo #2281).
     """
     spec = _split_spec(module)
-    source = (_CSS_ROOT / module).read_text(encoding="utf-8")
+    source = css_builder.module_text_as_built(_CSS_ROOT, module)
     remainder, _ = css_builder.split_owned_module(source, spec, css_dir=_CSS_ROOT)
 
     bundle = _BUNDLED_STYLESHEET.read_text(encoding="utf-8")
