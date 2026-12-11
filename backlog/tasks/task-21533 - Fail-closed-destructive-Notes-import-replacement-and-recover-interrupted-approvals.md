@@ -7,6 +7,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-08-24 06:13'
+updated_date: '2026-12-11 09:26'
 labels:
   - notes
   - import
@@ -24,12 +25,12 @@ Make one-time Notes import safe when reversible content replacement is unavailab
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Import once never authorizes irreversible replacement of an existing note body; explicit folder-placement-only updates remain available and are labeled truthfully in review, progress, and receipt copy.
-- [ ] #2 An interrupted import retains the exact approval. Durable nonterminal work can resume without duplicating effects; verified terminal work shows its existing receipt; unreadable receipt state does not authorize writes or expose private data.
-- [ ] #3 A failure before durable admission returns to the same review only when no session was started or absence is verified. A failed read or a previously admitted session going missing never grants a fresh approval.
-- [ ] #4 A fresh Library visit in the same app can reopen active progress, recovery, or the latest receipt. New selection cannot supersede unresolved authority, detached views receive no late updates, and app shutdown joins admitted work before storage teardown.
-- [ ] #5 Real SQLite and mounted-controller tests prove existing content is preserved, resumed effects are not duplicated, private content is not exposed, and the UI remains responsive.
-- [ ] #6 A folder-only import preserves prior content-matching evidence. An unchanged source stays recognized, and a source that changed and was only filed still defaults to Create new.
+- [x] #1 Import once never authorizes irreversible replacement of an existing note body; explicit folder-placement-only updates remain available and are labeled truthfully in review, progress, and receipt copy.
+- [x] #2 An interrupted import retains the exact approval. Durable nonterminal work can resume without duplicating effects; verified terminal work shows its existing receipt; unreadable receipt state does not authorize writes or expose private data.
+- [x] #3 A failure before durable admission returns to the same review only when no session was started or absence is verified. A failed read or a previously admitted session going missing never grants a fresh approval.
+- [x] #4 A fresh Library visit in the same app can reopen active progress, recovery, or the latest receipt. New selection cannot supersede unresolved authority, detached views receive no late updates, and app shutdown joins admitted work before storage teardown.
+- [x] #5 Real SQLite and mounted-controller tests prove existing content is preserved, resumed effects are not duplicated, private content is not exposed, and the UI remains responsive.
+- [x] #6 A folder-only import preserves prior content-matching evidence. An unchanged source stays recognized, and a source that changed and was only filed still defaults to Create new.
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -48,3 +49,16 @@ ADR required: yes — amendment
 ADR path: [backlog/decisions/059-notes-folder-import-and-device-local-sync-ownership.md](../decisions/059-notes-folder-import-and-device-local-sync-ownership.md#amendment-2026-12-10-import-once-execution-and-recovery)
 Reason: App-session import ownership and shutdown cross the Library screen lifecycle; no schema, lasting-sync, or server-contract change.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Implemented the [ADR-059 app-session import amendment](../decisions/059-notes-folder-import-and-device-local-sync-ownership.md#amendment-2026-12-10-import-once-execution-and-recovery) for local Database Notes. No schema migration, restart recovery, lasting-sync policy, or server API change.
+
+- Import once can create notes or attach reviewed folder placements. It cannot replace existing content. Folder-only receipts do not supersede earlier content fingerprints. Review, progress, and receipts distinguish created notes from existing notes filed.
+- One lazy app-owned coordinator keeps the exact approval and storage binding. Recovery verifies the receipt without writing; explicit retry can touch only the same session. Retired picker and queued retry events cannot apply newer authority. Shutdown joins the worker before SQLite retirement.
+- Rebased on `origin/dev` at `2bb0e6277d`. Passed 766 Notes executor/receipt/plan tests, 207 focused import UI/state and app lifecycle tests, 334 architecture/design-token checks, 220 picker/modal checks, and five relevant sync-journey cases. All 39 canvas tests passed after the final wording change. Preflight, the pinned Ruff baseline gate, scoped format checks, and diff checks passed.
+- Native backup/restore proves notes and folder placements transfer without restoring the device-local approval ledger. Keyboard checks used Textual Pilot at 60 and 120 columns on isolated profiles. Mounted production tests exercised a fresh Library visit, actual SQLite commits, and app shutdown. Independent review found an applied-membership replay case and a stale retry gesture; both have regression coverage.
+
+Kept In Progress: broader adjacent Notes preview and lasting-sync lifecycle probes hit older profile-fixture failures. The full suite, hosted CI, and an interactive terminal smoke run were not performed. Changes were grouped into implementation and verification closeout instead of per-milestone commits.
+<!-- SECTION:NOTES:END -->
