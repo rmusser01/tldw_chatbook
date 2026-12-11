@@ -28,7 +28,17 @@ Conversation membership and studio artifacts have separate owners. Folder paths,
 
 Each conversation travels with its title, state, messages, timestamps, reply links and soft deletions. An ordinary Console deletion waits for Undo to close. **Review workspace Chat changes…** compares competing edits. A missing workspace, changed identity or unsupported turn holds that history. Other conversations can still travel.
 
-This selection covers text histories in workspaces you own, including shared workspaces. Existing server permissions determine who can read a conversation. Workspace Chat v1 supports up to 4,096 messages and 4 MiB of encoded data per thread. Threads with attachments, tool calls, unsupported citation or generation data, or unfinished turns wait for a compatible exchange. Assistant settings, grants and local execution state stay on the originating device.
+This selection covers text histories in workspaces you own, including shared workspaces. Existing server permissions determine who can read a conversation. Each conversation can contain up to 4,096 messages and 4 MiB of encoded metadata and text. The text selection holds conversations that require additional data.
+
+### Include Research Chat details
+
+1. From Default, enable **Settings → Overview → Research Chat details…** on each installation after enabling Research workspace Chat. Review what will be shared. Original files, tool arguments and results, and quoted passages can contain sensitive information.
+2. For citations, sync Media and Research workspace sources first. Chatbook matches the acknowledged source and Media identities even when the two libraries use different numbers. A missing or changed source holds the conversation until it can be resolved.
+3. Run **Research workspace Chat…** again. Once details are enabled, either Chat control exchanges the complete conversation. In **Research → Workspace → Local**, select a saved message for a plain-text preview of filenames, recorded calls, results and cited excerpts. Open it in Chat for the original attachments. Then sync Quick Notes to share message references.
+
+Each message supports 16 ordered files, with up to 5 MiB per image and 32 MiB of originals across the conversation. Chatbook stages immutable originals for retries and verifies the returned files before installing a history. A concurrent edit requires review. A failed transfer cannot install a partial message or advance the local receipt.
+
+Tool history records completed calls, including failed results. Sync never invokes a tool. Provider reasoning, credentials for replay, assistant settings, grants, local trajectory records and protected Console citation traces stay on the originating device. Unsupported details, unfinished calls and incomplete source references hold the affected history. [Wire validation](../../tldw_chatbook/Sync_Interop/research_chat_contract.py) · [Paired verification](../../Tests/Sync_Interop/test_research_chat_details_live.py)
 
 ## Research Quick Notes
 

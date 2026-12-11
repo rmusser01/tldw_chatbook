@@ -27682,3 +27682,7 @@ During Prompt Library sync qualification, a fresh offline Chatbook had the exact
 ## A running paired home keeps the source snapshot taken at startup (TASK-1602.16.3)
 
 The first Research Chat test transferred both conversations but got HTTP 409 when linking a Quick Note. Its disposable server still checked global Chat heads. The working tree already checked workspace Chat receipts. Comparing the fixture's copy of `research_quick_note_exchange.py` with the checkout exposed the mismatch. Starting a new paired fixture picked up the corrected server and the same link returned HTTP 200. Restart the paired test after changes on either side. [Snapshot helper](../../Tests/Sync_Interop/reading_live_home.py)
+
+### Test the immediately preceding installed catalog during recovery
+
+TASK-1602.16.4 upgraded Chatbook to ChaChaNotes v100. Fresh construction and detached upgrades from both older migration histories passed. A detached v99 library with text Chat already enabled still failed with `unsupported_schema_migration`. The initial recovery check omitted the merged history even though the locked migration step recognized it. [The regression test](../../Tests/Workspaces/test_research_chat_details.py) opens an actual v99 library, upgrades its backup and verifies that the existing selection survives without enabling file sharing.

@@ -4,11 +4,13 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from contextlib import contextmanager
+from functools import partial
 from graphlib import TopologicalSorter
 import json
 from typing import TYPE_CHECKING
 from uuid import uuid4
 
+from tldw_chatbook.Sync_Interop.chat_attachments import MAX_TOTAL_BYTES
 from tldw_chatbook.Sync_Interop.chat_capture import _root_fork, sender_role
 from tldw_chatbook.Sync_Interop.reading_contract import (
     ReadingBookmarkHold,
@@ -23,8 +25,10 @@ from tldw_chatbook.Sync_Interop.research_chat_contract import (
     portable_id,
     timestamp,
     validate_record,
+    version,
 )
 
+from . import research_chat_details as sidecars
 from .research_source_sync import _Dependency, _workspace
 from .workspace_sync import WorkspaceSync
 
@@ -54,9 +58,10 @@ def _held(chat, uid):
     ).fetchone()
 
 
-def _item(uid, head, record):
+def _item(uid, head, record, details):
     uid, head, record = read_item(
-        dict(id=uid, head=head, record=record), validate=validate_record
+        dict(id=uid, head=head, record=record),
+        validate=partial(validate_record, details=details),
     )
     if record is None or portable_id(record["id"]) != uid:
         raise ValueError("Research Chat requires the addressed conversation")
@@ -105,6 +110,7 @@ def _accept(chat, uid, head, record, native, *, mutation=None, expected=None):
         "INSERT INTO research_chat_receipts VALUES(?,?,?,?,?) ON CONFLICT(uid,head) DO NOTHING",
         (uid, head, fingerprint(record), mutation, expected),
     )
+    chat.execute("DELETE FROM research_chat_pending_files WHERE uid=?", (uid,))
     identities = encoded(_identities(record)).decode()
     if record["deleted"]:
         previous = _state(chat, uid)
@@ -144,19 +150,21 @@ def _scope(conn, chat, conversation, workspace, state):
     return native
 
 
-def _messages(chat, conversation):
-    # Inspect sidecars without loading any attachment bytes. Console execution metadata
-    # is local. A tool result, citation, variant or unfinished reply cannot be flattened.
+def _messages(conn, chat, conversation, workspace, details, files):
+    # Check scope and consent before opening file slots. Never flatten a private
+    # trace, an unfinished turn or an unsupported variant into a text-only reply.
     rows = chat.execute(
         """SELECT m.id,m.conversation_id,m.parent_message_id,m.sender,m.role,m.content,
              CAST(m.timestamp AS TEXT) AS sent,m.deleted,m.metadata_json,
+             (m.image_data IS NOT NULL OR m.image_mime_type IS NOT NULL
+              OR m.attachment_display_name IS NOT NULL
+              OR EXISTS(SELECT 1 FROM message_attachments WHERE message_id=m.id)) AS has_files,
              (m.role='tool' OR m.provider_continuation_json IS NOT NULL
-              OR m.assistant_generation_state IS NOT NULL AND m.assistant_generation_state!='complete'
-              OR m.image_data IS NOT NULL OR m.image_mime_type IS NOT NULL
-              OR m.attachment_display_name IS NOT NULL OR m.thinking_blocks_json IS NOT NULL
+              OR EXISTS(SELECT 1 FROM research_chat_message_details WHERE message_id=m.id)) AS has_details,
+             (m.assistant_generation_state IS NOT NULL AND m.assistant_generation_state!='complete'
+              OR m.thinking_blocks_json IS NOT NULL
               OR m.variant_of IS NOT NULL OR m.total_variants!=1 OR m.variant_number!=1
               OR NOT m.is_selected_variant OR m.feedback IS NOT NULL
-              OR EXISTS(SELECT 1 FROM message_attachments WHERE message_id=m.id)
               OR EXISTS(SELECT 1 FROM message_generation_metadata WHERE message_id=m.id)
               OR EXISTS(SELECT 1 FROM rag_message_trace_owners WHERE message_id=m.id AND state='active')
               OR EXISTS(SELECT 1 FROM chat_sync_heads WHERE domain='chat.message' AND object_id=m.id)
@@ -168,10 +176,13 @@ def _messages(chat, conversation):
     )
     result = []
     size = 0
+    remaining = MAX_TOTAL_BYTES
     with_cursor = chat.connection.cursor()
     try:
         for row in rows:
             if row["unsupported"] or row["role"] != sender_role(row["sender"]):
+                raise _Dependency("unsupported_local_record")
+            if (row["has_details"] or row["has_files"]) and not details:
                 raise _Dependency("unsupported_local_record")
             _root_fork(with_cursor, row)
             content = "" if row["deleted"] else row["content"]
@@ -188,12 +199,35 @@ def _messages(chat, conversation):
                     deleted=bool(row["deleted"]),
                 )
             )
+            if (
+                details
+                and not row["deleted"]
+                and (row["has_details"] or row["has_files"])
+            ):
+                remaining = sidecars.capture_details(
+                    conn, with_cursor, workspace, row, result[-1], files, remaining
+                )
+                size += len(
+                    encoded(
+                        {
+                            k: v
+                            for k, v in result[-1].items()
+                            if k in ("attachments", "tools", "citations")
+                        }
+                    )
+                )
+                if (
+                    size > MAX_BYTES
+                    or row["role"] == "tool"
+                    and "tools" not in result[-1]
+                ):
+                    raise _Dependency("unsupported_local_record")
     finally:
         with_cursor.close()
     return sorted(result, key=lambda m: (m["timestamp"], m["id"]))
 
 
-def _capture(chat, conversation, native, workspace):
+def _capture(conn, chat, conversation, native, workspace, *, details, files=None):
     row = chat.execute(
         """SELECT id,workspace_id,scope_type,runtime_backend,discovery_owner,discovery_entity_id,
              root_id,parent_conversation_id,forked_from_message_id,title,state,deleted,
@@ -219,17 +253,23 @@ def _capture(chat, conversation, native, workspace):
         raise _Dependency("unsupported_local_record")
     deleted = bool(row["deleted"])
     try:
+        messages = (
+            []
+            if deleted
+            else _messages(conn, chat, conversation, workspace, details, files)
+        )
         return validate_record(
             dict(
-                v=1,
+                v=version(messages),
                 id=conversation,
                 workspace_id=workspace,
                 title=None if deleted else row["title"],
                 state=None if deleted else row["state"] or "in-progress",
                 created_at=timestamp(row["created"]),
                 deleted=deleted,
-                messages=[] if deleted else _messages(chat, conversation),
-            )
+                messages=messages,
+            ),
+            details=details,
         )
     except ValueError:
         raise _Dependency("unsupported_local_record") from None
@@ -275,13 +315,27 @@ class ResearchChatSync:
         *,
         workspace_key: str,
         chat_db: CharactersRAGDB | None,
+        details_key: str | None = None,
     ) -> None:
         self.workspace = WorkspaceSync(registry, binding, workspace_key, check)
         self.registry, self.db = registry, registry.db
         self.binding, self.selection_key = binding, selection_key
         self.check, self.chat_db = check, chat_db
+        self.details_key = details_key
+
+    @property
+    def details(self) -> bool:
+        return self.details_key is not None
 
     def _selected(self, conn, chat):
+        if (
+            self.details
+            and not chat.execute(
+                "SELECT 1 FROM research_chat_selections WHERE selection_key=?",
+                (self.details_key,),
+            ).fetchone()
+        ):
+            return False
         return self.workspace._selected(conn) and bool(
             chat.execute(
                 """SELECT 1 FROM research_chat_home JOIN research_chat_selections
@@ -294,6 +348,14 @@ class ResearchChatSync:
         if self.chat_db is None or not self.workspace.selected():
             return False
         with self.chat_db.transaction() as chat:
+            if (
+                self.details
+                and not chat.execute(
+                    "SELECT 1 FROM research_chat_selections WHERE selection_key=?",
+                    (self.selection_key,),
+                ).fetchone()
+            ):
+                return False
             row = chat.execute("SELECT binding FROM research_chat_home").fetchone()
             return row is None or row[0] == self.binding
 
@@ -317,7 +379,7 @@ class ResearchChatSync:
             )
             chat.execute(
                 "INSERT INTO research_chat_selections VALUES(?) ON CONFLICT DO NOTHING",
-                (self.selection_key,),
+                (self.details_key if self.details else self.selection_key,),
             )
             if not self._selected(conn, chat):
                 raise ValueError("Research Chat is bound to a different home")
@@ -369,7 +431,14 @@ class ResearchChatSync:
                     native = _scope(conn, chat, row[0], state["workspace_uid"], state)
                     receipt = _receipt(chat, uid, state["head"])
                     if native == workspace_id and receipt:
-                        local = _capture(chat, row[0], native, state["workspace_uid"])
+                        local = _capture(
+                            conn,
+                            chat,
+                            row[0],
+                            native,
+                            state["workspace_uid"],
+                            details=self.details,
+                        )
                         if (
                             local
                             and not local["deleted"]
@@ -444,8 +513,15 @@ class ResearchChatSync:
                 native = _scope(
                     conn, chat, state["conversation_id"], state["workspace_uid"], state
                 )
+                files = {}
                 local = _capture(
-                    chat, state["conversation_id"], native, state["workspace_uid"]
+                    conn,
+                    chat,
+                    state["conversation_id"],
+                    native,
+                    state["workspace_uid"],
+                    details=self.details,
+                    files=files,
                 )
                 if not local:
                     raise _Dependency("missing_local")
@@ -470,8 +546,18 @@ class ResearchChatSync:
                     "UPDATE research_chat_state SET pending_id=?,pending_json=? WHERE uid=?",
                     (str(uuid4()), encoded(local).decode(), uid),
                 )
+                sidecars.stage_files(chat, uid, files)
                 state = _state(chat, uid)
-            record = validate_record(json.loads(state["pending_json"]))
+            try:
+                record = validate_record(
+                    json.loads(state["pending_json"]), details=self.details
+                )
+                if record["v"] == 2:
+                    sidecars.check_citation_targets(conn, record)
+            except ValueError as exc:
+                raise ReadingBookmarkHold(
+                    "Research Chat dependencies changed", portable_id=uid
+                ) from exc
             if (
                 portable_id(record["id"]) != uid
                 or record["workspace_id"] != state["workspace_uid"]
@@ -484,6 +570,23 @@ class ResearchChatSync:
                 record=record,
             )
 
+    def outgoing_files(self, request: dict) -> dict[str, tuple[bytes, ...]]:
+        """Read only this device's admitted immutable mutation."""
+        with self._owners() as (conn, chat):
+            state = _state(chat, request["id"])
+            if (
+                not self.details
+                or not state
+                or state["head"] != request["expected_head"]
+                or state["pending_id"] != request["mutation_id"]
+                or state["pending_json"] != encoded(request["record"]).decode()
+            ):
+                raise ReadingBookmarkHold(
+                    "Research Chat upload changed", portable_id=request["id"]
+                )
+            _scope(conn, chat, state["conversation_id"], state["workspace_uid"], state)
+            return sidecars.staged_files(chat, request)
+
     def rejected(self, request: dict) -> None:
         with self._owners(write=True) as (_, chat):
             chat.execute(
@@ -493,12 +596,19 @@ class ResearchChatSync:
                     checked_uuid(request["id"]),
                     checked_uuid(request["mutation_id"]),
                     request["expected_head"],
-                    encoded(validate_record(request["record"])).decode(),
+                    encoded(
+                        validate_record(request["record"], details=self.details)
+                    ).decode(),
                 ),
             )
+            if chat.rowcount:
+                chat.execute(
+                    "DELETE FROM research_chat_pending_files WHERE uid=?",
+                    (request["id"],),
+                )
 
     def acknowledge(self, request: dict, head: str) -> None:
-        uid, head, record = _item(request["id"], head, request["record"])
+        uid, head, record = _item(request["id"], head, request["record"], self.details)
         mutation, expected = (
             checked_uuid(request["mutation_id"]),
             request["expected_head"],
@@ -555,7 +665,8 @@ class ResearchChatSync:
         if changed:
             self.registry._bump_mutation_generation()
 
-    def _install_messages(self, chat, conversation, messages):
+    def _install_messages(self, chat, conversation, messages, local, files):
+        previous = {m["id"]: m for m in local["messages"]} if local else {}
         by_id = {m["id"]: m for m in messages}
         parents = {
             k: [m["parent_message_id"]] if m["parent_message_id"] else []
@@ -571,15 +682,21 @@ class ResearchChatSync:
         root = any(m["parent_message_id"] is None for m in existing.values())
         for key in TopologicalSorter(parents).static_order():
             current, message = existing.get(key), by_id[key]
+            primary, extra = sidecars.native_data(message, files)
             if current is None:
-                data = dict(message, conversation_id=conversation)
+                data = {
+                    k: v
+                    for k, v in message.items()
+                    if k not in ("attachments", "tools", "citations")
+                }
+                data.update(conversation_id=conversation, **primary)
                 if not message["parent_message_id"]:
                     if root:
                         data["metadata_json"] = '{"root_fork":true}'
                     root = True
                 if not message["content"]:
                     data.setdefault("metadata_json", "{}")
-                self.chat_db.add_message(data)
+                self.chat_db.add_message_with_semantic_sidecars(data, attachments=extra)
                 version = 1
             else:
                 version = current["version"]
@@ -588,17 +705,33 @@ class ResearchChatSync:
                         continue
                     self.chat_db.restore_message_subtree([(key, version)])
                     version += 1
-                if not message["deleted"] and current["content"] != message["content"]:
-                    self.chat_db.update_message(
-                        key,
-                        {"content": message["content"]},
-                        version,
-                        preserve_descendants=True,
+                if not message["deleted"]:
+                    updates = {}
+                    if current["content"] != message["content"]:
+                        updates["content"] = message["content"]
+                    prior = previous.get(key, {})
+                    replace_files = (
+                        current["deleted"]
+                        or not prior
+                        or prior.get("attachments") != message.get("attachments")
                     )
+                    if replace_files:
+                        updates.update(primary)
+                    if updates:
+                        self.chat_db.update_message(
+                            key,
+                            updates,
+                            version,
+                            preserve_descendants=True,
+                        )
+                    if replace_files:
+                        self.chat_db.set_message_attachments(key, extra)
             if message["deleted"]:
                 self.chat_db.soft_delete_message(key, version)
+            elif self.details:
+                sidecars.save_details(chat, message)
 
-    def _install(self, conn, chat, uid, head, record, native, local):
+    def _install(self, conn, chat, uid, head, record, native, local, files):
         conversation = record["id"]
         # Ordinary Chat uses the same database and independently journals global writes.
         projecting = chat.execute(
@@ -638,10 +771,22 @@ class ResearchChatSync:
                         conversation,
                     ),
                 )
-            self._install_messages(chat, conversation, record["messages"])
+            self._install_messages(
+                chat, conversation, record["messages"], local, files or {}
+            )
         if projecting:
             chat.execute("UPDATE chat_sync_binding SET projecting=0")
-        if _capture(chat, conversation, native, record["workspace_id"]) != record:
+        if (
+            _capture(
+                conn,
+                chat,
+                conversation,
+                native,
+                record["workspace_id"],
+                details=self.details,
+            )
+            != record
+        ):
             raise ReadingBookmarkHold(
                 "Research Chat projection changed", portable_id=uid
             )
@@ -656,9 +801,10 @@ class ResearchChatSync:
         record: dict,
         *,
         lineage: tuple[str | None, bool] | None = None,
+        files: dict[str, tuple[bytes, ...]] | None = None,
     ) -> str:
         """Apply a proven successor and its receipt atomically, or retain both histories for review."""
-        uid, head, record = _item(id, head, record)
+        uid, head, record = _item(id, head, record, self.details)
         with self._owners(write=True) as (conn, chat):
             state = _state(chat, uid)
             prior = state["head"] if state else None
@@ -673,11 +819,25 @@ class ResearchChatSync:
                 and held["record_json"] != encoded(record).decode()
             ):
                 raise ValueError("Research Chat revision changed")
-            if any(sender_role(m["sender"]) == "tool" for m in record["messages"]):
+            if any(
+                sender_role(m["sender"]) == "tool"
+                and "tools" not in m
+                and not m["deleted"]
+                for m in record["messages"]
+            ):
                 return _hold(chat, uid, head, record, None, "unsupported_home_record")
             try:
                 native = _scope(conn, chat, record["id"], record["workspace_id"], state)
-                local = _capture(chat, record["id"], native, record["workspace_id"])
+                if self.details:
+                    sidecars.check_targets(conn, chat, record)
+                local = _capture(
+                    conn,
+                    chat,
+                    record["id"],
+                    native,
+                    record["workspace_id"],
+                    details=self.details,
+                )
             except _Dependency as exc:
                 return _hold(chat, uid, head, record, None, str(exc))
             if state and not local:
@@ -705,7 +865,7 @@ class ResearchChatSync:
                     or fingerprint(local) != previous["payload_hash"]
                 ):
                     return _hold(chat, uid, head, record, local, "independent_edits")
-            return self._install(conn, chat, uid, head, record, native, local)
+            return self._install(conn, chat, uid, head, record, native, local, files)
 
     def review_missing(self, observed: set[str]) -> set[str]:
         with self._owners(write=True) as (_, chat):
@@ -730,7 +890,16 @@ class ResearchChatSync:
         state = _state(chat, held["uid"])
         try:
             native = _scope(conn, chat, record["id"], record["workspace_id"], state)
-            local = _capture(chat, record["id"], native, record["workspace_id"])
+            if self.details:
+                sidecars.check_targets(conn, chat, record)
+            local = _capture(
+                conn,
+                chat,
+                record["id"],
+                native,
+                record["workspace_id"],
+                details=self.details,
+            )
         except _Dependency:
             return None, None
         if (
@@ -753,6 +922,8 @@ class ResearchChatSync:
                 record = (
                     json.loads(held["record_json"]) if held["record_json"] else None
                 )
+                if record and record["v"] == 2 and not self.details:
+                    continue
                 native, local = self._review_target(conn, chat, held, record)
                 result.append(
                     dict(
@@ -767,7 +938,15 @@ class ResearchChatSync:
                 )
             return result
 
-    def resolve(self, id: str, head: str | None, witness: str, choice: str) -> str:
+    def resolve(
+        self,
+        id: str,
+        head: str | None,
+        witness: str,
+        choice: str,
+        *,
+        files: dict[str, tuple[bytes, ...]] | None = None,
+    ) -> str:
         uid = checked_uuid(id)
         if choice not in ("home", "local"):
             raise ValueError("Unknown Research Chat choice")
@@ -780,11 +959,15 @@ class ResearchChatSync:
                 or self._witness(held) != witness
             ):
                 return "held"
-            record = validate_record(json.loads(held["record_json"]))
+            record = validate_record(
+                json.loads(held["record_json"]), details=self.details
+            )
             native, local = self._review_target(conn, chat, held, record)
             if not native:
                 return "held"
             if choice == "home":
-                return self._install(conn, chat, uid, head, record, native, local)
+                return self._install(
+                    conn, chat, uid, head, record, native, local, files
+                )
             _accept(chat, uid, head, record, native)
             return "applied"

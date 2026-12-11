@@ -46,9 +46,10 @@ class ReadingTransport:
 
 
 async def _apply_versioned_record(
-    owner, transport, route, scope, obj, head, record, check
+    owner, transport, protocol, scope, obj, head, record, check
 ):
     """A restored home can advance down a different history before this device reconnects."""
+    route = protocol.ROUTE
     prior = owner.acknowledged_head(obj)
     descends = False
     if prior is not None and prior != head:
@@ -67,7 +68,12 @@ async def _apply_versioned_record(
                 "The collection history reply did not match the scanned version"
             )
         descends = proof["descends"]
-    return owner.apply(obj, head, record, lineage=(prior, descends))
+    kwargs = {}
+    if prior != head and record and hasattr(protocol, "download_files"):
+        kwargs["files"] = await protocol.download_files(
+            transport, scope, obj, head, record, check
+        )
+    return owner.apply(obj, head, record, lineage=(prior, descends), **kwargs)
 
 
 async def exchange(
@@ -127,6 +133,8 @@ async def exchange(
                     for key in ("expected_head", "mutation_id", "record")
                 }
                 expected_hash = fingerprint(payload["record"])
+                if hasattr(protocol, "upload_files"):
+                    await protocol.upload_files(owner, transport, scope, request, check)
                 check()
                 reply = await transport.request(
                     "PUT", f"{route}/items/{obj}", json={**scope, **payload}
@@ -227,7 +235,7 @@ async def exchange(
             try:
                 if protocol is not None:
                     status = await _apply_versioned_record(
-                        owner, transport, route, scope, obj, head, record, check
+                        owner, transport, protocol, scope, obj, head, record, check
                     )
                 else:
                     status = owner.apply(obj, head, record)

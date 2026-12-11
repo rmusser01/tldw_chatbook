@@ -847,7 +847,11 @@ async def test_saved_workspace_message_capture_uses_scoped_native_history(tmp_pa
     try:
         for key, workspace in (("own", LOCAL_REF.workspace_id), ("other", "other")):
             db.add_conversation(dict(id=key, title="Fieldwork", workspace_id=workspace, scope_type="workspace"))
-            db.add_message(dict(id=key, conversation_id=key, sender="user", content=f"[red]{key}"))
+            db.add_message(dict(id=key, conversation_id=key, sender="user", content=f"[red]{key}",
+                                image_data=b"original",image_mime_type="text/plain",attachment_display_name="survey.txt"))
+        from Tests.Sync_Interop.test_research_chat_tools import checkpoint
+        db.add_message(dict(id="reply",conversation_id="own",parent_message_id="own",
+                            sender="assistant",content="Answer",provider_continuation_json=checkpoint("complete")))
         port = _MountedNotePort()
         controller = ResearchWorkspaceController({WorkspaceDataSource.LOCAL: port})
         screen = ResearchWorkspaceScreen(SimpleNamespace(chachanotes_db=db), controller=controller)
@@ -860,9 +864,17 @@ async def test_saved_workspace_message_capture_uses_scoped_native_history(tmp_pa
             button = section.query_one("#research-quick-note-capture-message", Button)
             assert button.disabled
             assert "other" not in picker._legal_values
+            from textual.widgets import Static
+            preview=screen.query_one("#research-chat-preview", Static)
+            picker.value="reply"
+            await pilot.pause()
+            assert "calculator" in str(preview.content)
+            assert "failure" in str(preview.content)
+            assert "private" not in str(preview.content)
             picker.value = "own"
             await pilot.pause()
             assert not button.disabled
+            assert "survey.txt" in str(preview.content)
             button.press()
             await pilot.pause()
             assert section.capture_save_request()[1].message_ids == ("own",)

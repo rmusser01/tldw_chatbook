@@ -56,10 +56,13 @@ def _worker_connections(screen, *, content=False, prompts=False):
 def _capture(screen, purpose="bookmarks"):
     prompts = purpose in ("prompts", "prompts-review")
     sources = purpose.removesuffix("-review") == "research-workspace-sources"
-    chat = purpose.removesuffix("-review") == "research-workspace-chat"
+    details = purpose.removesuffix("-review") == "research-workspace-chat-details"
+    chat = details or purpose.removesuffix("-review") == "research-workspace-chat"
     quick_notes = purpose.removesuffix("-review") == "research-quick-notes"
     with _worker_connections(screen, prompts=prompts, content=sources or quick_notes or chat):
         control = screen.app_instance.reading_bookmark_sync
+        if details:
+            return control.capture_research_chat_details(review=purpose.endswith("-review"))
         if chat:
             return control.capture_research_chat(review=purpose.endswith("-review"))
         if quick_notes:
@@ -86,14 +89,14 @@ def _run(screen, action, decision=None):
 
     from ...Sync_Interop.prompt_contract import FEATURE as prompts_feature
 
-    from ...Sync_Interop.research_chat_contract import FEATURE as chat_feature
+    from ...Sync_Interop.research_chat_contract import DETAILS_FEATURE, FEATURE as chat_feature
     from ...Sync_Interop.research_quick_note_contract import FEATURE as quick_notes_feature
     from ...Sync_Interop.research_source_contract import FEATURE as sources_feature
 
     feature = getattr(getattr(action, "enrollment", None), "feature", None)
     with _worker_connections(
         screen,
-        content=isinstance(action, ReadingContentAction) or feature in (sources_feature, quick_notes_feature, chat_feature),
+        content=isinstance(action, ReadingContentAction) or feature in (sources_feature, quick_notes_feature, chat_feature, DETAILS_FEATURE),
         prompts=feature == prompts_feature,
     ):
         control = screen.app_instance.reading_bookmark_sync
@@ -110,10 +113,12 @@ async def open_reading_dialog(screen, purpose="bookmarks"):
     prompts = purpose in ("prompts", "prompts-review")
     workspaces = purpose in ("owned-workspaces", "owned-workspaces-review")
     sources = purpose.removesuffix("-review") == "research-workspace-sources"
-    chat = purpose.removesuffix("-review") == "research-workspace-chat"
+    details = purpose.removesuffix("-review") == "research-workspace-chat-details"
+    chat = details or purpose.removesuffix("-review") == "research-workspace-chat"
     quick_notes = purpose.removesuffix("-review") == "research-quick-notes"
     subject = {
         "research-workspace-chat": "workspace conversation",
+        "research-workspace-chat-details": "workspace conversation",
         "research-quick-notes": "workspace Quick Notes",
         "research-workspace-sources": "workspace source list",
         "owned-workspaces": "workspace", "prompts": "prompt",
@@ -143,6 +148,7 @@ async def open_reading_dialog(screen, purpose="bookmarks"):
     enable = not action.selected
     what = {
         "research-workspace-chat": "Research workspace Chat",
+        "research-workspace-chat-details": "Research Chat details",
         "research-quick-notes": "Research Quick Notes",
         "research-workspace-sources": "Research workspace sources",
         "owned-workspaces": "owned workspaces",
@@ -153,7 +159,15 @@ async def open_reading_dialog(screen, purpose="bookmarks"):
     }[purpose]
     label = f"Enable {what}" if enable else f"Sync {what}"
     home = escape(action.server)
-    if chat:
+    if details or (chat and getattr(action, "base", None) is not None):
+        message = (
+            f"Include attachments, recorded tool calls, arguments, results and citation excerpts in Research Chat with {home}? "
+            "This may share sensitive data with people in workspaces you own and share. Tools will not run. "
+            "Transfer starts on the next Research Chat sync."
+            if enable else f"Exchange Research Chat with {home}, including files, recorded tool arguments, "
+            "results, citations and deletions? This includes shared workspaces you own."
+        )
+    elif chat:
         message = (
             f"Share text conversations and messages in workspaces you own with {home}? "
             "This includes shared workspaces. Existing access rules apply. Transfer starts on the next sync."

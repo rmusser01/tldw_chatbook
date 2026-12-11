@@ -88,14 +88,16 @@ async def perform_library_product(
     protocol, control, action, transport, identity, selection, selected, check, decision, *, source_owner=None
 ):
     """Use the reviewed home binding and retain conditional receipts on both products."""
-    from . import prompt_contract, research_chat_contract, research_quick_note_contract, workspace_contract
+    from . import prompt_contract, research_chat_contract, research_chat_details, research_quick_note_contract, workspace_contract
 
     enrollment = action.enrollment
     binding = control.home_binding(enrollment, selection)
     key = _selection_key(selection, protocol.FEATURE)
     if source_owner is not None:
         owner = source_owner
-        if protocol is research_chat_contract:
+        if protocol is research_chat_details:
+            singular, plural = "workspace conversation", "Research Chat details"
+        elif protocol is research_chat_contract:
             singular, plural = "workspace conversation", "Research workspace Chat"
         elif protocol is research_quick_note_contract:
             singular, plural = "workspace Quick Notes", "Research Quick Notes"
@@ -171,8 +173,13 @@ async def perform_library_product(
         await _verify_review(transport, scope, reviewed, check, protocol=protocol)
         check()
         try:
+            kwargs = {}
+            if choice == "home" and hasattr(protocol, "download_files"):
+                kwargs["files"] = await protocol.download_files(
+                    transport, scope, reviewed["id"], reviewed["head"], reviewed["record"], check
+                )
             status = owner.resolve(
-                reviewed["id"], reviewed["head"], reviewed["witness"], choice
+                reviewed["id"], reviewed["head"], reviewed["witness"], choice, **kwargs
             )
         except ReadingBookmarkHold:
             status = "held"

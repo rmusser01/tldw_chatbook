@@ -750,7 +750,7 @@ class CharactersRAGDB:
         db_path_str (str): String representation of the database path for SQLite connection.
     """
 
-    _CURRENT_SCHEMA_VERSION = 99  # ADR-382: Research Chat exchange receipts.
+    _CURRENT_SCHEMA_VERSION = 100  # ADR-382: passive Research Chat history.
     _SCHEMA_NAME = "rag_char_chat_schema"  # Used for the db_schema_version table
     _ALLOWED_CONVERSATION_STATES = ("in-progress", "resolved", "backlog", "non-viable")
     _DEFAULT_CONVERSATION_STATE = "in-progress"
@@ -8676,7 +8676,7 @@ DELETE FROM keywords
                 # read this method's docstring first.
 
                 if current_db_version == target_version:
-                    if 90 <= current_db_version <= 99:
+                    if 90 <= current_db_version <= 100:
                         history = installed_history(conn, current_db_version)
                         if history in ("checkpoint", "merged"):
                             self._sync_schema_version = current_db_version
@@ -8787,7 +8787,7 @@ DELETE FROM keywords
                     current_db_version = self._get_db_version(conn)
 
                 while current_db_version < target_version:
-                    if 90 <= current_db_version <= 98:
+                    if 90 <= current_db_version <= 99:
                         migrate_installed_history(self, conn, current_db_version, target_version)
                         current_db_version = self._get_db_version(conn)
                         continue

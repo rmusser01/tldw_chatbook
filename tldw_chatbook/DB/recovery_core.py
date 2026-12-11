@@ -493,6 +493,7 @@ class _CoreAdapter:
             CHACHANOTES_CHECKPOINT_SCHEMAS,
             CHACHANOTES_V98_SCHEMAS,
             CHACHANOTES_V99_SCHEMAS,
+            CHACHANOTES_V100_SCHEMAS,
             MEDIA_V9_SCHEMA,
             MEDIA_FILES_V9_TO_V10_SQL,
             CHACHANOTES_MIXINS_V85_TO_V86_SQL,
@@ -572,9 +573,10 @@ class _CoreAdapter:
                 for schema in variants
             )
             schemas += tuple((98, schema) for schema in CHACHANOTES_V98_SCHEMAS)
-            schemas += tuple((version, schema) for schema in CHACHANOTES_V99_SCHEMAS[2:])
+            schemas += tuple((99, schema) for schema in CHACHANOTES_V99_SCHEMAS)
+            schemas += tuple((version, schema) for schema in CHACHANOTES_V100_SCHEMAS[2:])
             schemas += _note_graph_variants(schemas)
-            versions += tuple(range(98, 74, -1))
+            versions += tuple(range(99, 74, -1))
             migrations = (
                 (76, 77, CHACHANOTES_NATIVE_V76_TO_V77_SQL),
                 (77, 78, CHACHANOTES_FLEET_V77_TO_V78_SQL),

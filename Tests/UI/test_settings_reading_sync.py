@@ -119,6 +119,11 @@ async def test_settings_overview_button_cancel_and_confirm(request):
             "Compare workspace conversation versions",
         ),
         (
+            "capture_research_chat_details", "#settings-research-workspace-chat-details", "#settings-research-workspace-chat-details-review",
+            "Enable Research Chat details", ("attachments", "arguments", "citation excerpts", "sensitive data"),
+            "Compare workspace conversation versions",
+        ),
+        (
             "capture_quick_notes", "#settings-research-quick-notes", "#settings-research-quick-notes-review",
             "Enable Research Quick Notes", ("workspace links", "workspaces you own and share"),
             "Compare workspace Quick Notes versions",
