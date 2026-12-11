@@ -267,6 +267,11 @@ class WorkflowAuthoring:
         raw = await asyncio.to_thread(self._read_import, path)
         return await self._create(raw)
 
+    async def import_definition(self, raw: str) -> Revision:
+        """Import reviewed definition JSON using the local draft and revision owner."""
+        await self.open()
+        return await self._retain(self._create(raw))
+
     async def export_file(self, path: Path, revision: Revision) -> None:
         """Export only an exact saved definition, excluding local draft state.
 
