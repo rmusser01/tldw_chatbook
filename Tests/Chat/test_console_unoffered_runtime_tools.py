@@ -74,8 +74,10 @@ def _fed_back(gateway, call):
         ("find_tools", {"query": "web"}),
         ("load_tools", {"ids": ["local:web_search"]}),
         ("search_run_log", {"contains": "hi"}),
+        ("run_log_stats", {}),
+        ("run_log_slice", {"from_record": 1}),
     ],
-    ids=["find-tools", "load-tools", "search-run-log"],
+    ids=["find-tools", "load-tools", "search-run-log", "run-log-stats", "run-log-slice"],
 )
 def test_the_light_surface_refuses_a_runtime_tool_it_did_not_offer(
     tmp_path, tool, args
@@ -208,6 +210,36 @@ def test_full_agent_tools_in_discovery_mode_dispatches_find_and_load(tmp_path):
     gateway, outcome = _discovery_send(tmp_path)
 
     _assert_discovery_dispatched(gateway, outcome)
+
+
+def test_full_agent_tools_with_a_direct_plan_refuses_unoffered_find_tools(tmp_path):
+    """Current behaviour, pending owner question 1 (g11 brief, option A).
+
+    With Full agent tools on and every tool fitting directly, the plan does
+    not offer find_tools/load_tools (TASK-45541), so since 704454a45e a call
+    to them is refused exactly as on the light surface; before it, the call
+    dispatched. TASK-45541 kept the refusal on purpose. If the owner picks
+    option B (the full surface dispatches unoffered find/load again), this
+    pin is meant to flip with that change, not silently.
+    """
+    assert save_setting_to_cli_config("tools", "full_agent_tools_enabled", True)
+    bridge, gateway, session, assistant_id = _production_bridge(
+        tmp_path, [[_fence("find_tools", {"query": "web"})], ["hi"]]
+    )
+
+    outcome = _send(
+        bridge,
+        session,
+        assistant_id,
+        _test_resolution(),
+        review_tool_calls=_review_nothing,
+    )
+
+    assert "find_tools" not in _fed_back(gateway, 0)  # direct plan: not offered
+    assert _tool_trace(outcome, "find_tools") == [
+        ("tool_result", "blocked", "ERROR: Tool not permitted: find_tools")
+    ]
+    assert outcome.status == "done"
 
 
 def test_a_skill_turn_on_a_light_profile_keeps_find_and_load(tmp_path):
