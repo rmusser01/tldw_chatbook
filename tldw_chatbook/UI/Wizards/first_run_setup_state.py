@@ -1764,13 +1764,15 @@ def build_summary_rows(
         raw_name = chat_defaults.get("provider")
         if isinstance(raw_name, str):
             provider_name = raw_name.strip()
-    # TASK-34100.20 AC#4: the one predicate, asked about the provider these
-    # rows name (review r2, g08-r2-01): another provider's key or saved server
-    # never ticks a keyless default, whose Start chatting would open Console
-    # with no usable model (task-2724). It counts the wizard's one-click "Use
-    # this server" save (F2) through setup provenance, never a template
-    # endpoint; after a Model skip the model-skip overlay names the saved
-    # connection instead (first_run_model_skip.rows_after_skip).
+    # TASK-34100.20: the one predicate's one-provider question, asked about
+    # the provider these rows name (review r2, g08-r2-01): the answer is
+    # Console readiness's own verdict for that provider (code review 1b,
+    # re-review 1), so another provider's key or saved server never ticks a
+    # default Console cannot chat on (task-2724), and the rows never disagree
+    # with Console. Provenance and template rules belong to the any-provider
+    # question (the boot offer), not here. After a Model skip the model-skip
+    # overlay names the saved connection instead
+    # (first_run_model_skip.rows_after_skip).
     provider_ok = has_usable_chat_provider(
         app_config, environ, provider=provider_name
     )
