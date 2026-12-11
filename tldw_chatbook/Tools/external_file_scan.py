@@ -226,8 +226,11 @@ def _run_local(request: _LocalScanRequest) -> ExternalScanResult:
     if not external_file_worker_available():
         raise WorkspaceToolExecutionError("external_read_unsupported")
     root = request.chain.canonical_root
-    if capture_directory_chain(root) != request.chain:
-        raise WorkspaceToolExecutionError("root_pin_failed")
+    try:
+        if capture_directory_chain(root) != request.chain:
+            raise ValueError("root changed")
+    except (OSError, ValueError):
+        raise WorkspaceToolExecutionError("root_pin_failed") from None
     exclusions = tuple(
         sorted(set(request.exclusions) | set(sensitive_exclusions_under(root)))
     )
@@ -304,9 +307,18 @@ class _ScanWork:
             if limit := self._limit():
                 self.partial = self.partial or limit
                 break
+            pending_count = len(pending)
+            matches_before = len(self.matches)
+            output_before = self.returned
             try:
                 self._visit(directory, pending)
             except (OSError, UnsafeCapture, ValueError):
+                # The descriptor exit check can reject children observed under
+                # a displaced directory. Drop those observations, charging work.
+                del self.matches[matches_before:]
+                self.returned = output_before
+                while len(pending) > pending_count:
+                    pending.pop()
                 self.partial = self.partial or "unavailable_files"
         return self.result()
 

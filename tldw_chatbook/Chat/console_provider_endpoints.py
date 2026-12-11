@@ -490,6 +490,16 @@ def adapter_api_base_url(execution_key: str, base_url: str | None) -> str | None
     return base_url or None
 
 
+def scoped_adapter_base_url(execution_key: str, base_url: str | None) -> str | None:
+    """Pin the reviewed destination for adapter dispatch and trace verification."""
+    from tldw_chatbook.Utils.sensitive_llm_logging import scoped_provider_endpoint
+
+    endpoint = scoped_provider_endpoint()
+    if endpoint:
+        return adapter_api_base_url(execution_key, base_url) or endpoint
+    return None
+
+
 def meaningful_adapter_base_url(execution_key: str, base_url: str | None) -> str | None:
     """Pin the resolved endpoint when it carries real information.
 

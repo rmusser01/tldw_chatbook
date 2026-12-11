@@ -1,5 +1,8 @@
 """Exercise the fixed local external-search worker with synthetic directories."""
 
+from contextlib import contextmanager
+from time import monotonic
+
 import pytest
 
 from tldw_chatbook.Tools.external_file_scan import (
@@ -90,3 +93,38 @@ def test_workspace_exclusions_use_the_same_case_and_unicode_rules_as_file_tools(
     assert ConsoleExternalFiles._root_exclusions(directory, paths) == (
         SensitiveExclusion("subtree", "Hidden/Notes"),
     )
+
+
+def test_descriptor_exit_refusal_discards_only_that_directory(tmp_path, monkeypatch):
+    from tldw_chatbook.Tools import external_file_scan as worker
+
+    monkeypatch.chdir(tmp_path)
+    stable = tmp_path / "stable-needle.txt"
+    stable.write_text("needle")
+    displaced = tmp_path / "displaced"
+    displaced.mkdir()
+    (displaced / "unproved.txt").write_text("needle")
+    nested = displaced / "nested"
+    nested.mkdir()
+    (nested / "unproved.txt").write_text("needle")
+    open_directory = worker._directory
+
+    @contextmanager
+    def verify_directory(path, exclusions):
+        with open_directory(path, exclusions) as descriptor:
+            yield descriptor
+        if path == displaced.name:
+            raise worker.UnsafeCapture("fixture_exit_refusal")
+
+    monkeypatch.setattr(worker, "_directory", verify_directory)
+    request = worker._LocalScanRequest(
+        "test-operation",
+        capture_directory_chain(tmp_path),
+        ExternalReadBudget(),
+        (),
+        query="needle",
+    )
+    result = worker._ScanWork(request, monotonic()).scan()
+    assert [match.relative_path for match in result.matches] == [stable.name]
+    assert result.partial_reason == "unavailable_files"
+    assert result.bytes_inspected == 2 * len("needle")

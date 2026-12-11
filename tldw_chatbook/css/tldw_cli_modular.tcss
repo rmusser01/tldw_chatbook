@@ -3657,36 +3657,6 @@ MCPSchemaForm Checkbox.-on > .toggle--button {
     color: $ds-text-primary;
 }
 
-#console-folder-access-card {
-  padding: $ds-space-0 $ds-space-2;
-}
-
-#folder-access-title {
-  text-style: $ds-text-strong;
-}
-
-#folder-access-summary {
-  height: auto;
-  max-height: $ds-size-6;
-}
-
-#folder-access-summary:focus {
-  background: $ds-focus-bg;
-}
-
-.folder-access-controls {
-  height: $ds-control-height-compact;
-}
-
-.folder-access-controls Button {
-  min-width: $ds-control-action-min-width;
-}
-
-#folder-access-path,
-#folder-access-remove {
-  width: $ds-width-fill;
-}
-
 ConsoleScopePickerModal {
   align: center middle;
 }

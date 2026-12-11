@@ -40,3 +40,5 @@ The typed folder review, existing approval journeys, and design-token checks pas
 The scoped worker and originating Console turn passed 127 targeted tests. The macOS native worker handled bounded zero-hit search and verified match reads, the live read policy took effect before release, and the provider dispatch test withheld evidence when the endpoint path changed. The worker requires descriptor-relative iteration and no-follow opens.
 
 The mounted card binds each queued gesture to the selection displayed at press time. A regression test first reproduced approval of a newer selection from an older gesture, then verified that the older gesture leaves the newer selection pending.
+
+Review regressions verify that all searched roots are checked at release, both hook systems receive status metadata, and the actual transport pins the reviewed endpoint under Capture On. The selected destination also applies to citation repair and model-based response checks.

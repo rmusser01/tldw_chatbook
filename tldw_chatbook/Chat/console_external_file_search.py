@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import threading
 import time
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import replace
 from pathlib import Path
 from uuid import uuid4
@@ -12,7 +13,9 @@ from uuid import uuid4
 from tldw_chatbook.Agents.execution_capacity import (
     CapacityRefused,
     WorkOrigin,
+    cleanup_unproven_result,
     current_execution_owner,
+    current_ordinary_tree,
 )
 from tldw_chatbook.Agents.run_context import current_run_actor
 from tldw_chatbook.Agents.tool_catalog import ToolResult
@@ -32,8 +35,10 @@ from tldw_chatbook.Tools.external_file_scan import (
 )
 from tldw_chatbook.Tools.workspace_tool_executor import WorkspaceToolExecutionError
 from tldw_chatbook.Utils.path_validation import fold_path_part
+from tldw_chatbook.Utils.sensitive_llm_logging import scoped_provider_transport
 from tldw_chatbook.Utils.sensitive_paths import SensitiveExclusion
 from tldw_chatbook.Workspaces.models import DEFAULT_WORKSPACE_ID, RuntimeBindingKind
+from tldw_chatbook.Workspaces.registry_service import WorkspaceRegistryServiceError
 from tldw_chatbook.Workspaces.worktree_activity import WorktreeScope
 
 SEARCH_EXTERNAL_FILES = "search_external_files"
@@ -80,14 +85,29 @@ class ScopedProviderRoute:
             self.evidence_route = self.current
 
 
+def current_external_file_route(controller) -> ScopedProviderRoute | None:
+    """Read the evidence destination of the originating ordinary turn."""
+    tree = current_ordinary_tree(controller)
+    return tree.external_file_route if tree is not None else None
+
+
+def external_file_transport(controller, resolution) -> AbstractContextManager[None]:
+    """Admit a post-generation helper only to the reviewed destination."""
+    route = current_external_file_route(controller)
+    if route is None:
+        return nullcontext()
+    route.before_send(resolution, primary=False)
+    return scoped_provider_transport(route.evidence_route.endpoint)
+
+
 class ConsoleExternalFiles:
     """One provider attachment, bound to the originating native turn."""
 
-    def __init__(self, tree, registry, permissions, requires_call_approval) -> None:
+    def __init__(self, tree, registry, permissions, persona_verdict) -> None:
         self.tree = tree
         self.registry = registry
         self.permissions = permissions
-        self.requires_call_approval = requires_call_approval
+        self.persona_verdict = persona_verdict
         self.route = ScopedProviderRoute()
         self.access: ExternalFolderAccess | None = None
         self.budget = DEFAULT_EXTERNAL_READ_BUDGET
@@ -154,7 +174,7 @@ class ConsoleExternalFiles:
             return ToolResult.blocked(activity_refusal_copy(error))
         except ExternalDeliveryRefused as error:
             return ToolResult.blocked(str(error))
-        except (OSError, ValueError):
+        except (OSError, ValueError, WorkspaceRegistryServiceError):
             return ToolResult.blocked(
                 "The external folder request or its file identity is unavailable."
             )
@@ -231,18 +251,37 @@ class ConsoleExternalFiles:
             directories = (directory,)
         if refusal := self._policy(provider, name, reads_content):
             return ToolResult.blocked(refusal)
-        scopes = tuple(
-            WorktreeScope(folder.canonical_root, True, folder) for folder in directories
-        )
-        rows = []
+        scope_by_directory = {}
         partial = None
-        with self.tree.external_read_scope(scopes):
-            for directory in directories:
+        for directory in directories:
+            if self._reviewed_root_is_current(directory):
+                try:
+                    scope_by_directory[directory] = WorktreeScope(
+                        directory.canonical_root, True, directory
+                    )
+                    continue
+                except ValueError:
+                    pass
+            if not search:
+                return ToolResult.blocked(
+                    "A reviewed folder changed. Search the approved folders again."
+                )
+            partial = "unavailable_folders"
+        observed = []
+        with self.tree.external_read_scope(tuple(scope_by_directory.values())):
+            for directory in scope_by_directory:
                 if not self.current() or self.access.grant is not grant:
                     return ToolResult.blocked("External folder access expired.")
                 if self.budget.seconds <= 0 or (search and self.budget.entries <= 0):
                     partial = "turn_work_limit"
                     break
+                if not self._reviewed_root_is_current(directory):
+                    if search:
+                        partial = partial or "unavailable_folders"
+                        continue
+                    return ToolResult.blocked(
+                        "A reviewed folder changed. Search the approved folders again."
+                    )
                 floor = self._live_root_exclusions(directory, grant.exclusions)
                 started = time.monotonic()
                 try:
@@ -264,9 +303,13 @@ class ConsoleExternalFiles:
                             exclusions=floor,
                         )
                 except WorkspaceToolExecutionError as error:
+                    self.budget = ExternalReadBudget(0, 0, 0, 0, 0)
                     if error.code == "cleanup_unproven":
                         self.tree.owner.mark_cleanup_unproven()
-                    self.budget = ExternalReadBudget(0, 0, 0, 0, 0)
+                        return cleanup_unproven_result(name)
+                    if search:
+                        partial = partial or "unavailable_folders"
+                        break
                     return ToolResult.blocked(
                         "The reviewed folder changed or the local file worker could not finish."
                     )
@@ -288,10 +331,14 @@ class ConsoleExternalFiles:
                     return ToolResult.blocked("External folder access expired.")
                 partial = partial or result.partial_reason
                 if search:
-                    rows.extend(self._model_matches(directory, result.matches))
+                    observed.append((directory, floor, result.matches))
                 else:
+                    if not self._reviewed_root_is_current(directory):
+                        return ToolResult.blocked(
+                            "A reviewed folder changed. Search the approved folders again."
+                        )
                     if result.text:
-                        self.route.mark_evidence(grant.route)
+                        self._mark_evidence(grant.route)
                     return ToolResult(
                         ok=True,
                         content=json.dumps(
@@ -303,8 +350,31 @@ class ConsoleExternalFiles:
                             ensure_ascii=False,
                         ),
                     )
+            self._exclusion_floor |= grant.exclusions | self._exclusions()
+            valid_observations = []
+            for directory, used_floor, matches in observed:
+                if (
+                    self._root_exclusions(directory, self._exclusion_floor)
+                    != used_floor
+                ):
+                    return ToolResult.blocked(
+                        "Workspace exclusions changed. Search the approved folders again."
+                    )
+                if self._reviewed_root_is_current(directory):
+                    valid_observations.append((directory, matches))
+                else:
+                    partial = partial or "unavailable_folders"
+            if not self.current() or self.access.grant is not grant:
+                return ToolResult.blocked("External folder access expired.")
+            if refusal := self._policy(provider, name, reads_content):
+                return ToolResult.blocked(refusal)
+            rows = [
+                row
+                for directory, matches in valid_observations
+                for row in self._model_matches(directory, matches)
+            ]
             if rows:
-                self.route.mark_evidence(grant.route)
+                self._mark_evidence(grant.route)
             return ToolResult(
                 ok=True,
                 content=json.dumps(
@@ -315,6 +385,17 @@ class ConsoleExternalFiles:
                     ensure_ascii=False,
                 ),
             )
+
+    def _mark_evidence(self, route: ProviderRoute) -> None:
+        self.route.mark_evidence(route)
+        self.tree.external_file_route = self.route
+
+    @staticmethod
+    def _reviewed_root_is_current(directory) -> bool:
+        try:
+            return review_directory(directory.canonical_root) == directory
+        except (OSError, RuntimeError, ValueError, WorkspaceRegistryServiceError):
+            return False
 
     def _prepare_access(self):
         workspace = self.registry.get_workspace(self.tree.workspace)
@@ -338,9 +419,6 @@ class ConsoleExternalFiles:
 
     def _propose_pin(self, provider, args: dict) -> ToolResult:
         from tldw_chatbook.Workspaces.change_review_consent import ChangeReviewState
-        from tldw_chatbook.Workspaces.registry_service import (
-            WorkspaceRegistryServiceError,
-        )
 
         if refusal := self._policy(provider, PROPOSE_WORKSPACE_FOLDER, False):
             return ToolResult.blocked(refusal)
@@ -404,7 +482,11 @@ class ConsoleExternalFiles:
                 directory,
                 reviewed_consent=consent,
                 admit=lambda: (
-                    self.current() and access.can_propose_pin(directory.canonical_root)
+                    self.current()
+                    and access.can_propose_pin(directory.canonical_root)
+                    and not self._policy(
+                        provider, PROPOSE_WORKSPACE_FOLDER, False, check_workspace=False
+                    )
                 ),
             )
         except WorkspaceRegistryServiceError as error:
@@ -490,19 +572,27 @@ class ConsoleExternalFiles:
             )
         return rows
 
-    def _policy(self, provider, name: str, reads_content: bool) -> str:
+    def _policy(
+        self, provider, name: str, reads_content: bool, *, check_workspace: bool = True
+    ) -> str:
         from tldw_chatbook.MCP.permission_store import ALWAYS_ASK_TOOLS
 
         try:
             if not _enabled() or self.permissions.get_kill_switch():
                 return "External folder access is Off."
-            workspace = self.registry.get_workspace(self.tree.workspace)
-            if workspace is None or workspace.archived:
-                return "The owning workspace is unavailable."
+            if check_workspace:
+                workspace = self.registry.get_workspace(self.tree.workspace)
+                if workspace is None or workspace.archived:
+                    return "The owning workspace is unavailable."
             hubs = [provider.hub_tool_for(name)]
             if reads_content:
                 hubs.append(provider.external_read_policy_tool())
             for hub in hubs:
+                persona = self.persona_verdict(hub.name)
+                if not persona.advertised:
+                    return (
+                        f"{hub.name} is unavailable under the current persona policy."
+                    )
                 state = provider._resolve_state(hub)
                 if state.state == "deny":
                     return f"{hub.name} is Off under the current tool policy."
@@ -510,7 +600,7 @@ class ConsoleExternalFiles:
                     return "External folder permission could not be read."
                 if name != PROPOSE_WORKSPACE_FOLDER and (
                     (hub.server_key, hub.name) in ALWAYS_ASK_TOOLS
-                    or self.requires_call_approval(hub.name)
+                    or persona.requires_confirmation
                 ):
                     return f"{hub.name} requires individual approval for each call."
         except Exception:
@@ -527,7 +617,7 @@ def _enabled() -> bool:
 
 
 def compose_external_files(
-    tree, service, requires_call_approval
+    tree, service, persona_verdict
 ) -> ConsoleExternalFiles | None:
     """Advertise only from a foreground primary local workspace turn."""
     from tldw_chatbook.Chat.console_chat_models import CONSOLE_GLOBAL_WORKSPACE_ID
@@ -545,7 +635,7 @@ def compose_external_files(
         return None
     registry = getattr(tree.app, "workspace_registry_service", None)
     return (
-        ConsoleExternalFiles(tree, registry, service, requires_call_approval)
+        ConsoleExternalFiles(tree, registry, service, persona_verdict)
         if registry is not None
         else None
     )

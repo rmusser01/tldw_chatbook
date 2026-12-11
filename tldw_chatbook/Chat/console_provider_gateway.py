@@ -70,6 +70,7 @@ from tldw_chatbook.Chat.console_provider_endpoints import (
     generic_endpoint_differs,
     meaningful_adapter_base_url,
     provider_uses_endpoint,
+    scoped_adapter_base_url,
     unsaved_endpoint_copy,
 )
 from tldw_chatbook.Provider_Contract.provider_endpoint_contract import (
@@ -5116,6 +5117,9 @@ class ConsoleProviderGateway:
         stream_error: httpx.HTTPError | None = None
         client = self._active_http_client()
         request_url = f"{normalized_base_url.rstrip('/')}/v1/chat/completions"
+        from tldw_chatbook.Utils.sensitive_llm_logging import check_scoped_provider_url
+
+        transport_options = {"follow_redirects": False} if check_scoped_provider_url(request_url) else {}
         headers = self._authorization_headers(api_key)
         if before_adapter is None:
             raise TraceCallPersistenceError()
@@ -5131,6 +5135,7 @@ class ConsoleProviderGateway:
                     json=payload,
                     headers=headers,
                     _console_trace_signals=_trace_signals,
+                    **transport_options,
                 )
                 async with stream_context as response:
                     if getattr(response, "is_error", False) is True:
@@ -5532,6 +5537,9 @@ class ConsoleProviderGateway:
     ) -> httpx.Response:
         """POST through this client's transport without HTTPX's URL-bearing INFO log."""
 
+        from tldw_chatbook.Utils.sensitive_llm_logging import check_scoped_provider_url
+
+        check_scoped_provider_url(url)
         timeout_kwargs = {"timeout": timeout} if timeout is not None else {}
         request = client.build_request(
             "POST", url, json=json_payload, headers=headers, **timeout_kwargs
@@ -5754,7 +5762,7 @@ class ConsoleProviderGateway:
                     if rule_lease is not None:
                         # Preparation must retain this helper's transport limits.
                         kwargs.update(
-                            api_base_url=_adapter_api_base_url(resolution),
+                            api_base_url=kwargs.get("api_base_url") or _adapter_api_base_url(resolution),
                             request_timeout=resolution.request_timeout,
                             request_retries=0,
                             request_retry_delay=resolution.request_retry_delay,
@@ -7946,6 +7954,10 @@ class ConsoleProviderGateway:
             # session-selected URL (unconditional forwarding would shadow the
             # adapters' own fallbacks in the default case -- see helper).
             kwargs["api_base_url"] = _meaningful_adapter_base_url(resolution)
+        if scoped_base := scoped_adapter_base_url(
+            resolution.execution_key, resolution.base_url
+        ):
+            kwargs["api_base_url"] = scoped_base
         if (
             resolution.execution_key in _ENGINE_EXECUTION_KEYS
             and request.continuation_groups

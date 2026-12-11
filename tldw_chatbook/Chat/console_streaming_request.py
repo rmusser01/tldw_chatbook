@@ -723,6 +723,17 @@ def chat_call_impl(
 
     workflow_preparation = current_workflow_preparation()
 
+    async def _consume_provider_request():
+        external_files = getattr(self, "_external_files", None)
+        reviewed = external_files.route.evidence_route if external_files is not None else None
+        if reviewed is None:
+            await _consume_body()
+            return
+        from tldw_chatbook.Utils.sensitive_llm_logging import scoped_provider_transport
+
+        with scoped_provider_transport(reviewed.endpoint):
+            await _consume_body()
+
     @bridge.agent_async_worker_guard(self)
     async def _consume():
         from tldw_chatbook.Agents.goal_storage_lifetime import owned_goal_storage
@@ -732,9 +743,9 @@ def chat_call_impl(
                 from .console_trace_runtime import agent_trace_connections
 
                 with agent_trace_connections():
-                    await _consume_body()
+                    await _consume_provider_request()
             else:
-                await _consume_body()
+                await _consume_provider_request()
         else:
             with (
                 workflow_preparation._planning_storage_return()
@@ -743,7 +754,7 @@ def chat_call_impl(
                 owned_goal_storage(workflow_preparation.service),
                 workflow_preparation.activate_source(),
             ):
-                await _consume_body()
+                await _consume_provider_request()
 
     if not is_subagent:
         # TASK-42472: after a failed call the run loop asks again into this

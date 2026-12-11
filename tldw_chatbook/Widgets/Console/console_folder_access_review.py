@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Awaitable, Callable
 from pathlib import Path
-from typing import Literal, Self
+from typing import TYPE_CHECKING, Literal, Self
 
 from rich.text import Text
 from textual import on
@@ -17,9 +17,12 @@ from textual.widgets import Button, Input, Select, Static
 from tldw_chatbook.Chat.console_external_file_access import (
     FolderAccessDecision,
     FolderAccessReview,
-    FolderAccessReviewMixin,
     display_value,
 )
+
+
+if TYPE_CHECKING:
+    from tldw_chatbook.Chat.console_interrupt_rounds import InterruptRoundHost
 
 
 class _ReviewSummary(VerticalScroll, can_focus=True):
@@ -51,7 +54,7 @@ class ConsoleFolderAccessReview(Vertical):
 
     DEFAULT_CLASSES = "ds-approval-card"
 
-    def __init__(self, host: FolderAccessReviewMixin, request_id: str) -> None:
+    def __init__(self, host: InterruptRoundHost, request_id: str) -> None:
         super().__init__(id="console-folder-access-card")
         self._host = host
         self._request_id = request_id
@@ -61,15 +64,24 @@ class ConsoleFolderAccessReview(Vertical):
 
     def compose(self) -> ComposeResult:
         yield Static("Search folders outside this workspace", id="folder-access-title")
-        with _ReviewSummary(id="folder-access-summary"):
+        with _ReviewSummary(
+            id="folder-access-summary", classes="approval-row-full-command"
+        ):
             yield Static("", markup=False, id="folder-access-details")
-        with Horizontal(classes="folder-access-controls folder-selection-controls"):
+        with Horizontal(
+            classes="folder-access-controls approval-row-controls folder-selection-controls"
+        ):
             yield Input(
-                placeholder="Folder path", compact=True, id="folder-access-path"
+                placeholder="Folder path",
+                compact=True,
+                id="folder-access-path",
+                classes="approval-row-decision",
             )
             yield Button("Add", compact=True, id="folder-access-add")
             yield Button("Browse…", compact=True, id="folder-access-browse")
-        with Horizontal(classes="folder-access-controls folder-selection-controls"):
+        with Horizontal(
+            classes="folder-access-controls approval-row-controls folder-selection-controls"
+        ):
             yield Button("Documents", compact=True, id="folder-access-documents")
             yield Button("Downloads", compact=True, id="folder-access-downloads")
             yield Select(
@@ -78,8 +90,9 @@ class ConsoleFolderAccessReview(Vertical):
                 compact=True,
                 disabled=True,
                 id="folder-access-remove",
+                classes="approval-row-decision",
             )
-        with Horizontal(classes="folder-access-controls"):
+        with Horizontal(classes="folder-access-controls approval-row-controls"):
             yield _FolderDecisionButton(
                 "Allow search and read",
                 variant="warning",
@@ -184,7 +197,7 @@ class ConsoleFolderAccessReview(Vertical):
             f"This turn in {display_value(review.workspace_name)}",
             folders,
             "Search names and contents in these folders and their subfolders. "
-            "Matches and excerpts go to the model and may be included in later chat history.",
+            "Matches and excerpts go to the model and may be saved in this chat and its enabled traces.",
             f"Destination\n{review.destination}",
         ]
 

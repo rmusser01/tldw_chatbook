@@ -13,6 +13,7 @@ that set so it can only shrink; full purity is TASK-36944.10.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import time
 from collections import deque
@@ -50,6 +51,7 @@ from tldw_chatbook.model_capabilities import (
 from .agent_models import (
     LIST_PEER_AGENTS_TOOL_NAME,
     MESSAGE_TOOL_NAMES,
+    SCOPED_FOLDER_TOOL_NAMES,
     READ_AGENT_MESSAGES_TOOL_NAME,
     REPORT_TO_SUPERVISOR_TOOL_NAME,
     SEND_TO_PEER_TOOL_NAME,
@@ -1965,6 +1967,8 @@ def _message_metadata(result: ToolResult | None = None) -> str:
 
 def _projection_opt_in(state: LoopState, call: ToolCall) -> bool | None:
     """Return the catalog-authoritative projection mode, or None on error."""
+    if call.name in SCOPED_FOLDER_TOOL_NAMES:
+        return True
     try:
         return bool(state.deps.has_tool_record_projection(call))
     except Exception:  # noqa: BLE001 -- an unknown mode must fail closed
@@ -1978,9 +1982,23 @@ def _project_record(
     result: ToolResult | None = None,
 ) -> ToolRecordProjection:
     """Project one non-model tool consumer without ever formatting raw data."""
-    if call.name in {"search_external_files", "read_external_match", "propose_workspace_folder"} and audience != "display":
-        label = "External folder operation completed" if result and result.ok else "External folder operation did not complete"
-        return ToolRecordProjection(arguments={}, content=label, error=label, ok=result.ok if result else None)
+    if call.name in SCOPED_FOLDER_TOOL_NAMES:
+        if audience == "display":
+            return default_tool_record_projection(call, result)
+        if audience == "cycle":
+            try:
+                arguments = json.dumps(call.args, sort_keys=True).encode()
+            except (TypeError, ValueError):
+                arguments = b""
+            return ToolRecordProjection(arguments={"digest": hashlib.sha256(arguments).hexdigest()})
+        label = (
+            "External folder operation completed"
+            if result and result.ok
+            else "External folder operation did not complete"
+        )
+        return ToolRecordProjection(
+            arguments={}, content=label, error=label, ok=result.ok if result else None
+        )
     if call.name in MESSAGE_TOOL_NAMES and audience not in {
         "continuation",
         "cycle",
@@ -3952,7 +3970,7 @@ def _settle_call(
     else:
         record_status = "refused"
     full_content = content
-    scoped = call.name in {"search_external_files", "read_external_match", "propose_workspace_folder"}
+    scoped = call.name in SCOPED_FOLDER_TOOL_NAMES
     hook_args = {} if scoped else call.args
     hook_content = log_result_content if scoped else full_content
     if state.continuation_checkpoint is not None:

@@ -397,8 +397,9 @@ for this turn. The assistant can refine its search and read matching files
 within that selection. A new folder needs its own review. If you deny an
 expansion, the folders you already approved remain available for the turn.
 Stopping the turn ends access. Excerpts and relative file paths can go to the
-reviewed model and may become part of your chat history. The search can report
-partial coverage when it reaches a work limit or encounters unavailable files.
+reviewed model and may be saved with chat history and enabled trace capture.
+The search can report partial coverage when it reaches a work limit or
+encounters unavailable files.
 
 The assistant can also propose **Pin folder**. This separate review names
 the folder and workspace and gives read-only access for future turns.

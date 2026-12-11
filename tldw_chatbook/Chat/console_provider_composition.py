@@ -652,12 +652,10 @@ def _compose_local_provider(
     from tldw_chatbook.Chat.approval_presentation import profile_authority
     from tldw_chatbook.Chat.console_external_file_search import compose_external_files
 
-    def requires_call_approval(name: str) -> bool:
-        return evaluate_tool_policy(
-            persona_policy, rule_kind="mcp_tool", tool_name=name
-        ).requires_confirmation
+    def persona_verdict(name: str):
+        return evaluate_tool_policy(persona_policy, rule_kind="mcp_tool", tool_name=name)
 
-    external_files = compose_external_files(ordinary, service, requires_call_approval)
+    external_files = compose_external_files(ordinary, service, persona_verdict)
     provider = LocalToolProvider(
         external_files=external_files,
         presentation_authority=profile_authority("local", profile_id, str(root), "call"),

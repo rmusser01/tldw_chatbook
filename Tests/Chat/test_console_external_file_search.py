@@ -30,11 +30,26 @@ pytestmark = [
 ]
 
 
-@pytest.mark.parametrize("read_off", [False, True])
+@pytest.mark.parametrize(
+    ("read_off", "exclude_during_search"),
+    [(False, False), (True, False), (False, True)],
+)
 async def test_search_then_read_reuses_the_same_console_approval(
-    native_ordinary_host, read_off
+    native_ordinary_host, read_off, exclude_during_search, monkeypatch
 ):
+    from tldw_chatbook.Chat.console_external_file_search import (
+        current_external_file_route,
+    )
+
     host = native_ordinary_host
+    finalize = host.controller._finalize_agent_reply
+    terminal_routes = []
+
+    async def record_terminal_route(*args, **kwargs):
+        terminal_routes.append(current_external_file_route(host.controller))
+        return await finalize(*args, **kwargs)
+
+    monkeypatch.setattr(host.controller, "_finalize_agent_reply", record_terminal_route)
     home = host.root / "approved-incoming"
     other = host.root / "approved-outgoing"
     home.mkdir()
@@ -46,6 +61,24 @@ async def test_search_then_read_reuses_the_same_console_approval(
     workspace = host.registry.create_workspace(
         workspace_id="no-pinned-folders", name="Search workspace"
     )
+    if exclude_during_search:
+        from tldw_chatbook.Chat import console_external_file_search
+
+        binding = host.registry.add_folder_binding(workspace.workspace_id, home)
+        real_scan = console_external_file_search.scan_external_files
+
+        def exclude_before_second_root(directory, **kwargs):
+            if directory.canonical_root == other.resolve():
+                host.registry.add_binding_exclusion(
+                    workspace.workspace_id, binding.binding_id, "supplier-notes.txt"
+                )
+            return real_scan(directory, **kwargs)
+
+        monkeypatch.setattr(
+            console_external_file_search,
+            "scan_external_files",
+            exclude_before_second_root,
+        )
     session = host.store.create_session(
         workspace_id=workspace.workspace_id,
         project_instruction_state=ProjectInstructionControlState.legacy_disabled(),
@@ -95,7 +128,10 @@ async def test_search_then_read_reuses_the_same_console_approval(
             elif len(self.payloads) == 2:
                 yield fence("search_external_files", {"query": "supplier renewal"})
             elif len(self.payloads) == 3:
-                yield fence("search_external_files", {"query": "follow-up"})
+                if exclude_during_search:
+                    yield "Finished after the search"
+                else:
+                    yield fence("search_external_files", {"query": "follow-up"})
             elif len(self.payloads) == 4:
                 text = str(messages)
                 found = re.search(r'"match_id"\s*:\s*"([0-9a-f]+)"', text)
@@ -127,6 +163,13 @@ async def test_search_then_read_reuses_the_same_console_approval(
         if row.get("role") not in {"system", "assistant"}
     ][-12:]
     assert approvals[0].paths == (home.resolve(), other.resolve())
+    (terminal_route,) = terminal_routes
+    if exclude_during_search:
+        assert terminal_route is None
+        assert "supplier-notes.txt" not in str(gateway.payloads[-1])
+        assert "Workspace exclusions changed" in str(gateway.payloads[-1])
+        return
+    assert terminal_route.evidence_route.display == approvals[0].destination
     assert host.registry.list_folder_bindings(workspace.workspace_id) == ()
     assert "supplier-notes.txt" in str(gateway.payloads[2])
     assert "follow-up Thursday" in str(gateway.payloads[-1])
@@ -200,18 +243,31 @@ async def test_external_evidence_is_omitted_from_hook_arguments_and_results():
     from tldw_chatbook.Agents.agent_runtime import run_agent_loop
 
     name = "search_external_files"
-    query = "supplier-search-private-fixture"
     evidence = "supplier-excerpt-private-fixture"
-    call = ToolCall(name=name, args={"query": query}, call_id="fixture-call")
+    calls = [
+        ToolCall(
+            name=name,
+            args={"query": f"private-fixture-{number}"},
+            call_id=f"fixture-{number}",
+        )
+        for number in range(3)
+    ]
     schema = ToolSchema(
         id=f"local:{name}", name=name, description="Fixture search", parameters={}
     )
-    hook = []
+    hook, records = [], []
     deps = make_deps(
-        [ModelTurn(text="", tool_calls=[call]), ModelTurn(text="done")],
+        [
+            *(
+                ModelTurn(text=fence(name, call.args), tool_calls=[call])
+                for call in calls
+            ),
+            ModelTurn(text="done"),
+        ],
         invoke=lambda _call: ToolResult(ok=True, content=evidence),
     )
     deps.post_tool_call = lambda *payload: hook.append(payload)
+    deps.on_record = lambda kind, payload: records.append((kind, payload))
     run_agent_loop(
         AgentConfig(model="m", system_prompt="s", allowed_tools=(name,)),
         [{"role": "user", "content": "Search the supplier folder"}],
@@ -219,5 +275,91 @@ async def test_external_evidence_is_omitted_from_hook_arguments_and_results():
         deps,
     )
     assert hook == [
-        (name, "fixture-call", {}, "External folder operation completed", True)
+        (name, call.call_id, {}, "External folder operation completed", True)
+        for call in calls
     ]
+    assert "private-fixture" not in repr(records)
+
+
+async def test_external_pre_tool_hook_gets_metadata_and_can_refuse():
+    import sys
+
+    from Tests.Agents.test_run_hooks import _engine
+    from tldw_chatbook.Agents.agent_models import ToolCall
+    from tldw_chatbook.Agents.run_hooks import HookSpec
+
+    code = (
+        "import json, sys; data = json.load(sys.stdin)['data']; "
+        "assert data == {'tool_name': 'propose_workspace_folder', 'tool_args': {}}; "
+        "print(json.dumps({'decision': 'deny', 'reason': 'metadata checked'}))"
+    )
+    engine = _engine(HookSpec("PreToolUse", (sys.executable, "-c", code)))
+    call = ToolCall(
+        "propose_workspace_folder",
+        {"path": "/fixture-only", "reason": "fixture"},
+        call_id="fixture-call",
+    )
+
+    def unexpected_dispatch(calls, run_id):
+        pytest.fail("the denied tool reached the next review")
+
+    try:
+        review = engine.wrap_review(unexpected_dispatch, session_id="fixture-session")
+        assert review([call], "fixture-run") == {
+            "fixture-call": "hook: metadata checked"
+        }
+    finally:
+        engine.close()
+
+
+async def test_scoped_transport_pins_shipped_base_and_refuses_redirect(monkeypatch):
+    import requests
+
+    from tldw_chatbook.Chat.console_provider_endpoints import builtin_provider_endpoint
+    from tldw_chatbook.Chat.console_provider_gateway import (
+        ConsoleProviderGateway,
+        ConsoleProviderResolution,
+    )
+    from tldw_chatbook.Utils.egress import DefaultTimeoutSession
+    from tldw_chatbook.Utils.sensitive_llm_logging import (
+        ScopedProviderTransportError,
+        scoped_provider_transport,
+    )
+
+    base = builtin_provider_endpoint("openai")
+    resolution = ConsoleProviderResolution(
+        provider="openai",
+        base_url=base,
+        model="fixture-model",
+        ready=True,
+        execution_key="openai",
+    )
+    requests_seen = []
+
+    def redirected(_session, method, url, *args, **kwargs):
+        requests_seen.append((method, url, kwargs.get("allow_redirects")))
+        response = requests.Response()
+        response.status_code = 307
+        response.headers["Location"] = "https://another-provider.invalid/v1"
+        response._content = b""
+        response._content_consumed = True
+        return response
+
+    monkeypatch.setattr(requests.Session, "request", redirected)
+    messages = [{"role": "user", "content": "fixture evidence"}]
+    with (
+        scoped_provider_transport(base),
+        DefaultTimeoutSession(default_timeout=1) as session,
+    ):
+        gateway = ConsoleProviderGateway()
+        request = gateway.prepare_chat_request(resolution, messages)
+        kwargs = gateway._chat_api_kwargs_from_prepared(resolution, request)
+        assert kwargs["api_base_url"] == base
+        approved_url = base.rstrip("/") + "/chat/completions"
+        with pytest.raises(ScopedProviderTransportError, match="redirect"):
+            session.post(approved_url, json=messages)
+        with pytest.raises(ScopedProviderTransportError, match="destination changed"):
+            session.post(
+                "https://api.openai.com/other/v1/chat/completions", json=messages
+            )
+    assert requests_seen == [("POST", approved_url, False)]

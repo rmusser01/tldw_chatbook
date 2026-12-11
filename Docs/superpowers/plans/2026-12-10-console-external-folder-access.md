@@ -16,7 +16,7 @@ ADR path: backlog/decisions/382-console-approved-external-folder-access.md
 Reason: Adds mid-turn filesystem read authority, a destination-bound approval, and a foreground entry point for a durable workspace binding.
 ```
 
-[Proposed ADR-382](../../../backlog/decisions/382-console-approved-external-folder-access.md)
+[ADR-382](../../../backlog/decisions/382-console-approved-external-folder-access.md)
 
 ## Global constraints
 
@@ -144,3 +144,8 @@ Record the commands and actual results per milestone. Include the original Conso
 - Task 2 passed 29 tests with mounted reviews at 80 × 24 and 120 × 36.
 - Task 3 passed 127 tests across native worker limits and confinement, Console approval reuse and live policy, provider endpoint-path refusal, hooks, and activity arbitration. The actual worker ran on macOS. Search availability requires native descriptor-relative traversal.
 - Task 4 passed the new Console, registry, and mounted UI cases. The planned combined run had 32 passes and one baseline Settings repaint failure at 80 × 24 in the dark theme. The same assertion failed before the pin change. The queued-gesture and normalized-exclusion regressions passed in follow-up targeted runs.
+
+- The first review pass covered cross-folder exclusion changes, verified-directory exit, metadata-only hooks and run records, and exact HTTP dispatch. The combined Console, provider and hook gate passed 709 tests. Two provider loopback tests were skipped because the test sandbox could not open a listener.
+- A Capture On regression reproduced the shipped OpenAI endpoint mismatch. The corrected gateway and local trace verification passed with the mounted approval cards and scoped transport in a 535-pass targeted run. The same two loopback tests were skipped.
+- The startup checks reproduced the base commit's import count, boot CSS byte count, and admitted-root consumer census failures. The implementation preserves the base import and CSS totals.
+- The final helper and Console gate had 225 passes. Both helpers accepted the reviewed destination and refused a changed one. The live Console run retained the approved route through finalization. Two response-rule native repair cases reproduced the same scratch lease retirement failure on the base. Five HTTP fixtures could not bind in the sandbox. The approved loopback run passed all seven listener cases and covered those five plus the two earlier provider skips. Ruff reported zero added diagnostics against the base, and the diff whitespace check passed.

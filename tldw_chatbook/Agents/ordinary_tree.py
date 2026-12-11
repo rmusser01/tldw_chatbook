@@ -140,6 +140,7 @@ class OrdinaryTurn:
         self.sealed = False
         self.primary_hosts = set()
         self.primary_finishing = False
+        self.external_file_route = None
 
     def check(self):
         if (

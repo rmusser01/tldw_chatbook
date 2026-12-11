@@ -1303,7 +1303,13 @@ class DefaultTimeoutSession(requests.Session):
         # explicit timeout and must not be overridden.
         if "timeout" not in kwargs and len(args) <= 6:
             kwargs["timeout"] = self.default_timeout
-        from .sensitive_llm_logging import native_rule_transport_remaining
+        from .sensitive_llm_logging import (
+            ScopedProviderTransportError,
+            check_scoped_provider_url,
+            native_rule_transport_remaining,
+        )
+
+        scoped = check_scoped_provider_url(url)
 
         remaining = native_rule_transport_remaining()
         if remaining is not None:
@@ -1339,7 +1345,18 @@ class DefaultTimeoutSession(requests.Session):
                 args = (*args[:7], False, *args[8:])
             else:
                 kwargs["allow_redirects"] = False
-        return super().request(method, url, *args, **kwargs)
+        if scoped:
+            if len(args) > 7:
+                args = (*args[:7], False, *args[8:])
+            else:
+                kwargs["allow_redirects"] = False
+        response = super().request(method, url, *args, **kwargs)
+        if scoped and 300 <= response.status_code < 400:
+            response.close()
+            raise ScopedProviderTransportError(
+                "The reviewed provider returned a redirect. External file evidence was withheld from the redirect."
+            )
+        return response
 
 
 #: TASK-28229: the provider whose responses are being received right now. The

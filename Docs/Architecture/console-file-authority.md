@@ -166,8 +166,13 @@ worker pins the root, verifies regular-file opens, and truncates work at its
 entry, byte, time, and result limits. The search path requires POSIX
 descriptor-relative traversal and no-follow opens. Console checks the live
 read policy and intersecting workspace exclusions at dispatch and release.
-The streaming adapter checks the actual provider, model and base path before
-delivering scoped evidence. Hooks and tool diagnostics receive status metadata.
+The originating turn retains the reviewed provider, model and base path after
+its first file result. Adapter dispatch pins that base and rejects redirects
+for calls carrying scoped evidence. Citation repair and semantic response
+checks use the same reviewed destination or retain the original answer without
+a helper call. Local rules still run. An automatic correction cannot carry
+this evidence into another turn. Hooks and tool diagnostics receive status
+metadata. Enabled conversation trace capture follows its normal policy.
 
 `propose_workspace_folder` uses a separate typed **Pin folder** decision.
 `LocalWorkspaceRegistryService` uses the same immediate write transaction for
