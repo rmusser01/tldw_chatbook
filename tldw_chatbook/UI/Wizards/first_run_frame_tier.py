@@ -52,6 +52,13 @@ TALL_PANEL_CAP_ROWS = 50
 #: Dev's provider-list cap (``$ds-setup-provider-list-max-height: 40vh``): the
 #: tall tier's provider list is never shorter (review r2, coordinator ruling A).
 PROVIDER_LIST_SHARE = Fraction(2, 5)
+#: The rows a tall Provider panel may need besides its list: the frame (14),
+#: the step's top padding (1), the heading, intro and filter rows (3), and
+#: the tallest picked section -- a local server's address, "Check again",
+#: its status line and the collapsed Authentication box (24, measured live
+#: with llama.cpp at 260x70). Provider's pinned top leaves this much room
+#: below it (re-review item 3).
+PROVIDER_PANEL_RESERVE_ROWS = 42
 #: From 30 rows up to (not including) this many, the regular tier's Summary
 #: is compact too: one-row exits without spacing rows (review r2 R2-4,
 #: coordinator ruling C). 120x40 keeps its spaced exits.
@@ -535,7 +542,7 @@ class SetupStepViewport(Container):
         available = self._available_rows()
         provider = _shown_provider_list(step) is not None
         if provider:
-            top = 0  # Provider's panel may grow to the full height (ruling A)
+            top = provider_top(available, self.screen.size.height)
         else:
             top = max(0, (available - TALL_PANEL_CAP_ROWS) // 2)
         if top != self._top:
@@ -680,6 +687,26 @@ class SetupStepViewport(Container):
             step.styles.max_height = own if step is shown and own else budget
         if choices is not None:
             choices.styles.max_height = rows
+
+
+def provider_top(available: int, terminal_rows: int) -> int:
+    """Provider's pinned top in the tall tier, from the terminal's height alone.
+
+    As low as the panel can start while still leaving room for dev's list
+    and the tallest picked section (:data:`PROVIDER_PANEL_RESERVE_ROWS`), so
+    no pick ever needs to lift it (ruling A; code review item 1). At 70 rows
+    and below that is row 0; at 100 rows it is row 17, near Welcome's 24,
+    where row 0 left about 19 empty rows below the panel (re-review item 3).
+
+    Args:
+        available: Rows above the bottom hints row.
+        terminal_rows: The terminal's height (dev's list is 40% of it).
+
+    Returns:
+        The panel's top row.
+    """
+    dev_rows = math.ceil(terminal_rows * PROVIDER_LIST_SHARE)
+    return max(0, available - (PROVIDER_PANEL_RESERVE_ROWS + dev_rows))
 
 
 def _step_at(container: Widget, index: int) -> Widget | None:
