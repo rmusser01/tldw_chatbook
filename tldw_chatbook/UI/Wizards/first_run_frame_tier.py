@@ -58,15 +58,27 @@ TALL_PANEL_CAP_ROWS = 50
 #: Dev's provider-list cap (``$ds-setup-provider-list-max-height: 40vh``): the
 #: tall tier's provider list is never shorter (review r2, coordinator ruling A).
 PROVIDER_LIST_SHARE = Fraction(2, 5)
-#: The tallest section a pick adds under the provider list: a local server's
-#: address, "Check again", its "! Nothing is answering at ..." status line,
-#: what local discovery looked at, and the collapsed Authentication box --
-#: 24 rows with llama.cpp at 100 columns, 26 at 80, where those lines wrap
-#: (re-review 2, item 2). Everything else on Provider is measured.
-PROVIDER_SECTION_ROWS = 24
-#: Spare rows below Provider's tallest section, for the wrapping its 24 rows
-#: were not measured at (re-review 2, item 2: 80 columns needs 2 of them).
+#: The tallest section Provider can show under its list: a local server's
+#: address, "Check again", its status line, what Find local servers looked
+#: at, and both of its collapsibles open ("Don't have a local server yet?"
+#: and Authentication) -- 42 rows at 80 columns, 41 at 100, 39 at 220,
+#: measured over every provider (re-review 4, item 1; re-review 2's 24 rows
+#: left out the open collapsibles and Find's results, so the step scrolled
+#: and a pick clamped that scroll under a double-click). Everything else on
+#: Provider is measured; ``test_first_run_frame_pointer_stability.py``
+#: re-measures this one, so copy that grows it fails a test.
+PROVIDER_SECTION_ROWS = 42
+#: Spare rows below Provider's tallest section (re-review 2, item 2).
 PROVIDER_SECTION_SLACK_ROWS = 3
+#: The rows the panel's transient lines can take together, below the step: a
+#: pinned step error (up to 3 rows with its margin), the save status (up to
+#: 3) and the busy line (1). All three can show at once -- a failed save's
+#: status stays, a refused Next's error is not cleared when the next Next
+#: starts -- and they measured 7 rows together at 80, 100 and 220 columns
+#: (re-review 4, item 1). Provider's pinned top always leaves these rows; its
+#: step gives up only the rows a line has actually taken this visit, and
+#: never gets them back until the step changes or the terminal resizes.
+FRAME_TRANSIENT_ROWS = 7
 #: The step's own rows above the list while the panel has no width yet (only
 #: before its first layout): its top padding, the heading, a two-row intro
 #: and the filter row (re-review 2, item 2; re-review 3, item 2).
@@ -526,6 +538,12 @@ class SetupStepViewport(Container):
     _ceiling: int | None = None
     #: The frame rows last measured around the step (the usual 14 until then).
     _frame_rows = 14
+    #: Provider's held content: its wrapper, the terminal size and the height.
+    _held: tuple[Widget, tuple[int, int], int] | None = None
+    #: The most rows transient lines below the step have taken this visit,
+    #: and the terminal size that was measured at.
+    _transient_held = 0
+    _transient_size: tuple[int, int] | None = None
 
     def on_mount(self) -> None:
         container = self.parent
@@ -545,6 +563,8 @@ class SetupStepViewport(Container):
     def _on_step_changed(self, old: int, new: int) -> None:
         # Before the new step lays out: its first frame already has its top.
         del old
+        self._let_go_of_provider_content()
+        self._transient_held = 0
         container = self.parent
         if isinstance(container, Widget):
             self._place_panel(_step_at(container, new))
@@ -596,7 +616,66 @@ class SetupStepViewport(Container):
             # ds-runtime: Provider's ceiling follows the terminal's measured height.
             container.styles.max_height = ceiling
         if provider and step is not None and ceiling is not None:
-            step.styles.max_height = max(1, ceiling - self._frame_rows)
+            step.styles.max_height = self._provider_room(ceiling)
+
+    def _provider_room(self, ceiling: int) -> int:
+        """The rows Provider's step may take under a ``ceiling``-row panel.
+
+        The ceiling less the permanent chrome and the most rows the transient
+        lines below the step have taken this visit (:meth:`_fit` keeps that
+        high-water mark). A refused Next's line that took two rows from the
+        step and gave them back on the next click let the step's scroll clamp
+        under a double-click (re-review 4, item 1); now the step's room only
+        ever shrinks within a visit, so its scroll can never clamp. Holding
+        back all :data:`FRAME_TRANSIENT_ROWS` from the start instead pushed
+        keyed providers' key fields below the fold at 200x60, and 9 of 14
+        double-clicks there picked the wrong provider; the pinned top keeps
+        those rows free wherever the panel starts below row 0.
+        """
+        return max(1, ceiling - self._chrome_rows() - self._transient_held)
+
+    def _hold_transient_rows(self) -> None:
+        """Keep the most rows the transient lines have taken this visit."""
+        size = (self.screen.size.width, self.screen.size.height)
+        if self._transient_size != size:
+            self._transient_size = size
+            self._transient_held = 0
+        self._transient_held = max(self._transient_held, self._transient_rows())
+
+    def _hold_provider_content(self, step: Widget, choices: Widget) -> None:
+        """Never let Provider's content get shorter while it is on screen.
+
+        A pick that swaps a tall section (a local server's, with its
+        collapsibles open) for a shorter one shortened the content under a
+        scrolled step, so the scroll clamped and the list moved down under
+        the second click of a double-click (re-review 4, item 1). The step's
+        content wrapper keeps the tallest height it has had this visit as
+        its min-height; blank rows under a shorter section are the cost.
+        The hold is let go on a step change and when the terminal resizes,
+        where wrapping changes anyway.
+        """
+        wrapper: Widget = choices
+        while isinstance(wrapper.parent, Widget) and wrapper.parent is not step:
+            wrapper = wrapper.parent
+        size = (self.screen.size.width, self.screen.size.height)
+        if self._held is not None and (self._held[0] is not wrapper or self._held[1] != size):
+            self._let_go_of_provider_content()
+            return  # measured again once the layout without the hold lands
+        height = wrapper.outer_size.height
+        if not height or (self._held is not None and height <= self._held[2]):
+            return
+        self._held = (wrapper, size, height)
+        # ds-runtime: Provider's content keeps the visit's tallest measured height.
+        wrapper.styles.min_height = height
+
+    def _let_go_of_provider_content(self) -> None:
+        """Drop the hold :meth:`_hold_provider_content` put on Provider's content."""
+        if self._held is None:
+            return
+        wrapper = self._held[0]
+        self._held = None
+        if wrapper.is_attached:
+            wrapper.styles.min_height = None
 
     def _chrome_rows(self) -> int:
         """The rows the panel always spends around its step.
@@ -615,14 +694,38 @@ class SetupStepViewport(Container):
         Returns:
             The rows, with no transient line counted.
         """
+        rows = self._stacked_frame_rows(transient=False)
+        return self._frame_rows if rows is None else rows
+
+    def _transient_rows(self) -> int:
+        """The rows the lines below the step take now, as laid out.
+
+        Counted from those lines themselves (re-review 4, item 1): the whole
+        frame less the chrome read 27 rows on Provider with no line shown,
+        once the step overflowed the panel.
+        """
+        chrome = self._stacked_frame_rows(transient=False)
+        frame = self._stacked_frame_rows(transient=True)
+        if chrome is None or frame is None:
+            return 0
+        return max(0, frame - chrome)
+
+    def _stacked_frame_rows(self, *, transient: bool) -> int | None:
+        """The panel's rows around its step, stacked as Textual lays them out.
+
+        The border and padding plus each shown chrome widget (and, with
+        ``transient``, each shown line below the step), with the margins
+        between neighbours collapsed to the larger. None until the nav bar
+        first lays out.
+        """
         container = self.parent
         if not isinstance(container, Widget):
-            return self._frame_rows
+            return None
         rows = container.gutter.height
         below: int | None = None
         laid_out = False
         for child in container.children:
-            if child is not self and not _is_frame_chrome(child):
+            if child is not self and not transient and not _is_frame_chrome(child):
                 continue
             if not child.display:
                 continue
@@ -635,7 +738,7 @@ class SetupStepViewport(Container):
                 )
             below = margin.bottom
         if not laid_out:
-            return self._frame_rows
+            return None
         return rows + (below or 0)
 
     def _provider_fixed_rows(self, step: Widget, choices: Widget) -> int:
@@ -781,6 +884,7 @@ class SetupStepViewport(Container):
         self._fitted = None
         self._top = None
         self._ceiling = None
+        self._let_go_of_provider_content()
         container = self.parent
         if isinstance(container, Widget):
             container.styles.max_height = None
@@ -812,6 +916,7 @@ class SetupStepViewport(Container):
         )
         budget = max(1, min(TALL_PANEL_CAP_ROWS, available) - frame)
         self._frame_rows = frame
+        self._hold_transient_rows()
         shown = next((child for child in self.children if child.display), None)
         self._place_panel(shown)
         choices = _shown_provider_list(shown)
@@ -825,10 +930,11 @@ class SetupStepViewport(Container):
             # pointer, 31 -> 22 rows at 160x52; the pinned top already leaves
             # the room for the tallest section (re-review 2, item 4).
             rows = math.ceil(screen.size.height * PROVIDER_LIST_SHARE)
-            # The whole ceiling, as _place_panel set it before any pick: the
-            # panel still hugs the content, so it passes the cap only by what
-            # dev's list and the picked section need.
-            own = max(budget, available - (self._top or 0) - frame)
+            # The whole ceiling, as _place_panel set it before any pick, less
+            # the transient lines' rows: the panel still hugs the content, so
+            # it passes the cap only by what dev's list and the section need.
+            own = self._provider_room(available - (self._top or 0))
+            self._hold_provider_content(shown, choices)
         fitted = (budget, own, rows)
         if fitted == self._fitted:
             return
@@ -843,16 +949,17 @@ def provider_top(available: int, terminal_rows: int, fixed_rows: int) -> int:
     """Provider's pinned top in the tall tier; no pick ever changes it.
 
     As low as the panel can start while still leaving room for the rows it
-    always has (``fixed_rows``), dev's list, and the tallest picked section
-    with some slack (:data:`PROVIDER_SECTION_ROWS`,
-    :data:`PROVIDER_SECTION_SLACK_ROWS`), so no pick ever needs to lift it
-    (ruling A; code review item 1). At 70 rows and below that is row 0; at
-    100 rows it is row 13 or 14, below Welcome's 24, where row 0 left about
-    19 empty rows below the panel (re-review item 3). It is never below the
-    other steps' top, where a full 50-row panel would sit centred: dev's list
-    grows with the terminal faster than that does, so from about 200 rows
-    Provider started lower than every other step (re-review 2, item 1). The
-    cap only adds room below the panel.
+    always has (``fixed_rows``), dev's list, the tallest section Provider
+    can show with some slack (:data:`PROVIDER_SECTION_ROWS`,
+    :data:`PROVIDER_SECTION_SLACK_ROWS`) and the lines that can show below
+    the step (:data:`FRAME_TRANSIENT_ROWS`), so no pick or status line ever
+    needs to lift it or squeeze the step (ruling A; code review item 1;
+    re-review 4, item 1). Up to about 120 rows that is row 0, as on dev; at
+    130 rows it is row 6 or 7. It is never below the other steps' top, where
+    a full 50-row panel would sit centred: dev's list grows with the
+    terminal faster than that does, so on very tall terminals Provider
+    started lower than every other step (re-review 2, item 1). The cap only
+    adds room below the panel.
 
     Args:
         available: Rows above the bottom hints row.
@@ -865,7 +972,11 @@ def provider_top(available: int, terminal_rows: int, fixed_rows: int) -> int:
     """
     dev_rows = math.ceil(terminal_rows * PROVIDER_LIST_SHARE)
     reserve = (
-        fixed_rows + dev_rows + PROVIDER_SECTION_ROWS + PROVIDER_SECTION_SLACK_ROWS
+        fixed_rows
+        + dev_rows
+        + PROVIDER_SECTION_ROWS
+        + PROVIDER_SECTION_SLACK_ROWS
+        + FRAME_TRANSIENT_ROWS
     )
     other_steps_top = (available - TALL_PANEL_CAP_ROWS) // 2
     return max(0, min(available - reserve, other_steps_top))
