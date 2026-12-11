@@ -34,4 +34,7 @@ The first-run setup Summary reads back a ✓/✗/– line per area from saved co
 - Tests: `TestVoiceSummaryRow` (10 cases) in Tests/Wizards/test_first_run_setup_state.py; `test_summary_step_reads_back_the_saved_voice` render test (hits the local RecoveryRequired storage gate like its existing sibling render test; runs in CI). Wizard suite failure names match pristine dev apart from that gated test.
 - Live check (scratch profile, 200×60): PocketTTS + Use as default → Summary "✓ Voice — PocketTTS (default voice)", config `[app_tts] default_provider = "openai"`, `OPENAI_BASE_URL = http://127.0.0.1:8765/v1/audio/speech`.
 - User guide: Summary paragraph + Verified-against stamp.
+
+**User Guide verification record, moved from First_Run_Setup.md (TASK-34100.15 AC#7), 2026-12-11** (the page's "Verified against" stamps were deleted; the text below is the stamp as it stood on dev 967ed291ad):
+- `Docs/User_Guide/First_Run_Setup.md` (header blockquote, line 3): Verified against: fix/task-32959-summary-voice-line, 2026-09-27 (task-32959: the Summary gains a Voice line read back from the saved `[app_tts]` table).
 <!-- SECTION:NOTES:END -->

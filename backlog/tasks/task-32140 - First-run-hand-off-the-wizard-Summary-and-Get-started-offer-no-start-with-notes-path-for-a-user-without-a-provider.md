@@ -45,4 +45,7 @@ Addendum (PR #2538 review, Qodo findings 3 and 4): the Summary's five exit actio
 
 **User Guide verification record (moved here by TASK-41101, which removed the pages' "Verified against" stamps):**
 - `Docs/User_Guide/console.md`: A widget-level check only (`Tests/UI/test_library_notes_wave_onboarding.py`).
+
+**User Guide verification record, moved from First_Run_Setup.md (TASK-34100.15 AC#7), 2026-12-11** (the page's "Verified against" stamps were deleted; the text below is the stamp as it stood on dev 967ed291ad):
+- `Docs/User_Guide/First_Run_Setup.md` (line 1024): Verified against fix/library-notes-onboarding — 2026-09-09 (task-32140: the Summary offered no path into Notes for a local-first user without a provider — every exit pointed at provider setup or the generic Import canvas. Added "Write your first note", which finishes setup on Library's New note view directly. The Console's post-setup "Get started" card gained the matching "Write a note in Library" action, which needs no provider and stays available for the whole time the card blocks the composer.)
 <!-- SECTION:NOTES:END -->
