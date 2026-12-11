@@ -1043,12 +1043,15 @@ async def test_a_picks_key_reveal_runs_once_when_the_pick_changes_no_size(
         step._focus_key_after_pick()
         await _settle(pilot, rounds=15)
         assert step.virtual_size.height == height, "precondition: the pick changed no size"
-        assert (reveals, wizard.app.focused is field) == ([True], True), (
-            f"{first} then {second}: the key field was revealed {len(reveals)} times "
-            f"and focus is on {wizard.app.focused!r}"
-        )
+        where = f"{first} then {second}"
+        assert len(reveals) == 1, f"{where}: the key field was revealed {len(reveals)} times"
+        assert wizard.app.focused is field, f"{where}: focus is on {wizard.app.focused!r}"
+        # Final check, item 2: the reveal scrolls at once, on the layout it
+        # waited for; a deferred scroll would aim at a target computed now
+        # and land after the next refresh.
+        assert reveals == [True], f"{where}: the reveal's scroll was deferred (immediate=False)"
         await _settle(pilot, rounds=30)
-        assert reveals == [True], f"{first} then {second}: a late reveal ran: {reveals}"
+        assert len(reveals) == 1, f"{where}: a late reveal ran: {reveals}"
 
 
 # -- Final check, item 1: a layout wait runs once, and only the newest ---------
@@ -1098,4 +1101,59 @@ async def test_a_layout_wait_runs_once_and_only_the_newest(interleaving, monkeyp
         assert runs == expected, f"{interleaving}: ran {runs}, expected {expected}"
         assert _subscriber_counts(signal) == baseline, (
             f"{interleaving}: subscribers {_subscriber_counts(signal)}, were {baseline}"
+        )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "size", ((200, 60), (210, 80)), ids=lambda size: f"{size[0]}x{size[1]}"
+)
+async def test_a_picks_key_reveal_lands_where_the_pick_puts_the_field(size, monkeypatch):
+    """TASK-34100.12 final check, item 2: a publish before the pick's layout.
+
+    The screen also publishes its layout signal on a scroll-only refresh,
+    so the first publish after a pick need not be the pick's own layout. A
+    pending scroll is flushed here between the pick and its layout (the
+    reviewer's ``p_scrollpub``); the field's region at that publish is
+    neither the old one nor the final one. The reveal must still run once,
+    leave the step's scroll and the list where they were, and end with the
+    field wholly in view where the pick put it. (``_reveal_before_layout``
+    only guards against a return to the old scheduling; this guards the new.)
+    """
+    monkeypatch.setattr(local_server_discovery, "discover_local_servers", _no_servers)
+    wizard = _opened_on(wizard_state.STEP_PROVIDER)
+    app = WizardHost(wizard)
+    async with app.run_test(size=size) as pilot:
+        await wait_for_step(pilot, wizard, wizard_state.STEP_PROVIDER)
+        await _settle(pilot, rounds=15)
+        await _open_a_local_servers_whole_section(pilot, wizard)
+        _container, step = current_step(wizard)
+        choices = provider_list(step)
+        field = key_input(step)
+        target = _middle_provider(
+            step, choices, avoid=("provider-llama_cpp", "provider-custom")
+        )
+        row = _row_y(choices, target)
+        before = int(step.scroll_y)
+        reveals: list[bool] = []
+        scroll_visible = field.scroll_visible
+
+        def counted(*args, **kwargs):
+            reveals.append(bool(kwargs.get("immediate")))
+            return scroll_visible(*args, **kwargs)
+
+        monkeypatch.setattr(field, "scroll_visible", counted)
+        step.select_provider(target.removeprefix("provider-"))
+        step._focus_key_after_pick()
+        wizard._refresh_layout(scroll=True)  # a pending scroll flushes first
+        await _settle(pilot, rounds=15)
+        where = f"{size[0]}x{size[1]} {target}"
+        shown = step.scrollable_content_region
+        assert len(reveals) == 1, f"{where}: the key field was revealed {len(reveals)} times"
+        assert (int(step.scroll_y), _row_y(choices, target)) == (before, row), (
+            f"{where}: (step scroll, row) went {(before, row)} -> "
+            f"{(int(step.scroll_y), _row_y(choices, target))}"
+        )
+        assert shown.y <= field.region.y and field.region.bottom <= shown.bottom, (
+            f"{where}: the key field {field.region} is not wholly in view {shown}"
         )
