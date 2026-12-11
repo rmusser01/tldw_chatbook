@@ -238,7 +238,15 @@ class _Moonshot:
 
 
 @asynccontextmanager
-async def _console(tmp_path, monkeypatch, provider: _Moonshot, *, retries: int = 1):
+async def _console(
+    tmp_path,
+    monkeypatch,
+    provider: _Moonshot,
+    *,
+    retries: int = 1,
+    provider_key: str = "moonshot",
+    model: str = MODEL,
+):
     """The real Console send path with a captured trace; only HTTP replaced."""
     from tldw_chatbook.Chat.Chat_Functions import chat_api_call
 
@@ -257,9 +265,9 @@ async def _console(tmp_path, monkeypatch, provider: _Moonshot, *, retries: int =
         gateway = ConsoleProviderGateway(
             config_provider=lambda: {
                 "api_settings": {
-                    "moonshot": {
+                    provider_key: {
                         "api_key": KEY,
-                        "model": MODEL,
+                        "model": model,
                         "streaming": True,
                         # Moonshot's handler retries a 429 itself before it
                         # raises: that is how the final 429 lands late.
@@ -274,7 +282,7 @@ async def _console(tmp_path, monkeypatch, provider: _Moonshot, *, retries: int =
         )
         store = ConsoleChatStore(persistence=ChatPersistenceService(db))
         session = store.create_session(
-            settings=ConsoleSessionSettings(provider="moonshot", model=MODEL)
+            settings=ConsoleSessionSettings(provider=provider_key, model=model)
         )
         bridge = ConsoleAgentBridge(agent_runs_db=runs, store=store, provider_gateway=gateway)
         scratch_spaces = ConsoleScratchSpaceManager(temp_parent=tmp_path)
@@ -410,3 +418,157 @@ async def test_no_outcome_inside_the_grace_window_keeps_the_stall_copy(
     # TASK-34100.5 AC#5: and readiness keeps it ('Not ready · no reply').
     assert CONSOLE_SEND_OUTCOMES.outcome_for("moonshot", MODEL, KEY) == "no_reply"
     assert time.monotonic() - started < 20
+
+
+class _SilentAfterHeaders(_Moonshot):
+    """200 + SSE headers at once; the body read then times out after ``delay``.
+
+    What a provider that accepted the stream and went silent does once the
+    handler's HTTP read timeout fires: requests raises ``ConnectionError("Read
+    timed out.")`` mid-body, and the stream is cut off. The shipped Moonshot,
+    Anthropic and Cohere timeouts (90 s) equal the cloud first-token window, so
+    that read timeout lands just after the window: inside the grace window.
+    """
+
+    def post(self, _session, url, *_args, **_kwargs):
+        if not str(url).endswith("/chat/completions"):
+            raise requests.exceptions.ConnectionError("no network in this test")
+        self.posts.append(time.monotonic())
+        delay, release = self.delay, self.release
+
+        class _Response(requests.Response):
+            def iter_content(self, chunk_size=1, decode_unicode=False):
+                deadline = time.monotonic() + delay
+                while time.monotonic() < deadline and not release.is_set():
+                    release.wait(0.05)
+                raise requests.exceptions.ConnectionError("Read timed out.")
+                yield b""  # pragma: no cover
+
+        response = _Response()
+        response.status_code = 200
+        response.reason = "OK"
+        response.headers["Content-Type"] = "text/event-stream"
+        response.url = str(url)
+        response.encoding = "utf-8"
+        return response
+
+
+@pytest.mark.bootstrap_profile
+@pytest.mark.usefixtures("_no_backoff_sleep")
+async def test_a_read_timeout_inside_the_grace_window_still_reads_as_no_first_token(
+    tmp_path, monkeypatch
+):
+    """Review round r1 (G06-CR1-02): only a definite answer leaves the grace.
+
+    The read times out 2.4 s after the request, inside the grace that follows
+    the 2 s window. That is no answer: the turn keeps the first-token copy,
+    readiness records 'no reply', and the run loop does not retry it (a
+    transport failure inside the window is a retried 502; dev ended this turn
+    at the window). The call row is ``error``: the gateway settled the
+    transport failure before the stall was raised, so it is not
+    ``dispatch_unknown``.
+    """
+    started = time.monotonic()
+    late = await _send(tmp_path, monkeypatch, _SilentAfterHeaders(2.4), retries=0)
+
+    assert STALL_COPY in late.copy, late.copy
+    assert late.posts == 1
+    assert late.calls == [("agent_first", "error")]
+    assert CONSOLE_SEND_OUTCOMES.outcome_for("moonshot", MODEL, KEY) == "no_reply"
+    assert time.monotonic() - started < 10
+
+
+@pytest.mark.bootstrap_profile
+@pytest.mark.usefixtures("_no_backoff_sleep")
+async def test_a_stop_inside_the_grace_window_ends_the_turn_at_once(
+    tmp_path, monkeypatch
+):
+    """Review round r1 (g06-TE-5), through the real controller: a Stop raised
+    after the first-token window, while the grace is still open, ends the run
+    within a poll, records nothing for readiness, and is not retried."""
+    monkeypatch.setattr(
+        watchdog, "FIRST_TOKEN_OUTCOME_GRACE_SECONDS", 20.0, raising=False
+    )
+    provider = _Moonshot(60.0)  # silent for far longer than window + grace
+    async with _console(tmp_path, monkeypatch, provider, retries=0) as app:
+        task = asyncio.create_task(app.controller.submit_draft("Reply with just: hi"))
+        deadline = time.monotonic() + 30
+        # posts fills on the gateway's worker thread, not this loop.
+        while not provider.posts and time.monotonic() < deadline:  # noqa: ASYNC110
+            await asyncio.sleep(0.05)
+        assert provider.posts, "the request never reached the provider"
+        # Inside the grace window: past the 2 s window, far from window + 20 s.
+        await asyncio.sleep(WINDOW + 1.0)
+        stopped_at = time.monotonic()
+        assert app.controller.stop_active_run()
+        result = await asyncio.wait_for(task, 15)
+        ended = time.monotonic() - stopped_at
+        system = [
+            message.content
+            for message in app.store.messages_for_session(app.session.id)
+            if message.role is ConsoleMessageRole.SYSTEM
+        ]
+
+    assert result.accepted
+    assert ended < 2 * watchdog.STOP_POLL_SECONDS + 5, ended
+    assert not any(STALL_COPY in copy for copy in system), system
+    assert len(provider.posts) == 1
+    assert CONSOLE_SEND_OUTCOMES.outcome_for("moonshot", MODEL, KEY) is None
+
+
+class _OpenAIStandIn(_Moonshot):
+    """OpenAI's endpoint; each response carries urllib3's retry record.
+
+    ``_note_provider_failure`` records a rejection only from response-owned
+    evidence: a ``requests.Response`` on the error's cause chain whose
+    ``raw.retries`` is urllib3's record of the attempts. OpenAI's handler
+    keeps the ``HTTPError`` (and its response) on that chain; Moonshot's
+    hosted handler raises a cause-less ``ChatRateLimitError``, so on its path
+    no rejection is recorded in-window or late.
+    """
+
+    def post(self, session, url, *args, **kwargs):
+        from urllib3.util.retry import Retry
+
+        response = super().post(session, url, *args, **kwargs)
+        response.raw = SimpleNamespace(retries=Retry(total=0))
+        return response
+
+
+@pytest.mark.bootstrap_profile
+@pytest.mark.usefixtures("_no_backoff_sleep")
+async def test_a_late_429_records_the_providers_rejection_as_an_in_window_one_does(
+    tmp_path, monkeypatch
+):
+    """Review round r1 (G06-CR1-03), AC#2: the late refusal's trace settles as
+    an in-window one does, including the rejection ``_note_provider_failure``
+    records (``_note_provider_outcome``), by the time the turn has ended."""
+    recorded: list[object] = []
+    real = ConsoleProviderGateway._note_provider_outcome
+
+    def note_provider_outcome(self, signals, rejection):
+        recorded.append(rejection)
+        return real(self, signals, rejection)
+
+    monkeypatch.setattr(
+        ConsoleProviderGateway, "_note_provider_outcome", note_provider_outcome
+    )
+
+    async def rejections(path, delay):
+        recorded.clear()
+        provider = _OpenAIStandIn(delay)
+        async with _console(
+            path, monkeypatch, provider, retries=0, provider_key="openai",
+            model="gpt-4o-mini",
+        ) as app:
+            assert (await app.controller.submit_draft("Reply with just: hi")).accepted
+            at_turn_end = [
+                (r.provider, r.status_code, r.meaning) for r in recorded if r
+            ]
+            return at_turn_end, _calls(app.db)
+
+    in_window = await rejections(tmp_path / "in-window", 0)
+    late = await rejections(tmp_path / "late", WINDOW + 0.4)
+
+    assert in_window[0] == [("OpenAI", 429, "rate limit exceeded")] * 3, in_window
+    assert late == in_window

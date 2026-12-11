@@ -789,11 +789,208 @@ async def test_the_grace_window_is_bounded() -> None:
     assert UNIT_WINDOW + 0.5 <= elapsed < UNIT_WINDOW + 0.5 + 3
 
 
-def test_console_calls_get_a_short_bounded_grace_window() -> None:
-    """The Console's grace is a few seconds: long enough for a refusal already
-    in flight, short against the first-token window it follows."""
+def test_the_console_grace_constant_is_short_and_bounded() -> None:
+    """A range pin on the constant only: a few seconds, long enough for a
+    refusal already in flight, short against the first-token window it
+    follows. That Console calls pass it is pinned through the real controller
+    in Tests/Chat/test_console_stop_silent_provider.py (review round r1,
+    g06-TE-3)."""
     grace = _watchdog.FIRST_TOKEN_OUTCOME_GRACE_SECONDS
     assert 0 < grace <= 15
+
+
+# Review round r1 (G06-CR1-01): a redirect never waits out the grace window.
+# Inside the window it keeps TASK-28227's rule (the read waits for the next
+# chunk); once the window has run out, a raised redirect ends the read at once
+# with the first-token stall, as it did before the grace existed.
+
+
+async def test_a_redirect_raised_before_the_window_ends_skips_the_grace() -> None:
+    started = time.monotonic()
+    with pytest.raises(StreamStallError) as caught:
+        async for _item in watch_content_stalls(
+            _blocked_forever(),
+            UNIT_WINDOW,
+            first_item_timeout_seconds=UNIT_WINDOW,
+            first_item_grace_seconds=30.0,
+            should_stop=lambda: False,
+            end_grace_when=lambda: True,
+        ):
+            pass
+
+    assert caught.value.first_token is True
+    assert caught.value.timeout_seconds == UNIT_WINDOW
+    assert time.monotonic() - started < UNIT_WINDOW + 1.5
+
+
+async def test_a_redirect_raised_inside_the_grace_window_ends_it() -> None:
+    started = time.monotonic()
+    redirect_at = started + UNIT_WINDOW + 0.3
+    with pytest.raises(StreamStallError) as caught:
+        async for _item in watch_content_stalls(
+            _blocked_forever(),
+            UNIT_WINDOW,
+            first_item_timeout_seconds=UNIT_WINDOW,
+            first_item_grace_seconds=30.0,
+            should_stop=lambda: False,
+            end_grace_when=lambda: time.monotonic() >= redirect_at,
+        ):
+            pass
+
+    assert caught.value.first_token is True
+    elapsed = time.monotonic() - started
+    assert UNIT_WINDOW + 0.3 <= elapsed < UNIT_WINDOW + 0.3 + _watchdog.STOP_POLL_SECONDS + 1.5
+
+
+async def test_a_redirect_never_shortens_the_window_itself() -> None:
+    """TASK-28227: a redirect is not a cancel. Inside the window the read
+    still waits; the redirect only ends the grace that follows it."""
+
+    async def answer_inside_the_window():
+        await asyncio.sleep(UNIT_WINDOW / 2)
+        yield "Hi"
+
+    items = [
+        item
+        async for item in watch_content_stalls(
+            answer_inside_the_window(),
+            UNIT_WINDOW * 5,
+            first_item_timeout_seconds=UNIT_WINDOW * 5,
+            first_item_grace_seconds=30.0,
+            should_stop=lambda: False,
+            end_grace_when=lambda: True,
+        )
+    ]
+
+    assert items == ["Hi"]
+
+
+# Review round r1 (G06-CR1-02): only a definite answer leaves the grace window.
+# A transport failure that lands there (a read timeout at about the window,
+# which the shipped 90 s cloud timeouts make likely) is no answer: it ends on
+# the first-token stall, as it did before the grace existed.
+
+
+async def test_a_failure_that_is_not_an_outcome_ends_on_the_first_token_stall() -> None:
+    class ReadTimedOut(Exception):
+        pass
+
+    async def late_transport_failure():
+        await asyncio.sleep(UNIT_WINDOW + 0.3)
+        raise ReadTimedOut("Read timed out.")
+        yield "never"  # pragma: no cover
+
+    with pytest.raises(StreamStallError) as caught:
+        async for _item in watch_content_stalls(
+            late_transport_failure(),
+            UNIT_WINDOW,
+            first_item_timeout_seconds=UNIT_WINDOW,
+            first_item_grace_seconds=5.0,
+            first_item_grace_outcome=lambda exc: not isinstance(exc, ReadTimedOut),
+            should_stop=lambda: False,
+        ):
+            pass
+
+    assert caught.value.first_token is True
+    assert caught.value.timeout_seconds == UNIT_WINDOW
+    assert caught.value.__cause__ is None  # the transport's text goes nowhere
+
+
+async def test_a_definite_outcome_inside_the_grace_window_still_propagates() -> None:
+    class Overloaded(Exception):
+        pass
+
+    async def late_refusal():
+        await asyncio.sleep(UNIT_WINDOW + 0.3)
+        raise Overloaded("429")
+        yield "never"  # pragma: no cover
+
+    with pytest.raises(Overloaded):
+        async for _item in watch_content_stalls(
+            late_refusal(),
+            UNIT_WINDOW,
+            first_item_timeout_seconds=UNIT_WINDOW,
+            first_item_grace_seconds=5.0,
+            first_item_grace_outcome=lambda exc: isinstance(exc, Overloaded),
+            should_stop=lambda: False,
+        ):
+            pass
+
+
+async def test_a_failure_inside_the_window_propagates_whatever_it_is() -> None:
+    """The classifier only judges the grace window; inside the window every
+    failure is the stream's outcome, as before."""
+
+    class ReadTimedOut(Exception):
+        pass
+
+    async def early_transport_failure():
+        raise ReadTimedOut("Connection reset.")
+        yield "never"  # pragma: no cover
+
+    with pytest.raises(ReadTimedOut):
+        async for _item in watch_content_stalls(
+            early_transport_failure(),
+            UNIT_WINDOW * 5,
+            first_item_timeout_seconds=UNIT_WINDOW * 5,
+            first_item_grace_seconds=5.0,
+            first_item_grace_outcome=lambda _exc: False,
+            should_stop=lambda: False,
+        ):
+            pass
+
+
+async def test_a_stream_that_ends_empty_inside_the_grace_window_is_a_stall() -> None:
+    """An empty end is an answer, not a refusal: like a late item, it ends on
+    the first-token stall rather than as an empty reply."""
+
+    async def late_empty_end():
+        await asyncio.sleep(UNIT_WINDOW + 0.3)
+        return
+        yield "never"  # pragma: no cover
+
+    with pytest.raises(StreamStallError) as caught:
+        async for _item in watch_content_stalls(
+            late_empty_end(),
+            UNIT_WINDOW,
+            first_item_timeout_seconds=UNIT_WINDOW,
+            first_item_grace_seconds=5.0,
+            should_stop=lambda: False,
+        ):
+            pass
+
+    assert caught.value.first_token is True
+
+
+@pytest.mark.parametrize(
+    ("make", "definite"),
+    [
+        # The provider's own HTTP answer: a status no client path makes up.
+        (lambda e: e.ChatRateLimitError(provider="moonshot"), True),
+        (lambda e: e.ChatAuthenticationError(provider="openrouter"), True),
+        (lambda e: e.ChatBadRequestError(provider="google", status_code=404), True),
+        (lambda e: e.ChatBadRequestError(provider="openai", status_code=402), True),
+        (lambda e: e.ChatModelUnavailableError(provider="openai"), True),
+        (lambda e: e.ChatProviderError(provider="google", status_code=404), True),
+        (lambda e: e.ChatProviderError(provider="anthropic", status_code=529), True),
+        # What the client synthesizes for a transport failure (hosted_chat's
+        # _transport_error 502/504, chat_api_call's 504/500, the local
+        # handlers' 503), an empty reply (502) or a reply it could not read.
+        (lambda e: e.ChatProviderError(provider="moonshot", status_code=502), False),
+        (lambda e: e.ChatProviderError(provider="moonshot", status_code=504), False),
+        (lambda e: e.ChatProviderError(provider="kobold", status_code=503), False),
+        (lambda e: e.ChatAPIError(provider="openai", status_code=500), False),
+        (lambda e: e.ChatUnreadableReplyError(provider="openai"), False),
+        (lambda e: e.ChatConfigurationError(provider="openai", status_code=None), False),
+        (lambda e: ConnectionError("Read timed out."), False),
+        (lambda e: TimeoutError(), False),
+    ],
+)
+def test_a_definite_provider_refusal_is_one_the_provider_sent(make, definite) -> None:
+    import tldw_chatbook.Provider_Contract as errors
+    from tldw_chatbook.Chat.provider_failures import is_definite_provider_refusal
+
+    assert is_definite_provider_refusal(make(errors)) is definite
 
 
 # --- TASK-34100.5 AC#5: a timed-out first reply stays out of Ready -------------

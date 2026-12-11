@@ -21,7 +21,9 @@ consumption boundary is sufficient and does not need to see raw bytes:
   refusal is already on its way (a handler that retried a 429 itself, so the
   final 429 lands after the window) then ends the turn with that refusal,
   exactly as an in-window one would; with nothing in the grace window, the
-  first-token stall is raised as before.
+  first-token stall is raised as before. Only a failure the caller counts as
+  a definite outcome leaves the grace (a transport read timeout there is no
+  answer), and a caller's ``end_grace_when`` (a redirect) skips it.
 
 The stall is reported as a distinct exception so callers can tell it apart from
 a network error and from a user cancel (AC#3).
@@ -200,8 +202,12 @@ class _Stopped(Exception):
     """The consumer's stop predicate turned true while a read was waiting."""
 
 
-class _LateItem(Exception):
-    """An item arrived inside the grace window, after its own window ran out."""
+class _NoOutcomeInGrace(Exception):
+    """Inside the grace window the read ended with no definite outcome.
+
+    An item (a late answer), the stream's end, or a failure the caller does
+    not count as an outcome: the first-token stall stands.
+    """
 
 
 async def _next_item(
@@ -209,6 +215,9 @@ async def _next_item(
     window: Optional[float],
     should_stop: Optional[Callable[[], bool]],
     grace: float = 0.0,
+    *,
+    grace_outcome: Optional[Callable[[BaseException], bool]] = None,
+    end_grace_when: Optional[Callable[[], bool]] = None,
 ) -> _T:
     """Await ``it``'s next item, re-reading ``should_stop`` while none arrives.
 
@@ -221,21 +230,34 @@ async def _next_item(
         window: Seconds to wait for the item; ``None`` waits for ever.
         should_stop: The consumer's stop predicate, or ``None``.
         grace: TASK-34100.3.2: how much longer the read stays open once
-            ``window`` has run out. Whatever the source RAISES in that time
-            propagates unchanged; an item is :class:`_LateItem`.
+            ``window`` has run out.
+        grace_outcome: Which failures raised inside ``grace`` are the
+            stream's outcome and propagate unchanged; any other is
+            :class:`_NoOutcomeInGrace`. ``None``: every failure is one.
+        end_grace_when: Read when ``window`` runs out and every
+            :data:`STOP_POLL_SECONDS` after: once true, the grace ends at once
+            and the read times out as if it had none (review round r1: a
+            redirect never waits it out).
 
     Raises:
         _Stopped: ``should_stop()`` turned true before an item arrived.
-        _LateItem: An item arrived after ``window``, inside ``grace``.
+        _NoOutcomeInGrace: After ``window``, inside ``grace``, an item
+            arrived, the stream ended, or a failure ``grace_outcome`` refused.
         TimeoutError: ``window`` (plus ``grace``) passed with no item.
     """
     loop = asyncio.get_running_loop()
-    limit = None if window is None else window + max(0.0, grace)
+    grace = max(0.0, grace) if window is not None else 0.0
+    limit = None if window is None else window + grace
     started = loop.time()
+
+    def in_grace() -> bool:
+        return grace > 0 and loop.time() - started > window
+
     stopped = False
     try:
         async with asyncio.timeout(limit) as wait:
             poll_handle: asyncio.TimerHandle | None = None
+            grace_handle: asyncio.TimerHandle | None = None
 
             # `poll` is handed itself as `again` rather than naming itself: a
             # function that names itself sits in its own closure cell, a cycle
@@ -252,19 +274,38 @@ async def _next_item(
                 else:
                     poll_handle = loop.call_later(STOP_POLL_SECONDS, again, again)
 
+            def end_grace(again: Callable[..., None]) -> None:
+                nonlocal grace_handle
+                if end_grace_when():
+                    if not wait.expired():
+                        wait.reschedule(loop.time())
+                else:
+                    grace_handle = loop.call_later(STOP_POLL_SECONDS, again, again)
+
             if should_stop is not None:
                 poll_handle = loop.call_later(STOP_POLL_SECONDS, poll, poll)
+            if grace > 0 and end_grace_when is not None:
+                grace_handle = loop.call_at(started + window, end_grace, end_grace)
             try:
                 item = await it.__anext__()
+            except StopAsyncIteration:
+                if in_grace():
+                    raise _NoOutcomeInGrace from None
+                raise
+            except Exception as exc:
+                if in_grace() and grace_outcome is not None and not grace_outcome(exc):
+                    raise _NoOutcomeInGrace from None
+                raise
             finally:
-                if poll_handle is not None:
-                    poll_handle.cancel()
+                for handle in (poll_handle, grace_handle):
+                    if handle is not None:
+                        handle.cancel()
     except asyncio.TimeoutError:
         if stopped:
             raise _Stopped from None
         raise
-    if grace > 0 and window is not None and loop.time() - started > window:
-        raise _LateItem
+    if in_grace():
+        raise _NoOutcomeInGrace
     return item
 
 
@@ -275,6 +316,8 @@ async def watch_content_stalls(
     provider: Optional[str] = None,
     first_item_timeout_seconds: Optional[float] = None,
     first_item_grace_seconds: float = 0.0,
+    first_item_grace_outcome: Optional[Callable[[BaseException], bool]] = None,
+    end_grace_when: Optional[Callable[[], bool]] = None,
     should_stop: Optional[Callable[[], bool]] = None,
 ) -> AsyncIterator[_T]:
     """Yield items from ``source``, tripping on a content stall.
@@ -290,12 +333,23 @@ async def watch_content_stalls(
             A whitespace-only text item does not end it.
         first_item_grace_seconds: TASK-34100.3.2: once the first item's
             window runs out, the read stays open this much longer (``0``:
-            not at all). A failure the source raises in that time is the
-            stream's outcome and propagates unchanged, as it would have
-            inside the window; an item, or nothing, still ends the stream
-            with the first-token :class:`StreamStallError`, so the grace never
-            lengthens the wait for an answer. A Stop ends it at once. Gaps
-            between items never get one.
+            not at all). A failure the source raises in that time that
+            ``first_item_grace_outcome`` accepts is the stream's outcome and
+            propagates unchanged, as it would have inside the window;
+            anything else (an item, the stream's end, another failure, or
+            nothing) still ends the stream with the first-token
+            :class:`StreamStallError`, so the grace never lengthens the wait
+            for an answer. A Stop ends it at once. Gaps between items never
+            get one.
+        first_item_grace_outcome: TASK-34100.3.2 review round r1: which
+            failures raised inside the grace window are a definite outcome
+            (the Console's: a refusal the provider sent). ``None``: every
+            failure is. A failure inside the window always propagates.
+        end_grace_when: TASK-34100.3.2 review round r1: read when the first
+            item's window runs out and every :data:`STOP_POLL_SECONDS` during
+            the grace; once true the grace ends at once with the first-token
+            stall (the Console's: a redirect of the primary's turn, which
+            must never wait the grace out). It never shortens the window.
         should_stop: The consumer's cancel predicate (TASK-33666). It is read
             every :data:`STOP_POLL_SECONDS` while NO item arrives, with the
             watchdog on or off; once true the stream ends as if the source
@@ -333,11 +387,13 @@ async def watch_content_stalls(
                     window,
                     should_stop,
                     grace=first_item_grace_seconds if watching and first else 0.0,
+                    grace_outcome=first_item_grace_outcome,
+                    end_grace_when=end_grace_when,
                 )
             except (StopAsyncIteration, _Stopped):
                 return
-            except _LateItem:
-                # TASK-34100.3.2: the grace window only carries back an
+            except _NoOutcomeInGrace:
+                # TASK-34100.3.2: the grace window only carries back a definite
                 # outcome already on its way; a late answer is still a stall.
                 raise StreamStallError(window, provider, first_token=True) from None
             except asyncio.TimeoutError:

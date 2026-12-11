@@ -241,3 +241,40 @@ def image_refusal_hint(failure: object, carries_images: Callable[[], bool]) -> s
     else:
         refused = getattr(failure, "console_image_rejection", False) is True
     return IMAGE_REFUSAL_HINT if refused and carries_images() else ""
+
+
+#: HTTP statuses the client side makes up for a failure that is not the
+#: provider's answer: hosted_chat's transport errors (502, 504), chat_api_call's
+#: network (504) and internal (500) errors, the local handlers' network error
+#: (503) and the gateway's empty or unattributed reply (502). The Console
+#: boundary sees only the status, so these prove nothing about the provider.
+_CLIENT_SYNTHESIZED_STATUSES = frozenset({500, 502, 503, 504})
+
+
+def is_definite_provider_refusal(exc: BaseException) -> bool:
+    """Whether ``exc`` is an HTTP refusal the provider itself sent.
+
+    TASK-34100.3.2 review round r1: only such a refusal, landing inside the
+    first-token grace window, ends the turn as an in-window one would (a 429's
+    rate-limit copy and retries, a 401/404's readiness record). A transport
+    failure there (a read timeout at about the window, a cut-off stream) is no
+    answer, so the turn keeps the first-token copy and records 'no reply'.
+
+    Args:
+        exc: The failure the provider stream raised.
+
+    Returns:
+        True for a provider error carrying a status no client path makes up:
+        any 4xx (429, 401, 403, 404, 400 ...) or a 5xx such as Anthropic's
+        529. False for 500/502/503/504, a status-less failure (a reply the
+        app could not read, a local check) and anything that is not a
+        provider error.
+    """
+    if not isinstance(exc, ChatAPIError):
+        return False
+    status = getattr(exc, "status_code", None)
+    return (
+        type(status) is int  # noqa: E721 -- an HTTP status, never a bool
+        and 400 <= status <= 599
+        and status not in _CLIENT_SYNTHESIZED_STATUSES
+    )

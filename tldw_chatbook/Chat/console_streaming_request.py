@@ -528,6 +528,7 @@ def chat_call_impl(
         entry = self._before_provider_dispatch
         if entry is not None:
             stream_kwargs["before_provider_dispatch"] = entry
+        from tldw_chatbook.Chat.provider_failures import is_definite_provider_refusal
         from tldw_chatbook.Chat.stream_stall_watchdog import (
             FIRST_TOKEN_OUTCOME_GRACE_SECONDS,
             first_token_timeout_seconds,
@@ -556,6 +557,15 @@ def chat_call_impl(
             # runs out (a handler that retried a 429 itself) still ends the
             # turn as an in-window one would: same copy, retries and trace.
             first_item_grace_seconds=FIRST_TOKEN_OUTCOME_GRACE_SECONDS,
+            # Review round r1: only a refusal the provider sent; a transport
+            # failure in the grace (a read timeout at about the window) is
+            # no answer and stays the first-token stall.
+            first_item_grace_outcome=is_definite_provider_refusal,
+            # A redirect never waits the grace out; inside the window it
+            # still waits for the next chunk (TASK-28227). Primary only.
+            end_grace_when=(
+                None if is_subagent else (lambda: self._primary_stream_abort())
+            ),
             # TASK-33666: the cuts below are only reached when a chunk
             # arrives. A provider that accepted the request and sends
             # nothing would hold this run's thread for the whole window
