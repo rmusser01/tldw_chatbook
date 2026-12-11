@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import sqlite3
-from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -38,28 +37,6 @@ def reject_legacy_schema(connection: sqlite3.Connection) -> None:
             "Keep this database and open it with the matching feature build "
             "to export Notes before using the current release."
         )
-
-
-def migrate(database: CharactersRAGDB, connection: sqlite3.Connection) -> None:
-    """Append canonical language to the native current-dev schema."""
-    from .ChaChaNotes_DB import SchemaError
-
-    database._require_migration_entry_version(connection, 92, "V92→V93")
-    path = (
-        Path(__file__).parent
-        / "migrations"
-        / "chachanotes_v92_to_v93_note_content_language.sql"
-    )
-    with database.transaction() as cursor:
-        database._execute_migration_statements(
-            cursor, path.read_text(encoding="utf-8"), "V92→V93"
-        )
-        updated = cursor.execute(
-            "UPDATE db_schema_version SET version=93 WHERE schema_name=? AND version=92",
-            (database._SCHEMA_NAME,),
-        )
-        if updated.rowcount != 1:
-            raise SchemaError("V92→V93 version update failed")
 
 
 def validate(value: object) -> None:

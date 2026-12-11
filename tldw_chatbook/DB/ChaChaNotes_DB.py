@@ -8150,8 +8150,8 @@ DELETE FROM keywords
         run_sql_version_step(self, conn, start, path)
 
     def _migrate_from_v92_to_v93(self, conn: sqlite3.Connection) -> None:
-        from .note_language import migrate
-        migrate(self, conn)
+        """Persist the note source language without changing existing text."""
+        self._run_sql_step(conn, 92, Path(__file__).parent / "migrations" / "chachanotes_v92_to_v93_note_content_language.sql")
 
     def _migrate_from_v91_to_v92(self, conn: sqlite3.Connection) -> None:
         """Install local-only Console session tool override preferences (ADR-375)."""
