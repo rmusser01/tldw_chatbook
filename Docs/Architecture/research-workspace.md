@@ -39,6 +39,8 @@ Startup reconciliation fans out three workers: held-job linking/dispatch, associ
 
 The [local history reader](../../tldw_chatbook/Research_Workspace/chat_history.py) pages live messages under the selected native workspace. The screen clears its selection on authority changes. Capture passes the stable message ID to the Quick Note editor. When syncing links, both owners verify the same workspace, message and acknowledged conversation revision. [Chat owner](../../tldw_chatbook/Workspaces/research_chat_sync.py)
 
+The history preview reads passive tool results and citation snapshots as plain text. It lists native attachment names without loading originals. A [recorded workspace citation](../../tldw_chatbook/Workspaces/research_chat_citations.py) resolves through acknowledged source associations and Media identities. It cannot grant access to a governed Console trace. The Chat details selection is separate from workspace Chat and from global Chat. [Setup](../Development/Owned-workspace-sync.md#include-research-chat-details)
+
 ## Quick notes (write path)
 
 Local saves hold a note-write lock, reconcile receipts first, then write through the notes scope with provenance encoded as base64 keywords. The receipt machine walks `pending → owner_committed → projection_committed` (+ `blocked`), each transition revision-checked and CHECK-floored. Owner proofs (64-hex) live in a **deliberately local-only** ChaChaNotes table with no sync/FTS/export triggers; legacy `research-receipt-proof:` keywords are filtered from visible tags forever. Stale optimistic updates raise a conflict error surfaced as a modal; a dirty editor on owner switch flushes first, with a recovery modal (retry/discard/cancel — cancel keeps the draft and blocks the switch).

@@ -546,7 +546,8 @@ class _Restrictions:
                               "chat_sync_intents", "chat_sync_undo_receipts", "chat_sync_undo_items",
                               "sync_native_device_sequences", "chat_sync_review_holds",
                               "research_chat_home", "research_chat_selections", "research_chat_receipts",
-                              "research_chat_reviews", "research_chat_state"}
+                              "research_chat_reviews", "research_chat_state",
+                              "research_chat_message_details", "research_chat_pending_files"}
                     indexes = {"chat_sync_intents_object": "chat_sync_intents",
                                "chat_sync_undo_message": "chat_sync_undo_items",
                                "chat_sync_review_conversation": "chat_sync_review_holds"}
@@ -1625,6 +1626,7 @@ def _canvas_schema_access(connection, schema, restrictions=None):
         CHACHANOTES_CHECKPOINT_SCHEMAS,
         CHACHANOTES_V98_SCHEMAS,
         CHACHANOTES_V99_SCHEMAS,
+        CHACHANOTES_V100_SCHEMAS,
         CORE_SCHEMAS,
         without_note_graph,
     )
@@ -1645,6 +1647,7 @@ def _canvas_schema_access(connection, schema, restrictions=None):
         *(variant for variants in CHACHANOTES_CHECKPOINT_SCHEMAS.values() for variant in variants),
         *CHACHANOTES_V98_SCHEMAS,
         *CHACHANOTES_V99_SCHEMAS,
+        *CHACHANOTES_V100_SCHEMAS,
     )
     frozen = (
         installed,
@@ -1898,6 +1901,7 @@ def _merge_chachanotes(connection, restrictions, version, history):
     from tldw_chatbook.DB.chachanotes_history import (
         CHACHANOTES_CURRENT_VERSION,
         RESEARCH_CHAT_SCRIPT,
+        CHAT_DETAILS_SCRIPT,
         chachanotes_merge_scripts,
     )
     from tldw_chatbook.DB.migration_sql import split_migration_statements
@@ -1913,12 +1917,15 @@ def _merge_chachanotes(connection, restrictions, version, history):
         "chachanotes_v92_to_v93_notes_collision_review.sql": ("notes_review_migration", True),
         "chachanotes_v93_to_v94_notes_first_link.sql": ("notes_first_link_migration", True),
         "chachanotes_v94_to_v95_notes_purge.sql": ("notes_purge_migration", True),
+        CHAT_DETAILS_SCRIPT.name: ("chat_replica_migration", True),
         RESEARCH_CHAT_SCRIPT.name: ("chat_replica_migration", True),
         "chachanotes_v95_to_v96_chat_replica.sql": ("chat_replica_migration", True),
         "chachanotes_v96_to_v97_chat_attachments.sql": ("product_files_migration", True),
     }
-    scripts = () if version == 98 and history == "merged" else chachanotes_merge_scripts(version, history)
-    for path in (*scripts, RESEARCH_CHAT_SCRIPT):
+    scripts = () if history == "merged" else chachanotes_merge_scripts(version, history)
+    if version < 99:
+        scripts = (*scripts, RESEARCH_CHAT_SCRIPT)
+    for path in (*scripts, CHAT_DETAILS_SCRIPT):
         if path.name not in scopes:
             raise ValueError("unsupported_schema_migration")
         scope, allowed = scopes[path.name]
@@ -2058,7 +2065,7 @@ def _validate_candidate(
                         and actual_sql in CHACHANOTES_V88_SCHEMAS
                         or version == 89
                         and actual_sql in CHACHANOTES_V89_SCHEMAS
-                        or chachanotes_history(version, actual_sql) in {"common", "dev", "checkpoint"}
+                        or chachanotes_history(version, actual_sql) in {"common", "dev", "checkpoint", "merged"}
                     ):
                         return (("unsupported_schema_migration",), None)
                     shipped_checkpoint = actual_sql in CHACHANOTES_V76_SHIPPED_SCHEMAS
@@ -2092,7 +2099,7 @@ def _validate_candidate(
                                 or _version(connection, installed.owner_id) != version
                             ):
                                 return (("unsupported_schema_migration",), None)
-                            if 91 <= version <= 98:
+                            if 91 <= version <= 99:
                                 from tldw_chatbook.DB.chachanotes_history import CHACHANOTES_CURRENT_VERSION
 
                                 merge_history = chachanotes_history(version, source_schema)
