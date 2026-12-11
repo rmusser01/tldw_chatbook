@@ -170,22 +170,34 @@ async def test_send_with_the_character_section_collapsed_renders_nothing_there(
                 "the run never ended",
                 timeout=10.0,
             )
+
             # The reply's end-of-run syncs check the Character scope again.
+            # Wait for that publication (a loaded runner took over a second,
+            # TASK-45880), then keep the old settle window after it, so any
+            # recompose the publication causes still lands inside the count.
+            def loaded_scope_published() -> bool:
+                conversation_id = console._session._current_console_conversation_id()
+                return bool(conversation_id) and any(
+                    state.phase is ConsoleCharacterOperationPhase.IDLE
+                    and not state.loading
+                    and not state.error
+                    and state.scope_fingerprint is not None
+                    and state.scope_fingerprint.open_conversation_id == conversation_id
+                    for state in published
+                )
+
+            await _wait_for(
+                pilot,
+                loaded_scope_published,
+                lambda: (
+                    "the send published no loaded Character scope for its "
+                    f"conversation {console._session._current_console_conversation_id()!r}; "
+                    f"observed {[(state.phase.value, state.loading, state.error, state.scope_fingerprint) for state in published]}"
+                ),
+                timeout=10.0,
+            )
             await pilot.pause(1.0)
             renders.stop()
-            conversation_id = console._session._current_console_conversation_id()
-            assert conversation_id, "the send did not persist its conversation"
-            assert any(
-                state.phase is ConsoleCharacterOperationPhase.IDLE
-                and not state.loading
-                and not state.error
-                and state.scope_fingerprint is not None
-                and state.scope_fingerprint.open_conversation_id == conversation_id
-                for state in published
-            ), (
-                "the send published no loaded Character scope for its conversation; "
-                f"observed {[(state.phase.value, state.loading, state.error, state.scope_fingerprint) for state in published]}"
-            )
             assert renders.recomposes == [], (
                 f"{len(renders.recomposes)} Character recomposes while collapsed, "
                 f"phases {[state.phase.value for state in renders.recomposes]}"
