@@ -43,6 +43,11 @@ _MESSAGES = {
 }
 
 
+def media_owner_scope(server: str, principal: str, dataset: str) -> str:
+    """Identify the native Media library bound to this authenticated home."""
+    return hashlib.sha256(json.dumps([server, principal, dataset], separators=(",", ":")).encode()).hexdigest()
+
+
 def reason_message(reason: str) -> str:
     return _MESSAGES.get(
         reason, "The home could not verify the Media file transfer. Retry to continue."
@@ -169,12 +174,7 @@ async def exchange(service, db, scope: dict, target: tuple, *, enabling: bool) -
                     ):
                         raise _Blocked("source_unavailable")
                     return {"enabled": True}
-                owner_scope = hashlib.sha256(
-                    json.dumps(
-                        [source.server, source.principal, selected["dataset_id"]],
-                        separators=(",", ":"),
-                    ).encode()
-                ).hexdigest()
+                owner_scope = media_owner_scope(source.server, source.principal, selected["dataset_id"])
                 progress = await sync_media_originals(
                     client,
                     db=db,

@@ -19113,6 +19113,9 @@ class SettingsScreen(BaseAppScreen):
                         with Horizontal(classes="settings-action-row"):
                             yield Button("Owned workspaces…", id="settings-owned-workspaces")
                             yield Button("Review workspace changes…", id="settings-owned-workspaces-review")
+                        with Horizontal(classes="settings-action-row"):
+                            yield Button("Research workspace sources…", id="settings-research-workspace-sources")
+                            yield Button("Review source changes…", id="settings-research-workspace-sources-review")
             with Collapsible(
                 title="Advanced / Diagnostics",
                 collapsed=self._overview_sync_details_collapsed,
@@ -26928,6 +26931,8 @@ class SettingsScreen(BaseAppScreen):
     @on(Button.Pressed, "#settings-personal-collections-review")
     @on(Button.Pressed, "#settings-prompts")
     @on(Button.Pressed, "#settings-prompts-review")
+    @on(Button.Pressed, "#settings-research-workspace-sources")
+    @on(Button.Pressed, "#settings-research-workspace-sources-review")
     @on(Button.Pressed, "#settings-owned-workspaces")
     @on(Button.Pressed, "#settings-owned-workspaces-review")
     def handle_reading_bookmarks(self, event: Button.Pressed) -> None:

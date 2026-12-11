@@ -46,6 +46,27 @@ def _installed_workspace_predecessor(path, version):
     return db
 
 
+def test_v12_research_order_preserves_existing_rows_and_appends_new_sources(tmp_path):
+    path = tmp_path / "v11.sqlite"
+    old = _installed_workspace_predecessor(path, 11)
+    registry = LocalWorkspaceRegistryService(old, now_factory=lambda: "same-stamp")
+    try:
+        registry.create_workspace(workspace_id="research", name="Research")
+        for item in ("9", "2"):
+            registry.link_membership("research", item_type="media", item_id=item)
+    finally:
+        old.close()
+
+    upgraded = WorkspaceDB(path)
+    try:
+        registry = LocalWorkspaceRegistryService(upgraded)
+        assert registry.list_workspace_media_source_ids("research") == ("2", "9")
+        registry.link_membership("research", item_type="media", item_id="1")
+        assert registry.list_workspace_media_source_ids("research") == ("2", "9", "1")
+    finally:
+        upgraded.close()
+
+
 def test_v8_explicit_none_migration_rolls_back_when_version_write_fails(tmp_path):
     """A failed migration must leave the previous workspace schema and rows intact."""
     path = tmp_path / "v7.sqlite"

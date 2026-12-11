@@ -160,3 +160,5 @@ ADR-008 (`008-sync-v2-client-m1-contract-alignment.md`), ADR-059 (notes folder i
 3. `runtime_policy.json` is profile-scoped, not global.
 4. Snapshot invalidation on flips is silent — screens must rebuild state, not expect migration.
 5. `ServerResearchService.supports_run_delete = True` contradicts the research scope contract (see [research-workspace.md](./research-workspace.md)).
+
+The Research source exchange stores a conditional revision for the complete ordered membership list of one enrolled workspace. The Media owner resolves each admitted target while the WorkspaceDB transaction installs the associations, source order, selection and receipt. A missing target holds the whole list. Retry and independent-edit review reuse the personal library exchange. [Local owner](../../tldw_chatbook/Workspaces/research_source_sync.py) · [Paired tests](../../Tests/Sync_Interop/test_research_workspace_sources_live.py)

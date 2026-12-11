@@ -312,7 +312,7 @@ def register(home, username):
             json={
                 "username": username,
                 "email": f"{username}@example.com",
-                "password": uuid4().hex + "Aa9!",
+                "password": "!".join(uuid4().hex[:16]) + "Aa9!",
             },
         )
         .raise_for_status()
@@ -350,10 +350,13 @@ async def test_owner_updates_shared_original_and_recipient_sync_preserves_access
     grant_recipient_read(tmp_path / "home" / "auth.db", recipient_id)
     async with (
         httpx.AsyncClient(
-            base_url=url, headers={"X-API-KEY": owner_key}, trust_env=False
+            base_url=url, headers={"X-API-KEY": owner_key}, trust_env=False, timeout=45
         ) as owner,
         httpx.AsyncClient(
-            base_url=url, headers={"X-API-KEY": recipient_key}, trust_env=False
+            base_url=url,
+            headers={"X-API-KEY": recipient_key},
+            trust_env=False,
+            timeout=45,
         ) as recipient,
     ):
         org = await product_json(

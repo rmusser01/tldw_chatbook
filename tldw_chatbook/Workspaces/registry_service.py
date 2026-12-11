@@ -1631,9 +1631,8 @@ class LocalWorkspaceRegistryService:
         try:
             with self.db.connection() as conn:
                 rows = conn.execute(
-                    """SELECT item_id FROM workspace_memberships
-                       WHERE workspace_id = ? AND item_type = 'media' AND role = 'source'
-                       ORDER BY created_at ASC, item_id ASC""",
+                    """SELECT item_id FROM research_workspace_sources WHERE workspace_id = ?
+                       ORDER BY position, created_at, item_id, membership_id""",
                     (workspace_id,),
                 )
                 return tuple(row["item_id"] for row in rows)
@@ -1670,12 +1669,8 @@ class LocalWorkspaceRegistryService:
                 )
                 rows = conn.execute(
                     """
-                    SELECT *
-                    FROM workspace_memberships
-                    WHERE workspace_id = ?
-                        AND item_type = 'media'
-                        AND role = 'source'
-                    ORDER BY created_at ASC, item_id ASC, membership_id ASC
+                    SELECT * FROM research_workspace_sources WHERE workspace_id = ?
+                    ORDER BY position, created_at, item_id, membership_id
                     LIMIT ? OFFSET ?
                     """,
                     (safe_workspace_id, limit, offset),
@@ -1683,6 +1678,28 @@ class LocalWorkspaceRegistryService:
         except sqlite3.Error as exc:
             raise WorkspaceRegistryServiceError(_STORAGE_FAILURE_MESSAGE) from exc
         return tuple(_membership_from_row(row) for row in rows), total
+
+    def reorder_workspace_sources(
+        self, workspace_id: str, ordered_ids: tuple[str, ...]
+    ) -> None:
+        """Persist the exact native membership order, fencing concurrent attachments."""
+        workspace_id = _normalize_required_text(workspace_id, "workspace_id")
+        if not isinstance(ordered_ids, tuple) or not 1 <= len(ordered_ids) <= 100:
+            raise ValueError("Reorder requires a complete page of workspace sources")
+        if any(not isinstance(value, str) or not value.strip() for value in ordered_ids):
+            raise ValueError("Source identities must be nonempty strings")
+        with self.db.transaction(immediate=True) as conn:
+            current = {
+                row[0]
+                for row in conn.execute(
+                    "SELECT membership_id FROM research_workspace_sources WHERE workspace_id=? LIMIT 101",
+                    (workspace_id,),
+                )
+            }
+            if len(current) != len(ordered_ids) or current != set(ordered_ids):
+                raise ValueError("Workspace source membership changed before reorder")
+            write_source_order(conn, workspace_id, ordered_ids)
+        self._bump_mutation_generation()
 
     def iter_workspace_note_ids(self, workspace_id: str) -> Iterator[tuple[str, ...]]:
         """Stream ordered Quick Note membership IDs from one SQLite read cursor."""
@@ -3872,6 +3889,20 @@ def _workspace_from_row(row: sqlite3.Row) -> WorkspaceRecord:
         assistant_defaults_explicit_none=bool(row["assistant_defaults_explicit_none"]),
         created_at=row["created_at"],
         updated_at=row["updated_at"],
+    )
+
+
+def write_source_order(
+    conn: sqlite3.Connection, workspace_id: str, ordered_ids: Sequence[str]
+) -> None:
+    """Set native Research positions inside the transaction that checked membership."""
+    conn.executemany(
+        """INSERT INTO research_source_positions(workspace_id,membership_id,position)
+           VALUES(?,?,?) ON CONFLICT(membership_id) DO UPDATE SET position=excluded.position""",
+        (
+            (workspace_id, membership_id, position)
+            for position, membership_id in enumerate(ordered_ids)
+        ),
     )
 
 

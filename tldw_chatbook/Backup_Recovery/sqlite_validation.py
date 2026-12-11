@@ -1036,6 +1036,12 @@ class _Restrictions:
                     "workspace_sync_state",
                     "workspace_sync_receipts",
                     "workspace_sync_reviews",
+                    "research_source_positions",
+                    "research_sync_selections",
+                    "research_sync_associations",
+                    "research_sync_state",
+                    "research_sync_receipts",
+                    "research_sync_reviews",
                 }
                 allowed = (
                     action == sqlite3.SQLITE_ALTER_TABLE
@@ -1051,7 +1057,12 @@ class _Restrictions:
                         and first.startswith(f"sqlite_autoindex_{second}_")
                         or action == sqlite3.SQLITE_CREATE_TRIGGER
                         and (first, second)
-                        == ("workspace_sync_metadata_changed", "workspace_records")
+                        in {("workspace_sync_metadata_changed", "workspace_records"),
+                            ("research_source_append", "workspace_memberships")}
+                        or action == sqlite3.SQLITE_CREATE_VIEW and first == "research_workspace_sources"
+                        or action == sqlite3.SQLITE_CREATE_INDEX
+                        and (first, second) == ("idx_research_source_positions", "research_source_positions")
+                        or action == sqlite3.SQLITE_REINDEX and first == "idx_research_source_positions"
                         or action == sqlite3.SQLITE_UPDATE
                         and first == "sqlite_master"
                         and second in {"type", "name", "tbl_name", "rootpage", "sql"}

@@ -85,7 +85,7 @@ def personal_collection_import_scope(app) -> dict | None:
 
 
 async def perform_library_product(
-    protocol, control, action, transport, identity, selection, selected, check, decision
+    protocol, control, action, transport, identity, selection, selected, check, decision, *, source_owner=None
 ):
     """Use the reviewed home binding and retain conditional receipts on both products."""
     from . import prompt_contract, workspace_contract
@@ -93,7 +93,10 @@ async def perform_library_product(
     enrollment = action.enrollment
     binding = control.home_binding(enrollment, selection)
     key = _selection_key(selection, protocol.FEATURE)
-    if protocol is prompt_contract:
+    if source_owner is not None:
+        owner = source_owner
+        singular, plural = "workspace source list", "Research workspace sources"
+    elif protocol is prompt_contract:
         from ..Prompt_Management.prompt_sync import PromptSync
 
         owner = PromptSync(control.app.prompts_db, binding, key, check)

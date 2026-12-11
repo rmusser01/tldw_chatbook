@@ -6186,3 +6186,15 @@ the code word for the lighthouse" was "what's". The rescue drops "the" and
 "for", but FTS5 reads "what's" as "what" followed by "s", which no list
 entry matches. The probe output showed the culprit (`"what's"*` was left in
 the prefix form), but the copy was written from the passing inputs.
+
+## Read an edited Research workspace from the other product
+
+During TASK-1602.16.1, Chromium moved a source from first to second in the
+server Research editor. The UI and component tests both showed the new order,
+while the native server still returned the old order. The browser's scoped
+transport rejected the workspace read before it dispatched an HTTP request.
+The paired Settings tests had reached that same workspace through the native API.
+
+When verifying a browser edit, read the result through the other product,
+then make a different edit there and reopen the browser. Exercise the
+route-and-method guard alongside the component tests.

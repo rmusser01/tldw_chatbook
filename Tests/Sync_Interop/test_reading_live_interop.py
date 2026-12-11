@@ -118,10 +118,17 @@ def reading_home(tmp_path, request):
         HF_HUB_OFFLINE="1",
     )
     profile = getattr(request, "param", None)
-    routes = (
-        ["workspaces"] if profile in ("owned_workspaces", "shared_workspaces") else []
-    )
-    if profile == "shared_workspaces":
+    routes = []
+    if profile in ("owned_workspaces", "shared_workspaces"):
+        routes.append("workspaces")
+    if profile in ("research_sources", "shared_research_sources"):
+        routes.extend(("workspaces", "media"))
+        env.update(
+            SYNC_V2_ENABLE_BLOB_TRANSFER="true",
+            SYNC_V2_MAX_CHUNK_BYTES="65536",
+            SYNC_V2_BLOB_STORE_PATH=str(storage / "blobs"),
+        )
+    if profile in ("shared_workspaces", "shared_research_sources"):
         env.pop("SINGLE_USER_API_KEY")
         # Each authenticated user has a separate Sync database.
         env.pop("SYNC_V2_SQLITE_PATH")

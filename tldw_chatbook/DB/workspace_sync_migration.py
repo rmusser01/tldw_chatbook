@@ -7,9 +7,20 @@ from .migration_sql import split_migration_statements
 
 def owned_workspace_migration() -> tuple[str, ...]:
     """Read the installed v11 DDL, retaining each complete trigger body."""
-    sql = (
+    return _migration(
         Path(__file__).with_name("migrations") / "workspaces_v10_to_v11_owned_sync.sql"
     )
+
+
+def research_source_migration() -> tuple[str, ...]:
+    """Read the installed native source-order and sync declarations."""
+    return _migration(
+        Path(__file__).with_name("migrations")
+        / "workspaces_v11_to_v12_research_source_sync.sql"
+    )
+
+
+def _migration(sql: Path) -> tuple[str, ...]:
     return tuple(
         part.strip().removesuffix(";")
         for part in split_migration_statements(

@@ -206,7 +206,9 @@ class ReadingSyncControl:
         from .prompt_contract import FEATURE as prompts_feature
         from .workspace_contract import FEATURE as workspace_feature
 
-        if feature == workspace_feature:
+        from .research_source_contract import FEATURE as sources_feature
+
+        if feature in (workspace_feature, sources_feature):
             db = getattr(self.app.workspace_registry_service, "db", None)
             if db is None:
                 raise ReadingUnavailable("The local workspace library is unavailable.")
@@ -396,6 +398,11 @@ class ReadingSyncControl:
         from .workspace_contract import FEATURE as workspace_feature
         return self._library_action(workspace_feature, "owned workspaces", review)
 
+    def capture_research_sources(self, *, review: bool = False):
+        from .research_source_control import capture_research_sources
+
+        return capture_research_sources(self, review=review)
+
     def _library_action(self, feature, label, review):
         from .personal_collection_control import LibraryProductAction
 
@@ -411,7 +418,7 @@ class ReadingSyncControl:
             LibraryProductAction,
             perform_library_product,
         )
-        from . import personal_collection_contract, prompt_contract, workspace_contract
+        from . import personal_collection_contract, prompt_contract, research_source_contract, workspace_contract
         from ..runtime_policy.bootstrap import build_runtime_api_client
 
         content = action if isinstance(action, ReadingContentAction) else None
@@ -473,7 +480,7 @@ class ReadingSyncControl:
                     feature=content_feature if content is not None else action.feature,
                 )
                 identity = {"device_id": action.device, "dataset_id": dataset}
-                protocols = (personal_collection_contract, prompt_contract, workspace_contract)
+                protocols = (personal_collection_contract, prompt_contract, workspace_contract, research_source_contract)
                 protocol = next((item for item in protocols if item.FEATURE == action.feature), None)
                 if personal is not None and protocol is None:
                     raise ReadingUnavailable("This personal library cannot use the selected exchange.")
@@ -492,6 +499,13 @@ class ReadingSyncControl:
                     revision=action.revision,
                 )
                 if personal is not None:
+                    source_owner = None
+                    if protocol is research_source_contract:
+                        from .research_source_control import research_source_owner
+
+                        source_owner, check = stack.enter_context(
+                            research_source_owner(self, personal, selection, check)
+                        )
                     return await perform_library_product(
                         protocol,
                         self,
@@ -502,6 +516,7 @@ class ReadingSyncControl:
                         selected,
                         check,
                         decision,
+                        source_owner=source_owner,
                     )
                 owner = self._bookmark_owner(action, selection, check)
                 if action.selected is None:

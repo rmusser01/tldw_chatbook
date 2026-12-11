@@ -2345,3 +2345,5 @@ not open an editor.
   **Discard**, or **Save** before you leave it with unsaved edits.)
 - **The Scope Inspector looks truncated.** Scroll it — "▼ more — scroll the
   inspector" at the bottom means there is more below.
+
+Use **Settings → Overview → Research workspace sources…** after enabling owned workspace and Media file sync. [Setup and recovery](../Development/Owned-workspace-sync.md#research-sources)

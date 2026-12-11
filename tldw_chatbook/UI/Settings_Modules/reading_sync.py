@@ -55,8 +55,11 @@ def _worker_connections(screen, *, content=False, prompts=False):
 
 def _capture(screen, purpose="bookmarks"):
     prompts = purpose in ("prompts", "prompts-review")
-    with _worker_connections(screen, prompts=prompts):
+    sources = purpose.removesuffix("-review") == "research-workspace-sources"
+    with _worker_connections(screen, prompts=prompts, content=sources):
         control = screen.app_instance.reading_bookmark_sync
+        if sources:
+            return control.capture_research_sources(review=purpose.endswith("-review"))
         if prompts:
             return control.capture_prompts(review=purpose == "prompts-review")
         if purpose in ("owned-workspaces", "owned-workspaces-review"):
@@ -77,8 +80,14 @@ def _run(screen, action, decision=None):
 
     from ...Sync_Interop.prompt_contract import FEATURE as prompts_feature
 
-    prompts = getattr(getattr(action, "enrollment", None), "feature", None) == prompts_feature
-    with _worker_connections(screen, content=isinstance(action, ReadingContentAction), prompts=prompts):
+    from ...Sync_Interop.research_source_contract import FEATURE as sources_feature
+
+    feature = getattr(getattr(action, "enrollment", None), "feature", None)
+    with _worker_connections(
+        screen,
+        content=isinstance(action, ReadingContentAction) or feature == sources_feature,
+        prompts=feature == prompts_feature,
+    ):
         control = screen.app_instance.reading_bookmark_sync
         return asyncio.run(
             control.perform(action)
@@ -92,12 +101,14 @@ async def open_reading_dialog(screen, purpose="bookmarks"):
     personal = purpose in ("personal-collections", "personal-collections-review")
     prompts = purpose in ("prompts", "prompts-review")
     workspaces = purpose in ("owned-workspaces", "owned-workspaces-review")
+    sources = purpose.removesuffix("-review") == "research-workspace-sources"
     subject = {
+        "research-workspace-sources": "workspace source list",
         "owned-workspaces": "workspace", "prompts": "prompt",
         "personal-collections": "personal collection",
     }.get(purpose.removesuffix("-review"), "Reading List")
     try:
-        if not (prompts or workspaces) and getattr(screen.app_instance, "collections_capture_repository", None) is None:
+        if not (prompts or workspaces or sources) and getattr(screen.app_instance, "collections_capture_repository", None) is None:
             screen.app_instance.ensure_collections_capture_services()
         action = await asyncio.to_thread(_capture, screen, purpose)
         if purpose == "review" or purpose.endswith("-review"):
@@ -119,6 +130,7 @@ async def open_reading_dialog(screen, purpose="bookmarks"):
     content = purpose == "content"
     enable = not action.selected
     what = {
+        "research-workspace-sources": "Research workspace sources",
         "owned-workspaces": "owned workspaces",
         "prompts": "prompts and recipes",
         "personal-collections": "personal collections",
@@ -127,7 +139,14 @@ async def open_reading_dialog(screen, purpose="bookmarks"):
     }[purpose]
     label = f"Enable {what}" if enable else f"Sync {what}"
     home = escape(action.server)
-    if workspaces:
+    if sources:
+        message = (
+            f"Share Research source membership, order, and selection for your owned workspaces with {home}? "
+            "Changes to shared workspaces are visible to collaborators. Transfer starts on the next sync."
+            if enable else f"Exchange Research source membership, order, and selection with {home}? "
+            "Removing a source unlinks it from the workspace. Its Media item stays in the library."
+        )
+    elif workspaces:
         message = (
             f"Share the names, descriptions and archive state of your named workspaces with {home}? "
             "Edits to workspaces you own and share will be visible to collaborators. "
@@ -195,14 +214,15 @@ async def _review_dialog(screen, action, rows, *, subject="Reading List"):
     for index, row in enumerate(rows):
         record = row.get("record") or row.get("local") or {}
         label = (
-            record.get("name")
+            row.get("workspace_name")
+            or record.get("name")
             or record.get("title")
             or record.get("quote")
             or row["id"]
         )
         reason = row["reason"].replace("_", " ")
         kind = record.get("artifact_type") or record.get("kind") or {
-            "personal collection": "collection", "prompt": "prompt", "workspace": "workspace",
+            "personal collection": "collection", "prompt": "prompt", "workspace": "workspace", "workspace source list": "workspace sources",
         }.get(subject, "bookmark")
         options.append(
             (
@@ -219,6 +239,8 @@ async def _review_dialog(screen, action, rows, *, subject="Reading List"):
     actionable = row.get("actionable", True)
 
     def shown(value):
+        if subject == "workspace source list" and isinstance(value, dict) and "sources" in value:
+            return _describe_source_list(value, row.get("media_titles", {}))
         return json.dumps(value, ensure_ascii=False, sort_keys=True, indent=2)
 
     missing = row["reason"] == "missing_from_home"
@@ -233,6 +255,8 @@ async def _review_dialog(screen, action, rows, *, subject="Reading List"):
         detail += "\n\nResolve the named conflict in the Prompt Library, then sync again."
     if not actionable and subject == "workspace" and not missing:
         detail += "\n\nIf two workspaces use the same name, rename one in its library and sync again."
+    if not actionable and subject == "workspace source list" and not missing:
+        detail += "\n\nSync the owned workspace and its Media files, then run Research workspace source sync again."
     choices = (
         (("Keep Chatbook version", "local"), ("Use home version", "home"))
         if actionable
@@ -261,3 +285,14 @@ async def run_reading_action(screen, action, decision=None):
         )
     else:
         screen.app.notify(message, timeout=12)
+
+
+def _describe_source_list(record, titles):
+    selection = record["selection"]
+    selected = set(selection or [])
+    lines = ["Selection follows all sources" if selection is None else f"Selected sources: {len(selected)}"]
+    for number, source in enumerate(record["sources"], 1):
+        media = source["media_id"]
+        selected_label = "selected" if selection is None or source["id"] in selected else "unselected"
+        lines.append(f"{number}. {titles.get(media) or media} ({selected_label})")
+    return "\n".join(lines)

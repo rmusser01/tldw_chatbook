@@ -114,6 +114,11 @@ async def test_settings_overview_button_cancel_and_confirm(request):
             "Enable prompts and recipes", ("system and user text", "keywords"), "Compare prompt versions",
         ),
         (
+            "capture_research_sources", "#settings-research-workspace-sources", "#settings-research-workspace-sources-review",
+            "Enable Research workspace sources", ("membership, order, and selection", "visible to collaborators"),
+            "Compare workspace source list versions",
+        ),
+        (
             "capture_workspaces", "#settings-owned-workspaces", "#settings-owned-workspaces-review",
             "Enable owned workspaces", ("descriptions", "visible to collaborators"), "Compare workspace versions",
         ),

@@ -92,6 +92,8 @@ different workspace while work finishes cannot retarget it. A
 `workspace:<name>` keyword may be added for search display, but that tag is not
 membership and cannot grant ownership.
 
+To exchange sources with your personal home, enable **Research workspace sources…** in Settings after syncing **Owned workspaces** and **Media files**. Membership, manual order and selection follow the owned workspace. A recipient reads the shared result through the existing server share. [Setup and recovery](../Development/Owned-workspace-sync.md#research-sources)
+
 ### Browse and organize
 
 The Sources pane includes:
