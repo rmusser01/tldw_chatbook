@@ -7,7 +7,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-08-24 06:13'
-updated_date: '2026-12-11 09:26'
+updated_date: '2026-12-11 18:05'
 labels:
   - notes
   - import
@@ -61,4 +61,10 @@ Implemented the [ADR-059 app-session import amendment](../decisions/059-notes-fo
 - Native backup/restore proves notes and folder placements transfer without restoring the device-local approval ledger. Keyboard checks used Textual Pilot at 60 and 120 columns on isolated profiles. Mounted production tests exercised a fresh Library visit, actual SQLite commits, and app shutdown. Independent review found an applied-membership replay case and a stale retry gesture; both have regression coverage.
 
 Kept In Progress: broader adjacent Notes preview and lasting-sync lifecycle probes hit older profile-fixture failures. The full suite, hosted CI, and an interactive terminal smoke run were not performed. Changes were grouped into implementation and verification closeout instead of per-milestone commits.
+
+Follow-up on `origin/dev` `9d8a9e2f55`: retained TASK-34000.30's destination reveal for ordinary completed imports that created a note. Filed-only, partial and count-only recovery receipts use the normal Notes list. Stale button presses cannot change a different receipt or hidden Notes route. No additional ADR or product sync change.
+
+All 67 previously affected Notes preview/lifecycle tests passed after restoring guarded fixtures and current boot evidence; 4 mounted production import lifecycle tests passed in the same run. Keyboard entry to a fresh Library screen and retry after a real SQLite write passed at 60 and 120 columns. The 767 storage/planner tests, native backup, architecture checks, Ruff ratchet and preflight also passed.
+
+The whole `test_library_notes_files_sync_journey.py` file had 33 inherited failures vs. 37 on clean `dev`; all 33 node IDs and failure reasons matched. The branch fixed the four Import once cases. Whole-file cleanup is tracked by TASK-34000.30.15. Kept In Progress under the repository's broader verification requirements; no full repository sweep, manual PTY smoke, or hosted CI was run.
 <!-- SECTION:NOTES:END -->

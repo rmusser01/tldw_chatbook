@@ -191,9 +191,12 @@ Keep the durable counts and denominator. For this Library flow only,
 For example: **“2 notes created · 1 existing note filed · 3 files skipped”**.
 In the presentation, keep created and filed counts separate. Remove
 `notes_written = imported + updated`. Show **View Notes** when either count is
-nonzero on a settled receipt: it goes to the Notes list, not a filtered set or
-specific folder. Never call a filed note imported or updated in the action or
-the count. Retry buttons depend on valid retained authority, not just counts.
+nonzero on a filed-only, partial, or recovery receipt. It goes to the normal
+Notes list without revealing a specific note. An ordinary completed creation
+receipt preserves dev's TASK-34000.30 destination reveal; its **View N imported
+notes** label counts only created notes. Never call a filed note imported or
+updated in the action or the count. Retry buttons depend on valid retained
+authority, not just counts.
 
 An interrupted result does not imply a rollback or a failure count. Only a
 confirmed receipt can say what finished, and recovery results (including later

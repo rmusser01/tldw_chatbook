@@ -27640,3 +27640,17 @@ profile contained no copy of it.
 native fixtures. When a present owner does not appear in a manifest, inspect
 its discovery status and current owner declaration before changing capture.
 Test both what survives and what must remain on the source device.
+
+## Profile admission can hide an obsolete startup test (TASK-21533, 2026-12-11)
+
+**Incident.** The lasting-sync lifecycle file first failed at config admission.
+With that fixture repaired, six tests still assumed either that an empty state
+database started sync, or that mounting Library meant its runtime was already
+settled. Current boot intentionally ignores schema-only stores, and the Library
+mount starts its own asynchronous preparation and refreshes. The migration test
+was also waiting for failure without its own failing migrator.
+
+**What to do.** Provide the real boot evidence (here the legacy directory key)
+when testing startup or migration. For an unconfigured boot, inspect the empty
+owner slot without calling the lazy property. Assert an injected failure ran,
+and wait for both preparation and startup to settle before counting refreshes.

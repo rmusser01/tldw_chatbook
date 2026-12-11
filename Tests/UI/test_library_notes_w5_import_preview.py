@@ -283,7 +283,7 @@ def _receipt(*, imported: int = 1, updated: int = 0):
     )
 
 
-def _receipt_snapshot(*, notes_written: int):
+def _receipt_snapshot(*, notes_written: int, reveals_created_note: bool = False):
     from tldw_chatbook.Library.library_note_import_state import (
         LibraryNoteImportSnapshot,
     )
@@ -303,6 +303,7 @@ def _receipt_snapshot(*, notes_written: int):
         import_disabled_reason="",
         receipt_line=f"{notes_written} notes created",
         notes_created=notes_written,
+        reveals_created_note=reveals_created_note,
     )
 
 
@@ -413,6 +414,7 @@ async def test_the_chooser_points_at_folder_files_as_the_third_answer():
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile
 async def test_the_chooser_renders_its_documented_back_control():
     """AC#4, taken on the REAL screen rather than the canvas in isolation:
     notes.md promises "the bar below holds only ‹ Notes" and critique #4
@@ -443,6 +445,7 @@ async def test_the_chooser_renders_its_documented_back_control():
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile
 async def test_a_rename_repaints_the_open_notes_row_without_losing_the_title():
     """AC#1 and AC#2 together. A caps 06/07: the editor heading read the new
     title and the status read "Saved", while the row beside them -- the only
@@ -477,6 +480,7 @@ async def test_a_rename_repaints_the_open_notes_row_without_losing_the_title():
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile
 async def test_a_body_only_save_does_not_ask_the_items_pane_to_repaint():
     """AC#2's cost control, COUNTED rather than read out of the source.
 
@@ -556,6 +560,7 @@ def _next_instructions(screen) -> list[tuple[str, str]]:
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile
 async def test_only_one_pane_at_a_time_issues_a_next_instruction():
     """AC#3. A cap 04: the list's "Next: Create a note or add from files."
     beside the editor's "Next: Start typing." -- two instructions at once,
@@ -657,10 +662,23 @@ async def test_preview_renders_a_callout_type_on_its_own_line():
     )
     async with app.run_test(size=(80, 16)) as pilot:
         await pilot.pause()
-        lines = [line.strip("│ ") for line in _frame(app).splitlines()]
+        body = app.query_one("#library-note-preview-body", Markdown)
+        painted = app.screen._compositor.render_strips()
+        lines = [
+            painted[y].crop(body.region.x, body.region.right).text.rstrip()
+            for y in range(body.region.y, body.region.bottom)
+        ]
 
-    assert any(line.endswith("Warning") for line in lines), lines
-    assert not any("Warning The preview" in line for line in lines), lines
+    heading = next((i for i, line in enumerate(lines) if line.endswith("Warning")), -1)
+    paragraph = next(
+        (
+            i
+            for i, line in enumerate(lines)
+            if "The preview and the editor disagree." in line
+        ),
+        -1,
+    )
+    assert 0 <= heading < paragraph, lines
 
 
 @pytest.mark.asyncio
@@ -850,11 +868,13 @@ def test_a_long_row_label_keeps_its_folder_prefix():
 async def test_the_receipt_offers_a_way_to_the_notes_it_created():
     """AC#1. B cap 25: after a 54-note import the receipt offered a collapsed
     Skipped disclosure and "esc back to notes" -- no way forward."""
-    app = _ImportCanvasHost(_receipt_snapshot(notes_written=54))
+    app = _ImportCanvasHost(
+        _receipt_snapshot(notes_written=54, reveals_created_note=True)
+    )
     async with app.run_test(size=(80, 24)) as pilot:
         await pilot.pause()
         button = app.query_one("#note-import-view-notes", Button)
-        assert str(button.label) == "View Notes"
+        assert str(button.label) == "View 54 imported notes"
         button.press()
         await pilot.pause()
 

@@ -556,8 +556,8 @@ class LibraryNoteImportCanvas(PostRecomposeCallback, Vertical):
     class RetryRequested(_RenderedCommand):
         """Request retry of only receipt-reported retryable failures."""
 
-    class ViewImportedNotesRequested(Message):
-        """Request the Notes list that now holds what this import created."""
+    class ViewImportedNotesRequested(_RenderedCommand):
+        """Navigate from the exact receipt that offered the Notes action."""
 
     class PageRequested(Message):
         """Request a bounded preview-page change."""
@@ -859,9 +859,13 @@ class LibraryNoteImportCanvas(PostRecomposeCallback, Vertical):
                     compact=True,
                 )
             if state.notes_created or state.existing_notes_filed:
-                yield Button(
-                    "View Notes",
+                noun = "note" if state.notes_created == 1 else "notes"
+                yield _ImportCommandButton(
+                    f"View {state.notes_created} imported {noun}"
+                    if state.reveals_created_note
+                    else "View Notes",
                     id="note-import-view-notes",
+                    revision=state.command_revision,
                     classes="library-canvas-action note-import-primary",
                     compact=True,
                 )
@@ -1307,10 +1311,10 @@ class LibraryNoteImportCanvas(PostRecomposeCallback, Vertical):
         if separator and classification and action:
             self.post_message(self.GroupActionRequested(classification, action))
 
-    @on(Button.Pressed, "#note-import-view-notes")
-    def _view_imported_notes(self, event: Button.Pressed) -> None:
+    @on(_ImportCommandButton.Pressed, "#note-import-view-notes")
+    def _view_imported_notes(self, event: _ImportCommandButton.Pressed) -> None:
         event.stop()
-        self.post_message(self.ViewImportedNotesRequested())
+        self.post_message(self.ViewImportedNotesRequested(event.command_revision))
 
     @on(Button.Pressed, "#note-import-check")
     def _check(self, event: Button.Pressed) -> None:

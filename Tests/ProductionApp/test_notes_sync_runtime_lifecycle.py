@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import inspect
 from dataclasses import dataclass
+from pathlib import Path
 
 import pytest
 
@@ -14,10 +15,30 @@ from tldw_chatbook.Notes.notes_device_state_store import (
 )
 from tldw_chatbook.Notes.notes_sync_runtime import NotesSyncRuntimeOwner
 from tldw_chatbook.UI.Screens.library_screen import LibraryScreen
+from Tests.ProductionApp.test_personas_library_root_state import _disable_splash
 from Tests.UI.app_factory import _build_test_app
+from Tests.UI.test_library_shell import _wait_for_condition
 
 
-pytestmark = pytest.mark.unit
+# The real app reads process-bound config. Each test's mutable Notes store
+# is still separately rooted under tmp_path.
+pytestmark = [pytest.mark.unit, pytest.mark.bootstrap_profile]
+
+
+@pytest.fixture(autouse=True)
+def sync_state_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    import tldw_chatbook.app_service_wiring as wiring_module
+
+    path = tmp_path / "notes_sync_state.db"
+    monkeypatch.setattr(wiring_module, "get_notes_sync_state_db_path", lambda: path)
+    _disable_splash(monkeypatch)
+    return path
+
+
+def _legacy_config(state_path: Path) -> dict[str, dict[str, str]]:
+    # The file itself is not evidence of active sync: the boot gate accepts
+    # a configured root or the legacy key, not an abandoned schema-only store.
+    return {"notes": {"sync_directory": str(state_path.parent / "legacy")}}
 
 
 @dataclass
@@ -78,9 +99,8 @@ def test_app_constructs_exactly_one_cutover_runtime_after_notes_scope_service(
 async def test_real_mounted_runtime_migrates_then_opens_the_cutover_gate(
     marker_present: bool,
     monkeypatch: pytest.MonkeyPatch,
+    sync_state_path: Path,
 ) -> None:
-    import tldw_chatbook.app_service_wiring as wiring_module
-
     migrations: list[str] = []
     # TASK-21108: patch the defining module -- app.py imports this
     # function-locally now (see _construct_notes_sync_runtime_owner).
@@ -91,17 +111,24 @@ async def test_real_mounted_runtime_migrates_then_opens_the_cutover_gate(
         "build_notes_sync_legacy_migrator",
         lambda **_kwargs: lambda: migrations.append("migrated"),
     )
-    store = NotesDeviceStateStore(wiring_module.get_notes_sync_state_db_path())
-    store.initialize()
-    if marker_present:
-        store.set_setting(
-            NotesSyncStoreSetting("cutover_marker", "notes-sync-cutover-v1")
-        )
-    app = _build_test_app(configured_default="chat")
+    store = NotesDeviceStateStore(sync_state_path)
+    try:
+        store.initialize()
+        if marker_present:
+            store.set_setting(
+                NotesSyncStoreSetting("cutover_marker", "notes-sync-cutover-v1")
+            )
+    finally:
+        store.close()
+    app = _build_test_app(
+        configured_default="chat", config_overrides=_legacy_config(sync_state_path)
+    )
 
     async with app.run_test(size=(120, 40)) as pilot:
         await pilot.pause()
-        await app._notes_sync_runtime_start_task
+        start = app._notes_sync_runtime_start_task
+        assert start is not None
+        await start
         owner = app.notes_sync_runtime_owner
         assert type(owner) is NotesSyncRuntimeOwner
         assert owner.snapshot().status == "active"
@@ -121,22 +148,27 @@ async def test_runtime_start_completion_refreshes_the_current_library_screen(
     app.app_config["_first_run"] = False
     app.app_config.setdefault("first_run", {})["setup_completed"] = True
     async with app.run_test(size=(120, 40)) as pilot:
-        for _ in range(300):
-            if isinstance(app.screen, LibraryScreen):
-                break
-            await pilot.pause(0.01)
-        assert isinstance(app.screen, LibraryScreen)
-        # TASK-34000.71: with no root, the Library screen's constructor now
-        # schedules the runtime's lazy non-forced start, whose own
-        # done-callback refreshes this screen. Let it settle before the
-        # substitute is installed, so this test counts only the observation
-        # it drives by hand.
-        lazy_start = app._notes_sync_runtime_start_task
-        if lazy_start is not None:
-            await lazy_start
-            await pilot.pause()
+        await _wait_for_condition(
+            pilot,
+            lambda: isinstance(app.screen, LibraryScreen),
+            message="The app did not mount Library.",
+        )
+        # A mounted screen can still be preparing its runtime off-loop. Its
+        # own prepare and start-completion refreshes precede the one we count.
+        screen = app.screen
+        await _wait_for_condition(
+            pilot,
+            lambda: (
+                screen._notes_sync_runtime_prepared
+                and not screen._notes_sync_runtime_preparing
+                and app._notes_sync_runtime_start_task is not None
+                and app._notes_sync_runtime_start_task.done()
+            ),
+            message="Library's own runtime preparation did not settle.",
+        )
+        await pilot.pause()
         monkeypatch.setattr(
-            app.screen,
+            screen,
             "refresh_notes_sync_runtime",
             lambda: refreshed.append("refreshed"),
         )
@@ -150,22 +182,34 @@ async def test_runtime_start_completion_refreshes_the_current_library_screen(
 
 
 @pytest.mark.asyncio
-async def test_mounted_migration_failure_is_bounded_and_observed() -> None:
-    import tldw_chatbook.app_service_wiring as wiring_module
+async def test_mounted_migration_failure_is_bounded_and_observed(
+    monkeypatch: pytest.MonkeyPatch, sync_state_path: Path
+) -> None:
+    import tldw_chatbook.Notes.notes_sync_runtime as runtime_module
+
+    migrations = []
+
+    def fail_migration() -> None:
+        migrations.append("attempted")
+        raise RuntimeError("test migration refusal")
+
+    monkeypatch.setattr(
+        runtime_module, "build_notes_sync_legacy_migrator", lambda **_: fail_migration
+    )
 
     loop = asyncio.get_running_loop()
     previous_handler = loop.get_exception_handler()
     unhandled: list[dict[str, object]] = []
     loop.set_exception_handler(lambda _loop, context: unhandled.append(context))
     try:
-        # TASK-21112: the boot gate defers an unconfigured start, so give it
-        # on-disk evidence first — this test is about a migration failure
-        # inside an admitted start, not about the gate.
-        NotesDeviceStateStore(wiring_module.get_notes_sync_state_db_path()).initialize()
-        app = _build_test_app(configured_default="chat")
+        app = _build_test_app(
+            configured_default="chat", config_overrides=_legacy_config(sync_state_path)
+        )
         async with app.run_test(size=(120, 40)) as pilot:
             await pilot.pause()
-            await app._notes_sync_runtime_start_task
+            start = app._notes_sync_runtime_start_task
+            assert start is not None
+            await start
             assert (
                 app.notes_sync_runtime_owner.snapshot().status,
                 app.notes_sync_runtime_owner.snapshot().next_action,
@@ -174,19 +218,27 @@ async def test_mounted_migration_failure_is_bounded_and_observed() -> None:
     finally:
         loop.set_exception_handler(previous_handler)
 
+    assert migrations == ["attempted"]
     assert unhandled == []
 
 
 @pytest.mark.asyncio
-async def test_runtime_starts_without_library_and_shuts_down_once() -> None:
+async def test_runtime_starts_without_library_and_shuts_down_once(
+    sync_state_path: Path,
+) -> None:
     events: list[str] = []
-    app = _build_test_app(configured_default="chat")
+    app = _build_test_app(
+        configured_default="chat", config_overrides=_legacy_config(sync_state_path)
+    )
     runtime = _RuntimeProbe(events)
     app.notes_sync_runtime_owner = runtime
 
     async with app.run_test(size=(120, 40)) as pilot:
         await pilot.pause()
         assert not isinstance(app.screen, LibraryScreen)
+        start = app._notes_sync_runtime_start_task
+        assert start is not None
+        await start
 
     assert runtime.starts == 1
     assert runtime.shutdowns == 1
@@ -226,54 +278,29 @@ def test_library_screen_does_not_construct_or_own_sync_runtime() -> None:
 
 @pytest.mark.asyncio
 async def test_zero_profile_boot_creates_no_notes_sync_state_db(
-    tmp_path,
-    monkeypatch: pytest.MonkeyPatch,
+    sync_state_path: Path,
 ) -> None:
-    """TASK-21112 pin: a boot that never uses notes sync creates NO state DB.
-
-    The runtime used to start unconditionally: every boot created the state
-    database, ran its schema census, and the first boot ran the legacy
-    evidence SELECTs over chachanotes.db. The gate must leave the filesystem
-    untouched — through shutdown as well.
-    """
-
-    import tldw_chatbook.app_service_wiring as wiring_module
-
-    state_path = tmp_path / "notes_sync_state.db"
-    monkeypatch.setattr(
-        wiring_module, "get_notes_sync_state_db_path", lambda: state_path
-    )
+    """TASK-21112/21247: without evidence, boot does not build or start sync."""
     app = _build_test_app(configured_default="chat")
 
     async with app.run_test(size=(120, 40)) as pilot:
         await pilot.pause()
-        await app._notes_sync_runtime_start_task
-        owner = app.notes_sync_runtime_owner
-        assert type(owner) is NotesSyncRuntimeOwner
-        assert (owner.snapshot().status, owner.snapshot().next_action) == (
-            "not_configured",
-            "none",
-        )
-        assert not state_path.exists()
+        assert app._notes_sync_runtime_start_task is None
+        assert app._notes_sync_runtime_owner is None
+        assert not sync_state_path.exists()
 
-    # The shutdown path must not create it either.
-    assert not state_path.exists()
-    assert app.notes_sync_runtime_owner.snapshot().status == "stopped"
+    # Neither an owner nor its state file is constructed during shutdown.
+    assert app._notes_sync_runtime_owner is None
+    assert not sync_state_path.exists()
 
 
 @pytest.mark.asyncio
 async def test_legacy_sync_directory_key_still_boots_the_migration_path(
-    tmp_path,
+    sync_state_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The one-time legacy migration must still run for users with the key."""
 
-    import tldw_chatbook.app_service_wiring as wiring_module
-
-    state_path = tmp_path / "notes_sync_state.db"
-    monkeypatch.setattr(
-        wiring_module, "get_notes_sync_state_db_path", lambda: state_path
-    )
     migrations: list[str] = []
     # TASK-21108: patch the defining module -- app.py imports this
     # function-locally now (see _construct_notes_sync_runtime_owner).
@@ -286,17 +313,19 @@ async def test_legacy_sync_directory_key_still_boots_the_migration_path(
     )
     app = _build_test_app(
         configured_default="chat",
-        config_overrides={"notes": {"sync_directory": str(tmp_path / "legacy")}},
+        config_overrides=_legacy_config(sync_state_path),
     )
 
     try:
         async with app.run_test(size=(120, 40)) as pilot:
             await pilot.pause()
-            await app._notes_sync_runtime_start_task
+            start = app._notes_sync_runtime_start_task
+            assert start is not None
+            await start
             owner = app.notes_sync_runtime_owner
             assert owner.snapshot().status == "active"
             assert migrations == ["migrated"]
-            assert state_path.exists()
+            assert sync_state_path.exists()
     finally:
         # config_overrides deep-merge into load_settings()'s cached dict;
         # scrub the legacy key so it cannot leak into later tests.
