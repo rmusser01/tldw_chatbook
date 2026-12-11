@@ -161,7 +161,11 @@ class PersonaProfileEditorWidget(Container):
                 id="personas-editor-persona-visual-title",
                 classes="destination-section",
             )
-            yield PersonasPersonaVisualPackWidget()
+            # The id names this self-saving section for Ctrl+S (frame slice
+            # B3, R10): focus inside it is "elsewhere" until B11 binds its Save.
+            yield PersonasPersonaVisualPackWidget(
+                id="personas-editor-persona-visual-pack"
+            )
             # Task 11: narrowing-only tool policy rules live on the local
             # persona record; the section is shown/hidden by
             # _sync_runtime_source_controls (local + saved persona only).

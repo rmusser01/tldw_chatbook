@@ -1637,6 +1637,12 @@ MINIMUM_FILES = 3217
 MINIMUM_FILES = 3221
 # TASK-46328 (2026-12-12): register the Character title tooltip markup file; 3221 + 1.
 MINIMUM_FILES = 3222
+# 2026-11-26, TASK-33910.5 (Roleplay frame B3, R16): the save-in-place pins
+# enter at the tail as a whole file. The floor is the measured entry count
+# (re-counted 2026-12-10, 2026-12-11 after rebasing onto dev 647f3e6484,
+# 2026-12-13 after rebasing onto dev 5f89b829c1, 2026-12-14 after rebasing
+# onto dev b11544bd2a, and 2026-12-17 after rebasing onto dev 6b971b68b5).
+MINIMUM_FILES = 3223
 def read_census(path: Path) -> list[str]:
     """Read the census, dropping comments and blank lines.
 
