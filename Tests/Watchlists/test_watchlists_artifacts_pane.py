@@ -431,6 +431,27 @@ def _painted(screen, region) -> str:
     return "\n".join(lines)
 
 
+async def _painted_once(
+    pilot, screen, selector: str, *needles: str, timeout: float = 20.0
+) -> str:
+    """What the compositor painted for ``selector`` once every needle shows.
+
+    A table that has just received its rows is painted on a later refresh,
+    and its region is empty until that layout lands, so reading straight
+    away raced both (TASK-45545). Returns the last read either way, so a
+    failing assert still shows what was on screen.
+    """
+    deadline = time.monotonic() + timeout
+    while True:
+        found = screen.query(selector)
+        painted = _painted(screen, found.first().region) if found else ""
+        if all(needle in painted for needle in needles):
+            return painted
+        if time.monotonic() >= deadline:
+            return painted
+        await pilot.pause(0.02)
+
+
 def _painted_widget(screen, widget) -> str:
     """Only the cells the compositor painted for ``widget``."""
     region = widget.region
@@ -584,7 +605,9 @@ async def test_generate_records_a_complete_briefing_and_renders_its_body(monkeyp
 
         table = pane.query_one("#artifacts-table", DataTable)
         assert table.row_count == 1
-        painted_table = _painted(screen, table.region)
+        painted_table = await _painted_once(
+            pilot, screen, "#watchlists-artifacts-pane #artifacts-table", "complete"
+        )
         assert "complete" in painted_table
 
         # The finished briefing is the one on screen, body and all.
@@ -1617,6 +1640,26 @@ async def test_the_list_the_button_and_the_body_are_all_on_screen(size, monkeypa
         _host,
     ):
         await _press_generate(screen, pilot, app, watchlist_id)
+        selectors = (
+            "#artifacts-table",
+            "#artifacts-generate-button",
+            "#artifacts-detail",
+        )
+
+        def laid_out() -> bool:
+            # The pane recomposes after Generate; a just-mounted widget has
+            # an empty region until its layout lands (TASK-45545). Width
+            # alone, so a widget placed off screen still fails below.
+            panes = screen.query("#watchlists-artifacts-pane")
+            if not panes:
+                return False
+            pane = panes.first(ArtifactsPane)
+            return all(
+                pane.query(selector) and pane.query(selector).first().region.width > 0
+                for selector in selectors
+            )
+
+        await _until(pilot, laid_out, "the Artifacts pane to lay out")
         pane = screen.query_one("#watchlists-artifacts-pane", ArtifactsPane)
         assert pane.selected_briefing is not None, "the fixture must select a body"
 
@@ -1636,7 +1679,9 @@ async def test_the_list_the_button_and_the_body_are_all_on_screen(size, monkeypa
         assert button.region.y < table.region.y < detail.region.y
 
         # The Generate label is really painted, not merely placed.
-        assert "Generate" in _painted(screen, button.region)
+        assert "Generate" in await _painted_once(
+            pilot, screen, "#watchlists-artifacts-pane #artifacts-generate-button", "Generate"
+        )
 
         # Full centre width, asserted against a SIBLING section rather than
         # against this pane's own parent (fix round 1, Minor d): Sources is
@@ -2577,7 +2622,13 @@ async def test_casting_a_complete_briefing_writes_a_script_row_and_the_table_sho
         pane = screen.query_one("#watchlists-artifacts-pane", ArtifactsPane)
         table = pane.query_one("#artifacts-scripts-table", DataTable)
         assert table.row_count == 1
-        painted = _painted(screen, table.region)
+        painted = await _painted_once(
+            pilot,
+            screen,
+            "#watchlists-artifacts-pane #artifacts-scripts-table",
+            "Solo",
+            "complete",
+        )
         assert "Solo" in painted
         assert "complete" in painted
 
@@ -3332,7 +3383,13 @@ async def test_a_complete_briefings_citations_table_lists_each_cited_id_with_its
 
         table = pane.query_one("#artifacts-citations-table", DataTable)
         assert table.row_count == 1
-        painted = _painted(screen, table.region)
+        painted = await _painted_once(
+            pilot,
+            screen,
+            "#watchlists-artifacts-pane #artifacts-citations-table",
+            cited["title"],
+            "Available",
+        )
         assert cited["title"] in painted
         assert "Available" in painted
 
@@ -3376,7 +3433,13 @@ async def test_a_citation_to_a_pruned_item_degrades(monkeypatch):
 
         table = pane.query_one("#artifacts-citations-table", DataTable)
         assert table.row_count == 1
-        painted = _painted(screen, table.region)
+        painted = await _painted_once(
+            pilot,
+            screen,
+            "#watchlists-artifacts-pane #artifacts-citations-table",
+            "no longer available",
+            "Not available",
+        )
         assert "no longer available" in painted
         assert "Not available" in painted
 

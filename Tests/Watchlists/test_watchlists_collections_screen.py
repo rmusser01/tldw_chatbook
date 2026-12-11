@@ -1591,10 +1591,14 @@ async def test_items_reload_scopes_to_watchlist():
         _seed_item(db, member, "Member item")
         _seed_item(db, outsider, "Outsider item")
 
+        # Seeded after mount, so publish a tree that has them first: a stale
+        # mount-time tree landing after the scope would reconcile it back to
+        # All (`_reconcile_tree_navigation`; TASK-45545).
+        await screen._load_tree_data().wait()
         screen._apply_tree_scope(
             TreeScope(kind="watchlist", watchlist_id=watchlist["id"])
         )
-        await _initial_snapshot_after_mount(screen, pilot)
+        assert await _initial_snapshot_after_mount(screen, pilot) is True
 
         assert screen._loaded_items, "precondition: the watchlist's source has items"
         # `source_id` is the normalized item dict's own key for the
@@ -1655,10 +1659,14 @@ async def test_items_reload_scopes_to_source():
         _seed_item(db, arxiv, "ArXiv item")
         _seed_item(db, krebs, "Krebs item")
 
+        # Seeded after mount, so publish a tree that has them first: a stale
+        # mount-time tree landing after the scope would reconcile it back to
+        # All (`_reconcile_tree_navigation`; TASK-45545).
+        await screen._load_tree_data().wait()
         screen._apply_tree_scope(
             TreeScope(kind="source", watchlist_id=watchlist["id"], source_id=krebs)
         )
-        await _initial_snapshot_after_mount(screen, pilot)
+        assert await _initial_snapshot_after_mount(screen, pilot) is True
 
         assert screen._loaded_items, "precondition: the scoped source has items"
         assert {item["source_id"] for item in screen._loaded_items} == {krebs}
@@ -2850,10 +2858,14 @@ async def test_undo_failure_keeps_the_batch_for_retry(monkeypatch):
         app.notify.assert_any_call("Undo failed — press u to retry.", severity="error")
 
         await pilot.press("u")
-        for _ in range(60):
-            await pilot.pause()
-            if len(db.get_new_items(status="new", limit=10)) == 1:
-                break
+        # The batch clears only after the restore write returns, so it is
+        # the later of the two signals; wait for it (TASK-45545).
+        await _wait_until(
+            pilot,
+            lambda: screen._last_mark_all_read_batch == [],
+            ticks=250,
+            delay=0.02,
+        )
         assert len(db.get_new_items(status="new", limit=10)) == 1, (
             "the retry must restore the batch to unread"
         )
@@ -3195,27 +3207,28 @@ async def test_centre_header_summary_follows_the_tree_scope_off_the_read_tab():
         await screen._load_tree_data().wait()
 
         screen.active_section = "sources"
-        await pilot.pause(0.2)
+        assert await _wait_until(
+            pilot, lambda: bool(_summary_text(screen)), ticks=250, delay=0.02
+        )
         assert screen.query("#wl-centre-status"), (
             "precondition: the centre header is mounted off the Read tab"
         )
 
-        summary_before = _static_text(
-            screen.query_one("#wc-watchlists-summary", Static)
-        )
+        summary_before = _summary_text(screen)
         assert summary_before == "Local Watchlists snapshot: All sources (2 sources)"
 
         screen.post_message(
             TreeScopeChanged(TreeScope(kind="watchlist", watchlist_id=morning["id"]))
         )
-        summary_after = summary_before
-        for _ in range(20):
-            await pilot.pause()
-            summary_after = _static_text(
-                screen.query_one("#wc-watchlists-summary", Static)
-            )
-            if "Morning AI Brief" in summary_after:
-                break
+        # The move's header refresh swaps the summary out and back in, and on
+        # Read the move commits with its snapshot load (TASK-45545).
+        await _wait_until(
+            pilot,
+            lambda: "Morning AI Brief" in _summary_text(screen),
+            ticks=250,
+            delay=0.02,
+        )
+        summary_after = _summary_text(screen)
 
         assert (
             summary_after == "Local Watchlists snapshot: Morning AI Brief (1 source)"
@@ -3262,27 +3275,30 @@ async def test_centre_header_summary_follows_the_tree_scope_on_the_read_tab_too(
         # directly instead: exactly what the watcher's
         # `refresh(recompose=True)` does for the header.
         screen.refresh(recompose=True)
-        await pilot.pause(0.2)
+        # A header refresh the tree load queued can be mid-swap here, with
+        # the markers removed and not yet remounted (TASK-45545).
+        assert await _wait_until(
+            pilot, lambda: bool(_summary_text(screen)), ticks=250, delay=0.02
+        )
         assert screen.query_one("#wl-centre-status"), (
             "precondition: the header exists on the Read tab too (TASK-2312)"
         )
 
-        summary_before = _static_text(
-            screen.query_one("#wc-watchlists-summary", Static)
-        )
+        summary_before = _summary_text(screen)
         assert summary_before == "Local Watchlists snapshot: All sources (2 sources)"
 
         screen.post_message(
             TreeScopeChanged(TreeScope(kind="watchlist", watchlist_id=morning["id"]))
         )
-        summary_after = summary_before
-        for _ in range(20):
-            await pilot.pause()
-            summary_after = _static_text(
-                screen.query_one("#wc-watchlists-summary", Static)
-            )
-            if "Morning AI Brief" in summary_after:
-                break
+        # The move's header refresh swaps the summary out and back in, and on
+        # Read the move commits with its snapshot load (TASK-45545).
+        await _wait_until(
+            pilot,
+            lambda: "Morning AI Brief" in _summary_text(screen),
+            ticks=250,
+            delay=0.02,
+        )
+        summary_after = _summary_text(screen)
 
         assert (
             summary_after == "Local Watchlists snapshot: Morning AI Brief (1 source)"
@@ -3644,6 +3660,13 @@ async def _wait_until(
         if predicate():
             return True
     return False
+
+
+def _summary_text(screen) -> str:
+    """The centre header's summary, or "" while a header refresh has it
+    unmounted between removing the old markers and mounting the new ones."""
+    found = screen.query("#wc-watchlists-summary")
+    return _static_text(found.first(Static)) if found else ""
 
 
 async def _settle_mount_items_load(screen, pilot) -> None:
