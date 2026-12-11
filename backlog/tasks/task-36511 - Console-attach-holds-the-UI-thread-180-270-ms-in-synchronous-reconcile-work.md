@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-10-23T22:44:00Z'
-updated_date: '2026-12-11T06:39:44Z'
+updated_date: '2026-12-11T06:58:20Z'
 labels:
   - follow-up
   - performance
@@ -138,4 +138,6 @@ Finished the selected smoke replay with the same checked presentation boundary i
 A subsequent serial smoke isolated two stale history and staged-evidence render snapshots. Both now wait for the checked control-bar render. The runtime custody test uses the neighboring keyboard-send test’s delayed fixture timer during the cancellation assertion, then restores the normal delay for the idle chat. All three passed in the final serial retry. An intermittent local parallel run also saw a storage bootstrap refusal before the staged-evidence screen mounted.
 
 The hosted smoke failure in the first-request context estimate came from an unprepared skill-trust source. Prepare it with the normal async builder before reading the capture. The staged-evidence cost test now settles the checked full presentation before each snapshot, so the comparison starts from the priced draft and measures the evidence contribution.
+
+The broader local Console replay exposed two cost-chip fixture races. Wait for the checked cost projection before asserting fleet spend. After switching tabs, let that refresh settle and require the new idle draft to complete its own refresh while the source turn is in custody. Both targeted cases passed after local review, and the combined repair branch passed the hosted Console performance gate before this test-only follow-up.
 <!-- SECTION:NOTES:END -->
