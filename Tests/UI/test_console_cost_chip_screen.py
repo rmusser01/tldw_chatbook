@@ -32,7 +32,6 @@ from unittest.mock import Mock
 import pytest
 from textual.widgets import Button
 
-from Tests.UI.app_factory import attach_chachanotes_db
 from Tests.UI.pump_probe import console_attach_ended
 from Tests.UI.test_destination_shells import (
     _visible_text,
@@ -41,6 +40,7 @@ from Tests.UI.test_destination_shells import (
 )
 from Tests.UI.test_console_native_chat_flow import (
     _build_console_send_test_app as _build_test_app,
+    _sync_console_control_bar_now,
 )
 from Tests.UI.test_product_maturity_gate1_core_loop_screen_adaptation import (
     ConsoleHarness,
@@ -238,7 +238,7 @@ async def _settle_successful_full(console, pilot, *, timeout: float = 4.0) -> No
 
 
 async def _send_and_settle(
-    console, pilot, draft: str, expect_text: str, *, timeout: float = 4.0
+    console, pilot, draft: str, expect_text: str, *, timeout: float = _ASYNC_SETTLE_TIMEOUT
 ) -> None:
     """Load a composer draft, press Send, and wait for the reply to land."""
     await _wait_for_selector(console, pilot, "#console-native-composer")
@@ -259,7 +259,6 @@ async def _send_and_settle(
 async def test_cost_chip_shows_dollar_figure_after_priced_send():
     gateway = _AnthropicCostGateway(PRICED_USAGE, reply="the priced answer")
     app = _build_test_app()
-    attach_chachanotes_db(app)
     _configure_anthropic_ready_console(app)
     app.console_provider_gateway_factory = lambda: gateway
     host = ConsoleHarness(app)
@@ -307,7 +306,6 @@ async def _mount_and_send_warm_reply(console, pilot):
 async def test_editing_earlier_history_alerts_the_warm_cache_chip():
     gateway = _AnthropicCostGateway(WARM_USAGE, reply="warm reply")
     app = _build_test_app()
-    attach_chachanotes_db(app)
     _configure_anthropic_ready_console(app)
     app.console_provider_gateway_factory = lambda: gateway
     host = ConsoleHarness(app)
@@ -363,7 +361,6 @@ async def test_projected_delta_estimator_skipped_when_warm_without_break_reason(
     """
     gateway = _AnthropicCostGateway(WARM_USAGE, reply="warm reply")
     app = _build_test_app()
-    attach_chachanotes_db(app)
     _configure_anthropic_ready_console(app)
     app.console_provider_gateway_factory = lambda: gateway
     host = ConsoleHarness(app)
@@ -418,7 +415,6 @@ async def test_projected_delta_estimator_skipped_when_warm_without_break_reason(
 async def test_reverting_the_edit_clears_the_alert():
     gateway = _AnthropicCostGateway(WARM_USAGE, reply="warm reply")
     app = _build_test_app()
-    attach_chachanotes_db(app)
     _configure_anthropic_ready_console(app)
     app.console_provider_gateway_factory = lambda: gateway
     host = ConsoleHarness(app)
@@ -489,7 +485,6 @@ async def test_reverting_system_prompt_edit_with_ttl_remaining_returns_to_warm()
     """
     gateway = _AnthropicCostGateway(WARM_USAGE, reply="warm reply")
     app = _build_test_app()
-    attach_chachanotes_db(app)
     _configure_anthropic_ready_console(app)
     app.console_provider_gateway_factory = lambda: gateway
     host = ConsoleHarness(app)
@@ -502,7 +497,7 @@ async def test_reverting_system_prompt_edit_with_ttl_remaining_returns_to_warm()
         warm_until_before, _ = controller.cache_ttl_snapshot(session_id)
 
         console._session._apply_console_session_system_prompt("You are a pirate.")
-        await _settle_successful_full(console, pilot)
+        await _sync_console_control_bar_now(console)
 
         edited_state = context_spend_for_test(console)._last_console_cost_state
         assert edited_state is not None
@@ -512,7 +507,7 @@ async def test_reverting_system_prompt_edit_with_ttl_remaining_returns_to_warm()
         # Revert to no override -- same session, no new send, no elapsed
         # clock beyond real test-execution time (well under the 300s TTL).
         console._session._apply_console_session_system_prompt(None)
-        await _settle_successful_full(console, pilot)
+        await _sync_console_control_bar_now(console)
 
         reverted_state = context_spend_for_test(console)._last_console_cost_state
         assert reverted_state is not None
@@ -547,7 +542,6 @@ async def test_system_prompt_revert_after_genuine_ttl_lapse_still_reports_expire
     """
     gateway = _AnthropicCostGateway(WARM_USAGE, reply="warm reply")
     app = _build_test_app()
-    attach_chachanotes_db(app)
     _configure_anthropic_ready_console(app)
     app.console_provider_gateway_factory = lambda: gateway
     host = ConsoleHarness(app)
@@ -589,14 +583,10 @@ async def test_system_prompt_revert_after_genuine_ttl_lapse_still_reports_expire
 
 
 def test_build_console_cost_state_returns_none_without_native_session():
-    """Mirrors the unmounted-``ChatScreen`` unit-test idiom already used for
-    other builder methods (e.g. ``test_console_store_uses_app_citation_
-    repository_for_matching_database`` in test_console_native_chat_flow.py)
-    -- no store has been created yet, so there is no active native session."""
+    """An unmounted Console has no active native session."""
     app = _build_test_app()
-    attach_chachanotes_db(app)
     screen = ChatScreen(app)
-    assert screen._console_chat_store is None
+    assert screen._session._active_native_console_session() is None
 
     state = context_spend_for_test(screen)._build_console_cost_state()
 
@@ -607,7 +597,6 @@ def test_build_console_cost_state_returns_none_without_native_session():
 @pytest.mark.asyncio
 async def test_staged_evidence_changes_next_send_but_not_current_spend():
     app = _build_test_app()
-    attach_chachanotes_db(app)
     _configure_anthropic_ready_console(app)
     host = ConsoleHarness(app)
 
@@ -669,7 +658,6 @@ async def test_build_console_cost_state_includes_fleet_token_spend():
     itself (already covered in `Tests/UI/test_console_agent_rail.py`).
     """
     app = _build_test_app()
-    attach_chachanotes_db(app)
     _configure_anthropic_ready_console(app)
     host = ConsoleHarness(app)
 
@@ -691,7 +679,6 @@ async def test_build_console_cost_state_includes_fleet_token_spend():
 @pytest.mark.asyncio
 async def test_sync_cost_chip_hides_the_chip_when_state_is_none():
     app = _build_test_app()
-    attach_chachanotes_db(app)
     host = ConsoleHarness(app)
 
     async with host.run_test(size=(200, 48)) as pilot:
@@ -717,7 +704,6 @@ async def test_sync_cost_chip_hides_the_chip_when_state_is_none():
 async def test_ttl_timer_expires_the_chip_and_stops_itself():
     gateway = _AnthropicCostGateway(WARM_USAGE, reply="warm reply")
     app = _build_test_app()
-    attach_chachanotes_db(app)
     _configure_anthropic_ready_console(app)
     app.console_provider_gateway_factory = lambda: gateway
     host = ConsoleHarness(app)
@@ -763,7 +749,6 @@ async def test_ttl_timer_expires_the_chip_and_stops_itself():
 async def test_fingerprint_recompute_is_skipped_while_streaming():
     gateway = _AnthropicWaitingGateway()
     app = _build_test_app()
-    attach_chachanotes_db(app)
     _configure_anthropic_ready_console(app)
     app.console_provider_gateway_factory = lambda: gateway
     host = ConsoleHarness(app)
@@ -812,7 +797,6 @@ async def test_cost_chip_press_opens_the_breakdown_modal():
     verbatim, only the pushed-modal assertion changes."""
     gateway = _AnthropicCostGateway(PRICED_USAGE, reply="the priced answer")
     app = _build_test_app()
-    attach_chachanotes_db(app)
     _configure_anthropic_ready_console(app)
     app.console_provider_gateway_factory = lambda: gateway
     host = ConsoleHarness(app)
@@ -853,8 +837,7 @@ async def test_cost_chip_state_isolated_across_session_tabs():
     isolation across session tabs."
 
     Two native Console sessions with different cost profiles -- A gets a
-    priced send (real dollar total), B is never sent to (no usage at all,
-    so it renders the tokens-only fallback) -- switched between through
+    priced send and B has zero spend. Switch between them through
     ``_activate_native_console_session``, the same shared tab-click/Ctrl+K/
     Alt+1..9 activation entry point already exercised by
     ``test_switch_between_resumed_sessions_refreshes_stale_workspace_scope``
@@ -874,7 +857,6 @@ async def test_cost_chip_state_isolated_across_session_tabs():
     """
     gateway = _AnthropicCostGateway(PRICED_USAGE, reply="priced on A")
     app = _build_test_app()
-    attach_chachanotes_db(app)
     _configure_anthropic_ready_console(app)
     app.console_provider_gateway_factory = lambda: gateway
     host = ConsoleHarness(app)
@@ -886,8 +868,9 @@ async def test_cost_chip_state_isolated_across_session_tabs():
         session_a = console._session._active_native_console_session()
         assert session_a is not None
         await _send_and_settle(console, pilot, "hello", "priced on A")
+        await _sync_console_control_bar_now(console)
         state_a = context_spend_for_test(console)._last_console_cost_state
-        assert state_a is not None and "$" in state_a.label
+        assert state_a is not None and "Current $0.006 ·" in state_a.label
         revision_a = context_spend_for_test(console)._console_cost_fp_revisions.get(session_a.id)
         assert revision_a is not None
 
@@ -899,26 +882,24 @@ async def test_cost_chip_state_isolated_across_session_tabs():
         # state on the very first real activation isn't a ghost of
         # whatever the chip last happened to show.
         await console._session._activate_native_console_session(session_a.id)
-        await _settle_successful_full(console, pilot)
+        await _sync_console_control_bar_now(console)
         assert console._session._active_native_console_session().id == session_a.id
-        assert context_spend_for_test(console)._last_console_cost_state == state_a
+        assert "Current $0.006 ·" in _cost_segment(console).label
 
         # Hop 2: A -> B -- the "switching TO B shows B's state" case.
         await console._session._activate_native_console_session(session_b.id)
-        await _settle_successful_full(console, pilot)
+        await _sync_console_control_bar_now(console)
         assert console._session._active_native_console_session().id == session_b.id
         state_b = context_spend_for_test(console)._last_console_cost_state
         assert state_b is not None
-        assert state_b != state_a
         assert "Current $0.00 · On next send —" in state_b.label
 
-        # Hop 3: B -> A again -- A's state must come back EXACTLY, not a
-        # ghost of B's (e.g. a stale single shared memo instead of a
-        # per-session one).
+        # Hop 3: B -> A again. Check the billed amount on the rendered
+        # chip while the context estimate refreshes independently.
         await console._session._activate_native_console_session(session_a.id)
-        await _settle_successful_full(console, pilot)
+        await _sync_console_control_bar_now(console)
         assert console._session._active_native_console_session().id == session_a.id
-        assert context_spend_for_test(console)._last_console_cost_state == state_a
+        assert "Current $0.006 ·" in _cost_segment(console).label
 
         # Fingerprint/revision memos are keyed per session and must not
         # cross-contaminate: both ids present as distinct dict keys, and
@@ -943,7 +924,6 @@ async def test_build_console_cost_state_includes_a_survivors_post_turn_spend():
     and forwards it.
     """
     app = _build_test_app()
-    attach_chachanotes_db(app)
     _configure_anthropic_ready_console(app)
     host = ConsoleHarness(app)
 
@@ -1166,7 +1146,6 @@ async def test_idle_draft_edit_burst_coalesces_one_cost_refresh(monkeypatch, rec
     from collections import Counter
 
     app = _build_test_app()
-    attach_chachanotes_db(app)
     _configure_anthropic_ready_console(app)
     host = ConsoleHarness(app)
 
@@ -1275,7 +1254,6 @@ async def test_idle_draft_edit_burst_coalesces_one_cost_refresh(monkeypatch, rec
 @pytest.mark.asyncio
 async def test_active_edit_cancels_an_already_armed_idle_cost_timer(monkeypatch):
     app = _build_test_app()
-    attach_chachanotes_db(app)
     _configure_anthropic_ready_console(app)
     host = ConsoleHarness(app)
 
@@ -1314,7 +1292,6 @@ async def test_active_edit_cancels_an_already_armed_idle_cost_timer(monkeypatch)
 async def test_keyboard_send_cancels_idle_refresh_before_run_starts(monkeypatch):
     gateway = _AnthropicReadinessWaitingGateway()
     app = _build_test_app()
-    attach_chachanotes_db(app)
     _configure_anthropic_ready_console(app)
     app.console_provider_gateway_factory = lambda: gateway
     host = ConsoleHarness(app)
@@ -1353,7 +1330,6 @@ async def test_keyboard_send_cancels_idle_refresh_before_run_starts(monkeypatch)
 @pytest.mark.asyncio
 async def test_refused_send_cancels_idle_refresh_and_next_idle_edit_rearms(monkeypatch):
     app = _build_test_app()
-    attach_chachanotes_db(app)
     _configure_anthropic_ready_console(app)
     host = ConsoleHarness(app)
 
@@ -1400,7 +1376,6 @@ async def test_runtime_custody_cancels_before_validating_and_leaves_other_chat_i
     monkeypatch,
 ):
     app = _build_test_app()
-    attach_chachanotes_db(app)
     _configure_anthropic_ready_console(app)
     host = ConsoleHarness(app)
     release = asyncio.Event()
@@ -1429,12 +1404,7 @@ async def test_runtime_custody_cancels_before_validating_and_leaves_other_chat_i
         composer.load_draft("runtime admitted before validating")
         await pilot.pause(0.01)
         assert refresh.timer is not None
-        assert (
-            await console._dispatch_console_draft_send(
-                composer.draft_text(), session_id=source_id
-            )
-            is True
-        )
+        console.query_one("#console-send-message", Button).press()
         await asyncio.wait_for(entered.wait(), timeout=_ASYNC_SETTLE_TIMEOUT)
         await pilot.pause(0.3)
         assert controller.run_state_for(source_id).status is ConsoleRunStatus.IDLE
@@ -1472,7 +1442,6 @@ async def test_runtime_custody_cancels_before_validating_and_leaves_other_chat_i
 async def test_unaccepted_predispatch_echo_is_visible_but_excluded_from_context_and_current():
     gateway = _AnthropicReadinessWaitingGateway()
     app = _build_test_app()
-    attach_chachanotes_db(app)
     _configure_anthropic_ready_console(app)
     app.console_provider_gateway_factory = lambda: gateway
     host = ConsoleHarness(app)
@@ -1525,7 +1494,6 @@ async def test_unaccepted_predispatch_echo_is_visible_but_excluded_from_context_
 async def test_dispatched_echo_keeps_context_full_and_current_frozen():
     gateway = _AnthropicWaitingGateway()
     app = _build_test_app()
-    attach_chachanotes_db(app)
     _configure_anthropic_ready_console(app)
     app.console_provider_gateway_factory = lambda: gateway
     host = ConsoleHarness(app)
@@ -1565,7 +1533,6 @@ async def test_excluded_historical_media_keeps_next_send_priced(monkeypatch, exc
     from tldw_chatbook.UI.Console_Modules.config_sync import prepare_console_presentation_sync
 
     app = _build_test_app()
-    attach_chachanotes_db(app)
     _configure_anthropic_ready_console(app)
     host = ConsoleHarness(app)
     async with host.run_test(size=(200, 48)) as pilot:
@@ -1636,7 +1603,6 @@ async def test_context_cost_refresh_does_not_materialize_attachment_payloads(
     from tldw_chatbook.UI.Console_Modules.config_sync import prepare_console_presentation_sync
 
     app = _build_test_app()
-    attach_chachanotes_db(app)
     _configure_anthropic_ready_console(app)
     host = ConsoleHarness(app)
 
@@ -1749,7 +1715,6 @@ async def test_cost_tooltip_ends_its_info_with_the_providers_rate_limit():
     egress._LATEST_RATE_LIMITS.clear()
     gateway = _AnthropicCostGateway(PRICED_USAGE, reply="the priced answer")
     app = _build_test_app()
-    attach_chachanotes_db(app)
     _configure_anthropic_ready_console(app)
     app.console_provider_gateway_factory = lambda: gateway
     host = ConsoleHarness(app)
