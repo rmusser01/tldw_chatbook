@@ -59,7 +59,7 @@ def validate_manifest(files: object, dataset: str, message: str) -> None:
 
 
 def native_files(
-    cursor: sqlite3.Cursor, row: sqlite3.Row, *, enabled: bool
+    cursor: sqlite3.Cursor, row: sqlite3.Row, *, enabled: bool, scope: str | None = None
 ) -> tuple[list[dict], tuple[bytes, ...]]:
     """Read native slots only, requiring a complete, bounded, contiguous aggregate."""
     primary = row["image_data"]
@@ -85,7 +85,10 @@ def native_files(
         raise ChatSyncHold("chat_attachment_manifest_invalid")
     if sizes[0] >= MAX_COUNT or len(primary) + sizes[1] > MAX_TOTAL_BYTES:
         raise ChatSyncHold("chat_attachment_limit")
-    dataset = cursor.execute("SELECT dataset_id FROM chat_sync_binding").fetchone()[0]
+    dataset = (
+        scope
+        or cursor.execute("SELECT dataset_id FROM chat_sync_binding").fetchone()[0]
+    )
     slots = [(0, primary, row["image_mime_type"], primary_name)]
     slots.extend(
         cursor.execute(

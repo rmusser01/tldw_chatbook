@@ -8,16 +8,19 @@ from ..Backup_Recovery.activation import execution_scope
 from . import workspace_contract
 from .personal_collection_control import LibraryProductAction, _selection_key
 from .reading_control import ReadingAction, ReadingUnavailable, _file_identity
-from .research_chat_contract import FEATURE
+from .research_chat_contract import DETAILS_FEATURE, FEATURE
 
 
 @dataclass(frozen=True, repr=False)
 class ResearchChatAction(LibraryProductAction):
     workspace: ReadingAction | None = None
     chat_identity: tuple | None = None
+    base: ReadingAction | None = None
 
 
-def capture_research_chat(control, *, review: bool) -> ResearchChatAction:
+def capture_research_chat(
+    control, *, review: bool, details: bool = False
+) -> ResearchChatAction:
     """Require separate, explicit consent on the same personal enrollment."""
     parent = control.capture(feature=workspace_contract.FEATURE)
     if not parent.selected:
@@ -29,9 +32,22 @@ def capture_research_chat(control, *, review: bool) -> ResearchChatAction:
         raise ReadingUnavailable(
             "Open the local Chat library before syncing Research Chat."
         )
-    action = control._library_action(FEATURE, "Research workspace Chat", review)
+    base = control.capture(feature=FEATURE)
+    if details and not base.selected:
+        raise ReadingUnavailable(
+            "Enable Research workspace Chat before including Chat details."
+        )
+    if base.selected:
+        richer = control.capture(feature=DETAILS_FEATURE)
+        details = details or richer.selected is not None
+    feature = DETAILS_FEATURE if details else FEATURE
+    action = control._library_action(feature, "Research workspace Chat", review)
     return ResearchChatAction(
-        action.enrollment, review, parent, tuple(_file_identity(db))
+        action.enrollment,
+        review,
+        parent,
+        tuple(_file_identity(db)),
+        base if details else None,
     )
 
 
@@ -51,6 +67,12 @@ def research_chat_owner(control, action, selection, check):
     def authorized():
         check()
         control._check(parent)
+        if action.base is not None:
+            control._check(action.base)
+            if action.base.selected != selection:
+                raise ReadingUnavailable(
+                    "Research Chat enrollment changed. Reopen Settings."
+                )
         if (
             db is not app.chachanotes_db
             or tuple(_file_identity(db)) != action.chat_identity
@@ -71,6 +93,9 @@ def research_chat_owner(control, action, selection, check):
                 authorized,
                 workspace_key=_selection_key(selection, workspace_contract.FEATURE),
                 chat_db=db,
+                details_key=_selection_key(selection, DETAILS_FEATURE)
+                if action.base is not None
+                else None,
             ),
             authorized,
         )

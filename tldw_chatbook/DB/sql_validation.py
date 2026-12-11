@@ -180,6 +180,8 @@ VALID_TABLES = {
         "chat_sync_intent_attachments",
         "chat_sync_undo_receipts",
         "chat_sync_undo_items",
+        "research_chat_message_details",
+        "research_chat_pending_files",
         "research_chat_home",
         "research_chat_receipts",
         "research_chat_reviews",

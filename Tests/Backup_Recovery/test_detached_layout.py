@@ -1100,7 +1100,7 @@ def test_populated_historical_archive_restores_all_chachanotes_aliases(
     from tldw_chatbook.Backup_Recovery.isolated_restore import restore_isolated
     from tldw_chatbook.Backup_Recovery.limits import ArchiveLimits
     from tldw_chatbook.Backup_Recovery.profile_paths import database_leaf
-    from tldw_chatbook.DB.recovery_core_schema import CHACHANOTES_V99_SCHEMAS
+    from tldw_chatbook.DB.recovery_core_schema import CHACHANOTES_V100_SCHEMAS
 
     source, root, _ = _base_profile(tmp_path, core_owners=set())
     original = copy_history(
@@ -1142,7 +1142,7 @@ def test_populated_historical_archive_restores_all_chachanotes_aliases(
     (restored,) = paths
     assert restored != original
     with closing(sqlite3.connect(restored)) as db:
-        assert db.execute("SELECT version FROM db_schema_version").fetchone() == (99,)
+        assert db.execute("SELECT version FROM db_schema_version").fetchone() == (100,)
         assert (
             tuple(
                 row[0]
@@ -1150,7 +1150,7 @@ def test_populated_historical_archive_restores_all_chachanotes_aliases(
                     "SELECT sql FROM sqlite_schema WHERE sql IS NOT NULL ORDER BY type,name"
                 )
             )
-            in CHACHANOTES_V99_SCHEMAS
+            in CHACHANOTES_V100_SCHEMAS
         )
         assert db.execute(
             "SELECT content FROM notes WHERE id=?", (NOTE,)

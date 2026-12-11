@@ -50,3 +50,17 @@ TASK-1602.16.3 and TASK-12464.16.3 implement the next child exchange under ADR-3
 [Paired HTTP tests](../../../Tests/Sync_Interop/test_research_chat_live.py) used the enrolled Settings controls, native Console writes, two file-backed Chatbook installations and the authenticated home. The server and desktop first linked independently authored threads in the same workspace with different native workspace IDs. Both products edited a message created by the other. Each created a Quick Note referencing a message. The devices retained reply links and message IDs, excluded global history, reviewed competing edits and held references after deletion. A deliberately lost acknowledgment replayed the original write across restart. The second Chatbook sent a reply through the server to the reopened first installation.
 
 [Chatbook owner tests](../../../Tests/Workspaces/test_research_chat_sync.py) also exercised open Undo, rollback and identity changes. The native server owner ran against SQLite and PostgreSQL. Browser component tests covered capturing the server message ID, saving a draft with deduplicated references and checking the acknowledgment. Workspace Chat attachments, tool calls and unsupported provenance remain outside this text exchange.
+
+## Research Chat details delivery
+
+ADR required: yes
+ADR path: backlog/decisions/382-owned-workspace-sync.md
+Reason: Extend the [owned workspace contract](../../../backlog/decisions/382-owned-workspace-sync.md) and server ADR-160 for separately enrolled message data.
+
+TASK-1602.16.4 and TASK-12464.16.4 cover native attachment integrity and ordered transfer, passive completed tool history, workspace citation snapshots and their conditional installation. Verify text-only isolation, wrong targets, retry and authenticated edits in both directions with Quick Note references.
+
+## Research Chat details verification
+
+The [authenticated two-device test](../../../Tests/Sync_Interop/test_research_chat_details_live.py) first confirmed text-only enrollment left both populated threads untouched. After consent through Settings, the server and Chatbook exchanged PNGs and multi-chunk binary originals in opposite orders. Both native readers returned the expected bytes. A file request without the workspace scope failed. Identically titled Media records with different IDs resolved to the correct citation target, including a Chatbook edit to the server answer. A server edit reached the desktop thread and a Quick Note linked to both answers. A fresh installation downloaded both histories with successful and failed tool calls and no provider checkpoint. The following sync reported zero changes.
+
+[Owner tests](../../../Tests/Workspaces/test_research_chat_details.py) cover interrupted file writes, retries after local edits, conflict review, stale slots, empty files and the detached v99 upgrade. Server SQLite and PostgreSQL tests also exercised native tool persistence, staging, original replacement, tenant isolation and replay. ADR-382 and ADR-160 retain the protected local trace boundary.

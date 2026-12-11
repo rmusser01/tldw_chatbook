@@ -152,8 +152,14 @@ in a Note, open **Studio**, choose **Capture message**, and save the Note.
 
 To sync text conversations with your home, first enable and sync **Owned workspaces**
 from Default. Then enable **Settings → Overview → Research workspace Chat…**
-and run it again to exchange messages. Run it before syncing Quick Notes with
-message links. [What syncs and how to review changes](../Development/Owned-workspace-sync.md#research-workspace-chat)
+and run it again to exchange messages.
+
+To include original files, recorded tool calls and results, and cited passages,
+enable **Research Chat details…** on each device. In shared workspaces you own,
+other people may be able to read sensitive attachments and tool arguments.
+Sync Media and workspace sources before conversations that cite them.
+Run **Research workspace Chat…** again, then sync Quick Notes with message links.
+Syncing history never runs a tool. Private Console traces stay local. [What syncs and how to review changes](../Development/Owned-workspace-sync.md#research-workspace-chat)
 
 ## Quick Notes
 
@@ -188,7 +194,7 @@ workspace links, tags and message references. [Setup and recovery](../Developmen
 
 ## Current limitations
 
-- The Workspace Chat pane previews saved text. Use Chat to send new messages.
+- The Workspace Chat pane previews saved messages, filenames, recorded tool activity and cited passages. Use Chat for original attachments and new messages.
 - Studio output generators are not yet available. Summary, Flashcards, Quiz,
   Report, Compare Sources, and the extended output set remain future phases;
   this screen does not advertise working generation buttons.
