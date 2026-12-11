@@ -266,6 +266,30 @@ def test_permission_serialization_failure_keeps_caller_timestamp(
     assert not source.path.with_suffix(".json.tmp").exists()
 
 
+def test_permission_failed_save_leaves_publication_fence_recoverable(mcp_sources):
+    """TASK-38593: a failed save is fail-closed, then a later load recovers it.
+
+    Before the fix this failure (no native effect) never paired ``begin()``
+    with ``complete()``/``fail()``, so ``pending`` stayed set and every passive
+    MCP grant on this path was refused until the process restarted.
+    """
+    source = mcp_sources[3]
+    payload = source.load()
+    source.save(payload)
+    publication = source._permission_publication
+    source.load()
+    before = publication.token
+    assert before is not None
+    payload["unserializable"] = object()
+    with pytest.raises(TypeError):
+        source.save(payload)
+    assert publication.token is None
+    assert publication.uncertain and not publication.pending
+    source.load()
+    assert not publication.uncertain and not publication.pending
+    assert publication.token is not None and publication.token is not before
+
+
 def test_permission_stale_temp_is_not_truncated_or_deleted(mcp_sources):
     source = mcp_sources[3]
     payload = source.load()
