@@ -947,6 +947,10 @@ class KeyRow:
         after_esc: How a text field's ``after esc:`` chip names it where
             Escape lands on a control that arms it; ``""`` leaves it out.
         help: Its F1 rows as ``(keys, what)``; empty: ``(chip, label)``.
+        guide: Its rows in the User Guide's key table as ``(key, action)``
+            (``guide_key_rows``); empty: ``(chip, label)``, which no guide
+            row reads, so a row added without its guide text fails
+            ``Tests/UI/test_roleplay_guide_keys.py``.
     """
 
     key: str
@@ -962,6 +966,7 @@ class KeyRow:
     footer: Literal["", "verb", "find", "create", "kind", "list", "pane"] = ""
     after_esc: str = ""
     help: tuple[tuple[str, str], ...] = ()
+    guide: tuple[tuple[str, str], ...] = ()
 
 
 _ANYWHERE: frozenset[FocusContext] = frozenset(FOCUS_CONTEXTS)
@@ -992,6 +997,15 @@ KEY_TABLE: tuple[KeyRow, ...] = (
             ("c p d l", "Characters, Personas, Chat dictionaries, Lore books"),
             ("[ ]", "previous/next kind"),
         ),
+        guide=(
+            (
+                "c / p / d / l",
+                "Switch to Characters / Personas / Dictionaries / Lore, from a "
+                "list, a kind chip or a pane handle (a text box types the "
+                "letter; a button ignores it)",
+            ),
+            ("[ / ]", "Previous / next kind, from the same places"),
+        ),
     ),
     KeyRow(
         "m",
@@ -1003,6 +1017,7 @@ KEY_TABLE: tuple[KeyRow, ...] = (
         owner="list",
         actions=("toggle_mark",),
         footer="list",
+        guide=(("m", "Mark or unmark the highlighted item (the list)"),),
     ),
     KeyRow(
         "s",
@@ -1014,6 +1029,7 @@ KEY_TABLE: tuple[KeyRow, ...] = (
         owner="list",
         actions=("cycle_sort",),
         footer="list",
+        guide=(("s", "Cycle the sort (the list; Characters and Personas)"),),
     ),
     KeyRow(
         "space",
@@ -1025,6 +1041,12 @@ KEY_TABLE: tuple[KeyRow, ...] = (
         owner="list",
         actions=("toggle_highlighted",),
         footer="verb",
+        guide=(
+            (
+                "Space",
+                "Turn the highlighted lore book or dictionary on or off (the list)",
+            ),
+        ),
     ),
     KeyRow(
         "del",
@@ -1036,6 +1058,14 @@ KEY_TABLE: tuple[KeyRow, ...] = (
         advertised="delete_allowed",
         actions=("roleplay_delete",),
         help=(("del", "delete row or marked (asks)"),),
+        guide=(
+            (
+                "Del",
+                "Delete the marked items, or the highlighted one when none is "
+                "marked; the delete dialog asks first (the list; fn+Delete on "
+                "a Mac keyboard)",
+            ),
+        ),
     ),
     KeyRow(
         "/",
@@ -1047,6 +1077,14 @@ KEY_TABLE: tuple[KeyRow, ...] = (
         actions=("roleplay_search",),
         footer="find",
         help=(("/", "search this kind"),),
+        guide=(
+            (
+                "/",
+                "Search this kind: focus the Library's search box, opening the "
+                "Library first if it is collapsed (from a list, a kind chip or a "
+                "pane handle)",
+            ),
+        ),
     ),
     KeyRow(
         "n",
@@ -1058,6 +1096,13 @@ KEY_TABLE: tuple[KeyRow, ...] = (
         actions=("roleplay_new",),
         footer="create",
         after_esc="n",
+        guide=(
+            (
+                "n",
+                "Open the **New** chooser, from the list, a kind chip or a pane "
+                "handle (server characters say they are read-only)",
+            ),
+        ),
     ),
     KeyRow(
         "i",
@@ -1068,6 +1113,13 @@ KEY_TABLE: tuple[KeyRow, ...] = (
         actions=("roleplay_import",),
         footer="create",
         after_esc="i",
+        guide=(
+            (
+                "i",
+                "Open the **Import…** picker, from the list, a kind chip or a "
+                "pane handle",
+            ),
+        ),
     ),
     KeyRow(
         "ctrl+f",
@@ -1078,6 +1130,14 @@ KEY_TABLE: tuple[KeyRow, ...] = (
         group="find",
         actions=("personas_search",),
         help=(("ctrl+f", "search this kind"),),
+        guide=(
+            (
+                "Ctrl+F",
+                "Search this kind from anywhere, a text box included; Enter "
+                "there moves into the list and puts the cursor on the first "
+                "match once the results appear",
+            ),
+        ),
     ),
     KeyRow(
         "ctrl+n",
@@ -1088,6 +1148,13 @@ KEY_TABLE: tuple[KeyRow, ...] = (
         advertised="create_allowed",
         group="find",
         actions=("personas_new",),
+        guide=(
+            (
+                "Ctrl+N",
+                "Open the **New** chooser from anywhere (the current kind's "
+                "Blank is highlighted)",
+            ),
+        ),
     ),
     KeyRow(
         "ctrl+s",
@@ -1096,6 +1163,14 @@ KEY_TABLE: tuple[KeyRow, ...] = (
         "save",
         _ANYWHERE,
         actions=("roleplay_save",),
+        guide=(
+            (
+                "Ctrl+S",
+                "Save, while focus is in the character or persona editor (it "
+                "presses that editor's **Save**); anywhere else it saves "
+                'nothing and says "ctrl+s: nothing to save here"',
+            ),
+        ),
     ),
     KeyRow(
         "f6",
@@ -1107,6 +1182,14 @@ KEY_TABLE: tuple[KeyRow, ...] = (
         actions=("focus_next_workbench_pane", "focus_previous_workbench_pane"),
         footer="pane",
         help=(("F6 / shift+F6", "next/previous pane"),),
+        guide=(
+            (
+                "F6 / Shift+F6",
+                "Next / previous pane: the Library lands on its list, the "
+                "centre pane on an open transcript or the test chat, the "
+                "Inspector on its conversations",
+            ),
+        ),
     ),
     KeyRow(
         "tab",
@@ -1117,9 +1200,49 @@ KEY_TABLE: tuple[KeyRow, ...] = (
         group="find",
         actions=("region_focus_next", "region_focus_previous"),
         help=(("tab / shift+tab", "stays inside Roleplay"),),
+        guide=(
+            (
+                "Tab / Shift+Tab",
+                "Next / previous control on this screen; never into the nav bar",
+            ),
+        ),
     ),
 )
 _ROWS: dict[str, KeyRow] = {row.key: row for row in KEY_TABLE}
+#: The guide rows for the two keys F1 names that are not key-table rows:
+#: Enter and Escape, whose footer and F1 labels follow focus (spec 4.5, 4.7).
+GUIDE_FOCUS_ROWS: dict[str, tuple[str, str]] = {
+    "enter": (
+        "Enter",
+        "What the footer's **enter** names: open the highlighted item (the "
+        "list), go to the list (the search box), switch kind (a kind chip), or "
+        "press the focused button",
+    ),
+    "esc": (
+        "Escape",
+        "One step back, never off the screen: leave a field (in the character "
+        "or persona editor, for its **Cancel**; a search that matches nothing "
+        "is cleared first), close a chat transcript, cancel an open editor, go "
+        "from the centre pane or Inspector to the list; on the list, clear the "
+        "search and tag, then the marks, then go to the kind strip",
+    ),
+}
+
+
+def guide_key_rows() -> tuple[tuple[str, str], ...]:
+    """The User Guide's key table, in F1's group order (spec 5.8; RC-9).
+
+    Enter and Escape, then the key table's "now" rows, then its "find and
+    move" rows, each as ``(key, action)``. The table between the
+    ``roleplay-keys`` markers in ``Docs/User_Guide/roleplay-chat-dictionaries.md``
+    must equal these rows (``Tests/UI/test_roleplay_guide_keys.py``).
+    """
+    rows = [GUIDE_FOCUS_ROWS["enter"], GUIDE_FOCUS_ROWS["esc"]]
+    for group in ("now", "find"):
+        for row in KEY_TABLE:
+            if row.group == group:
+                rows += row.guide or ((row.chip, row.label),)
+    return tuple(rows)
 
 
 def focus_context(focus: FocusFacts, layout: KeyLayout) -> FocusContext:
@@ -1670,6 +1793,7 @@ __all__ = [
     "FIELD_BODY_IDS",
     "FOCUS_CONTEXTS",
     "FOOTER_SOURCE",
+    "GUIDE_FOCUS_ROWS",
     "HEADER_PADDING_CELLS",
     "HEADER_TITLE",
     "HELP_NAME_MAX_CELLS",
@@ -1776,6 +1900,7 @@ __all__ = [
     "focus_context",
     "footer_context",
     "get_args",
+    "guide_key_rows",
     "gutter_mark_columns",
     "header_item",
     "header_kind",
