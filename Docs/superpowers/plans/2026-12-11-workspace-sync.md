@@ -40,3 +40,13 @@ The live two-device check used the production Settings controls, a file-backed N
 A restored server backup from before first link retained an independent same-text Note while suppressing the permanently deleted original. Adding a placement after a purge preview required fresh confirmation. Native PostgreSQL verification covered both a role able to verify the deletion inventory and a restricted role whose incomplete inventory keeps Quick Notes disabled. [Local recovery and conflict tests](../../../Tests/Workspaces/test_research_quick_note_sync.py)
 
 In Chromium, Research opened a tagged Note created in Chatbook. A browser body edit reached the original Chatbook Note with its tag intact. Chatbook edited the same Note again, and Chromium displayed the new text after reload. Removing it in the browser removed the link on the next Chatbook sync and left the edited canonical Note in the server library. A separate browser run created, edited and reopened a new native Quick Note before removing its link.
+
+## Research workspace Chat delivery
+
+TASK-1602.16.3 and TASK-12464.16.3 implement the next child exchange under ADR-382 and ADR-160. Test the native text graph, conditional receipts and provenance guards in isolation. Enroll through Settings, exchange existing threads, continue and edit them on the other product, and re-open linked Quick Notes. Verify conflicts, deletion and cross-workspace refusal with disposable libraries.
+
+## Research workspace Chat verification
+
+[Paired HTTP tests](../../../Tests/Sync_Interop/test_research_chat_live.py) used the enrolled Settings controls, native Console writes, two file-backed Chatbook installations and the authenticated home. The server and desktop first linked independently authored threads in the same workspace with different native workspace IDs. Both products edited a message created by the other. Each created a Quick Note referencing a message. The devices retained reply links and message IDs, excluded global history, reviewed competing edits and held references after deletion. A deliberately lost acknowledgment replayed the original write across restart. The second Chatbook sent a reply through the server to the reopened first installation.
+
+[Chatbook owner tests](../../../Tests/Workspaces/test_research_chat_sync.py) also exercised open Undo, rollback and identity changes. The native server owner ran against SQLite and PostgreSQL. Browser component tests covered capturing the server message ID, saving a draft with deduplicated references and checking the acknowledgment. Workspace Chat attachments, tool calls and unsupported provenance remain outside this text exchange.

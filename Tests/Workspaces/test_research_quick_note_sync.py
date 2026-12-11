@@ -355,3 +355,50 @@ def test_confirmed_purge_retires_staged_relation_and_preserves_other_notes(tmp_p
             m.item_id for m in sync.registry.list_workspace_note_memberships(native)[0]
         ] == ["other"]
         assert sync.notes_db.get_note_by_id("note-1") is None
+
+
+def test_workspace_message_proof_required_for_apply_and_replay(tmp_path):
+    from tldw_chatbook.Sync_Interop.reading_contract import ReadingBookmarkHold
+    from tldw_chatbook.Sync_Interop.research_chat_contract import portable_id
+    from tldw_chatbook.Workspaces.research_chat_sync import ResearchChatSync
+
+    workspace = str(uuid4())
+    with device(tmp_path, workspace, enroll=True) as (sync, native):
+        chat = ResearchChatSync(
+            sync.registry,
+            "home",
+            "chat-install",
+            lambda: None,
+            workspace_key="workspaces",
+            chat_db=sync.notes_db,
+        )
+        sync.chat_owner = chat
+        sync.notes_db.add_conversation(
+            dict(
+                id="thread", title="Scoped", scope_type="workspace", workspace_id=native
+            )
+        )
+        sync.notes_db.add_message(
+            dict(id="second", conversation_id="thread", sender="user", content="Hello")
+        )
+        item = graph("field")
+        item["notes"][0]["messages"] = ["second"]
+        assert sync.apply(workspace, "link", item) == "held"
+        assert sync.registry.list_workspace_note_memberships(native)[1] == 0
+        chat.select()
+        thread = portable_id("thread")
+        assert chat.local_page("") == [thread]
+        staged_chat = chat.outgoing(thread)
+        assert sync.apply(workspace, "link", item) == "held"
+        chat.acknowledge(staged_chat, "chat1")
+        assert sync.apply(workspace, "link", item) == "applied"
+        keywords = sync.notes_db.research_note_rows(["note-1"])["note-1"]["keywords"]
+        assert sorted(keywords) == ["field", "research-message-id:c2Vjb25k"]
+        assert sync.outgoing(workspace) is None
+        sync.notes_db.link_note_to_keyword("note-1", sync.notes_db.add_keyword("new"))
+        staged = sync.outgoing(workspace)
+        assert staged["record"]["notes"][0]["messages"] == ["second"]
+        sync.notes_db.soft_delete_message("second", expected_version=1)
+        with pytest.raises(ReadingBookmarkHold, match="message_unavailable"):
+            sync.outgoing(workspace)
+        assert sync.registry.list_workspace_note_memberships(native)[1] == 1

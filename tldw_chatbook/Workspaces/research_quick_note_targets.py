@@ -12,6 +12,7 @@ from tldw_chatbook.Research_Workspace.quick_notes import (
     encode_note_keywords,
     split_note_keywords,
 )
+from tldw_chatbook.Sync_Interop.reading_contract import ReadingBookmarkHold
 from tldw_chatbook.Sync_Interop.research_quick_note_contract import (
     MAX_NOTES,
     validate_record,
@@ -94,13 +95,26 @@ class QuickNoteProjection:
             raise sources._Dependency("source_unavailable")
         return sorted(lookup[key] for key in ids)
 
-    @staticmethod
-    def _messages(ids):
-        # Native Chat v1 rejects workspace-scoped conversations. A global Chat ID
-        # cannot establish that a Research message belongs to this shared workspace.
-        if ids:
+    def _messages(self, ids):
+        if not ids:
+            return []
+        chat = self.owner.chat_owner
+        if (
+            chat is None
+            or chat.registry is not self.owner.registry
+            or chat.binding != self.owner.binding
+            or chat.chat_db is not self.owner.notes_db
+        ):
             raise sources._Dependency("message_unavailable")
-        return []
+        try:
+            # Chat and Notes share the same owner. Verify in the open transaction.
+            for message in ids:
+                chat.require_message(
+                    self.workspace, message, conn=self.conn, chat=self.notes
+                )
+        except ReadingBookmarkHold:
+            raise sources._Dependency("message_unavailable") from None
+        return sorted(ids)
 
     def _note(self, key, *, from_home):
         field = "h.object_id" if from_home else "n.id"

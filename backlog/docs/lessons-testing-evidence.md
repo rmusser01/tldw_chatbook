@@ -27678,3 +27678,7 @@ now checks for the Library split.
 ### Check the visible content when a synced document uses a compatibility view
 
 During Prompt Library sync qualification, a fresh offline Chatbook had the exact server recipe in SQLite. Its mounted editor reported read-only text areas, yet both were hidden and empty. The paired test now opens the received artifact, verifies that each text area occupies space on screen, and compares its displayed text with the native server record. [Paired Prompt Library test](../../Tests/Sync_Interop/test_prompt_artifacts_live.py)
+
+## A running paired home keeps the source snapshot taken at startup (TASK-1602.16.3)
+
+The first Research Chat test transferred both conversations but got HTTP 409 when linking a Quick Note. Its disposable server still checked global Chat heads. The working tree already checked workspace Chat receipts. Comparing the fixture's copy of `research_quick_note_exchange.py` with the checkout exposed the mismatch. Starting a new paired fixture picked up the corrected server and the same link returned HTTP 200. Restart the paired test after changes on either side. [Snapshot helper](../../Tests/Sync_Interop/reading_live_home.py)

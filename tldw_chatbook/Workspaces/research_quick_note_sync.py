@@ -23,6 +23,7 @@ from .workspace_sync import WorkspaceSync
 if TYPE_CHECKING:
     from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
     from .registry_service import LocalWorkspaceRegistryService
+    from .research_chat_sync import ResearchChatSync
     from .research_source_sync import ResearchSourceSync
 
 
@@ -121,6 +122,7 @@ class ResearchQuickNoteSync:
         notes_db: CharactersRAGDB | None,
         notes_scope: tuple[str, str, str] | None,
         source_owner: ResearchSourceSync | None = None,
+        chat_owner: ResearchChatSync | None = None,
     ) -> None:
         self.workspace = WorkspaceSync(registry, binding, workspace_key, check)
         self.registry = registry
@@ -131,6 +133,7 @@ class ResearchQuickNoteSync:
         self.notes_db = notes_db
         self.notes_scope = notes_scope
         self.source_owner = source_owner
+        self.chat_owner = chat_owner
 
     def can_bind(self) -> bool:
         return self.workspace.selected()

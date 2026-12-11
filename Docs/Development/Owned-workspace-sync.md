@@ -20,6 +20,16 @@ The exchange supports up to 4,096 sources per workspace. If any target is missin
 
 Conversation membership and studio artifacts have separate owners. Folder paths, SSH bindings, tools and sharing permissions are configured by the installation or server that grants them. [Workspace ownership decision](../../backlog/decisions/382-owned-workspace-sync.md)
 
+## Research workspace Chat
+
+1. Activate the same personal home on each installation. From Default, enable and sync **Owned workspaces**.
+2. Open **Settings → Overview → Research workspace Chat…**. Enable it, then choose the action again to exchange saved conversations. Each installation requires its own selection. Global Chat sync is independent.
+3. Use **Research → Workspace → Local** to choose a saved message. In Studio, **Capture message** adds its reference to the current Quick Note. Save the Note, sync Database Notes for text, and run Research Quick Notes for links. On the server, **Save to Notes** links a saved message when the draft is saved in that workspace.
+
+Each conversation travels with its title, state, messages, timestamps, reply links and soft deletions. An ordinary Console deletion waits for Undo to close. **Review workspace Chat changes…** compares competing edits. A missing workspace, changed identity or unsupported turn holds that history. Other conversations can still travel.
+
+This selection covers text histories in workspaces you own, including shared workspaces. Existing server permissions determine who can read a conversation. Workspace Chat v1 supports up to 4,096 messages and 4 MiB of encoded data per thread. Threads with attachments, tool calls, unsupported citation or generation data, or unfinished turns wait for a compatible exchange. Assistant settings, grants and local execution state stay on the originating device.
+
 ## Research Quick Notes
 
 Enable and sync **Database Notes** and **Owned workspaces** with the same personal home on each Chatbook. In the Default workspace, open **Settings → Overview → Research Quick Notes…** and enable it. Run Database Notes sync for text and Quick Notes sync for workspace links and tags. When first linking populated libraries, run both controls again so each can see the Notes imported by the other.
@@ -28,4 +38,4 @@ Quick Notes require a home that can verify its independent Notes deletion ledger
 
 Existing Notes with identical text keep their own identities. A Note explicitly linked to two workspaces shares its title, body and ordinary tags. **Remove link** in a server workspace keeps the Note in the library and its other workspaces. Confirmed **Delete forever** in the Notes library applies to all enrolled replicas, including returning devices.
 
-An unresolved source or message reference holds that workspace’s Quick Notes for review. Sync the relevant sources first. Workspace Chat enrollment is still pending, so Notes with message references stay held. Open **Review Quick Note changes…** to inspect competing edits. Older browser Notes identified only by workspace-name tags remain searchable. Saving a Note in the selected owned workspace establishes an explicit link.
+An unresolved source or message reference holds that workspace’s Quick Notes for review. Sync the relevant sources and Research workspace Chat first. A missing or deleted message cannot establish a link. The Note stays in the library. Open **Review Quick Note changes…** to inspect competing edits. Older browser Notes identified only by workspace-name tags remain searchable. Saving a Note in the selected owned workspace establishes an explicit link.

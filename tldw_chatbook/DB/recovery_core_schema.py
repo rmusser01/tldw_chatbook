@@ -2134,9 +2134,16 @@ CHACHANOTES_V98_SCHEMAS = tuple(
                  key=_installed_schema_order))
     for schema in CHACHANOTES_V97_SCHEMAS
 )
-CHACHANOTES_DICTIONARY_UPDATE_SCHEMA = CHACHANOTES_V98_SCHEMAS[1]
+CHACHANOTES_RESEARCH_CHAT_SQL = _installed_file_migration(
+    Path(__file__).with_name("migrations") / "chachanotes_v98_to_v99_research_chat.sql"
+)
+CHACHANOTES_V99_SCHEMAS = tuple(
+    tuple(sorted(schema + CHACHANOTES_RESEARCH_CHAT_SQL, key=_installed_schema_order))
+    for schema in CHACHANOTES_V98_SCHEMAS
+)
+CHACHANOTES_DICTIONARY_UPDATE_SCHEMA = CHACHANOTES_V99_SCHEMAS[1]
 CORE_SCHEMAS = tuple(
-    (owner, 98, CHACHANOTES_V98_SCHEMAS[0]) if owner == "db.chachanotes.primary" else
+    (owner, 99, CHACHANOTES_V99_SCHEMAS[0]) if owner == "db.chachanotes.primary" else
     (owner, 7, PROMPTS_V7_SCHEMA) if owner == "db.prompts.primary" else
     (owner, 10, MEDIA_V10_SCHEMA) if owner == "db.media.primary" else (owner, version, sql)
     for owner, version, sql in CORE_SCHEMAS
@@ -2192,6 +2199,8 @@ def chachanotes_history(version: int, catalog: tuple[str, ...]) -> str | None:
         return "dev"
     if catalog in CHACHANOTES_CHECKPOINT_SCHEMAS.get(version, ()):
         return "checkpoint"
+    if version == 99 and catalog in CHACHANOTES_V99_SCHEMAS:
+        return "merged"
     if version == 98 and catalog in CHACHANOTES_V98_SCHEMAS:
         return "merged"
     return None

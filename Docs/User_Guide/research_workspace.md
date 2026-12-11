@@ -144,6 +144,17 @@ They are stored in the private Research overlay keyed by the complete qualified
 workspace identity. They are not filesystem roots, canonical memberships,
 uploaded server records, shared content, or cross-device state.
 
+## Workspace Chat
+
+In **Local**, select a saved workspace message to preview it. Use **Previous messages**
+and **More messages** to page through history. To reference the selected message
+in a Note, open **Studio**, choose **Capture message**, and save the Note.
+
+To sync text conversations with your home, first enable and sync **Owned workspaces**
+from Default. Then enable **Settings → Overview → Research workspace Chat…**
+and run it again to exchange messages. Run it before syncing Quick Notes with
+message links. [What syncs and how to review changes](../Development/Owned-workspace-sync.md#research-workspace-chat)
+
 ## Quick Notes
 
 Quick Notes lives in Studio and supports:
@@ -168,18 +179,16 @@ In a server workspace, **Remove link** removes the selected Note from that works
 The Note stays in the library and in any other workspace that links it. If someone
 edited the Note after you opened it, reload it before confirming removal. Older
 servers leave this action disabled. In a local workspace, **Delete** moves the
-library Note to Trash. **Capture message** requires a canonical Grounded Chat
-message.
+library Note to Trash.
 
 To exchange Quick Notes, enable **Database Notes sync** and **Owned workspaces**
 for the same home, then enable **Settings → Overview → Research Quick Notes…**.
 Use the Notes sync control for titles and bodies and the Quick Notes control for
-workspace links and tags. [Setup and recovery](../Development/Owned-workspace-sync.md#research-quick-notes)
+workspace links, tags and message references. [Setup and recovery](../Development/Owned-workspace-sync.md#research-quick-notes)
 
 ## Current limitations
 
-- Grounded Chat is mounted as a separate work area, but persistent grounded
-  messaging belongs to the next implementation phase and Send is not offered.
+- The Workspace Chat pane previews saved text. Use Chat to send new messages.
 - Studio output generators are not yet available. Summary, Flashcards, Quiz,
   Report, Compare Sources, and the extended output set remain future phases;
   this screen does not advertise working generation buttons.
