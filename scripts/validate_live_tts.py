@@ -529,7 +529,7 @@ def setup_environment(root: Path) -> None:
         OSError: Private directories cannot be created."""
     for name in ("KOKORO_MODEL_PATH", "KOKORO_VOICES_PATH"):
         os.environ.pop(name, None)
-    for name in ("profile", "data", "cache", "audio", "blends"):
+    for name in ("profile", "data", "cache", "audio"):
         (root / name).mkdir(mode=0o700, exist_ok=True)
     os.environ.update(
         {
@@ -663,7 +663,6 @@ async def run_live(args: argparse.Namespace, evidence: dict) -> None:
         "default_speed": args.speed,
         "KOKORO_USE_ONNX": args.engine == "onnx",
         "KOKORO_DEVICE_DEFAULT": args.device,
-        "KOKORO_VOICE_BLENDS_DIR": str(root / "blends"),
     }
     assets = [args.model]
     if args.engine == "pytorch":

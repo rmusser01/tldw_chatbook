@@ -37,9 +37,6 @@ from tldw_chatbook.Event_Handlers.STTS_Events.stts_events import (
 from tldw_chatbook.TTS import TTSPreferencesSnapshot, get_tts_service
 from tldw_chatbook.TTS.audio_cpp_config import AudioCppConfig
 from tldw_chatbook.TTS.legacy_catalogs import LEGACY_DEFAULT_VOICES, LEGACY_VOICE_OPTIONS
-from tldw_chatbook.TTS.voice_blend_paths import (
-    kokoro_ui_blend_file,
-)
 from tldw_chatbook.Third_Party.textual_fspicker import Filters
 from tldw_chatbook.Utils.log_sanitizer import redact_user_paths
 from tldw_chatbook.Widgets.enhanced_file_picker import (

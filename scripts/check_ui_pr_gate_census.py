@@ -1617,11 +1617,11 @@ MINIMUM_FILES = 3192
 # Folder files layout and the PR-edited Folder files files. The floor is the
 # measured entry count.
 MINIMUM_FILES = 3207
-# Kokoro voice mixer task 6: register the mix picker tests at the tail.
+# TASK-45821 (Kokoro voice mixer, task 6): register the mix picker tests at the tail.
 MINIMUM_FILES = 3188
-# Kokoro voice mixer task 7: register the mixer view and model tests at the tail.
+# TASK-45821 (Kokoro voice mixer, task 7): register the mixer view and model tests at the tail.
 MINIMUM_FILES = 3190
-# Kokoro voice mixer task 8: register the mixer navigation tests at the tail.
+# TASK-45821 (Kokoro voice mixer, task 8): register the mixer navigation tests at the tail.
 MINIMUM_FILES = 3191
 
 
@@ -1641,8 +1641,8 @@ MINIMUM_FILES = 3217
 # TASK-34000.34 (2026-12-13): lane the four Search/RAG polish Pilots from
 # PR #4184 (merged); 3217 + 4.
 MINIMUM_FILES = 3221
-# Kokoro voice mixer (spec 2026-12-10, task 6; re-counted on dev dbac09a11f: 3221 + 1).
-MINIMUM_FILES = 3222
+# TASK-45821 (Kokoro voice mixer, tasks 6-8; re-counted on dev dbac09a11f: 3221 + 4).
+MINIMUM_FILES = 3225
 def read_census(path: Path) -> list[str]:
     """Read the census, dropping comments and blank lines.
 
