@@ -77,6 +77,20 @@ class ConsoleLibraryDestinationRuntimeState:
     owner_message_id: str | None = None
 
 
+def fingerprint_console_provider_endpoint(provider: str, endpoint: str | None) -> str:
+    """Fingerprint an endpoint path without admitting credentialed URLs."""
+    if not provider or not endpoint or "?" in endpoint or "#" in endpoint:
+        return ""
+    from .console_project_instructions import fingerprint_provider_destination
+
+    try:
+        if urlsplit(endpoint).username is not None:
+            return ""
+        return fingerprint_provider_destination(provider, endpoint)
+    except ValueError:
+        return ""
+
+
 def resolve_console_destination(
     resolution: ConsoleProviderResolution,
 ) -> ConsoleResolvedDestination:
@@ -86,13 +100,22 @@ def resolve_console_destination(
         resolution: Provider readiness result after effective endpoint resolution.
 
     Returns:
-        A credential-free destination containing only normalized origin identity.
+        A credential-free origin and, when verified, a live endpoint fingerprint.
     """
     provider = (
         resolution.provider if isinstance(resolution.provider, str) else "unknown"
     )
     model = resolution.model if isinstance(resolution.model, str) else None
     destination = _resolve_origin_destination(resolution, provider, model)
+    execution_key = getattr(resolution, "execution_key", "")
+    if execution_key and destination.endpoint_identity != _UNKNOWN_ENDPOINT_IDENTITY:
+        selected_provider = getattr(resolution, "selected_provider", "") or provider
+        destination = replace(
+            destination,
+            history_disclosure_fingerprint=fingerprint_console_provider_endpoint(
+                f"{selected_provider}\0{execution_key}", resolution.base_url
+            ),
+        )
     return _with_durable_continuation(destination, resolution)
 
 

@@ -3,7 +3,7 @@ id: TASK-38933
 title: Explicitly keep side-chat answers as notes or parent drafts
 status: Done
 created_date: 2026-11-05 16:08
-updated_date: 2026-12-10 16:20
+updated_date: 2026-12-11 02:03
 labels:
 - console
 - side-chat
@@ -48,6 +48,7 @@ ADR required: yes
 ADR path: backlog/decisions/068-console-text-selection-and-annotations.md (accepted amendment)
 Reason: Explicitly transfer ephemeral output into existing Notes and draft owners.
 Reuse the Notes writer and draft owner. Test retention, partials, failures and duplicate activation.
+PR #4071 review follow-up. Enforce the existing ADR-068 source and destination checks through the navigation queue and at screen ownership transfer. Cover a saved-note request whose origin changes during navigation, including the existing retry handoff.
 <!-- SECTION:PLAN:END -->
 
 ## Definition of Done
@@ -61,4 +62,5 @@ Reuse the Notes writer and draft owner. Test retention, partials, failures and d
 
 <!-- SECTION:IMPLEMENTATION_NOTES:BEGIN -->
 Added Create Note, Create+Go to Note and Add to parent draft for complete and partial answers. The existing selection-note worker writes the exact displayed answer with side-question provenance and returns its SQLite note ID. The originating composer appends an undoable edit while preserving staged attachments and existing text. Destination changes, preview-only dismissal, duplicate actions, late completion and navigation are covered in mounted and SQLite tests. Updated Console guide and chat-pipeline architecture per amended ADR-068 (backlog/decisions/068-console-text-selection-and-annotations.md). Verification: 151 targeted tests passed, including both UI entry points, the independent main stream, modal ownership and SQLite Notes. Ruff passed on the edited lines and new files. All repository preflight checks passed.
+PR #4071 independent review follow-up. The existing source and Notes authority checks now follow Create+Go to Note and its retry through queued navigation and the final screen switch. A changed source leaves the note saved and reports the receipt. A changed endpoint path revokes retention even when the displayed origin stays the same. The combined run passed 135 targeted tests, including the new delayed-navigation and retention regressions. Targeted Ruff and repository preflight passed.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->

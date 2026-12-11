@@ -176,6 +176,13 @@ class NavigateToScreen(Message):
         self._target_ownership_committed = False
 
     @property
+    def ordinary_source_guard(self) -> Callable[[], bool] | None:
+        """Return the liveness check for routes without inspection admission."""
+        if self.require_character_inspection_admission:
+            return None
+        return self.is_current
+
+    @property
     def target_ownership_committed(self) -> bool:
         """Whether the destination has synchronously taken the Textual stack."""
         return self._target_ownership_committed
