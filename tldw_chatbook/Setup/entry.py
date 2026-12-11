@@ -77,56 +77,124 @@ def coerce_wizard_flag(raw: Any) -> bool:
     return False
 
 
-def _is_real_provider_api_key(value: Any) -> bool:
-    """Return the shared canonical provider-credential validity decision."""
-    from tldw_chatbook.config import is_valid_provider_api_key
-
-    return is_valid_provider_api_key(value)
+#: How a provider became usable: its own stored key, an exported variable, or
+#: (keyless providers only) an endpoint the user set up.
+ProviderUse = Literal["stored", "environment", "endpoint"]
 
 
-def any_provider_configured(
-    app_config: Mapping[str, object], environ: Mapping[str, str]
+def _keyless_endpoint_is_the_users(
+    app_config: Mapping[str, object], table_name: str, provider_key: str
 ) -> bool:
-    """Return True when any provider has a real, user-supplied credential.
+    """Whether a keyless provider's endpoint is the user's, not the template's.
 
-    Walks the NESTED ``app_config["api_settings"]`` dict. Do not replace this
-    with config.get_detected_api_providers(): that helper matches
-    "api_settings.<p>" as a top-level key and always returns [].
-
-    Deliberately does NOT check endpoint-URL keys (api_url, api_base_url,
-    etc.). UAT incident: the shipped config.toml template (config.py's
-    CONFIG_TOML_CONTENT) pre-populates roughly a dozen [api_settings.*]
-    blocks with default local-server endpoint URLs -- llama.cpp
-    http://localhost:8080, Ollama, vLLM, the HuggingFace router, and more --
-    on EVERY fresh install, none of them entered by the user. Counting those
-    template defaults as "configured" made a truly fresh install
-    indistinguishable from an already-configured one, so the wizard never
-    auto-offered in the real app (confirmed live via tmux UAT; every
-    existing unit test used a synthetic config and missed it because none
-    reproduced the template's baked-in endpoint defaults).
-
-    Consequence accepted deliberately: a user who has hand-configured a
-    local endpoint only (no API key at all) will still get exactly ONE
-    auto-offer of the wizard. Skipping it persists ``setup_completed``, so
-    it never re-offers -- the same one-time-then-never-again behavior the
-    upgrader path already relies on.
+    Reuses the two decisions dev already makes, so no second template rule
+    exists: setup provenance (``[provider_setup] confirmed.<key>``, written by
+    every provider save, with a value-vs-template fallback for configs written
+    before it existed) and the template-sample marker, which counts only while
+    the table still holds the sample's values (owner ruling 2026-11-05,
+    "Values decide").
     """
+    from tldw_chatbook.Chat.console_session_settings import (
+        provider_holds_template_sample_values,
+        provider_is_template_sample,
+    )
+    from tldw_chatbook.Chat.provider_setup_persistence import (
+        provider_setup_is_explicitly_configured,
+    )
+
+    try:
+        if not provider_setup_is_explicitly_configured(app_config, table_name):
+            return False
+    except ValueError:  # a table persistence does not own: never the user's setup
+        return False
+    return not (
+        provider_is_template_sample(app_config, provider_key)
+        and provider_holds_template_sample_values(app_config, provider_key)
+    )
+
+
+def _chat_provider_use(
+    app_config: Mapping[str, object],
+    table_name: object,
+    settings: object,
+    environ: Mapping[str, str],
+) -> tuple[ProviderUse, str | None] | None:
+    """How one ``[api_settings.*]`` table makes its provider usable, if it does.
+
+    Returns:
+        ``(use, env_var)``, where ``env_var`` names the exported variable for
+        an ``"environment"`` use and is None otherwise; None when the table
+        does not make its provider usable.
+    """
+    if not isinstance(table_name, str) or not isinstance(settings, Mapping):
+        return None
+    from tldw_chatbook.Chat.provider_readiness import (
+        provider_config_key,
+        resolve_provider_credential,
+    )
+    from tldw_chatbook.provider_registry import KEYLESS_PROVIDER_KEYS
+
+    provider_key = provider_config_key(table_name)
+    credential, source, env_var = resolve_provider_credential(
+        provider_key, settings, environ=environ
+    )
+    if credential is not None:
+        if source is not None and source.startswith("env:"):
+            return "environment", env_var
+        return "stored", None
+    if provider_key in KEYLESS_PROVIDER_KEYS and _keyless_endpoint_is_the_users(
+        app_config, table_name, provider_key
+    ):
+        return "endpoint", None
+    return None
+
+
+def _chat_provider_uses(
+    app_config: Mapping[str, object], environ: Mapping[str, str]
+) -> list[tuple[ProviderUse, str | None]]:
     api_settings = app_config.get("api_settings")
     if not isinstance(api_settings, Mapping):
-        return False
-    for settings in api_settings.values():
-        if not isinstance(settings, Mapping):
-            continue
-        if _is_real_provider_api_key(settings.get("api_key")):
-            return True
-        env_var = settings.get("api_key_env_var")
-        if (
-            isinstance(env_var, str)
-            and env_var.strip()
-            and _is_real_provider_api_key(environ.get(env_var.strip()))
-        ):
-            return True
-    return False
+        return []
+    uses = (
+        _chat_provider_use(app_config, name, settings, environ)
+        for name, settings in api_settings.items()
+    )
+    return [use for use in uses if use is not None]
+
+
+def has_usable_chat_provider(
+    app_config: Mapping[str, object], environ: Mapping[str, str]
+) -> bool:
+    """Whether at least one chat provider is usable (spec D7, §4.2).
+
+    The one setup entry predicate: the boot offer, the Summary step's Provider
+    row and, later, the dashboard-or-corridor choice all ask it. A provider is
+    usable when either:
+
+    - its credential resolves through the runtime's own resolver
+      (``provider_readiness.resolve_provider_credential``: it honours
+      ``credential_source`` and the provider's default variable name, and
+      refuses placeholders and ``enc:`` ciphertext); or
+    - it is keyless and its endpoint is the user's: setup provenance says the
+      user saved it, and it is not a template sample still holding the
+      sample's values.
+
+    Template values never count. Every profile carries the template's
+    ``[api_settings.*]`` tables, with about a dozen local endpoints and a
+    placeholder Google key; counting those made a fresh install look
+    configured, so the wizard was never offered (UAT incident behind the old
+    ``any_provider_configured``). Walks the NESTED ``api_settings`` dict; do
+    not use ``config.get_detected_api_providers()``, which matches
+    ``"api_settings.<p>"`` as a top-level key and always returns [].
+
+    Args:
+        app_config: The live app configuration.
+        environ: The environment the runtime resolves variables from.
+
+    Returns:
+        True when any provider is usable.
+    """
+    return bool(_chat_provider_uses(app_config, environ))
 
 
 def _wizard_flag(app_config: Mapping[str, object], key: str) -> bool:
@@ -144,7 +212,7 @@ def should_offer_wizard(
         return False
     if _wizard_flag(app_config, SETUP_COMPLETED_KEY):
         return False
-    return not any_provider_configured(app_config, environ)
+    return not has_usable_chat_provider(app_config, environ)
 
 
 #: TASK-21147 (UAT E-1): one-time acknowledgement flag for env-key installs.
@@ -162,11 +230,16 @@ def env_keys_that_silenced_first_run(
     setup wizard (voice, tools, key encryption) exists. This names the
     vars so the app can say so exactly once.
 
+    TASK-34100.20: it reads providers exactly as ``has_usable_chat_provider``
+    (the offer gate) does, so it names only variables a provider actually
+    resolves, its default variable name included.
+
     Returns:
         The env var names (deduplicated, config order) to mention, or ()
         when no notice is due: setup was started/completed, the notice was
-        already shown, an INLINE config key exists (that user actively
-        configured the app), or no env credential is present.
+        already shown, something other than an exported variable made a
+        provider usable (a stored key or a saved keyless endpoint: that user
+        actively configured the app), or no env credential is present.
     """
     if _wizard_flag(app_config, SETUP_STARTED_KEY):
         return ()
@@ -174,22 +247,11 @@ def env_keys_that_silenced_first_run(
         return ()
     if _wizard_flag(app_config, ENV_KEY_NOTICE_KEY):
         return ()
-    api_settings = app_config.get("api_settings")
-    if not isinstance(api_settings, Mapping):
-        return ()
     names: list[str] = []
-    for settings in api_settings.values():
-        if not isinstance(settings, Mapping):
-            continue
-        if _is_real_provider_api_key(settings.get("api_key")):
+    for use, env_var in _chat_provider_uses(app_config, environ):
+        if use != "environment" or env_var is None:
             return ()
-        env_var = settings.get("api_key_env_var")
-        if (
-            isinstance(env_var, str)
-            and env_var.strip()
-            and _is_real_provider_api_key(environ.get(env_var.strip()))
-        ):
-            names.append(env_var.strip())
+        names.append(env_var)
     return tuple(dict.fromkeys(names))
 
 

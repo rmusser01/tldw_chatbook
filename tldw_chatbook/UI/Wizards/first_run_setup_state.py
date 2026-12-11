@@ -4,12 +4,11 @@ No Textual imports, no I/O — every function is a pure transform over the
 in-memory app config, mirroring Chat/console_onboarding_state.py. The wizard
 Screen owns rendering and persistence; this module owns every decision.
 
-Note on ``any_provider_configured``: it checks api_key / api_key_env_var
-only, never endpoint-URL keys (api_url, api_base_url, ...). See that
-function's docstring for the UAT incident that made endpoint-checking
-actively wrong -- the shipped config.toml template ships ~12 default
-[api_settings.*] endpoint URLs, which made every fresh install look
-"configured" and the wizard never auto-offered.
+TASK-34100.20: the tracks, the setup draft and the entry predicates
+(including ``has_usable_chat_provider``, the one "is a chat provider usable"
+decision) live in the Textual-free setup core, ``tldw_chatbook/Setup/``, and
+are re-exported here. Importing this module still loads Textual (through
+``UI/__init__.py``), so new non-UI readers import from ``Setup/`` directly.
 """
 
 from __future__ import annotations
@@ -47,16 +46,15 @@ from tldw_chatbook.Setup.entry import (
     _SETUP_DRAFT_FIELD_TYPES as _SETUP_DRAFT_FIELD_TYPES,
     _canonical_setup_draft_size as _canonical_setup_draft_size,
     _contains_secret_field_name as _contains_secret_field_name,
-    _is_real_provider_api_key as _is_real_provider_api_key,
     _mapping_contains_secret_key as _mapping_contains_secret_key,
     _normalized_field_name as _normalized_field_name,
     _validated_setup_draft as _validated_setup_draft,
     _without_retired_draft_parts as _without_retired_draft_parts,
     _wizard_flag as _wizard_flag,
-    any_provider_configured as any_provider_configured,
     build_setup_draft_mutation as build_setup_draft_mutation,
     coerce_wizard_flag as coerce_wizard_flag,
     env_keys_that_silenced_first_run as env_keys_that_silenced_first_run,
+    has_usable_chat_provider as has_usable_chat_provider,
     read_setup_draft as read_setup_draft,
     setup_draft_checkpoint as setup_draft_checkpoint,
     setup_recovery_action as setup_recovery_action,
@@ -96,8 +94,6 @@ _ENDPOINT_REQUIRED_PROVIDER_KEYS = frozenset(
 )
 _UNSAFE_TEXT_CATEGORIES = frozenset({"Cc", "Cf", "Cs"})
 _ENV_VAR_PATTERN = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,127}")
-
-_PLACEHOLDER_MARKERS = ("<", ">")
 
 FirstRunCredentialSource = Literal["none", "draft", "environment", "stored"]
 FirstRunSummaryAction = Literal[
@@ -976,161 +972,11 @@ def build_first_run_summary_actions(
     return primary, "explore_home", "review_settings"
 
 
+def _is_real_provider_api_key(value: Any) -> bool:
+    """Return the shared canonical provider-credential validity decision."""
+    from tldw_chatbook.config import is_valid_provider_api_key
 
-def _is_real_secret(value: Any) -> bool:
-    """A non-empty string that is not a generic template placeholder."""
-    if not isinstance(value, str) or not value.strip():
-        return False
-    stripped = value.strip()
-    return not (
-        stripped.startswith(_PLACEHOLDER_MARKERS[0])
-        and stripped.endswith(_PLACEHOLDER_MARKERS[1])
-    )
-
-
-
-def _api_settings_entry_for_provider(
-    app_config: Mapping[str, object], provider_value: str
-) -> Mapping[str, object]:
-    """The ``api_settings.<key>`` block matching ``provider_value``, or ``{}``.
-
-    ``api_settings`` is always keyed by the raw provider_key form (e.g.
-    "openai", "llama_cpp" -- see the ``[api_settings.*]`` headings in
-    config.py's ``CONFIG_TOML_CONTENT``), which is also the exact form
-    ``ProviderStep._display_value_for`` persists into
-    ``chat_defaults.provider``. Comparing case-insensitively is a small
-    extra safety margin (costs nothing, and the shipped template's OWN
-    default ``chat_defaults.provider = "OpenAI"`` happens to use the
-    capitalized display form rather than the wizard's raw-key form --
-    matching case-insensitively doesn't change the outcome there, since
-    ``[api_settings.openai]`` carries no endpoint field at all, but it keeps
-    this helper from silently depending on that particular template detail
-    staying inconsistent).
-    """
-    if not provider_value:
-        return {}
-    api_settings = app_config.get("api_settings")
-    if not isinstance(api_settings, Mapping):
-        return {}
-    target = provider_value.strip().lower()
-    for key, settings in api_settings.items():
-        if str(key).strip().lower() == target and isinstance(settings, Mapping):
-            return settings
-    return {}
-
-
-def _summary_key_counts(
-    settings: Mapping[str, object], environ: Mapping[str, str]
-) -> bool:
-    """``any_provider_configured``'s per-provider test, under ``credential_source``.
-
-    ``"none"`` counts nothing, ``"stored"`` only the table's key,
-    ``"environment"`` only the variable it names; unset, either (the offer
-    gate's rule, with no default variable added).
-    """
-    from tldw_chatbook.Chat.provider_readiness import (
-        configured_provider_credential_source,
-    )
-
-    source = configured_provider_credential_source(settings)
-    if source == "none":
-        return False
-    if source != "environment" and _is_real_provider_api_key(settings.get("api_key")):
-        return True
-    if source == "stored":
-        return False
-    env_var = settings.get("api_key_env_var")
-    return (
-        isinstance(env_var, str)
-        and bool(env_var.strip())
-        and _is_real_provider_api_key(environ.get(env_var.strip()))
-    )
-
-
-def provider_summary_configured(
-    app_config: Mapping[str, object], environ: Mapping[str, str]
-) -> bool:
-    """Whether the Summary step's Provider row should read configured (✓).
-
-    Deliberately more permissive than ``any_provider_configured`` (the
-    auto-offer gate, used as-is by ``should_offer_wizard``): a real inline
-    ``api_key`` or resolved env var counts here exactly as it does there,
-    but this row ALSO counts a bare endpoint (``api_url``/``api_base_url``,
-    no key at all) for the provider named by ``chat_defaults.provider`` --
-    something ``any_provider_configured`` intentionally ignores (see its
-    own docstring).
-
-    Why the extra case is needed. The wizard's own one-click "Use this
-    server" path (``ProviderStep._on_use_detected`` ->
-    ``build_provider_commit``) commits an ``api_url`` with NO ``api_key`` at
-    all -- exactly the shape ``any_provider_configured`` was written to
-    ignore. Reusing that helper verbatim for this row made the wizard's own
-    one-click commit render "no credentials or endpoint" immediately after
-    the user finished that exact flow on this exact screen.
-
-    Why not just "any api_settings endpoint is present": the shipped
-    config.toml template pre-populates roughly a dozen ``[api_settings.*]``
-    blocks with default local-server endpoint URLs (llama.cpp, Ollama,
-    vLLM, ...) on every fresh install, none of them touched by the user.
-    Blanket-scanning every provider's endpoint would resurrect exactly the
-    bug ``any_provider_configured``'s docstring describes, and would ALSO
-    leak cross-provider: a user who selects Anthropic and enters no key
-    would still see ✓ purely because some OTHER, untouched provider's
-    default endpoint (e.g. llama_cpp) happens to sit in the same config.
-    Scoping the endpoint check to ONLY the provider named by
-    ``chat_defaults.provider`` (which the wizard always writes, in the raw
-    provider_key form, whenever ``ProviderStep.commit()`` runs -- see
-    ``invalidate_model_for_provider_change``) avoids that leak: the
-    template's own default for that key is "OpenAI", a cloud provider whose
-    ``[api_settings.openai]`` block carries no endpoint field at all, so an
-    untouched template can never accidentally satisfy this check through
-    its own baked-in provider value.
-
-    Why also require ``first_run.setup_started``/``setup_completed``: belt
-    and suspenders, and the literal "did the wizard actually do this"
-    signal -- the wizard sets ``setup_started`` in the live app_config the
-    moment it mounts (``FirstRunSetupWizard.on_mount`` ->
-    ``_persist_started_flag``), before any step commits anything, and the
-    shipped template never ships a ``[first_run]`` section at all. In
-    practice this flag is already true for every real Summary render (the
-    step cannot be reached before the wizard has mounted), so the
-    chat_defaults-keyed scoping above is what actually prevents the
-    cross-provider leak; this flag's job is to keep a synthetic/pristine
-    ``app_config`` (e.g. a hand-built dict in a unit test, or any future
-    caller that evaluates this outside of a live wizard run) from ever
-    reading ✓ off endpoint state alone.
-
-    Known limitation, accepted deliberately (same shape
-    ``any_provider_configured`` already accepts for its own narrower case):
-    a user who reruns the wizard on a config that already has
-    ``setup_completed=True`` from a prior full run, then backs out of
-    Provider without touching it this time, will still see this row read
-    off whatever endpoint survives from that earlier run for whatever
-    provider is currently named in ``chat_defaults.provider``.
-
-    Review RR1-01 (TASK-34100.13): unlike the offer gate, a key counts here
-    only where the provider's own ``credential_source`` allows it, as
-    readiness and the Speech row resolve it. ``credential_source = "stored"``
-    with nothing stored read "✓ Provider" off an environment key the send
-    never uses, directly above the Speech row's "no OpenAI key is available".
-    """
-    api_settings = app_config.get("api_settings")
-    if isinstance(api_settings, Mapping) and any(
-        isinstance(settings, Mapping) and _summary_key_counts(settings, environ)
-        for settings in api_settings.values()
-    ):
-        return True
-    if not (
-        _wizard_flag(app_config, SETUP_STARTED_KEY)
-        or _wizard_flag(app_config, SETUP_COMPLETED_KEY)
-    ):
-        return False
-    provider_value = str(_section(app_config, "chat_defaults").get("provider") or "")
-    settings = _api_settings_entry_for_provider(app_config, provider_value)
-    return _is_real_secret(settings.get("api_url")) or _is_real_secret(
-        settings.get("api_base_url")
-    )
-
+    return is_valid_provider_api_key(value)
 
 
 @dataclass(frozen=True, slots=True)
@@ -1910,11 +1756,10 @@ def build_summary_rows(
         Ordered tuple of SummaryRow for the Summary step to render.
     """
     prefill = read_wizard_prefill(app_config)
-    # F2 fix: this row uses provider_summary_configured, NOT
-    # any_provider_configured (the auto-offer gate) -- see that function's
-    # docstring for why the two deliberately disagree on a bare, wizard-
-    # committed endpoint (the one-click "Use this server" path).
-    provider_ok = provider_summary_configured(app_config, environ)
+    # TASK-34100.20 AC#4: the one predicate. It counts the wizard's one-click
+    # "Use this server" save (F2) through setup provenance, never a template
+    # endpoint, and with or without a default model (Model skipped).
+    provider_ok = has_usable_chat_provider(app_config, environ)
     from tldw_chatbook.Agents.plain_chat_tool_surface import (
         summarize_tool_surface,
         tool_surface_detail,
@@ -2014,7 +1859,7 @@ def build_summary_rows(
     # [transcription] template always defaults to faster-whisper (or a
     # platform MLX provider) with model "distil-large-v3", which are never
     # blank, so a naive "model_id is set" check would resurrect the exact
-    # template-poisoning bug any_provider_configured's own docstring warns
+    # template-poisoning bug has_usable_chat_provider's docstring warns
     # about.
     from tldw_chatbook.UI.Wizards.first_run_speech_step_state import (
         read_speech_prefill,

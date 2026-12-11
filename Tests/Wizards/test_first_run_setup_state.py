@@ -10,8 +10,8 @@ import pytest
 
 from tldw_chatbook.UI.Wizards import first_run_setup_state as setup_state
 from tldw_chatbook.UI.Wizards.first_run_setup_state import (
-    any_provider_configured,
     coerce_wizard_flag,
+    has_usable_chat_provider,
     should_offer_wizard,
     should_show_resume_toast,
 )
@@ -90,25 +90,28 @@ class TestCoerceWizardFlag:
         assert coerce_wizard_flag({}) is False
 
 
-class TestAnyProviderConfigured:
+class TestHasUsableChatProvider:
+    """TASK-34100.20 AC#4: the one predicate (it replaced any_provider_configured;
+    Tests/Wizards/test_setup_usable_chat_provider.py holds the template cases)."""
+
     def test_empty_config_is_unconfigured(self):
-        assert any_provider_configured(_config(), {}) is False
+        assert has_usable_chat_provider(_config(), {}) is False
 
     def test_placeholder_key_does_not_count(self):
         cfg = _config(api_settings={"openai": {"api_key": "<API_KEY_HERE>"}})
-        assert any_provider_configured(cfg, {}) is False
+        assert has_usable_chat_provider(cfg, {}) is False
 
     def test_real_inline_key_counts(self):
         cfg = _config(api_settings={"openai": {"api_key": "sk-real"}})
-        assert any_provider_configured(cfg, {}) is True
+        assert has_usable_chat_provider(cfg, {}) is True
 
     def test_env_var_present_counts(self):
         cfg = _config(api_settings={"openai": {"api_key_env_var": "OPENAI_API_KEY"}})
-        assert any_provider_configured(cfg, {"OPENAI_API_KEY": "sk-x"}) is True
+        assert has_usable_chat_provider(cfg, {"OPENAI_API_KEY": "sk-x"}) is True
 
     def test_env_var_declared_but_unset_does_not_count(self):
         cfg = _config(api_settings={"openai": {"api_key_env_var": "OPENAI_API_KEY"}})
-        assert any_provider_configured(cfg, {}) is False
+        assert has_usable_chat_provider(cfg, {}) is False
 
     def test_template_default_endpoint_urls_do_not_count(self):
         """UAT regression: the shipped config.toml template (config.py's
@@ -118,9 +121,11 @@ class TestAnyProviderConfigured:
         them entered by the user. Counting an endpoint URL as "configured"
         therefore made a truly fresh install look configured and the wizard
         never auto-offered in the real app (confirmed live via tmux UAT).
-        An endpoint alone (no real key) must NOT count."""
-        cfg = _config(api_settings={"llama_cpp": {"api_url": "http://127.0.0.1:8080"}})
-        assert any_provider_configured(cfg, {}) is False
+        A template endpoint alone (no real key, no setup provenance) must NOT
+        count. TASK-34100.20: the template's own value here -- an endpoint the
+        user set up does count now (see test_setup_usable_chat_provider.py)."""
+        cfg = _config(api_settings={"llama_cpp": {"api_url": "http://localhost:8080"}})
+        assert has_usable_chat_provider(cfg, {}) is False
 
 
 class TestShouldOfferWizard:
@@ -1524,7 +1529,6 @@ class TestSectionAllowlist:
 
 from tldw_chatbook.UI.Wizards.first_run_setup_state import (
     build_summary_rows,
-    provider_summary_configured,
     read_provider_secret_presence,
     read_wizard_prefill,
 )
@@ -1775,14 +1779,16 @@ class TestSummaryRows:
     def test_provider_row_checks_for_one_click_local_server_commit(self):
         """F2 regression: the wizard's own one-click "Use this server" path
         (ProviderStep._on_use_detected -> build_provider_commit) commits an
-        api_url with NO api_key at all -- any_provider_configured (the
-        auto-offer gate) deliberately never counts that. Reusing it verbatim
-        for the SUMMARY row made the wizard's own one-click commit render
-        "no credentials or endpoint" immediately after the user finished
-        that exact flow."""
+        api_url with NO api_key at all. The old key-only offer gate never
+        counted that, and reusing it for the SUMMARY row made the wizard's own
+        one-click commit render "no credentials or endpoint" immediately after
+        the user finished that exact flow. TASK-34100.20: the save's setup
+        provenance ([provider_setup] confirmed) is what counts, even at the
+        template's own address."""
         cfg = {
-            "api_settings": {"llama_cpp": {"api_url": "http://127.0.0.1:8080"}},
+            "api_settings": {"llama_cpp": {"api_url": "http://localhost:8080"}},
             "chat_defaults": {"provider": "llama_cpp", "model": ""},
+            "provider_setup": {"confirmed": {"llama_cpp": True}},
             "first_run": {"setup_started": True},
         }
         rows = {
@@ -1796,7 +1802,7 @@ class TestSummaryRows:
         template's defaults (chat_defaults.provider="OpenAI", no first_run
         section at all, no api_key anywhere) must still show unconfigured --
         the fix must not resurrect the exact "poisoned by the always-present
-        default" bug any_provider_configured itself was written to avoid.
+        default" bug the old offer gate was written to avoid.
         See TestFreshTemplateSummaryRow in test_first_run_setup_integration.py
         for the same claim against the REAL generated template file."""
         cfg = {
@@ -1810,14 +1816,15 @@ class TestSummaryRows:
         assert rows["Provider"].ok is False
 
     def test_provider_row_endpoint_ignored_without_wizard_involvement(self):
-        """A bare endpoint sitting in api_settings, matching chat_defaults.provider,
-        does NOT count on its own -- only combined with the wizard's own
-        setup_started/setup_completed flag (see provider_summary_configured's
-        docstring for why that flag is the chosen "the wizard did this"
-        signal)."""
+        """The template's endpoint sitting in api_settings, matching
+        chat_defaults.provider, does NOT count on its own. TASK-34100.20: setup
+        provenance (or a value the user changed) is the "the user did this"
+        signal now, not the wizard's started flag, so the fixture holds the
+        template's own address."""
         cfg = {
-            "api_settings": {"llama_cpp": {"api_url": "http://127.0.0.1:8080"}},
+            "api_settings": {"llama_cpp": {"api_url": "http://localhost:8080"}},
             "chat_defaults": {"provider": "llama_cpp", "model": ""},
+            "first_run": {"setup_started": True},
         }
         rows = {
             row.label: row
@@ -1834,7 +1841,7 @@ class TestSummaryRows:
         cfg = {
             "api_settings": {
                 "anthropic": {"api_key_env_var": "ANTHROPIC_API_KEY"},
-                "llama_cpp": {"api_url": "http://127.0.0.1:8080"},
+                "llama_cpp": {"api_url": "http://localhost:8080"},
             },
             "chat_defaults": {"provider": "anthropic", "model": ""},
             "first_run": {"setup_started": True},
@@ -1866,7 +1873,7 @@ class TestSpeechSummaryRow:
         (or a platform MLX provider) and default_model="distil-large-v3" on
         every fresh install -- neither is ever blank. Reading "configured"
         off model_id alone would resurrect the exact template-poisoning bug
-        any_provider_configured's own docstring warns about."""
+        has_usable_chat_provider's docstring warns about."""
         from tldw_chatbook.UI.Wizards.first_run_setup_state import ROW_DEFAULT
 
         cfg = {
@@ -2149,42 +2156,48 @@ class TestVoiceSummaryRow:
 
 
 class TestProviderSummaryConfigured:
-    """Unit coverage for the pure helper directly, isolated from the rest of
-    build_summary_rows' row-building."""
+    """The Summary row's predicate, isolated from the rest of build_summary_rows.
+
+    TASK-34100.20 AC#4: the row asks has_usable_chat_provider (it replaced
+    provider_summary_configured).
+    """
 
     def test_inline_key_counts_same_as_the_offer_gate(self):
         cfg = {"api_settings": {"openai": {"api_key": "sk-real"}}}
-        assert provider_summary_configured(cfg, {}) is True
+        assert has_usable_chat_provider(cfg, {}) is True
 
     def test_env_var_counts_same_as_the_offer_gate(self):
         cfg = {"api_settings": {"openai": {"api_key_env_var": "OPENAI_API_KEY"}}}
-        assert provider_summary_configured(cfg, {"OPENAI_API_KEY": "sk-x"}) is True
+        assert has_usable_chat_provider(cfg, {"OPENAI_API_KEY": "sk-x"}) is True
 
     def test_one_click_endpoint_commit_counts(self):
         cfg = {
-            "api_settings": {"llama_cpp": {"api_url": "http://127.0.0.1:8080"}},
+            "api_settings": {"llama_cpp": {"api_url": "http://localhost:8080"}},
             "chat_defaults": {"provider": "llama_cpp"},
+            "provider_setup": {"confirmed": {"llama_cpp": True}},
             "first_run": {"setup_started": True},
         }
-        assert provider_summary_configured(cfg, {}) is True
+        assert has_usable_chat_provider(cfg, {}) is True
 
-    def test_completed_flag_also_counts(self):
+    def test_completed_flag_is_not_the_signal(self):
+        """The template endpoint stays the template's, flag or no flag."""
         cfg = {
-            "api_settings": {"llama_cpp": {"api_url": "http://127.0.0.1:8080"}},
+            "api_settings": {"llama_cpp": {"api_url": "http://localhost:8080"}},
             "chat_defaults": {"provider": "llama_cpp"},
             "first_run": {"setup_completed": True},
         }
-        assert provider_summary_configured(cfg, {}) is True
+        assert has_usable_chat_provider(cfg, {}) is False
 
-    def test_endpoint_without_either_wizard_flag_does_not_count(self):
+    def test_an_unconfirmed_save_does_not_count(self):
         cfg = {
             "api_settings": {"llama_cpp": {"api_url": "http://127.0.0.1:8080"}},
             "chat_defaults": {"provider": "llama_cpp"},
+            "provider_setup": {"confirmed": {"llama_cpp": False}},
         }
-        assert provider_summary_configured(cfg, {}) is False
+        assert has_usable_chat_provider(cfg, {}) is False
 
     def test_pristine_config_does_not_count(self):
-        assert provider_summary_configured({}, {}) is False
+        assert has_usable_chat_provider({}, {}) is False
 
 
 class TestSummaryThreeState:
