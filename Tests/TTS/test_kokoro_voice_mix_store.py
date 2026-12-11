@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 
 import pytest
+from loguru import logger
 
 from tldw_chatbook.TTS import kokoro_voice_mix_store as store_mod
 from tldw_chatbook.TTS.kokoro_voice_mix import STARTER_MIXES, KokoroMixError, MixTerm
@@ -321,3 +322,17 @@ def test_unique_mix_name_long_base_cut_at_space_is_trimmed():
     s = upsert_mix(MixStore(), _mix(name))
     assert unique_mix_name(s, base) == "a" * 76 + " (2)"
     assert upsert_mix(s, _mix(unique_mix_name(s, base))).mixes[-1].name == "a" * 76 + " (2)"
+
+
+def test_legacy_blend_whose_recipe_would_not_parse_is_skipped(p):
+    tiny = {"voices": [["af_bella", 1.0], ["af_sky", 0.00001]]}
+    p.write_text(json.dumps({"Tiny": tiny, **OLD}))
+    warnings: list[str] = []
+    sink = logger.add(lambda message: warnings.append(str(message)), level="WARNING")
+    try:
+        s = load_mix_store(p)
+    finally:
+        logger.remove(sink)
+    assert s.error is None
+    assert [m.legacy_key for m in s.mixes] == ["Duet"]
+    assert any("Skipping old Kokoro blend 'Tiny'" in line for line in warnings)
