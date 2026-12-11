@@ -128,6 +128,9 @@ class BackupRestoreScreen(Screen):
         # the cancel its credential pass watches; _invalidate sets it.
         self._restore_review_running = None
         self._restore_review_cancel = None
+        # The revision whose "Checking which credentials…" line is showing
+        # (re-review M1): only that check is reported as stopped.
+        self._restore_review_checking_revision = None
         self._restore_retention_accepted = False
         # Personal Context locked cases ticked before Review's own list
         # replaced them (TASK-34100.16.1.3 review r1).
@@ -1610,11 +1613,11 @@ class BackupRestoreScreen(Screen):
             # credential pass between copies (code review item 5).
             self._restore_review_cancel.set()
             self._restore_review_cancel = None
-            if self._restore_review_running is not None:
-                self.query_one("#backup-restore-preview", Static).update(
-                    "Stopped checking credentials because the form changed. "
-                    "Choose Review restore again."
-                )
+        if self._restore_review_checking_revision == self._revision - 1:
+            # Its "Checking which credentials…" line no longer holds; a form
+            # edit says why (_form_changed), other invalidations say nothing.
+            self._restore_review_checking_revision = None
+            self.query_one("#backup-restore-preview", Static).update("")
         self._preview = self._reviewed = None
         self._fetch_removal = ()
         self.query_one("#backup-remove-plugin-downloads", Button).display = False
@@ -1653,7 +1656,21 @@ class BackupRestoreScreen(Screen):
                 ("backup-target-config", "backup-restore-data-")
             ):
                 self._restore_group_requirements = None
+            # Re-review M1: an edit stops a Review in flight. Only a running
+            # credential check is named as such.
+            stopped = self._restore_review_running == self._revision
+            checking = stopped and (
+                self._restore_review_checking_revision == self._revision
+            )
             self._invalidate()
+            if stopped:
+                self.query_one("#backup-restore-preview", Static).update(
+                    "Stopped checking credentials because the form changed. "
+                    "Choose Review restore again."
+                    if checking
+                    else "Review stopped because the form changed. "
+                    "Choose Review restore again."
+                )
             self._sync_replacement_host()
             if event.control.id == "backup-source":
                 self._clear_inspection(dismiss_current=True)
@@ -2713,6 +2730,10 @@ class BackupRestoreScreen(Screen):
         self._invalidate()
         cancel = self._restore_review_cancel = Event()
         self._restore_review_running = self._revision
+        # Re-review M1: no earlier Review's text stays under this one.
+        self.query_one("#backup-restore-preview", Static).update(
+            "Reviewing the restore…"
+        )
         self._preview_restore(
             self.app,
             self._revision,
@@ -2861,6 +2882,7 @@ class BackupRestoreScreen(Screen):
         """Show that Review is checking credentials (code review item 5)."""
         if not self.is_mounted or revision != self._revision:
             return
+        self._restore_review_checking_revision = revision
         self.query_one("#backup-restore-preview", Static).update(
             "Checking which credentials the safety copy can keep. Nothing is "
             "changed: private copies of the files that hold credentials are read, "
@@ -2872,6 +2894,8 @@ class BackupRestoreScreen(Screen):
         """Allow a new Review once this one has ended (code review item 5)."""
         if self._restore_review_running == revision:
             self._restore_review_running = None
+        if self._restore_review_checking_revision == revision:
+            self._restore_review_checking_revision = None
 
     def _fetch_removal_ready(self, revision, members):
         """List newer plugin download folders and what removing them deletes."""
@@ -2948,6 +2972,9 @@ class BackupRestoreScreen(Screen):
     ):
         if not self.is_mounted or revision != self._revision:
             return
+        if self._restore_review_checking_revision == revision:
+            # The preview is about to show this Review's outcome instead.
+            self._restore_review_checking_revision = None
         if plan is None:
             self._restore_availability = None
             self.query_one("#backup-restore-preview", Static).update(
