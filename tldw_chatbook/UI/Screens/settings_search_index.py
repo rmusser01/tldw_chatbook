@@ -157,7 +157,6 @@ SPEECH_TTS_PROVIDER_FORM_FIELDS: dict[str, tuple[tuple[str, str], ...]] = {
         ("device", "Device"),
         ("use_onnx", "Use ONNX"),
         ("max_tokens", "Max tokens"),
-        ("voice_mixing", "Voice mixing"),
         ("track_performance", "Performance tracking"),
     ),
     "chatterbox": (

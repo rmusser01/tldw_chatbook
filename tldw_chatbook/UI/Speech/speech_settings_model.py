@@ -67,7 +67,6 @@ PROVIDER_SETTINGS: dict[str, tuple[str, ...]] = {
         "kokoro-max-tokens-input",
         "kokoro-performance-switch",
         "kokoro-use-onnx-switch",
-        "kokoro-voice-mixing-switch",
     ),
     "chatterbox": (
         "chatterbox-candidates-input",
@@ -260,7 +259,6 @@ ALL_SETTINGS_CONTROLS: frozenset[str] = frozenset(
         "kokoro-performance-switch",
         "kokoro-use-onnx-switch",
         "kokoro-voice-blends-list",
-        "kokoro-voice-mixing-switch",
         "omnivoice-guidance-scale-input",
         "omnivoice-max-ref-duration-input",
         "omnivoice-model-root-input",
@@ -432,7 +430,6 @@ SETTING_CONFIG_SOURCES: dict[str, tuple[str, str, object]] = {
     "kokoro-max-tokens-input": ("app_tts", "KOKORO_MAX_TOKENS", "500"),
     "kokoro-performance-switch": ("app_tts", "KOKORO_TRACK_PERFORMANCE", True),
     "kokoro-use-onnx-switch": ("app_tts", "KOKORO_USE_ONNX", True),
-    "kokoro-voice-mixing-switch": ("app_tts", "KOKORO_ENABLE_VOICE_MIXING", False),
     "openai-base-url-input": (
         "app_tts",
         "OPENAI_BASE_URL",

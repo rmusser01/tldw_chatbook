@@ -246,7 +246,6 @@ PROVIDER_SETTING_KEYS = {
         "KOKORO_ONNX_MODEL_PATH_DEFAULT",
         "KOKORO_ONNX_VOICES_JSON_DEFAULT",
         "KOKORO_MAX_TOKENS",
-        "KOKORO_ENABLE_VOICE_MIXING",
         "KOKORO_TRACK_PERFORMANCE",
     ),
     "higgs": (
@@ -3457,3 +3456,17 @@ async def test_first_run_voice_save_without_default_writes_no_default_selection(
     ]
     assert deletes == {}
     assert not {"default_model", "default_voice", "default_format"} & set(app_tts)
+
+
+def test_saved_config_with_old_mixing_key_still_loads() -> None:
+    from tldw_chatbook.UI.Speech.settings_speech_tts import (
+        build_global_speech_tts_save_proposal,
+        load_global_speech_tts_state,
+    )
+
+    state = load_global_speech_tts_state(
+        {"app_tts": {"KOKORO_ENABLE_VOICE_MIXING": True}}, environment={}
+    )
+
+    assert "voice_mixing" not in state.providers["kokoro"]
+    build_global_speech_tts_save_proposal(state, state, configure_provider="kokoro")

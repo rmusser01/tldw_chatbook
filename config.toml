@@ -198,7 +198,6 @@ KOKORO_ONNX_MODELS_PATH_DEFAULT = "~/.config/tldw_cli/models/kokoro"
 KOKORO_ONNX_VOICES_JSON_DEFAULT = "~/.config/tldw_cli/models/kokoro/voices.json"
 KOKORO_DEVICE_DEFAULT = "cpu"  # Options: "cpu", "cuda", "cuda:0"
 KOKORO_MAX_TOKENS = 500        # Maximum tokens per chunk
-KOKORO_ENABLE_VOICE_MIXING = false  # Enable voice mixing feature
 KOKORO_TRACK_PERFORMANCE = true     # Track performance metrics
 
 # ElevenLabs TTS settings  
