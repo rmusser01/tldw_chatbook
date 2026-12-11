@@ -521,6 +521,36 @@ async def test_slash_from_the_strip_and_the_chats_list_focuses_the_items_search(
         assert screen.state.active_mode == "characters"
 
 
+async def test_slash_from_the_lore_entries_focuses_the_items_search(
+    mock_app_instance, volume_348
+):
+    """``/`` from a lore book's entries list (spec 4.6; R7: the entries list
+    arms the kind keys and ``/``) focuses the items search, with the kind
+    and the open book kept; there is no entries filter yet. Before this the
+    entries case was covered only by the pure key table (TASK-33910.65). On
+    dev ``/`` was unbound; B3 binds it."""
+    async with open_styled_roleplay(
+        "mock", mock_app_instance, size=(160, 45), character_db=volume_348
+    ) as pilot:
+        screen = pilot.app.screen
+        book = await _lore_book_shown(pilot, screen, volume_348)
+        await select_roleplay_item(pilot, screen, book)
+        entries = "#personas-lore-entries-table"
+        await wait_until(pilot, lambda: bool(screen.query(entries)), what="entries")
+        table = screen.query_one(entries)
+        await wait_until(pilot, lambda: table in screen.focus_chain, what="entries")
+        table.focus()
+        await settle(pilot)
+        assert screen.focused is table
+        loaded = screen.state.selected_entity_id
+        await pilot.press("slash")
+        await settle(pilot)
+        search = screen.query_one("#personas-library-search", Input)
+        assert screen.focused is search and search.value == ""
+        assert screen.state.active_mode == "lore"
+        assert loaded is not None and screen.state.selected_entity_id == loaded
+
+
 @pytest.mark.parametrize("target", list(_INERT_TARGETS))
 async def test_slash_is_inert_on_buttons_and_types_in_fields(
     mock_app_instance, volume_348, target
