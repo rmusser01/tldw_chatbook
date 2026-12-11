@@ -2291,8 +2291,11 @@ class TestSummaryThreeState:
             r.label: r for r in build_summary_rows({}, {}, rag_deps_installed=False)
         }
         assert unconfigured["Default model"].state == ROW_DEFAULT
+        # TASK-34100.20 review r2: the rows ask about chat_defaults' provider,
+        # so the half-finished setup names it (every real profile does).
         cfg = {
             "api_settings": {"openai": {"api_key": "wizard-test-key-tri"}},
+            "chat_defaults": {"provider": "openai", "model": ""},
             "first_run": {"setup_started": True},
         }
         configured = {
