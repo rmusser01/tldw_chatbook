@@ -44,7 +44,7 @@ from tldw_chatbook.Widgets.prune_safe_select import PruneSafeSelect
 from ..Workbench.workbench_state import WorkbenchAction
 from .speech_action_strip import SpeechActionStrip
 from .speech_runtime_status import speech_tts_navigation_context
-from .speech_settings_mixin import SpeechSettingsMixin
+from .speech_settings_mixin import SpeechSettingsMixin, is_kokoro_mix_voice
 from .speech_settings_contracts import (
     SpeechTTSNavigationIntent,
     SpeechTTSNavigationTarget,
@@ -1052,13 +1052,13 @@ class SpeechSettingsPane(SpeechSettingsMixin, Vertical):
             return None
         if (
             voice_mode == "exact"
-            and voice_id.startswith("blend:")
+            and is_kokoro_mix_voice(voice_id)
             and effective_provider != "kokoro"
         ):
             if show_errors:
                 self._set_error(
                     "voice-id",
-                    "Voice Blends are available only with Kokoro",
+                    "Voice mixes are available only with Kokoro",
                 )
             return None
         if voice_mode != "exact":
