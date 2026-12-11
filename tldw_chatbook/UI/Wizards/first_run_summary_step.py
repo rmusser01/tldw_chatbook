@@ -58,6 +58,27 @@ EXIT_ROUTE_LIBRARY_NOTES = "library_notes"
 #: The rows a Model skip's overlay may change (TASK-34100.7 AC#1).
 _SKIP_ROWS = frozenset({"Provider", "Default model"})
 
+#: TASK-34100.12 (a11y-01): the read-back's attention ranks. No line starts
+#: with '!' today (``SummaryRow.glyph`` is ✓, – or ✗); the rank is kept for
+#: the outcome record (TASK-34100.9), which may add '!' lines.
+_ATTENTION_RANK = {"✗": 0, "!": 1}
+
+
+def attention_first(lines: list[str]) -> list[str]:
+    """Order Summary read-back lines attention first, at every size.
+
+    ✗ lines lead, then ! lines, then the rest in build order (a stable
+    sort), so the rows a short terminal shows are the ones that need action
+    and a resize never reshuffles them.
+
+    Args:
+        lines: The read-back lines in build order.
+
+    Returns:
+        A new list in that order.
+    """
+    return sorted(lines, key=lambda line: _ATTENTION_RANK.get(line[:1], 2))
+
 
 class SummaryStep(SetupStep):
     """Read-back ✓/✗ matrix plus mode-dependent exits.
@@ -497,12 +518,8 @@ class SummaryStep(SetupStep):
             f"✗ {title} — step couldn't be shown (skipped); configure in Settings"
             for title in failed_titles
         )
-        # TASK-34100.12 (a11y-01): attention first -- ✗, then !, then the rest
-        # in build order (a stable sort) -- at every size, so the rows a short
-        # terminal shows are the ones that need action and a resize never
-        # reshuffles them.
-        lines.sort(key=lambda line: {"✗": 0, "!": 1}.get(line[:1], 2))
-        rows_widget.update("\n".join(lines))
+        # TASK-34100.12 (a11y-01): attention first, at every size.
+        rows_widget.update("\n".join(attention_first(lines)))
 
     @on(Button.Pressed, "#setup-exit-chat")
     def _exit_chat(self) -> None:

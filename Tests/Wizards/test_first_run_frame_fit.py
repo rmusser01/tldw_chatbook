@@ -33,9 +33,11 @@ from Tests.Wizards.provider_step_harness import (
     wait_until,
 )
 from tldw_chatbook.UI.Wizards import first_run_setup_state as wizard_state
+from tldw_chatbook.UI.Wizards.first_run_summary_step import attention_first
 from tldw_chatbook.UI.Wizards.FirstRunSetupWizard import (
     SUMMARY_KEY_HINTS,
     FirstRunSetupWizard,
+    ProviderChoiceList,
     SetupWizardContainer,
 )
 
@@ -274,6 +276,65 @@ async def test_short_tier_summary_shows_eight_lines_attention_first_and_all_exit
             assert _fully_visible(button) and step.region.contains_region(
                 button.region
             ), f"{track}: {button.id} at {button.region} is not on screen"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("track", TRACKS)
+async def test_100x30_summary_keeps_its_first_attention_line_and_every_exit(track):
+    """Review r1 (F4): a standing guard at the top of the regular tier.
+
+    At 100x30 the Summary keeps its 3-row exits, so it shows only 2 (Quick)
+    or 5 (Full) read-back lines -- fewer than at 100x29, where the short tier
+    applies. That cliff at the 30-row boundary is left to g31's size matrix
+    (AC#16); what is pinned here is that the first line still needs
+    attention and every exit stays in view.
+    """
+    async with _opened(track, (100, 30)) as (pilot, wizard):
+        await _show(pilot, wizard, wizard_state.STEP_SUMMARY)
+        _container, step = current_step(wizard)
+        rows = step.query_one("#setup-summary-rows", Static)
+        await wait_until(pilot, lambda: bool(str(rows.render()).strip()))
+        await _settle(pilot)
+        visible = _summary_visible_lines(wizard, step)
+        assert visible and visible[0].startswith("✗"), (
+            f"{track}: the first visible read-back line at 100x30 is not the "
+            f"attention line: {visible}"
+        )
+        exits = _summary_exits(step)
+        assert len(exits) == 5
+        for button in exits:
+            assert _fully_visible(button) and step.region.contains_region(
+                button.region
+            ), f"{track}: {button.id} at {button.region} is not on screen"
+
+
+def test_attention_first_orders_x_then_bang_then_build_order():
+    """AC#1 (review r1 B-F4/F5): the order itself, without the Pilot.
+
+    No Summary line starts with '!' today (``SummaryRow.glyph`` is ✓, – or
+    ✗); the rank is kept for the outcome record (TASK-34100.9), so it is
+    pinned here with synthetic lines rather than left unexercised.
+    """
+    lines = [
+        "✓ Provider — OpenAI",
+        "– Voice — default",
+        "! Model — not checked",
+        "✗ Search — step couldn't be shown",
+        "✓ Theme — textual-dark",
+        "! Tools — 2 of 8 on",
+        "✗ Provider — no credentials",
+    ]
+    assert attention_first(lines) == [
+        "✗ Search — step couldn't be shown",
+        "✗ Provider — no credentials",
+        "! Model — not checked",
+        "! Tools — 2 of 8 on",
+        "✓ Provider — OpenAI",
+        "– Voice — default",
+        "✓ Theme — textual-dark",
+    ]
+    assert attention_first([]) == []
+    assert attention_first(["", "✗ a"]) == ["✗ a", ""]
 
 
 @pytest.mark.asyncio
