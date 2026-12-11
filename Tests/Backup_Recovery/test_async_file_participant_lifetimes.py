@@ -492,16 +492,21 @@ sys.stdin.readline()
 """
 
 
-# An uncertain operation is held for the life of the process, so this runs in a
-# child: in-process it would leave `raw._states` non-empty for later tests.
+# An uncertain operation is held for the life of the process, so these run in a
+# child: in-process they would leave `raw._states` non-empty for later tests.
+# Prompt history marks a started append uncertain itself; the child hands it a
+# throwaway state so only `raw.file`'s own barrier guard can hold the append.
 _REFUSED_APPEND_BARRIER_CHILD = r"""
-import asyncio, sys
+import asyncio, sys, types
 from pathlib import Path
 from tldw_chatbook.Backup_Recovery import bootstrap, raw_participants as raw
 from tldw_chatbook.Chat import prompt_history
 bootstrap.default_bootstrap_root = lambda: Path(sys.argv[1])
 from loguru import logger
 logger.remove()
+prompt_history.raw = types.SimpleNamespace(
+    **{**vars(raw), 'operation_state': lambda operation: types.SimpleNamespace()}
+)
 history = prompt_history.PromptHistory(prompt_history.default_prompt_history_path())
 def refuse(fd):
     raise OSError('writeback failed')
@@ -517,11 +522,55 @@ assert any(state.uncertain for state in raw._states.values()), 'append retired'
 def test_refused_append_barrier_holds_the_operation_uncertain(local_root):
     """An append's bytes are already in the live file when its barrier fails.
 
-    `raw.file` itself must hold such an operation uncertain: prompt history's
-    own `append_started` marking is a second guard, not the only one.
+    `raw.file` itself must hold such an operation uncertain. The child disarms
+    prompt history's own `append_started` marking, so this fails if only that
+    second guard is left.
     """
     child = subprocess.run(
         [sys.executable, "-c", _REFUSED_APPEND_BARRIER_CHILD, str(local_root)],
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert child.returncode == 0, child.stderr
+
+
+_REFUSED_IN_PLACE_BARRIER_CHILD = r"""
+import sys
+from pathlib import Path
+from tldw_chatbook.Backup_Recovery import bootstrap, raw_participants as raw
+from tldw_chatbook.Widgets import emoji_picker
+bootstrap.default_bootstrap_root = lambda: Path(sys.argv[1])
+selected = Path(sys.argv[2])
+emoji_picker._recent_emojis_path = lambda: selected
+from loguru import logger
+logger.remove()
+emoji_picker.save_recent_emoji('a')
+assert selected.exists() and not any(s.uncertain for s in raw._states.values())
+def refuse(fd):
+    raise OSError('writeback failed')
+raw.flush_file = refuse
+emoji_picker.save_recent_emoji('b')
+assert any(state.uncertain for state in raw._states.values()), 'in-place rewrite retired'
+"""
+
+
+def test_refused_in_place_rewrite_barrier_holds_the_operation_uncertain(
+    local_root, tmp_path
+):
+    """An in-place `w` rewrite has already truncated the destination.
+
+    The emoji picker swallows the error and has no guard of its own, so only
+    `raw.file` can keep a refused barrier from retiring the operation.
+    """
+    child = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            _REFUSED_IN_PLACE_BARRIER_CHILD,
+            str(local_root),
+            str(tmp_path / "profile" / "recent_emojis.json"),
+        ],
         capture_output=True,
         text=True,
         timeout=60,

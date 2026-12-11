@@ -5,7 +5,7 @@ status: Done
 assignee:
 - '@claude'
 created_date: 2026-11-04 02:52
-updated_date: '2026-12-10 21:29'
+updated_date: '2026-12-11 00:22'
 labels:
 - follow-up
 - tests
@@ -55,11 +55,12 @@ There are two separate causes. The second is a product defect, fixed in `raw_par
   - **The operation's own unpublished temporary** (`w` on a path in `state.created_files`): the operation retires. Every caller publishes that temporary with `replace` only after the `with` block, and its cleanup removes it on error, so it is not unresolved evidence.
   - **An append, or an in-place `w` of the destination** (prompt history's append, the emoji picker's recents file): the bytes are already in the destination, so the barrier failure still marks the operation uncertain.
   - The first version of this fix dropped that marking for every barrier failure. Review round 1 found that an append was then guarded only by prompt history's own `append_started` marking, and no test pinned it.
-  - `test_refused_append_barrier_holds_the_operation_uncertain` (`test_async_file_participant_lifetimes.py`) now pins the module's own guard. It runs in a child process because an uncertain operation is held for the life of the process.
-  - Evidence for it, with `run.sh ... -n 0` plus the writeback node:
-    - first fix, with prompt history's marking disabled: red (`AssertionError: append retired`);
-    - final fix, with that marking still disabled: 2 passed;
-    - final fix, with the marking restored: 2 passed.
+  - Two tests in `test_async_file_participant_lifetimes.py` pin the module's own guard, one per mode it holds. Each runs in a child process, because an uncertain operation is held for the life of the process.
+    - `test_refused_in_place_rewrite_barrier_holds_the_operation_uncertain` drives the emoji picker's in-place `w` rewrite. The picker swallows the error and has no guard of its own, so only `raw.file` can hold it (review round 2, I1).
+    - `test_refused_append_barrier_holds_the_operation_uncertain` drives a prompt-history append. **Kept, and made discriminating.** In round 2 it passed with the module fix reverted, because prompt history's own `append_started` marking held the operation (review round 2, I1). Its child now hands prompt history a throwaway state record, so only `raw.file` can hold the append. It is the only test of the guard's `a` mode; the emoji test covers in-place `w`.
+  - Evidence (`run.sh ... -p no:xdist`, the two nodes):
+    - head: 2 passed;
+    - `raw_participants.py` restored to the first fix (4e0434d465), prompt history unchanged: 2 failed (`append retired`, `in-place rewrite retired`).
 
 **Evidence.**
 - Red on dev 9fc2b5ae5b (`run.sh <base> pytest <both nodes> -n 0`): both failed as above.
