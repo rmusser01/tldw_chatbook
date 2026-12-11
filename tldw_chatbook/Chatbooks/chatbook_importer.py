@@ -2745,7 +2745,29 @@ class ChatbookImporter:
                     content = f.read()
 
                 # Extract frontmatter if present
-                frontmatter_tags, note_content = self._split_note_frontmatter(content)
+                frontmatter_tags, note_content, file_note_id = (
+                    self._split_note_frontmatter(content)
+                )
+                # TASK-34000.81: a bundle whose note files collided (two titles
+                # that sanitize to one name) holds ANOTHER note's file at this
+                # item's path. Attaching it would give this note that note's
+                # body, so the item is refused. A file without an ``id`` (old
+                # and hand-made bundles) is taken as before.
+                if file_note_id is not None and file_note_id != str(note_item.id):
+                    # Ids only in the log (the file path carries a note title),
+                    # repr'd: the file's id is bundle text, not a trusted UUID.
+                    logger.warning(
+                        "ChatbookImporter._import_notes: note {!r} refused; its "
+                        "bundle file holds note {!r}",
+                        note_item.id,
+                        file_note_id,
+                    )
+                    status.add_warning(
+                        f"Note {note_item.id} not imported: its file "
+                        f"{note_item.file_path} holds note {file_note_id}"
+                    )
+                    status.record_failure(ContentType.NOTE)
+                    continue
                 # TASK-34000.19: the manifest item's ``tags`` is the record
                 # (ADR-057's canonical membership); the frontmatter ``tags:``
                 # line is the fallback for a hand-edited bundle whose
@@ -2825,8 +2847,10 @@ class ChatbookImporter:
                 )
 
     @staticmethod
-    def _split_note_frontmatter(content: str) -> tuple[list[str], str]:
-        """Return a bundle note file's frontmatter tags and its body.
+    def _split_note_frontmatter(
+        content: str,
+    ) -> tuple[list[str], str, Optional[str]]:
+        """Return a bundle note file's frontmatter tags, its body and its ``id``.
 
         TASK-34000.31: the creator renders the block with a real YAML dumper,
         so it is read with the same ``split_frontmatter`` **Add from files…**
@@ -2835,29 +2859,39 @@ class ChatbookImporter:
         that fix may carry a block no parser reads (an unquoted
         ``title: Trip planning: Lisbon``): for those the old fence split is
         kept so the body still comes back without the raw block, and its
-        legacy ``tags: a, b`` line is read as before.
+        legacy ``tags: a, b`` line is read as before (its ``id:`` line too,
+        since TASK-34000.81).
 
         Args:
             content: The note file's text.
 
         Returns:
-            ``(tags, body)``; ``tags`` is ``[]`` when the file carries none.
+            ``(tags, body, note_id)``; ``tags`` is ``[]`` and ``note_id`` is
+            ``None`` when the file carries none. ``note_id`` is ``str()`` of
+            what YAML read, so ``id: 7`` compares equal to a manifest ``"7"``.
         """
         metadata, body = split_frontmatter(content)
         if metadata is not None:
-            return ChatbookImporter._tags_from_metadata(metadata), body.strip()
+            raw_id = metadata.get("id")
+            return (
+                ChatbookImporter._tags_from_metadata(metadata),
+                body.strip(),
+                None if raw_id is None else str(raw_id),
+            )
         if content.startswith("---"):
             parts = content.split("---", 2)
             if len(parts) >= 3:
-                legacy_tags: list[str] = []
+                legacy_tags: Optional[list[str]] = None
+                legacy_id: Optional[str] = None
                 for line in parts[1].splitlines():
-                    if line.startswith("tags:"):
+                    if line.startswith("tags:") and legacy_tags is None:
                         legacy_tags = ChatbookImporter._tags_from_metadata(
                             {"tags": line[len("tags:") :]}
                         )
-                        break
-                return legacy_tags, parts[2].strip()
-        return [], content
+                    elif line.startswith("id:") and legacy_id is None:
+                        legacy_id = line[len("id:") :].strip() or None
+                return legacy_tags or [], parts[2].strip(), legacy_id
+        return [], content, None
 
     @staticmethod
     def _tags_from_metadata(metadata: Mapping[Any, Any] | None) -> list[str]:

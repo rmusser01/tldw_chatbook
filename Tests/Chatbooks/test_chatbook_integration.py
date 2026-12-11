@@ -364,8 +364,10 @@ class TestChatbookIntegration:
             "total_media_items": 0,
         }
 
+        # The file's ``id`` is its manifest item's: since TASK-34000.81 the
+        # importer refuses a note file that names another note.
         note_content = """---
-id: 1
+id: note_1
 title: Existing Note
 created_at: {}
 updated_at: {}

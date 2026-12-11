@@ -20,6 +20,7 @@ import os
 import shutil
 import tempfile
 import threading
+import unicodedata
 import zipfile
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -1450,6 +1451,34 @@ class ChatbookCreator:
         text = " ".join(sanitize_string(raw, max_length=max_length).split())
         return html.escape(text, quote=False).replace("|", "\\|")
 
+    @staticmethod
+    def _unique_note_file_name(title: str, taken: Set[str]) -> str:
+        """Return a note's bundle file name, unique among the names in ``taken``.
+
+        The name is ``<sanitized title>.md``; when that is taken, `` (2)``,
+        `` (3)``... is added before ``.md``. TASK-34000.81: two titles that
+        sanitize alike (``a/b`` and ``a:b`` are both ``ab``) or differ only in
+        case wrote ONE file, so the second body overwrote the first. Names
+        are compared NFC-normalized and casefolded -- the key the importer's
+        archive preflight rejects duplicate members by, and a superset of
+        what NTFS and APFS treat as the same file.
+
+        Args:
+            title: The note's title.
+            taken: Comparison keys of the names already used; updated in place.
+
+        Returns:
+            The file name to write under ``content/notes/``.
+        """
+        stem = sanitize_filename(title)
+        candidate = f"{stem}.md"
+        counter = 2
+        while (key := unicodedata.normalize("NFC", candidate).casefold()) in taken:
+            candidate = f"{stem} ({counter}).md"
+            counter += 1
+        taken.add(key)
+        return candidate
+
     @content_call(_content_sources)
     def _collect_notes(
         self,
@@ -1484,6 +1513,7 @@ class ChatbookCreator:
         )
 
         total = len(note_ids)
+        taken_note_names: Set[str] = set()
         for idx, note_id in enumerate(note_ids):
             self._check_cancel()
             self._emit_progress("notes", idx + 1, total)
@@ -1513,7 +1543,9 @@ class ChatbookCreator:
                 }
 
                 # Write markdown file
-                note_file = notes_dir / f"{sanitize_filename(note['title'])}.md"
+                note_file = notes_dir / self._unique_note_file_name(
+                    note["title"], taken_note_names
+                )
                 with open(note_file, "w", encoding="utf-8", newline="") as f:
                     # Frontmatter through the one YAML renderer (TASK-34000.31):
                     # a title with a colon or a leading ``*``/``#`` is quoted,

@@ -235,6 +235,15 @@ task-32232 a selected-media export wrote a bundle holding only a README
 and reported success, because Media select mode's ids never reached the
 collector in the form it parses.)
 
+Each note travels as its own Markdown file named after its title. Notes
+whose titles would make the same file name — titles that differ only in
+letter case, or only in characters a file name cannot hold (`a/b` and
+`a:b`) — get separate files (`ab.md`, `ab (2).md`), so one note's text
+never overwrites another's (TASK-34000.81). On import, a note whose file
+belongs to a different note — what a bundle written before that fix can
+hold — is counted as failed rather than given the other note's text; the
+rest of the bundle still imports.
+
 ## Features & controls
 
 ### Conversation and `.chatbook` portability
