@@ -334,14 +334,13 @@ def make_call_model(
             )
 
         def count_candidate(rows: list[dict], _model: str) -> int:
+            groups = retained_groups(rows) if gateway_prepares_continuation else ()
             return runtime.count_model_messages(
-                accounting_rows(rows) if gateway_prepares_continuation else rows,
+                accounting_rows(rows) if groups else rows,
                 config.model,
                 api_endpoint,
                 reasoning_replay=config.reasoning_replay,
-                continuation_groups=(
-                    retained_groups(rows) if gateway_prepares_continuation else ()
-                ),
+                **({"continuation_groups": groups} if groups else {}),
             )
 
         payload = runtime.bound_history_for_send(
@@ -578,12 +577,12 @@ def make_call_model(
             input_tokens = getattr(resp, "prepared_input_tokens", None)
             if input_tokens is None:
                 input_tokens = runtime.count_model_messages(
-                    accounting_rows(payload) if gateway_prepares_continuation else payload,
+                    accounting_rows(payload) if selected_groups else payload,
                     config.model,
                     api_endpoint,
                     reasoning_replay=config.reasoning_replay,
                     tokenizer_model=est_model,
-                    continuation_groups=selected_groups,
+                    **({"continuation_groups": selected_groups} if selected_groups else {}),
                 )
             elif type(input_tokens) is not int or input_tokens < 0:
                 raise ValueError("Provider request accounting is malformed.")

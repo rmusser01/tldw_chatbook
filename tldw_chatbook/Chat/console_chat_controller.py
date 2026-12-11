@@ -41,16 +41,9 @@ import weakref
 
 from loguru import logger
 
-from tldw_chatbook.Chat.reasoning_prefill import (
-    PrefillSnapshot,
-    PrefillTarget,
-    PrefillUnsupportedError,
-    PrefillValidationError,
-    require_native_prefill,
-)
-from tldw_chatbook.Chat.reasoning_prefill_persistence import PrefillUnavailableError
-from tldw_chatbook.Chat.reasoning_prefill_state import PrefillReservationLimitError
-from tldw_chatbook.LLM_Calls.reasoning_prefill import prefill_target_from_endpoint, resolve_native_prefill
+if TYPE_CHECKING:
+    from .reasoning_prefill import PrefillSnapshot, PrefillTarget
+
 from tldw_chatbook.Utils.input_validation import escape_markup
 
 from tldw_chatbook.Agents.activation import capture_callable_source
@@ -6256,6 +6249,10 @@ class ConsoleChatController:
         *,
         resolution: Any | None = None,
     ) -> PrefillTarget:
+        from tldw_chatbook.LLM_Calls.reasoning_prefill import (
+            prefill_target_from_endpoint,
+        )
+
         project = getattr(self.provider_gateway, "reasoning_prefill_target", None)
         if callable(project):
             return project(configuration, resolution=resolution)
@@ -6276,6 +6273,9 @@ class ConsoleChatController:
         use_next: bool = True,
     ) -> None:
         """Refresh local readiness before synchronous native custody begins."""
+        from .reasoning_prefill import PrefillUnsupportedError
+        from .reasoning_prefill_persistence import PrefillUnavailableError
+
         origin = self.store.active_session_id
         origin_epoch = self.store.active_session_epoch()
         try:
@@ -6351,6 +6351,10 @@ class ConsoleChatController:
         self, request: ConsoleTurnCustodyRequest, *, use_next: bool = True
     ) -> ConsoleTurnCustodyRequest:
         """Synchronously freeze qualified native input before accepting custody."""
+        from .reasoning_prefill import PrefillUnsupportedError, require_native_prefill
+        from .reasoning_prefill_state import PrefillReservationLimitError
+        from tldw_chatbook.LLM_Calls.reasoning_prefill import resolve_native_prefill
+
         if request.reasoning_prefill is not None:
             return request
         state = self.store.reasoning_prefill_state(request.session_id)
@@ -6425,7 +6429,7 @@ class ConsoleChatController:
         has_prefill: bool = False,
     ) -> None:
         """Refresh only sends with a native seed or saved native continuation."""
-        from .provider_endpoint_contract import normalize_provider_key_for_contract
+        from tldw_chatbook.Provider_Contract.provider_endpoint_contract import normalize_provider_key_for_contract
 
         refresh = getattr(
             self.provider_gateway, "refresh_native_continuation_identity", None
@@ -6451,6 +6455,9 @@ class ConsoleChatController:
         target: PrefillTarget,
         resolution: Any,
     ) -> None:
+        from .reasoning_prefill import PrefillUnsupportedError, require_native_prefill
+        from tldw_chatbook.LLM_Calls.reasoning_prefill import resolve_native_prefill
+
         current = self._reasoning_prefill_target(configuration, resolution=resolution)
         # One-shot response prefill is custody, outside configuration settings.
         current = replace(current, response_prefill=target.response_prefill)
@@ -6530,6 +6537,8 @@ class ConsoleChatController:
         _before_admission: Callable[[], None] | None = None,
     ) -> PromptQueueMutationResult:
         """Attempt atomic text-only admission behind queue-owned work."""
+
+        from .reasoning_prefill import PrefillUnsupportedError, PrefillValidationError
 
         runtime = self._hooks_v2_runtime
         if runtime is not None and runtime.tools_check_is_pending():  # TASK-45330
@@ -9726,6 +9735,8 @@ class ConsoleChatController:
         _hook_read: Any = None,
     ) -> ConsoleSubmitResult:
         """Observe the whole attempt, including refusals before trace setup."""
+        from .reasoning_prefill import PrefillUnsupportedError, PrefillValidationError
+
         from .console_configuration_preparation import publish_cold_skill_trust
         from .console_send_diagnostics import send_diagnostic_scope
 
@@ -10321,6 +10332,8 @@ class ConsoleChatController:
             the time this runs (see ``_session_closed_result``); ``True``
             once the turn actually proceeds.
         """
+        from .reasoning_prefill import PrefillUnsupportedError, PrefillValidationError
+
         from .console_automatic_submission import resolve_automatic_authorization
 
         coordinator, wake_authorization = resolve_automatic_authorization(
@@ -18989,6 +19002,8 @@ class ConsoleChatController:
     async def _retry_message_body(
         self, message_id, resolution, turn_context, hook_rows, *, resend_cleanup: Callable[[], str | None] | None = None
     ):
+        from .reasoning_prefill import PrefillUnsupportedError, PrefillValidationError
+
         session_id = turn_context.session_id
         self._set_run_state(
             ConsoleRunState.retrying("Retrying failed response."), session_id=session_id
@@ -19409,6 +19424,8 @@ class ConsoleChatController:
             The submission result describing whether regeneration started and
             any user-facing rejection reason.
         """
+        from .reasoning_prefill import PrefillUnsupportedError, PrefillValidationError
+
         active_session_id = self.store.active_session_id
         if active_session_id is None and queue_authorization is None:
             return ConsoleSubmitResult(False, False, "No active Console session.")

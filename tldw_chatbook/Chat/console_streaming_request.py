@@ -5,7 +5,6 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 from .console_chat_store import require_continuation_persistence_support
-from .reasoning_prefill import PrefillUnsupportedError
 
 from tldw_chatbook.Provider_Contract.provider_continuation import (
     validate_continuation_restore,
@@ -50,6 +49,8 @@ def chat_call_impl(
     from request preparation (the restore target pins the parent's
     provider/model/base_url) -- loud, through that same channel.
     """
+    from .reasoning_prefill import PrefillUnsupportedError
+
     from tldw_chatbook.Chat import console_agent_bridge as bridge
 
     review_admission = getattr(self._thread_loop, "review_admission", None)

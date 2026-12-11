@@ -401,6 +401,10 @@ AGENTIC_SPLIT_SHEETS = {
 #: each adds one stylesheet source, parsed only once the modal
 #: opens, so keep this list short (the LRUCache(64) note above).
 MODAL_OWNED_SPLIT_SHEETS: dict[str, tuple[str, str]] = {
+    "screen_modal_console_reasoning_prefill.tcss": (
+        "tldw_chatbook.Widgets.Console.console_reasoning_prefill_modal",
+        "ConsoleReasoningPrefillModal",
+    ),
     "screen_modal_console_delete_receipt.tcss": (
         "tldw_chatbook.Widgets.Console.console_message_delete_receipt",
         "ConsoleMessageDeleteReceiptModal",
@@ -642,6 +646,17 @@ SCREEN_OWNED_SPLITS: tuple[ScreenOwnedSplit, ...] = (
     # matching nothing flagged 128/132), because an earlier cross-surface
     # audit filtered ABSOLUTE paths and was silently vacuous
     # (see the pinned-token note above).
+    ScreenOwnedSplit(
+        modules=("components/_agentic_terminal.tcss",),
+        sheets={"reasoning_prefill": "screen_modal_console_reasoning_prefill.tcss"},
+        prefixes={
+            "reasoning_prefill": (
+                "reasoning-prefill", "reasoning-sections", "reasoning-section",
+                "reasoning-actions", "reasoning-status",
+            ),
+        },
+        pinned=frozenset(),
+    ),
     # TASK-33628.2 / ADR-097: the message-Delete receipt is a rarely opened
     # Console modal, so its `console-delete-receipt*` ids leave the boot
     # bundle (which had 2 B of headroom when it landed) for a sheet its own
@@ -1009,7 +1024,7 @@ def _build_one_split(
         if not source.is_file():
             print(f"Screen-owned split skipped ({split.modules}): not on disk")
             return None
-        texts.append(source.read_text(encoding="utf-8"))
+        texts.append(module_text_as_built(css_dir, module))
     later = _later_module_selectors(css_dir, split.modules[-1])
     _, moved = split_owned_modules(texts, split, later)
     # Only core/_variables.tcss defines top-level variables today, so the
@@ -1138,7 +1153,7 @@ def build_css(css_dir: Path, output_file: Path) -> None:
         if split is None or id(split) in seen_split_ids:
             continue
         seen_split_ids.add(id(split))
-        texts = [(css_dir / m).read_text(encoding="utf-8") for m in split.modules]
+        texts = [module_text_as_built(css_dir, m) for m in split.modules]
         later = _later_module_selectors(css_dir, split.modules[-1])
         remainders, _ = split_owned_modules(texts, split, later)
         for m, r in zip(split.modules, remainders):

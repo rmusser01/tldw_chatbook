@@ -13,7 +13,7 @@ import math
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from types import MappingProxyType
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 from tldw_chatbook.Agents.agent_models import FENCE_TOOL_RESULT_PREFIX
 from tldw_chatbook.Agents.agent_runtime import split_visible_text_and_tool_call
@@ -68,8 +68,8 @@ from tldw_chatbook.Chat.local_reasoning import (
 )
 from tldw_chatbook.Provider_Contract.provider_continuation import (ContinuationOwnerGroup, continuation_round_messages)
 from tldw_chatbook.Provider_Contract.thinking_blocks import ThinkingHistoryPolicy
-from tldw_chatbook.Chat.reasoning_prefill import PrefillCapability, PrefillSnapshot
-from tldw_chatbook.LLM_Calls.reasoning_prefill import build_native_prefill_payload
+if TYPE_CHECKING:
+    from tldw_chatbook.Chat.reasoning_prefill import PrefillCapability, PrefillSnapshot
 
 MIXIN_ATTEMPT_KEY = "_tldw_mixin_attempt"
 
@@ -2113,6 +2113,8 @@ def _project_native_messages(
             options["thinking"] = {
                 "type": "enabled" if capability.target.thinking_enabled else "disabled"
             }
+    from tldw_chatbook.LLM_Calls.reasoning_prefill import build_native_prefill_payload
+
     projected = build_native_prefill_payload(
         {"model": model, "messages": payload, "tools": tools, **options},
         target=capability.target,

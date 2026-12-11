@@ -33,23 +33,6 @@ from rich.markup import escape as escape_markup  # noqa: F401 -- live recovery-c
 
 from tldw_chatbook.Metrics.metrics_logger import log_counter
 
-from tldw_chatbook.Chat.reasoning_prefill import (
-    PrefillSnapshot,
-    PrefillTarget,
-    PrefillCapability,
-    PrefillUnsupportedError,
-)
-from tldw_chatbook.Chat.reasoning_prefill_output import PrefillOutputProjector
-from tldw_chatbook.Chat.provider_endpoint_contract import (
-    normalize_provider_key_for_contract,
-)
-from tldw_chatbook.LLM_Calls.reasoning_prefill import (
-    build_native_prefill_payload,
-    build_prefill_target,
-    deepseek_prefill_target,
-    prefill_target_from_endpoint,
-    resolve_native_prefill,
-)
 from tldw_chatbook.Provider_Contract import (
     ChatAPIError,
     project_provider_error,
@@ -91,6 +74,7 @@ from tldw_chatbook.Chat.console_provider_endpoints import (
 )
 from tldw_chatbook.Provider_Contract.provider_endpoint_contract import (
     endpoint_refusal,
+    normalize_provider_key_for_contract,
     read_schemeless_loopback,
 )
 from tldw_chatbook.Chat.console_prepared_request import (
@@ -226,6 +210,7 @@ from tldw_chatbook.Utils.sensitive_llm_logging import (
 )
 from tldw_chatbook.Utils.tls_trust import build_httpx_async_client
 if TYPE_CHECKING:
+    from .reasoning_prefill import PrefillCapability, PrefillSnapshot, PrefillTarget
     from tldw_chatbook.Chat.response_rules.resources import RuleHelperLease
     from tldw_chatbook.Chat.console_context_window import (
         ContextWindowCache,
@@ -2371,6 +2356,8 @@ class _NativePrefillCallOutput:
     def __init__(
         self, prepared: PreparedProviderRequest, resolution: ConsoleProviderResolution
     ):
+        from .reasoning_prefill_output import PrefillOutputProjector
+
         active = [
             group.checkpoint
             for group in prepared.continuation_groups
@@ -2441,6 +2428,8 @@ class _NativePrefillCallOutput:
     def _metadata(
         self, calls: tuple[dict, ...], prior: ProviderTurnMetadata | None = None
     ) -> ProviderTurnMetadata:
+        from .reasoning_prefill import PrefillUnsupportedError
+
         from tldw_chatbook.Chat.provider_continuation import (
             build_native_tool_continuation,
         )
@@ -2478,6 +2467,8 @@ class _NativePrefillCallOutput:
         )
 
     def finish(self) -> ProviderToolCalls | None:
+        from .reasoning_prefill import PrefillUnsupportedError
+
         if not self.enabled:
             return None
         if self.projector is not None:
@@ -3212,6 +3203,9 @@ def build_llamacpp_chat_payload(
     always wins over the requested effort level, and an effort of ``none``
     itself disables thinking.
     """
+    from .reasoning_prefill import PrefillUnsupportedError
+    from tldw_chatbook.LLM_Calls.reasoning_prefill import build_native_prefill_payload
+
     payload: dict[str, Any] = {
         "model": model,
         "messages": [
@@ -4071,6 +4065,8 @@ class ConsoleProviderGateway:
     @staticmethod
     def resolve_reasoning_prefill(target: PrefillTarget) -> PrefillCapability:
         """Query exact qualification without probing or changing configuration."""
+        from tldw_chatbook.LLM_Calls.reasoning_prefill import resolve_native_prefill
+
         return resolve_native_prefill(target)
 
     def reasoning_prefill_target(
@@ -4080,6 +4076,10 @@ class ConsoleProviderGateway:
         resolution: ConsoleProviderResolution | None = None,
     ) -> PrefillTarget:
         """Project endpoint facts once; asynchronous readiness revalidates them."""
+        from tldw_chatbook.LLM_Calls.reasoning_prefill import (
+            prefill_target_from_endpoint,
+        )
+
         selection = configuration.provider_selection
         app_config = self._config_provider() or {}
         entry = entry_for(app_config, selection.provider)
@@ -4140,6 +4140,8 @@ class ConsoleProviderGateway:
         response_prefill: bool = False,
     ) -> PrefillTarget:
         """Project only unexpired server observations, never user/history overrides."""
+        from tldw_chatbook.LLM_Calls.reasoning_prefill import build_prefill_target
+
         provider = normalize_provider_key_for_contract(
             resolution.execution_key or resolution.provider
         )
@@ -4237,6 +4239,8 @@ class ConsoleProviderGateway:
         reasoning_effort: str | None,
     ) -> None:
         """Recheck current metadata at the final local adapter admission boundary."""
+        from .reasoning_prefill import PrefillUnsupportedError
+
         if owner is None:
             return
         current = self._local_prefill_target(
@@ -4295,6 +4299,9 @@ class ConsoleProviderGateway:
         response_prefill: bool = False,
     ) -> PrefillTarget:
         """Resolve exact candidate facts through the existing adapter route."""
+        from .reasoning_prefill import PrefillUnsupportedError
+        from tldw_chatbook.LLM_Calls.reasoning_prefill import deepseek_prefill_target
+
         provider = normalize_provider_key_for_contract(
             resolution.execution_key or resolution.provider
         )
@@ -5582,6 +5589,8 @@ class ConsoleProviderGateway:
         Yields:
             Assistant-visible content chunks.
         """
+        from .reasoning_prefill import PrefillUnsupportedError
+
         if reasoning_prefill is not None:
             raise PrefillUnsupportedError(
                 "Native reasoning prefill transport is not qualified."
@@ -5981,6 +5990,8 @@ class ConsoleProviderGateway:
         Returns:
             Assistant-visible completion text.
         """
+        from .reasoning_prefill import PrefillUnsupportedError
+
         if reasoning_prefill is not None:
             raise PrefillUnsupportedError(
                 "Native reasoning prefill transport is not qualified."
@@ -6682,6 +6693,8 @@ class ConsoleProviderGateway:
             passed and the provider returned native tool-calls -- a final
             ``ProviderToolCalls``.
         """
+
+        from .reasoning_prefill import PrefillUnsupportedError
 
         from tldw_chatbook.Chat.console_voice_trace_gateway import (
             ProvisionalTraceAttempt,
@@ -8562,6 +8575,8 @@ class ConsoleProviderGateway:
         request: PreparedProviderRequest,
     ) -> dict[str, Any]:
         """Build adapter kwargs without re-serializing the prepared payload."""
+
+        from .reasoning_prefill import PrefillUnsupportedError
 
         kwargs = {
             "api_endpoint": resolution.execution_key,

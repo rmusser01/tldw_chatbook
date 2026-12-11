@@ -13469,11 +13469,11 @@ class ChatScreen(BaseAppScreen):
             if persisted_id
             else "local session, not persisted yet"
         )
-        from ..Console_Modules.reasoning_prefill import inspector_rows
+        prefill_rows: list[ConsoleDisplayRow] = []
+        if store.has_reasoning_prefill_state(active_session.id):
+            from ..Console_Modules.reasoning_prefill import inspector_rows
 
-        prefill_rows: list[ConsoleDisplayRow] = list(
-            inspector_rows(self, active_session.id)
-        )
+            prefill_rows.extend(inspector_rows(self, active_session.id))
         one_shot = active_session.one_shot_prefill
         if one_shot:
             prefill_rows.append(

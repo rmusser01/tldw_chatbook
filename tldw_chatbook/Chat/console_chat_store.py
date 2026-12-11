@@ -33,6 +33,11 @@ from uuid import uuid4
 
 from loguru import logger
 
+if TYPE_CHECKING:
+    from .reasoning_prefill import PrefillValue
+    from .reasoning_prefill_persistence import PrefillPinPersistence, PrefillPinSave
+    from .reasoning_prefill_state import ReasoningPrefillState
+
 from tldw_chatbook.Chat.console_prompt_mixins import (
     MixinAttemptWrite,
     MixinForkAttempt,
@@ -195,19 +200,7 @@ from tldw_chatbook.Chat.console_library_policy_coordinator import (
     ConsoleLibraryPolicyCoordinator,
 )
 from tldw_chatbook.Chat.console_prefill import PINNED_PREFILL_METADATA_KEY
-from tldw_chatbook.Chat.reasoning_prefill import (
-    PrefillValidationError,
-    PrefillValue,
-)
-from tldw_chatbook.Chat.reasoning_prefill_state import ReasoningPrefillState
 from tldw_chatbook.DB.ChaChaNotes_DB import ConflictError
-from tldw_chatbook.Chat.reasoning_prefill_persistence import (
-    PrefillPinPersistence,
-    PrefillUnavailableError,
-    PrefillPinSave,
-    supports_prefill_backend,
-    merge_durable_prefill_metadata,
-)
 from tldw_chatbook.Chat.console_project_instructions import (
     ProjectInstructionControlState,
     encode_project_context_json,
@@ -6658,6 +6651,11 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
         self, acceptance: ConsoleDurableTurnAcceptance
     ) -> ConsoleDurableTurnCommit:
         """Commit one durable turn without publishing any live owner state."""
+
+        from .reasoning_prefill_persistence import (
+            PrefillUnavailableError,
+            merge_durable_prefill_metadata,
+        )
 
         if not isinstance(acceptance, ConsoleDurableTurnAcceptance):
             raise TypeError("acceptance must be ConsoleDurableTurnAcceptance")
@@ -19040,6 +19038,12 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
         excluded_transient_message_id: str | None = None,
     ) -> str:
         """Stage the promotable transcript and publish after commit only."""
+        from .reasoning_prefill_persistence import (
+            PrefillUnavailableError,
+            supports_prefill_backend,
+            merge_durable_prefill_metadata,
+        )
+
         from .console_prompt_mixin_service import (
             MixinAttemptContribution,
             MixinHistoryContribution,
@@ -19542,8 +19546,13 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
                 session_id, session.persisted_conversation_id
             )
 
+    def has_reasoning_prefill_state(self, session_id: str) -> bool:
+        return session_id in self._reasoning_prefill_states
+
     def reasoning_prefill_state(self, session_id: str) -> ReasoningPrefillState:
         """Return the sole memory-only slot/reservation owner for a live chat."""
+        from .reasoning_prefill_state import ReasoningPrefillState
+
         self._session_or_raise(session_id)
         return self._reasoning_prefill_states.setdefault(
             session_id, ReasoningPrefillState()
@@ -19551,12 +19560,16 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
 
     def reasoning_prefill_pin_status(self, session_id: str) -> PrefillPinPersistence:
         """Return content-free persistence status separately from authored slots."""
+        from .reasoning_prefill_persistence import PrefillPinPersistence
+
         self._session_or_raise(session_id)
         return self._reasoning_prefill_persistence.setdefault(
             session_id, PrefillPinPersistence()
         )
 
     def supports_reasoning_prefill_pin(self, session_id: str) -> bool:
+        from .reasoning_prefill_persistence import supports_prefill_backend
+
         session = self._session_or_raise(session_id)
         return session.ephemeral or supports_prefill_backend(
             self.persistence, session.runtime_backend
@@ -19591,6 +19604,8 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
         self, session_id: str, *, creator: object, reads: set
     ) -> None:
         """Read the saved pin before selecting input for a new submission."""
+        from .reasoning_prefill_persistence import PrefillUnavailableError
+
         session = self._session_or_raise(session_id)
         status = self.reasoning_prefill_pin_status(session_id)
         if (
@@ -19655,6 +19670,8 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
         origin_current: Callable[[], bool],
     ) -> PrefillPinPersistence:
         """Explicitly reload a durable baseline without publishing stale reads."""
+        from .reasoning_prefill_persistence import PrefillUnavailableError
+
         session = self._session_or_raise(session_id)
         state = self.reasoning_prefill_state(session_id)
         status = self.reasoning_prefill_pin_status(session_id)
@@ -19704,6 +19721,12 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
         reset: bool = False,
     ) -> PrefillPinSave:
         """Capture save ownership and stage a recoverable draft on the owner thread."""
+        from .reasoning_prefill import PrefillValidationError
+        from .reasoning_prefill_persistence import (
+            PrefillUnavailableError,
+            PrefillPinSave,
+        )
+
         session = self._session_or_raise(session_id)
         state = self.reasoning_prefill_state(session_id)
         status = self.reasoning_prefill_pin_status(session_id)
@@ -19762,6 +19785,8 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
         self, request: PrefillPinSave, version: int | None, *, failed: bool = False
     ) -> PrefillPinPersistence:
         """Publish a completion only to the same live owner and pin revision."""
+        from .reasoning_prefill_persistence import PrefillPinPersistence
+
         session = self._sessions.get(request.session_id)
         state = self._reasoning_prefill_states.get(request.session_id)
         status = self._reasoning_prefill_persistence.get(request.session_id)

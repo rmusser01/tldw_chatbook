@@ -60,7 +60,8 @@ from tldw_chatbook.Agents.activation import (
     async_worker_guard as agent_async_worker_guard,  # noqa: F401 - lazy request helper compatibility seam
 )
 
-from tldw_chatbook.Chat.reasoning_prefill import PrefillSnapshot
+if TYPE_CHECKING:
+    from tldw_chatbook.Chat.reasoning_prefill import PrefillSnapshot
 
 from tldw_chatbook.Agents.agent_models import (
     WorkOrigin,

@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from .reasoning_prefill import PrefillSnapshot
+
 from . import console_agent_bridge as native_host
 from .console_chat_store import require_continuation_persistence_support
-from .reasoning_prefill import PrefillSnapshot, PrefillUnsupportedError
 
 # Under Capture On a spawned child's preset fallback is a new chain of the
 # child (ADR-337 amendment 2026-11-26, TASK-42564). The trace compares the
@@ -157,6 +161,8 @@ def _prepare_native_reply(
     reasoning_prefill: PrefillSnapshot | None = None,
     response_prefill: str | None = None,
 ):
+    from .reasoning_prefill import PrefillUnsupportedError
+
     from .console_preparation_reads import current_planning_preparation
 
     planning = current_planning_preparation()

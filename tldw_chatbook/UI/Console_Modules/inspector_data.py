@@ -89,6 +89,9 @@ def build_next_send_factories(
         return session.workspace_id if session is not None else None
 
     async def _factory() -> ConsoleContextSnapshot | ConsoleNextSendSelectionResult:
+        from ...Chat.console_configuration_preparation import publish_cold_skill_trust
+
+        await publish_cold_skill_trust(getattr(controller, "app", None))
         current_draft = _captured_draft()
         current_attachments = _captured_attachments()
         current_staged_sources = tuple(

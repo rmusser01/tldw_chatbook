@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import ClassVar, Literal
 
 from textual import on
@@ -44,6 +45,11 @@ class ReasoningPrefillApplyResult:
 class ConsoleReasoningPrefillModal(SafeModalDismissMixin, ModalScreen[None]):
     """Keep each exact draft independently until explicit save or discard."""
 
+    CSS_PATH = str(
+        Path(__file__).resolve().parents[2]
+        / "css"
+        / "screen_modal_console_reasoning_prefill.tcss"
+    )
     SAFE_MODAL_CONTENT = "#reasoning-prefill-modal"
     BINDINGS: ClassVar[list] = [("escape", "request_safe_cancel", "Close")]
 
@@ -63,7 +69,7 @@ class ConsoleReasoningPrefillModal(SafeModalDismissMixin, ModalScreen[None]):
         | None = None,
         change_model: Callable[[], None] | None = None,
     ) -> None:
-        super().__init__()
+        super().__init__(classes="reasoning-prefill-screen")
         self.session_id = session_id
         self.expected_revision = revision
         self._apply = apply
@@ -80,53 +86,89 @@ class ConsoleReasoningPrefillModal(SafeModalDismissMixin, ModalScreen[None]):
     def compose(self) -> ComposeResult:
         with Vertical(id="reasoning-prefill-modal"):
             yield Static(
-                "Reasoning prefill", classes="console-modal-header", markup=False
+                "Reasoning prefill",
+                classes="console-modal-header reasoning-prefill-label",
+                markup=False,
             )
             with VerticalScroll(id="reasoning-sections"):
-                yield Static(self._summary, id="reasoning-summary", markup=False)
+                yield Static(
+                    self._summary,
+                    id="reasoning-summary",
+                    classes="reasoning-prefill-label",
+                    markup=False,
+                )
                 for scope, label in [
                     ("next_send", "Next send"),
                     ("pinned", "Pinned to this chat"),
                 ]:
                     text, enabled = self._baselines[scope]
                     with Vertical(classes="reasoning-section"):
-                        yield Static(label, classes="form-section-title", markup=False)
+                        yield Static(
+                            label,
+                            classes="form-section-title reasoning-prefill-label",
+                            markup=False,
+                        )
                         yield Checkbox(
                             "Enabled", value=enabled, id=f"reasoning-{scope}-enabled"
                         )
-                        yield TextArea(text, id=f"reasoning-{scope}-text")
+                        yield TextArea(
+                            text,
+                            id=f"reasoning-{scope}-text",
+                            classes="reasoning-prefill-text",
+                        )
                         with Horizontal(classes="reasoning-actions"):
                             yield Button(
                                 "Save",
                                 id=f"reasoning-{scope}-save",
+                                classes="reasoning-prefill-action",
                                 disabled=scope == "pinned" and self._recovery,
                             )
                             yield Button(
                                 "Clear",
                                 id=f"reasoning-{scope}-clear",
+                                classes="reasoning-prefill-action",
                                 disabled=scope == "pinned" and self._recovery,
                             )
                             if scope == "pinned":
                                 reset = Button(
-                                    "Reset unreadable pin", id="reasoning-pinned-reset"
+                                    "Reset unreadable pin",
+                                    id="reasoning-pinned-reset",
+                                    classes="reasoning-prefill-action",
                                 )
                                 reset.display = self._recovery
                                 yield reset
                 yield Static(
                     "Clearing or disabling Next send exposes an enabled pin. Disable retains your text. Accepted turns keep their captured input.",
+                    classes="reasoning-prefill-label",
                     markup=False,
                 )
-            yield Static("", id="reasoning-status", markup=False)
+            yield Static(
+                "",
+                id="reasoning-status",
+                classes="reasoning-prefill-label",
+                markup=False,
+            )
             with Horizontal(classes="reasoning-actions"):
                 yield Button(
                     "Refresh / review",
                     id="reasoning-refresh",
+                    classes="reasoning-prefill-action",
                     disabled=self._refresh is None,
                 )
                 if self._change_model:
-                    yield Button("Change model", id="reasoning-model")
-                yield Button("Close", id="reasoning-close")
-                discard = Button("Discard changes", id="reasoning-discard")
+                    yield Button(
+                        "Change model",
+                        id="reasoning-model",
+                        classes="reasoning-prefill-action",
+                    )
+                yield Button(
+                    "Close", id="reasoning-close", classes="reasoning-prefill-action"
+                )
+                discard = Button(
+                    "Discard changes",
+                    id="reasoning-discard",
+                    classes="reasoning-prefill-action",
+                )
                 discard.display = False
                 yield discard
 
