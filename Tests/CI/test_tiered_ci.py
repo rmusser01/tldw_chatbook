@@ -73,6 +73,8 @@ def test_explicit_sources_select_their_tests_and_unconditional_smoke():
         # 2026-12-11, TASK-34000.30: 19:14 whole in dev-light (#4073), past
         # the job's 40-minute timeout; HEAVY_TEST_FILES on purpose.
         "Tests/UI/test_library_file_notes_workspace.py",
+        # PR #4093: the light job has no playwright or Chromium.
+        "Tests/Canvas/browser/test_canvas_served_flow.py",
     ],
 )
 def test_ci_build_schema_and_shared_test_inputs_are_noted_never_broad(path):
