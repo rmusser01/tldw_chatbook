@@ -97,7 +97,11 @@ async def test_first_entry_resize_and_f6_wait_for_the_recomposed_panes(
         release.set()
 
         deadline = time.monotonic() + 30
-        while not screen.query("#workflow-panes"):
+        # A container mounts a step before its children: wait for the panes.
+        while not (
+            screen.query("#workflows-library")
+            and screen.query("#workflow-library-selector")
+        ):
             assert time.monotonic() < deadline, "the authoring panes never mounted"
             await pilot.pause(0.01)
         while screen.query_one("#workflows-library").display:

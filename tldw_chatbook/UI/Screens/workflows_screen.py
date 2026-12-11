@@ -38,6 +38,17 @@ from tldw_chatbook.Workflows.models import (
     RevisionConflict,
 )
 
+# Every node `_layout_panes` and the F6 delegate query (TASK-46101).
+_PANE_LAYOUT_IDS = (
+    "workflow-panes",
+    "workflows-library",
+    "workflows-navigator",
+    "workflows-editor",
+    "workflow-selectors",
+    "workflow-library-selector",
+    "workflow-step-selector",
+)
+
 
 class WorkflowsScreen(BaseAppScreen):
     """Consume app.workflow_documents and app.workflow_drafts.
@@ -562,10 +573,11 @@ class WorkflowsScreen(BaseAppScreen):
 
     def _panes_mounted(self):
         # TASK-46101: on first entry `_initialize_authoring` sets `controller`
-        # before `recompose()` mounts `#workflow-panes`. A resize callback or
-        # an F6 landing in between must not query the panes; the layout
-        # `_load_authoring_after_mount` schedules after the recompose runs.
-        return bool(self.query("#workflow-panes"))
+        # before `recompose()` mounts the panes, and a container mounts a
+        # step before its children. A resize callback or an F6 landing in
+        # between must not query them; the layout `_load_authoring_after_mount`
+        # schedules after the recompose runs.
+        return all(self.query("#" + node_id) for node_id in _PANE_LAYOUT_IDS)
 
     def _layout_panes(self):
         if not self._controls_live() or self.controller is None:
