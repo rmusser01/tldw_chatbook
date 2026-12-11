@@ -10895,6 +10895,7 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
         self._conversation_context_epochs.clear()
         self._speech_preference_epochs.clear()
         self._nodes_by_session.clear()
+        self._tool_markers_by_session.clear()
         self._children_by_parent.clear()
         self._native_parent_by_message.clear()
         self._restored_tree_message_ids.clear()
