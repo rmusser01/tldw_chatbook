@@ -26,12 +26,22 @@ from tldw_chatbook.Backup_Recovery.capture_service import capture, preview_captu
 
 _CODE = "isolated_tokenizer_folder_required"
 
+# A real tokenizer document: what ``tokenizers`` 0.22 writes for
+# ``Tokenizer(models.WordLevel({"[UNK]": 0, "retained": 1}, unk_token="[UNK]"))``.
+# Kept as text so the test needs no optional dependency (``tokenizers`` ships
+# only with the omnivoice_tts extra, which CI's PR lanes do not install).
+# Where the library is installed, ``install_tokenizer`` still validates it.
+_WORDLEVEL_TOKENIZER_JSON = (
+    '{"version":"1.0","truncation":null,"padding":null,"added_tokens":[],'
+    '"normalizer":null,"pre_tokenizer":null,"post_processor":null,'
+    '"decoder":null,"model":{"type":"WordLevel","vocab":{"[UNK]":0,'
+    '"retained":1},"unk_token":"[UNK]"}}'
+)
+
 
 @pytest.fixture
 def tokenizer_archive(tmp_path, monkeypatch):
     """A sealed archive of a profile holding one real installed tokenizer."""
-    from tokenizers import Tokenizer, models
-
     from tldw_chatbook.Backup_Recovery import capture_service
     from tldw_chatbook.Backup_Recovery.archive_writer import write_archive
     from tldw_chatbook.Utils.custom_tokenizers import CustomTokenizerManager
@@ -52,11 +62,7 @@ def tokenizer_archive(tmp_path, monkeypatch):
     monkeypatch.setattr(capture_service, "effective_config_path", lambda: source)
     monkeypatch.setattr(capture_service, "default_config_path", lambda: source)
     document = tmp_path / "retained-tokenizer.json"
-    document.write_text(
-        Tokenizer(
-            models.WordLevel({"[UNK]": 0, "retained": 1}, unk_token="[UNK]")
-        ).to_str()
-    )
+    document.write_text(_WORDLEVEL_TOKENIZER_JSON)
     manager = CustomTokenizerManager()
     assert manager.install_tokenizer(str(document), "retained-artifact")
     manager.add_mapping("unexecuted-retained-model", "retained-artifact")
