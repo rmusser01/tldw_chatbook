@@ -70,6 +70,9 @@ def test_explicit_sources_select_their_tests_and_unconditional_smoke():
         "Tests/Performance/boot_budget_snapshots/console.txt",
         "Tests/UI/test_library_shell.py",
         "Tests/Backup_Recovery/test_response_rules_restore.py",
+        # 2026-12-11, TASK-34000.30: 19:14 whole in dev-light (#4073), past
+        # the job's 40-minute timeout; HEAVY_TEST_FILES on purpose.
+        "Tests/UI/test_library_file_notes_workspace.py",
     ],
 )
 def test_ci_build_schema_and_shared_test_inputs_are_noted_never_broad(path):
