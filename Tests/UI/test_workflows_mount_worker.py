@@ -1,14 +1,18 @@
 """Workflows mount defers its load sequence to an exclusive worker."""
 
 import asyncio
+import threading
 import time
 from typing import ClassVar
 
 import pytest
+from textual.widgets import Button
 
 from Tests.UI.consolidated_css import BUNDLED_STYLESHEET, ConsolidatedCSSApp
 from tldw_chatbook.DB.Workflows_DB import WorkflowsDB
+from tldw_chatbook.Home.dashboard_state import HomeActiveWorkItem, HomeDashboardInput
 from tldw_chatbook.UI.Screens.workflows_screen import WorkflowsScreen
+from tldw_chatbook.UI.Workflows_Modules.console_context import WorkflowConsoleContext
 from tldw_chatbook.Workflows.document_service import DocumentService
 from tldw_chatbook.Workflows.draft_session import DraftSession
 
@@ -113,3 +117,95 @@ async def test_first_entry_resize_and_f6_wait_for_the_recomposed_panes(
         assert not screen.query_one("#workflows-navigator").display
         assert screen.query_one("#workflows-editor").display
         assert screen.query_one("#workflow-library-selector").display
+
+
+class _HeldActiveWorkAdapter:
+    """Holds the Home active-work read on its worker thread until released."""
+
+    def __init__(self, item):
+        self.item = item
+        self.release = threading.Event()
+        self.reads = 0
+
+    def build_dashboard_input(self, *, providers_models, has_recent_work):
+        self.reads += 1
+        assert self.release.wait(30), "the held read was never released"
+        return HomeDashboardInput(active_work_items=(self.item,))
+
+
+async def test_a_console_context_read_landing_on_the_removed_placeholder_is_dropped(
+    tmp_path, monkeypatch
+):
+    """TASK-46101: the placeholder tree's Console context starts its adapter
+    read on mount. A read returning while the first-entry recompose removes
+    that region (its children gone, the region itself not yet detached) ran
+    `apply_context`, which only checked `is_mounted` (still True there),
+    queried the gone children and failed the app with NoMatches."""
+    adapter = _HeldActiveWorkAdapter(
+        HomeActiveWorkItem(
+            item_id="local:workflow_run:9",
+            title="Publish newsletter",
+            source="Workflows",
+            status="pending_approval",
+            detail_route="workflows",
+            console_available=True,
+        )
+    )
+    placeholders = []
+    outcomes = []
+    recompose = WorkflowsScreen.recompose
+
+    async def recompose_tracking_the_placeholder(self):
+        placeholder = self.query_one(WorkflowConsoleContext)
+        apply_context = placeholder.apply_context
+
+        def record(item):
+            try:
+                apply_context(item)
+            except Exception as error:
+                outcomes.append(error)
+                raise
+            outcomes.append("returned")
+
+        placeholder.apply_context = record
+        placeholders.append(placeholder)
+        return await recompose(self)
+
+    async def release_the_read_inside_the_removal(self):
+        # Textual unmounts a node after its children have exited and before
+        # it detaches: the window the read landed in.
+        if self not in placeholders:
+            return
+        assert not self.query("#workflows-run-status")
+        adapter.release.set()
+        deadline = time.monotonic() + 30
+        while not outcomes:
+            assert time.monotonic() < deadline, "the placeholder's read never landed"
+            await asyncio.sleep(0.01)
+
+    monkeypatch.setattr(
+        WorkflowsScreen, "recompose", recompose_tracking_the_placeholder
+    )
+    monkeypatch.setattr(
+        WorkflowConsoleContext,
+        "on_unmount",
+        release_the_read_inside_the_removal,
+        raising=False,
+    )
+    host = _FirstEntryHost(tmp_path)
+    host.home_active_work_adapter = adapter
+    async with host.run_test(size=(160, 40)) as pilot:
+        screen = host.screen
+        deadline = time.monotonic() + 30
+        while not (
+            screen.query("#workflow-panes")
+            and screen.query_one(WorkflowConsoleContext).item is not None
+        ):
+            assert time.monotonic() < deadline, "the second Console context never loaded"
+            await pilot.pause(0.01)
+        await pilot.pause()
+
+        assert outcomes == ["returned"]
+        # The recomposed region read the same item and offers it.
+        assert adapter.reads == 2
+        assert not screen.query_one("#workflows-launch-in-console", Button).disabled
