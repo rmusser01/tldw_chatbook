@@ -797,3 +797,121 @@ async def test_credentials_with_nothing_stored_are_not_listed(tmp_path, monkeypa
             assert not screen.query_one("#backup-start-restore", Button).disabled
     finally:
         await asyncio.to_thread(service.close)
+
+
+@pytest.mark.asyncio
+async def test_review_shows_progress_skips_a_repeat_press_and_cancels_on_edit(
+    tmp_path, monkeypatch
+):
+    """Review's credential pass is visible, single and cancellable (code review item 5).
+
+    The first Review of a plan copies every credential-bearing original,
+    the citation owner's whole chat database included. Nothing said so, a
+    quick second press started a second pass alongside the first (which then
+    waited for the 60 s maintenance lease), and no cancel reached the pass.
+    """
+    import threading
+
+    from textual.widgets import Button, Checkbox, Input, Select, Static
+
+    from Tests.UI.consolidated_css import ConsolidatedCSSApp as App
+    from tldw_chatbook.Backup_Recovery.credential_review import (
+        CredentialReview,
+        CredentialReviewRow,
+    )
+    from tldw_chatbook.Backup_Recovery.recovery_service import (
+        RecoveryService,
+        credential_row_cause,
+    )
+    from tldw_chatbook.UI.Screens.backup_restore_screen import BackupRestoreScreen
+
+    rows = (
+        CredentialReviewRow(
+            "credential_keychain_unavailable:" + "1" * 64,
+            _SERVER,
+            credential_row_cause("credential_keychain_unavailable"),
+        ),
+    )
+    gate = threading.Event()
+    calls = []
+    service = RecoveryService(tmp_path / "control")
+    monkeypatch.setattr(
+        service,
+        "preview_restore",
+        lambda inspection, **c: _plan(c["acknowledged_credential_issues"]),
+    )
+    monkeypatch.setattr(service, "restore_group_requirements", lambda *a, **k: None)
+    monkeypatch.setattr(
+        service, "replacement_capability", lambda plan: (True, "release_capability_available")
+    )
+
+    def review_restore_credentials(inspection, plan, cancel=None, **choices):
+        calls.append(cancel)
+        gate.wait(10)
+        return plan, CredentialReview(rows)
+
+    monkeypatch.setattr(service, "review_restore_credentials", review_restore_credentials)
+
+    class Harness(App):
+        def on_mount(self):
+            self.push_screen(BackupRestoreScreen(service))
+
+    async def press_review(pilot, screen):
+        button = screen.query_one("#backup-review-restore", Button)
+        async with asyncio.timeout(5):
+            while button.has_class("-active"):
+                await asyncio.sleep(0.02)
+        button.focus()
+        await pilot.press("enter")
+
+    async def until(condition):
+        async with asyncio.timeout(10):
+            while not condition():
+                await asyncio.sleep(0.02)
+
+    app = Harness()
+    try:
+        async with app.run_test(size=(110, 44)) as pilot:
+            screen = app.screen
+            screen._show_mode("inspect")
+            screen._inspection_id = "fixture-inspection"
+            screen._inspection_summary = {"destination_slots": (), "profile_ids": ()}
+            screen.query_one("#backup-restore-form").display = True
+            screen.query_one("#backup-restore-mode", Select).value = "replace"
+            await pilot.pause()
+            preview = screen.query_one("#backup-restore-preview", Static)
+
+            await press_review(pilot, screen)
+            await until(lambda: len(calls) == 1)
+            await until(lambda: "Checking which credentials" in str(preview.render()))
+            assert screen.query_one("#backup-start-restore", Button).disabled
+            first = calls[0]
+            assert first is not None and not first.is_set()
+
+            # A second press while the same review is still checking starts
+            # no second pass.
+            await press_review(pilot, screen)
+            await pilot.pause()
+            await asyncio.sleep(0.5)
+            assert len(calls) == 1
+
+            # Editing the form voids the review and cancels its pass.
+            screen.query_one("#backup-rollback-password", Input).value = "edited"
+            await pilot.pause()
+            assert first.is_set()
+            assert "Stopped checking credentials" in str(preview.render())
+            gate.set()
+            await pilot.pause()
+            await asyncio.sleep(0.3)
+
+            # The next Review runs a fresh pass with its own cancel.
+            screen._restore_plan = None
+            await press_review(pilot, screen)
+            await until(lambda: screen._restore_plan is not None)
+            assert len(calls) == 2 and calls[1] is not first and not calls[1].is_set()
+            area = screen.query_one("#backup-restore-credential-review")
+            assert [box.name for box in area.query(Checkbox)] == [rows[0].code]
+            assert "Checking which credentials" not in str(preview.render())
+    finally:
+        gate.set()
+        await asyncio.to_thread(service.close)
