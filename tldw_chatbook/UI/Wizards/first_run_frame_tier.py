@@ -29,6 +29,7 @@ from __future__ import annotations
 import math
 from fractions import Fraction
 from pathlib import Path
+from weakref import WeakKeyDictionary
 from typing import Callable, Iterable, Literal
 
 from rich.text import Text
@@ -277,6 +278,11 @@ def reveal_after_refresh(widget: Widget) -> None:
     across its awaits, and Textual runs after-refresh callbacks then without
     laying out; a 0.5 s timer poll gave up silently under a 0.7 s hold.
 
+    Only the latest call on a screen acts (re-review 2, item 3): two reveals
+    landing in one frame -- focus leaving a control and coming back while
+    its first reveal still waits for the layout -- each scrolled from
+    regions the other's scroll had made stale, one row too far.
+
     Args:
         widget: The focused widget to reveal.
     """
@@ -284,8 +290,12 @@ def reveal_after_refresh(widget: Widget) -> None:
         screen = widget.screen
     except Exception:  # noqa: BLE001 - detached: nothing to reveal
         return
+    token = _REVEAL_TOKENS.get(screen, 0) + 1
+    _REVEAL_TOKENS[screen] = token
 
     def reveal() -> None:
+        if _REVEAL_TOKENS.get(screen) != token:
+            return  # a later reveal on this screen supersedes this one
         if screen.focused is not widget or not widget.is_attached:
             return
         scroller = _scroller(widget) or widget.parent
@@ -310,8 +320,16 @@ def reveal_after_refresh(widget: Widget) -> None:
     screen.call_after_refresh(reveal)
 
 
+#: The latest focus reveal asked for on each screen (re-review 2, item 3).
+_REVEAL_TOKENS: WeakKeyDictionary[Screen, int] = WeakKeyDictionary()
+
+
 def _after_next_layout(screen: Screen, widget: Widget, callback: Callable[[], None]) -> None:
     """Call ``callback`` once, after ``screen``'s next layout refresh.
+
+    Textual's ``Signal.subscribe`` appends a node's callbacks, so the node's
+    earlier subscription is dropped first: a later call for ``widget``
+    replaces the earlier one rather than running beside it.
 
     Args:
         screen: The screen whose layout is awaited.
@@ -324,6 +342,7 @@ def _after_next_layout(screen: Screen, widget: Widget, callback: Callable[[], No
         signal.unsubscribe(widget)
         callback()
 
+    signal.unsubscribe(widget)
     signal.subscribe(widget, once)
 
 
