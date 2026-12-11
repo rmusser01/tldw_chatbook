@@ -22,6 +22,7 @@ from Tests.UI.test_console_cost_chip_screen import (
     _configure_anthropic_ready_console,
     _settle_successful_full,
 )
+from Tests.UI.test_console_native_chat_flow import _build_console_send_test_app
 from Tests.UI.test_destination_shells import (
     _build_test_app,
     _wait_for_selector,
@@ -676,8 +677,7 @@ async def test_mounted_console_refreshes_send_price_without_changing_cost_chip()
 @pytest.mark.bootstrap_profile
 async def test_mounted_console_prices_a_sendable_follow_up_as_queue():
     gateway = _AnthropicWaitingGateway()
-    app = _build_test_app()
-    attach_chachanotes_db(app)
+    app = _build_console_send_test_app()
     _configure_anthropic_ready_console(app)
     app.console_provider_gateway_factory = lambda: gateway
     host = ConsoleHarness(app)
