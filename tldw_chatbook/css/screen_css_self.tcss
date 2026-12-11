@@ -17,9 +17,6 @@ StudyScreen #study-section-bar {
 /* ===== WIDGET: TraceFiltersDialog (UI/Widgets/trace_filter_bar.py) ===== */
 
 TraceFiltersDialog { align: center middle; background: $background 70%; }
-
-
-
 TraceFiltersDialog #trace-filter-dialog Select { width: 1fr; min-width: 0; height: 3; margin: 0; }
 
 /* ===== WIDGET: ConsoleCapturePolicyDialog (Widgets/Console/console_capture_policy_dialog.py) ===== */
@@ -56,7 +53,6 @@ ConversationSelectionDialog {
 
 /* ===== WIDGET: EmojiPickerScreen (Widgets/emoji_picker.py) ===== */
 
-
 EmojiPickerScreen { align: center middle; }
 
 /* ===== WIDGET: FileExtractionDialog (Widgets/file_extraction_dialog.py) ===== */
@@ -64,7 +60,6 @@ EmojiPickerScreen { align: center middle; }
 FileExtractionDialog {
     align: center middle;
 }
-
 FileExtractionDialog > Vertical {
     width: 80%;
     height: 80%;

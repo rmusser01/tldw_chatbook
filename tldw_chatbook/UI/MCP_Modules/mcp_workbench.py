@@ -49,7 +49,6 @@ from tldw_chatbook.config import (
     load_cli_config_and_ensure_existence,
     save_setting_to_cli_config,
 )
-from tldw_chatbook.MCP.console_snapshot import console_mcp_unavailable_reason
 from tldw_chatbook.MCP.hub_test_execution import (
     LocalHubExecutionOutcome,
     ToolTestAdmissionBlocked,
@@ -976,6 +975,8 @@ class MCPWorkbench(Container):
         return getattr(self.app_instance, "unified_mcp_service", None)
 
     def compose(self) -> ComposeResult:
+        from tldw_chatbook.MCP.console_snapshot import console_mcp_unavailable_reason
+
         # task-35151: rail + canvas ride inside #mcp-hub-row so the grid's
         # children are [row, inspector]. Wide screens see the same triad as
         # before (the row carries the rail+canvas fr sum, so every pane's

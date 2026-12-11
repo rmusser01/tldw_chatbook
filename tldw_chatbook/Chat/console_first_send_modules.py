@@ -288,7 +288,6 @@ FIRST_SEND_MODULES: tuple[str, ...] = (
     "tldw_chatbook.Tools.remote_worker_bundle",
     "tldw_chatbook.Tools.remote_binding_locator",
     "tldw_chatbook.Tools.build_remote_worker_bundle",
-    "tldw_chatbook.Agents.legacy_hook_ownership",
 )
 
 

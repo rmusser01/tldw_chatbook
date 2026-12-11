@@ -70,6 +70,13 @@ def test_comment_removal_keeps_quotes_and_surrounding_whitespace():
     assert result == 'Button.active { border-title: "x /* not prose */  "; }'
 
 
+def test_generated_css_drops_blank_lines_without_joining_selectors():
+    source = 'Button\n \t\n/* rationale */\n.active { border-title: "x  "; }\n\n'
+    result = build_css._without_source_comments(source)
+    assert result == 'Button\n.active { border-title: "x  "; }\n'
+    assert normalized_tokens(result) == normalized_tokens(source)
+
+
 def test_widget_streams_omit_source_prose_but_keep_provenance_and_tokens():
     source = """/* Widget rationale stays in Python. */
 Sample/* self compound */.active { height: auto; }
