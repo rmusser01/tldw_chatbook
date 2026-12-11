@@ -63,9 +63,7 @@ def setup_owns_startup_networking(
     app_config: Mapping[str, Any], environ: Mapping[str, str]
 ) -> bool:
     """Return whether first-run setup owns automatic networking this startup."""
-    from tldw_chatbook.UI.Wizards.first_run_setup_state import (
-        setup_recovery_action,
-    )
+    from tldw_chatbook.Setup.entry import setup_recovery_action
 
     return (
         setup_recovery_action(app_config, environ) in _SETUP_STARTUP_NETWORKING_ACTIONS

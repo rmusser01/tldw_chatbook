@@ -55,7 +55,7 @@ class TestInitialRouteResolution:
     @pytest.fixture(autouse=True)
     def _wizard_off(self, monkeypatch):
         monkeypatch.setattr(
-            "tldw_chatbook.UI.Wizards.first_run_setup_state.setup_recovery_action",
+            "tldw_chatbook.Setup.entry.setup_recovery_action",
             lambda cfg, env: "skip",
         )
 
@@ -102,7 +102,7 @@ class TestInitialRouteResolution:
         stub = self._stub(_cli_focus_override=True)
         with pytest.MonkeyPatch.context() as mp:
             mp.setattr(
-                "tldw_chatbook.UI.Wizards.first_run_setup_state.setup_recovery_action",
+                "tldw_chatbook.Setup.entry.setup_recovery_action",
                 lambda cfg, env: "offer",
             )
             assert TldwCli._resolve_initial_shell_route(stub) == TAB_HOME

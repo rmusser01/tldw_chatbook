@@ -63,10 +63,7 @@ class EnvKeyNoticeMixin:
     def _persist_env_key_notice_flag(self) -> None:
         """Record the one-time env-key notice (TASK-21147, UAT E-1)."""
 
-        from tldw_chatbook.UI.Wizards.first_run_setup_state import (
-            ENV_KEY_NOTICE_KEY,
-            WIZARD_STATE_SECTION,
-        )
+        from tldw_chatbook.Setup.entry import ENV_KEY_NOTICE_KEY, WIZARD_STATE_SECTION
 
         app_config = self.app_config
         if isinstance(app_config, dict):

@@ -16,7 +16,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-import tldw_chatbook.UI.Wizards.first_run_setup_state as state_module
+import tldw_chatbook.Setup.entry as state_module
 from Tests.app_module_patches import set_app_global
 from tldw_chatbook.app import TldwCli
 from tldw_chatbook.config import DEFAULT_CONFIG_FROM_TOML
