@@ -78,6 +78,7 @@ def resolve_native_prefill(target: PrefillTarget) -> PrefillCapability:
             reason_code="exact_console_release_evidence",
             wire_format="llamacpp_reasoning",
             echo="full",
+            echo_prefix_rule="strip_leading_ascii_whitespace",
             supports_tools=target.tools_enabled,
             supports_response_prefill=False,
             evidence_ref=(

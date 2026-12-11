@@ -72,7 +72,7 @@ def summary(screen, session_id: str) -> str:
             )
     if inspection["failed_count"] or inspection["unknown_count"]:
         parts.append(
-            "Accepted input needs recovery in the run controls: retry/release failed delivery or discard unknown delivery."
+            "Accepted input needs recovery in the run controls: retry or delete the failed response to release its input, or discard unknown delivery."
         )
     parts.append(f"Pin storage: {status.metadata_status}; {status.save_status}.")
     supported, description = compatibility(screen, session_id)
