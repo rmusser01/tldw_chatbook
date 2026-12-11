@@ -88,11 +88,19 @@ def _keyless_endpoint_is_the_users(
     """Whether a keyless provider's endpoint is the user's, not the template's.
 
     Reuses the two decisions dev already makes, so no second template rule
-    exists: setup provenance (``[provider_setup] confirmed.<key>``, written by
-    every provider save, with a value-vs-template fallback for configs written
-    before it existed) and the template-sample marker, which counts only while
-    the table still holds the sample's values (owner ruling 2026-11-05,
-    "Values decide").
+    exists: setup provenance, and the template-sample marker, which counts
+    only while the table still holds the sample's values (owner ruling
+    2026-11-05, "Values decide").
+
+    Provenance counts only as the explicit ``[provider_setup]
+    confirmed.<key>`` record every provider save writes (setup, Settings,
+    Console's Get started card). ``provider_setup_is_explicitly_configured``
+    falls back to a value-vs-template comparison when the table is absent;
+    that fallback is not consulted here, because an older template's own
+    example address (llama.cpp's ``http://localhost:8080/completion``, which
+    no migration rewrites) differs from today's template and would count as
+    a server the user set up (review r2, g08-r2-02). A profile with no
+    record is offered setup once, as dev offered it.
     """
     from tldw_chatbook.Chat.console_session_settings import (
         provider_holds_template_sample_values,
@@ -102,6 +110,8 @@ def _keyless_endpoint_is_the_users(
         provider_setup_is_explicitly_configured,
     )
 
+    if not isinstance(app_config.get("provider_setup"), Mapping):
+        return False  # no provenance record: never the legacy fallback
     try:
         if not provider_setup_is_explicitly_configured(app_config, table_name):
             return False

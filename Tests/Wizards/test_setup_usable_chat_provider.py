@@ -275,13 +275,17 @@ class TestBehaviourDeltas:
         assert should_offer_wizard(config, {}) is False
         assert setup_recovery_action(config, {}) == "none"
 
-    def test_a_hand_edited_keyless_endpoint_without_provenance_counts_too(self):
-        """A config written before [provider_setup] existed: values decide."""
+    def test_a_hand_edited_keyless_endpoint_without_provenance_is_offered_setup(self):
+        """Review r2 (g08-r2-02): only ``[provider_setup] confirmed.<key>``
+        makes a keyless endpoint the user's. A config with no such record (one
+        written before the table existed, or edited by hand) is offered setup
+        once, exactly as on dev."""
         config = _template()
         config["api_settings"]["llama_cpp"]["api_url"] = USER_LLAMA_URL
 
         assert "provider_setup" not in config
-        assert should_offer_wizard(config, {}) is False
+        assert _usable(config, {}) is False
+        assert should_offer_wizard(config, {}) is True
 
     def test_credential_source_none_with_a_key_left_in_the_table_offers_setup(self):
         config = _template()
@@ -364,19 +368,25 @@ class TestBehaviourDeltas:
         assert has_usable_chat_provider(config, environ, provider="nonesuch") is False
 
     @pytest.mark.parametrize(
-        "edit",
-        ["model_at_template_endpoint", "chat_defaults_names_it", "older_template_endpoint"],
+        ("edit", "provider"),
+        [
+            ("model_at_template_endpoint", "ollama"),
+            ("chat_defaults_names_it", "llama_cpp"),
+            ("older_template_endpoint", "llama_cpp"),
+        ],
     )
-    def test_dev_legacy_provenance_counts_a_keyless_edit_with_no_setup_table(self, edit):
-        """Delta 5 (review g08-r1-01): with no [provider_setup] table (no
-        provider save has run on this profile), the keyless rule is dev's
-        legacy provenance fallback, ``provider_setup_is_explicitly_configured``.
-        That fallback counts any owned value differing from today's template,
-        so a model edit at the template endpoint, chat_defaults naming the
-        provider with a model, and an older template's endpoint (llama.cpp's
-        pre-2026-07-23 ``/completion`` URL, 8180a63dd5) all count. Under owner
-        question 1's default (a) that skips the boot offer and the env-key
-        notice."""
+    def test_a_keyless_edit_with_no_setup_record_is_offered_setup_as_on_dev(
+        self, edit, provider
+    ):
+        """Delta 5 (review r2, g08-r2-02/g08vr2-02): with no [provider_setup]
+        table, dev's legacy fallback in ``provider_setup_is_explicitly_configured``
+        counts any owned value differing from today's template. That counted an
+        older template's own example address (llama.cpp's pre-2026-07-23
+        ``/completion`` URL, 8180a63dd5, which no migration rewrites) as "a
+        local server you set up", against AC#4. The predicate no longer
+        consults that fallback: a model edit at the template endpoint,
+        chat_defaults naming the provider, and the old address are offered
+        setup once and get dev's env-key notice, as on dev."""
         config = _template()
         config.pop("first_run", None)
         if edit == "model_at_template_endpoint":
@@ -390,15 +400,15 @@ class TestBehaviourDeltas:
         environ = {"OPENAI_API_KEY": "sk-g08-env"}
 
         assert "provider_setup" not in config
-        assert _usable(config, {}) is True
-        assert should_offer_wizard(config, {}) is False
-        assert env_keys_that_silenced_first_run(config, environ) == ()
-
-        # Once any provider save has written [provider_setup], only
-        # confirmed.<key> counts, and the same edits are template values again.
-        config["provider_setup"] = {"confirmed": {}}
         assert _usable(config, {}) is False
         assert should_offer_wizard(config, {}) is True
+        assert env_keys_that_silenced_first_run(config, environ) == ("OPENAI_API_KEY",)
+
+        # Only an explicit record counts: the save that writes it (setup,
+        # Settings, Console's Get started) makes the same table the user's.
+        config["provider_setup"] = {"confirmed": {provider: True}}
+        assert _usable(config, {}) is True
+        assert should_offer_wizard(config, {}) is False
 
 
 # --- the env-key notice follows the same gate ----------------------------------
@@ -513,8 +523,9 @@ def test_generated_template_configs_count_only_a_real_key_or_a_users_endpoint(
         if confirmed:
             config["provider_setup"] = {"confirmed": {_provider_key(keyless): True}}
     elif addition == "model":
-        # Delta 5: a model typed at the template endpoint counts only through
-        # dev's legacy provenance, i.e. while no [provider_setup] table exists.
+        # Delta 5 (review r2): a model typed at the template endpoint never
+        # counts, with or without a [provider_setup] table that confirms
+        # nothing; dev's legacy value-vs-template fallback is not consulted.
         table = config["api_settings"].setdefault(
             keyless, deepcopy(DEFAULT_CONFIG_FROM_TOML["api_settings"][keyless])
         )
@@ -522,6 +533,7 @@ def test_generated_template_configs_count_only_a_real_key_or_a_users_endpoint(
         if confirmed:
             config["provider_setup"] = {"confirmed": {}}
 
-    usable = addition in ("key", "endpoint") or (addition == "model" and not confirmed)
+    # A keyless endpoint counts only through an explicit confirmed.<key>.
+    usable = addition == "key" or (addition == "endpoint" and confirmed)
     assert _usable(config, {}) is usable
     assert should_offer_wizard(config, {}) is (not usable)

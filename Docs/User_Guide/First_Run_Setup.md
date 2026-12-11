@@ -846,7 +846,7 @@ The `[first_run]` table decides whether setup is offered:
 |---|---|
 | `setup_completed = true` | Setup is not offered; chatbook opens as it did on the old machine. |
 | `setup_started = true`, without `setup_completed` | The setup was left unfinished: chatbook asks "Continue setup?" when the file still holds that run's progress, and otherwise says setup isn't finished. It never restarts setup by itself. |
-| No `[first_run]` table | Setup is offered once, unless a provider can already be used: an API key saved in the file that the provider's `credential_source` allows, a provider key exported in the environment, or a local server you set up (an address you saved for llama.cpp, Ollama and the like; the example addresses the file ships with do not count on their own). |
+| No `[first_run]` table | Setup is offered once, unless a provider can already be used: an API key saved in the file that the provider's `credential_source` allows, a provider key exported in the environment, or a local server you set up (llama.cpp, Ollama and the like, saved in setup, in Settings ▸ Providers & Models or from Console's **Get started** card; each of those marks it in the file's `[provider_setup]` table). An address only written into the file, including the example addresses it ships with, does not count on its own. |
 
 So copy the config of a finished setup. You can run setup again any time
 from Settings ▸ Diagnostics ▸ Run Setup Wizard.
