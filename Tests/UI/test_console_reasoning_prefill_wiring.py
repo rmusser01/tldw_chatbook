@@ -502,10 +502,15 @@ async def test_return_from_editor_rebuilds_explicit_native_preview(
         inspector = app.screen
         await pilot.pause()
         assert inspector._reasoning_prefill_body == "OLD-PRIVATE-A"
+        from Tests.UI.test_console_goal_command import wait_until
+
         inspector.query_one("#console-reasoning-prefill-edit", Button).press()
-        await pilot.pause()
+        await wait_until(
+            pilot,
+            lambda: isinstance(app.screen, ConsoleReasoningPrefillModal)
+            and bool(list(app.screen.query("#reasoning-discard"))),
+        )
         modal = app.screen
-        assert isinstance(modal, ConsoleReasoningPrefillModal)
         assert inspector._reasoning_prefill_body is None
         assert all(
             "OLD-PRIVATE-A" not in area.text for area in inspector.query(TextArea)
@@ -522,12 +527,20 @@ async def test_return_from_editor_rebuilds_explicit_native_preview(
             else "#reasoning-next_send-save",
             Button,
         ).press()
-        await pilot.pause()
+        expected = "NEW-PRIVATE-B" if change == "edit" else None
+        await wait_until(
+            pilot,
+            lambda: modal.expected_revision == state.editor_revision
+            and not modal.section_dirty("next_send")
+            and not modal._pending,
+        )
         await pilot.press("escape")
-        await pilot.pause()
-        assert app.screen is inspector
-        assert inspector._reasoning_prefill_body == (
-            "NEW-PRIVATE-B" if change == "edit" else None
+        await wait_until(
+            pilot,
+            lambda: app.screen is inspector
+            and inspector._snapshot_ready
+            and not inspector.next_send_loading
+            and inspector._reasoning_prefill_body == expected,
         )
         assert all(
             "OLD-PRIVATE-A" not in area.text for area in inspector.query(TextArea)
