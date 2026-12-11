@@ -83,7 +83,11 @@ ProviderUse = Literal["stored", "environment", "endpoint"]
 
 
 def _keyless_endpoint_is_the_users(
-    app_config: Mapping[str, object], table_name: str, provider_key: str
+    app_config: Mapping[str, object],
+    table_name: str,
+    provider_key: str,
+    *,
+    legacy_provenance: bool = False,
 ) -> bool:
     """Whether a keyless provider's endpoint is the user's, not the template's.
 
@@ -92,15 +96,23 @@ def _keyless_endpoint_is_the_users(
     only while the table still holds the sample's values (owner ruling
     2026-11-05, "Values decide").
 
-    Provenance counts only as the explicit ``[provider_setup]
-    confirmed.<key>`` record every provider save writes (setup, Settings,
-    Console's Get started card). ``provider_setup_is_explicitly_configured``
-    falls back to a value-vs-template comparison when the table is absent;
-    that fallback is not consulted here, because an older template's own
-    example address (llama.cpp's ``http://localhost:8080/completion``, which
-    no migration rewrites) differs from today's template and would count as
-    a server the user set up (review r2, g08-r2-02). A profile with no
-    record is offered setup once, as dev offered it.
+    Provenance is the explicit ``[provider_setup] confirmed.<key>`` record
+    every provider save writes (setup, Settings, Console's Get started card).
+    ``provider_setup_is_explicitly_configured`` falls back to a
+    value-vs-template comparison when the table is absent, and the two
+    questions treat that fallback differently on purpose:
+
+    - Any provider (the boot offer, ``legacy_provenance=False``): only the
+      record counts. An older template's own example address (llama.cpp's
+      ``http://localhost:8080/completion``, which no migration rewrites)
+      differs from today's template and would otherwise skip the offer
+      (review r2, g08-r2-02); such a profile is offered setup once, as dev
+      offered it. The offer is conservative.
+    - One named provider (the Summary rows, ``legacy_provenance=True``): with
+      no ``[provider_setup]`` table, the legacy fallback applies to that
+      provider only, so a keyless default the user set up before the record
+      existed reads ✓ as on dev and as Console readiness reads it (code
+      review, item 1). The Summary mirrors readiness.
     """
     from tldw_chatbook.Chat.console_session_settings import (
         provider_holds_template_sample_values,
@@ -110,8 +122,10 @@ def _keyless_endpoint_is_the_users(
         provider_setup_is_explicitly_configured,
     )
 
-    if not isinstance(app_config.get("provider_setup"), Mapping):
-        return False  # no provenance record: never the legacy fallback
+    if not legacy_provenance and not isinstance(
+        app_config.get("provider_setup"), Mapping
+    ):
+        return False  # no provenance record: the offer never reads the fallback
     try:
         if not provider_setup_is_explicitly_configured(app_config, table_name):
             return False
@@ -128,8 +142,12 @@ def _chat_provider_use(
     table_name: object,
     settings: object,
     environ: Mapping[str, str],
+    *,
+    legacy_provenance: bool = False,
 ) -> tuple[ProviderUse, str | None] | None:
     """How one ``[api_settings.*]`` table makes its provider usable, if it does.
+
+    ``legacy_provenance``: see ``_keyless_endpoint_is_the_users``.
 
     Returns:
         ``(use, env_var)``, where ``env_var`` names the exported variable for
@@ -153,7 +171,7 @@ def _chat_provider_use(
             return "environment", env_var
         return "stored", None
     if provider_key in KEYLESS_PROVIDER_KEYS and _keyless_endpoint_is_the_users(
-        app_config, table_name, provider_key
+        app_config, table_name, provider_key, legacy_provenance=legacy_provenance
     ):
         return "endpoint", None
     return None
@@ -184,7 +202,15 @@ def _chat_provider_uses(
             if wanted and isinstance(name, str) and provider_config_key(name) == wanted
         ][:1]
     uses = (
-        _chat_provider_use(app_config, name, settings, environ)
+        _chat_provider_use(
+            app_config,
+            name,
+            settings,
+            environ,
+            # One named provider (the Summary) reads legacy provenance for
+            # that provider; any provider (the offer) does not.
+            legacy_provenance=provider is not None,
+        )
         for name, settings in tables
     )
     return [use for use in uses if use is not None]
@@ -214,6 +240,15 @@ def has_usable_chat_provider(
     - it is keyless and its endpoint is the user's: setup provenance says the
       user saved it, and it is not a template sample still holding the
       sample's values.
+
+    Provenance differs between the two questions on purpose. Asked about
+    any provider, only the explicit ``[provider_setup] confirmed.<key>``
+    record counts, so the offer stays conservative (an old template's
+    address never skips it). Asked about one provider, a profile with no
+    ``[provider_setup]`` table also reads that provider's legacy
+    value-vs-template provenance, so the Summary agrees with Console
+    readiness on a keyless default set up before the record existed (code
+    review, item 1).
 
     Template values never count. Every profile carries the template's
     ``[api_settings.*]`` tables, with about a dozen local endpoints and a
