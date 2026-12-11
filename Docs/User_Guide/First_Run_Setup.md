@@ -328,35 +328,43 @@ Setup fits the terminal it runs in:
   row; the note is cut short with "…" first, so at 80 columns and wider the
   keys are always shown whole.
 - **50 rows or taller**, the setup panel fits itself to the step on screen,
-  up to 50 rows, so Next is right under each step's content (at most two
-  empty rows above it) and moves as you go from a short step to a long one.
-  The panel stays put while you are on a step, with one exception below: its
-  top stays where a full 50-row panel would sit in the middle of the screen
-  (on Provider it starts higher, at the top row on terminals up to about 70
-  rows, to leave room for the provider's section; from about 200 rows it
-  starts on the same row), and a step grows only downward from it. Lines
-  that come and go under a step, such as a refused Next's explanation or
-  "Saving the OpenAI connection…", don't move it. From about 57 rows,
-  picking a provider therefore never moves the list under the pointer; on a
-  shorter terminal a pick can scroll the step up a few rows to show the
-  provider's key field. The exception is a local server setup found running
-  on this computer: picking its provider adds a "✓ Using the … server found
-  at …" line above the list. From about 80 rows the panel moves up to make
-  room for it, so the list stays where it was; on a shorter terminal the
-  list moves down two rows when that line appears, and back up when another
-  provider is picked. What sits below new content still moves down as the
-  content grows: Next does, for example, when Model's list of models
-  arrives. A step longer than the panel scrolls inside it. The model list
-  shows up to 18 rows. The provider list keeps the size it has at smaller
-  sizes (up to two-fifths of the terminal's height) for as long as Provider
-  is on screen, and on Provider the panel grows past 50 rows by what that
-  list needs. At about 70 rows the whole Provider step fits without
-  scrolling for every cloud provider: the list, then the Authentication box,
-  or Azure's fields. A local server's section (its address, "Check again"
-  and a status line such as "Nothing is answering") runs one row past the
-  bottom there, or two or three rows at 100 columns. On a shorter terminal
-  the end of a provider's section can sit below the fold: at 60 rows the
-  bottom of the Authentication box does, with the key field itself in view.
+  up to 50 rows, so Next is right under each step's content as it opens (at
+  most two empty rows above it) and moves as you go from a short step to a
+  long one. The panel stays put while you are on a step, apart from the
+  found-server line below: its top stays where a full 50-row panel would sit
+  in the middle of the screen (Provider's starts higher, at the top row on
+  terminals up to about 120 rows, so that its tallest section fits below the
+  list, and never below the other steps'), and a step grows only downward
+  from it. Lines that come and go under a step, such as a refused Next's
+  explanation or "Saving the OpenAI connection…", don't move it. While
+  Provider is on screen its step never gets shorter: after a tall section,
+  such as a local server's, a shorter one leaves blank rows below it rather
+  than pulling anything up, and its scroll bar can stay. Picking a provider
+  does not move the list under the pointer, with three exceptions, each
+  tracked for a fix: below about 57 rows, a pick can scroll the step up a
+  few rows to show the provider's key field (TASK-34100.12.5); picking a
+  local server that setup found running adds a "✓ Using the … server found
+  at …" line above the list, and below about 125 rows the list moves down by
+  that line's rows, and back when another provider is picked, where taller
+  terminals move the panel up instead (TASK-34100.12.6); and servers found
+  while Provider is on screen (setup looks again every 15 seconds, and on
+  Check again or Find local servers) join a group at the top of the list, so
+  the rows below it move down (TASK-34100.12.7). What sits below new content
+  still moves down as the content grows: Next does, for example, when
+  Model's list of models arrives. A step longer than the panel scrolls
+  inside it. The model list shows up to 18 rows. The provider list keeps the
+  size it has at smaller sizes (up to two-fifths of the terminal's height)
+  for as long as Provider is on screen, and on Provider the panel grows past
+  50 rows by what that list needs. From about 105 rows the whole Provider
+  step fits without scrolling whatever is open, including a local server's
+  section with both of its panels expanded and the results of Find local
+  servers. At about 70 rows it fits for every cloud provider: the list, then
+  the Authentication box, or Azure's fields; a local server's section (its
+  address, "Check again" and a status line such as "Nothing is answering")
+  runs one row past the bottom there, or two or three rows at 100 columns.
+  On a shorter terminal the end of a provider's section can sit below the
+  fold: at 60 rows the bottom of Azure's or BytePlus's Authentication box
+  does, with the key field itself in view.
 
 Moving the keyboard to a control scrolls the step only as far as needed to
 show it, together with the help and status lines directly under it (the
