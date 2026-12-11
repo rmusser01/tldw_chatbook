@@ -1136,7 +1136,10 @@ AUDITED_CAPABILITY_SEEDS = (
         "Workflows",
         "workflows",
         sources=REMOTE_ONLY_SOURCES,
-        resources=(_resource("workflows", actions=DISCOVER_TRIGGER_OBSERVE_ACTIONS),),
+        resources=(
+            _resource("workflows", actions=DISCOVER_TRIGGER_OBSERVE_ACTIONS),
+            _resource("workflows.definition", actions=(LIST, DETAIL, CREATE)),
+        ),
     ),
     _capability(
         "scheduler_workflows",

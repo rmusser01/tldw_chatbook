@@ -178,6 +178,30 @@ transport, permission or ownership framework. Restart-resumable option B require
 a later explicit ownership/reconciliation design and evidence; it is not declared
 impossible.
 
+## Manual server exchange (approved 2026-12-10)
+
+Workflows can exchange saved definitions with the active authenticated server
+through its existing definition API. Fetch previews a single server definition
+and imports it through the local authoring owner. Existing portable identities
+cause a conflict and leave local drafts and revisions intact. Server row IDs
+identify remote records. Portable identity and lineage remain in the definition.
+
+Publish creates a private definition using the selected saved revision.
+Check for fields that the server would discard and values it would change,
+show the exact outgoing definition with its server defaults, and recheck
+the reviewed server context and policy before transmission. Server name/version
+collisions are conflicts. Check the server's expected-user header and require an
+HTTP 201 receipt. Verify creation with a detail read by the returned row ID.
+The server can return an unclassified error for a database backend duplicate.
+If creation or readback is uncertain, inspect the server library before
+attempting another publish. The client makes one create request per
+confirmation. The screen keeps the result visible by deferring navigation
+and normal quit while a confirmed publication settles.
+
+The scope is explicit exchange of definitions. Runtime authority, credentials,
+drafts and run state stay with their current owners. The existing JSON file
+exchange remains available for sharing across users.
+
 ## Context
 
 The user approved a Workflows redesign with a workflow library, step navigator, and overview/focused-card canvas. Forms are continuous and collapsible. V1 must execute workflows locally without tldw_server; branching follows in v2 and parallelism in v3. Definitions should be shareable and synchronized across Chatbook and tldw_server where reasonably possible.
