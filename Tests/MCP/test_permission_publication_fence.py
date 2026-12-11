@@ -1,0 +1,216 @@
+"""TASK-38593: the permission publication fence recovers after a transient write failure.
+
+``_PermissionPathFence`` is what passive MCP grants (Console hooks and plugin
+MCP tools) check before they reuse an earlier permission decision. As added in
+``37273cff7b``, one failed permission save closed it for the rest of the
+process: a failure with no native effect never paired ``begin()`` with
+``complete()``/``fail()`` (``pending`` stuck True), and a failure with one set
+``uncertain`` with nothing that ever cleared it.
+
+The fix must stay fail-closed: while the outcome of the failed write is
+unknown no token is published, a grant holding a pre-failure token is refused,
+and an unreadable re-read keeps the fence closed. Only a later ``load()`` that
+completes publishes a FRESH token, so every grant re-checks the policy that is
+actually on disk before it is used again.
+
+Every test runs on a real store file under ``tmp_path``. The write fault is an
+injected ENOSPC from ``json.dump``; the read fault is real (the store path
+replaced by a directory); the grant holders around the real
+``MCPHookPermission`` are fakes whose check re-reads the real store.
+"""
+
+from __future__ import annotations
+
+import json
+from types import SimpleNamespace
+
+import pytest
+
+from tldw_chatbook.MCP import permission_store as store_module
+from tldw_chatbook.MCP.permission_store import MCPPermissionStore
+
+SERVER_KEY = "local:fixture"
+TOOL_NAME = "fixture"
+OTHER_TOOL = "other_tool"
+DEFINITION_HASH = "0" * 64
+
+
+def _store(tmp_path) -> MCPPermissionStore:
+    return MCPPermissionStore(tmp_path / "mcp_permissions.json")
+
+
+def _fail_next_json_dump(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Make exactly one ``json.dump`` raise ENOSPC, as a full disk would."""
+    real_dump = json.dump
+    calls = {"count": 0}
+
+    def dump_failing_once(*args, **kwargs):
+        if calls["count"] == 0:
+            calls["count"] += 1
+            raise OSError(28, "No space left on device")
+        return real_dump(*args, **kwargs)
+
+    monkeypatch.setattr(store_module.json, "dump", dump_failing_once)
+
+
+def _allow(store: MCPPermissionStore) -> None:
+    store.set_tool_state(
+        SERVER_KEY, TOOL_NAME, "allow", definition_hash=DEFINITION_HASH
+    )
+
+
+def _tool_state(store: MCPPermissionStore) -> str:
+    """The stored override for the fixture tool, read through ``load()``."""
+    servers = store.load()["profiles"]["default"]["servers"]
+    return servers[SERVER_KEY]["tools"][TOOL_NAME]["state"]
+
+
+def test_failed_write_leaves_fence_closed_until_a_later_load_republishes(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+):
+    store = _store(tmp_path)
+    _allow(store)
+    publication = store._permission_publication
+    store.load()
+    token_before = publication.token
+    assert token_before is not None
+
+    _fail_next_json_dump(monkeypatch)
+    with pytest.raises(OSError, match="No space left"):
+        store.set_tool_state(SERVER_KEY, TOOL_NAME, "deny")
+
+    # Fail-closed while the outcome is unknown: no token, flagged uncertain,
+    # and no longer stuck pending (dev left ``pending`` True forever here).
+    assert publication.token is None
+    assert publication.uncertain is True
+    assert publication.pending is False
+
+    # The failed write did not reach the file; the next load re-reads it.
+    assert _tool_state(store) == "allow"
+    assert publication.uncertain is False
+    assert publication.pending is False
+    assert publication.token is not None
+    # A FRESH token: anything holding the pre-failure token must revalidate.
+    assert publication.token is not token_before
+
+    # A later successful write is published by the next load as usual.
+    store.set_tool_state(SERVER_KEY, TOOL_NAME, "deny")
+    assert publication.token is None
+    assert _tool_state(store) == "deny"
+    assert publication.token is not None
+
+
+def test_uncertain_clears_only_on_a_load_with_no_write_in_flight(tmp_path):
+    """The flag the guarded wrapper sets after a native failure (``fail()``)."""
+    store = _store(tmp_path)
+    _allow(store)
+    publication = store._permission_publication
+    store.load()
+
+    # A write is in flight and its outcome is already uncertain: a load in
+    # between must neither clear the flag nor publish a token.
+    publication.begin()
+    publication.fail()
+    assert _tool_state(store) == "allow"
+    assert publication.uncertain is True
+    assert publication.token is None
+
+    # The write closed; dev still never cleared ``uncertain`` from here on.
+    publication.complete()
+    assert _tool_state(store) == "allow"
+    assert publication.uncertain is False
+    assert publication.token is not None
+
+
+def test_unreadable_reread_keeps_the_fence_closed(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+):
+    store = _store(tmp_path)
+    _allow(store)
+    publication = store._permission_publication
+    store.load()
+
+    _fail_next_json_dump(monkeypatch)
+    with pytest.raises(OSError, match="No space left"):
+        store.set_tool_state(SERVER_KEY, OTHER_TOOL, "deny")
+    assert publication.uncertain is True
+
+    # A real read failure: the store path is now a directory, so opening it
+    # raises OSError. A load that could not read the file proves nothing.
+    good_bytes = store.path.read_bytes()
+    store.path.unlink()
+    store.path.mkdir()
+    with pytest.raises(OSError):
+        store.load()
+    assert publication.uncertain is True
+    assert publication.token is None
+
+    # Once the file can be read again, the next load recovers the fence.
+    store.path.rmdir()
+    store.path.write_bytes(good_bytes)
+    assert _tool_state(store) == "allow"
+    assert publication.uncertain is False
+    assert publication.token is not None
+
+
+def _hook_permission(store: MCPPermissionStore):
+    """A real ``MCPHookPermission`` over the real store.
+
+    The selection and grant holders are fakes, but the grant's ``check`` re-reads
+    the real store and refuses unless the tool is still allowed there, as the
+    provider's passive re-check does.
+    """
+    from tldw_chatbook.Agents.hooks_v2.mcp_executor import MCPHookPermission
+
+    def check_policy():
+        if _tool_state(store) != "allow":
+            raise PermissionError("tool no longer allowed")
+
+    provider = object()
+    tool = SimpleNamespace(server_key=SERVER_KEY, name=TOOL_NAME)
+    selection = SimpleNamespace(
+        provider=provider,
+        entry=(tool,),
+        service=SimpleNamespace(_permission_store=store, _session_approvals=set()),
+        check_memory=lambda: None,
+    )
+    grant = SimpleNamespace(
+        provider=provider,
+        tool=tool,
+        decision="allowed",
+        profile={},
+        check=check_policy,
+    )
+    return MCPHookPermission(selection, grant)
+
+
+def test_hook_grant_is_off_while_uncertain_and_back_after_revalidation(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+):
+    store = _store(tmp_path)
+    _allow(store)
+    permission = _hook_permission(store)
+    permission.refresh()
+    permission.check_memory()
+
+    _fail_next_json_dump(monkeypatch)
+    with pytest.raises(OSError, match="No space left"):
+        store.set_tool_state(SERVER_KEY, OTHER_TOOL, "deny")
+
+    # While the failed write is unresolved the earlier grant is refused.
+    with pytest.raises(PermissionError, match="hook_mcp_original_permission_changed"):
+        permission.check_memory()
+
+    # Dev refused here for the rest of the process
+    # (hook_mcp_permission_publication_unavailable). The refresh's own load
+    # re-reads the file, and the grant re-checks the policy found there.
+    permission.refresh()
+    permission.check_memory()
+
+    # Recovery never outlives the policy: a successful revocation refuses
+    # both the held grant and its re-check.
+    store.set_tool_state(SERVER_KEY, TOOL_NAME, "deny")
+    with pytest.raises(PermissionError):
+        permission.check_memory()
+    with pytest.raises(PermissionError, match="tool no longer allowed"):
+        permission.refresh()
