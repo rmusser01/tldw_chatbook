@@ -83,6 +83,15 @@ def _cost(content):
     )
 
 
+def _one_entry_budget(first, second):
+    """A budget either entry fits alone and the two together do not, sized
+    from the larger cost so a tokenizer that splits one finer still fits it."""
+    a, b = _cost(first), _cost(second)
+    budget = max(a, b) * 3 // 2
+    assert a + b > budget
+    return budget
+
+
 def _book(book_id, name, entries, **kw):
     return {
         "id": book_id,
@@ -193,7 +202,7 @@ def test_diagnostics_result_equals_plain_process_messages():
 
 
 def test_diagnostics_classifies_disabled_secondary_and_budget():
-    budget = _cost("AAAA " * 200) * 3 // 2  # fits one entry, not two
+    budget = _one_entry_budget("AAAA " * 200, "BBBB " * 200)
     book = _book(
         1,
         "B",
@@ -305,7 +314,7 @@ def test_high_priority_entry_survives_budget_over_low_priority():
                 2, ["high"], "BBBB " * 200, insertion_order=1, priority=90
             ),  # high priority
         ],
-        token_budget=_cost("AAAA " * 200) * 3 // 2,
+        token_budget=_one_entry_budget("AAAA " * 200, "BBBB " * 200),
     )  # fits exactly one entry, not two
     proc = WorldInfoProcessor(world_books=[book])
     result = proc.process_messages("low high", [])
@@ -316,7 +325,7 @@ def test_high_priority_entry_survives_budget_over_low_priority():
 
 def test_low_book_token_budget_is_honored():
     """A book token_budget below the old 500 default is honored (floor fix)."""
-    budget = _cost("AAAA " * 30) * 3 // 2  # fits one entry, not two
+    budget = _one_entry_budget("AAAA " * 30, "BBBB " * 30)
     assert budget < 500
     book = _book(
         1,
