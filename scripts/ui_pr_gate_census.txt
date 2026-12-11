@@ -4488,3 +4488,9 @@ Tests/UI/test_settings_rag_keyword_fallback_copy.py
 Tests/UI/test_scoped_collapsible_select_rules.py
 Tests/UI/test_console_denial_reasons.py
 Tests/UI/test_console_approval_first_open_render.py
+# Roleplay frame B3 (TASK-33910.5, R16): Ctrl+S saves only from inside the
+# character or persona editor now (owner decision O1), and the save-in-place
+# pins press it from an editor field; the file ran in no PR lane. Whole file
+# (6 tests, 10.4 s serially, not bootstrap_profile), appended at the tail so
+# no existing entry changes shard.
+Tests/UI/test_personas_editor_save_in_place.py

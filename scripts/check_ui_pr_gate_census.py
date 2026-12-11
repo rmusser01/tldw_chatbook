@@ -1607,6 +1607,10 @@ MINIMUM_FILES = 3187
 # TASK-45820: lane the three approval files that drifted red off every lane.
 # Re-counted after rebasing onto dev de1e1eca1b (TASK-34100.35's 3187 + these 3).
 MINIMUM_FILES = 3190
+# 2026-11-26, TASK-33910.5 (Roleplay frame B3, R16): the save-in-place pins
+# enter at the tail as a whole file. The floor is the measured entry count
+# (re-counted 2026-12-10, and 2026-12-11 after rebasing onto dev 4d35801ee9).
+MINIMUM_FILES = 3191
 
 
 def read_census(path: Path) -> list[str]:
