@@ -15,6 +15,7 @@ from __future__ import annotations
 import asyncio
 import random
 import tempfile
+from collections.abc import Awaitable, Callable
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -25,6 +26,7 @@ from textual.binding import Binding
 from textual.containers import Horizontal, Vertical
 from textual.css.query import NoMatches
 from textual.message import Message
+from textual.widget import Widget
 from textual.widgets import Button, Input, Select, Static
 
 from tldw_chatbook.TTS import get_tts_service
@@ -34,6 +36,7 @@ from tldw_chatbook.TTS.kokoro_voice_mix import (
     STARTER_MIXES,
     KokoroMixError,
     MixTerm,
+    StarterMix,
     parse_recipe,
     starter_by_id,
     validate_mix,
@@ -62,6 +65,7 @@ from tldw_chatbook.Widgets.prune_safe_select import PruneSafeSelect
 
 from . import voice_mixer_model as model
 
+DISCARD_CONFIRMATION = "The mixer has changes that are not saved. They will be lost."
 DELETE_CONFIRMATION = (
     "Screens already using this mix keep using it, but it leaves the voice lists. "
     "Some screens may switch to another voice the next time they open."
@@ -97,17 +101,16 @@ class WeightBar(Static, can_focus=True):
     ]
 
     class Stepped(Message):
-        def __init__(self, index: int, steps: int) -> None:
+        def __init__(self, bar: WeightBar, steps: int) -> None:
             super().__init__()
-            self.index = index
+            self.bar = bar
             self.steps = steps
 
-    def __init__(self, index: int, weight: float, **kwargs: Any) -> None:
+    def __init__(self, weight: float, **kwargs: Any) -> None:
         super().__init__(_bar(weight), markup=False, **kwargs)
-        self.index = index
 
     def action_step(self, steps: int) -> None:
-        self.post_message(self.Stepped(self.index, steps))
+        self.post_message(self.Stepped(self, steps))
 
 
 def _button(label: str, button_id: str, tooltip: str, classes: str = "voice-mixer-action") -> Button:
@@ -253,7 +256,7 @@ class VoiceMixerPane(Vertical):
                 classes="voice-mixer-voice speech-setting-control",
             ),
             _button("−", f"voice-mixer-minus-{i}", "Lower weight", "voice-mixer-cell voice-mixer-minus"),
-            WeightBar(i, term.weight, id=f"voice-mixer-weight-{i}", classes="voice-mixer-weight"),
+            WeightBar(term.weight, id=f"voice-mixer-weight-{i}", classes="voice-mixer-weight"),
             _button("+", f"voice-mixer-plus-{i}", "Raise weight", "voice-mixer-cell voice-mixer-plus"),
             Static(f"{share}%", id=f"voice-mixer-share-{i}", classes="voice-mixer-share", markup=False),
             _button("✕", f"voice-mixer-remove-{i}", "Remove this voice", "voice-mixer-cell voice-mixer-remove"),
@@ -312,6 +315,12 @@ class VoiceMixerPane(Vertical):
         """Make ``draft`` the editor's content and its unsaved-edits baseline."""
         self._baseline = draft
         await self._apply(draft, sync_name=True)
+
+    def _live_row(self, widget: Widget) -> int | None:
+        """``widget``'s row index, or None for an event queued from a row a
+        rebuild has since removed (its index may now name another voice)."""
+        index = _index(widget)
+        return index if widget.is_attached and index < len(self.draft.terms) else None
 
     def _line(self, line_id: str, text: str) -> None:
         line = self.query_one(f"#{line_id}", Static)
@@ -426,9 +435,9 @@ class VoiceMixerPane(Vertical):
     @on(Select.Changed, ".voice-mixer-voice")
     async def _voice_changed(self, event: Select.Changed) -> None:
         event.stop()
-        i, voice = _index(event.select), event.value
+        i, voice = self._live_row(event.select), event.value
         terms = list(self.draft.terms)
-        if i >= len(terms) or voice == terms[i].voice_id or not isinstance(voice, str):
+        if i is None or voice == terms[i].voice_id or not isinstance(voice, str):
             return
         if any(t.voice_id == voice for t in terms):
             with event.select.prevent(Select.Changed):
@@ -440,29 +449,31 @@ class VoiceMixerPane(Vertical):
 
     @on(Button.Pressed, ".voice-mixer-minus")
     async def _minus(self, event: Button.Pressed) -> None:
-        event.stop()
-        await self._apply(model.step_weight(self.draft, _index(event.button), -1))
+        await self._row_edit(event, event.button, lambda i: model.step_weight(self.draft, i, -1))
 
     @on(Button.Pressed, ".voice-mixer-plus")
     async def _plus(self, event: Button.Pressed) -> None:
-        event.stop()
-        await self._apply(model.step_weight(self.draft, _index(event.button), 1))
+        await self._row_edit(event, event.button, lambda i: model.step_weight(self.draft, i, 1))
 
     @on(WeightBar.Stepped)
     async def _bar_stepped(self, event: WeightBar.Stepped) -> None:
-        event.stop()
-        if event.index < len(self.draft.terms):
-            await self._apply(model.step_weight(self.draft, event.index, event.steps))
+        await self._row_edit(event, event.bar, lambda i: model.step_weight(self.draft, i, event.steps))
 
     @on(Button.Pressed, ".voice-mixer-base")
     async def _base(self, event: Button.Pressed) -> None:
-        event.stop()
-        await self._apply(model.make_base(self.draft, _index(event.button)))
+        await self._row_edit(event, event.button, lambda i: model.make_base(self.draft, i))
 
     @on(Button.Pressed, ".voice-mixer-remove")
     async def _remove(self, event: Button.Pressed) -> None:
+        await self._row_edit(event, event.button, lambda i: model.remove_voice(self.draft, i))
+
+    async def _row_edit(
+        self, event: Message, widget: Widget, edit: Callable[[int], model.MixerDraft]
+    ) -> None:
         event.stop()
-        await self._apply(model.remove_voice(self.draft, _index(event.button)))
+        index = self._live_row(widget)
+        if index is not None:
+            await self._apply(edit(index))
 
     @on(Button.Pressed, "#voice-mixer-add")
     async def _add(self, event: Button.Pressed) -> None:
@@ -520,8 +531,10 @@ class VoiceMixerPane(Vertical):
     async def _starter_duplicate(self, event: Button.Pressed) -> None:
         event.stop()
         starter = starter_by_id(str(self.query_one("#voice-mixer-starter-select", Select).value))
-        if starter is None:
-            return
+        if starter is not None:
+            await self._replace_draft(lambda: self._duplicate(starter))
+
+    async def _duplicate(self, starter: StarterMix) -> None:
         store = load_mix_store()
         mix = SavedMix(
             new_mix_id(),
@@ -558,8 +571,34 @@ class VoiceMixerPane(Vertical):
         except KokoroMixError as exc:
             self._status(str(exc))
             return
+        await self._replace_draft(lambda: self._edit(draft))
+
+    async def _edit(self, draft: model.MixerDraft) -> None:
         self._status("")
         await self._load(draft)
+
+    async def _replace_draft(self, load: Callable[[], Awaitable[None]]) -> None:
+        """Run ``load`` now, or once the user agrees to drop unsaved changes.
+
+        Leaving the view still drops them without asking (spec).
+        """
+        if not self.has_unsaved_editor_state():
+            await load()
+            return
+
+        async def answered(discard: bool | None) -> None:
+            if discard and self.is_attached:
+                await load()
+
+        self.app.push_screen(
+            ConfirmationDialog(
+                title="Discard unsaved changes?",
+                message=DISCARD_CONFIRMATION,
+                confirm_label="Discard",
+                classes="destructive-confirm",
+            ),
+            answered,
+        )
 
     @on(Button.Pressed, "#voice-mixer-mine-delete")
     def _mine_delete(self, event: Button.Pressed) -> None:
@@ -577,14 +616,15 @@ class VoiceMixerPane(Vertical):
             lambda confirmed: self._delete_confirmed(confirmed, mix),
         )
 
-    def _delete_confirmed(self, confirmed: bool | None, mix: SavedMix) -> None:
-        if not confirmed or not self._write(soft_delete_mix(load_mix_store(), mix.id)):
+    async def _delete_confirmed(self, confirmed: bool | None, mix: SavedMix) -> None:
+        if not confirmed or not self.is_attached:
             return
-        if self.draft.mix_id == mix.id:  # the editor now holds an unsaved copy
-            self.draft = replace(self.draft, mix_id=None)
-            self._baseline = model.MixerDraft()
+        if not self._write(soft_delete_mix(load_mix_store(), mix.id)):
+            return
         self._status(f"Deleted mix '{mix.name}'.")
         self.app.notify(f"Deleted mix '{mix.name}'", markup=False)
+        if self.draft.mix_id == mix.id:  # nothing left to edit: start a fresh draft
+            await self._load(model.MixerDraft())
 
     # -- preview --------------------------------------------------------------
 
@@ -651,29 +691,69 @@ class VoiceMixerPane(Vertical):
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
-                self._preview_status(f"Preview failed: {exc}")
-                return
+                message = f"Preview failed: {exc}"
+            else:
+                try:
+                    played = await self._play(result.body, attempt)
+                except asyncio.CancelledError:
+                    raise
+                except Exception:
+                    played = False
+                message = "Playing preview." if played else "The preview could not be played."
             try:
-                played = await self._play(result.body, attempt)
-            except asyncio.CancelledError:
-                raise
-            except Exception:
-                played = False
-            self._preview_status("Playing preview." if played else "The preview could not be played.")
+                self._preview_status(message)
+            except NoMatches:  # the mixer closed while the preview ran
+                pass
         finally:
             self._preview_running = False
 
     async def _play(self, body: bytes, attempt: Any) -> bool:
-        if not self.is_attached or not attempt.ticket.is_current():
+        """Play ``body`` from a temp WAV (the first-run wizard's sample pattern)."""
+
+        def current() -> bool:
+            return self.is_attached and (
+                self.app.screen is self.screen or self._preview_output.confirming()
+            )
+
+        if not current() or not attempt.ticket.is_current():
             return False
-        # A sample is at most 8 MiB, so the temp file is written inline.
-        with tempfile.NamedTemporaryFile(prefix="chatbook-voice-mix-", suffix=".wav", delete=False) as handle:
-            path = Path(handle.name)
-            handle.write(body)
+
+        def write() -> Path:
+            path = None
+            try:
+                with tempfile.NamedTemporaryFile(
+                    prefix="chatbook-voice-mix-", suffix=".wav", delete=False
+                ) as handle:
+                    path = Path(handle.name)
+                    handle.write(body)
+                return path
+            except OSError:
+                if path is not None:
+                    path.unlink(missing_ok=True)
+                raise
+
+        writing = asyncio.create_task(asyncio.to_thread(write))
+        try:
+            path = await asyncio.shield(writing)
+        except asyncio.CancelledError:
+
+            def discard(task: asyncio.Task[Path]) -> None:
+                if not task.cancelled() and task.exception() is None:
+                    task.result().unlink(missing_ok=True)
+
+            writing.add_done_callback(discard)
+            raise
+        if (
+            not current()
+            or self._preview_output.latest is not attempt
+            or not attempt.ticket.is_current()
+        ):
+            path.unlink(missing_ok=True)
+            return False
         return await self._preview_output.play(
             attempt,
             path,
             "Voice Mixer preview",
-            lambda: self.is_attached,
+            current,
             release=lambda: path.unlink(missing_ok=True),
         )

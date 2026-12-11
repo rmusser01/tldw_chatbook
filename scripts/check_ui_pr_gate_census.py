@@ -1619,6 +1619,8 @@ MINIMUM_FILES = 3192
 MINIMUM_FILES = 3207
 # Kokoro voice mixer task 6: register the mix picker tests at the tail.
 MINIMUM_FILES = 3188
+# Kokoro voice mixer task 7: register the mixer view and model tests at the tail.
+MINIMUM_FILES = 3190
 
 
 # 2026-11-28, TASK-34100.10 (g02): the setup entry/exit, Skip, model-list consent and
