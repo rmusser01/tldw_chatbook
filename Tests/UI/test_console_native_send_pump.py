@@ -10,7 +10,6 @@ import threading
 
 import pytest
 from textual.widgets import Button
-from textual.worker import WorkerCancelled
 
 from Tests.UI.app_factory import _build_test_app
 from Tests.UI.test_console_hook_review_send_freeze import _key, _pump_runs, _until
@@ -157,9 +156,18 @@ async def test_pump_send_repeated_cancellation_drains_its_actual_native_worker()
         composer.load_draft("Native cancellation input")
         composer.focus()
         await pilot.pause()
-        owner = console._console_runtime().ensure_hook_permissions()
+        runtime = console._console_runtime()
+        owner = runtime.ensure_hook_permissions()
         assert owner.snapshot().ready
         probe = _NativeHookRead(owner)
+
+        def custodied():
+            return [
+                record
+                for record in runtime._turn_custody.values()
+                if record.received_intent is not None
+            ]
+
         with probe.installed():
             try:
                 _key(host, "enter", "\r")
@@ -167,33 +175,34 @@ async def test_pump_send_repeated_cancellation_drains_its_actual_native_worker()
                 assert (
                     probe.operations and probe.leases
                 ), "the actual raw worker owns no native custody"
-                workers = [
-                    worker
-                    for worker in console.workers
-                    if worker.node is console
-                    and worker.group == "console-hook-send-review"
-                ]
+                # 3e618d7119 (PR #3023) moved a stock Send's preparation onto
+                # the runtime's received-intent custody task
+                # (console_received_dispatch.run_received_intent), off both
+                # pumps and outside any Textual worker; that task owns the read.
+                records = custodied()
                 assert (
-                    len(workers) == 1
+                    len(records) == 1 and records[0].task is not None
                 ), "native preparation is still owned by the input pump"
-                worker = workers[0]
-                worker.cancel()
+                record = records[0]
+                task = record.task
+                assert task is not asyncio.current_task()
+                task.cancel()
                 await asyncio.sleep(0)
-                worker.cancel()
+                task.cancel()
                 await asyncio.sleep(0)
                 assert (
-                    not worker._task.done()
+                    not task.done()
                 ), "cancellation abandoned the actual native reader"
-                assert console._hooks._busy
+                assert runtime._turn_custody.get(record.turn_id) is record
                 with storage._lock:
                     assert all(
                         operation in raw._states for operation in probe.operations
                     )
                     assert all(lease in storage._live_leases for lease in probe.leases)
                 probe.release.set()
-                with pytest.raises(WorkerCancelled):
-                    await worker.wait()
-                assert not console._hooks._busy
+                with pytest.raises(asyncio.CancelledError):
+                    await task
+                assert await _until(lambda: not custodied(), 15)
                 with storage._lock:
                     assert all(
                         operation not in raw._states for operation in probe.operations
@@ -205,7 +214,7 @@ async def test_pump_send_repeated_cancellation_drains_its_actual_native_worker()
             finally:
                 composer.load_draft("Keep this later revision")
                 probe.release.set()
-                assert await _until(lambda: not console._hooks._busy, 15)
+                assert await _until(lambda: not custodied(), 15)
 
 
 @pytest.mark.asyncio

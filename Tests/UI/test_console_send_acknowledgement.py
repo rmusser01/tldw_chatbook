@@ -215,7 +215,17 @@ class HeldAdmission:
             def __getattr__(self, name):
                 return getattr(self._owner, name)
 
-        console._hooks._permissions = lambda: _Owner(real())
+        # One wrapper per real owner, as the real accessor returns one owner:
+        # a Send refuses when the owner its snapshot came from is replaced.
+        wrapped: list = [None, None]
+
+        def permissions():
+            owner = real()
+            if wrapped[0] is not owner:
+                wrapped[:] = [owner, _Owner(owner)]
+            return wrapped[1]
+
+        console._hooks._permissions = permissions
 
 
 @contextlib.contextmanager
