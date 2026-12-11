@@ -44,6 +44,30 @@ def test_blend_with_huge_weights_stays_finite():
     out = m.blend_styles([m.MixTerm("af_a", 1e300), m.MixTerm("af_b", 1e300)], styles.__getitem__)
     assert np.allclose(out, 0.5)
 
+SAMPLE_TEXTS = {
+    'grace': (
+        "Hi, I'm Grace. Today we're making pasta with fresh basil, oregano, and a very ripe tomato. Don't tell anyone, but I can't cook at all."
+    ),
+    'kate': (
+        "Hey, it's Kate. I took the long route past the zoo, and a zebra winked at me. Nobody believes me, but I know what I saw."
+    ),
+    'emily': (
+        "Hello, Emily here. I've had a bath, a banana, and a cup of tea, and I'm rather proud of myself. That counts as a productive afternoon."
+    ),
+    'james': (
+        "Good evening, this is James. Tonight's programme: a slow walk to the garage, a short laugh, and absolutely no work. You can thank me later."
+    ),
+    'matthew': (
+        "Hey there, Matthew speaking. My doctor says I need more vitamins and fewer pizzas. We're still negotiating."
+    ),
+    'ben': (
+        "This is Ben. I've read the whole schedule, and the only thing on it is a nap. Either way, I'm in."
+    ),
+    'santa': (
+        "Ho, ho, ho! Santa here, and I've checked my list twice. Leave the cookies and a glass of water by the tree, and go to sleep. The reindeer can't land while you're watching."
+    ),
+}
+
 def test_starters_match_server_exactly():
     assert [(s.slug, s.name, s.recipe, s.speed) for s in m.STARTER_MIXES] == [
         ("grace", "Grace", "af_nicole+af_aoede(0.2)", 0.9),
@@ -56,7 +80,7 @@ def test_starters_match_server_exactly():
     ]
     for starter in m.STARTER_MIXES:
         m.parse_recipe(starter.recipe, m.KOKORO_MIX_VOICES)
-        assert starter.sample_text
+        assert starter.sample_text == SAMPLE_TEXTS[starter.slug]
 
 def test_starter_lookup_is_case_insensitive():
     assert m.starter_by_id("MIX:STARTER-GRACE").slug == "grace"
@@ -77,3 +101,17 @@ def test_voice_language():
 def test_error_names_offending_term():
     with pytest.raises(m.KokoroMixError, match="af_nobody"):
         m.parse_recipe("af_nobody", m.KOKORO_MIX_VOICES)
+
+def test_parse_without_known_voices_skips_only_the_voice_check():
+    assert [t.voice_id for t in m.parse_recipe("zz_nobody+af_bella")] == ["zz_nobody", "af_bella"]
+    for bad in ("zz_nobody+zz_nobody", "zz_nobody(0)", "zz_nobody(", "a+b+c+d+e+f"):
+        with pytest.raises(m.KokoroMixError):
+            m.parse_recipe(bad)
+
+def test_validate_mix_keeps_exact_weight_and_names_duplicate():
+    terms, speed = m.validate_mix([m.MixTerm("af_bella", 1.2345678)], 1.0)
+    assert terms[0].weight == 1.2345678 and speed == 1.0
+    with pytest.raises(m.KokoroMixError, match="af_bella"):
+        m.validate_mix([m.MixTerm("af_bella", 1), m.MixTerm("af_bella", 2)], 1.0)
+    with pytest.raises(m.KokoroMixError, match="xx_nobody"):
+        m.validate_mix([m.MixTerm("xx_nobody", 1)], 1.0)

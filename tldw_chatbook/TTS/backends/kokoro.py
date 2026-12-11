@@ -51,7 +51,7 @@ from tldw_chatbook.TTS.adapter_types import TTSOperationError
 from tldw_chatbook.TTS.audio_schemas import OpenAISpeechRequest
 from tldw_chatbook.TTS.audio_service import get_audio_service
 from tldw_chatbook.TTS.base_backends import LocalTTSBackend
-from tldw_chatbook.TTS.kokoro_voice_mix import KOKORO_VOICE_LANGUAGES  # noqa: F401 (re-exported)
+from tldw_chatbook.TTS.kokoro_voice_mix import KOKORO_VOICE_LANGUAGES
 from tldw_chatbook.TTS.text_processing import TextChunker, TextNormalizer
 from tldw_chatbook.TTS.voice_blend_paths import (
     default_kokoro_backend_blend_directory,
