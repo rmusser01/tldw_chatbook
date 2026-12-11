@@ -561,3 +561,11 @@ async def test_a_resize_brings_the_focused_key_field_back_into_view():
         await pilot.press("x")
         await _settle(pilot)
         assert field.value.endswith("x")
+        # 80x24 leaves room for the field without scrolling; one size down it
+        # sits below the fold unless the step viewport re-reveals it.
+        await pilot.resize_terminal(80, 18)
+        await _settle(pilot, rounds=10)
+        assert step.region.contains_region(field.region) and _fully_visible(field), (
+            f"after 80x24 -> 80x18 the key field is at {field.region}, viewport "
+            f"{step.region}, scroll_y {step.scroll_y}"
+        )
