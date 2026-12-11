@@ -2828,6 +2828,11 @@ DELETE FROM keywords
         + _MIGRATE_V42_TO_V43_PURGE_KEYWORD_SQL
     )
 
+    @staticmethod
+    def continuation_round_trip_version() -> int:
+        """Return the maximum whole-record continuation wire version retained."""
+        return 4
+
     def __init__(
         self,
         db_path: Union[str, Path],

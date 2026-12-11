@@ -1627,6 +1627,7 @@ def test_service_gateway_eviction_counts_candidates_and_hands_off_retained_owner
         registry=_make_registry(0),
         chat_call=chat_call,
         prepare_provider_continuation_request=True,
+        child_continuation_owner_key=owner_key,
     )
     _, outcome = service.run_turn(
         conversation_id="c",

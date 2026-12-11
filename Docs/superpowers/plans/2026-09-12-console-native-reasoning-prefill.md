@@ -730,14 +730,14 @@ def vllm_continuation_fields() -> dict[str, bool]:
 
 **Execution milestones:** 6a implements the output projector and thinking-v2
 read/write/exchange compatibility; 6b integrates exact primary/child ownership,
-local protected continuation v2, controller routing and common budgets. Review
+local protected continuation v4, controller routing and common budgets. Review
 these sequential slices independently; Task 6 remains In Progress until both
 are complete. Extend existing actual continuation builders/restore and exchange
 boundaries as required, including agent runtime and device registration; no
 parallel seed store. Local checkpoint v2 adds only `native_target` with
 `endpoint_key`, `server_version`, `template_sha256`, `served_model_sha256` to
 existing owner/round fields. Require fresh exact restore identity and actual
-`chat.provider_continuation.v2`/`chat.thinking.v2` peer capabilities. Preserve
+`chat.provider_continuation.v4`/`chat.thinking.v2` peer capabilities. Preserve
 ordinary canonical v1 and pending incompatible intent. See ADR-159. The common existing gateway `ProviderTurnMetadata` seam constructs protected candidates for actual seeded tool calls: DeepSeek uses its existing v1 pairing, local llama.cpp uses v2 (`llama_cpp`, `chat_completions`). Extend subsequent tool rounds and finalize that same owner; DeepSeek v1 retains its existing unchanged-rounds completion shape, while new local final-round semantics belong only to gated v2. Immediate tool-free finals create no seed-bearing checkpoint. Ordinary hosted metadata paths remain unchanged. Seeded/local-v2 requests with tools use the existing hardened HTTPX local adapters with their exact prepared schemas; extend native tool-call parsing there instead of routing to the unqualified synchronous common local adapter. Preserve ordinary local-tool routing and treat tool-call output as output even when answer text is empty, preventing an accidental empty-stream retry.
 
 **6b serialization checkpoint:** finish and review 6b-1 codec/transport/shared
@@ -1073,7 +1073,7 @@ def qualification_arguments():
 
 Planning self-review covers local file paths, earlier-only Backlog dependencies,
 code-block syntax, interface names, and this coverage table. The
-thinking-envelope eligibility field and local protected continuation v2 are
+thinking-envelope eligibility field and local protected continuation v4 are
 versioned replay-format extensions. The scoped Sync pin record is a separate
 versioned wire contract;
 no SQL schema change is planned. Do not conflate the pinned input object with
@@ -1132,7 +1132,7 @@ Actual ChatPersistenceService declares continuation_round_trip_version() == 2.
 A narrow compatibility guard requires localV2 support before persistent seeded
 local tool dispatch and before localV2 live, restore, or selected-generation
 mutation. OrdinaryV1 and ephemeral behavior remain compatible. Actual backend
-and Sync/ingress/roundtrip controls precede chat.provider_continuation.v2
+and Sync/ingress/roundtrip controls precede chat.provider_continuation.v4
 advertisement; this mirrors the existing thinking version seam.
 
 

@@ -13,6 +13,9 @@ from tldw_chatbook.Chat.console_chat_store import ConsoleChatMessage, ConsoleMes
 from tldw_chatbook.Chat.reasoning_prefill import PrefillTarget, PrefillValue
 from tldw_chatbook.LLM_Calls.reasoning_prefill import resolve_native_prefill
 
+pytestmark = pytest.mark.bootstrap_profile
+
+
 CONFIG = {
     "api_settings": {
         "llama_cpp": {"api_url": "http://127.0.0.1:9099", "model": "local-model"}
@@ -378,8 +381,8 @@ async def test_runtime_queue_rearm_navigation_failure_retry_and_stop(tmp_path):
                 await qa.apply_editor(
                     h, origin.id, "next_send", PrefillValue(text="Queued once")
                 )
-                first = _queue(h.controller, origin.id, "queued first")
-                second = _queue(h.controller, origin.id, "queued second")
+                first = await _queue(h.controller, origin.id, "queued first")
+                second = await _queue(h.controller, origin.id, "queued second")
                 assert state.snapshot(first).value.text == "Queued once"
                 assert state.snapshot(second).value.text == "Pin"
                 await qa.apply_editor(

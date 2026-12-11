@@ -366,7 +366,6 @@ class ConsoleConversationInspector(SafeModalDismissMixin, ModalScreen[None]):
         reasoning_prefill_editor: Callable[[], None] | None = None,
         reasoning_prefill_preview: Callable[[], tuple[str | None, str]] | None = None,
         reasoning_prefill_set_visible: Callable[[bool], None] | None = None,
-        initial_tab: str = TAB_COSTS,
     ) -> None:
         """Initialize the inspector.
 
@@ -1057,8 +1056,11 @@ class ConsoleConversationInspector(SafeModalDismissMixin, ModalScreen[None]):
     def _view_entered(self, event: TabbedContent.TabActivated) -> None:
         if not self._target_authority_is_current():
             return
-        if event.pane.id == TAB_NEXT_SEND and not self._snapshot_ready:
-            self._request_snapshot()
+        if event.pane.id == TAB_NEXT_SEND:
+            if not self._snapshot_ready or self._reasoning_prefill_set_visible is not None:
+                self._request_snapshot()
+        elif self._reasoning_prefill_set_visible is not None:
+            self._clear_native_preview()
 
     def on_unmount(self) -> None:
         self._drop_native_body()
@@ -1731,26 +1733,6 @@ class ConsoleConversationInspector(SafeModalDismissMixin, ModalScreen[None]):
         self._reasoning_prefill_summary = ""
         for area in self.query("#console-native-prefill-body TextArea").results(TextArea):
             area.load_text("")
-
-    @on(TabbedContent.TabActivated)
-    def _native_body_tab_changed(self, event: TabbedContent.TabActivated) -> None:
-        if (
-            self._reasoning_prefill_set_visible is None
-            or event.tabbed_content.id
-            not in {"console-inspector-tabs", "console-inspector-next-send-tabs"}
-        ):
-            return
-        active = self._native_body_view_active()
-        self._reasoning_prefill_set_visible(active)
-        if active:
-            self.run_worker(
-                self._load_snapshot,
-                exclusive=True,
-                group=_NEXT_SEND_WORKER_GROUP,
-                name="load_snapshot",
-            )
-        else:
-            self._clear_native_preview()
 
     @on(Button.Pressed, "#console-reasoning-prefill-edit")
     def _edit_reasoning_prefill(self, event: Button.Pressed) -> None:

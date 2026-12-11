@@ -10,6 +10,9 @@ from tldw_chatbook.Chat.reasoning_prefill import PrefillValue
 from tldw_chatbook.Chat.reasoning_prefill_state import MAX_PREFILL_RESERVATIONS
 
 
+pytestmark = pytest.mark.bootstrap_profile
+
+
 @pytest.mark.asyncio
 async def test_delete_failed_native_message_releases_reservation(tmp_path):
     calls = []
@@ -42,13 +45,8 @@ async def test_delete_failed_native_message_releases_reservation(tmp_path):
                 assert assistant.status == "failed"
                 h.controller.clear_original_attempts_for_session(session.id)
                 h.store.delete_message(assistant.id)
-            print(
-                "after delete:",
-                state.inspect()["failed_count"],
-                "failed reservations,",
-                len(calls),
-                "POSTs",
-            )
+            assert state.inspect()["reservation_count"] == 0
+            assert len(calls) == MAX_PREFILL_RESERVATIONS
             result = await h.controller.submit_draft(
                 "Next question", session_id=session.id
             )
@@ -171,13 +169,8 @@ async def test_native_tools_refresh_unchanged_target_when_metadata_expires(
                 "Use calculator once and then answer", session_id=s.id
             )
             owner = qa._last_assistant(h, s.id)
-            print(
-                "TTL tool check:",
-                props,
-                len(calls),
-                owner.status,
-                result.terminal_status,
-            )
+            assert result.accepted
+            assert props[-1] == clock[0]
             assert len(calls) == 2
             assert owner.content == "Final answer"
 

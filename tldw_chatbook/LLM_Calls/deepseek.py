@@ -200,7 +200,7 @@ def _validate_private_request(
     )
     from tldw_chatbook.Chat.provider_continuation import (
         ContinuationRestoreTarget,
-        validate_continuation_restore,
+        validate_continuation_execution_target,
     )
     from tldw_chatbook.Chat.reasoning_prefill import PrefillUnsupportedError
     from tldw_chatbook.LLM_Calls.reasoning_prefill import (
@@ -251,7 +251,7 @@ def _validate_private_request(
     )
     try:
         for group in owner.continuation_groups:
-            validate_continuation_restore(group.checkpoint, restore_target)
+            validate_continuation_execution_target(group.checkpoint, restore_target)
     except ValueError:
         raise PrefillUnsupportedError("Native continuation destination changed.") from None
     return payload

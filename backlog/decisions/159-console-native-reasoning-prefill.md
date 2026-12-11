@@ -97,7 +97,7 @@ not duplicated between the editor, screen, direct gateway, and agent bridge.
 ## Protected local continuation compatibility
 
 Local native tool continuation extends the existing protected checkpoint with
-schema version 2, retaining its owner fields and ordered rounds. The additional
+schema version 4, retaining its owner fields and ordered rounds. The additional
 `native_target` contains only `endpoint_key`, `server_version`,
 `template_sha256`, and `served_model_sha256`; provider, model, and protocol
 remain in their existing fields. Restore requires current fresh matching
@@ -106,8 +106,9 @@ configuration are not persisted in this checkpoint. As with native admission,
 the observed served-model identity is a hash of the server-reported model path,
 not a digest of model-file bytes.
 
-Hosted checkpoints continue to serialize canonical version 1. Local version 2
-requires `chat.provider_continuation.v2`; replay-ineligible display thinking
+Hosted checkpoints retain the existing managed versions. Local version 4
+requires `chat.provider_continuation.v4`. Its wire format preserves the version
+2 and 3 contracts already used by managed continuation. Replay-ineligible display thinking
 requires `chat.thinking.v2`. Actual device registration and committed source-intent
 projection must enforce these capabilities before enqueue or partial mutation.
 An older peer leaves incompatible intent pending; it never receives a lossy

@@ -85,7 +85,7 @@ class ChatSyncV2OutboxProducer:
 
         if self.source is None:
             return {"status": "skipped", "reason": "source_intent_unavailable"}
-        intents = committed_prefill_intents(self.source, conversation_id)
+        intents = committed_prefill_intents(getattr(self.source, "db", self.source), conversation_id)
         if not intents:
             return {"status": "skipped", "reason": "source_intent_unavailable"}
         for intent in intents:
@@ -128,7 +128,7 @@ class ChatSyncV2OutboxProducer:
             return {"status": "skipped", "reason": "source_intent_unavailable"}
         matches = [
             item
-            for item in committed_prefill_intents(self.source, conversation_id)
+            for item in committed_prefill_intents(getattr(self.source, "db", self.source), conversation_id)
             if item["conversation_version"] == conversation_version
             and item["payload_hash"] == payload_hash
         ]
@@ -194,7 +194,7 @@ class ChatSyncV2OutboxProducer:
                 workspace_scope=workspace_scope,
             )
             flags = (saved.get("capabilities") or {}).get("compatibility_flags", {})
-            if version == 2 and flags.get("chat.provider_continuation.v2") is not True:
+            if version in {2, 4} and flags.get(f"chat.provider_continuation.v{version}") is not True:
                 return {"status": "skipped", "reason": "peer_continuation_unsupported"}
 
         if source_record.thinking_blocks_json is not None:

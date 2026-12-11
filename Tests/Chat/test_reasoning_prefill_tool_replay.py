@@ -31,7 +31,7 @@ def _native_target():
 
 def _checkpoint():
     return ProviderContinuationCheckpoint(
-        schema_version=2,
+        schema_version=4,
         checkpoint_revision=1,
         provider="llama_cpp",
         protocol="chat_completions",
@@ -56,7 +56,7 @@ def _checkpoint():
     )
 
 
-def test_local_v2_checkpoint_round_trips_exact_protected_tool_reasoning():
+def test_local_v4_checkpoint_round_trips_exact_protected_tool_reasoning():
     checkpoint = _checkpoint()
     raw = dump_provider_continuation_json(checkpoint)
     assert parse_provider_continuation_json(raw) == checkpoint
@@ -94,7 +94,7 @@ def test_local_restore_requires_every_current_native_target_fact(field, value):
     )
 
 
-def test_local_v2_cannot_be_downgraded_or_restored_without_fresh_context():
+def test_local_v4_cannot_be_downgraded_or_restored_without_fresh_context():
     checkpoint = _checkpoint()
     with pytest.raises(ContinuationValidationError):
         dump_provider_continuation_json(replace(checkpoint, schema_version=1))
@@ -315,6 +315,7 @@ async def test_actual_local_native_tool_response_keeps_full_owner_and_suffix(
             ),
             {},
         )
+        await gateway.refresh_native_continuation_identity(resolution)
         tools = [
             {
                 "type": "function",
@@ -435,14 +436,14 @@ async def test_actual_local_native_tool_response_keeps_full_owner_and_suffix(
     "field",
     ["endpoint_key", "server_version", "template_sha256", "served_model_sha256"],
 )
-def test_local_v2_missing_fresh_identity_never_reads_as_valid(field):
+def test_local_v4_missing_fresh_identity_never_reads_as_valid(field):
     raw = json.loads(dump_provider_continuation_json(_checkpoint()))
     del raw["native_target"][field]
     with pytest.raises(ContinuationValidationError):
         parse_provider_continuation_json(raw)
 
 
-def test_local_v2_rejects_unknown_identity_fields_without_private_errors():
+def test_local_v4_rejects_unknown_identity_fields_without_private_errors():
     raw = json.loads(dump_provider_continuation_json(_checkpoint()))
     raw["native_target"]["seed"] = "PRIVATE-CANARY"
     with pytest.raises(ContinuationValidationError) as exc:
@@ -523,6 +524,7 @@ async def test_native_malformed_response_fails_once_without_private_error(
             ),
             {},
         )
+        await gateway.refresh_native_continuation_identity(resolution)
         prepared = gateway.prepare_chat_request(
             resolution,
             [{"role": "user", "content": "Solve"}],

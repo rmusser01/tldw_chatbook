@@ -17,6 +17,9 @@ from Tests.integration.test_reasoning_prefill_end_to_end import CONFIG
 from tldw_chatbook.Chat.reasoning_prefill import PrefillValue
 
 
+pytestmark = pytest.mark.bootstrap_profile
+
+
 def responder(posted):
     def respond(request):
         if request.url.path == "/props":
@@ -261,36 +264,22 @@ async def test_v1_backend_retains_ordinary_and_ephemeral_contracts(
     posted = []
     if tools and not native:
         import requests
-
-        from tldw_chatbook.LLM_Calls import LLM_API_Calls_Local
+        from tldw_chatbook.LLM_Calls import provider_sessions
 
         class Session:
-            def mount(self, *args):
-                pass
-
-            def close(self):
-                pass
-
             def post(self, url, **kwargs):
                 posted.append(kwargs["json"])
                 response = requests.Response()
                 response.status_code = 200
-                response._content_consumed = True
                 response._content = json.dumps(
-                    {
-                        "choices": [
-                            {
-                                "message": {
-                                    "content": "Final",
-                                    "reasoning_content": "ordinary suffix",
-                                }
-                            }
-                        ]
-                    }
+                    {"choices": [{"message": {
+                        "content": "Final",
+                        "reasoning_content": "ordinary suffix",
+                    }}]}
                 ).encode()
                 return response
 
-        monkeypatch.setattr(LLM_API_Calls_Local, "create_default_session", Session)
+        monkeypatch.setattr(provider_sessions, "get_session", lambda *_: Session())
     async with httpx.AsyncClient(
         transport=httpx.MockTransport(responder(posted))
     ) as client:
@@ -414,9 +403,12 @@ async def test_agent_stop_after_primary_dispatch_consumes_only_captured_next(
                     )
 
             gateway.on_first_chunk = observe
-            await asyncio.wait_for(
-                h.controller.submit_draft("Compute 1+1", session_id=s.id), 15
+            turn = asyncio.create_task(
+                h.controller.submit_draft("Compute 1+1", session_id=s.id)
             )
+            # Current Console sends can propagate an explicit Stop as task
+            # cancellation. Keep the test's cleanup on its own task.
+            await asyncio.wait_for(asyncio.gather(turn, return_exceptions=True), 15)
             assert len(posted) == 1
             assert stopped == [True]
             assert state.next_value == (

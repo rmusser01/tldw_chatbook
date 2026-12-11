@@ -940,13 +940,13 @@ async def _run_custodied_turn(
                         custody_acceptance_hook=mark_durable_acceptance,
                     )
                 configuration = native_host.replace(
-                        request.configuration,
-                        recovery_user_origin=request.recovery_user_origin,
-                        skill_context_maximum={
-                            **request.configuration.skill_context_maximum,
-                            "plugin_turn_id": request.turn_id,
-                        },
-                    )
+                    request.configuration,
+                    recovery_user_origin=request.recovery_user_origin,
+                    skill_context_maximum={
+                        **request.configuration.skill_context_maximum,
+                        "plugin_turn_id": request.turn_id,
+                    },
+                )
                 return await controller.submit_draft(
                     request.draft,
                     session_id=request.session_id,
@@ -956,7 +956,9 @@ async def _run_custodied_turn(
                     wake_authorization=wake_authorization,
                     goal_authorization=goal_authorization,
                     configuration=configuration,
-                    reasoning_prefill_custody=native_host.replace(request, configuration=configuration),
+                    reasoning_prefill_custody=native_host.replace(
+                        request, configuration=configuration
+                    ),
                     accepted_attachments=received_attachment_metadata(
                         controller, request.session_id
                     ),

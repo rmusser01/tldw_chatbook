@@ -326,8 +326,7 @@ class _ContinuationValidatingChatStore:
                 supported = reader() if callable(reader) else None
                 if (
                     type(supported) is not int
-                    or supported != 2
-                    or version != 2
+                    or version > supported
                     or read_provider_continuation_json(private_value).checkpoint is None
                 ):
                     raise _InvalidChatMessagePayload
