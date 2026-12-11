@@ -72,6 +72,7 @@ try:
     )
     from tldw_chatbook.UI.console_command_provider import ConsoleCommandProvider
     from tldw_chatbook.UI.Navigation.main_navigation import NavigateToScreen
+    from tldw_chatbook.UI.setup_command_provider import SetupWizardProvider
 
     IMPORTS_AVAILABLE = True
 
@@ -82,6 +83,9 @@ try:
         and issubclass(cmd, Provider)
         and cmd is not ConsoleCommandProvider
     ]
+    # TASK-34100.20: COMMANDS names setup's provider through a lazy factory,
+    # which the class filter above skips; cover it explicitly.
+    ALL_PROVIDERS.append(SetupWizardProvider)
 except ImportError as e:
     print(f"Import error: {e}")
     IMPORTS_AVAILABLE = False

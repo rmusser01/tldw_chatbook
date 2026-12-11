@@ -383,6 +383,7 @@ from tldw_chatbook.app_navigation import NavigationMixin
 # TASK-33011: the command-palette providers (and their key-display helpers) live in
 # ``app_command_providers.py``. ``TldwCli.COMMANDS`` names the classes, so they are
 # imported eagerly and re-exported here for callers that import them from app.py.
+# Setup's provider loads on first palette use (``_setup_command_provider``).
 from tldw_chatbook.app_command_providers import (
     FOCUS_TOGGLE_PALETTE_ENTRY,
     CharacterProvider,
@@ -396,7 +397,6 @@ from tldw_chatbook.app_command_providers import (
     ThemeProvider,
     _bindings_to_shortcuts,
 )
-from tldw_chatbook.UI.setup_command_provider import SetupWizardProvider
 from tldw_chatbook.app_feature_glue import (
     FeatureGlueMixin,
     setup_owns_startup_networking,  # noqa: F401 -- re-export
@@ -408,6 +408,18 @@ if TYPE_CHECKING:
     from tldw_chatbook.Model_Artifacts.service import ArtifactRef
 else:
     TerminalBackend = Any
+
+
+def _setup_command_provider() -> type:
+    """Setup's palette provider, imported on first palette use (TASK-34100.20).
+
+    Textual accepts a callable in ``COMMANDS`` that returns a Provider class;
+    an eager import would add the module to both ADR-097 boot ratchets.
+    """
+    from tldw_chatbook.UI.setup_command_provider import SetupWizardProvider
+
+    return SetupWizardProvider
+
 
 # Annotation-only for the cluster D stubs (TASK-33011); the bodies that use
 # these at runtime live in ``app_destinations``.
@@ -1016,7 +1028,7 @@ class TldwCli(
         CharacterProvider,
         MediaProvider,
         LibraryIngestProvider,
-        SetupWizardProvider,
+        _setup_command_provider,
         DeveloperProvider,
         ConsoleCommandProvider,
         ImageGenCommandProvider,
@@ -5665,6 +5677,8 @@ def __getattr__(name: str) -> Any:
         from tldw_chatbook import app_entry
 
         return getattr(app_entry, name)
+    if name == "SetupWizardProvider":  # TASK-34100.20: loaded on first use
+        return _setup_command_provider()
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
