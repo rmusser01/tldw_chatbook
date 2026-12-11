@@ -104,7 +104,7 @@ def _fit_name(base: str, taken: set[str]) -> str:
     n = 1
     while True:
         suffix = "" if n == 1 else f" ({n})"
-        name = base[: MIX_NAME_MAX - len(suffix)] + suffix
+        name = base[: MIX_NAME_MAX - len(suffix)].rstrip() + suffix
         if name.casefold() not in taken:
             return name
         n += 1
