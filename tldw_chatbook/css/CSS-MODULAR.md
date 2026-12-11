@@ -38,7 +38,7 @@ succeeded.
 | `widget_defaults_self.tcss`, `widget_defaults_scoped.tcss` | `BUNDLED_CSS` | `TldwCli._get_default_css`, through `build_css.widget_defaults_sources()`, ahead of Textual's own default CSS |
 | `screen_agentic_library.tcss`, `screen_agentic_settings.tcss` | rules split out of the Library and Settings modules | the `CSS_PATH` of `LibraryScreen` and `SettingsScreen` (and `ConsoleHooksReviewModal`), on first visit |
 | `screen_feature_*.tcss` (plugins, evals, scheduling, watchlists, workflows, roleplay) | rules split out of the owning feature module | `_SCREEN_OWNED_ROUTE_CSS` in `UI/Navigation/screen_registry.py`, on first navigation to the route |
-| `screen_modal_*.tcss` | rules split out of `features/_console.tcss` and `features/_notes.tcss` | the owning modal's `CSS_PATH`, on first open (`MODAL_OWNED_SPLIT_SHEETS`) |
+| `screen_modal_*.tcss` | rules split out of `features/_console.tcss`, `features/_notes.tcss` and `features/_wizards.tcss` (the first-run wizard's `setup-frame-*` height tiers) | the owning modal's `CSS_PATH`, on first open (`MODAL_OWNED_SPLIT_SHEETS`) |
 
 `SCREEN_OWNED_SPLITS` in `build_css.py` defines the split sheets. A rule moves
 out of the bundle only when every `#id` and `.class` in its selector belongs to

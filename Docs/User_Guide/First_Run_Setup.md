@@ -303,6 +303,95 @@ profile, then exit and launch Chatbook again.
 - **Tab** moves from a step's content to **Next** first; the footer runs
   progress · Back · Next · Skip/Exit, left to right.
 
+## Terminal size
+
+Setup fits the terminal it runs in:
+
+- **Shorter than 30 rows** (the stock 80×24 macOS Terminal, for example), the
+  frame shrinks so each step keeps about 20 of 24 rows. There is no outer
+  border. The title and the step tracker share one row at the top: the
+  tracker shows a mark per step (✓ done, ! needs attention, – skipped or
+  nothing to do, the number for steps still ahead) and names only the step
+  you are on, as in `✓ ! 3 Model 4 5 6`. The Back, Next and Exit buttons
+  take one row, and the focused one is drawn bold and underlined. On the
+  Summary the five exits take two rows, so most of the read-back lines stay
+  in view.
+- **From 30 up to 40 rows** (100×30, for example) the frame keeps its full
+  title, tracker and buttons, but the Summary is compact as in the short
+  layout: its exits take two rows with no blank rows between them, and the
+  read-back starts right under the title and the note, so at 100×30 it
+  still shows at least eight rows of read-back. At 40 rows and taller the
+  exits keep their spacing.
+- **At every size**, the bottom row shows the step's keys (Welcome's
+  "Esc skip setup", the other steps' "Esc exit setup", the Summary's own
+  hints). Below 100 columns or 30 rows a "Small terminal" note shares that
+  row; the note is cut short with "…" first, so at 80 columns and wider the
+  keys are always shown whole.
+- **50 rows or taller**, the setup panel fits itself to the step on screen,
+  up to 50 rows, so Next is right under each step's content as it opens (at
+  most two empty rows above it) and moves as you go from a short step to a
+  long one. The panel stays put while you are on a step, apart from the
+  found-server line below: its top stays where a full 50-row panel would sit
+  in the middle of the screen (Provider's starts higher, at the top row on
+  terminals up to about 120 rows, so that its tallest section fits below the
+  list, and never below the other steps'), and a step grows only downward
+  from it. Lines that come and go under a step, such as a refused Next's
+  explanation or "Saving the OpenAI connection…", don't move it. While
+  Provider is on screen its content never gets shorter: after a tall
+  section, such as a local server's, a shorter one leaves blank rows below
+  it rather than pulling anything up, and its scroll bar can stay. Rows that
+  a line under the step takes, such as a refused Next's explanation, stay
+  taken from the step until you leave Provider or resize the terminal, even
+  after the line goes away. On a terminal too short for a tall section, a
+  shorter provider picked after it can leave the step scrolled, with its
+  heading and filter above the fold over blank rows, until you leave
+  Provider; Shift+Tab back to the filter scrolls it into view, and the mouse
+  wheel scrolls up to the rest. Picking a provider
+  does not move the list under the pointer, with three exceptions, each
+  tracked for a fix: below 55 rows (57 at 100 columns), a pick can scroll
+  the step up a few rows to show the provider's key field
+  (TASK-34100.12.5); picking a
+  local server that setup found running adds a "✓ Using the … server found
+  at …" line above the list, and below about 125 rows the list moves down by
+  that line's rows, and back when another provider is picked, where taller
+  terminals move the panel up instead (TASK-34100.12.6); and servers found
+  while Provider is on screen (setup looks again every 15 seconds, and on
+  Check again or Find local servers) join a group at the top of the list, so
+  the rows below it move down (TASK-34100.12.7). What sits below new content
+  still moves down as the content grows: Next does, for example, when
+  Model's list of models arrives. A step longer than the panel scrolls
+  inside it. The model list shows up to 18 rows. The provider list keeps the
+  size it has at smaller sizes (up to two-fifths of the terminal's height)
+  for as long as Provider is on screen, and on Provider the panel grows past
+  50 rows by what that list needs. From about 105 rows the whole Provider
+  step fits without scrolling whatever is open, including a local server's
+  section with both of its panels expanded and the results of Find local
+  servers. At about 70 rows it fits for every cloud provider: the list, then
+  the Authentication box, or Azure's fields; a local server's section (its
+  address, "Check again" and a status line such as "Nothing is answering")
+  runs one row past the bottom there, or two or three rows at 100 columns.
+  On a shorter terminal the end of a provider's section can sit below the
+  fold: at 200x60 the last two or three rows of most cloud providers'
+  Authentication box do (OpenAI's, Anthropic's and a few others fit whole),
+  with the key field itself always in view.
+
+Moving the keyboard to a control scrolls the step only as far as needed to
+show it, together with the help and status lines directly under it (the
+key field's "Needs an OpenAI API key …" line, for example), so the step's
+heading stays in view where it fits; Welcome opens with its heading and the
+track choice both visible at 80×24. In the provider list, what has to show
+is the highlighted provider, so Provider opens with its heading in view at
+80×24 and 100×30 as well, and arrowing down the list scrolls the step along
+with it. When arrowing picks a provider, the step also scrolls that
+provider's own section into view (the Authentication box, a local server's
+address and "Check again", or Azure's fields), as far as it can while the
+list you are browsing stays in view. When the terminal is resized, or an
+error line above the buttons appears or clears, the step scrolls the field
+you are typing in back into view.
+
+The Summary lists anything that needs attention (✗ lines) first, at every
+size, then the rest in their usual order.
+
 ## Welcome
 
 Welcome says what chatbook is ("With a model running on this computer, your
@@ -601,10 +690,9 @@ picks up at Voice next time.
 
 When Voice does save, the step reports the result itself and refuses to move
 on if the save failed, so setup never raises a pop-up notification over a
-later step's buttons. On terminals smaller than about 100×30 the wizard shows
-a one-line nudge — everything still works, steps just scroll. Where one row is
-too narrow for every service name (80 columns, for example), the Voice
-service choice wraps to two rows so no name is cut off.
+later step's buttons. Where one row is too narrow for every service name (80
+columns, for example), the Voice service choice wraps to two rows so no name
+is cut off.
 
 The **Protect keys** step reads your config file each time it opens and
 says what it holds:

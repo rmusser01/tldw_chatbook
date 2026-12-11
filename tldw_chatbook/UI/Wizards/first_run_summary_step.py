@@ -58,6 +58,27 @@ EXIT_ROUTE_LIBRARY_NOTES = "library_notes"
 #: The rows a Model skip's overlay may change (TASK-34100.7 AC#1).
 _SKIP_ROWS = frozenset({"Provider", "Default model"})
 
+#: TASK-34100.12 (a11y-01): the read-back's attention ranks. No line starts
+#: with '!' today (``SummaryRow.glyph`` is ✓, – or ✗); the rank is kept for
+#: the outcome record (TASK-34100.9), which may add '!' lines.
+_ATTENTION_RANK = {"✗": 0, "!": 1}
+
+
+def attention_first(lines: list[str]) -> list[str]:
+    """Order Summary read-back lines attention first, at every size.
+
+    ✗ lines lead, then ! lines, then the rest in build order (a stable
+    sort), so the rows a short terminal shows are the ones that need action
+    and a resize never reshuffles them.
+
+    Args:
+        lines: The read-back lines in build order.
+
+    Returns:
+        A new list in that order.
+    """
+    return sorted(lines, key=lambda line: _ATTENTION_RANK.get(line[:1], 2))
+
 
 class SummaryStep(SetupStep):
     """Read-back ✓/✗ matrix plus mode-dependent exits.
@@ -108,11 +129,11 @@ class SummaryStep(SetupStep):
             explore Home, review settings).
         """
         with Vertical(classes="setup-summary"):
-            yield Static("Setup summary", classes="setup-title")
+            yield Static("Setup summary", classes="setup-title setup-frame-summary-title")
             yield Static(
                 "",
                 id="setup-summary-defaults-note",
-                classes="setup-subtitle",
+                classes="setup-subtitle setup-frame-summary-note",
                 markup=False,
             )
             # markup=False: row labels/details come from persisted config data
@@ -153,8 +174,8 @@ class SummaryStep(SetupStep):
         # non-wrapping row at either supported wizard size (80x24 or
         # 120x40 -- Textual Horizontal never wraps). Two docked rows keep
         # every action on screen instead of running it off the right edge.
-        with Vertical(classes="setup-summary-actions"):
-            with Horizontal(classes="setup-summary-actions-row"):
+        with Vertical(classes="setup-summary-actions setup-frame-exits"):
+            with Horizontal(classes="setup-summary-actions-row setup-frame-exit-row"):
                 yield Button(
                     "Review provider setup", id="setup-exit-chat", variant="primary"
                 )
@@ -162,7 +183,7 @@ class SummaryStep(SetupStep):
                 # so a finished setup handed the user no way to put a
                 # file anywhere.
                 yield Button("Add your first document", id="setup-exit-library")
-            with Horizontal(classes="setup-summary-actions-row"):
+            with Horizontal(classes="setup-summary-actions-row setup-frame-exit-row"):
                 # task-32140: a local-first user who came for notes was
                 # told the only thing they could do needed an API key.
                 yield Button("Write your first note", id="setup-exit-library-notes")
@@ -497,7 +518,8 @@ class SummaryStep(SetupStep):
             f"✗ {title} — step couldn't be shown (skipped); configure in Settings"
             for title in failed_titles
         )
-        rows_widget.update("\n".join(lines))
+        # TASK-34100.12 (a11y-01): attention first, at every size.
+        rows_widget.update("\n".join(attention_first(lines)))
 
     @on(Button.Pressed, "#setup-exit-chat")
     def _exit_chat(self) -> None:

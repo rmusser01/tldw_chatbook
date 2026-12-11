@@ -637,9 +637,43 @@ class ProviderKeyEntryStep(ProviderDetectionStep):
         except Exception:  # noqa: BLE001 - focus is a convenience, never fatal.
             return
         if field.display and readiness.requires_api_key and not readiness.ready:
-            self.call_after_refresh(self._reveal_after_layout, field, True)
+            self._reveal_after_pick(field, True)
         elif choice.display and not field.display:
-            self.call_after_refresh(self._reveal_after_layout, choice, False)
+            self._reveal_after_pick(choice, False)
+
+    def _reveal_after_pick(self, widget: Widget, focus: bool) -> None:
+        """Focus ``widget`` (if asked), then scroll it on screen once the pick lays out.
+
+        TASK-34100.12 (re-review 5, item 1): the API key field is one widget
+        every provider shares, so it has a region once it has ever shown, and
+        "has a region" was taken for "laid out after this pick". Under load
+        (about twice in 150 tries) the reveal ran before the pick's layout
+        and scrolled to where the field sat in the previous provider's
+        section, so the list moved under the second click of a double-click.
+        The reveal now waits for the screen's next layout pass; the forced
+        layout refresh below means one comes even for a pick that changes no
+        size, so it runs exactly once and never waits for good. The step is
+        the one subscriber, so only the latest pick's reveal runs.
+        """
+        from tldw_chatbook.UI.Wizards.first_run_frame_tier import run_after_next_layout
+
+        try:
+            screen = self.screen
+        except Exception:  # noqa: BLE001 - detached: nothing to reveal
+            return
+
+        def reveal() -> None:
+            if not widget.is_attached:
+                return
+            if focus:
+                widget.focus(scroll_visible=False)
+            if widget.region:
+                widget.scroll_visible(animate=False, immediate=True)
+            else:  # not on screen yet: the inherited retry
+                self._reveal_after_layout(widget, False)
+
+        run_after_next_layout(screen, self, reveal)
+        self.refresh(layout=True)
 
     def _reveal_after_layout(self, widget: Widget, focus: bool, tries: int = 0) -> None:
         """Focus ``widget`` (if asked), then scroll it on screen once laid out."""

@@ -15711,7 +15711,6 @@ ConfirmationDialog.setup-skip-model-confirm .confirmation-scroll {
 }
 
 .setup-key-hints {
-    dock: bottom;
     height: $ds-size-1;
     color: $text-muted;
     text-align: center;
@@ -15832,7 +15831,6 @@ WizardProgress .step-title.active {
 }
 
 .setup-size-hint {
-    dock: bottom;
     height: auto;
     color: $warning;
     text-align: center;

@@ -413,6 +413,10 @@ MODAL_OWNED_SPLIT_SHEETS: dict[str, tuple[str, str]] = {
         "tldw_chatbook.Widgets.Library.library_file_notes_git_diff_dialog",
         "SessionGitDiffDialog",
     ),
+    "screen_modal_setup_frame.tcss": (
+        "tldw_chatbook.UI.Wizards.FirstRunSetupWizard",
+        "FirstRunSetupWizard",
+    ),
 }
 
 #: Tokens that PREFIX-match an owner but are composed by widgets on OTHER
@@ -685,6 +689,21 @@ SCREEN_OWNED_SPLITS: tuple[ScreenOwnedSplit, ...] = (
             "file_notes_git_diff": ("file-notes-git-diff", "-wide-viewport"),
         },
         pinned=frozenset({"file-notes-history"}),
+    ),
+    # TASK-34100.12 / ADR-097: the first-run wizard's height tiers. Only the
+    # `setup-frame-*` vocabulary moves (claimed new for this split, so no
+    # existing wizard rule leaves boot); the sheet loads through
+    # FirstRunSetupWizard's own CSS_PATH when setup opens -- see
+    # MODAL_OWNED_SPLIT_SHEETS. Owner audit 2026-12-10, repo-relative paths:
+    # every `setup-frame-*` token is composed only in
+    # UI/Wizards/FirstRunSetupWizard.py, UI/Wizards/first_run_frame_tier.py
+    # and UI/Wizards/first_run_summary_step.py (the Summary exits), all
+    # inside the FirstRunSetupWizard screen.
+    ScreenOwnedSplit(
+        modules=("features/_wizards.tcss",),
+        sheets={"setup_frame": "screen_modal_setup_frame.tcss"},
+        prefixes={"setup_frame": ("setup-frame",)},
+        pinned=frozenset(),
     ),
     ScreenOwnedSplit(
         modules=("features/_watchlists.tcss",),

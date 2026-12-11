@@ -117,18 +117,25 @@ async def _type_key(pilot, step, value: str) -> None:
 
 
 @pytest.mark.asyncio
-async def test_small_terminal_guidance_is_fully_painted():
+async def test_small_terminal_note_shares_the_row_and_truncates_before_the_hints():
+    """Re-pinned by TASK-34100.12 (a11y-03): the note shares the bottom row
+    with the key hints and is the one cut short. At 80x24 it used to wrap to
+    two rows and cover the hints entirely; now the hints are painted whole
+    and the note starts on the same row, ending in an ellipsis."""
     wizard = resumed_on_provider()
     app = WizardHost(wizard)
     async with app.run_test(size=(80, 24)) as pilot:
         await wait_for_step(pilot, wizard, STEP_PROVIDER)
-        painted = " ".join(
-            strip.text.strip() for strip in wizard._compositor.render_strips()
-        )
-        assert (
+        last_row = wizard._compositor.render_strips()[-1].text.rstrip()
+        assert last_row.startswith(
+            "Enter / Ctrl+N next · Ctrl+B back · Esc exit setup"
+        ), last_row
+        assert "Small terminal (80×24) — " in last_row and last_row.endswith("…")
+        note = wizard.query_one("#setup-size-hint")
+        assert str(note.render()) == (
             "Small terminal (80×24) — setup works best at 100×30 or larger. "
             "Everything still works; steps may scroll."
-        ) in painted
+        )
 
 
 @pytest.mark.asyncio
@@ -1452,13 +1459,20 @@ async def test_a_per_account_url_field_has_no_dead_rows_below_it(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_a_check_key_result_is_brought_on_screen_at_80x24(monkeypatch):
+async def test_a_check_key_result_is_brought_on_screen_on_a_short_terminal(
+    monkeypatch,
+):
     """Review round 2, G6-VR2-06: Check key's answer is written to the step's
     status line, above the Authentication section; with the key field
-    scrolled into view at 80x24 the answer sat off screen."""
+    scrolled into view at 80x24 the answer sat off screen.
+
+    TASK-34100.12 moved this to 80x12: the short frame gives a step 21 of 24
+    rows at 80x24, where the answer now stays on screen with the key field.
+    80x12 leaves the 9-row step viewport this test was written against, so
+    the precondition (answer scrolled away) still holds."""
     wizard, calls = _wizard(monkeypatch, lambda kw: _listed("openai", "gpt-a", "gpt-b"))
     app = WizardHost(wizard)
-    async with app.run_test(size=(80, 24)) as pilot:
+    async with app.run_test(size=(80, 12)) as pilot:
         await wait_for_step(pilot, wizard, STEP_PROVIDER)
         _c, step = current_step(wizard)
         await pick_provider(pilot, step, "openai")
