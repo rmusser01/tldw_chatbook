@@ -3012,10 +3012,13 @@ async def test_pane_row_selection_still_claims_no_inspector_ancestry():
         screen = host.screen_stack[-1]
         screen._tree_watchlists = [{"id": 1, "name": "Morning AI Brief"}]
 
-        screen.post_message(
-            TreeScopeChanged(TreeScope(kind="source", watchlist_id=1, source_id=10))
+        source_scope = TreeScope(kind="source", watchlist_id=1, source_id=10)
+        screen.post_message(TreeScopeChanged(source_scope))
+        # On Read the tree move commits with its snapshot load
+        # (`_request_tree_scope`); select the row once it has (TASK-45545).
+        assert await _wait_until(
+            pilot, lambda: screen.tree_scope == source_scope, ticks=250, delay=0.02
         )
-        await pilot.pause()
         screen.post_message(ItemSelected({"item_id": "item-1", "title": "RAG Eval"}))
         await pilot.pause()
 
@@ -3309,7 +3312,14 @@ async def test_breadcrumb_promotion_moves_the_tree_highlight_same_as_a_click():
         screen.post_message(
             TreeScopeChanged(TreeScope(kind="watchlist", watchlist_id=morning["id"]))
         )
-        await pilot.pause()
+        # On Read both moves commit when their snapshot load does
+        # (`_request_tree_scope`), so one pause is not enough (TASK-45545).
+        assert await _wait_until(
+            pilot,
+            lambda: screen.tree_scope.watchlist_id == morning["id"],
+            ticks=250,
+            delay=0.02,
+        )
         assert screen.query_one(
             f"#wl-tree-node-watchlist-{morning['id']}", Button
         ).has_class("is-active")
@@ -3319,7 +3329,9 @@ async def test_breadcrumb_promotion_moves_the_tree_highlight_same_as_a_click():
         # -- and confirm the SAME tree instance updates exactly as a real
         # click would.
         screen.post_message(BreadcrumbScopeSelected(TreeScope(kind="all")))
-        await pilot.pause()
+        assert await _wait_until(
+            pilot, lambda: screen.tree_scope == TreeScope(kind="all"), ticks=250, delay=0.02
+        )
         assert screen.query_one("#wl-tree-node-all", Button).has_class("is-active")
         assert not screen.query_one(
             f"#wl-tree-node-watchlist-{morning['id']}", Button
@@ -3355,7 +3367,14 @@ async def test_tree_highlight_survives_a_section_switch_and_a_rail_toggle(
         screen.post_message(
             TreeScopeChanged(TreeScope(kind="watchlist", watchlist_id=morning["id"]))
         )
-        await pilot.pause()
+        # On Read the scope is pending until its snapshot load commits
+        # (`_request_tree_scope`), so one pause is not enough (TASK-45545).
+        assert await _wait_until(
+            pilot,
+            lambda: screen.tree_scope.watchlist_id == morning["id"],
+            ticks=250,
+            delay=0.02,
+        )
         assert screen.query_one(
             f"#wl-tree-node-watchlist-{morning['id']}", Button
         ).has_class("is-active")
@@ -3604,9 +3623,11 @@ async def _wait_for_dialog(host, dialog_type, pilot, *, ticks: int = 60):
     raise AssertionError(f"{dialog_type.__name__} never opened")
 
 
-async def _wait_until(pilot, predicate, *, ticks: int = 80) -> bool:
+async def _wait_until(
+    pilot, predicate, *, ticks: int = 80, delay: float | None = None
+) -> bool:
     for _ in range(ticks):
-        await pilot.pause()
+        await pilot.pause(delay)
         if predicate():
             return True
     return False
