@@ -1,13 +1,15 @@
 ---
 id: TASK-34943
 title: A config file edited outside the app is not picked up while the app runs
-status: To Do
+status: In Progress
+assignee:
+  - '@claude'
 created_date: 2026-10-12 05:26
 labels:
 - config
 - correctness
 priority: medium
-updated_date: 2026-10-14 02:41
+updated_date: 2026-12-11 23:26
 ---
 
 ## Description
@@ -24,6 +26,18 @@ The app decides whether its cached settings are still current by looking at the 
 - [ ] #4 A test runs each case at the production throttle value and fails before the fix
 - [ ] #5 Settings reads that find nothing changed do no more file I/O than today
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+Group g20 (config-read correctness), 2026-12-11, base dev 647f3e6484. Fixed together with TASK-34700.
+
+1. AC#1: the config file's settings-cache posture leaf also records `st_mtime_ns` and `st_size`, which the leaf `lstat` already returns (no extra I/O); update `_is_plain_owned_file`'s leaf length and the created-file stamp. A settings rebuild whose posture shows a file the CLI bootstrap stamp does not match forces the bootstrap re-read, so it cannot rebuild from the stale bootstrap cache. Check that an in-app save causes no phantom rebuild afterwards.
+2. AC#2: the deterministic rename recipe (rename config aside keeping inode X0, write a new config, edit the aside in place with a size change, rename it back) is re-read.
+3. AC#3: the same window-verdict mechanism as TASK-34700.
+4. AC#4: new `Tests/test_config_external_edit_in_place.py`; every case runs in a subprocess at the production 1.0 s throttle through the `_run` harness, RED on dev first.
+5. AC#5: count `os.stat`/`os.lstat` calls per warm `get_cli_setting` and per warm `load_settings` in a subprocess, on dev and on the fix; pin them equal.
+<!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
 

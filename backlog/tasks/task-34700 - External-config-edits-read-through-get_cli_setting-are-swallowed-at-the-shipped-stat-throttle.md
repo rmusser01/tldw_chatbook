@@ -3,15 +3,16 @@ id: TASK-34700
 title: >-
   External config edits read through get_cli_setting are swallowed at the
   shipped stat throttle
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@claude'
 created_date: '2026-10-10 10:15'
 labels:
   - config
   - bug
 dependencies: []
 priority: medium
-updated_date: '2026-11-28 12:10'
+updated_date: '2026-12-11 23:26'
 ---
 
 ## Description
@@ -31,6 +32,17 @@ Impact: the Console context-policy cadence work stacked on TASK-33620.15.1 refre
 - [ ] #3 A warm read with no external edit still serves the cache without the locked bootstrap and stats the file at most once per throttle window
 - [ ] #4 test_external_edit_is_picked_up_at_the_shipped_throttle passes with its xfail marker removed
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+Group g20 (config-read correctness), 2026-12-11, base dev 647f3e6484. Fixed together with TASK-34943.
+
+1. AC#1/#2: keep the throttle window's verdict inside config.py instead of answering True once. `_external_edit_detected` records what its one stat per window found, tied to the stamp it compared against; every caller inside that window (the warm hit, the guarded bootstrap's own check, `config_read_would_wait`, `console_context_policy`'s and `console_spend_projection`'s `_warm_config_cache_hit()` probes) gets the same answer, so the bootstrap's forced re-read runs and re-stamps `_CONFIG_FILE_STAMP`, which retires the verdict. No call-site changes; `config_read_would_wait()`'s return contract is kept (#4070 depends on it).
+2. AC#3: no new stat and no lock on a warm hit without an edit. Re-run `test_throttle_suppresses_the_stat_within_the_window` and `test_cache_hit_read_takes_no_file_lock` on the fix.
+3. AC#4: remove the strict xfail and the `ExternalEditSwallowed` scaffolding from `Tests/test_config_hot_reload.py`; `test_self_write_is_not_a_phantom_external_edit_across_throttle` stays green. New subprocess cases at the shipped 1.0 s throttle (in TASK-34943's new file) also show that a probe inside the window no longer swallows the edit, and that the stamp matches the file after the read.
+4. Live: with the app running, edit a `[tools]` gate in place (same inode), wait 2 s or more, re-run setup's Tools step: the row shows the edited state.
+<!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
 
