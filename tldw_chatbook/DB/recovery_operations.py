@@ -30,7 +30,7 @@ from tldw_chatbook.DB.recovery_workflow_schema import (
     _migrate_installed_catalog,
     workflow_catalog,
 )
-from tldw_chatbook.DB.workspace_sync_migration import owned_workspace_migration
+from tldw_chatbook.DB.workspace_sync_migration import owned_workspace_migration, research_source_migration
 
 
 def _sqlite_inventory_status(
@@ -194,6 +194,21 @@ _WORKSPACES_SCHEMA = (
 )
 
 
+_WORKSPACES_RESEARCH_V11_TO_V12_SQL = research_source_migration()
+_WORKSPACES_SCHEMA = (
+    (
+        12,
+        tuple(
+            sorted(
+                _WORKSPACES_SCHEMA[0][1] + _WORKSPACES_RESEARCH_V11_TO_V12_SQL[:-1],
+                key=_installed_schema_order,
+            )
+        ),
+    ),
+    *_WORKSPACES_SCHEMA,
+)
+
+
 class _WorkspacesAdapter(_SQLiteDeclaration):
     def schema_policy(self) -> SchemaPolicy:
         return SchemaPolicy(
@@ -203,6 +218,7 @@ class _WorkspacesAdapter(_SQLiteDeclaration):
             (
                 (9, 10, _WORKSPACES_ARCHIVE_V9_TO_V10_SQL),
                 (10, 11, _WORKSPACES_OWNED_V10_TO_V11_SQL),
+                (11, 12, _WORKSPACES_RESEARCH_V11_TO_V12_SQL),
             ),
         )
 
@@ -1401,7 +1417,7 @@ def recovery_adapters() -> tuple[OwnerAdapter, ...]:
             "db.workspaces",
             "workspaces_db_path",
             "tldw_chatbook_workspaces.db",
-            (11, 10, 9, 8),
+            (12, 11, 10, 9, 8),
             _WORKSPACES_SCHEMA,
             (),
         ),
