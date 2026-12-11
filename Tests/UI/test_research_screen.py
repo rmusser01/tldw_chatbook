@@ -91,7 +91,9 @@ class FakeResearchScopeService:
             "sources.json": {"count": 2, "run_id": run_id, "mode": mode},
         }
 
-    async def get_artifact(self, run_id, artifact_name, *, mode):
+    # Keyword-only, like ResearchScopeService.get_artifact (TASK-37330: a
+    # positional fake hid the controller's positional call to the real API).
+    async def get_artifact(self, *, mode, run_id, artifact_name):
         self.calls.append(("get_artifact", mode, run_id, artifact_name))
         return SimpleNamespace(
             run_id=run_id,
@@ -716,7 +718,7 @@ async def test_load_bundle_auto_loads_the_report(monkeypatch):
             ],
         }
 
-    async def get_artifact(run_id, artifact_name, *, mode):
+    async def get_artifact(*, mode, run_id, artifact_name):
         return {
             "artifact_name": artifact_name,
             "content_type": "text/markdown",

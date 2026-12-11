@@ -161,13 +161,11 @@ async def _source(pilot, window, source):
 
 
 async def _payload(window, run_id):
-    # The existing controller artifact loader passes positional arguments to
-    # the scope's keyword-only API. Keep that separate defect out of this
-    # ownership control: prepare the view from actual scope/SQLite payloads.
-    scope = window.controller.scope_service
+    # Prepare the view from actual scope/SQLite payloads through the real
+    # controller (its artifact call matches the scope contract since TASK-37330).
     window.current_bundle = await window.controller.get_bundle("local", run_id)
-    window.current_artifact = await scope.get_artifact(
-        run_id=run_id, artifact_name="report.md", mode="local"
+    window.current_artifact = await window.controller.get_artifact(
+        "local", run_id, "report.md"
     )
     window._render_bundle_detail()
     window._render_artifact_detail()

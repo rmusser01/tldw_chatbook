@@ -1,7 +1,7 @@
 ---
 id: TASK-37330
 title: Restore Research Runs artifact loading through the real scope contract
-status: To Do
+status: Done
 created_date: 2026-10-29 00:56
 labels:
 - research
@@ -27,16 +27,32 @@ Allow Research Runs to display its persisted artifacts through the real scope se
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Loading a real Local run's bundle through the mounted Runs action displays its actual default report artifact without a calling-convention error or source change.
-- [ ] #2 Choosing a specific persisted artifact displays the correct selected run/artifact content through the real scope boundary.
-- [ ] #3 Targeted contract and mounted tests expose incompatible controller-service calls; permissive doubles cannot mask a mismatch with the real scope API.
-- [ ] #4 Missing/unavailable artifact behavior and service executor ownership retain their established outcomes; no server fallback or storage/durability change is introduced.
+- [x] #1 Loading a real Local run's bundle through the mounted Runs action displays its actual default report artifact without a calling-convention error or source change.
+- [x] #2 Choosing a specific persisted artifact displays the correct selected run/artifact content through the real scope boundary.
+- [x] #3 Targeted contract and mounted tests expose incompatible controller-service calls; permissive doubles cannot mask a mismatch with the real scope API.
+- [x] #4 Missing/unavailable artifact behavior and service executor ownership retain their established outcomes; no server fallback or storage/durability change is introduced.
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. Confirm on origin/dev that `ResearchController.get_artifact` passes `run_id`/`artifact_name` positionally to the keyword-only `ResearchScopeService.get_artifact` (TypeError on every artifact load).
+2. Add regression tests that fail on dev: a contract test checking every controller call against an autospec of the real scope service; a controller test over the real scope plus a real SQLite `LocalResearchService`; a mounted ResearchScreen test pressing Load Bundle and Load Artifact.
+3. Pass the arguments by keyword in the controller (no service API change).
+4. Make the permissive test doubles keyword-only like the real API, and route the TASK-37267 payload helper through the fixed controller.
+<!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
 
 <!-- SECTION:IMPLEMENTATION_NOTES:BEGIN -->
+Fixed: `ResearchController.get_artifact` (tldw_chatbook/UI/Research_Modules/research_controller.py) now calls the scope with `run_id=`/`artifact_name=` keywords, matching `ResearchScopeService.get_artifact`'s keyword-only contract. The scope service, storage and executor paths are unchanged.
 
+Tests:
+- New `Tests/UI/test_research_artifact_scope_contract.py`: every controller method is called against `create_autospec(ResearchScopeService, instance=True)`, so a double more permissive than the real API cannot hide a mismatch (AC3); the controller loads `report.md`/`notes.md` for the right runs and `None` for a missing name through the real scope and a real SQLite `LocalResearchService` (AC2, AC4); a mounted `ResearchScreen` selects a Local run, presses Load Bundle (default `report.md` paints, source stays local), then Load Artifact for `notes.md` (that run's content only) and a missing name (`current_artifact` None) (AC1, AC2, AC4).
+- `Tests/UI/test_research_screen.py`: `FakeResearchScopeService.get_artifact` and the auto-load test's replacement are now keyword-only like the real API (the positional fake is what hid this defect).
+- `Tests/UI/test_research_run_refresh_publication.py`: `_payload` loads the artifact through the controller instead of working around this defect.
+
+Evidence (Windows, private-profile runner, base origin/dev 647f3e6484): the new file with dev's controller: 3 failed, 9 passed (`TypeError: ResearchScopeService.get_artifact() takes 1 positional argument but 3 positional arguments ...`, plus the autospec `too many positional arguments`); with the fix: 12 passed. The new file plus `test_research_screen.py`, `test_research_run_refresh_publication.py` and `Tests/Research/test_research_scope_service.py` with `-n 2`: 84 passed, 3 failed; the 3 (`test_research_window_engine_start_builds_engine_from_app_service`, `test_window_engine_start_passes_paper_fn_only_when_toggle_on`, `test_window_engine_start_passes_configured_pipeline_params`) fail the same way on unchanged dev here (engine-start wiring, unrelated). `Tests/Architecture/test_module_size_ratchet.py` 215 passed; ruff gate passed.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 
 ## Final Summary
