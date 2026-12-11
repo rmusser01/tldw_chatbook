@@ -2,6 +2,7 @@ import shutil
 
 import pytest
 from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
+from tldw_chatbook.DB.transaction_observer import semantic_coordinator_for
 
 
 @pytest.fixture
@@ -66,8 +67,13 @@ def test_set_is_authoritative_rewrite(db):
 def test_cascade_delete_with_message(db):
     conv_id, mid = _mk_message(db)
     db.set_message_generation_metadata(mid, [_row(0)])
-    with db.transaction() as cur:  # hard-delete to exercise ON DELETE CASCADE
-        cur.execute("DELETE FROM messages WHERE id=?", (mid,))
+    # Hard-delete to exercise ON DELETE CASCADE. Since v57 a raw DELETE of a
+    # message with a live semantic revision is refused; the coordinator is
+    # the product's delete route, and its own DELETE still cascades.
+    with db.transaction(immediate=True) as cur:
+        semantic_coordinator_for(db).mutate_message(
+            cur, message_id=mid, creation_reason="hard_delete", hard_delete=True
+        )
     assert db.get_generation_metadata_for_messages([mid]) == {}
 
 
@@ -173,13 +179,11 @@ def test_swap_rejects_message_without_position_zero_image(db):
             "content": "no image",
         }
     )
-    # Insert a table attachment row at position 1 directly via SQL
-    with db.transaction() as cur:
-        cur.execute(
-            "INSERT INTO message_attachments (message_id, position, data, mime_type) "
-            "VALUES (?, ?, ?, ?)",
-            (mid, 1, b"png1", "image/png"),
-        )
+    # Give it a table attachment row at position 1 through the public writer
+    # (since v57 a raw INSERT for a message with a live revision is refused).
+    db.set_message_attachments(
+        mid, [{"position": 1, "data": b"png1", "mime_type": "image/png"}]
+    )
     # swap should raise ValueError, not IntegrityError
     with pytest.raises(ValueError, match="message has no position-0 image to swap"):
         db.swap_message_attachment_with_scalar(mid, 1)

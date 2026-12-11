@@ -248,9 +248,13 @@ def _start_dispatch(
 
 
 def _active_continuation_json() -> str:
+    # A handoff admits only a schema-3 checkpoint that pins the selected
+    # provider (bf1886c95c, ``_continuation_matches_destination``).
     raw = json.dumps(
         {
-            "schema_version": 1,
+            "schema_version": 3,
+            "selected_provider": "deepseek",
+            "managed_resume": None,
             "checkpoint_revision": 1,
             "provider": "deepseek",
             "protocol": "responses",
@@ -290,10 +294,15 @@ def _continuation_acceptance(conversation_id: str) -> ConsoleDurableTurnAcceptan
                 endpoint="https://api.deepseek.com/v1",
             ),
         ),
+        # The destination carries the continuation identity the handoff
+        # checks the checkpoint against (bf1886c95c).
         resolved_destination=ConsoleResolvedDestination(
             provider="deepseek",
             model="deepseek-v4-flash",
             endpoint_identity="https://api.deepseek.com/v1",
+            continuation_provider="deepseek",
+            continuation_protocol="responses",
+            continuation_base_url="https://api.deepseek.com/v1",
             egress_class=ConsoleEgressClass.PUBLIC_NETWORK,
         ),
     )

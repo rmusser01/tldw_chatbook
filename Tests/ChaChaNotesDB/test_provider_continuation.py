@@ -802,6 +802,16 @@ def test_generic_ancestor_edit_atomically_tombstones_all_descendant_checkpoints(
         .fetchone()[0]
         for message_id in (root_id, visible_id, variant_id, blank_id)
     }
+    checkpoints_before = {
+        message_id: db.get_connection()
+        .execute(
+            "SELECT provider_continuation_json FROM messages WHERE id = ?",
+            (message_id,),
+        )
+        .fetchone()[0]
+        for message_id in (visible_id, variant_id, blank_id)
+    }
+    assert None not in checkpoints_before.values()
 
     assert db.update_message(
         root_id,
@@ -822,7 +832,13 @@ def test_generic_ancestor_edit_atomically_tombstones_all_descendant_checkpoints(
     assert rows[root_id]["content"] == "edited prompt"
     assert rows[root_id]["version"] == versions_before[root_id] + 1
     for message_id in (visible_id, variant_id, blank_id):
-        assert rows[message_id]["provider_continuation_json"] is None
+        # A tombstone changes visibility and ownership only (c78f641adf): the
+        # checkpoint stays byte-for-byte with its row, and deleted = 1 is what
+        # makes it ineligible.
+        assert (
+            rows[message_id]["provider_continuation_json"]
+            == checkpoints_before[message_id]
+        )
         assert rows[message_id]["version"] == versions_before[message_id] + 1
         assert rows[message_id]["deleted"] == 1
     assert _message_sync_entries(db, visible_id)[-1]["operation"] == "delete"
