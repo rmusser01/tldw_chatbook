@@ -153,8 +153,8 @@ class SummaryStep(SetupStep):
         # non-wrapping row at either supported wizard size (80x24 or
         # 120x40 -- Textual Horizontal never wraps). Two docked rows keep
         # every action on screen instead of running it off the right edge.
-        with Vertical(classes="setup-summary-actions"):
-            with Horizontal(classes="setup-summary-actions-row"):
+        with Vertical(classes="setup-summary-actions setup-frame-exits"):
+            with Horizontal(classes="setup-summary-actions-row setup-frame-exit-row"):
                 yield Button(
                     "Review provider setup", id="setup-exit-chat", variant="primary"
                 )
@@ -162,7 +162,7 @@ class SummaryStep(SetupStep):
                 # so a finished setup handed the user no way to put a
                 # file anywhere.
                 yield Button("Add your first document", id="setup-exit-library")
-            with Horizontal(classes="setup-summary-actions-row"):
+            with Horizontal(classes="setup-summary-actions-row setup-frame-exit-row"):
                 # task-32140: a local-first user who came for notes was
                 # told the only thing they could do needed an API key.
                 yield Button("Write your first note", id="setup-exit-library-notes")
@@ -497,6 +497,11 @@ class SummaryStep(SetupStep):
             f"✗ {title} — step couldn't be shown (skipped); configure in Settings"
             for title in failed_titles
         )
+        # TASK-34100.12 (a11y-01): attention first -- ✗, then !, then the rest
+        # in build order (a stable sort) -- at every size, so the rows a short
+        # terminal shows are the ones that need action and a resize never
+        # reshuffles them.
+        lines.sort(key=lambda line: {"✗": 0, "!": 1}.get(line[:1], 2))
         rows_widget.update("\n".join(lines))
 
     @on(Button.Pressed, "#setup-exit-chat")
