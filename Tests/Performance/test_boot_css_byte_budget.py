@@ -127,7 +127,8 @@ from tldw_chatbook.css import build_css
 #: 1,140 B of Library-only rules, three of which its own comment said would
 #: leave boot. Those three now do (the Library split claims Input's
 #: component classes), and the generated sheets drop the blank-line runs
-#: comment removal left: 607,704 B, headroom 386.
+#: comment removal left: 607,704 B, headroom 386. After #4058 and the
+#: regenerated bundle on dev ad87944714, the census is 607,777 B.
 MAX_BOOT_PARSED_CSS_BYTES = 608_090
 
 #: Anti-vacuity floor: the app bundle alone is ~470 KB post-split, so a
