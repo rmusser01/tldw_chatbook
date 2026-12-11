@@ -163,8 +163,10 @@ def test_production_routes_share_the_canonical_local_note_authority() -> None:
         "UI/Wizards/FirstRunSetupWizard.py",
         "UI/Wizards/first_run_setup_state.py",
         # TASK-34100.20 moved the tracks, the draft and the entry predicates
-        # into the setup core; scan it too.
+        # into the setup core, and the manual-settings categories (from
+        # first_run_setup_widgets.py) into its exit-route table; scan it too.
         "Setup/entry.py",
+        "Setup/exit_routes.py",
         "Setup/tracks.py",
         # TASK-34100.1 moved the wizard's steps and their shared widgets out
         # of FirstRunSetupWizard.py; scan every module the code went to, so
