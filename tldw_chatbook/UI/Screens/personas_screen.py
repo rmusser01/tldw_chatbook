@@ -62,7 +62,7 @@ from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.css.query import QueryError
-from textual.events import Click, DescendantBlur, DescendantFocus
+from textual.events import Click, DescendantBlur, DescendantFocus, Key
 from textual.timer import Timer
 from textual.widget import Widget
 from textual.worker import Worker, WorkerCancelled, WorkerFailed
@@ -763,6 +763,9 @@ class PersonasScreen(BaseAppScreen):
     # where focus is (frame slice B3, spec 4.5; check_action is False where
     # none does): from an editor field it first leaves the field for that
     # editor's Cancel, and the next Escape cancels through the unsaved guard.
+    # Ctrl+S is bound screen-wide and presses the visible Save of the editor
+    # that holds focus; anywhere else it saves nothing and says so (frame
+    # slice B3, owner decision O1).
     BINDINGS = [
         *BaseAppScreen.BINDINGS,
         Binding(
@@ -780,7 +783,7 @@ class PersonasScreen(BaseAppScreen):
         # Frame slice B3 (G9c): no screen-level ctrl+enter. Its "Send to
         # Console draft" staged a card that never reached the model; the
         # Try-it samples keep their own ctrl+enter (Run preview).
-        Binding("ctrl+s", "personas_save", "Save", show=False),
+        Binding("ctrl+s", "roleplay_save", "Save", show=False),
         Binding("escape", "roleplay_escape", "Back", show=False),
         # Single-letter mode keys mirror the mode strip order (MODE_CHIP_ORDER
         # + MODE_HOTKEYS), per ADR-299 rule 3 / ADR-152. The ctrl+1..4 chords
@@ -1180,6 +1183,8 @@ class PersonasScreen(BaseAppScreen):
         # Frame slice B3 (spec 4.8 item 4): the footer context last pushed,
         # so a focus move that changes nothing pushes nothing.
         self._last_footer_context: ShortcutContext | None = None
+        # The Ctrl+S state chip while it shows (owner decision O1, spec L6).
+        self._stray_save_chip: str | None = None
         self.character_handler = CCPCharacterHandler(self)
         self.persona_handler = CCPPersonaHandler(self)
         self.conversations = PersonasConversationsController(self)
@@ -16979,14 +16984,16 @@ class PersonasScreen(BaseAppScreen):
             cursor_name = row.name if row is not None else None
             cursor_marked = cursor is not None and cursor in item_list.marked_ids()
         editing = ""
+        save_buttons: dict[str, bool] = {}
         if self._edit_mode in ("create", "edit"):
             for view_id, editor in (
-                ("#ccp-character-editor-view", "character"),
-                ("#ccp-persona-editor-view", "persona"),
+                ("ccp-character-editor-view", "character"),
+                ("ccp-persona-editor-view", "persona"),
             ):
-                view = self.query_one_optional(view_id)
+                view = self.query_one_optional(f"#{view_id}")
                 if view is not None and view.display:
                     editing = editor
+                    save_buttons = self._shown_save_buttons(view, view_id)
                     break
         transcript = self.query_one_optional(_CONVERSATION_VIEW_ID)
         library = self.query_one_optional(PersonasLibraryPane)
@@ -17002,7 +17009,25 @@ class PersonasScreen(BaseAppScreen):
             no_match_showing=library is not None and library.no_match_showing(),
             marked=len(self._marked_rows),
             loaded_name=self.state.selected_entity_name or None,
+            save_buttons=save_buttons,
+            stray_chip=self._stray_save_chip,
         )
+
+    @staticmethod
+    def _shown_save_buttons(view: Widget, view_id: str) -> dict[str, bool]:
+        """The editor view's Save, id -> enabled, if it and every container up
+        to the view are displayed (spec 4.6: ``Button.press`` checks only the
+        button's own display, so a Save in a hidden container would fire)."""
+        button_id = frame_state.SAVE_REGIONS[view_id][0]
+        button = view.query_one_optional(f"#{button_id}", Button)
+        if button is None:
+            return {}
+        for node in button.ancestors_with_self:
+            if node is view:
+                return {button_id: not button.disabled}
+            if not node.display:
+                return {}
+        return {}
 
     def check_action(self, action: str, parameters: tuple[object, ...]) -> bool | None:
         """Arm each key only where it acts (spec 4.2, I4; AC#4).
@@ -17052,11 +17077,46 @@ class PersonasScreen(BaseAppScreen):
         except QueryError:
             pass
 
-    def action_personas_save(self) -> None:
-        """Ctrl+S: trigger the visible editor's Save path; no-op otherwise.
+    def action_roleplay_save(self) -> None:
+        """Ctrl+S: press the visible Save of the editor that holds focus.
 
-        Pressing the editor's own Save button reuses its validation flow
-        (name-required check, message posting) without a second code path.
+        ``frame_state.editor_save`` names it from where focus is (owner
+        decision O1, R10): the character or persona Edit view, outside its
+        self-saving sections. Pressing the button reuses its validation and
+        messages. Anywhere else nothing runs and the footer leads with the
+        state chip (``ctrl+s: nothing to save here``) until the next key or
+        focus move (spec 4.8 L6).
+        """
+        target = frame_state.editor_save(self._focus_facts(), self._key_state())
+        button = None
+        if target.button_id is not None:
+            button = self.query_one_optional(f"#{target.button_id}", Button)
+        if button is not None:
+            button.press()
+            return
+        self._stray_save_chip = target.chip or frame_state.SAVE_NOTHING_CHIP
+        self._refresh_key_projection()
+
+    def on_key(self, event: Key) -> None:
+        """The stray Ctrl+S chip lasts until the next key (spec 4.8 L6).
+
+        A key reaches this handler before its own (non-priority) binding
+        runs, so the press that sets the chip never clears it. A key a text
+        field types never reaches the screen, so there the chip lasts until
+        the next key the field passes on or a focus move.
+        """
+        if self._stray_save_chip is not None:
+            self._stray_save_chip = None
+            self._refresh_key_projection()
+
+    def action_personas_save(self) -> None:
+        """The unsaved guard's save worker: the open editor's Save, whatever
+        holds focus (R1; ``roleplay_draft_guard``'s "Save and continue").
+
+        Not bound: Ctrl+S is ``action_roleplay_save``, which saves only from
+        inside the editor. Pressing the editor's own Save button reuses its
+        validation flow (name-required check, message posting) without a
+        second code path; a no-op outside create/edit.
         """
         if self._edit_mode not in ("create", "edit"):
             return
@@ -17382,11 +17442,13 @@ class PersonasScreen(BaseAppScreen):
             self._push_footer(self._shortcut_context())
 
     def on_descendant_focus(self, event: DescendantFocus) -> None:
-        """The footer follows focus (spec 4.8 item 4)."""
+        """The footer follows focus (spec 4.8 item 4); a stray Ctrl+S chip ends."""
+        self._stray_save_chip = None
         self._refresh_key_projection()
 
     def on_descendant_blur(self, event: DescendantBlur) -> None:
         """Focus left for nothing (a pressed button that disables itself)."""
+        self._stray_save_chip = None
         self._refresh_key_projection()
 
     def _items_cursor_moved(self, _highlighted: int | None) -> None:
