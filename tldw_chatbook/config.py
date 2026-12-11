@@ -7032,7 +7032,14 @@ def get_cli_setting(
         section = parts[0]
         key = parts[1]
     elif key is None:
-        # No dot found and no key provided - invalid call
+        # No dot and no key: there is no whole-section form. Three readers
+        # took this for one and silently got the default (TASK-34100.43;
+        # Tests/Architecture/test_get_cli_setting_call_shape.py bans it).
+        logger.warning(
+            "get_cli_setting({!r}) has no key; returning the default. "
+            "Use get_cli_setting(section, key, default).",
+            section,
+        )
         return resolved_default
     elif not default_was_given and "." in section:
         # Pure 2-arg dotted form: get_cli_setting("a.b[.c...]", default).

@@ -2578,14 +2578,19 @@ def run_web_server(
     install_chat_sync_hashing()  # DB-layer port; composition root
     install_safe_capture_trimmer(_trim_safe_capture)  # DB-layer port; composition root
 
-    # Load settings from config with defaults
-    web_config = get_cli_setting("web_server", default={})
-
-    # Use provided values or fall back to config/defaults
-    host = host if host is not None else web_config.get("host", "localhost")
-    port = port if port is not None else web_config.get("port", 8000)
-    title = title if title is not None else web_config.get("title", "tldw chatbook")
-    debug = debug if debug is not None else web_config.get("debug", False)
+    # Use provided values or fall back to config/defaults, one key at a time
+    # (TASK-34100.43): get_cli_setting has no whole-section form, and the
+    # old get_cli_setting("web_server", default={}) returned that default, so
+    # [web_server] host/port were never honoured. A configured host meets
+    # build_web_auth_policy in create_server exactly as --host does.
+    if host is None:
+        host = get_cli_setting("web_server", "host", "localhost")
+    if port is None:
+        port = get_cli_setting("web_server", "port", 8000)
+    if title is None:
+        title = get_cli_setting("web_server", "title", "tldw chatbook")
+    if debug is None:
+        debug = get_cli_setting("web_server", "debug", False)
 
     # Create and run the server
     server = create_server(host=host, port=port, title=title, debug=debug)

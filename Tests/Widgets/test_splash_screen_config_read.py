@@ -27,22 +27,26 @@ def test_default_splash_duration_is_seven_seconds():
     assert parsed["splash_screen"]["skip_on_keypress"] is True
 
 
-def test_splash_screen_reads_configured_duration():
-    """A configured value must win over the hardcoded default."""
+def test_splash_screen_reads_configured_duration(tmp_path, monkeypatch):
+    """A configured value must win over the hardcoded default.
 
-    def fake_get_cli_setting(section, key=None, default=None):
-        if section == "splash_screen" and key is None:
-            return {"duration": 9.5}
-        return default
+    TASK-34100.43: read from a real config file. The old fake answered the
+    section-only call ``get_cli_setting("splash_screen")`` with a table, which
+    the real function never does (it returns the default), so it passed while
+    the widget ignored the file.
+    """
+    from Tests.Backup_Recovery.config_test_support import select_config_source
+    from tldw_chatbook.Widgets import splash_screen
 
-    with patch(
-        "tldw_chatbook.Widgets.splash_screen.get_cli_setting",
-        side_effect=fake_get_cli_setting,
-    ):
-        from tldw_chatbook.Widgets.splash_screen import SplashScreen
+    root = tmp_path / "profile"
+    root.mkdir(mode=0o700)
+    target = root / "config.toml"
+    target.write_text("[splash_screen]\nduration = 9.5\n", encoding="utf-8")
+    target.chmod(0o600)
+    select_config_source(monkeypatch, target, splash_screen.__dict__)
 
-        splash = SplashScreen()
-        assert splash.config["duration"] == 9.5
+    splash = splash_screen.SplashScreen()
+    assert splash.config["duration"] == 9.5
 
 
 def test_splash_screen_default_applies_only_when_key_absent():

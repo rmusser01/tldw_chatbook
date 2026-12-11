@@ -26,9 +26,17 @@ from tldw_chatbook.TTS.pocket_tts_native import (
     repair_streamed_wav,
 )
 from tldw_chatbook.config import (
+    DEFAULT_APP_TTS_CONFIG,
     get_api_key,
     get_cli_setting,
     resolve_provider_api_key,
+)
+
+#: Template values of ``[app_tts] OPENAI_API_KEY_fallback`` that
+#: ``resolve_provider_api_key`` would accept as keys (TASK-34100.43): the
+#: app's own default and the 2025-07 template's example.
+APP_TTS_FALLBACK_PLACEHOLDERS = frozenset(
+    {DEFAULT_APP_TTS_CONFIG["OPENAI_API_KEY_fallback"], "sk-your-api-key"}
 )
 
 #######################################################################################################################
@@ -102,11 +110,15 @@ class OpenAITTSBackend(APITTSBackend):
                 self.config.get("OPENAI_API_KEY")
             ) or get_api_key("openai")
             if not self.api_key:
-                app_tts_settings = get_cli_setting("app_tts")
-                if isinstance(app_tts_settings, dict):
-                    self.api_key = resolve_provider_api_key(
-                        app_tts_settings.get("OPENAI_API_KEY_fallback")
-                    )
+                # TASK-34100.43: one key, not the section. get_cli_setting
+                # ("app_tts") has no key and returned None, so this fallback
+                # was dead from 60757e8af2 (2025-07-19) on. Its template
+                # values pass resolve_provider_api_key, so screen them here.
+                fallback = resolve_provider_api_key(
+                    get_cli_setting("app_tts", "OPENAI_API_KEY_fallback")
+                )
+                if fallback not in APP_TTS_FALLBACK_PLACEHOLDERS:
+                    self.api_key = fallback
             logger.debug(
                 "OpenAITTSBackend: API key resolved: "
                 f"{'found' if self.api_key else 'not found'}"

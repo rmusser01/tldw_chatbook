@@ -7,6 +7,7 @@ import pytest
 from textual.app import App
 from textual.widgets import Static
 
+from Tests.Backup_Recovery.config_test_support import select_config_source
 from tldw_chatbook.Widgets import splash_screen
 
 EXAMPLES = Path(__file__).resolve().parents[2] / "Helper_Scripts/Examples/custom_splash_cards"
@@ -32,14 +33,21 @@ def test_shipped_splash_card_parses(source):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("selection", ["simple_static", "random"])
 async def test_selected_custom_card_renders_from_profile(tmp_path, monkeypatch, selection):
+    # A real profile config (TASK-34100.43): a fake that answered a section
+    # read with the table hid that the widget's real section read returned
+    # {} and never saw active_cards.
     root = tmp_path / "profile"
     cards = root / "splash_cards"
-    cards.mkdir(parents=True)
+    cards.mkdir(parents=True, mode=0o700)
+    root.chmod(0o700)
     shutil.copyfile(EXAMPLES / "simple_static.toml", cards / "simple_static.toml")
-    monkeypatch.setenv("TLDW_CONFIG_PATH", str(root / "config.toml"))
-    settings = {"card_selection": selection, "active_cards": ["simple_static"]}
-    monkeypatch.setattr(splash_screen, "get_cli_setting",
-                        lambda section, *args, **kwargs: settings if section == "splash_screen" else "")
+    target = root / "config.toml"
+    target.write_text(
+        f'[splash_screen]\ncard_selection = "{selection}"\nactive_cards = ["simple_static"]\n',
+        encoding="utf-8",
+    )
+    target.chmod(0o600)
+    select_config_source(monkeypatch, target, splash_screen.__dict__)
 
     class Host(App):
         def compose(self):
