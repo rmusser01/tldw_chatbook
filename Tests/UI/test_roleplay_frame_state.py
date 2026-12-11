@@ -659,6 +659,7 @@ CLASSIFIED = {
 #: control's name above, the layout). At 60 columns or fewer one stage shows.
 _NARROW_LIST = fs.KeyLayout(compact=True, inspector_shown=False)
 _NARROW_WORK = fs.KeyLayout(compact=True, items_shown=False, inspector_shown=False)
+_NARROW_INSPECTOR = fs.KeyLayout(compact=True, items_shown=False)
 HIDDEN = {
     "items collapsed": ("NONE", "items list", fs.KeyLayout(items_shown=False)),
     "inspector collapsed": (
@@ -671,6 +672,9 @@ HIDDEN = {
     "narrow, list hides inspector": ("NONE", "conversations", _NARROW_LIST),
     "narrow work stage": ("WORK_BTN", "card edit", _NARROW_WORK),
     "narrow, work hides items": ("NONE", "items list", _NARROW_WORK),
+    "narrow Inspector stage": ("WLIST", "conversations", _NARROW_INSPECTOR),
+    "narrow, Inspector hides work": ("NONE", "card edit", _NARROW_INSPECTOR),
+    "narrow, Inspector hides items": ("NONE", "items list", _NARROW_INSPECTOR),
 }
 
 
