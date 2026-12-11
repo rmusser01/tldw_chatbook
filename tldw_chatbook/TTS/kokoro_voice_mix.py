@@ -120,6 +120,9 @@ def validate_mix(terms: Sequence[MixTerm], speed: float) -> tuple[tuple[MixTerm,
         if t.voice_id in seen:
             raise KokoroMixError(f"Duplicate voice '{t.voice_id}' in voice mix")
         seen.add(t.voice_id)
+    # As the server's normalize_voice_mix_config: every reader re-parses the
+    # formatted recipe, and "{w:g}" writes a weight below 1e-4 in exponent form.
+    parse_recipe(format_recipe(terms), KOKORO_MIX_VOICES)
     if isinstance(speed, bool) or not isinstance(speed, (int, float)) or not math.isfinite(speed):
         raise KokoroMixError("speed must be a finite number")
     if not MIX_SPEED_MIN <= speed <= MIX_SPEED_MAX:

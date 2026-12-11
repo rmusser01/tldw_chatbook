@@ -268,6 +268,20 @@ async def test_save_new_then_edit_then_save(store_file, service) -> None:
 
 
 @pytest.mark.asyncio
+async def test_save_refuses_a_mix_whose_recipe_would_not_parse(store_file, service) -> None:
+    """A valid paste can rescale to a weight ``{w:g}`` writes as 1e-05."""
+    app = _Host()
+    async with app.run_test(size=(160, 50)) as pilot:
+        await _set(pilot, app, "#voice-mixer-recipe", "af_bella(100)+af_sky(0.001)")
+        assert _voices(app) == ["af_bella", "af_sky"]
+        await _set(pilot, app, "#voice-mixer-name", "Whisper")
+        await _press(pilot, app, "#voice-mixer-save-new")
+        assert "af_sky(1e-05)" in _text(app, "#voice-mixer-recipe-error")
+        assert app.query(VoiceMixerPane)
+    assert not store_file.exists()
+
+
+@pytest.mark.asyncio
 async def test_duplicate_starter_creates_copy(store_file, service) -> None:
     app = _Host()
     async with app.run_test(size=(160, 50)) as pilot:
