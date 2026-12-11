@@ -774,7 +774,11 @@ def provider_top(available: int, terminal_rows: int, fixed_rows: int) -> int:
     :data:`PROVIDER_SECTION_SLACK_ROWS`), so no pick ever needs to lift it
     (ruling A; code review item 1). At 70 rows and below that is row 0; at
     100 rows it is row 13 or 14, below Welcome's 24, where row 0 left about
-    19 empty rows below the panel (re-review item 3).
+    19 empty rows below the panel (re-review item 3). It is never below the
+    other steps' top, where a full 50-row panel would sit centred: dev's list
+    grows with the terminal faster than that does, so from about 200 rows
+    Provider started lower than every other step (re-review 2, item 1). The
+    cap only adds room below the panel.
 
     Args:
         available: Rows above the bottom hints row.
@@ -789,7 +793,8 @@ def provider_top(available: int, terminal_rows: int, fixed_rows: int) -> int:
     reserve = (
         fixed_rows + dev_rows + PROVIDER_SECTION_ROWS + PROVIDER_SECTION_SLACK_ROWS
     )
-    return max(0, available - reserve)
+    other_steps_top = (available - TALL_PANEL_CAP_ROWS) // 2
+    return max(0, min(available - reserve, other_steps_top))
 
 
 def _step_at(container: Widget, index: int) -> Widget | None:

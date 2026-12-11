@@ -333,23 +333,24 @@ Setup fits the terminal it runs in:
   The panel itself never moves while you are on a step: its top stays
   where a full 50-row panel would sit in the middle of the screen (on
   Provider it starts higher, at the top row on terminals up to about 70
-  rows, to leave room for the provider's section), and a step grows only
-  downward from it. Picking a provider therefore never moves the list
-  under the pointer. What sits below new content still moves down as the
-  content grows: Next does, for example, when Model's list of models
-  arrives. A step longer than the panel scrolls inside it. The model list
-  shows up to 18 rows. The provider list is never shorter than at smaller
-  sizes (two-fifths of the terminal's height) and takes any room the panel
-  has left over; on Provider the panel grows past 50 rows by what that list
-  needs. At about 70 rows the whole Provider step fits without scrolling
-  for most cloud providers: the list, then the Authentication box, or
-  Azure's fields. A provider with a longer key note (BytePlus, for example)
-  or a local server's section (its address, "Check again" and a status line
-  such as "Nothing is answering") runs about one row past the bottom there,
-  without scrolling the step. On a shorter terminal the list keeps its size
-  and the end of a provider's section can sit below the fold: at 60 rows
-  the bottom of the Authentication box does, with the key field itself in
-  view.
+  rows, to leave room for the provider's section; from about 200 rows it
+  starts on the same row), and a step grows only downward from it. From
+  about 57 rows, picking a provider therefore never moves the list under
+  the pointer; on a shorter terminal a pick can scroll the step up a few
+  rows to show the provider's key field. What sits below new content still
+  moves down as the content grows: Next does, for example, when Model's
+  list of models arrives. A step longer than the panel scrolls inside it.
+  The model list shows up to 18 rows. The provider list keeps the size it
+  has at smaller sizes (up to two-fifths of the terminal's height) for as
+  long as Provider is on screen, and on Provider the panel grows past 50
+  rows by what that list needs. At about 70 rows the whole Provider step
+  fits without scrolling for every cloud provider: the list, then the
+  Authentication box, or Azure's fields. A local server's section (its
+  address, "Check again" and a status line such as "Nothing is answering")
+  runs one row past the bottom there, or two or three rows at 100 columns.
+  On a shorter terminal the end of a provider's section can sit below the
+  fold: at 60 rows the bottom of the Authentication box does, with the key
+  field itself in view.
 
 Moving the keyboard to a control scrolls the step only as far as needed to
 show it, together with the help and status lines directly under it (the
