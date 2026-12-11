@@ -251,6 +251,11 @@ MODAL_WIDE_TIER: tuple[tuple[str, int, str], ...] = (
     # cap 170 -- TASK-36522: both workflow run modals (base 90% / 100), which
     # the 2026-10-23 triage (TASK-36382) had skipped as a follow-up wave
     (".workflow-run-dialog", 170, "UI/Workflows_Modules/run_controls.py"),
+    (
+        "StudioDialog.library-studio-dialog > VerticalScroll",
+        170,
+        "Widgets/Library/studio_compare_modal.py",
+    ),
     # cap 150 -- base width 84-96
     ("#personal-context-review-modal", 150, "css/components/_profile_interview.tcss"),
     ("#console-scope-picker-modal", 150, "css/features/_console_panels.tcss"),

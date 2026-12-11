@@ -93,6 +93,14 @@ class ServerPromptStudioClient(Protocol):
         self, *args: Any, **kwargs: Any
     ) -> Any: ...
     async def get_prompt_studio_prompt(self, *args: Any, **kwargs: Any) -> Any: ...
+    async def preview_prompt_studio_bootstrap(
+        self, *args: Any, **kwargs: Any
+    ) -> Any: ...
+    async def get_prompt_studio_test_run(self, *args: Any, **kwargs: Any) -> Any: ...
+    async def list_prompt_studio_test_runs(self, *args: Any, **kwargs: Any) -> Any: ...
+    async def get_prompt_studio_prompt_lineage(
+        self, *args: Any, **kwargs: Any
+    ) -> Any: ...
     async def get_prompt_studio_prompt_history(
         self, *args: Any, **kwargs: Any
     ) -> Any: ...
@@ -554,6 +562,16 @@ class ServerPromptStudioService:
             identifier=prompt_id,
         )
 
+    async def get_prompt_lineage(self, prompt_id: int, **kwargs: Any) -> dict[str, Any]:
+        self._enforce("prompt_studio.prompt_versions.list.server")
+        return self._normalize_response(
+            await self._require_client().get_prompt_studio_prompt_lineage(
+                prompt_id, **kwargs
+            ),
+            kind="prompt_version",
+            parent_id=prompt_id,
+        )
+
     async def get_prompt_history(self, prompt_id: int) -> dict[str, Any]:
         self._enforce("prompt_studio.prompt_versions.list.server")
         return self._normalize_response(
@@ -647,6 +665,22 @@ class ServerPromptStudioService:
                 project_id, **kwargs
             ),
             kind="test_case",
+        )
+
+    async def get_test_run(self, run_id: int) -> dict[str, Any]:
+        self._enforce("prompt_studio.test_cases.detail.server")
+        return self._normalize_response(
+            await self._require_client().get_prompt_studio_test_run(run_id),
+            kind="test_case_run",
+        )
+
+    async def list_test_runs(self, project_id: int, **kwargs: Any) -> dict[str, Any]:
+        self._enforce("prompt_studio.test_cases.list.server")
+        return self._normalize_response(
+            await self._require_client().list_prompt_studio_test_runs(
+                project_id, **kwargs
+            ),
+            kind="test_case_run",
         )
 
     async def get_test_case(self, test_case_id: int) -> dict[str, Any]:
@@ -824,6 +858,17 @@ class ServerPromptStudioService:
         return self._normalize_response(
             await self._require_client().delete_prompt_studio_evaluation(evaluation_id),
             identifier=evaluation_id,
+        )
+
+    async def preview_bootstrap(
+        self, request_data: PromptStudioOptimizationCreate | dict[str, Any]
+    ) -> dict[str, Any]:
+        from ..tldw_api import PromptStudioOptimizationCreate
+
+        self._enforce("prompt_studio.optimizations.preview.server")
+        request = self._model(request_data, PromptStudioOptimizationCreate)
+        return self._normalize_response(
+            await self._require_client().preview_prompt_studio_bootstrap(request)
         )
 
     async def create_optimization(

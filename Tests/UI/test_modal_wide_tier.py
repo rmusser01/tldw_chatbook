@@ -140,6 +140,11 @@ WIDE_TIER_SPLITS = (
         "screen_feature_workflows.tcss",
         ".workflow-run-dialog",
     ),
+    (
+        "features/_library_prompt_studio.tcss",
+        "screen_agentic_library.tcss",
+        "StudioDialog.library-studio-dialog > VerticalScroll",
+    ),
 )
 
 #: Source modules, then the built sheets they produce. Each source once:
@@ -632,6 +637,13 @@ def _build_mcp_recovery_modal(_app: object) -> MCPRecoveryReviewDialog:
     )
 
 
+def _build_studio_compare_modal(app: object):
+    from Tests.UI.test_studio_version_compare import studio_service
+    from tldw_chatbook.Widgets.Library.studio_compare_modal import StudioCompareModal
+
+    return StudioCompareModal(studio_service(), lambda: app)
+
+
 def _build_file_notes_history_modal(_app: object) -> FileNotesHistoryDialog:
     return FileNotesHistoryDialog("note.md", (), "note-restored.md", None, 0)  # type: ignore[arg-type]
 
@@ -710,6 +722,7 @@ SPOT_REPRESENTATIVES: dict[str, tuple[int, tuple[int, int | None]]] = {
     "WorkflowRunSetup .workflow-run-dialog": (170, (100, 90)),
     # TASK-34000.30 N-36: base and tier both come from its own split sheet.
     "#file-notes-git-diff-dialog": (170, (110, 95)),
+    "StudioDialog.library-studio-dialog > VerticalScroll": (170, (104, 92)),
 }
 SPOT_BUILDERS = {
     WIDE_TIER_CAPS[170]: _build_prompts_modal,
@@ -735,6 +748,7 @@ SPOT_BUILDERS = {
     ".workflow-run-dialog": _build_workflow_run_confirmation_modal,
     "WorkflowRunSetup .workflow-run-dialog": _build_workflow_run_setup_modal,
     "#file-notes-git-diff-dialog": _build_session_git_diff_modal,
+    "StudioDialog.library-studio-dialog > VerticalScroll": _build_studio_compare_modal,
 }
 
 #: TASK-38641 / TASK-36522: every spot entry from the portrait dialogs on is

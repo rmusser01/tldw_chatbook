@@ -28993,6 +28993,24 @@ class LibraryScreen(BaseAppScreen):
 
     # ----- Export canvas: section entry points --------------------------
 
+    @on(Button.Pressed, "#library-open-prompt-studio")
+    def open_library_prompt_studio(self, event: Button.Pressed) -> None:
+        """Start with the active server's Studio projects, independent of Library selection."""
+        from tldw_chatbook.Widgets.Library.studio_compare_modal import StudioCompareModal
+
+        event.stop()
+        service = getattr(self.app_instance, "prompt_studio_scope_service", None)
+        provider = getattr(self.app_instance, "server_context_provider", None)
+        if service is None or provider is None:
+            self.app.notify("Connect to a server to open Prompt Studio.")
+            return
+        try:
+            dialog = StudioCompareModal(service, provider.build_client)
+        except Exception:
+            self.app.notify("Connect to an authenticated server to open Prompt Studio.")
+            return
+        self.app.push_screen(dialog)
+
     @on(Button.Pressed, "#library-prompts-export")
     async def handle_library_prompts_export(self, event: Button.Pressed) -> None:
         return await self._prompts_controller.handle_library_prompts_export(event)

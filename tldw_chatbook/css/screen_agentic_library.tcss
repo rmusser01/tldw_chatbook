@@ -1,10 +1,10 @@
 /* ========================================
  * GENERATED FILE - DO NOT EDIT DIRECTLY
  * ========================================
- * library-owned rules split out of features/_library.tcss + features/_library_panels.tcss + features/_library_notes_panels.tcss + features/_library_artifacts.tcss
+ * library-owned rules split out of features/_library.tcss + features/_library_panels.tcss + features/_library_prompt_studio.tcss + features/_library_notes_panels.tcss + features/_library_artifacts.tcss
  * by build_css.py (TASK-25812/TASK-24459). Loaded via the owning screen's
  * CSS_PATH, so these bytes are parsed on first visit instead of before
- * first paint. Edit features/_library.tcss + features/_library_panels.tcss + features/_library_notes_panels.tcss + features/_library_artifacts.tcss and re-run build_css.py.
+ * first paint. Edit features/_library.tcss + features/_library_panels.tcss + features/_library_prompt_studio.tcss + features/_library_notes_panels.tcss + features/_library_artifacts.tcss and re-run build_css.py.
  * ======================================== */
 
 $ds-surface-panel: $panel;
@@ -4454,6 +4454,55 @@ LibraryIngestCanvas .library-ingest-batch-header {
 LibraryIngestCanvas #library-ingest-latest-batch {
     height: auto;
     text-style: bold;
+}
+/* Prompt Studio dialogs, loaded with the Library screen stylesheet. */
+
+StudioDialog.library-studio-dialog {
+    align: center middle;
+}
+StudioDialog.library-studio-dialog > VerticalScroll {
+    width: $ds-percent-92;
+    max-width: $ds-size-104;
+    height: $ds-percent-94;
+    padding: $ds-space-1 $ds-space-2;
+    border: round $accent;
+    background: $ds-surface-raised;
+}
+StudioDialog.library-studio-dialog TextArea {
+    height: $ds-size-5;
+}
+StudioDialog.library-studio-dialog Button {
+    margin: $ds-space-0 $ds-space-1 $ds-space-0 $ds-space-0;
+}
+StudioDialog.library-studio-dialog .library-studio-answer {
+    padding: $ds-space-0 $ds-space-1;
+    border-left: solid $ds-action-focus;
+    min-height: $ds-size-2;
+}
+StudioCompareModal.library-studio-dialog #library-studio-answers,
+StudioCompareModal.library-studio-dialog .library-studio-version-result {
+    height: $ds-height-auto;
+}
+StudioCompareModal.library-studio-dialog .library-studio-version-result {
+    width: $ds-width-fill;
+}
+StudioCompareModal.library-studio-narrow #library-studio-answers {
+    layout: vertical;
+}
+StudioCompareModal.library-studio-narrow .library-studio-version-result {
+    width: $ds-width-full;
+}
+StudioScoringDialog.library-studio-dialog SelectionList {
+    height: $ds-size-8;
+}
+StudioCompareModal.library-studio-dialog .library-studio-answer:focus {
+    border-left: heavy $ds-grid-line;
+}
+
+/* The shared Studio frame widens when its Library sheet loads. */
+App.-wide-viewport StudioDialog.library-studio-dialog > VerticalScroll {
+    width: $ds-percent-85;
+    max-width: $ds-size-170;
 }
 /* Library Notes panels: the workbench's row wrappers, New note, and lasting sync
    (roots, status, review and history rows). Carved verbatim from the tail of

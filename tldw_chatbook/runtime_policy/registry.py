@@ -830,7 +830,7 @@ AUDITED_CAPABILITY_SEEDS = (
             ),
             _resource(
                 "prompt_studio.optimizations",
-                actions=(LIST, DETAIL, CREATE, CANCEL, LAUNCH),
+                actions=(LIST, DETAIL, CREATE, CANCEL, LAUNCH, PREVIEW),
             ),
             _resource("prompt_studio.optimization_strategies", actions=(LIST, LAUNCH)),
             _resource("prompt_studio.optimization_iterations", actions=(LIST, CREATE)),

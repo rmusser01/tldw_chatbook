@@ -694,3 +694,15 @@ here in Library.
   attempt number; a success replaces the message with the real list.
   Failures a retry cannot clear (a policy denial, a runtime with no
   source services) keep the plain sentence and no button.
+
+### Compare saved versions in Prompt Studio
+
+In **Library → Prompts**, choose **Open Prompt Studio**, a connected server project, and a saved candidate version. The baseline defaults to its live parent. If the parent is unavailable, choose another live version in the family. Enter the template variables as a JSON object, enter a provider and model, then select **Compare · run both versions**. Each answer appears when it arrives. **Retry** uses that side’s original variables and model.
+
+For example, suppose the candidate assigns a follow-up to `Sam` and the transcript leaves ownership open. Choose **Save as regression case** under that answer. The draft keeps the original input and observed answer visible. Edit the test input as needed, enter a reviewer note, and type `Unassigned` as the expected answer. Choose **Confirm save** to receive a case ID. **Human review** saves a case for inspection with no automatic score. A server with lineage support alone allows comparison and explains why saving is unavailable.
+
+To rerun the case on a later revision, select that candidate version and open **Family regression cases**. Choose the case, review its source evidence, and run it on the displayed version. **Open saved run** shows that invocation’s stored answer and grade. **Browse previous case runs** opens earlier results. Exact-answer grading compares the full answer after trimming outer whitespace and preserves case and punctuation.
+
+**Score on held-out cases** starts a separate bootstrap comparison on the selected saved version. Select the project cases and model, then **Preview split** to inspect training IDs, held-out IDs, duplicates, and exclusions. Launch requires at least three distinct eligible inputs. A changed preview requires another review before launch. After a connection problem, **Launch scored comparison** retries the same confirmed request.
+
+Use **Refresh report** or reopen the project report later. The report shows how many pairs were graded, which cases gained or regressed, and why Studio recommended a version on that sample. Open a saved side’s run to inspect its answer. Incomplete coverage suppresses the means. Older optimizations without a recorded split display as unverified.

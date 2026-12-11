@@ -10904,6 +10904,9 @@ Button.library-canvas-action.is-active:focus {
     text-style: bold;
 }
 
+/* ===== MODULE: features/_library_prompt_studio.tcss ===== */
+
+
 /* ===== MODULE: features/_library_notes_panels.tcss ===== */
 
 #notes-sync-authority,
