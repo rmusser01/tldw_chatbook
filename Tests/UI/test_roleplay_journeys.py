@@ -32,6 +32,7 @@ from Tests.UI.roleplay_frame_harness import (
     fake_file_picker,
     highlighted_item_id,
     item_at,
+    laid_out,
     not_yet_delivered,
     open_styled_roleplay,
     open_volume_db,
@@ -45,7 +46,12 @@ from Tests.UI.roleplay_frame_harness import (
     wait_until,
 )
 from Tests.UI.roleplay_import_fixtures import png_card_bytes
+from tldw_chatbook.Chat.provider_readiness import provider_config_key
 from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
+from tldw_chatbook.state.settings_config_models import SettingsCategoryId
+from tldw_chatbook.UI.Navigation.character_conversation_navigation import (
+    RoleplayDraftNavigationDialog,
+)
 from tldw_chatbook.UI.Navigation.main_navigation import (
     MainNavigationBar,
     NavigateToScreen,
@@ -455,31 +461,73 @@ async def test_fifteen_escapes_never_leave_the_screen(start, volume_348):
 # ---- Frame slice B3: the header's blocked chip from the keyboard (R11) ----
 
 
+def _block_chat(screen, monkeypatch) -> None:
+    """Show the blocked chip from the screen's own readiness seam, never from
+    the process's provider config (test_roleplay_header.py says why)."""
+    monkeypatch.setattr(
+        screen.preview,
+        "console_handoff_readiness",
+        lambda: (False, "No chat provider is configured."),
+    )
+    screen._update_title()
+
+
+async def _focus_the_blocked_chip(pilot, screen):
+    """Shift+Tab from the first kind chip onto the laid-out blocked chip."""
+    chip = screen.query_one("#personas-header-blocked")
+    await wait_until(
+        pilot,
+        lambda: chip.display and chip.region.width > 0,
+        what="the blocked chip, laid out",
+    )
+    await settle(pilot)
+    screen.query_one("#personas-mode-characters").focus()
+    await settle(pilot)
+    await pilot.press("shift+tab")
+    await settle(pilot)
+    assert screen.focused is chip
+    return chip
+
+
+async def _settings_on_the_chat_provider(pilot) -> None:
+    """Settings is open on its chat-provider section (TASK-33910.65).
+
+    The section is Settings' ``active_category`` Providers & Models (an
+    arrival with no category shows Overview), with its provider form on the
+    provider ``chat_defaults`` names: the deep link's provider, the one
+    ``console_handoff_readiness`` checks.
+    """
+    app = pilot.app
+    await wait_until(
+        pilot,
+        lambda: (
+            type(app.screen).__name__ == "SettingsScreen"
+            and app.screen.active_category
+            == SettingsCategoryId.PROVIDERS_MODELS.value
+        ),
+        what="Settings on Providers & Models",
+    )
+    await settle(pilot)
+    defaults = app.app_config.get("chat_defaults") or {}
+    chat_provider = provider_config_key(str(defaults.get("provider") or ""))
+    assert chat_provider, defaults  # the test config names a chat provider
+    assert app.screen._provider_widget_value() == chat_provider
+
+
 async def test_enter_on_the_focused_blocked_chip_opens_provider_settings(
     volume_348, monkeypatch
 ):
     """R11 (AC#15): the header's blocked chip is a Tab stop (Shift+Tab from
     the first kind chip reaches it), shows its focus (``bold underline
     reverse``, hover is ``bold underline``), and Enter on it opens Settings
-    for the chat provider, as a click does. It is in LEAVES_SCREEN_IDS: no
-    F6 target names it, and arrival falls back to the active kind's chip
-    before Tab's region walk could start on it. On dev (B1's interim) it was
-    click-only; B3 makes it keyboard-reachable."""
+    on its chat-provider section, as a click does. It is in
+    LEAVES_SCREEN_IDS: no F6 target names it, and arrival falls back to the
+    active kind's chip before Tab's region walk could start on it. On dev
+    (B1's interim) it was click-only; B3 makes it keyboard-reachable. Until
+    TASK-33910.65 this test read only the screen name the chip asked for."""
     async with roleplay_full_app(size=(160, 45), character_db=volume_348) as pilot:
         screen = pilot.app.screen
-        monkeypatch.setattr(
-            screen.preview,
-            "console_handoff_readiness",
-            lambda: (False, "No chat provider is configured."),
-        )
-        screen._update_title()
-        chip = screen.query_one("#personas-header-blocked")
-        await wait_until(
-            pilot,
-            lambda: chip.display and chip.region.width > 0,
-            what="the blocked chip, laid out",
-        )
-        await settle(pilot)
+        _block_chat(screen, monkeypatch)
         posted = []
         original = screen.post_message
 
@@ -488,11 +536,7 @@ async def test_enter_on_the_focused_blocked_chip_opens_provider_settings(
             return original(message)
 
         monkeypatch.setattr(screen, "post_message", spy)
-        screen.query_one("#personas-mode-characters").focus()
-        await settle(pilot)
-        await pilot.press("shift+tab")
-        await settle(pilot)
-        assert screen.focused is chip
+        chip = await _focus_the_blocked_chip(pilot, screen)
         assert "reverse" in str(chip.styles.text_style)
         # The focus cue is the chip's own text in reverse: the app's `*:focus`
         # outline (core/_reset.tcss) paints over a one-row widget's only line,
@@ -508,6 +552,64 @@ async def test_enter_on_the_focused_blocked_chip_opens_provider_settings(
         )
         navigations = [m for m in posted if isinstance(m, NavigateToScreen)]
         assert [m.screen_name for m in navigations] == ["settings"]
+        await _settings_on_the_chat_provider(pilot)
+
+
+async def test_enter_on_the_blocked_chip_with_an_unsaved_edit_asks_before_leaving(
+    volume_348, monkeypatch
+):
+    """R11 with a typed, unsaved edit (TASK-33910.65): Enter on the focused
+    blocked chip leaves through app navigation, so the leave guard asks first
+    and Settings does not open under it. Stay (Escape) keeps Roleplay, the
+    editor, the edit and focus on the chip; Enter again and "Save and
+    continue" saves the edit and opens Settings on its chat-provider section.
+    test_roleplay_header.py pins a click with a set dirty flag and Stay;
+    this is the keyboard route, with a leave."""
+    async with roleplay_full_app(size=(160, 45), character_db=volume_348) as pilot:
+        app = pilot.app
+        screen = app.screen
+        _block_chat(screen, monkeypatch)
+        await _escape_start(pilot, screen, "editor")
+        character_id = int(screen.state.selected_entity_id)
+        description = screen.query_one("#personas-char-editor-description", TextArea)
+        await pilot.press(*"Kept")
+        await wait_until(
+            pilot, lambda: screen.state.has_unsaved_changes, what="the dirty draft"
+        )
+        typed = description.text
+        assert "Kept" in typed
+        chip = await _focus_the_blocked_chip(pilot, screen)
+
+        await pilot.press("enter")
+        await wait_until(
+            pilot,
+            lambda: (
+                isinstance(app.screen, RoleplayDraftNavigationDialog)
+                and laid_out(app.screen, "#roleplay-draft-save-continue")
+            ),
+            what="the leave guard",
+        )
+        assert app.screen_stack[-2] is screen  # nothing opened under the guard
+        await pilot.press("escape")  # Stay
+        await wait_until(pilot, lambda: app.screen is screen, what="Stay")
+        await settle(pilot)
+        assert screen._edit_mode == "edit" and screen.state.has_unsaved_changes
+        assert description.text == typed
+        assert screen.focused is chip
+
+        await pilot.press("enter")
+        await wait_until(
+            pilot,
+            lambda: (
+                isinstance(app.screen, RoleplayDraftNavigationDialog)
+                and laid_out(app.screen, "#roleplay-draft-save-continue")
+            ),
+            what="the leave guard again",
+        )
+        assert await pilot.click("#roleplay-draft-save-continue")
+        await _settings_on_the_chat_provider(pilot)
+        saved = volume_348.get_character_card_by_id(character_id)
+        assert "Kept" in saved["description"], saved["description"]
 
 
 # ---- Frame slice B3: a focused kind chip never reads as the active one (RC-10) ----
