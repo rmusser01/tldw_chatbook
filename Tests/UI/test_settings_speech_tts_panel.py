@@ -4359,6 +4359,31 @@ async def test_unknown_saved_voice_stays_selectable_as_custom() -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("field", "select_id", "stored"),
+    [
+        ("voice_id", "#settings-speech-voice-value", "blend:[b]Loud[/b]"),
+        ("model_id", "#settings-speech-model-value", "my-[b]model[/b]"),
+    ],
+)
+@private_profile_test
+async def test_unknown_saved_value_with_markup_shows_literally_as_custom(
+    request, field, select_id, stored
+) -> None:
+    """Select option labels parse Rich markup, so a stored value (an old
+    ``blend:`` key is any text) is escaped in its "(custom)" label (TASK-1513)."""
+    state = _kokoro_defaults_state()
+    setattr(state.defaults, field, stored)
+    app = _PanelHarness(state=state, configure_provider="kokoro")
+    async with app.run_test(size=(150, 60)) as pilot:
+        select = app.query_one(select_id, Select)
+        assert select.value == stored
+        await pilot.pause()
+        label = str(select.query_one("SelectCurrent #label", Static).render())
+        assert label == f"{stored} (custom)"
+
+
+@pytest.mark.asyncio
 @private_profile_test
 async def test_custom_entry_modal_sets_voice_id(request) -> None:
     """Picking Custom… opens the free-text editor; a confirmed ID becomes

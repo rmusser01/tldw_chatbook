@@ -1,7 +1,7 @@
 {
   "_comment": "Screen pre-importer payload census. Written ONLY by scripts/update_boot_budget_snapshots.py (ADR-097).",
-  "pass_added_modules": 559,
-  "pass_added_loc": 426133,
+  "pass_added_modules": 557,
+  "pass_added_loc": 425760,
   "routes": {
     "acp": {
       "loc": 535,
@@ -564,14 +564,13 @@
       ]
     },
     "stts": {
-      "loc": 21488,
+      "loc": 21115,
       "modules": [
         "tldw_chatbook.Audio.dictation_service_lazy",
         "tldw_chatbook.Audio.duplex_contracts",
         "tldw_chatbook.Event_Handlers.Audio_Events",
         "tldw_chatbook.Event_Handlers.Audio_Events.dictation_events",
         "tldw_chatbook.TTS.profile_reference_audio",
-        "tldw_chatbook.TTS.voice_blend_paths",
         "tldw_chatbook.UI.Dictation_Window_Improved",
         "tldw_chatbook.UI.STTS_Window",
         "tldw_chatbook.UI.Screens.settings_endpoint_probe",
@@ -592,8 +591,7 @@
         "tldw_chatbook.UI.Speech.speech_synthesis_mixin",
         "tldw_chatbook.UI.file_output_attempt",
         "tldw_chatbook.UI.stts_playground_catalog",
-        "tldw_chatbook.Widgets.audio_troubleshooting_dialog",
-        "tldw_chatbook.Widgets.voice_blend_dialog"
+        "tldw_chatbook.Widgets.audio_troubleshooting_dialog"
       ]
     },
     "study": {

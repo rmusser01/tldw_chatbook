@@ -67,7 +67,6 @@ PROVIDER_SETTINGS: dict[str, tuple[str, ...]] = {
         "kokoro-max-tokens-input",
         "kokoro-performance-switch",
         "kokoro-use-onnx-switch",
-        "kokoro-voice-mixing-switch",
     ),
     "chatterbox": (
         "chatterbox-candidates-input",
@@ -143,13 +142,10 @@ SETTINGS_PROVIDER_ORDER: tuple[str, ...] = tuple(PROVIDER_SETTINGS)
 #: Commands, not values to persist. Filing these as settings would mount
 #: Save inside a provider group.
 SETTINGS_ACTIONS: tuple[str, ...] = (
-    "add-voice-blend-btn",
     "audio-cpp-refresh-models-btn",
     "audio-cpp-test-connection-btn",
     "chatterbox-browse-voice-dir-btn",
-    "export-blends-btn",
     "higgs-voices-browse-btn",
-    "import-blends-btn",
     "kokoro-browse-model-btn",
     "kokoro-browse-voices-btn",
     "omnivoice-voices-browse-btn",
@@ -157,16 +153,10 @@ SETTINGS_ACTIONS: tuple[str, ...] = (
 )
 
 #: Read-only readouts the pane must still mount.
-#: Read-only readouts, not editable settings. `kokoro-voice-blends-list` is
-#: here because `_load_kokoro_voice_blends` does
-#: `query_one("#kokoro-voice-blends-list", Static).update(...)` -- rendering
-#: it as an Input made that raise, leaving a local unbound and taking the
-#: whole of `_set_initial_values` down with it.
 SETTINGS_STATUS: tuple[str, ...] = (
     "audio-cpp-discovery-status",
     "audio-cpp-mode-value",
     "audio-cpp-privacy-notice",
-    "kokoro-voice-blends-list",
 )
 
 #: Nothing is dropped outright any more. The mode readout and privacy notice
@@ -186,7 +176,6 @@ SETTINGS_CONTAINERS: frozenset[str] = frozenset({"audio-cpp-settings"})
 #: completeness check measures against.
 ALL_SETTINGS_CONTROLS: frozenset[str] = frozenset(
     (
-        "add-voice-blend-btn",
         "alltalk-format-select",
         "alltalk-language-select",
         "alltalk-url-input",
@@ -235,7 +224,6 @@ ALL_SETTINGS_CONTROLS: frozenset[str] = frozenset(
         "elevenlabs-speaker-boost-switch",
         "elevenlabs-stability-input",
         "elevenlabs-style-input",
-        "export-blends-btn",
         "higgs-delimiter-input",
         "higgs-device-select",
         "higgs-dtype-select",
@@ -252,15 +240,12 @@ ALL_SETTINGS_CONTROLS: frozenset[str] = frozenset(
         "higgs-voice-cloning-switch",
         "higgs-voices-browse-btn",
         "higgs-voices-dir-input",
-        "import-blends-btn",
         "kokoro-browse-model-btn",
         "kokoro-browse-voices-btn",
         "kokoro-device-select",
         "kokoro-max-tokens-input",
         "kokoro-performance-switch",
         "kokoro-use-onnx-switch",
-        "kokoro-voice-blends-list",
-        "kokoro-voice-mixing-switch",
         "omnivoice-guidance-scale-input",
         "omnivoice-max-ref-duration-input",
         "omnivoice-model-root-input",
@@ -432,7 +417,6 @@ SETTING_CONFIG_SOURCES: dict[str, tuple[str, str, object]] = {
     "kokoro-max-tokens-input": ("app_tts", "KOKORO_MAX_TOKENS", "500"),
     "kokoro-performance-switch": ("app_tts", "KOKORO_TRACK_PERFORMANCE", True),
     "kokoro-use-onnx-switch": ("app_tts", "KOKORO_USE_ONNX", True),
-    "kokoro-voice-mixing-switch": ("app_tts", "KOKORO_ENABLE_VOICE_MIXING", False),
     "openai-base-url-input": (
         "app_tts",
         "OPENAI_BASE_URL",

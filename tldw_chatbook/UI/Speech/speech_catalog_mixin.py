@@ -22,7 +22,6 @@ is midway through populating.
 from __future__ import annotations
 
 import asyncio
-import json
 from collections.abc import Mapping
 from dataclasses import replace
 from datetime import datetime, timezone
@@ -49,8 +48,8 @@ from tldw_chatbook.TTS.legacy_catalogs import (
     LEGACY_DEFAULT_VOICES,
     LEGACY_VOICE_OPTIONS,
     OMNIVOICE_DEFAULT_VOICES_DIR,
+    legacy_voice_options,
 )
-from tldw_chatbook.TTS.voice_blend_paths import kokoro_ui_blend_file
 from tldw_chatbook.TTS.provider_ids import BUILT_IN_TTS_PROVIDER_IDS
 from tldw_chatbook.UI.Screens.settings_endpoint_probe import (
     SettingsEndpointProbePurpose,
@@ -1053,6 +1052,10 @@ class SpeechCatalogMixin:
         pending_voice = self._pending_voice_selections.get(provider_id)
         if pending_voice is not None and preset is None:
             selected_voice = pending_voice
+        # Call-time import keeps the mix store out of the screen pre-import pass.
+        from tldw_chatbook.TTS.kokoro_voice_mix_store import legacy_blend_selection
+
+        selected_voice = legacy_blend_selection(selected_voice)
 
         voice_choices: tuple[tuple[str, SelectValue], ...] | None = None
         discovered_voices: tuple[str, ...] | None
@@ -1404,10 +1407,9 @@ class SpeechCatalogMixin:
         provider_id: str,
         base_voices: tuple[str, ...],
     ) -> tuple[tuple[str, str], ...]:
-        configured_choices = LEGACY_VOICE_OPTIONS.get(provider_id)
         choices = (
-            list(configured_choices)
-            if configured_choices is not None
+            legacy_voice_options(provider_id)
+            if provider_id in LEGACY_VOICE_OPTIONS
             else [(voice.replace("_", " ").title(), voice) for voice in base_voices]
         )
         if provider_id == "chatterbox":
@@ -1416,27 +1418,7 @@ class SpeechCatalogMixin:
             choices.extend(self._higgs_profile_choices())
         elif provider_id == "omnivoice":
             choices.extend(self._omnivoice_profile_choices())
-        elif provider_id == "kokoro":
-            choices.extend(self._kokoro_blend_choices())
         return tuple(choices)
-
-    @staticmethod
-    def _kokoro_blend_choices() -> list[tuple[str, str]]:
-        blend_file = kokoro_ui_blend_file()
-        if not blend_file.is_file():
-            return []
-        try:
-            payload = json.loads(blend_file.read_text(encoding="utf-8"))
-        except (OSError, ValueError, TypeError):
-            logger.warning("Saved Kokoro voice blends could not be loaded")
-            return []
-        if not isinstance(payload, Mapping):
-            return []
-        return [
-            (f"Voice blend: {name}", f"blend:{name}")
-            for name in payload
-            if isinstance(name, str) and name
-        ]
 
     @staticmethod
     def _chatterbox_profile_choices() -> list[tuple[str, str]]:

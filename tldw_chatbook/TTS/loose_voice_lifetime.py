@@ -61,7 +61,7 @@ def active():
 
 
 def _root(receiver):
-    for name in ("voice_blends_dir", "voice_samples_dir", "voice_dir"):
+    for name in ("voice_samples_dir", "voice_dir"):
         value = getattr(receiver, name, None)
         if value is not None:
             return lexical_path(value)

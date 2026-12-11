@@ -48,7 +48,7 @@ from tldw_chatbook.TTS.studio_preferences import (
     StudioTTSPreferenceStore,
     StudioTTSPreferencesSnapshot,
 )
-from tldw_chatbook.TTS.voice_blend_paths import kokoro_ui_blend_file
+from tldw_chatbook.TTS.legacy_catalogs import legacy_voice_options
 from tldw_chatbook.Utils.input_validation import escape_markup
 from tldw_chatbook.UI.Speech.speech_effects_pane import SpeechEffectsPane
 from tldw_chatbook.UI.Speech.speech_playground_pane import (
@@ -78,7 +78,6 @@ from tldw_chatbook.UI.Speech.speech_settings_pane import (
     SpeechDestinationRequested,
     SpeechSettingsPane,
     StudioPreferencesSaved,
-    VoiceBlendsPane,
 )
 from tldw_chatbook.UI.Speech.speech_settings_mixin import (
     normalize_provider_voice_selection,
@@ -136,6 +135,9 @@ class SpeechNavigationDestination:
     label: str
     view: str
     provider_id: str | None
+    #: True for a temporary voice tool (a Back button returns to where it
+    #: was opened from); False for an ordinary view with its own rail row.
+    returns_to_origin: bool
 
 
 _SPEECH_NAVIGATION_DESTINATIONS = {
@@ -144,18 +146,20 @@ _SPEECH_NAVIGATION_DESTINATIONS = {
         "Voice Profiles",
         "profiles",
         None,
+        True,
     ),
     "voice-blends": SpeechNavigationDestination(
         "voice-blends",
-        "Voice Blends",
+        "Voice Mixer",
         "blends",
         "kokoro",
+        False,
     ),
 }
 
 
 def resolve_speech_navigation(destination_id: str) -> SpeechNavigationDestination:
-    """Resolve one unambiguous Voice Profiles or Voice Blends destination."""
+    """Resolve one unambiguous Voice Profiles or Voice Mixer destination."""
 
     if type(destination_id) is not str:
         raise TypeError("Speech destination ID must be a string")
@@ -375,12 +379,6 @@ class AudioBookGenerationWidget(Widget):
                         ],
                         id="narrator-voice-select",
                     )
-                yield Static(
-                    "Voice Blends",
-                    id="audiobook-voice-blends-label",
-                    classes="hidden",
-                    markup=False,
-                )
 
                 with Horizontal(classes="form-row"):
                     yield Label("Enable Multi-voice:", classes="form-label")
@@ -1280,10 +1278,13 @@ class AudioBookGenerationWidget(Widget):
             voice_select.value = prior if prior in available_voice_ids else Select.NULL
 
     def _update_voice_options(self, provider: str) -> None:
-        """Update voice options based on provider"""
+        """Update voice options based on provider, keeping a still-valid selection."""
+        # Call-time import keeps the mix store out of the screen pre-import pass.
+        from tldw_chatbook.TTS.kokoro_voice_mix_store import legacy_blend_selection
+
         voice_select = self.query_one("#narrator-voice-select", Select)
-        blend_group = self.query_one("#audiobook-voice-blends-label", Static)
-        blend_group.add_class("hidden")
+        # `set_options` resets the value, so read it first.
+        previous = legacy_blend_selection(voice_select.value)
 
         if provider == "openai":
             voice_select.set_options(
@@ -1308,50 +1309,7 @@ class AudioBookGenerationWidget(Widget):
             )
         elif provider == "kokoro":
             logger.info(f"Setting up Kokoro voices for provider: {provider}")
-            voice_options = [
-                ("Bella (US Female)", "af_bella"),
-                ("Nicole (US Female)", "af_nicole"),
-                ("Sarah (US Female)", "af_sarah"),
-                ("Adam (US Male)", "am_adam"),
-                ("Michael (US Male)", "am_michael"),
-                ("Emma (UK Female)", "bf_emma"),
-                ("George (UK Male)", "bm_george"),
-            ]
-
-            # Add saved voice blends
-            blend_file = kokoro_ui_blend_file()
-            if blend_file.exists():
-                try:
-                    import json
-
-                    with open(blend_file, "r") as f:
-                        blends = json.load(f)
-                        if blends:
-                            blend_group.remove_class("hidden")
-                            for blend_name, blend_data in blends.items():
-                                display_name = f"🎭 {blend_name}"
-                                if blend_data.get("description"):
-                                    display_name += (
-                                        f" - {blend_data['description'][:30]}"
-                                    )
-                                voice_options.append(
-                                    (display_name, f"blend:{blend_name}")
-                                )
-                except Exception as e:
-                    logger.error(f"Failed to load voice blends: {e}")
-
-            voice_select.set_options(voice_options)
-
-            # Find first valid voice option (skip separators)
-            valid_voice = None
-            for _, value in voice_options:
-                if self._is_valid_voice(value):
-                    valid_voice = value
-                    break
-
-            if valid_voice:
-                voice_select.value = valid_voice
-
+            voice_select.set_options(legacy_voice_options("kokoro"))
         elif provider == "chatterbox":
             voice_select.set_options(
                 [
@@ -1365,9 +1323,10 @@ class AudioBookGenerationWidget(Widget):
             for _label, value in voice_select._options
             if self._is_valid_voice(value)
         )
+        # Falls back to the first valid voice when `previous` is not one.
         normalized = normalize_provider_voice_selection(
             provider,
-            voice_select.value,
+            previous,
             available_voice_ids,
         )
         voice_select.value = normalized if normalized is not None else Select.NULL
@@ -1864,7 +1823,7 @@ class STTSWindow(Container):
         ):
             raise ValueError("invalid Speech navigation target")
         if (
-            self.current_view in {"profiles", "blends"}
+            self.current_view == "profiles"
             and view != self.current_view
             and self._voice_tool_origin is not None
         ):
@@ -1912,10 +1871,9 @@ class STTSWindow(Container):
         ):
             return False
         current_view = self.current_view
-        reset_current_tool = voice_tool_back_token is None and current_view in {
-            "profiles",
-            "blends",
-        }
+        reset_current_tool = (
+            voice_tool_back_token is None and current_view == "profiles"
+        )
         if reset_current_tool:
             self._invalidate_voice_tool_navigation()
         if current_view == "profiles" and (view != "profiles" or reset_current_tool):
@@ -2081,8 +2039,12 @@ class STTSWindow(Container):
             if self._voice_tool_origin is not None:
                 self.call_after_refresh(self._enable_profile_destination_back)
         elif new_view == "blends":
+            # Imported with its view, never at module level: the Speech
+            # route's pre-import closure must not grow (ADR-097 ratchet).
+            from tldw_chatbook.UI.Speech.voice_mixer_pane import VoiceMixerPane
+
             await content_container.mount(
-                VoiceBlendsPane(id="speech-voice-blends-pane")
+                VoiceMixerPane(id="speech-voice-mixer-pane")
             )
         elif new_view == "settings":
             adopted = self._pending_adopted_preset
@@ -2167,6 +2129,11 @@ class STTSWindow(Container):
         Raises:
             TypeError: The view has no such pane.
         """
+        if self.current_view == "blends":
+            # Lazy for the same reason as the "blends" mount above.
+            from tldw_chatbook.UI.Speech.voice_mixer_pane import VoiceMixerPane
+
+            return self.query_one(VoiceMixerPane)
         cls = {
             "settings": SpeechSettingsPane,
             "profiles": STTSProfileLibrary,
@@ -2409,7 +2376,7 @@ class STTSWindow(Container):
         self,
         message: SpeechDestinationRequested,
     ) -> None:
-        """Open an exact voice tool and retain its return destination."""
+        """Open an exact voice tool, keeping its return destination if it has one."""
 
         message.stop()
         destination = resolve_speech_navigation(message.destination_id)
@@ -2430,17 +2397,50 @@ class STTSWindow(Container):
         destination: SpeechNavigationDestination,
         origin: tuple[str, str | None],
     ) -> None:
+        kept_origin = origin if destination.returns_to_origin else None
         prior_origin = self._voice_tool_origin
         self._voice_tool_navigation_token += 1
         token = self._voice_tool_navigation_token
         self._voice_tool_back_in_progress = False
-        self._voice_tool_origin = origin
+        self._voice_tool_origin = kept_origin
         if not await self.request_view(destination.view):
             if (
                 token == self._voice_tool_navigation_token
-                and self._voice_tool_origin == origin
+                and self._voice_tool_origin == kept_origin
             ):
                 self._voice_tool_origin = prior_origin
+
+    def on_kokoro_mix_use_requested(self, message: Message) -> None:
+        """Select the mixer's mix in a Kokoro playground and go there.
+
+        Named-handler dispatch, not ``@on``: the message class lives in
+        ``voice_mixer_pane``, which this module must not import at load
+        time (ADR-097 pre-import ratchet).
+        """
+
+        message.stop()
+        voice_id = getattr(message, "voice_id", None)
+        if type(voice_id) is not str or not voice_id:
+            return
+        self.run_worker(
+            self._use_kokoro_mix(voice_id),
+            group="speech-voice-tool-navigation",
+            exclusive=True,
+            exit_on_error=False,
+        )
+
+    async def _use_kokoro_mix(self, voice_id: str) -> None:
+        # Resolve a dirty Studio draft first: a refusal must leave the
+        # axes alone, and the seed must be in place before the switch
+        # mounts the playground. The draft is resolved by then, so
+        # request_view's own leave check passes without asking again.
+        if not await self.confirm_studio_preferences_leave():
+            return
+        self._playground_axis_values["tts-provider-select"] = "kokoro"
+        self._playground_axis_values["tts-voice-select"] = voice_id
+        # A model ID from the previous provider must not stick.
+        self._playground_axis_values.pop("tts-model-select", None)
+        await self.request_view("playground")
 
     @on(SpeechDestinationBackRequested)
     def on_speech_destination_back_requested(
@@ -2460,7 +2460,7 @@ class STTSWindow(Container):
         token = self._voice_tool_navigation_token
         self._set_voice_tool_back_disabled(True)
         view, focus_id = origin
-        if view in {"profiles", "blends"} or view not in STTS_VIEW_KEYS:
+        if view == "profiles" or view not in STTS_VIEW_KEYS:
             view, focus_id = "playground", None
         self.run_worker(
             self._return_to_speech_origin(view, focus_id, origin, token),

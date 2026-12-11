@@ -74,7 +74,7 @@ Configure default TTS options:
 - Default provider, model mode, and voice mode
 - Audio format preferences
 - API key management
-- Voice blend creation (Kokoro only)
+- The Kokoro Voice Mixer (Voice tools ▸ Voice Mixer; Kokoro only)
 
 ### Voice generation profiles
 

@@ -232,6 +232,21 @@ LEGACY_REQUEST_OPTION_KEYS = MappingProxyType(
 )
 
 
+def legacy_voice_options(provider_id: str) -> list[tuple[str, str]]:
+    """A legacy provider's labeled voices; Kokoro's end with its starters and mixes.
+
+    The mixes are read on every call, so a picker built after a save lists them.
+    """
+    options = list(LEGACY_VOICE_OPTIONS.get(provider_id, ()))
+    if provider_id == "kokoro":
+        # Deferred: the mix store imports this module, and the screen pre-import
+        # pass (Tests/Performance/test_screen_preimport_payload_budget.py) need not.
+        from tldw_chatbook.TTS.kokoro_voice_mix_store import kokoro_mix_choices
+
+        options.extend(kokoro_mix_choices())
+    return options
+
+
 def legacy_catalog(provider_id: str) -> TTSProviderCatalog:
     models = LEGACY_MODELS.get(provider_id)
     if models is None:

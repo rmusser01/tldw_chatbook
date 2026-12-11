@@ -835,7 +835,7 @@ OPENAI_API_KEY_fallback = "sk-your-api-key"
 - Local text-to-speech using Kokoro-82M model
 - ONNX runtime support (PyTorch planned)
 - Multiple voice packs
-- Voice mixing capabilities (planned)
+- Voice mixing: blends voice styles into one voice (recipes, saved and starter mixes)
 - No internet connection required
 
 Kokoro streams raw PCM incrementally. Encoded responses (including WAV, MP3 and
@@ -843,10 +843,8 @@ FLAC) collect the utterance before encoding one complete file in either engine.
 This avoids concatenating separate file headers, which can make decoders stop
 after the first chunk. Each encoded request is limited to five minutes of
 24 kHz audio (7,200,000 samples). One growable buffer holds the float32 samples;
-encoding reads it without a second full float-array copy. Voice mixing applies
-the same duration limit to each voice and keeps one running mix, so retained
-audio does not grow with the number of voices. Each buffer retains at most
-28.8 MB of sample data; model inference and codec working memory are separate.
+encoding reads it without a second full float-array copy. The buffer retains
+at most 28.8 MB of sample data; model inference and codec working memory are separate.
 An oversized request stops without publishing a partial audio file. Shorten
 the text or choose PCM for longer speech and incremental playback. Encoded
 output within the budget still waits for synthesis to finish.
@@ -1223,11 +1221,21 @@ normalization_options = NormalizationOptions(
 ```
 
 ### Voice Mixing (Kokoro)
-Combine multiple voice characteristics:
+A Kokoro voice can be a blend of up to five stock voices. The engine blends
+their style vectors (ONNX and PyTorch) and speaks in one voice; the first voice
+is the base and sets the language. The grammar matches tldw_server's:
 ```python
-# Future enhancement
-voice = "af_bella:0.6,af_sarah:0.4"  # 60% bella, 40% sarah
+voice = "af_nicole+af_aoede(0.2)"   # recipe: voice[(weight)] terms joined by "+"
+voice = "af_bella(2)+af_sky(1)"     # weights are relative; a missing weight is 1
+voice = "mix:starter-grace"         # one of the seven starter mixes
+voice = "mix:k3f9a2c1d0e4"          # a saved mix (kokoro_voice_blends.json)
 ```
+A recipe has 1-5 distinct known voices, each weight finite and > 0. An unknown
+`mix:` ID, a malformed recipe, or (ONNX) a voice missing from the installed voice file
+raises a non-retryable `TTSOperationError`; there is no fallback voice. Old
+`blend:<name>` values resolve to the mix their blend was converted to. Mixes are
+made in Lab ▸ Speech ▸ Voice Mixer; see
+`Docs/superpowers/specs/2026-12-10-kokoro-voice-mixer-design.md`.
 
 ### Voice Cloning (Chatterbox)
 Clone any voice with a reference audio:

@@ -91,7 +91,6 @@ EXPECTED_CONTROL_IDS_BY_SCOPE = {
         "kokoro-max-tokens-input",
         "kokoro-performance-switch",
         "kokoro-use-onnx-switch",
-        "kokoro-voice-mixing-switch",
         "omnivoice-guidance-scale-input",
         "omnivoice-max-ref-duration-input",
         "omnivoice-model-root-input",
@@ -109,12 +108,7 @@ EXPECTED_CONTROL_IDS_BY_SCOPE = {
         "chatterbox-exaggeration-input",
         "elevenlabs-model-select",
     },
-    SpeechTTSOwnershipScope.VOICE_PROFILE_OPERATION: {
-        "add-voice-blend-btn",
-        "export-blends-btn",
-        "import-blends-btn",
-        "kokoro-voice-blends-list",
-    },
+    SpeechTTSOwnershipScope.VOICE_PROFILE_OPERATION: set(),
     SpeechTTSOwnershipScope.RUNTIME_OPERATION_OR_READOUT: {
         "audio-cpp-discovery-status",
         "audio-cpp-refresh-models-btn",
@@ -196,9 +190,6 @@ def test_every_provider_and_shared_defaults_are_represented() -> None:
 @pytest.mark.unit
 def test_every_control_retains_its_exact_provider_owner() -> None:
     special_owners = {
-        "add-voice-blend-btn": "kokoro",
-        "export-blends-btn": "kokoro",
-        "import-blends-btn": "kokoro",
         "save-settings-btn": SHARED_TTS_DEFAULTS_OWNER_ID,
     }
     owner_prefixes = (

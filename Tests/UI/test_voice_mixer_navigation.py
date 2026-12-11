@@ -1,0 +1,277 @@
+"""Every way into the Kokoro Voice Mixer, and its Use button's way out.
+
+The mixer is an ordinary Speech view with its own rail row, so it has no
+Back button and keeps no voice-tool origin, whichever way it was opened.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from unittest.mock import AsyncMock
+
+import pytest
+from textual.app import App
+from textual.widgets import Button, Input, Select
+
+from Tests.private_profile import private_profile_test
+from Tests.UI.speech_playground_fixtures import FakeTTSService, _resolved
+from tldw_chatbook.TTS import kokoro_voice_mix_store
+from tldw_chatbook.UI.Screens.stts_screen import STTSScreen
+from tldw_chatbook.UI.Speech.speech_playground_pane import SpeechPlaygroundPane
+from tldw_chatbook.UI.Speech.speech_settings_pane import SpeechSettingsPane
+from tldw_chatbook.UI.Speech.voice_mixer_pane import (
+    KokoroMixUseRequested,
+    VoiceMixerPane,
+)
+from tldw_chatbook.UI.stts_profile_library import STTSProfileLibrary
+
+
+class _SpeechHost(App[None]):
+    def __init__(self, context: dict[str, object]) -> None:
+        super().__init__()
+        self.profile_service = None
+        self.screen_under_test = STTSScreen(self)
+        self.screen_under_test.apply_navigation_context(context)
+
+    async def on_mount(self) -> None:
+        await self.push_screen(self.screen_under_test)
+
+    async def _ensure_tts_profile_service(self):
+        return None
+
+
+async def _wait_until(pilot, predicate) -> None:
+    deadline = asyncio.get_running_loop().time() + 30.0
+    while asyncio.get_running_loop().time() < deadline:
+        if predicate():
+            return
+        await pilot.pause(0.01)
+    raise AssertionError("condition did not become true")
+
+
+@pytest.fixture(autouse=True)
+def _scratch_mix_store(tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
+    path = tmp_path / "kokoro_voice_blends.json"
+    monkeypatch.setattr(kokoro_voice_mix_store, "kokoro_ui_blend_file", lambda: path)
+
+
+@pytest.fixture
+def tts_service(monkeypatch: pytest.MonkeyPatch) -> FakeTTSService:
+    service = FakeTTSService()
+    monkeypatch.setattr(
+        SpeechPlaygroundPane, "_tts_service_factory", lambda self: _resolved(service)
+    )
+    monkeypatch.setattr(
+        SpeechPlaygroundPane, "_check_higgs_installation", lambda self: None
+    )
+    return service
+
+
+def _mixer_open(screen: STTSScreen) -> bool:
+    return (
+        screen.stts_window is not None
+        and screen.stts_window.current_view == "blends"
+        and len(screen.query("#speech-voice-mixer-pane")) == 1
+    )
+
+
+def _playground_ready(screen: STTSScreen) -> bool:
+    return (
+        len(screen.query(SpeechPlaygroundPane)) == 1
+        and len(screen.query("#tts-provider-select SelectOverlay")) == 1
+    )
+
+
+@pytest.mark.asyncio
+@private_profile_test
+async def test_rail_row_opens_mixer(request) -> None:
+    app = _SpeechHost({"view": "settings"})
+    screen = app.screen_under_test
+
+    async with app.run_test(size=(150, 55)) as pilot:
+        await _wait_until(
+            pilot,
+            lambda: (
+                screen.stts_window is not None
+                and screen.stts_window.current_view == "settings"
+            ),
+        )
+        row = next(
+            b
+            for b in screen.query(Button)
+            if getattr(b, "lab_view_key", None) == "blends"
+        )
+        assert row.id == "lab-speech-row-blends"
+        assert row.label.plain == "🎛️ Voice Mixer"
+        row.press()
+        await _wait_until(pilot, lambda: _mixer_open(screen))
+
+        assert len(screen.query(VoiceMixerPane)) == 1
+        assert not screen.query("#speech-destination-back")
+        assert row.has_class("is-active")
+
+
+@pytest.mark.asyncio
+@private_profile_test
+async def test_voice_tools_button_opens_mixer_without_back(request) -> None:
+    app = _SpeechHost({"view": "settings"})
+    screen = app.screen_under_test
+
+    async with app.run_test(size=(150, 55)) as pilot:
+        await _wait_until(pilot, lambda: len(screen.query("#voice-blends")) == 1)
+        action = screen.query_one("#voice-blends", Button)
+        assert action.label.plain == "Voice Mixer"
+        assert action.tooltip == "Blend Kokoro voices into your own voice"
+        action.press()
+        await _wait_until(pilot, lambda: _mixer_open(screen))
+
+        assert screen.stts_window._voice_tool_origin is None
+        assert not screen.query("#speech-destination-back")
+
+
+@pytest.mark.asyncio
+@private_profile_test
+async def test_profiles_after_mixer_has_no_stale_back(request) -> None:
+    app = _SpeechHost({"view": "settings"})
+    screen = app.screen_under_test
+
+    async with app.run_test(size=(150, 55)) as pilot:
+        await _wait_until(pilot, lambda: len(screen.query("#voice-blends")) == 1)
+        screen.query_one("#voice-blends", Button).press()
+        await _wait_until(pilot, lambda: _mixer_open(screen))
+
+        screen.query_one("#lab-speech-row-profiles", Button).press()
+        await _wait_until(
+            pilot,
+            lambda: (
+                screen.stts_window.current_view == "profiles"
+                and len(screen.query(STTSProfileLibrary)) == 1
+            ),
+        )
+        await pilot.pause()
+        assert not screen.query("#speech-destination-back")
+
+
+@pytest.mark.asyncio
+@private_profile_test
+async def test_playground_link_only_for_kokoro(request, tts_service) -> None:
+    app = _SpeechHost({"view": "playground", "provider": "openai"})
+    screen = app.screen_under_test
+
+    def link_count() -> int:
+        return len(screen.query("#tts-open-voice-mixer-btn"))
+
+    async with app.run_test(size=(150, 55)) as pilot:
+        await _wait_until(pilot, lambda: _playground_ready(screen))
+        provider = screen.query_one("#tts-provider-select", Select)
+        await _wait_until(pilot, lambda: provider.value == "openai")
+        await pilot.pause()
+        assert link_count() == 0
+
+        provider.value = "kokoro"
+        await _wait_until(pilot, lambda: link_count() == 1)
+        row = screen.query_one("#kokoro-mixer-row")
+        assert row.has_class("speech-source-row")
+        link = screen.query_one("#tts-open-voice-mixer-btn", Button)
+        assert link.label.plain == "Mix a voice"
+        assert link.tooltip == "Blend Kokoro voices into your own voice"
+        # On screen, not merely mounted: the row sits under the text box.
+        await _wait_until(pilot, lambda: link.region.height >= 1)
+
+        provider.value = "openai"
+        await _wait_until(pilot, lambda: link_count() == 0)
+
+        provider.value = "kokoro"
+        await _wait_until(pilot, lambda: link_count() == 1)
+        screen.query_one("#tts-open-voice-mixer-btn", Button).press()
+        await _wait_until(pilot, lambda: _mixer_open(screen))
+        assert screen.stts_window._voice_tool_origin is None
+        assert not screen.query("#speech-destination-back")
+
+
+@pytest.mark.asyncio
+@private_profile_test
+async def test_use_selects_mix_in_playground(request, tts_service) -> None:
+    app = _SpeechHost({"view": "playground", "provider": "openai"})
+    screen = app.screen_under_test
+
+    async with app.run_test(size=(150, 55)) as pilot:
+        await _wait_until(pilot, lambda: _playground_ready(screen))
+        window = screen.stts_window
+        assert await window.request_view("blends")
+        await _wait_until(pilot, lambda: _mixer_open(screen))
+
+        screen.query_one(VoiceMixerPane).post_message(
+            KokoroMixUseRequested("mix:starter-grace")
+        )
+        await _wait_until(
+            pilot,
+            lambda: window.current_view == "playground" and _playground_ready(screen),
+        )
+        provider = screen.query_one("#tts-provider-select", Select)
+        voice = screen.query_one("#tts-voice-select", Select)
+        await _wait_until(
+            pilot,
+            lambda: provider.value == "kokoro" and voice.value == "mix:starter-grace",
+        )
+        # The Kokoro playground offers the link back to the mixer.
+        await _wait_until(
+            pilot, lambda: len(screen.query("#tts-open-voice-mixer-btn")) == 1
+        )
+
+
+def _settings_ready(screen: STTSScreen) -> bool:
+    panes = list(screen.query(SpeechSettingsPane))
+    return bool(
+        panes
+        and panes[0].query("#studio-tts-model-mode #label")
+        and "Loading" not in str(screen.query_one("#studio-tts-status").render())
+    )
+
+
+@pytest.mark.asyncio
+@private_profile_test
+async def test_refused_use_leaves_playground_axes_unchanged(
+    request, tts_service
+) -> None:
+    """Cancelling the dirty-Studio leave prompt must not seed the next playground.
+
+    Discarding instead asks once, then seeds the mix and opens the playground.
+    """
+    app = _SpeechHost({"view": "settings"})
+    screen = app.screen_under_test
+
+    async with app.run_test(size=(150, 55)) as pilot:
+        await _wait_until(pilot, lambda: _settings_ready(screen))
+        pane = screen.query_one(SpeechSettingsPane)
+        pane.query_one("#studio-tts-model-mode", Select).value = "exact"
+        await pilot.pause()
+        pane.query_one("#studio-tts-model-id", Input).value = "keep-this-draft"
+        await pilot.pause()
+        assert pane.is_dirty
+        window = screen.stts_window
+        window._playground_axis_values.update(
+            {"tts-provider-select": "openai", "tts-model-select": "tts-1"}
+        )
+        before = dict(window._playground_axis_values)
+        cancel = AsyncMock(return_value="cancel")
+        pane._ask_leave_choice = cancel
+
+        window.post_message(KokoroMixUseRequested("mix:starter-grace"))
+        await _wait_until(pilot, lambda: cancel.await_count == 1)
+        await pilot.pause()
+
+        assert window.current_view == "settings"
+        assert window._playground_axis_values == before
+
+        discard = AsyncMock(return_value="discard")
+        pane._ask_leave_choice = discard
+        window.post_message(KokoroMixUseRequested("mix:starter-grace"))
+        await _wait_until(
+            pilot,
+            lambda: window.current_view == "playground" and _playground_ready(screen),
+        )
+        voice = screen.query_one("#tts-voice-select", Select)
+        await _wait_until(pilot, lambda: voice.value == "mix:starter-grace")
+        assert screen.query_one("#tts-provider-select", Select).value == "kokoro"
+        assert discard.await_count == 1

@@ -59,6 +59,7 @@ SPEECH_RAIL_SECTIONS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
         "Additional features",
         (
             ("voice-cloning", "🎙️ Voice Cloning"),
+            ("blends", "🎛️ Voice Mixer"),
             ("dictation", "🔤 Speech Recognition"),
             ("effects", "🎵 Audio Effects"),
         ),
@@ -255,7 +256,7 @@ class STTSScreen(LabScreen):
         )
 
     def compose_lab_rail(self) -> ComposeResult:
-        """Yield the two rail sections and their seven view rows."""
+        """Yield the two rail sections and their eight view rows."""
         dependencies = speech_local_dependency_availability(refresh=True)
         self._speech_local_dependencies = dependencies
         summary = Static(

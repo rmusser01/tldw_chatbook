@@ -53,11 +53,16 @@ def speech_dependencies_available(
 def speech_local_dependency_availability(
     *,
     refresh: bool = False,
+    kokoro_use_onnx: bool = True,
 ) -> SpeechLocalDependencyAvailability:
     """Return independent local dependency facts without provider inference.
 
     Args:
         refresh: Re-run non-importing local module-presence probes.
+        kokoro_use_onnx: Which Kokoro runtime ``kokoro`` reports: ``kokoro_onnx``
+            (the default), or the PyTorch ``kokoro`` package when ``False``.
+            Callers that know the engine's ``[app_tts] KOKORO_USE_ONNX`` switch
+            pass it; this module reads no config.
 
     Returns:
         A four-capability snapshot. External provider readiness is deliberately
@@ -75,7 +80,9 @@ def speech_local_dependency_availability(
                     "parakeet_mlx",
                 )
             ),
-            kokoro=_speech_dependency_installed("kokoro_onnx"),
+            kokoro=_speech_dependency_installed(
+                "kokoro_onnx" if kokoro_use_onnx else "kokoro"
+            ),
             chatterbox=_speech_dependency_installed("chatterbox"),
             higgs=_speech_dependency_installed("boson_multimodal"),
             omnivoice=_speech_dependency_installed("onnxruntime")
@@ -83,7 +90,11 @@ def speech_local_dependency_availability(
         )
     return SpeechLocalDependencyAvailability(
         stt=bool(DEPENDENCIES_AVAILABLE.get("stt_processing", False)),
-        kokoro=bool(DEPENDENCIES_AVAILABLE.get("kokoro_onnx", False)),
+        kokoro=bool(
+            DEPENDENCIES_AVAILABLE.get(
+                "kokoro_onnx" if kokoro_use_onnx else "kokoro_pytorch", False
+            )
+        ),
         chatterbox=bool(DEPENDENCIES_AVAILABLE.get("chatterbox", False)),
         higgs=bool(DEPENDENCIES_AVAILABLE.get("higgs_tts", False)),
         omnivoice=bool(DEPENDENCIES_AVAILABLE.get("omnivoice_tts", False)),

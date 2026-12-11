@@ -1,5 +1,6 @@
 """Installed loose voice behavior under exact-root admission and live draining."""
 
+import json
 import os
 import subprocess
 import sys
@@ -37,7 +38,12 @@ def _child(tmp_path, code):
     config_dir = home / "selected-config"
     config_dir.mkdir(mode=0o700)
     config = config_dir / "config.toml"
-    config.write_text('[general]\nusers_name="default_user"\n')
+    # Select the registered data root explicitly. The default selection takes a
+    # lock beside home (ADR-127), outside every root the child registers.
+    data_dir = home / ".local" / "share" / "tldw_cli"
+    config.write_text(
+        f'[general]\nusers_name="default_user"\n[paths]\ndata_dir={json.dumps(str(data_dir))}\n'
+    )
     config.chmod(0o600)
     env = dict(
         os.environ,
@@ -58,7 +64,7 @@ def _child(tmp_path, code):
     assert result.returncode == 0, result.stdout + result.stderr
 
 
-@pytest.mark.parametrize("backend", ["chatterbox", "higgs", "kokoro"])
+@pytest.mark.parametrize("backend", ["chatterbox", "higgs"])
 def test_installed_backend_exact_root_roundtrip(tmp_path, backend):
     _child(
         tmp_path,
@@ -84,18 +90,6 @@ assert Path(saved['one']['reference_audio']).read_bytes()==source.read_bytes()
 assert backend.delete_voice_profile('one')
 assert 'one' not in json.loads((root/'voice_profiles.json').read_text())
 assert not (root/'one').exists()
-settled()
-""",
-            "kokoro": r"""
-from tldw_chatbook.TTS.backends.kokoro import KokoroTTSBackend
-backend=KokoroTTSBackend({'KOKORO_VOICE_BLENDS_DIR':str(root)})
-assert len(backend.list_voice_blends())==8
-assert backend.save_voice_blend('one',[('af_bella',1)])
-assert backend.get_voice_blend('one') is backend.saved_blends['one']
-assert 'one' in json.loads((root/'voice_blends.json').read_text())
-assert backend.delete_voice_blend('one')
-assert 'one' not in json.loads((root/'voice_blends.json').read_text())
-assert not backend.save_voice_blend('invalid',[('af_bella',0)])
 settled()
 """,
         }[backend],
@@ -134,9 +128,8 @@ def test_active_worker_drains_after_cancelled_waiter_and_resumes(tmp_path):
     _child(
         tmp_path,
         r"""
-from tldw_chatbook.TTS.backends.kokoro import KokoroTTSBackend
-from tldw_chatbook.Utils import private_paths
-backend=KokoroTTSBackend({'KOKORO_VOICE_BLENDS_DIR':str(root)})
+from tldw_chatbook.TTS.backends.higgs_voice_manager import HiggsVoiceProfileManager
+manager=HiggsVoiceProfileManager(root)
 entered=threading.Event(); release=threading.Event()
 original=os.fsync
 def fsync(*args,**kwargs):
@@ -145,7 +138,7 @@ def fsync(*args,**kwargs):
     return original(*args,**kwargs)
 os.fsync=fsync
 async def exercise():
-    task=asyncio.create_task(asyncio.to_thread(backend.save_voice_blend,'worker',[('af_bella',1)]))
+    task=asyncio.create_task(asyncio.to_thread(manager.save_profiles,{'worker':{}}))
     while not entered.is_set():
         if task.done():
             task.result()
@@ -156,7 +149,7 @@ async def exercise():
     try: await task
     except asyncio.CancelledError: pass
     assert not pause.drain(time.monotonic()+.03)
-    try: backend.save_voice_blend('denied',[('af_bella',1)])
+    try: manager.save_profiles({'denied':{}})
     except bootstrap.RecoveryRequired: pass
     else: raise AssertionError('new writer entered')
     release.set()
@@ -164,9 +157,9 @@ async def exercise():
     pause.resume()
 asyncio.run(exercise())
 os.fsync=original
-assert 'worker' in json.loads((root/'voice_blends.json').read_text())
-assert 'denied' not in backend.saved_blends
-assert backend.save_voice_blend('resumed',[('af_bella',1)])
+assert 'worker' in json.loads((root/'voice_profiles.json').read_text())
+assert 'denied' not in manager.load_profiles()
+assert manager.save_profiles({**manager.load_profiles(),'resumed':{}})
 settled()
 """,
     )
@@ -176,8 +169,9 @@ def test_ambiguous_native_close_blocks_capture_drain(tmp_path):
     _child(
         tmp_path,
         r"""
-from tldw_chatbook.TTS.backends.kokoro import KokoroTTSBackend
-backend=KokoroTTSBackend({'KOKORO_VOICE_BLENDS_DIR':str(root)})
+from tldw_chatbook.TTS.backends.higgs import HiggsAudioTTSBackend
+# Rewrite the existing default-profile store: one atomic write, no backup copy.
+backend=HiggsAudioTTSBackend({'HIGGS_VOICE_SAMPLES_DIR':str(root)})
 original=os.close; triggered=False
 # Fail only a regular output descriptor; directory traversal is unaffected.
 import stat
@@ -187,7 +181,7 @@ def close(fd):
         triggered=True; raise OSError('uncertain native close')
     return original(fd)
 os.close=close
-assert not backend.save_voice_blend('uncertain',[('af_bella',1)])
+assert not backend._save_voice_profiles()
 os.close=original
 assert triggered
 pause=storage._begin_local_pause()
@@ -238,13 +232,16 @@ def test_rejected_write_preserves_cache_without_fictitious_writer(tmp_path):
     _child(
         tmp_path,
         r"""
-from tldw_chatbook.TTS.backends import kokoro
-backend=kokoro.KokoroTTSBackend({'KOKORO_VOICE_BLENDS_DIR':str(root)})
-path=root/'voice_blends.json'; before=path.read_bytes(); cache=dict(backend.saved_blends)
+from tldw_chatbook.TTS.backends.higgs_voice_manager import HiggsVoiceProfileManager
+from tldw_chatbook.Utils import private_paths
+manager=HiggsVoiceProfileManager(root)
+assert manager.save_profiles({'existing':{}})
+path=root/'voice_profiles.json'; before=path.read_bytes(); cache=dict(manager.load_profiles())
 def refuse(*args,**kwargs): raise ValueError('rejected before native publication')
-kokoro.write_private_json=refuse
-assert not backend.save_voice_blend('rejected',[('af_bella',1)])
-assert backend.saved_blends==cache and path.read_bytes()==before
+# Both the pre-save backup copy and the store write publish through this writer.
+private_paths.atomic_private_write_bytes=refuse
+assert not manager.save_profiles({**cache,'rejected':{}})
+assert manager.load_profiles()==cache and path.read_bytes()==before
 settled()
 """,
     )
@@ -269,7 +266,7 @@ settled()
 
 
 @pytest.mark.parametrize(
-    "kind", ["chatterbox", "higgs", "kokoro", "chatterbox_manager", "higgs_manager"]
+    "kind", ["chatterbox", "higgs", "chatterbox_manager", "higgs_manager"]
 )
 def test_fresh_constructor_denied_before_filesystem_effects(tmp_path, kind):
     _child(
@@ -278,13 +275,11 @@ def test_fresh_constructor_denied_before_filesystem_effects(tmp_path, kind):
         + r"""
 from tldw_chatbook.TTS.backends.chatterbox import ChatterboxTTSBackend
 from tldw_chatbook.TTS.backends.higgs import HiggsAudioTTSBackend
-from tldw_chatbook.TTS.backends.kokoro import KokoroTTSBackend
 from tldw_chatbook.TTS.backends.chatterbox_voice_manager import ChatterboxVoiceManager
 from tldw_chatbook.TTS.backends.higgs_voice_manager import HiggsVoiceProfileManager
 constructors={
 'chatterbox':lambda:ChatterboxTTSBackend({'CHATTERBOX_VOICE_DIR':str(root/'new')}),
 'higgs':lambda:HiggsAudioTTSBackend({'HIGGS_VOICE_SAMPLES_DIR':str(root/'new')}),
-'kokoro':lambda:KokoroTTSBackend({'KOKORO_VOICE_BLENDS_DIR':str(root/'new')}),
 'chatterbox_manager':lambda:ChatterboxVoiceManager(root/'new'),
 'higgs_manager':lambda:HiggsVoiceProfileManager(root/'new')}
 pause=storage._begin_local_pause()
@@ -298,11 +293,27 @@ pause.resume()
     )
 
 
-def test_accepted_default_chain_finishes_after_intake_closes(tmp_path):
+def test_kokoro_constructor_does_no_loose_voice_io(tmp_path):
     _child(
         tmp_path,
         r"""
 from tldw_chatbook.TTS.backends.kokoro import KokoroTTSBackend
+pause=storage._begin_local_pause()
+KokoroTTSBackend({})
+assert not (config.parent/'kokoro_voice_blends').exists()
+assert pause.drain(time.monotonic()+.03)
+pause.resume()
+settled()
+""",
+    )
+
+
+def test_accepted_default_chain_finishes_after_intake_closes(tmp_path):
+    _child(
+        tmp_path,
+        r"""
+from tldw_chatbook.TTS.backends.higgs_voice_manager import HiggsVoiceProfileManager
+manager=HiggsVoiceProfileManager(root)
 original=os.fsync; pause=None
 def fsync(fd):
     global pause
@@ -311,10 +322,13 @@ def fsync(fd):
         assert not pause.drain(time.monotonic()+.01)
     return original(fd)
 os.fsync=fsync
-backend=KokoroTTSBackend({'KOKORO_VOICE_BLENDS_DIR':str(root)})
+# Intake closes at the reference copy; the nested save_profiles call follows it.
+assert manager.create_profile('one',str(source))[0]
 os.fsync=original
-assert pause is not None and len(backend.saved_blends)==8
-assert len(json.loads((root/'voice_blends.json').read_text()))==8
+assert pause is not None
+# The nested save reached disk, not just the in-memory cache.
+saved=json.loads((root/'voice_profiles.json').read_text())
+assert Path(saved['one']['reference_audio']).read_bytes()==source.read_bytes()
 assert pause.drain(time.monotonic()+.03)
 pause.resume()
 settled()
@@ -330,8 +344,9 @@ def test_partial_native_write_retires_only_after_temporary_cleanup(
         tmp_path,
         f"cleanup_fails={cleanup_fails!r}\n"
         + r"""
-from tldw_chatbook.TTS.backends.kokoro import KokoroTTSBackend
-backend=KokoroTTSBackend({'KOKORO_VOICE_BLENDS_DIR':str(root)})
+from tldw_chatbook.TTS.backends.higgs import HiggsAudioTTSBackend
+# The default-profile store saves with one atomic write and no backup copy.
+backend=HiggsAudioTTSBackend({'HIGGS_VOICE_SAMPLES_DIR':str(root)})
 original_write=os.write; original_unlink=os.unlink; triggered=False
 
 def failing_write(fd,payload):
@@ -348,19 +363,17 @@ def failing_unlink(path,*args,**kwargs):
         raise OSError('injected temp cleanup failure')
     return original_unlink(path,*args,**kwargs)
 
-before=set(root.iterdir()); original_bytes=(root/'voice_blends.json').read_bytes()
-original_cache=dict(backend.saved_blends)
+before=set(root.iterdir()); original_bytes=(root/'voice_profiles.json').read_bytes()
 os.write=failing_write
-try: result=backend.save_voice_blend('partial',[('af_bella',1)])
+try: result=backend._save_voice_profiles()
 finally: os.write=original_write; os.unlink=original_unlink
 assert triggered and not result
-assert (root/'voice_blends.json').read_bytes()==original_bytes
-assert backend.saved_blends==original_cache
+assert (root/'voice_profiles.json').read_bytes()==original_bytes
 remaining=set(root.iterdir())-before
 if cleanup_fails:
     assert len(remaining)==1
     temporary=remaining.pop()
-    assert temporary.name.startswith('.voice_blends.json.') and temporary.suffix=='.tmp'
+    assert temporary.name.startswith('.voice_profiles.json.') and temporary.suffix=='.tmp'
     assert len(temporary.read_bytes())==8
 else:
     assert not remaining

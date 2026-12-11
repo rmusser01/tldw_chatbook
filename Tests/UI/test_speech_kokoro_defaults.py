@@ -117,14 +117,8 @@ async def test_official_language_voice_survives_fresh_catalog_projection(
 
 
 @pytest.mark.asyncio
-async def test_settings_default_picker_accepts_all_official_language_voices(
-    tmp_path, monkeypatch
-):
+async def test_settings_default_picker_accepts_all_official_language_voices():
     from tldw_chatbook.UI.Speech import speech_settings_mixin
-
-    monkeypatch.setattr(
-        speech_settings_mixin, "kokoro_ui_blend_file", lambda: tmp_path / "absent.json"
-    )
 
     class SettingsHost(speech_settings_mixin.SpeechSettingsMixin, App):
         def compose(self):
@@ -148,4 +142,3 @@ async def test_settings_default_picker_accepts_all_official_language_voices(
             selector.value = voice
             await pilot.pause()
             assert selector.value == voice
-        assert not (tmp_path / "absent.json").exists()

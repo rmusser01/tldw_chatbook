@@ -16,8 +16,6 @@ the behaviour rather than the shape of the code.
 
 from __future__ import annotations
 
-import asyncio
-import os
 import threading
 
 import pytest
@@ -211,7 +209,6 @@ async def test_model_download_does_not_run_on_the_event_loop(
         {
             "KOKORO_USE_ONNX": False,
             "KOKORO_MODEL_PATH": str(tmp_path / "kokoro.pth"),
-            "KOKORO_VOICE_BLENDS_DIR": str(tmp_path / "blends"),
         }
     )
     monkeypatch.setattr(backend, "_load_pytorch_model", lambda: None, raising=False)

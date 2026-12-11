@@ -41,7 +41,6 @@
  "HIGGS_TRACK_PERFORMANCE": "True",
  "HIGGS_VOICE_SAMPLES_DIR": "'~/.config/tldw_cli/higgs_voices'",
  "KOKORO_DEVICE_DEFAULT": "'cpu'",
- "KOKORO_ENABLE_VOICE_MIXING": "False",
  "KOKORO_MAX_TOKENS": "500",
  "KOKORO_TRACK_PERFORMANCE": "True",
  "KOKORO_USE_ONNX": "True",

@@ -18,11 +18,10 @@ from tldw_chatbook.UI.Speech.speech_settings_contracts import (
 )
 from tldw_chatbook.UI.Speech.speech_settings_pane import (
     STUDIO_ACTIONS,
-    VOICE_BLEND_ACTIONS,
     VOICE_DESTINATION_ACTIONS,
     SpeechSettingsPane,
-    VoiceBlendsPane,
 )
+from tldw_chatbook.UI.Speech.voice_mixer_pane import VoiceMixerPane
 
 STUDIO_SELECTION_CONTROLS = {
     "studio-tts-provider",
@@ -76,29 +75,53 @@ def test_voice_action_constants_keep_destinations_separate_from_blend_operations
     from tldw_chatbook.UI.Speech import speech_settings_pane
 
     assert not hasattr(speech_settings_pane, "VOICE_PROFILE_ACTIONS")
+    assert not hasattr(speech_settings_pane, "VOICE_BLEND_ACTIONS")
+    assert not hasattr(speech_settings_pane, "VoiceBlendsPane")
     assert {action.id for action in VOICE_DESTINATION_ACTIONS} == {
         "voice-profiles",
         "voice-blends",
     }
-    assert {action.id for action in VOICE_BLEND_ACTIONS} == {
-        "add-voice-blend-btn",
-        "import-blends-btn",
-        "export-blends-btn",
-    }
 
 
 @pytest.mark.asyncio
-async def test_voice_blends_pane_mounts_every_blend_operation() -> None:
-    class _BlendHarness(App[None]):
-        def compose(self) -> ComposeResult:
-            yield VoiceBlendsPane()
+async def test_voice_mixer_pane_mounts_every_mixer_operation(
+    tmp_path, monkeypatch
+) -> None:
+    from types import SimpleNamespace
 
-    app = _BlendHarness()
+    from tldw_chatbook.TTS import kokoro_voice_mix_store
+    from tldw_chatbook.UI.Speech import voice_mixer_pane
+
+    monkeypatch.setattr(
+        kokoro_voice_mix_store,
+        "kokoro_ui_blend_file",
+        lambda: tmp_path / "kokoro_voice_blends.json",
+    )
+    # No readiness worker: this checks the controls, not the TTS service.
+    monkeypatch.setattr(voice_mixer_pane, "get_cli_setting", lambda section, key, default: default)
+    monkeypatch.setattr(
+        voice_mixer_pane,
+        "speech_local_dependency_availability",
+        lambda **_: SimpleNamespace(kokoro=False),
+    )
+
+    class _MixerHarness(App[None]):
+        def compose(self) -> ComposeResult:
+            yield VoiceMixerPane()
+
+    app = _MixerHarness()
     async with app.run_test() as pilot:
         await pilot.pause()
-        assert not {action.id for action in VOICE_BLEND_ACTIONS} - {
-            widget.id for widget in app.query("*") if widget.id
-        }
+        mounted = {widget.id for widget in app.query("*") if widget.id}
+    operations = {
+        f"voice-mixer-{name}"
+        for name in (
+            "name add surprise speed-minus speed-plus speed-value recipe "
+            "recipe-error sample preview save save-new starter-select starter-use "
+            "starter-duplicate mine-select mine-use mine-edit mine-delete"
+        ).split()
+    }
+    assert not operations - mounted
 
 
 def test_control_inventory_matches_the_request_option_contract() -> None:

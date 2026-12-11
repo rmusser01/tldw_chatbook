@@ -11,10 +11,11 @@ import pytest
 from tldw_chatbook.TTS import audio_service
 from tldw_chatbook.TTS.audio_schemas import OpenAISpeechRequest
 from tldw_chatbook.TTS.backends.kokoro import KokoroTTSBackend
+from tldw_chatbook.TTS.kokoro_voice_mix import KOKORO_MIX_VOICES
 
 
 @pytest.fixture
-def generated_audio(tmp_path):
+def generated_audio():
     sample_rate = 24000
     time = np.arange(sample_rate, dtype=np.float32) / sample_rate
     samples = np.concatenate(
@@ -25,10 +26,10 @@ def generated_audio(tmp_path):
         for start in range(0, len(samples), 3000):
             yield samples[start : start + 3000], sample_rate
 
-    backend = KokoroTTSBackend(
-        {"KOKORO_USE_ONNX": True, "KOKORO_VOICE_BLENDS_DIR": str(tmp_path / "blends")}
+    backend = KokoroTTSBackend({"KOKORO_USE_ONNX": True})
+    backend.kokoro_instance = SimpleNamespace(
+        create_stream=create_stream, voices=KOKORO_MIX_VOICES
     )
-    backend.kokoro_instance = SimpleNamespace(create_stream=create_stream)
     backend.model_loaded = True
     return backend, samples, sample_rate
 

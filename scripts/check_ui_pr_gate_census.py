@@ -1629,6 +1629,9 @@ MINIMUM_FILES = 3214
 MINIMUM_FILES = 3215
 # TASK-34100.5 code review item 3 (2026-12-10): register the 'no reply' recovery-action file.
 MINIMUM_FILES = 3216
+# TASK-45821 (Kokoro voice mixer): the mix picker, mixer view and model, and mixer
+# navigation files join the tail; re-counted on dev a97a8d5a5b (3216 + 4).
+MINIMUM_FILES = 3220
 def read_census(path: Path) -> list[str]:
     """Read the census, dropping comments and blank lines.
 

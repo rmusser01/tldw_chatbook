@@ -122,7 +122,7 @@ from tldw_chatbook.TTS.legacy_catalogs import (
     LEGACY_DEFAULT_VOICES,
     LEGACY_MODEL_LABELS,
     LEGACY_MODELS,
-    LEGACY_VOICE_OPTIONS,
+    legacy_voice_options,
 )
 from tldw_chatbook.Third_Party.textual_fspicker import (
     FileOpen,
@@ -185,6 +185,7 @@ from tldw_chatbook.UI.Speech.settings_speech_tts import (
     restore_non_secret_defaults,
     validate_audio_cpp_managed_settings,
 )
+from tldw_chatbook.Utils.input_validation import escape_markup
 
 # TASK-21108: the draft-validation cluster below (bounds, the realtime
 # sibling draft, the detach/validate helpers, and the
@@ -2311,17 +2312,19 @@ class SpeechTTSSettingsPanel(Vertical):
             options.append((labels.get(model_id, model_id), model_id))
         current = self.state.defaults.model_id
         if current and current not in known:
-            options.append((f"{current} (custom)", current))
+            # Option labels parse markup; a stored value is plain text.
+            options.append((f"{escape_markup(current)} (custom)", current))
         options.append(("Custom…", _CUSTOM_ID_SENTINEL))
         return options
 
     def _legacy_voice_options(self, provider_id: str) -> list[tuple[str, str]]:
-        """Labeled known voices for a legacy provider, plus the custom entry."""
-        options: list[tuple[str, str]] = list(LEGACY_VOICE_OPTIONS.get(provider_id, ()))
+        """Labeled known voices (Kokoro's with mixes), plus the custom entry."""
+        options: list[tuple[str, str]] = legacy_voice_options(provider_id)
         known = {value for _label, value in options}
         current = self.state.defaults.voice_id
         if current and current not in known:
-            options.append((f"{current} (custom)", current))
+            # Option labels parse markup; a stored blend: key can be any text.
+            options.append((f"{escape_markup(current)} (custom)", current))
         options.append(("Custom…", _CUSTOM_ID_SENTINEL))
         return options
 
@@ -3512,7 +3515,6 @@ class SpeechTTSSettingsPanel(Vertical):
                     placeholder="voices.json",
                 )
                 yield self._input(provider_id, "max_tokens", "Max tokens")
-                yield self._switch(provider_id, "voice_mixing", "Voice mixing")
                 yield self._switch(
                     provider_id, "track_performance", "Performance tracking"
                 )
