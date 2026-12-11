@@ -3459,6 +3459,8 @@ async def test_first_run_voice_save_without_default_writes_no_default_selection(
 
 
 def test_saved_config_with_old_mixing_key_still_loads() -> None:
+    from dataclasses import replace
+
     from tldw_chatbook.UI.Speech.settings_speech_tts import (
         build_global_speech_tts_save_proposal,
         load_global_speech_tts_state,
@@ -3467,6 +3469,19 @@ def test_saved_config_with_old_mixing_key_still_loads() -> None:
     state = load_global_speech_tts_state(
         {"app_tts": {"KOKORO_ENABLE_VOICE_MIXING": True}}, environment={}
     )
-
     assert "voice_mixing" not in state.providers["kokoro"]
-    build_global_speech_tts_save_proposal(state, state, configure_provider="kokoro")
+    draft = replace(
+        state,
+        providers={
+            **state.providers,
+            "kokoro": {**state.providers["kokoro"], "max_tokens": 321},
+        },
+    )
+
+    proposal = build_global_speech_tts_save_proposal(
+        state, draft, configure_provider="kokoro"
+    )
+
+    assert proposal.settings["KOKORO_MAX_TOKENS"] == 321
+    assert "KOKORO_ENABLE_VOICE_MIXING" not in proposal.settings
+    assert "KOKORO_ENABLE_VOICE_MIXING" not in proposal.delete_setting_keys
