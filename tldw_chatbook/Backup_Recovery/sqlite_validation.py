@@ -544,7 +544,9 @@ class _Restrictions:
                 if self.chat_replica_migration and database == "main" and source is None:
                     tables = {"chat_sync_binding", "chat_sync_heads", "chat_sync_receipts",
                               "chat_sync_intents", "chat_sync_undo_receipts", "chat_sync_undo_items",
-                              "sync_native_device_sequences", "chat_sync_review_holds"}
+                              "sync_native_device_sequences", "chat_sync_review_holds",
+                              "research_chat_home", "research_chat_selections", "research_chat_receipts",
+                              "research_chat_reviews", "research_chat_state"}
                     indexes = {"chat_sync_intents_object": "chat_sync_intents",
                                "chat_sync_undo_message": "chat_sync_undo_items",
                                "chat_sync_review_conversation": "chat_sync_review_holds"}
@@ -561,7 +563,7 @@ class _Restrictions:
                         action == sqlite3.SQLITE_CREATE_TABLE and first in tables
                         or action == sqlite3.SQLITE_CREATE_INDEX and second in tables and (
                             first == f"sqlite_autoindex_{second}_1" or
-                            second in ("chat_sync_receipts", "chat_sync_review_holds")
+                            second in ("chat_sync_receipts", "chat_sync_review_holds", "research_chat_state")
                             and first == f"sqlite_autoindex_{second}_2"
                             or indexes.get(first) == second
                         )
@@ -1622,6 +1624,7 @@ def _canvas_schema_access(connection, schema, restrictions=None):
         CHACHANOTES_V92_SCHEMAS,
         CHACHANOTES_CHECKPOINT_SCHEMAS,
         CHACHANOTES_V98_SCHEMAS,
+        CHACHANOTES_V99_SCHEMAS,
         CORE_SCHEMAS,
         without_note_graph,
     )
@@ -1641,6 +1644,7 @@ def _canvas_schema_access(connection, schema, restrictions=None):
         *CHACHANOTES_V92_SCHEMAS,
         *(variant for variants in CHACHANOTES_CHECKPOINT_SCHEMAS.values() for variant in variants),
         *CHACHANOTES_V98_SCHEMAS,
+        *CHACHANOTES_V99_SCHEMAS,
     )
     frozen = (
         installed,
@@ -1892,7 +1896,8 @@ def _write_normalized_candidate(connection, destination, restrictions, cancel):
 def _merge_chachanotes(connection, restrictions, version, history):
     """Run only the installed files missing from this authenticated source."""
     from tldw_chatbook.DB.chachanotes_history import (
-        CHACHANOTES_MERGED_VERSION,
+        CHACHANOTES_CURRENT_VERSION,
+        RESEARCH_CHAT_SCRIPT,
         chachanotes_merge_scripts,
     )
     from tldw_chatbook.DB.migration_sql import split_migration_statements
@@ -1908,10 +1913,12 @@ def _merge_chachanotes(connection, restrictions, version, history):
         "chachanotes_v92_to_v93_notes_collision_review.sql": ("notes_review_migration", True),
         "chachanotes_v93_to_v94_notes_first_link.sql": ("notes_first_link_migration", True),
         "chachanotes_v94_to_v95_notes_purge.sql": ("notes_purge_migration", True),
+        RESEARCH_CHAT_SCRIPT.name: ("chat_replica_migration", True),
         "chachanotes_v95_to_v96_chat_replica.sql": ("chat_replica_migration", True),
         "chachanotes_v96_to_v97_chat_attachments.sql": ("product_files_migration", True),
     }
-    for path in chachanotes_merge_scripts(version, history):
+    scripts = () if version == 98 and history == "merged" else chachanotes_merge_scripts(version, history)
+    for path in (*scripts, RESEARCH_CHAT_SCRIPT):
         if path.name not in scopes:
             raise ValueError("unsupported_schema_migration")
         scope, allowed = scopes[path.name]
@@ -1929,7 +1936,7 @@ def _merge_chachanotes(connection, restrictions, version, history):
     changed = connection.execute(
         "UPDATE db_schema_version SET version=? "
         "WHERE schema_name='rag_char_chat_schema' AND version=?",
-        (CHACHANOTES_MERGED_VERSION, version),
+        (CHACHANOTES_CURRENT_VERSION, version),
     )
     if changed.rowcount != 1:
         raise ValueError("unsupported_schema_migration")
@@ -1937,13 +1944,13 @@ def _merge_chachanotes(connection, restrictions, version, history):
 
 def _shared_chachanotes_source(connection):
     """Read the embedded stamp only after the owner authenticated the full catalog."""
-    from tldw_chatbook.DB.chachanotes_history import CHACHANOTES_MERGED_VERSION
+    from tldw_chatbook.DB.chachanotes_history import CHACHANOTES_CURRENT_VERSION
 
     if connection.execute(
         "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='db_schema_version'"
     ).fetchone():
         version = _version(connection, "db.chachanotes.primary")
-        if version in range(90, CHACHANOTES_MERGED_VERSION):
+        if version in range(90, CHACHANOTES_CURRENT_VERSION):
             return version
     return None
 
@@ -2085,13 +2092,13 @@ def _validate_candidate(
                                 or _version(connection, installed.owner_id) != version
                             ):
                                 return (("unsupported_schema_migration",), None)
-                            if 91 <= version <= 97:
-                                from tldw_chatbook.DB.chachanotes_history import CHACHANOTES_MERGED_VERSION
+                            if 91 <= version <= 98:
+                                from tldw_chatbook.DB.chachanotes_history import CHACHANOTES_CURRENT_VERSION
 
                                 merge_history = chachanotes_history(version, source_schema)
-                                if merge_history not in {"dev", "checkpoint"}:
+                                if merge_history not in {"dev", "checkpoint", "merged"}:
                                     return (("unsupported_schema_migration",), None)
-                                bridge = CHACHANOTES_MERGED_VERSION, ()
+                                bridge = CHACHANOTES_CURRENT_VERSION, ()
                         elif installed.owner_id == "db.agent_runs":
                             from tldw_chatbook.DB.recovery_operations import (
                                 _legacy_workflow_upgrade,
@@ -2263,12 +2270,12 @@ def _validate_candidate(
                             return (issues or ("unsupported_schema_migration",), None)
                         restrictions.migrating = True
                     if embedded is not None:
-                        from tldw_chatbook.DB.chachanotes_history import CHACHANOTES_MERGED_VERSION
+                        from tldw_chatbook.DB.chachanotes_history import CHACHANOTES_CURRENT_VERSION
                         from tldw_chatbook.DB.recovery_operations import subscriptions_chachanotes_history
 
                         schema = tuple(row[3] for row in _catalog(connection) if row[3] is not None)
                         history = subscriptions_chachanotes_history(embedded, schema)
-                        if history not in {"common", "dev", "checkpoint"}:
+                        if history not in {"common", "dev", "checkpoint", "merged"}:
                             return (("unsupported_schema_migration",), None)
                         with _canvas_schema_access(connection, schema, restrictions):
                             restrictions.migration_owner = "db.chachanotes.primary"
@@ -2280,7 +2287,7 @@ def _validate_candidate(
                         issues, current = _check(connection, installed, policy, restrictions)
                         if (
                             issues or version != current
-                            or _version(connection, "db.chachanotes.primary") != CHACHANOTES_MERGED_VERSION
+                            or _version(connection, "db.chachanotes.primary") != CHACHANOTES_CURRENT_VERSION
                         ):
                             return (issues or ("unsupported_schema_migration",), None)
                         restrictions.migrating = True

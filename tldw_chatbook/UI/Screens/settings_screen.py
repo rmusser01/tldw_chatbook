@@ -19113,6 +19113,7 @@ class SettingsScreen(BaseAppScreen):
                         for subject, key, review in (
                             ("Owned workspaces", "owned-workspaces", "workspace"),
                             ("Research workspace sources", "research-workspace-sources", "source"),
+                            ("Research workspace Chat", "research-workspace-chat", "workspace Chat"),
                             ("Research Quick Notes", "research-quick-notes", "Quick Note"),
                         ):
                             with Horizontal(classes="settings-action-row"):

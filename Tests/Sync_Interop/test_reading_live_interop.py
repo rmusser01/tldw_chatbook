@@ -119,7 +119,9 @@ def reading_home(tmp_path, request):
     )
     profile = getattr(request, "param", None)
     routes = []
-    if profile == "research_quick_notes":
+    if profile == "research_chat":
+        routes.extend(("character-chat-sessions", "character-messages"))
+    if profile in ("research_quick_notes", "research_chat"):
         routes.extend(("workspaces", "notes", "--notes-ledger"))
     if profile in ("owned_workspaces", "shared_workspaces"):
         routes.append("workspaces")

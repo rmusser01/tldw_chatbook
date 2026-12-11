@@ -1554,6 +1554,8 @@ _SUBSCRIPTIONS_SCHEMA += (
 def _subscriptions_chachanotes_stamps(schema):
     """Return embedded stamps for a matched complete Subscription catalog."""
     schema = without_note_graph(schema)
+    if schema in _SUBSCRIPTIONS_MERGED_V99_SCHEMAS:
+        return ((99,),)
     if schema in _SUBSCRIPTIONS_MERGED_V98_SCHEMAS:
         return ((98,),)
     for version, variants in _SUBSCRIPTIONS_CHECKPOINT_SCHEMAS.items():
@@ -1752,6 +1754,7 @@ from .recovery_core_schema import (
     CHACHANOTES_V91_SCHEMAS,
     CHACHANOTES_V92_SCHEMAS,
     CHACHANOTES_V98_SCHEMAS,
+    CHACHANOTES_V99_SCHEMAS,
     CHACHANOTES_CHECKPOINT_SCHEMAS,
     with_note_graph,
     without_note_graph,
@@ -1814,6 +1817,7 @@ _SUBSCRIPTIONS_CHECKPOINT_SCHEMAS = {
     for stamp, variants in CHACHANOTES_CHECKPOINT_SCHEMAS.items()
 }
 _SUBSCRIPTIONS_MERGED_V98_SCHEMAS = _shared_subscription_catalogs(CHACHANOTES_V98_SCHEMAS)
+_SUBSCRIPTIONS_MERGED_V99_SCHEMAS = _shared_subscription_catalogs(CHACHANOTES_V99_SCHEMAS)
 
 
 def subscriptions_chachanotes_history(version: int, catalog: tuple[str, ...]) -> str | None:
@@ -1828,6 +1832,8 @@ def subscriptions_chachanotes_history(version: int, catalog: tuple[str, ...]) ->
         return "dev"
     if catalog in _SUBSCRIPTIONS_CHECKPOINT_SCHEMAS.get(version, ()):
         return "checkpoint"
+    if version == 99 and catalog in _SUBSCRIPTIONS_MERGED_V99_SCHEMAS:
+        return "merged"
     if version == 98 and catalog in _SUBSCRIPTIONS_MERGED_V98_SCHEMAS:
         return "merged"
     return None
@@ -1839,6 +1845,7 @@ _SUBSCRIPTIONS_FORK_SCHEMAS = (
     + _SUBSCRIPTIONS_TOOL_OVERRIDES_V92_SCHEMAS
     + tuple(schema for variants in _SUBSCRIPTIONS_CHECKPOINT_SCHEMAS.values() for schema in variants)
     + _SUBSCRIPTIONS_MERGED_V98_SCHEMAS
+    + _SUBSCRIPTIONS_MERGED_V99_SCHEMAS
 )
 _SUBSCRIPTIONS_SCHEMA += tuple(
     (2, schema)

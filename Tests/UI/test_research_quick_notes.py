@@ -23,6 +23,9 @@ from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDBError
 from tldw_chatbook.Workspaces.registry_service import WorkspaceRegistryServiceError
 
 
+# The mounted Research footer reads the active configuration participant.
+pytestmark = pytest.mark.bootstrap_profile
+
 LOCAL_REF = QualifiedWorkspaceRef(WorkspaceDataSource.LOCAL, "notes-local")
 SERVER_REF = QualifiedWorkspaceRef(
     WorkspaceDataSource.SERVER,
@@ -830,3 +833,41 @@ async def test_switch_and_conflict_recovery_modals_offer_no_force_overwrite() ->
         labels = {str(button.label) for button in app.screen.query(Button)}
         assert labels == {"Reload", "Copy as new", "Cancel"}
         assert not any("overwrite" in label.lower() for label in labels)
+
+
+@pytest.mark.asyncio
+async def test_saved_workspace_message_capture_uses_scoped_native_history(tmp_path):
+    from textual.widgets import Select
+
+    from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
+    from tldw_chatbook.UI.Research_Workspace_Modules.quick_notes_section import ResearchQuickNotesSection
+    from tldw_chatbook.UI.Screens.research_workspace_screen import ResearchWorkspaceScreen
+
+    db = CharactersRAGDB(tmp_path / "chat.db", client_id="local")
+    try:
+        for key, workspace in (("own", LOCAL_REF.workspace_id), ("other", "other")):
+            db.add_conversation(dict(id=key, title="Fieldwork", workspace_id=workspace, scope_type="workspace"))
+            db.add_message(dict(id=key, conversation_id=key, sender="user", content=f"[red]{key}"))
+        port = _MountedNotePort()
+        controller = ResearchWorkspaceController({WorkspaceDataSource.LOCAL: port})
+        screen = ResearchWorkspaceScreen(SimpleNamespace(chachanotes_db=db), controller=controller)
+        async with _ResearchHarness(screen).run_test(size=(160, 44)) as pilot:
+            await pilot.pause()
+            await screen.workers.wait_for_complete()
+            section = screen.query_one(ResearchQuickNotesSection)
+            section.sync_note(port.row)
+            picker = screen.query_one("#research-chat-message", Select)
+            button = section.query_one("#research-quick-note-capture-message", Button)
+            assert button.disabled
+            assert "other" not in picker._legal_values
+            picker.value = "own"
+            await pilot.pause()
+            assert not button.disabled
+            button.press()
+            await pilot.pause()
+            assert section.capture_save_request()[1].message_ids == ("own",)
+            assert section.is_dirty
+            section.sync_workspace(SERVER_REF)
+            assert button.disabled
+    finally:
+        db.close_connection()

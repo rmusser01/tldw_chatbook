@@ -10,10 +10,10 @@ import pytest
 from Tests.DB.fixtures.chachanotes_histories import CHAT, NOTE, copy_history
 from Tests.DB.trace_lineage_graph import Row, TraceGraph
 from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB, SchemaError
-from tldw_chatbook.DB.chachanotes_history import CHACHANOTES_MERGED_VERSION
+from tldw_chatbook.DB.chachanotes_history import CHACHANOTES_CURRENT_VERSION
 from tldw_chatbook.DB.recovery_core_schema import (
     CHACHANOTES_V92_ADDITIONS,
-    CHACHANOTES_V98_SCHEMAS,
+    CHACHANOTES_V99_SCHEMAS,
 )
 
 HISTORIES = [("dev", 91), ("dev", 92)] + [("checkpoint", v) for v in range(91, 98)]
@@ -110,8 +110,8 @@ def test_both_historical_constructors_preserve_receipts_fts_and_lineage(
         db = CharactersRAGDB(path, "ordinary-open")
         try:
             c = db.get_connection()
-            assert db._get_db_version(c) == CHACHANOTES_MERGED_VERSION
-            assert catalog(c) == CHACHANOTES_V98_SCHEMAS[0]
+            assert db._get_db_version(c) == CHACHANOTES_CURRENT_VERSION
+            assert catalog(c) == CHACHANOTES_V99_SCHEMAS[0]
             assert c.execute("PRAGMA foreign_key_check").fetchall() == []
             assert rows(
                 c,
@@ -256,7 +256,7 @@ def test_interrupted_merge_rolls_back_then_retries(
     assert path.read_bytes() == original
     db = CharactersRAGDB(path, "retry")
     try:
-        assert catalog(db.get_connection()) in CHACHANOTES_V98_SCHEMAS
+        assert catalog(db.get_connection()) in CHACHANOTES_V99_SCHEMAS
     finally:
         db.close_connection()
 

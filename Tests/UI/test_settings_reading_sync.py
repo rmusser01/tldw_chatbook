@@ -114,6 +114,11 @@ async def test_settings_overview_button_cancel_and_confirm(request):
             "Enable prompts and recipes", ("system and user text", "keywords"), "Compare prompt versions",
         ),
         (
+            "capture_research_chat", "#settings-research-workspace-chat", "#settings-research-workspace-chat-review",
+            "Enable Research workspace Chat", ("conversations and messages", "workspaces you own"),
+            "Compare workspace conversation versions",
+        ),
+        (
             "capture_quick_notes", "#settings-research-quick-notes", "#settings-research-quick-notes-review",
             "Enable Research Quick Notes", ("workspace links", "workspaces you own and share"),
             "Compare workspace Quick Notes versions",

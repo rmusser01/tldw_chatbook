@@ -39,6 +39,30 @@ def _head(cursor: sqlite3.Cursor, domain: str, key: str) -> sqlite3.Row | None:
     ).fetchone()
 
 
+def _exclude_workspace_intents(cursor: sqlite3.Cursor, intent_id: int | None = None) -> bool:
+    """Leave unclaimed workspace rows to Research Chat, including old inventory holds.
+
+    Preserve frozen requests and acknowledged global identities for scope-change review.
+    """
+    # The single-intent trigger path must use the primary key, even during a large first link.
+    cursor.execute(
+        """DELETE FROM chat_sync_intents WHERE intent_id IN (
+            SELECT i.intent_id FROM chat_sync_intents i
+            LEFT JOIN messages m ON i.domain='chat.message' AND m.id=i.object_id
+            JOIN conversations c ON c.id=CASE WHEN i.domain='chat.message'
+                THEN m.conversation_id ELSE i.object_id END
+            WHERE i.intent_id BETWEEN COALESCE(?1, 0)
+                  AND COALESCE(?1, (SELECT max(intent_id) FROM chat_sync_intents))
+              AND i.request_json IS NULL AND c.scope_type='workspace'
+              AND c.workspace_id IS NOT NULL AND NOT EXISTS (
+                SELECT 1 FROM chat_sync_heads h WHERE h.domain=i.domain AND h.object_id=i.object_id
+                UNION ALL SELECT 1 FROM chat_sync_heads h WHERE h.domain='chat.conversation'
+                  AND h.object_id=c.id))""",
+        (intent_id,),
+    )
+    return cursor.rowcount > 0
+
+
 class ChatReplicaOwner:
     """Own one physical product database, its immutable requests and accepted heads."""
 
@@ -84,12 +108,14 @@ class ChatReplicaOwner:
                 (*self.scope, *self.identity),
             )
             self.check_authority(cursor)
+            _exclude_workspace_intents(cursor)
         self.db._chat_replica = self
         remember_writer(self)
 
     def capture_intent(self, cursor: sqlite3.Cursor, intent_id: int) -> None:
         """Freeze an authenticated native mutation within its original transaction."""
-        fill_intent(cursor, intent_id, include_attachments=self.include_attachments)
+        if not _exclude_workspace_intents(cursor, intent_id):
+            fill_intent(cursor, intent_id, include_attachments=self.include_attachments)
 
     def check_authority(self, cursor: sqlite3.Cursor) -> None:
         if self.check_scope is not None:
