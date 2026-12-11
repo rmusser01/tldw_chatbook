@@ -61,13 +61,18 @@ def _plain(widget: Static) -> str:
 
 
 class _CanvasApp(ConsolidatedCSSApp):
-    def __init__(self, snapshot: LibraryNoteImportSnapshot) -> None:
+    def __init__(
+        self, snapshot: LibraryNoteImportSnapshot, *, compact: bool = False
+    ) -> None:
         super().__init__()
         self.snapshot = snapshot
+        self.compact = compact
         self.messages: list[object] = []
 
     def compose(self) -> ComposeResult:
-        yield LibraryNoteImportCanvas(self.snapshot, id="import-canvas")
+        yield LibraryNoteImportCanvas(
+            self.snapshot, compact=self.compact, id="import-canvas"
+        )
 
     def on_library_note_import_canvas_add_source_requested(
         self, message: LibraryNoteImportCanvas.AddSourceRequested
@@ -427,21 +432,34 @@ async def test_uncertain_update_requires_explicit_match_confirmation() -> None:
     assert message.item_id == "item-1"
 
 
-@pytest.mark.parametrize("columns", [48, 60])
-async def test_folder_only_review_posts_one_item_scoped_action(columns: int) -> None:
+@pytest.mark.parametrize(
+    ("columns", "compact", "action_label"),
+    [
+        (48, True, "Folder only"),
+        (60, True, "Folder only"),
+        (120, False, "Update existing — folder only"),
+    ],
+)
+async def test_folder_only_review_posts_one_item_scoped_action(
+    columns: int, compact: bool, action_label: str
+) -> None:
     item = _item(
         classification="changed_repeat",
         action="update_existing",
         can_update=True,
     )
-    app = _CanvasApp(_snapshot(phase="review", preview_items=(item,)))
+    app = _CanvasApp(_snapshot(phase="review", preview_items=(item,)), compact=compact)
 
     async with app.run_test(size=(columns, 34)) as pilot:
-        app.query_one(LibraryNoteImportCanvas).compact = True
         await pilot.pause()
-        assert not app.query("#note-import-replace-item-1, #note-import-membership-item-1")
+        assert not app.query(
+            "#note-import-replace-item-1, #note-import-membership-item-1"
+        )
+        assert "adds a folder placement" in _plain(
+            app.query_one("#note-import-folder-only", Static)
+        )
         update = app.query_one("#note-import-action-item-1-update", Button)
-        assert update.label.plain.startswith(LIBRARY_GLYPH_SELECTED)
+        assert update.label.plain == f"{LIBRARY_GLYPH_SELECTED} {action_label}"
         assert await pilot.click(update)
         await pilot.pause()
 
@@ -908,7 +926,7 @@ async def test_review_item_shows_source_target_membership_and_content_effect() -
         assert "Existing note: Draft" in text
         assert "Keep existing content" in text
         assert "Imported / Alpha" in text
-        assert "only adds folder placement" in text
+        assert "only adds a folder placement" in text
         assert "Replace note content" not in text
 
 

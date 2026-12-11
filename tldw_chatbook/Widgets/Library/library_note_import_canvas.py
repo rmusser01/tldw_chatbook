@@ -122,7 +122,7 @@ def _elide_name_middle(name: str, budget: int) -> str:
     # budget of 2), returning the WHOLE name after the ellipsis and busting
     # the budget it was given. Take the last ``tail`` characters explicitly;
     # a tail of 0 is the empty string, not the whole string.
-    return f"{name[:head]}…{name[len(name) - tail:] if tail else ''}"
+    return f"{name[:head]}…{name[len(name) - tail :] if tail else ''}"
 
 
 def bounded_row_name(name: str) -> str:
@@ -145,7 +145,7 @@ def bounded_row_name(name: str) -> str:
         return elide_path_middle(name, budget=_ROW_NAME_BUDGET)
     prefix = f"{folder}{separator}"
     if len(prefix) > _ROW_FOLDER_BUDGET:
-        prefix = f"…{prefix[len(prefix) - _ROW_FOLDER_BUDGET + 1:]}"
+        prefix = f"…{prefix[len(prefix) - _ROW_FOLDER_BUDGET + 1 :]}"
     return f"{prefix}{_elide_name_middle(base, _ROW_NAME_BUDGET - len(prefix))}"
 
 
@@ -929,8 +929,8 @@ class LibraryNoteImportCanvas(PostRecomposeCallback, Vertical):
 
     def _compose_review(self, state: LibraryNoteImportSnapshot) -> ComposeResult:
         yield Static(
-            "Update existing only adds folder placement. "
-            "Choose Create new to keep changed file content.",
+            "Update existing only adds a folder placement. "
+            "To keep the file's changes, choose Create new.",
             classes="note-import-quiet",
             id="note-import-folder-only",
             markup=False,
@@ -1172,7 +1172,11 @@ class LibraryNoteImportCanvas(PostRecomposeCallback, Vertical):
                 update = Button(
                     _choice_label(
                         selected=item.action == "update_existing",
-                        text="Update existing",
+                        text=(
+                            "Folder only"
+                            if self.compact
+                            else "Update existing — folder only"
+                        ),
                     ),
                     id=f"note-import-action-{dom_token}-update",
                     name=f"{item.item_id}:update_existing",

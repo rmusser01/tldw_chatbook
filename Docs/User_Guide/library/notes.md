@@ -1052,8 +1052,7 @@ changes on disk, or until the next start — while the row goes on reading
   Console message.
 - A note written by Research, by an ingest job, by an MCP tool, by the
   assistant's own `create_note` or `update_note` tool, by the Library
-  `library_save_note` tool, by **Import once** over a note that already
-  exists, or by a chatbook import.
+  `library_save_note` tool, by **Import once**, or by a chatbook import.
 - Deleting a note from anywhere other than the Library (a Research quick
   note's delete, for instance).
 
@@ -1168,7 +1167,7 @@ repeat** with **Skip** already chosen; edit one and it moves to **Changed
 repeat**. A source that still matches but now yields a different number of
 notes than last time cannot be lined up record for record, so it lands under
 **Uncertain match** for you to decide. Multi-record sources offer **Skip** and
-**Create new** only: there is no one note for **Update existing** to write to.
+**Create new** only: there is no single existing note to file.
 A group's header states its whole size ("New (58)"); only when the group is
 too big for one page does it read "New (25 of 58 on this page)", so the count
 on a page always says which number it means.
@@ -1210,11 +1209,12 @@ for a CSV), so a 200-note export does not have to be bisected by hand. The
 whole file is refused, not partly imported: fix the named record and import
 again. A structured source states how many notes it will
 create, so a two-row CSV reads "create 2 new notes". You can still skip an
-item, create a new note, or select **Update existing** to add the reviewed
-folder placement to a matched note. This is folder-only: it leaves the note's
-title, content, and other placements intact. Choose **Create new** if you want
-to keep a file's changed content. Unchanged files still default to **Skip**;
-filing a match does not change what counts as an unchanged file next time.
+item, create a new note, or select **Update existing — folder only**
+(**Folder only** in a narrow layout) to add the reviewed folder placement to a
+matched note. This leaves the note's title, content, and other placements intact.
+Choose **Create new** if you want to keep a file's changed content. Unchanged
+files still default to **Skip**; filing a match does not change what counts as
+an unchanged file next time.
 For uncertain matches, use **Confirm this match** before filing. If
 the imported top-level folder already exists, the review opens with the
 non-destructive default already chosen — a unique sibling — and says where the
