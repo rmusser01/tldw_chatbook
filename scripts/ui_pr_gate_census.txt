@@ -4597,11 +4597,12 @@ Tests/UI/test_console_no_reply_recovery_action.py
 Tests/UI/test_kokoro_mix_pickers.py
 # TASK-45821 (Kokoro voice mixer, task 7): the Voice Mixer view (rows,
 # recipe, save/duplicate/delete, preview, stale-row and discard guards) and its
-# draft model. 129 tests, none private-profile, 18 s serially at load ~17.
+# draft model. 148 tests, none private-profile, 25 s serially at load ~70.
 Tests/UI/test_voice_mixer_model.py
 Tests/UI/test_voice_mixer_pane.py
 # TASK-45821 (Kokoro voice mixer, task 8): the Speech rail row, the Voice
 # tools button and the playground's Kokoro-only "Mix a voice" link open the
 # mixer with no Back, and its Use selects the mix in a Kokoro playground.
-# 5 tests, all private-profile, about 5 s each (25 s total) under xdist.
+# 6 tests, all private-profile, about 7 s each (16 s total) under xdist
+# at load ~70.
 Tests/UI/test_voice_mixer_navigation.py

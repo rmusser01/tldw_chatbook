@@ -178,7 +178,9 @@ internet connection.
   mix keeps its speed, but only the mixer uses it; other screens use their own
   speed setting.
 - **Surprise me** makes a random mix of two or three voices in the base
-  voice's language (English when the mixer is empty).
+  voice's language (English when the mixer is empty), with random weights.
+  Italian has only two voices, so it always gives two; French has one, so it
+  gives that one voice on its own.
 - **▶ Preview** speaks the **Sample** line with the current mix and speed,
   without saving it first, and plays it while you stay in the mixer. Only one
   preview runs at a time. Preview follows Kokoro's **Use ONNX** setting in
