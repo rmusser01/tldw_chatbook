@@ -99,8 +99,8 @@ VOICE_DESTINATION_ACTIONS: tuple[WorkbenchAction, ...] = (
     ),
     WorkbenchAction(
         id="voice-blends",
-        label="Voice Blends",
-        tooltip="Open Kokoro voice blending",
+        label="Voice Mixer",
+        tooltip="Blend Kokoro voices into your own voice",
     ),
 )
 
@@ -531,7 +531,7 @@ class SpeechSettingsPane(SpeechSettingsMixin, Vertical):
                 markup=False,
             )
             yield Static(
-                "Open provider-neutral Voice Profiles or Kokoro-only Voice Blends.",
+                "Open provider-neutral Voice Profiles or the Kokoro Voice Mixer.",
                 classes="studio-tts-helper",
                 markup=False,
             )
