@@ -66,6 +66,7 @@ from tldw_chatbook.Chat.console_chat_models import (
     CONSOLE_PENDING_SKILL_SCRIPT_KIND,
     CONSOLE_PENDING_WORKTREE_MERGE_KIND,
 )
+from tldw_chatbook.Chat.console_external_file_access import FolderAccessReviewMixin
 from tldw_chatbook.Chat.console_hook_review_host import InitialHookReviewMixin
 
 def _build_approval_payload(
@@ -264,7 +265,7 @@ class _DecisionClock:
         )
 
 
-class InterruptRoundHost(InitialHookReviewMixin):
+class InterruptRoundHost(InitialHookReviewMixin, FolderAccessReviewMixin):
     """Own the registries, payload maps, and FIFO-head render contract."""
 
     POLL_SECONDS = 1.0
@@ -2239,7 +2240,9 @@ class InterruptRoundHost(InitialHookReviewMixin):
             if kind == "worktree_merge"
             else payload.get("run_id") or state.get("run_id")
         )
-        if kind == "approval":
+        if kind == "approval" and payload.get("folder_access"):
+            calls = [{"name": "search_external_files", "args_summary": {}}]
+        elif kind == "approval":
             calls = [
                 {
                     "name": row.get("llm_name") or row.get("tool_name") or "",
@@ -4775,7 +4778,11 @@ class InterruptRoundHost(InitialHookReviewMixin):
             return
         with self.lock:
             round_state = self.registries["approval"].get(round_id)
-            if round_state is None or round_state.get("settled"):
+            if (
+                round_state is None
+                or round_state.get("settled")
+                or round_state.get("folder_review") is not None
+            ):
                 return
             round_state["settled"] = True
             round_state["terminal_reason"] = "user"

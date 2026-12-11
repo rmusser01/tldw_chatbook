@@ -164,6 +164,7 @@ class ChatTaskCards(Container):
         task_state,
         *,
         operation_rows: Mapping[str, Mapping[str, Any]] | None = None,
+        folder_access_host: Any = None,
     ) -> bool:
         """Sync the approval, skill-install/script, and resume cards from task state.
 
@@ -183,8 +184,13 @@ class ChatTaskCards(Container):
         # task-31384: one routing table, kind -> (state field, card, setter).
         # Each card keeps its own round-identity guard, so a re-sync for an
         # unrelated field never rebuilds a card the user is mid-decision on.
+        pending_approval = task_state.pending_approval or {}
+        folder_request = pending_approval.get("folder_access")
+        self._set_folder_access(
+            folder_access_host, pending_approval.get("round_id") if folder_request else None
+        )
         for field, card in self._routes(task_state):
-            card(getattr(task_state, field))
+            card(None if field == "pending_approval" and folder_request else getattr(task_state, field))
         self._sync_watchlists_operations(
             operations_container,
             task_state.followed_watchlists_operations,
@@ -244,6 +250,19 @@ class ChatTaskCards(Container):
         question_card = self._question_card(create=bool(task_state.pending_question))
         if question_card is not None:
             yield ("pending_question", question_card.set_questions)
+
+    def _set_folder_access(self, host: Any, request_id: str | None) -> None:
+        try:
+            card = self.query_one("#console-folder-access-card")
+        except NoMatches:
+            if host is not None and request_id is not None:
+                from tldw_chatbook.Widgets.Console.console_folder_access_review import (
+                    ConsoleFolderAccessReview,
+                )
+
+                self.mount(ConsoleFolderAccessReview(host, request_id), after=self.query_one(ChatApprovalCard))
+            return
+        card.set_request(request_id if host is not None else None)
 
     def _set_approval(self, payload) -> None:
         """Route an approval payload (a dict carrying ``calls``) to the approval card.

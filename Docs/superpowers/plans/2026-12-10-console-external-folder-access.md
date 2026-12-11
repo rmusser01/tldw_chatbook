@@ -76,7 +76,7 @@ Reason: Adds mid-turn filesystem read authority, a destination-bound approval, a
 
 **Interfaces** `FolderAccessDecision(request_id: str, attempt_id: str, revision: int, action: Literal["allow_search", "deny", "pin", "skip"])` carries review identity. The decision host supplies `request_folder_access(request: FolderAccessRequest) -> FolderAccessDecision | None`, `stage_folder_selection(request_id: str, presentation_token: object, paths: tuple[Path, ...]) -> FolderAccessReview` and `resolve_folder_access(decision: FolderAccessDecision, *, presentation_token: object) -> bool`. Reuse the live runtime attempt's identity for `attempt_id`. The immutable `FolderAccessReview` carries the reviewed folders, owning workspace, operation, revision, and safe destination display. A server-owned `ExternalFolderGrant` contains approved directory chains, route, attempt, and budget.
 
-- [ ] Write `test_only_the_current_folder_review_can_authorize_search` and `test_denied_expansion_preserves_approved_folders`. Stage two real temporary folders. Reject a stale revision, a different presentation token, generic approval strings, and a replay into Retry with the same transcript message. Accept the latest explicit choice. A deliberate **Deny** on expansion retains the first folders and prevents another expansion that turn.
+- [x] Write `test_only_the_current_folder_review_can_authorize_search` and `test_denied_expansion_preserves_approved_folders`. Stage two real temporary folders. Reject a stale revision, a different presentation token, generic approval strings, and a replay into Retry with the same transcript message. Accept the latest explicit choice. A deliberate **Deny** on expansion retains the first folders and prevents another expansion that turn.
 
   ```python
   assert host.resolve_folder_access(stale_decision, presentation_token=token) is False
@@ -84,10 +84,10 @@ Reason: Adds mid-turn filesystem read authority, a destination-bound approval, a
   assert scope.approved_paths == (first, second)
   ```
 
-- [ ] Write the mounted `test_keyboard_can_review_full_paths_and_confirm_at_80_by_24`. Use a named workspace with zero bindings. Verify initial neutral focus, empty selection, complete path and destination review, keyboard edits and **Allow search and read** followed by a settled receipt. Set the same assertions on a wider viewport. Exercise a picker callback that completes after Stop and confirm it cannot modify a replacement request.
-- [ ] Run both new test files and record the missing typed review or scope behavior.
-- [ ] Implement the exact host contract in the existing FIFO. Keep staged paths and directory identities host-owned. Capture the credential-free route at review, including its base path, and require that exact route and binding at resolution. Admit scope only for the foreground primary attempt. An explicit deny closes further expansion. Cancellation, timeout, and Stop retire their pending decisions with their actual outcome. Use token-backed standard folder and action controls. Keep the card on channels able to present and settle the reviewed selection.
-- [ ] Run the approval tests and the existing approval scope journeys. Commit the reusable scoped review before enabling live search.
+- [x] Write the mounted `test_keyboard_can_review_full_paths_and_confirm_at_80_by_24`. Use a named workspace with zero bindings. Verify initial neutral focus, empty selection, complete path and destination review, keyboard edits and **Allow search and read** followed by a settled receipt. Set the same assertions on a wider viewport. Exercise a picker callback that completes after Stop and confirm it cannot modify a replacement request.
+- [x] Run both new test files and record the missing typed review or scope behavior.
+- [x] Implement the exact host contract in the existing FIFO. Keep staged paths and directory identities host-owned. Capture the credential-free route at review, including its base path, and require that exact route and binding at resolution. Admit scope only for the foreground primary attempt. An explicit deny closes further expansion. Cancellation, timeout, and Stop retire their pending decisions with their actual outcome. Use token-backed standard folder and action controls. Keep the card on channels able to present and settle the reviewed selection.
+- [x] Run the approval tests and the existing approval scope journeys. Commit the reusable scoped review before enabling live search.
 
   ```sh
   .venv/bin/python -m pytest -q Tests/Chat/test_console_external_file_approval.py Tests/UI/test_console_folder_access_review.py Tests/Chat/test_console_approval_scope_journeys.py
