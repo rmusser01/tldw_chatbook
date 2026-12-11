@@ -3,6 +3,7 @@
 import sqlite3
 from dataclasses import asdict
 from pathlib import Path
+from threading import Event
 from types import MappingProxyType
 
 from rich.text import Text
@@ -119,7 +120,21 @@ class BackupRestoreScreen(Screen):
         self._requested_backup_operation = None
         self._requested_restore_operation = None
         self._restore_review_codes_seen = ()
+        # Codes Review listed itself (TASK-34100.16.1.3), not after a failure.
+        self._reviewed_restore_codes = ()
+        # Their ticks, kept for the next rebuild of that list (review r2).
+        self._reviewed_restore_ticks = frozenset()
+        # Code review item 5: the revision whose Review is still running, and
+        # the cancel its credential pass watches; _invalidate sets it.
+        self._restore_review_running = None
+        self._restore_review_cancel = None
+        # The revision whose "Checking which credentials…" line is showing
+        # (re-review M1): only that check is reported as stopped.
+        self._restore_review_checking_revision = None
         self._restore_retention_accepted = False
+        # Personal Context locked cases ticked before Review's own list
+        # replaced them (TASK-34100.16.1.3 review r1).
+        self._restore_locks_accepted = ()
         self._safety_scope_seen = ()
         # TASK-40309: reviewed fetch-folder members to delete before planning.
         self._fetch_removal = ()
@@ -1593,6 +1608,16 @@ class BackupRestoreScreen(Screen):
 
     def _invalidate(self):
         self._revision += 1
+        if self._restore_review_cancel is not None:
+            # The Review this revision belonged to is void: stop its
+            # credential pass between copies (code review item 5).
+            self._restore_review_cancel.set()
+            self._restore_review_cancel = None
+        if self._restore_review_checking_revision == self._revision - 1:
+            # Its "Checking which credentials…" line no longer holds; a form
+            # edit says why (_form_changed), other invalidations say nothing.
+            self._restore_review_checking_revision = None
+            self.query_one("#backup-restore-preview", Static).update("")
         self._preview = self._reviewed = None
         self._fetch_removal = ()
         self.query_one("#backup-remove-plugin-downloads", Button).display = False
@@ -1631,7 +1656,21 @@ class BackupRestoreScreen(Screen):
                 ("backup-target-config", "backup-restore-data-")
             ):
                 self._restore_group_requirements = None
+            # Re-review M1: an edit stops a Review in flight. Only a running
+            # credential check is named as such.
+            stopped = self._restore_review_running == self._revision
+            checking = stopped and (
+                self._restore_review_checking_revision == self._revision
+            )
             self._invalidate()
+            if stopped:
+                self.query_one("#backup-restore-preview", Static).update(
+                    "Stopped checking credentials because the form changed. "
+                    "Choose Review restore again."
+                    if checking
+                    else "Review stopped because the form changed. "
+                    "Choose Review restore again."
+                )
             self._sync_replacement_host()
             if event.control.id == "backup-source":
                 self._clear_inspection(dismiss_current=True)
@@ -1683,7 +1722,10 @@ class BackupRestoreScreen(Screen):
         """A rollback omission belongs to the unchanged replacement choices."""
         self._requested_restore_operation = None
         self._restore_review_codes_seen = ()
+        self._reviewed_restore_codes = ()
+        self._reviewed_restore_ticks = frozenset()
         self._restore_retention_accepted = False
+        self._restore_locks_accepted = ()
         self.query_one("#backup-restore-credential-review").display = False
         for box in self.query(".backup-acknowledge-restore-credential"):
             box.value = False
@@ -2123,6 +2165,124 @@ class BackupRestoreScreen(Screen):
                 )
             )
 
+    async def _show_reviewed_restore_credentials(self, revision, credentials):
+        """List Review's credential findings, before anything is written.
+
+        TASK-34100.16.1.3: each row names the credential (kind, purpose and
+        server or service, never its value) under its cause. A tick reads
+        back as an acknowledgement on the next Review, as the after-failure
+        review's do. Ticks survive a Review that finds the same credentials,
+        and since review r2 (vr2-N1) a rebuilt list keeps the ticks of the
+        credentials it still lists; a cause with several rows gets one
+        control that ticks them all.
+        """
+        codes = credentials.codes
+        area = self.query_one("#backup-restore-credential-review", Vertical)
+        mounted = self._reviewed_restore_boxes(area)
+        if (
+            codes
+            and codes == self._reviewed_restore_codes == self._restore_review_codes_seen
+            and set(mounted) == set(codes)
+        ):
+            return
+        if not codes:
+            if (
+                self._reviewed_restore_codes
+                and self._restore_review_codes_seen == self._reviewed_restore_codes
+            ):
+                await area.remove_children()
+                area.display = False
+                self._restore_review_codes_seen = ()
+            self._reviewed_restore_codes = ()
+            self._reviewed_restore_ticks = frozenset()
+            return
+        if mounted:
+            # Only ticks the last recorded list still reads back carry over.
+            self._reviewed_restore_ticks = frozenset(
+                name
+                for name, ticked in mounted.items()
+                if ticked and name in self._restore_review_codes_seen
+            )
+        kept = self._reviewed_restore_ticks
+        # Review r2 (cr2-F1): the codes are recorded only once their boxes are
+        # mounted. Recorded before the await below, a revision bump during it
+        # (a rollback-password keystroke, or a second Review) left the area
+        # empty with the codes kept, and every later Review returned early:
+        # nothing to tick, Start held for good. The ticks wait in
+        # ``_reviewed_restore_ticks`` for the next rebuild.
+        self._reviewed_restore_codes = self._restore_review_codes_seen = ()
+        await area.remove_children()
+        if not self.is_mounted or revision != self._revision:
+            return
+        area.display = True
+        widgets = [
+            Static(
+                # Review r1: Replace reviews in recovery mode, where none of
+                # these causes can be fixed, so the only way on is to check.
+                "Before replacing anything, the safety copy was checked: it cannot "
+                "keep these credentials, and nothing has been changed yet. The "
+                "replacement goes ahead only once each one is checked: check each "
+                "to replace without it (Check all ticks every row under a cause), "
+                "then choose Review restore again.",
+                markup=False,
+            )
+        ]
+        causes = {}
+        for row in credentials.rows:
+            causes.setdefault((row.code.split(":", 1)[0], row.cause), []).append(row)
+        for (code, cause), listed in causes.items():
+            # The cause with its code, as the screen's other refusals show one.
+            widgets.append(Static(f"{cause} ({code})", markup=False))
+            if len(listed) > 1:
+                widgets.append(
+                    Button(
+                        Text(f"Check all {len(listed)} listed under this cause"),
+                        name=code,
+                        classes="backup-acknowledge-restore-cause "
+                        "backup-restore-screen-button",
+                    )
+                )
+            widgets.extend(
+                Checkbox(
+                    Text("Replace without: " + row.label),
+                    value=row.code in kept,
+                    name=row.code,
+                    classes="backup-acknowledge-restore-credential",
+                )
+                for row in listed
+            )
+        await area.mount(*widgets)
+        if (
+            self.is_mounted
+            and area.display
+            and set(self._reviewed_restore_boxes(area)) == set(codes)
+        ):
+            self._reviewed_restore_codes = self._restore_review_codes_seen = codes
+
+    @staticmethod
+    def _reviewed_restore_boxes(area):
+        """Each mounted acknowledgement box's code and whether it is ticked."""
+        return {
+            box.name: box.value
+            for box in area.query(".backup-acknowledge-restore-credential")
+        }
+
+    @on(Button.Pressed, ".backup-acknowledge-restore-cause")
+    def _check_restore_cause(self, event):
+        """Tick every row Review lists under one cause (review r2, vr2-N1).
+
+        Like ticking each row, this acknowledges nothing until the next
+        Review reads the ticks back; Start stays held until then.
+        """
+        cause = event.button.name
+        for box in self.query(".backup-acknowledge-restore-credential"):
+            if (
+                box.name in self._reviewed_restore_codes
+                and box.name.split(":", 1)[0] == cause
+                and not box.disabled
+            ):
+                box.value = True
+
     async def _show_restore_credential_review(
         self, operation, codes, *, installs_keys=False
     ):
@@ -2460,6 +2620,10 @@ class BackupRestoreScreen(Screen):
     def _review_restore(self):
         if self._inspection_id is None:
             return
+        if self._restore_review_running == self._revision:
+            # Code review item 5: nothing changed since this Review started,
+            # and it is still running; a second one would only repeat it.
+            return
         data_groups = self.query_one(
             "#backup-restore-data", BackupDataGroupSelector
         ).selection()
@@ -2542,7 +2706,34 @@ class BackupRestoreScreen(Screen):
             )
         elif mode == "replace" and self._restore_retention_accepted:
             acknowledged = (*acknowledged, _RETAINED_CREDENTIAL_REVIEW)
+        locked = tuple(
+            code
+            for code in self._restore_review_codes_seen
+            if code.startswith(_PERSONAL_CONTEXT_LOCKED)
+        )
+        if locked:
+            self._restore_locks_accepted = tuple(
+                code for code in acknowledged if code in locked
+            )
+        else:
+            # TASK-34100.16.1.3 review r1: Review's credential list replaces
+            # the locked cases' boxes; their ticks carry on, as an accepted
+            # retention does, so the two lists cannot undo each other.
+            acknowledged = (
+                *acknowledged,
+                *(
+                    code
+                    for code in self._restore_locks_accepted
+                    if code not in acknowledged
+                ),
+            )
         self._invalidate()
+        cancel = self._restore_review_cancel = Event()
+        self._restore_review_running = self._revision
+        # Re-review M1: no earlier Review's text stays under this one.
+        self.query_one("#backup-restore-preview", Static).update(
+            "Reviewing the restore…"
+        )
         self._preview_restore(
             self.app,
             self._revision,
@@ -2561,6 +2752,7 @@ class BackupRestoreScreen(Screen):
             ),
             data_groups,
             None if displayed_groups is None else tuple(sorted(displayed_groups)),
+            cancel=cancel,
         )
 
     @work(exclusive=True, thread=True, group="backup-restore-preview")
@@ -2577,6 +2769,40 @@ class BackupRestoreScreen(Screen):
         safety_scope,
         data_groups=None,
         displayed_groups=None,
+        cancel=None,
+    ):
+        try:
+            self._preview_restore_body(
+                app,
+                revision,
+                inspection,
+                mode,
+                destinations,
+                names,
+                target,
+                acknowledged,
+                safety_scope,
+                data_groups,
+                displayed_groups,
+                cancel,
+            )
+        finally:
+            self._deliver(app, self._restore_review_finished, revision)
+
+    def _preview_restore_body(
+        self,
+        app,
+        revision,
+        inspection,
+        mode,
+        destinations,
+        names,
+        target,
+        acknowledged,
+        safety_scope,
+        data_groups,
+        displayed_groups,
+        cancel,
     ):
         from tldw_chatbook.Plugins.backup import FetchRemovalRequired
 
@@ -2599,8 +2825,7 @@ class BackupRestoreScreen(Screen):
                         app, self._restore_requirements_ready, revision, requirements
                     )
                     return
-            plan = self.service.preview_restore(
-                inspection,
+            choices = dict(
                 mode=mode,
                 profile_bases=destinations[0],
                 external_destinations=destinations[1],
@@ -2612,11 +2837,36 @@ class BackupRestoreScreen(Screen):
                 safety_scope=safety_scope,
                 data_groups=data_groups,
             )
+            plan = self.service.preview_restore(inspection, **choices)
             availability = (
                 self.service.replacement_capability(plan)
                 if plan.mode == "replace"
                 else None
             )
+            credentials = None
+            if availability is not None and availability[0]:
+                # TASK-34100.16.1.3: what the safety copy cannot keep, found
+                # now, before Confirm writes any journal.
+                # Code review item 5: say so while the pass copies files,
+                # and let a voided Review stop it.
+                self._deliver(app, self._restore_review_checking, revision)
+                plan, credentials = self.service.review_restore_credentials(
+                    inspection, plan, cancel=cancel, **choices
+                )
+                availability = self.service.replacement_capability(plan)
+                if availability[0] and credentials.unavailable is None:
+                    # The safety copy's own rule: acknowledgements must equal
+                    # what Review found, so ticks left from a Review whose
+                    # list changed hold Start too (review r1).
+                    from tldw_chatbook.Backup_Recovery.credential_review import (
+                        acknowledgement_issue,
+                    )
+
+                    disagreement = acknowledgement_issue(
+                        credentials.found, plan.acknowledged_credential_issues
+                    )
+                    if disagreement is not None:
+                        availability = (False, disagreement)
         except FetchRemovalRequired as error:
             self._deliver(app, self._fetch_removal_ready, revision, error.members)
         except (OSError, ValueError, RuntimeError) as error:
@@ -2624,7 +2874,28 @@ class BackupRestoreScreen(Screen):
                 app, self._restore_ready, revision, None, self.service.issue_code(error)
             )
         else:
-            self._deliver(app, self._restore_ready, revision, plan, None, availability)
+            self._deliver(
+                app, self._restore_ready, revision, plan, None, availability, credentials
+            )
+
+    def _restore_review_checking(self, revision):
+        """Show that Review is checking credentials (code review item 5)."""
+        if not self.is_mounted or revision != self._revision:
+            return
+        self._restore_review_checking_revision = revision
+        self.query_one("#backup-restore-preview", Static).update(
+            "Checking which credentials the safety copy can keep. Nothing is "
+            "changed: private copies of the files that hold credentials are read, "
+            "which can take a while for a large chat database. Editing the form "
+            "stops the check."
+        )
+
+    def _restore_review_finished(self, revision):
+        """Allow a new Review once this one has ended (code review item 5)."""
+        if self._restore_review_running == revision:
+            self._restore_review_running = None
+        if self._restore_review_checking_revision == revision:
+            self._restore_review_checking_revision = None
 
     def _fetch_removal_ready(self, revision, members):
         """List newer plugin download folders and what removing them deletes."""
@@ -2696,9 +2967,14 @@ class BackupRestoreScreen(Screen):
         )
         self.query_one("#backup-restore-preview", Static).update("\n".join(rows))
 
-    async def _restore_ready(self, revision, plan, issue, availability=None):
+    async def _restore_ready(
+        self, revision, plan, issue, availability=None, credentials=None
+    ):
         if not self.is_mounted or revision != self._revision:
             return
+        if self._restore_review_checking_revision == revision:
+            # The preview is about to show this Review's outcome instead.
+            self._restore_review_checking_revision = None
         if plan is None:
             self._restore_availability = None
             self.query_one("#backup-restore-preview", Static).update(
@@ -2803,10 +3079,30 @@ class BackupRestoreScreen(Screen):
         rows.extend(
             f"Additional safety-copy source: {key}" for key in plan.safety_scope
         )
+        named = {row.code: row.label for row in credentials.rows} if credentials else {}
+        settled = set(credentials.settled) if credentials else set()
         rows.extend(
-            f"Acknowledged safety-copy credential omission: {issue}"
+            f"Acknowledged safety-copy credential omission: {named.get(issue, issue)}"
             for issue in plan.acknowledged_credential_issues
+            if issue not in settled
         )
+        if settled:
+            # Review r2 (vr2-N1): a working keychain answered "nothing stored"
+            # for these, so there is nothing to keep and nothing to tick.
+            rows.append(
+                f"Credentials with nothing stored to keep: {len(settled)}"
+                " (acknowledged for you)"
+            )
+        if credentials is not None and credentials.rows:
+            rows.append(
+                f"Credentials the safety copy cannot keep: {len(credentials.rows)}"
+                " (listed above the plan)"
+            )
+        if credentials is not None and credentials.unavailable is not None:
+            rows.append(
+                self.service.issue_message("rollback_credential_review_unavailable")
+                + f" ({credentials.unavailable})"
+            )
         rows.extend(
             f"Metadata: {key}: {old} → {new}" for key, old, new in plan.metadata
         )
@@ -2822,6 +3118,8 @@ class BackupRestoreScreen(Screen):
         self.query_one("#backup-start-restore", Button).disabled = (
             availability is not None and not availability[0]
         )
+        if credentials is not None:
+            await self._show_reviewed_restore_credentials(revision, credentials)
         if (
             availability == (False, "rollback_dependency_selection_required")
             and choices

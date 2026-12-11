@@ -1629,6 +1629,10 @@ MINIMUM_FILES = 3214
 MINIMUM_FILES = 3215
 # TASK-34100.5 code review item 3 (2026-12-10): register the 'no reply' recovery-action file.
 MINIMUM_FILES = 3216
+# TASK-34100.16.1.3 (g12): register Tests/UI/test_backup_restore_reviewed_credentials.py,
+# Review restore's Replace credential list. Re-counted after rebasing onto dev
+# 2d96ebe5ab (g06 merged); the floor is the measured entry count.
+MINIMUM_FILES = 3217
 def read_census(path: Path) -> list[str]:
     """Read the census, dropping comments and blank lines.
 

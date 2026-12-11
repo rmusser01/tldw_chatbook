@@ -247,6 +247,8 @@ gh run view <run-id> --json jobs --jq '.jobs[].steps[] | select(.conclusion=="sk
 
 "Same red as dev" describes only the first failing step. Fix a red on dev in its own PR against dev. A fix carried inside a feature branch leaves dev red for everyone else, and the next branch fixes it differently.
 
+**Addendum (TASK-34100.16.1.3 review r2, 2026-12-03): the same skip happens inside one test.** The branch changed what `test_backup_restore_end_to_end.py[encrypted_credentials]` asserts about the credential material. That node is red on dev (ad28584637) at an earlier `db.agent_runs` preview assertion, so the changed assertions never ran: two review rounds recorded them only as "not executed here". Running the node once with just that earlier assertion disabled locally, and the line restored with an Edit afterwards, ran them: the node passed in 95.6 s, and the flow's own count of observed captures proved the changed block executed. When an assertion you change sits behind an inherited red, disable only that red for one local run, check that your block executed, record the run as such, and file the inherited red (here TASK-34100.16.1.11).
+
 ## A strict xfail that accepts any AssertionError stayed XFAIL after its defect was fixed (TASK-42659, 2026-11-27)
 
 **Incident.** `test_completed_pair_history_gate_meets_large_history_thresholds` is `xfail(strict=True, raises=AssertionError)` on TASK-36510 (eight locator columns with no leading index), and perf-guard's comment says its XPASS will announce the fix. Schema v88 (PR #3781) added those indexes, and the node still reported XFAIL. The same PR added a locator, so the gate's own consistency check in `_locator_distribution` raised `AssertionError("completed-pair baseline distribution drifted")` before any measurement. `--runxfail` on dev c0a999302f showed that error, not a scan. With the split repaired, the gate's report had `scan_count == 0` in 3 of 3 local runs, and the node failed only at its own stale count pin (`assert 31 == 30`).
@@ -847,6 +849,8 @@ Three traps cost a run each while finding it:
 **Incident.** A head run and a base run over the same 99 `Tests/Backup_Recovery` and `Tests/Notes` files, each `-n 4`, wrote 8.1 GB and 8.9 GB of pytest temp in about 25 minutes. The volume reached 179 MB free. Both runs died with `OSError: [Errno 28]` and printed no summary, so neither comparison existed. The Bash tool failed too: it could not open its own output file until space was freed. Pytest keeps its last three basetemps, and backup fixtures leave read-only directories its cleanup cannot delete.
 
 **What to do.** Check free space first with `diskutil info / | grep 'Container Free'`, not `df`, which reported a false "disk full" on this APFS volume on 2026-11-18 while the container had 57.7 GB free. Run one backup suite at a time with `--basetemp=<scratch dir>`, then delete that directory afterwards with `chmod -R u+w` before `rm -rf`. For the base comparison, rerun only the head's failing test ids on base, not the whole list.
+
+**Addendum (TASK-34100.16.1.3 review r2, 2026-12-03 and 2026-12-10): a single full-directory run fills it too; keep only failing tests' temp.** One `Tests/Backup_Recovery` run (388 files, `-n 4`) died on 2026-12-03 at "No space left on device" with no summary, on a disk shared with other sessions. On 2026-12-10 the rerun had written 4.3 GB of basetemp by 10%. Restarted with `-o tmp_path_retention_policy=failed`, which makes pytest delete each passing test's `tmp_path` as soon as the test ends, it peaked at about 0.6 GB and finished (2 h 45 m). Module- and session-scoped `tmp_path_factory` directories are not deleted this way. Caveat: a later `-n 4` run of 74 files with the same option had one worker's basetemp turn "Operation not permitted", and every later `tmp_path` on that worker errored (170 errors). Rerunning those ids cleared them, so read a wall of `E` on one worker as one cascade, not 170 failures.
 
 ## Publish custody before an eager callback can reenter (TASK-41177, 2026-11-23)
 
@@ -27623,3 +27627,46 @@ selector after `build_css.py`; claim a shared token in the split exactly (the
 Roleplay split's `input--placeholder` is the precedent) and keep every such
 selector anchored to the screen, as `Tests/UI/test_css_generated_comments.py`
 now checks for the Library split.
+
+## A Review-time read of live SQLite touches `-shm` and invalidates the reviewed restore plan (TASK-34100.16.1.3, 2026-12-03)
+
+**Incident.** Review restore gained a credential pass for Replace that captures
+the credential-bearing originals under a native maintenance session, as Create
+backup does. Its first form called `MaintenanceSession._discover_capture_inventory`
+with the default live discovery reads. Those open live WAL databases read-only,
+which creates or touches their `-shm`/`-wal` sidecars. A `restore_plan`
+fingerprint observes those paths (and classifies a `sqlite.transient` row as
+retire or preserve by whether the sidecar exists), so the next Confirm failed
+`target_changed`, and re-planning moved rows between `retire` and `preserve`.
+The in-process service test passed; a scratch probe that diffed
+`restore_plan._observed` before and after the pass named the three `-shm`
+files, and the real f9 workflow test refused Review with `target_changed`.
+
+**What to do.** A read that runs between Review and Confirm must not open live
+SQLite: pass `private_sqlite=True` (bounded private copies, the existing
+`_DiscoveryScope` mode) and re-plan with the same choices afterwards, refusing a
+plan that changed in anything but its fingerprint. To check, diff
+`_observed(path)` for every `_paths(plan)` entry before and after the new step.
+
+## A Review-time copy of a later check drifts on inputs fresh-profile fixtures never have (TASK-34100.16.1.3 review r1, 2026-12-03)
+
+**Incident.** Replace's Review gained a credential pass that predicts the
+codes the safety copy reports after its journal. The safety copy rejects any
+acknowledged set that is not exactly equal, so the two have to agree. Review
+rebuilt the safety copy's list of originals from the plan by hand and left
+out one input: the target folders a Replace keeps in place. Files beneath
+those folders lost their folder-relative metadata, and two metadata-dependent
+branches of the credential pass changed their answer: a legacy retrieval
+definition read as unsupported, and a skills `trust/` file lost its
+disclosure. Every test passed, and so did the live run, because a fresh
+profile has no file inside such a folder. A reviewer's probe with one
+`rag_profiles/custom_profiles.json` reproduced `recovery_required`.
+
+**What to do.** When one stage predicts another, call the later stage's own
+selection function and feed it the earlier stage's inputs (here
+`replacement._rollback_original_selection`). Do not re-derive the selection
+by reading it. Then test the prediction on a profile that holds data in every
+kind of input the selection distinguishes. The check that proves the
+prediction is end to end: acknowledge exactly what was predicted and require
+the later stage to pass. That is stronger than comparing two lists you built
+yourself.

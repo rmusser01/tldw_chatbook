@@ -5,8 +5,9 @@ import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import dataclass
+from dataclasses import replace as dc_replace
 from pathlib import Path
-from threading import Event, RLock
+from threading import Event, Lock, RLock
 from types import MappingProxyType
 from uuid import uuid4
 
@@ -209,6 +210,19 @@ _ISSUE_MESSAGES = {
     ),
     "restore_setup_parent_required": "Choose an existing private Files needing setup directory outside profile and recovery storage. Restored files will remain inactive there.",
     "isolated_destination_parent_overlaps_control": "Choose a folder beneath a separate private restore directory, outside recovery control storage.",
+    # TASK-34100.16.1.2: tokenizers have one folder every profile shares.
+    # Review r2 (cr2-N2): restore runs on Windows too, so the requirement is
+    # stated for every platform and the POSIX command is labelled as such.
+    "isolated_tokenizer_folder_required": (
+        "This backup includes custom tokenizers. They restore into the folder all "
+        "profiles share, ~/.config/tldw_cli/tokenizers (on Windows, "
+        "%USERPROFILE%\\.config\\tldw_cli\\tokenizers), which must already exist, "
+        "be empty, and be accessible only to your user account. Create that "
+        "folder with access for your account only (if it holds tokenizers, move "
+        "them elsewhere first), then review restore again. On macOS and Linux: "
+        "mkdir -m 700 ~/.config/tldw_cli/tokenizers, or chmod 700 it if it is "
+        "already there and empty."
+    ),
     "private_destination_parent_required": "Choose a restore folder beneath a private directory owned by your user, with access limited to you.",
     "invalid_config_shape": "Choose a valid profile backup; these configuration tables cannot be restored. Manual extraction can recover the saved files.",
     "config_profile_unverified": "Choose a backup with a verified profile identity, or use manual extraction for its saved files.",
@@ -324,7 +338,100 @@ _ISSUE_MESSAGES = {
         "Personal Context's link keys are left out: the device wrapping key, staged "
         "integrity keys and dataset staging keys stay in this device's keyring."
     ),
+    # TASK-34100.16.1.3: what Replace's safety copy cannot keep, told at
+    # Review restore before anything is written, one cause per code.
+    "rollback_credential_review_required": (
+        "The safety copy cannot keep some credentials, and nothing has been "
+        "changed yet. Each one is listed with its cause above the plan, and the "
+        "replacement goes ahead only once each is checked: check each to replace "
+        "without it, then choose Review restore again."
+    ),
+    "rollback_credential_review_changed": (
+        "What the safety copy cannot keep changed since you checked the list, and "
+        "nothing has been changed yet. Check what is listed above the plan now, "
+        "then choose Review restore again."
+    ),
+    "rollback_credential_review_unavailable": (
+        "Credentials could not be checked before replacement. The safety copy "
+        "checks them when you confirm, and stops before replacing anything if it "
+        "cannot keep one you have not reviewed."
+    ),
 }
+
+
+# TASK-34100.16.1.3: the cause Review restore shows above each credential a
+# Replace safety copy cannot keep, one per code prefix. Kept apart from
+# _ISSUE_MESSAGES on purpose (code review item 1): that table is also
+# issue_code's allowlist, and several of these codes are raised bare elsewhere
+# (credential_processing_unavailable from exclude-mode publication, which an
+# isolated restore with no safety copy reaches; credential_unlock_required
+# from config decryption), where the safety-copy wording would be wrong.
+_CREDENTIAL_ROW_CAUSES = MappingProxyType(
+    {
+        "credential_keychain_unavailable": (
+            "No secure system keychain is available here: recovery mode runs without "
+            "one, as does a null or plaintext keyring backend. So the safety copy "
+            "cannot read or keep this value. The restore does not change the keychain "
+            "entry itself; only a later rollback could not bring this value back."
+        ),
+        "credential_missing": (
+            "Nothing is stored for it in the keychain, so there is nothing to keep."
+        ),
+        # Review r1: Replace reviews in recovery mode, which opens no secure
+        # keychain and cannot unlock settings encryption, so neither cause below
+        # promises a fix the user cannot make there.
+        "credential_unreadable": (
+            "It could not be read: the keychain refused it, or what is stored is not "
+            "in the expected form or no longer matches the setting that refers to "
+            "it. So the safety copy cannot keep it."
+        ),
+        "credential_unlock_required": (
+            "It is encrypted with your settings password, which is not unlocked in "
+            "this recovery session, so the safety copy cannot read it."
+        ),
+        "credential_manual_recovery_required": (
+            "The safety copy keeps it encrypted, but after a rollback you enter it "
+            "again yourself."
+        ),
+        "credential_format_unreadable": (
+            "A settings file could not be read for credentials. Its contents are "
+            "kept; keychain values it refers to are not."
+        ),
+        "credential_skill_trust_manual_unlock_required": (
+            "Skill trust keys live only in the keychain cache; after a rollback the "
+            "trust store asks you to unlock it again."
+        ),
+        "credential_rag_definition_format_unsupported": (
+            "A retrieval definition has a format the safety copy cannot check for "
+            "credentials, so any it holds are not kept."
+        ),
+        # Code review item 2: an MCP target whose auth_reference names a kind
+        # the safety copy does not handle.
+        "credential_scope_unsupported": (
+            "An MCP server setting refers to a kind of credential the safety copy "
+            "does not support, so it is not kept."
+        ),
+        "credential_connection_format_unsupported": (
+            "A connection file has a format the safety copy cannot check, so "
+            "credentials it names are not kept."
+        ),
+        "credential_processing_unavailable": (
+            "The safety copy could not check credentials, so none are kept."
+        ),
+    }
+)
+
+
+def credential_row_cause(code: str) -> str:
+    """Review's wording for why one listed credential cannot be kept.
+
+    Args:
+        code: The issue code's prefix, such as ``credential_keychain_unavailable``.
+
+    Returns:
+        The row cause; an unknown code falls back to ``issue_message``.
+    """
+    return _CREDENTIAL_ROW_CAUSES.get(code) or issue_message(code)
 
 
 def _verify_personal_context(service, operation, plan) -> None:
@@ -494,6 +601,19 @@ def issue_code(error: Exception, *, kind: str = "") -> str:
     return "backup_operation_failed"
 
 
+def _reviewed_plan_key(plan):
+    """The plan digest Review's credential findings belong to.
+
+    Acknowledgements are left out: they change nothing the safety copy can
+    keep, and every Review after the first carries different ones (review r2,
+    cr2-N3). Everything else in the digest (target fingerprint, paths,
+    safety scope, groups) can, so any change there is a different plan.
+    """
+    from .publication import _plan_digest
+
+    return _plan_digest(dc_replace(plan, acknowledged_credential_issues=()))
+
+
 class RecoveryService:
     """Views observe this worker; closing a view never cancels its operation.
 
@@ -519,6 +639,11 @@ class RecoveryService:
         self._archives = {}
         self._workspaces = {}
         self._retained_workspaces = set()
+        # Review-time credential findings (TASK-34100.16.1.3), keyed by
+        # ``_reviewed_plan_key``.
+        self._credential_reviews = {}
+        # One credential pass at a time (code review item 5).
+        self._credential_review_lock = Lock()
 
     def _update(self, operation, **changes):
         with self._lock:
@@ -872,6 +997,96 @@ class RecoveryService:
             return None
         return resolve_archive_groups(doc, data_groups, target=target)
 
+    def review_restore_credentials(self, inspection_id, plan, *, cancel=None, **choices):
+        """List what a Replace safety copy cannot keep, before any journal.
+
+        TASK-34100.16.1.3: runs the safety copy's own credential pass on
+        private copies in this inspection's workspace, writing no journal,
+        operation or pending record. Discovery and the owners' captures read
+        the profile through private copies, so the pass should leave the
+        target's fingerprint as it was; the plan is still reviewed again with
+        the same ``choices`` and returned refreshed, and a plan that changed
+        in any other way than its fingerprint is refused as
+        ``target_changed``. The findings are kept for that refreshed plan, and
+        ``start_restore`` refuses it until every one is acknowledged. The
+        safety copy still refuses any omission the plan does not acknowledge.
+
+        Review r2 (cr2-N3): the findings are reused, with no new pass, while
+        the plan is unchanged apart from its acknowledgements, which change
+        nothing the safety copy can keep. A changed target, selection or
+        safety scope is a different plan and runs the pass again.
+
+        Review r2 (vr2-N1): credentials a working keychain answered "nothing
+        stored" for (``CredentialReview.settled``) are not listed; the
+        returned plan acknowledges them itself, so the safety copy's equality
+        check still holds and later rollback is unchanged.
+
+        Returns:
+            The refreshed plan and the ``CredentialReview``.
+        """
+        from .credential_review import CredentialReview, review_rollback_credentials
+
+        # Code review item 5: one pass at a time. The pass copies every
+        # credential-bearing original under a 60 s maintenance lease, so a
+        # second pass alongside it would only wait for that lease. A caller that
+        # arrives while the same plan is being checked waits, then reuses the
+        # result from the cache; one whose review was already cancelled (the
+        # screen voided it) runs nothing.
+        with self._credential_review_lock:
+            if cancel is not None and cancel.is_set():
+                raise InterruptedError("cancelled")
+            # Code review item 6, timing. Findings are keyed by the plan the
+            # pass read, so a target that changed while the pass ran (its
+            # refreshed fingerprint differs) is checked again on the next
+            # Review instead of reusing the old content's findings. Two short
+            # windows remain: start_restore looks findings up by the refreshed
+            # plan, so in that case it finds none; and on a hit, a settled-only
+            # re-preview can return a plan whose fingerprint moved without
+            # re-caching. In recovery mode nothing else writes the profile, so
+            # both windows are milliseconds wide, and in each the safety copy's
+            # own equality check (after the journal) is still the backstop.
+            key = _reviewed_plan_key(plan)
+            with self._lock:
+                review = self._credential_reviews.get(key)
+            ran = review is None
+            if ran:
+                with self._lock:
+                    work, _ = self._workspaces[inspection_id]
+                try:
+                    review = review_rollback_credentials(
+                        plan, staging_parent=work, cancel=cancel
+                    )
+                except InterruptedError:
+                    raise
+                except Exception as error:  # noqa: BLE001 - only a bounded code leaves
+                    # The pass needs a discoverable profile: a damaged config
+                    # (which Replace may still recover) cannot be discovered.
+                    # Review goes on, and the safety copy's own check remains the
+                    # backstop.
+                    review = CredentialReview((), unavailable=self.issue_code(error))
+            acknowledged = tuple(
+                sorted({*plan.acknowledged_credential_issues, *review.settled})
+            )
+            refreshed = plan
+            if ran or acknowledged != plan.acknowledged_credential_issues:
+                refreshed = self.preview_restore(
+                    inspection_id,
+                    **{**choices, "acknowledged_credential_issues": acknowledged},
+                )
+                if (
+                    dc_replace(
+                        refreshed,
+                        target_fingerprint=plan.target_fingerprint,
+                        acknowledged_credential_issues=plan.acknowledged_credential_issues,
+                    )
+                    != plan
+                ):
+                    raise ValueError("target_changed")
+            if ran and review.unavailable is None:
+                with self._lock:
+                    self._credential_reviews[key] = review
+        return refreshed, review
+
     def preview_restore(self, inspection_id, **choices):
         from .destinations import (
             check_config_destinations,
@@ -982,6 +1197,20 @@ class RecoveryService:
             if not available:
                 raise ValueError(reason)
             require_rollback_password(rollback_password)
+            with self._lock:
+                reviewed = self._credential_reviews.get(_reviewed_plan_key(plan))
+            # TASK-34100.16.1.3: acknowledgements that differ from what Review
+            # found (an omission not acknowledged, or one it no longer lists)
+            # are refused here, before any journal exists, instead of after it
+            # as the safety copy's equality check would.
+            if reviewed is not None:
+                from .credential_review import acknowledgement_issue
+
+                disagreement = acknowledgement_issue(
+                    reviewed.found, plan.acknowledged_credential_issues
+                )
+                if disagreement is not None:
+                    raise ValueError(disagreement)
         elif plan.mode != "isolated":
             raise ValueError("invalid_restore_mode")
 

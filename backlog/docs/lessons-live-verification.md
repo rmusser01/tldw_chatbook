@@ -5476,6 +5476,25 @@ exception at `issue_code` in the real app before you guess. Probes outside the
 app hit different fences. Never print the recorded text raw if credentials
 could be in it.
 
+**Addendum (TASK-34100.16.1.3, 2026-12-03): two places the recorder goes blind.**
+Replace restore needs **Continue in recovery mode**, and that re-exec
+(`recovery_restart.restart` → `isolated_restore._launch_environment`) keeps
+only an allowlist of variables. It dropped the recorder's own env switches, so
+a wrapper installed from the `tldw-cli` entry recorded nothing in the
+recovery process that actually ran the replacement. The same allowlist forces
+`PYTHON_KEYRING_BACKEND` to the null keyring and sets `PYTHONPATH` to the
+running code's root, so provenance survives (the editable install never takes
+over) and the real keychain is never opened in recovery mode. What worked: a
+`sitecustomize.py` at the root of a throwaway base worktree (it is on that
+`PYTHONPATH`), switched on by the scratch `HOME` path instead of an env var.
+Second, a Replace that stops for credential review raises a
+`CaptureReviewRequired` subclass, and `RecoveryService._start` records it as
+`review_issues` without calling `issue_code`, so wrapping `issue_code` sees
+nothing. The cause sat one level down, swallowed by `_capture_record`'s broad
+`except`; wrapping `credentials._credential_store` caught
+`CredentialStoreUnavailable` 21 times (evidence `g12v6-L3/07`). Record at the
+raise site that the broad `except` hides, not only at `issue_code`.
+
 ## The provider recovery guard refuses work on the UI loop that runs fine on a thread
 
 **TASK-34100.6, 2026-10-04.** Console's 'Get started' card had a designed local-server

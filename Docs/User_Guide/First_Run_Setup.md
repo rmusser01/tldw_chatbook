@@ -918,14 +918,19 @@ machine's own default profile.
 
 **Known problems:**
 
-- Restoring as an isolated profile stops at **Review restore** with
-  "Choose a folder beneath a separate private restore directory, outside
-  recovery control storage." (`isolated_destination_parent_overlaps_control`),
-  whichever folder you choose, when the backup carries custom tokenizers.
-  A backup carries them when the old profile has a
-  `~/.config/tldw_cli/tokenizers` folder: tokenizers you added, or an empty
-  folder that earlier versions created the first time Console opened. Carry
-  config.toml and the data folder as described above instead.
+- Custom tokenizers restore into the one folder every profile shares,
+  `~/.config/tldw_cli/tokenizers`, and an isolated restore does not create
+  it. When the backup carries tokenizers you added, **Review restore** stops
+  with "This backup includes custom tokenizers…"
+  (`isolated_tokenizer_folder_required`) until that folder exists, is empty
+  and only your user account can open it. On Windows the folder is
+  `%USERPROFILE%\.config\tldw_cli\tokenizers`. Create it with access for your
+  account only (if it holds tokenizers, move them elsewhere first), then
+  choose **Review restore** again. On macOS and Linux that is
+  `mkdir -m 700 ~/.config/tldw_cli/tokenizers`, or `chmod 700` it if it is
+  already there and empty. An empty tokenizers folder, which earlier
+  versions created the first time Console opened, has nothing to restore and
+  is skipped.
 - Do not remove a folder that a backup has included, such as that tokenizers
   folder, or the private folder you restored an isolated profile into, such
   as `~/chatbook-restores`. Backups and restores register the folders they
@@ -935,11 +940,36 @@ machine's own default profile.
   and chatbook will not start ("Recovery required:
   storage_admission_unavailable", then the missing path). Create the folder
   again, empty, and they work again.
-- **Replace selected stored data** has stopped at `recovery_required`
-  (`credential_unreadable`) after a Review that listed no credential
-  problems, and the next launch opened only recovery mode. **Abort untouched
-  replacement** under **Recovery copies** leaves the profile as it was;
-  restore as an isolated profile instead.
+- **Replace selected stored data** first saves an encrypted safety copy of
+  what it replaces, with the keychain values that data uses. **Review
+  restore** lists each credential that copy cannot keep, by name, under its
+  cause, and shows "Availability: unavailable
+  (rollback_credential_review_required)". To find them, Review reads private
+  copies of the files that hold credentials, and the plan area shows
+  "Checking which credentials the safety copy can keep…" while it does. The
+  first Review can take a while on a large chat database (later Reviews of
+  the same plan reuse the result), and editing the form stops it. Replace
+  runs in recovery mode,
+  which never opens a secure system keychain, so keychain-held credentials
+  are listed under "No secure system keychain is available here…
+  (credential_keychain_unavailable)": the safety copy cannot keep them, but
+  the restore does not change the keychain entries themselves, so only a
+  later rollback could not bring those values back. None of the listed
+  causes can be fixed from recovery mode, so **Confirm reviewed restore**
+  stays disabled until you tick each one ("Replace without: …") and choose
+  **Review restore** again. A cause with several rows has **Check all N
+  listed under this cause**, which ticks them all; a fresh profile lists
+  about twenty under the keychain cause. If the list changes between two
+  reviews, ticks for credentials still listed are kept. When new rows
+  appear, Review shows `rollback_credential_review_required` until you tick
+  them and choose **Review restore** again. When rows only dropped out,
+  Review shows `rollback_credential_review_changed`, and choosing **Review
+  restore** again settles it. If Review says
+  credentials could not be checked before replacement (a damaged
+  config.toml, for example), the safety copy checks them when you confirm and
+  can still stop at `recovery_required`: **Abort untouched replacement**
+  under **Recovery copies** leaves the profile as it was, and the credentials
+  it lists can then be ticked before you review again.
 
 In the Create backup form, the line just above the buttons says why
 **Create backup** is disabled: "Create backup unlocks after a successful
