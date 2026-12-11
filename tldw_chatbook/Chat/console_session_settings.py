@@ -2770,10 +2770,10 @@ def provider_left_at_shipped_default(
     """Whether the user never set this provider up (TASK-33005.6 AC#3 ruling).
 
     Every loaded profile carries the shipped template's ``[api_settings.*]``
-    tables, so having a table proves nothing (``has_usable_chat_provider``
-    refuses template endpoints for the same reason); a table that still
-    equals the template's does. A ``custom-ep:`` registry entry is always the
-    user's own.
+    tables, so having a table proves nothing (the setup offer's question in
+    ``has_usable_chat_provider`` refuses template endpoints); a table that
+    still equals the template's does. A ``custom-ep:`` registry entry is
+    always the user's own.
 
     Args:
         app_config: The live configuration snapshot.

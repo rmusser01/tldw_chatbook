@@ -360,8 +360,9 @@ class TestBehaviourDeltas:
         ``api_url``/``api_base_url`` from the table named exactly like
         chat_defaults' provider. MLX-LM saves a host and port instead
         (TASK-41145), and local_llm's table is ``[api_settings.local-llm]``,
-        so dev read ✗ right after the wizard's own save; the predicate reads
-        the save's provenance record and ticks."""
+        so dev read ✗ right after the wizard's own save. The Summary's
+        one-provider question is Console readiness's verdict, which is Ready
+        for both (in every shape, not only after a save), so it ticks."""
         config = _template()
         draft = ProviderSetupDraft(
             provider=provider,
@@ -554,7 +555,7 @@ class TestLegacyKeylessDefault:
         """The keyless llama.cpp server never ticks a keyed default."""
         config = _legacy_keyless_default()
         config["first_run"] = {"setup_started": True}
-        config["chat_defaults"]["provider"] = "OpenAI"  # the template's, keyless
+        config["chat_defaults"]["provider"] = "OpenAI"  # the template's default, no key
 
         assert _provider_row(config, {}).ok is False
 
