@@ -83,6 +83,11 @@ FRAME_TRANSIENT_ROWS = 7
 #: before its first layout): its top padding, the heading, a two-row intro
 #: and the filter row (re-review 2, item 2; re-review 3, item 2).
 PROVIDER_HEAD_FALLBACK_ROWS = 5
+#: The class of a line above Provider's list that comes and goes within a
+#: visit: the found-engine banner ("✓ Using the … server found at …").
+#: Provider's top makes room for it after the clamp to the other steps' top,
+#: so the list stays put when it shows (re-review 4, item 2).
+ABOVE_LIST_LINE_CLASS = "setup-detected-banner"
 #: From 30 rows up to (not including) this many, the regular tier's Summary
 #: is compact too: one-row exits without spacing rows (review r2 R2-4,
 #: coordinator ruling C). 120x40 keeps its spaced exits.
@@ -599,11 +604,8 @@ class SetupStepViewport(Container):
         choices = _shown_provider_list(step)
         provider = choices is not None
         if step is not None and choices is not None:
-            top = provider_top(
-                available,
-                self.screen.size.height,
-                self._provider_fixed_rows(step, choices),
-            )
+            fixed, above = self._provider_fixed_rows(step, choices)
+            top = provider_top(available, self.screen.size.height, fixed, above)
         else:
             top = max(0, (available - TALL_PANEL_CAP_ROWS) // 2)
         if top != self._top:
@@ -741,7 +743,7 @@ class SetupStepViewport(Container):
             return None
         return rows + (below or 0)
 
-    def _provider_fixed_rows(self, step: Widget, choices: Widget) -> int:
+    def _provider_fixed_rows(self, step: Widget, choices: Widget) -> tuple[int, int]:
         """Every row of the Provider panel but its list and a picked section.
 
         The frame's permanent chrome (:meth:`_chrome_rows`; never a line that
@@ -749,21 +751,27 @@ class SetupStepViewport(Container):
         the panel's current width (:meth:`_provider_head_rows`). None of it
         changes with a pick or a status line, so neither does the top (re-
         review 2, item 2: a fixed 42-row reserve, measured at 260 columns,
-        left llama.cpp's section 2 rows short at 80x100).
+        left llama.cpp's section 2 rows short at 80x100). The found-engine
+        banner is counted apart (:data:`ABOVE_LIST_LINE_CLASS`), so the top
+        can make room for it after its clamp (re-review 4, item 2).
 
         Args:
             step: The shown Provider step.
             choices: Its provider list.
 
         Returns:
-            The rows, frame included.
+            The rows without the banner, frame included, and the rows the
+            banner takes while it shows.
         """
         head = self._provider_head_rows(step, choices)
-        if head is None:
-            head = PROVIDER_HEAD_FALLBACK_ROWS
-        return self._chrome_rows() + head
+        resting = self._provider_head_rows(step, choices, with_banner=False)
+        if head is None or resting is None:
+            return self._chrome_rows() + PROVIDER_HEAD_FALLBACK_ROWS, 0
+        return self._chrome_rows() + resting, head - resting
 
-    def _provider_head_rows(self, step: Widget, choices: Widget) -> int | None:
+    def _provider_head_rows(
+        self, step: Widget, choices: Widget, *, with_banner: bool = True
+    ) -> int | None:
         """The Provider step's rows above its list, at the panel's width now.
 
         The step's padding and each container's gutter on the way down to
@@ -780,6 +788,7 @@ class SetupStepViewport(Container):
         Args:
             step: The Provider step, shown or about to be.
             choices: Its provider list.
+            with_banner: False leaves the found-engine banner out.
 
         Returns:
             The rows, or None while the viewport has no width.
@@ -806,7 +815,10 @@ class SetupStepViewport(Container):
             # on the way to the list, or the list itself.
             previous: int | None = None
             for sibling in parent.children:
-                if sibling is not below and not sibling.display:
+                shown = sibling.display and (
+                    with_banner or not sibling.has_class(ABOVE_LIST_LINE_CLASS)
+                )
+                if sibling is not below and not shown:
                     continue
                 gap = sibling.styles.margin
                 rows += gap.top if previous is None else max(previous, gap.top)
@@ -953,7 +965,9 @@ class SetupStepViewport(Container):
             choices.styles.max_height = rows
 
 
-def provider_top(available: int, terminal_rows: int, fixed_rows: int) -> int:
+def provider_top(
+    available: int, terminal_rows: int, fixed_rows: int, banner_rows: int = 0
+) -> int:
     """Provider's pinned top in the tall tier; no pick ever changes it.
 
     As low as the panel can start while still leaving room for the rows it
@@ -967,13 +981,17 @@ def provider_top(available: int, terminal_rows: int, fixed_rows: int) -> int:
     a full 50-row panel would sit centred: dev's list grows with the
     terminal faster than that does, so on very tall terminals Provider
     started lower than every other step (re-review 2, item 1). The cap only
-    adds room below the panel.
+    adds room below the panel. The found-engine banner's rows come off after
+    that cap: inside it, the clamp swallowed them and the list moved down
+    under a double-click on very tall terminals (re-review 4, item 2).
 
     Args:
         available: Rows above the bottom hints row.
         terminal_rows: The terminal's height (dev's list is 40% of it).
-        fixed_rows: Every panel row but the list and a picked section: the
-            frame, the step's padding and what sits above the list.
+        fixed_rows: Every panel row but the list, a picked section and the
+            found-engine banner: the frame, the step's padding and what else
+            sits above the list.
+        banner_rows: The rows the found-engine banner takes while it shows.
 
     Returns:
         The panel's top row.
@@ -987,7 +1005,7 @@ def provider_top(available: int, terminal_rows: int, fixed_rows: int) -> int:
         + FRAME_TRANSIENT_ROWS
     )
     other_steps_top = (available - TALL_PANEL_CAP_ROWS) // 2
-    return max(0, min(available - reserve, other_steps_top))
+    return max(0, min(available - reserve, other_steps_top) - banner_rows)
 
 
 def _box_rows(widget: Widget, width: int, viewport: Size) -> int:
