@@ -27615,3 +27615,26 @@ selector after `build_css.py`; claim a shared token in the split exactly (the
 Roleplay split's `input--placeholder` is the precedent) and keep every such
 selector anchored to the screen, as `Tests/UI/test_css_generated_comments.py`
 now checks for the Library split.
+
+## `run_test` already waits for a screen pushed synchronously from `on_mount`, so a fixed pause there guards nothing until the push is deferred (TASK-34100.8.1, 2026-12-11)
+
+**Incident.** TASK-34100.8.1 set out to replace the post-mount `pause(0.2)` calls in `TestComposeCrashPolicy` (`Tests/Wizards/test_first_run_setup_wizard.py`), which looked like flake guards. `_HostApp.on_mount` calls `push_screen` without awaiting it, but a probe found the wizard's container already mounted when the test received its pilot. The reason is that `run_test` waits for the app-ready event and then for `Pilot._wait_for_screen()` (Textual 8.2.8, `app.py:2203-2208`), and that call waits until every pump on the current screen has drained. With the container's Mount handlers slowed by 0.3 s, dev's class still passed 31/31. So the pauses were redundant, not guards.
+
+7f96474577 replaced them with `_mounted_setup_container`, which polls `is_mounted`. Review round r1 then found that the helper returned on its first check (1-2 ms), so no run had exercised its wait. Code review r2 built a harness that deferred the push by 0.5 s with `set_timer` in `on_mount`, so `run_test` handed over the pilot before the wizard was on screen:
+- dev's `pause(0.2)` plus `query_one` failed 20 of the class's 31 tests, every one with `NoMatches: No nodes match 'SetupWizardContainer'`;
+- the helper passed 31/31, waiting 1.07-1.37 s per call;
+- cut down to an existence-only wait, the helper returned unmounted containers, and the three mount-state tests failed.
+
+The same review found that `_until` returns silently at its 5 s bound, so the helper could hand back an unmounted container. 4759bd8c5f made it assert `is_mounted`.
+
+**What to do.** Before calling a fixed pause after `run_test` a flake guard, check how the screen arrives:
+- A screen pushed synchronously in `on_mount` is mounted before `run_test` yields, so a pause there adds nothing.
+- A push deferred past `on_mount` (the harness used `set_timer`) is not waited for, so a fixed pause there is a race.
+
+In both cases, wait on the state you assert, and make the wait fail at its bound instead of returning. To prove the wait does anything, run it under a harness that defers the push: with a synchronous push it returns on its first check.
+
+## A negative control that stays green may never have reached the line it mutated (TASK-34100.8.1 NC9, 2026-12-11)
+
+**Incident.** TASK-34100.8.1's NC9 had to show that the external-dismiss tests in `TestComposeCrashPolicy` catch a failure action that keeps acting after the wizard is dismissed from outside. The first mutation edited only the final `return` of `_failure_action_is_current` (`UI/Wizards/FirstRunSetupWizard.py`), cutting it down to the running, identity and not-finalized checks. All three tests stayed green, which read as "the new result poll is vacuous". In fact the control was vacuous. After the external dismiss, the screen checks at the top of the function raise inside its `try`, and its `except Exception: return False` returned before execution reached the edited `return`. Rewritten as an early return at the top of the function, the mutation turned all three red: retry replaced the step, and manual and later called `_dismiss_screen`. 2e054237c2 recorded both attempts in the task notes.
+
+**What to do.** Before reading a green negative control as "this test cannot fail", show that the mutated line ran: log or count from inside the mutation, or move the mutation to the function's entry. Look first at `try`/`except` blocks, guards and early returns above the edited line, because the state under test is the one most likely to take those exits. The same trap in other shapes: "A held rebuild makes later updates skip the path a test meant to cover" (TASK-37000) and "A negative control in `apply_settings_mutation_to_cli_config` misses Console's default saves" (TASK-35578).
