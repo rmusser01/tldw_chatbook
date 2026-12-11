@@ -1,11 +1,11 @@
 ---
 id: TASK-45830
 title: Fix the unlaned Console reds on dev by cause group
-status: In Progress
+status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-10 22:05'
-updated_date: '2026-12-11 06:14'
+updated_date: '2026-12-11 09:45'
 labels:
   - follow-up
   - dev-red
@@ -42,7 +42,7 @@ Each red is grouped by cause. Every group fails on dev for one of two reasons:
 - [x] #6 Stop feedback (1 node): the stop tests run on a durable send fixture, so the held stream really starts, and a run that never streams fails loudly.
 - [x] #7 Native send pump (3 nodes): a ready Send refuses when its hook owner or reader changes during state publication. The cancellation test follows the stock Send's received-intent custody task.
 - [x] #8 MCP retarget (5 nodes): a stock MCP source retargeted mid-capture is expected to refuse the capture as an owner change, and the test still fails without that refusal.
-- [ ] #9 MCP empty-maximum composition (11 nodes): six nodes are re-pinned to dev's run-start tool design (3e618d7119, c67f5c907a) and each has a negative control. Five nodes assert properties that dev's design lacks; they stay red until the owner makes a product decision (see the Round 2 notes).
+- [x] #9 MCP empty-maximum composition (11 nodes): six nodes are re-pinned to dev's run-start tool design (3e618d7119, c67f5c907a) and each has a negative control. Five nodes assert properties that dev's design lacks; they stay red until the owner makes a product decision (see the Round 2 notes). Decided 2026-12-11: three are retired as superseded, each mapped to the dev test that pins its guarantee, and the two real gaps are fixed with TASK-45831 (see Round 4).
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -60,7 +60,7 @@ Each red is grouped by cause. Every group fails on dev for one of two reasons:
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-31 of the 36 nodes are fixed: groups 1-8 (25 nodes), plus 6 of group 9's 11 MCP composition nodes, re-pinned after the owner chose option A. The other 5 group-9 nodes stay red, waiting on an owner product decision (AC #9, still open; see Round 2). Every process ran through `run.sh`. The full report is `.worktrees/_arch-sdd/fu-DRD-report.md`.
+All 36 nodes are resolved: groups 1-8 (25 nodes), plus group 9's 11 MCP composition nodes. Six of those were re-pinned after the owner chose option A (Round 2); of the other five, three are retired as superseded and two are fixed (Round 4). Every process ran through `run.sh`. The full report is `.worktrees/_arch-sdd/fu-DRD-report.md`.
 
 **Reproduced.** Plain dev 91f85e4513 with `-n 4`: 36 failed. Introducing commits were found by first-parent bisects in a separate detached worktree.
 
@@ -197,5 +197,42 @@ Other lane proposals, with serial seconds: in the report.
   - Preflight passed.
   - `ruff --select F` on the changed .py files is clean, and ruff_gate rc is 0.
   - No product code changed this round, so Tests/Architecture was not re-run.
+
+**Round 4 / AC #9 (2026-12-11).** Owner, 2026-12-11: retire 3 superseded, fix 2 real gaps with TASK-45831.
+
+- **Retired (3), superseded by dev's run-start tool design** (`console_run_start_tools`: `prepare_console_tools` + `adopt_console_preparation`; 077e5bfa09 `maximum_needs_external_catalog`). Each is mapped at the deletion site in `Tests/MCP/test_console_snapshot_source_contracts.py`.
+  - `test_empty_stock_mcp_maximum_skips_catalog_work[dispatch]` and `[preview]`. Dev's pins:
+    - `Tests/Chat/test_console_shared_tool_preparation.py::test_conditional_consumers_do_only_required_native_work[local-only|no-consumers|killed-local]`: an empty maximum gives no MCP and 0 catalog reads;
+    - `::test_shared_counts_preserve_live_and_disposable_preview`: dispatch and preview counts;
+    - `Tests/MCP/test_console_tool_preparation.py::test_external_catalog_requirement_is_conservative` and `::test_frozen_maximum_omits_only_unneeded_catalog_read`;
+    - `Tests/Chat/test_console_composition_tool_ceiling.py::test_legacy_none_and_explicit_empty_keep_their_meaning[bound1]`;
+    - `test_empty_mcp_maximum_keeps_ordinary_bounds[custom-empty-set]`.
+
+    No dev test pins wave2's zero provider constructions or zero preparations for an empty bound, because dev constructs the provider once and prepares once.
+  - `test_empty_mcp_live_clears_previous_counts`.
+    - Closest dev pin: `Tests/Chat/test_console_agent_swap.py::test_compose_mcp_provider_publishes_none_counts_when_catalog_empty`.
+    - It starts from unset counts. No dev test starts from counts a previous live run published.
+- **Fixed (2).**
+  - **custom-empty-set.**
+    - Cause: `MCPToolProvider.__init__` decided `_maximum_needs_external_catalog` from the raw input and filtered by the normalized one, so a frozenset-subclass bound needed the external read its preparation omitted, and adoption refused with `mcp_catalog_maximum_changed`.
+    - Fix: decide from the normalized `_maximum_tool_ids`, once, at the boundary every constructor shares (`console_provider_composition._compose_mcp_provider`, `PluginMCPProvider`, `Plugins/mcp_provider.py`). Its readers, `console_run_start_tools` and `hooks_v2/mcp_executor`, already read the normalized value.
+    - The node asserts adoption through an explicit `LocalKillSwitchRead` (`error is None`), and asserts no external read for the subclass. The unset/nonempty re-pins still assert one read.
+    - Consequence: dev's `test_ordinary_builtin_ceiling_preserves_custom_routes[set|frozen-subclass]` expected 1 external read for a builtin-only bound passed as a `set` or a frozenset subclass. It is re-pinned to 0, the same as `[stock]`.
+    - Negative control (raw-input decision restored): custom-empty-set, set and frozen-subclass all red.
+  - **custom catalog descriptor `[local]`.**
+    - Re-pinned from wave2's `_compose_local_provider_async`, which dev never had, to the run start's `_compose_agent_request_providers` with an empty frozen MCP maximum.
+    - Fix: `capture_run_tool_read` qualifies the shared hop with `standard_console_sources` when the frozen maximum excludes MCP, and with `standard_console_catalog_sources` otherwise.
+    - The unrelated descriptor is then neither read nor trusted, and the switch is read off the loop through the shared preparation. This is the smallest change consistent with ADR-285: the catalog descriptor is an unknown identity, and since no catalog is needed it is neither dereferenced nor admitted. `console_tool_inventory._capture_mcp_sources` already qualifies the same way.
+    - Negative control (catalog qualifier always): `[local]` red, "unrelated custom catalog property was dereferenced".
+- **Unchanged dev red:** `test_ordinary_builtin_ceiling_preserves_custom_routes[catalog-callback]` (`['builtin:…'] == []`) fails on base 17a63f1a5a and on head alike. It is listed in TASK-42575 and is not this task's.
+
+- **Round 4 verification (2026-12-11).**
+  - Branch-only nodes, each run red first: custom-empty-set; `[local]`; TASK-45831's custom params.
+  - Controls: listed above and in TASK-45831.
+  - The touched G9/TASK-45831 files and the ratchets at -n 4: 481 passed, 3 failed. The 3 are dev's own test_console_shared_tool_preparation reds (TASK-42575), and base 17a63f1a5a has the same 3.
+  - 137 covering files at -n 4 on head: 5355 passed, 148 failed, 7 errors. Every failing node was rerun on base, and none is new apart from the re-pinned ssh `[provider]` copy (see TASK-45831).
+  - Tests/Architecture serially: 1609 passed, 5 skipped, 0 failed (load 7-10).
+  - Tests/CI: 2445 passed.
+  - Preflight passed; ruff F is clean; ruff_gate rc 0.
 
 <!-- SECTION:NOTES:END -->

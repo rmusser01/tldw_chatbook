@@ -608,10 +608,18 @@ class MCPToolProvider:
         self._freeze_definition_maximum_on_compose = (
             _freeze_definition_maximum_on_compose
         )
-        # Retain the raw ceiling decision: normalization must not qualify
-        # custom or non-frozen inputs for omission of an external dependency.
+        self._maximum_tool_ids = (
+            frozenset(str(value) for value in maximum_tool_ids)
+            if maximum_tool_ids is not None
+            else None
+        )
+        # Decide from the normalized ceiling: the catalog filter and the shared
+        # preparation read that same value, so an equal custom or non-frozen
+        # input behaves like the plain frozenset (owner, 2026-12-11; TASK-45830
+        # AC #9). Deciding from the raw input made a frozenset subclass need
+        # the external read its preparation omitted, so adoption refused.
         self._maximum_needs_external_catalog = True
-        if type(maximum_tool_ids) is frozenset and controller_factory_current(
+        if self._maximum_tool_ids is not None and controller_factory_current(
             type(self)
         ):
             from tldw_chatbook.MCP import console_tool_preparation as preparation_source
@@ -619,14 +627,9 @@ class MCPToolProvider:
             if console_preparation_pipeline_current(preparation_source):
                 self._maximum_needs_external_catalog = (
                     preparation_source.hub_catalog.maximum_needs_external_catalog(
-                        maximum_tool_ids
+                        self._maximum_tool_ids
                     )
                 )
-        self._maximum_tool_ids = (
-            frozenset(str(value) for value in maximum_tool_ids)
-            if maximum_tool_ids is not None
-            else None
-        )
         self._maximum_definition_hashes = (
             {str(key): str(value) for key, value in maximum_definition_hashes.items()}
             if maximum_definition_hashes is not None

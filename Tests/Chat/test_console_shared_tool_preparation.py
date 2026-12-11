@@ -765,7 +765,13 @@ async def test_ordinary_builtin_ceiling_preserves_custom_routes(
         if kind == "catalog-callback"
         else ["builtin:tldw_chatbook::sample_builtin"]
     )
-    assert len(probe.read_threads) == (0 if kind == "stock" else 1)
+    # The ceiling is decided from the provider's normalized maximum, so a set
+    # or frozenset subclass equal to the stock bound behaves like it (owner,
+    # 2026-12-11; TASK-45830 AC #9). A custom provider or catalog route still
+    # reads the external catalog.
+    assert len(probe.read_threads) == (
+        0 if kind in {"stock", "set", "frozen-subclass"} else 1
+    )
     assert len(probe.permission_threads) == 2
     # A custom service keeps the original worker inventory route; this
     # fixture's loop-only governance declines that optional inventory.
