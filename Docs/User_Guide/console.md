@@ -1637,8 +1637,12 @@ context, and your correction lands as a plain user message. Contrast with
 `/steer`, which lets the current response finish and only influences the next
 model call. A redirect that arrives while a *tool* is executing degrades to
 steering (delivered before the next model call) rather than interrupting the
-tool. Plain **Stop** is unchanged: it ends the run, no re-run. Refusal rules
-match steering (visible notice; same 4,000-character cap).
+tool. A redirect sent before the model has started answering waits for its
+first token; if the first-token window runs out first, the turn fails with
+"no first token after N s, so the redirect could not correct this turn", and
+you send the correction again as a new message. Plain **Stop** is unchanged: it ends
+the run, no re-run. Refusal rules match steering (visible notice; same
+4,000-character cap).
 
 **Emergency stop.** `/emergency-stop` is the global brake: it holds **all**
 new agent runs and new scheduled dispatches from starting, across the whole
@@ -1779,7 +1783,8 @@ this tab's in-flight run, use **Stop**, **Ctrl+G**, or `/stop` instead.
   before giving up: an error status the provider itself sent (a 429, 401
   or 404, say) is then shown as it would have been inside the window, and
   is retried the same way. Stop, or a `/redirect` sent while the provider
-  is silent, ends those 10 seconds at once. If nothing else arrives (or a
+  is silent, ends those 10 seconds at once (after a redirect the failure
+  says the redirect could not correct this turn). If nothing else arrives (or a
   network error such as the request's own read timeout running out), the
   failure says the model may still be loading and names that setting, or
   suggests a smaller model, and the model reads "Not ready · no reply"

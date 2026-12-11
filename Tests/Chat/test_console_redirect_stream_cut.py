@@ -156,6 +156,8 @@ def test_an_uncut_primary_stream_gets_no_separator():
 # window, for a refusal already on its way. A redirect must never wait that
 # out: it was raised while the provider was silent, and dev ended the read at
 # the window. Only the primary's stream has a redirect; a child keeps its grace.
+# Review round r2 (G06V6-VR2-N1): the primary's stall is marked ``redirected``,
+# so its copy says the correction did not run; a child's never is.
 
 _WINDOW = 1.0
 _GRACE = 8.0
@@ -217,6 +219,8 @@ def test_a_redirect_during_a_silent_first_token_wait_skips_the_grace_window(
         _shutdown(loop)
 
     assert caught.value.first_token is True
+    # Review round r2: the primary's stall says a redirect ended the wait.
+    assert caught.value.redirected is ends_at_the_window
     if ends_at_the_window:
         assert elapsed < _WINDOW + 3.0, elapsed
     else:

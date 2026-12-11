@@ -23,7 +23,8 @@ consumption boundary is sufficient and does not need to see raw bytes:
   exactly as an in-window one would; with nothing in the grace window, the
   first-token stall is raised as before. Only a failure the caller counts as
   a definite outcome leaves the grace (a transport read timeout there is no
-  answer), and a caller's ``end_grace_when`` (a redirect) skips it.
+  answer), and a caller's ``end_grace_when`` (a redirect) skips it: the
+  stall then says so (``redirected``, review r2).
 
 The stall is reported as a distinct exception so callers can tell it apart from
 a network error and from a user cancel (AC#3).
@@ -66,6 +67,9 @@ class StreamStallError(RuntimeError):
         answered_late: TASK-34100.3.2 review r2: the first item did arrive,
             inside the grace window after that window, so the provider had
             started answering, too late for this turn.
+        redirected: TASK-34100.3.2 review r2: the caller's ``end_grace_when``
+            ended the grace (the Console passes its redirect probe), so the
+            correction could not run on this turn.
     """
 
     def __init__(
@@ -75,6 +79,7 @@ class StreamStallError(RuntimeError):
         *,
         first_token: bool = False,
         answered_late: bool = False,
+        redirected: bool = False,
     ) -> None:
         self.timeout_seconds = float(timeout_seconds)
         self.provider = provider
@@ -82,6 +87,8 @@ class StreamStallError(RuntimeError):
         self.first_token = bool(first_token)
         #: True when the first item came after that window, inside the grace.
         self.answered_late = self.first_token and bool(answered_late)
+        #: True when a redirect ended the grace after the first-token window.
+        self.redirected = self.first_token and bool(redirected)
         detail = f" (provider={provider})" if provider else ""
         if self.answered_late:
             message = (
@@ -90,6 +97,8 @@ class StreamStallError(RuntimeError):
         else:
             what = "no first token" if self.first_token else "no content"
             message = f"stream produced {what} for {self.timeout_seconds:g}s{detail}"
+            if self.redirected:
+                message += "; a redirect ended the wait"
         super().__init__(message)
 
 
@@ -213,6 +222,10 @@ class _Stopped(Exception):
     """The consumer's stop predicate turned true while a read was waiting."""
 
 
+class _GraceEnded(Exception):
+    """The caller's ``end_grace_when`` ended the grace window (a redirect)."""
+
+
 class _NoOutcomeInGrace(Exception):
     """Inside the grace window the read ended with no definite outcome.
 
@@ -262,11 +275,12 @@ async def _next_item(
             :class:`_NoOutcomeInGrace`. ``None``: every failure is one.
         end_grace_when: Read when ``window`` runs out and every
             :data:`STOP_POLL_SECONDS` after: once true, the grace ends at once
-            and the read times out as if it had none (review round r1: a
-            redirect never waits it out).
+            (review round r1: a redirect never waits it out) with
+            :class:`_GraceEnded`.
 
     Raises:
         _Stopped: ``should_stop()`` turned true before an item arrived.
+        _GraceEnded: ``end_grace_when()`` ended the grace (review r2).
         _NoOutcomeInGrace: After ``window``, inside ``grace``, an item
             arrived, the stream ended, or a failure ``grace_outcome`` refused.
         TimeoutError: ``window`` (plus ``grace``) passed with no item.
@@ -279,7 +293,7 @@ async def _next_item(
     def in_grace() -> bool:
         return grace > 0 and loop.time() - started > window
 
-    stopped = False
+    stopped = grace_ended = False
     try:
         async with asyncio.timeout(limit) as wait:
             poll_handle: asyncio.TimerHandle | None = None
@@ -301,8 +315,9 @@ async def _next_item(
                     poll_handle = loop.call_later(STOP_POLL_SECONDS, again, again)
 
             def end_grace(again: Callable[..., None]) -> None:
-                nonlocal grace_handle
+                nonlocal grace_handle, grace_ended
                 if end_grace_when():
+                    grace_ended = True
                     if not wait.expired():
                         wait.reschedule(loop.time())
                 else:
@@ -329,6 +344,8 @@ async def _next_item(
     except asyncio.TimeoutError:
         if stopped:
             raise _Stopped from None
+        if grace_ended:
+            raise _GraceEnded from None
         raise
     if in_grace():
         raise _NoOutcomeInGrace(answered=_starts_the_answer(item))
@@ -375,7 +392,8 @@ async def watch_content_stalls(
             item's window runs out and every :data:`STOP_POLL_SECONDS` during
             the grace; once true the grace ends at once with the first-token
             stall (the Console's: a redirect of the primary's turn, which
-            must never wait the grace out). It never shortens the window.
+            must never wait the grace out), marked ``redirected`` (review
+            r2). It never shortens the window.
         should_stop: The consumer's cancel predicate (TASK-33666). It is read
             every :data:`STOP_POLL_SECONDS` while NO item arrives, with the
             watchdog on or off; once true the stream ends as if the source
@@ -418,6 +436,13 @@ async def watch_content_stalls(
                 )
             except (StopAsyncIteration, _Stopped):
                 return
+            except _GraceEnded:
+                # Review r2 (G06V6-VR2-N1): the caller ended the grace (the
+                # Console: a redirect raised while the provider was silent).
+                # The stall says so: the correction could not run.
+                raise StreamStallError(
+                    window, provider, first_token=True, redirected=True
+                ) from None
             except _NoOutcomeInGrace as late:
                 # TASK-34100.3.2: the grace window only carries back a definite
                 # outcome already on its way; a late answer is still a stall,

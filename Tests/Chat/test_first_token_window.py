@@ -875,8 +875,12 @@ def test_the_console_grace_constant_is_short_and_bounded() -> None:
 
 # Review round r1 (G06-CR1-01): a redirect never waits out the grace window.
 # Inside the window it keeps TASK-28227's rule (the read waits for the next
-# chunk); once the window has run out, a raised redirect ends the read at once
-# with the first-token stall, as it did before the grace existed.
+# chunk); once the window has run out, a raised redirect ends the read at once.
+# Review round r2 (G06V6-VR2-N1): that stall is marked ``redirected``, so its
+# copy can say the correction did not run, instead of a bare "no first token"
+# under "Redirect sent — correcting the running turn.". (Ending it quietly, as
+# a Stop does, was tried: the call bore no response, so with trace capture on
+# the trace refuses the re-ask and the turn ends blocked with nothing said.)
 
 
 async def test_a_redirect_raised_before_the_window_ends_skips_the_grace() -> None:
@@ -893,6 +897,7 @@ async def test_a_redirect_raised_before_the_window_ends_skips_the_grace() -> Non
             pass
 
     assert caught.value.first_token is True
+    assert caught.value.redirected is True
     assert caught.value.timeout_seconds == UNIT_WINDOW
     assert time.monotonic() - started < UNIT_WINDOW + 1.5
 
@@ -912,6 +917,7 @@ async def test_a_redirect_raised_inside_the_grace_window_ends_it() -> None:
             pass
 
     assert caught.value.first_token is True
+    assert caught.value.redirected is True
     elapsed = time.monotonic() - started
     assert UNIT_WINDOW + 0.3 <= elapsed < UNIT_WINDOW + 0.3 + _watchdog.STOP_POLL_SECONDS + 1.5
 
@@ -937,6 +943,32 @@ async def test_a_redirect_never_shortens_the_window_itself() -> None:
     ]
 
     assert items == ["Hi"]
+
+
+@pytest.mark.parametrize(
+    ("provider", "reason"),
+    [
+        ("openai", "the provider hasn't started answering"),
+        ("llama_cpp", "the model may still be loading"),
+    ],
+)
+def test_a_redirect_ended_wait_says_the_correction_did_not_run(provider, reason) -> None:
+    copy = describe_stream_failure(
+        StreamStallError(5, provider=provider, first_token=True, redirected=True)
+    )
+
+    assert copy.startswith(
+        "no first token after 5 s, so the redirect could not correct this turn"
+    )
+    assert reason in copy
+    assert "Send the correction again" in copy
+    assert "chat_defaults.first_token_timeout_seconds" in copy
+    # Only a redirect-ended wait says so.
+    assert "redirect" not in describe_stream_failure(
+        StreamStallError(5, provider=provider, first_token=True)
+    )
+    # A mid-stream stall is never a redirect-ended first-token wait.
+    assert StreamStallError(5, provider, redirected=True).redirected is False
 
 
 # Review round r1 (G06-CR1-02): only a definite answer leaves the grace window.

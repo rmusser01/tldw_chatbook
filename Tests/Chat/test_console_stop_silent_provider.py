@@ -531,6 +531,59 @@ async def test_a_reply_that_starts_inside_the_grace_window_says_it_started_late(
 
 @pytest.mark.bootstrap_profile
 @pytest.mark.usefixtures("_no_backoff_sleep")
+async def test_a_redirect_while_the_provider_is_silent_says_the_correction_did_not_run(
+    tmp_path, monkeypatch
+):
+    """Review round r2 (G06V6-VR2-N1): a /redirect sent while the provider has
+    not answered ends the wait when the first-token window runs out (round r1
+    skips the grace for it). The turn read "Redirect sent — correcting the
+    running turn." and then a bare "Agent run failed: no first token after
+    N s — the provider hasn't started answering…", as if the correction had
+    run and failed. The failure now says the redirect could not correct this
+    turn and to send the correction again.
+
+    The turn still fails there: the cut call bore no response, so it is
+    ``dispatch_unknown``, and with trace capture on the trace refuses a
+    follow-up call on it (a quiet end that let the run loop re-ask was tried
+    and ended the turn blocked, saying nothing). Not retried; readiness reads
+    'no reply' (nothing arrived inside the window)."""
+    monkeypatch.setattr(
+        watchdog, "FIRST_TOKEN_OUTCOME_GRACE_SECONDS", 20.0, raising=False
+    )
+    provider = _Moonshot(60.0)  # silent for far longer than window + grace
+    async with _console(tmp_path, monkeypatch, provider, retries=0) as app:
+        task = asyncio.create_task(app.controller.submit_draft("Reply with just: hi"))
+        deadline = time.monotonic() + 30
+        # posts fills on the gateway's worker thread, not this loop.
+        while not provider.posts and time.monotonic() < deadline:  # noqa: ASYNC110
+            await asyncio.sleep(0.05)
+        assert provider.posts, "the request never reached the provider"
+        started = time.monotonic()
+        refusal = app.controller.redirect_active_run("Actually, reply with: bye")
+        assert refusal is None, refusal
+        result = await asyncio.wait_for(task, 30)
+        ended = time.monotonic() - started
+        system = [
+            message.content
+            for message in app.store.messages_for_session(app.session.id)
+            if message.role is ConsoleMessageRole.SYSTEM
+        ]
+
+    assert result.accepted
+    copy = system[-1] if system else ""
+    assert (
+        f"no first token after {WINDOW:g} s, so the redirect could not correct "
+        "this turn" in copy
+    ), system
+    assert "Send the correction again" in copy, copy
+    assert len(provider.posts) == 1
+    # The redirect ends the wait at the window, never at window + grace.
+    assert ended < WINDOW + 10, ended
+    assert CONSOLE_SEND_OUTCOMES.outcome_for("moonshot", MODEL, KEY) == "no_reply"
+
+
+@pytest.mark.bootstrap_profile
+@pytest.mark.usefixtures("_no_backoff_sleep")
 async def test_a_stop_inside_the_grace_window_ends_the_turn_at_once(
     tmp_path, monkeypatch
 ):

@@ -112,6 +112,23 @@ def describe_stream_failure(exc: BaseException) -> str:
             )
 
             local = is_self_hosted_provider(getattr(exc, "provider", None))
+            if getattr(exc, "redirected", False):
+                # TASK-34100.3.2 review r2 (G06V6-VR2-N1): a /redirect sent
+                # while the provider was silent ends the wait at the window.
+                # The turn fails there (the call bore no response, so nothing
+                # can re-ask on it); the line says the correction did not run.
+                reason = (
+                    "the model may still be loading"
+                    if local
+                    else "the provider hasn't started answering"
+                )
+                return (
+                    f"no first token after {stall_seconds:g} s, so the redirect "
+                    f"could not correct this turn — {reason}. Send the "
+                    "correction again as a new message, or wait longer by "
+                    "raising chat_defaults.first_token_timeout_seconds in "
+                    "config.toml."
+                )
             if getattr(exc, "answered_late", False):
                 # TASK-34100.3.2 review r2: the first token came inside the
                 # grace after the window. The provider had started answering
