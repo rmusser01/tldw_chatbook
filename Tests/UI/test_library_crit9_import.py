@@ -264,8 +264,14 @@ async def test_show_the_files_expands_the_members_and_collapses_again(tmp_path):
             for node in screen.query(".library-ingest-batch-header")
         ]
         assert len(headers) == len(set(headers)) == 1, headers
-        # task-32216's discipline applies to the group toggle too.
-        assert getattr(screen.focused, "id", None) == expand_id, screen.focused
+        # task-32216's discipline applies to the group toggle too. (The
+        # TASK-34000.33 structural tick fix keeps the queue's widgets, so the
+        # members show before the toggle's parked focus lands: wait for it.)
+        await _wait_for_condition(
+            pilot,
+            lambda: getattr(screen.focused, "id", None) == expand_id,
+            message=lambda: f"the toggle's focus never landed: {screen.focused!r}",
+        )
 
         screen.query_one(f"#{expand_id}", Button).press()
         await _wait_for_condition(
