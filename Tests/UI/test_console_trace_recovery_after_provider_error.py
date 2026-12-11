@@ -540,15 +540,18 @@ def search_automatically(h, *found: str | None) -> list[str]:
         ConsoleLibraryPolicyCandidate,
     )
 
-    remaining, queries = list(found), []
+    remaining, queries = [], []
+    for text in found:
+        rows = []
+        if text is not None:
+            note_id = h.database.add_note(title="Colors", content=text)
+            assert note_id is not None
+            rows.append(_row(text, note_id))
+        remaining.append(rows)
 
     async def search(query, *_args, **_kwargs):
         queries.append(query)
-        text = remaining.pop(0)
-        if text is None:
-            return {"results": []}
-        note_id = h.database.add_note(title="Colors", content=text)
-        return {"runtime_backend": "local", "results": [_row(text, note_id)]}
+        return {"runtime_backend": "local", "results": remaining.pop(0)}
 
     swap_app_aliases(
         bound_app(h.controller),

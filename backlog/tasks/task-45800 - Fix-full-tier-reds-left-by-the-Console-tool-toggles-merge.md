@@ -1,21 +1,21 @@
 ---
 id: TASK-45800
 title: Fix full-tier reds left by the Console tool-toggles merge
-status: Done
+status: In Progress
 assignee:
   - '@claude'
-created_date: '2026-12-10 18:56'
-updated_date: '2026-12-10 21:33'
+created_date: '2026-12-10T18:56:00Z'
+updated_date: '2026-12-11T00:49:51Z'
 labels:
   - ci
   - dev-red
 dependencies: []
-priority: high
 references:
   - Tests/ChaChaNotesDB/expected_table_columns.py
   - tldw_chatbook/Chat/console_tool_inventory.py
   - tldw_chatbook/UI/Console_Modules/tools_inspector_wiring.py
   - Tests/Backup_Recovery/test_console_config_sync_lifetime.py
+priority: high
 ---
 
 ## Description
@@ -37,6 +37,7 @@ The 12-10 Nightly regression (run 48514724422, dev 498a527f00) is red in four te
 - [x] #9 The fast PR lane's pinned target list matches its workflow step exactly, so both CI queue-pressure contract tests pass
 - [x] #10 Every case in `Tests/Backup_Recovery/test_console_canvas_config_order.py` passes with its assertions unchanged, and the commit that broke them is named
 - [x] #11 Every case in `Tests/Backup_Recovery/test_console_projection_config_lifetime.py` passes. Only the assertions moved by a named, intended product change are re-pinned (3e618d7119 / PR #3023 plan AC10, 638dc66611 / TASK-35610, 267413eb56 / TASK-35444). No expected list accepts either order. Each re-pinned check is shown red under a mutation of the behaviour it guards
+- [x] #12 The two UI cases reproduced by the #4065 Action logs wait for current Notes rows and use preseeded saved Library evidence without weakening their focus, retry, or persistence assertions.
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -56,6 +57,8 @@ Round 2 (2026-12-10, coordinator follow-up; second commit):
 Round 4 (2026-12-10, after the coordinator's rebase onto dev 9fc2b5ae5b, PR #4065):
 9. Add #4062's fast-lane file to `FAST_LANE_TARGETS` and diff the whole list against the workflow step (no workflow edit).
 10. Bisect the two Backup_Recovery files' failures to the breaking commit; fix the product if it regressed, or the test if it drifted, without loosening an assertion.
+
+Ready-for-review CI follow-up: wait for the resumed Notes list to settle before choosing a row, and seed Library evidence before starting a trace-retry send. Replay the affected UI files and the fast-lane target contract. No durable architecture decision changes.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -117,4 +120,6 @@ Round 5 (fifth commit; record fixes after the round-4 review `_arch-sdd/fu-DRA-r
 - **Open tasks this work covers (I2).** TASK-33620.15.1.2.2 (the four canvas reds) is closed with evidence pointing at 6d03cc8e03. TASK-33620.15.1.2.1 (the projection cases) has ACs #1 and #3 ticked and stays In Progress. Its AC #2 asks each case to go red under the held-operation mutation, and the three error cases cannot: they raise inside the projection and never reach an await. Its notes say so.
 - **Handed to the coordinator.** Neither Backup_Recovery file is in any PR lane, which is why they sat red unnoticed for about 80 and 55 days. Adding whole-file lane entries is a workflow edit, so the coordinator will add them in the lanes PR.
 - Round-5 files: `Tests/Backup_Recovery/test_console_projection_config_lifetime.py`, `Tests/CI/test_ci_queue_pressure_contract.py`, `backlog/docs/lessons-testing-evidence.md`, this task, and TASK-33620.15.1.2.1 / .2.2.
+
+Replayed all seven original commits on dev ad87944714 without changing their patches. The Notes focus test now waits for ScreenResume and the Notes row reload before pressing the new row. Automatic Library search fixtures now seed saved notes before a send and return those stored results, so fixture database writes do not happen inside the search. The two original failing nodes passed locally after the changes, and the fast-lane contract passed all 175 cases. Hosted CI and broader Linux replay are separate follow-up evidence.
 <!-- SECTION:NOTES:END -->

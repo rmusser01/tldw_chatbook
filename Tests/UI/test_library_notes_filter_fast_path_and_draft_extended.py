@@ -499,7 +499,9 @@ async def test_a_pane_key_during_a_pending_down_keeps_the_users_focus(
         # mid-redraw here).
         await _wait(
             pilot,
-            lambda: (row := _row_titled(screen, THESIS)) is not None
+            lambda: not screen._library_screen_suspended
+            and not screen._library_notes_rows_reloading(screen._notes_state)
+            and (row := _row_titled(screen, THESIS)) is not None
             and row.is_attached,
             "the tree to repaint the Thesis row after the dialog",
         )
