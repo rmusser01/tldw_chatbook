@@ -206,4 +206,6 @@ def apply_subtree_delete(
     store._bump_payload_revision(session_id)
     if plan.on_active_path:
         store._bump_conversation_context_epoch(session_id)
+    if store.on_message_subtree_deleted is not None:
+        store.on_message_subtree_deleted(session_id, tuple(plan.subtree_ids))
     return store._snapshot(message)

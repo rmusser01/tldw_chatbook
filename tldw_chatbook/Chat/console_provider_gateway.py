@@ -4147,6 +4147,13 @@ class ConsoleProviderGateway:
             response_prefill=response_prefill,
         )
 
+    async def refresh_native_continuation_identity(
+        self, resolution: ConsoleProviderResolution
+    ) -> None:
+        """Renew an expired observation without changing frozen call settings."""
+        if self._local_prefill_target(resolution).server_version is None:
+            await self._resolve_reasoning_history(resolution, self._config_provider() or {})
+
     def continuation_restore_target(
         self, resolution: ConsoleProviderResolution
     ) -> ContinuationRestoreTarget:

@@ -1,22 +1,22 @@
 ---
 id: TASK-32530
 title: Qualify native reasoning prefill and Console recovery end to end
-status: Done
+status: In Progress
 assignee:
-  - '@codex'
-created_date: '2026-09-13 03:22'
-updated_date: '2026-09-14 01:22'
+- '@codex'
+created_date: 2026-09-13 03:22
+updated_date: 2026-12-11 19:00
 labels: []
 dependencies:
-  - TASK-32521
-  - TASK-32526
-  - TASK-32527
-  - TASK-32528
-  - TASK-32529
+- TASK-32521
+- TASK-32526
+- TASK-32527
+- TASK-32528
+- TASK-32529
 documentation:
-  - Docs/superpowers/specs/2026-09-12-console-native-reasoning-prefill-design.md
-  - Docs/superpowers/plans/2026-09-12-console-native-reasoning-prefill.md
-  - backlog/decisions/159-console-native-reasoning-prefill.md
+- Docs/superpowers/specs/2026-09-12-console-native-reasoning-prefill-design.md
+- Docs/superpowers/plans/2026-09-12-console-native-reasoning-prefill.md
+- backlog/decisions/159-console-native-reasoning-prefill.md
 ---
 
 ## Description
@@ -52,6 +52,7 @@ Reason: Provider qualification uses the already accepted exact-target evidence b
 4. Refresh exact configured llama_cpp localhost9099 identity before bounded live tests. Record stream/nonstream, native boundary/echo/generated answer, tool multi-rounds when claimed, stop/retry and answer-prefix coexistence when claimed. No endpoint/model substitution, unrequested paid probe, stored credentials or automatic startup discovery.
 5. Add only proven exact-target support records and honest inventory/limitations; if no eligible target is available retain InProgress and report concrete missing target. Run targeted release slice, exchange/version/lifecycle/privacy/UI and static/token checks, not full suite. Independent spec and quality reviews, then whole-branch final review with deferred minors.
 6. Address the final whole-branch review in one focused fix wave: actual-dispatch Stop settlement, explicit durable CAS refresh, backend thinking-v2 admission and actionable helper/readiness improvements. Add regressions at real boundaries, preserve ordinary behavior, run targeted checks, then one scoped independent rereview.
+Repair the four verified regressions in pin freshness, failed-owner release, tool-round metadata expiry and whitespace echo. Rebase onto fetched dev and rerun targeted checks. ADR required: no. ADR path: backlog/decisions/159-console-native-reasoning-prefill.md. Reason: restores its existing ownership, freshness and literal-input contracts.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes

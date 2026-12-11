@@ -49,6 +49,7 @@ from tldw_chatbook.Chat.reasoning_prefill import (
     PrefillValidationError,
     require_native_prefill,
 )
+from tldw_chatbook.Chat.reasoning_prefill_state import PrefillReservationLimitError
 from tldw_chatbook.LLM_Calls.reasoning_prefill import prefill_target_from_endpoint, resolve_native_prefill
 from tldw_chatbook.Utils.input_validation import escape_markup
 
@@ -3723,6 +3724,7 @@ class ConsoleChatController:
         self.run_terminal_rows: dict[str, set[str]] = {}  # row id -> run keys (TASK-40716)
         self._preparation_outcomes: dict[str, ConsolePreparationOutcome] = {}
         self._reasoning_prefill_retry_contexts: dict[str, ConsoleTurnExecutionContext] = {}
+        self.store.on_message_subtree_deleted = self._retire_deleted_prefill_owners
         self._prepared_send_continuations: dict[str, _PreparedSendContinuation] = {}
         # TASK-34350: sends held at the compaction threshold (Ask), and the
         # held sends the user already answered (Compact and send / Send
@@ -6274,6 +6276,7 @@ class ConsoleChatController:
         use_next: bool = True,
     ) -> None:
         """Refresh local readiness before synchronous native custody begins."""
+        self.store.refresh_reasoning_prefill_for_admission(session_id)
         state = self.store.reasoning_prefill_state(session_id)
         inspection = state.inspect()
         if not (
@@ -6334,6 +6337,7 @@ class ConsoleChatController:
         """Synchronously freeze qualified native input before accepting custody."""
         if request.reasoning_prefill is not None:
             return request
+        self.store.refresh_reasoning_prefill_for_admission(request.session_id)
         state = self.store.reasoning_prefill_state(request.session_id)
         status = self.store.reasoning_prefill_pin_status(request.session_id)
         inspection = state.inspect()
@@ -6353,7 +6357,10 @@ class ConsoleChatController:
             )
         if not active:
             return request
-        snapshot = state.reserve(request.turn_id, use_next=use_next)
+        try:
+            snapshot = state.reserve(request.turn_id, use_next=use_next)
+        except PrefillReservationLimitError as exc:
+            raise PrefillUnsupportedError(str(exc)) from None
         try:
             if snapshot is None:
                 state.settle(
@@ -6458,6 +6465,17 @@ class ConsoleChatController:
             outcome="released",
             dispatched=False,
         )
+
+    def _retire_deleted_prefill_owners(
+        self, session_id: str, message_ids: tuple[str, ...]
+    ) -> None:
+        for message_id in message_ids:
+            context = self._reasoning_prefill_retry_contexts.pop(message_id, None)
+            if context is None or context.reasoning_prefill is None:
+                continue
+            self._settle_reasoning_prefill_attempt(
+                context, terminal_status="released", provider_started=False
+            )
 
     async def queue_prompt(
         self,

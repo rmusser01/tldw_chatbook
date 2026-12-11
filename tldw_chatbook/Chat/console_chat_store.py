@@ -2294,6 +2294,7 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
             int, Callable[[tuple[str, str]], None]
         ] = {}
         self._next_message_completed_subscriber_id = 1
+        self.on_message_subtree_deleted: Callable[[str, tuple[str, ...]], None] | None = None
         self._speech_preference_epochs: dict[str, int] = {}
         # Final-review fix wave (Finding 2): conversation ids whose persisted
         # ``console_agent_handoff`` metadata key is still owed a clear. The
@@ -19583,6 +19584,33 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
         status.saved_revision = state.pinned_revision
         status.save_status = "clean"
         return status
+
+    def refresh_reasoning_prefill_for_admission(self, session_id: str) -> None:
+        """Read the saved pin before selecting input for a new submission."""
+        session = self._session_or_raise(session_id)
+        status = self.reasoning_prefill_pin_status(session_id)
+        if (
+            session.persisted_conversation_id is None
+            or status.save_status in {"pending", "failed", "staged"}
+            or not self.supports_reasoning_prefill_pin(session_id)
+        ):
+            return
+        try:
+            read, version = self.persistence.read_reasoning_prefill(
+                session.persisted_conversation_id
+            )
+        except Exception:  # noqa: BLE001 - provider admission fails closed
+            status.metadata_status = "unavailable"
+            return
+        if version == status.conversation_version and read.status == status.metadata_status:
+            return
+        state = self.reasoning_prefill_state(session_id)
+        if state.pinned_value != read.value or status.metadata_status != read.status:
+            state.set_pinned(read.value)
+            self._bump_payload_revision(session_id)
+        status.metadata_status = read.status
+        status.conversation_version = version
+        status.saved_revision = state.pinned_revision
 
     async def refresh_reasoning_prefill_pin(
         self,
