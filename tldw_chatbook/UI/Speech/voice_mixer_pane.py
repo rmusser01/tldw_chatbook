@@ -218,7 +218,7 @@ class VoiceMixerPane(Vertical):
 
     async def on_mount(self) -> None:
         self._reload_store()
-        if speech_local_dependency_availability().kokoro:
+        if speech_local_dependency_availability(refresh=True).kokoro:
             self.run_worker(
                 self._check_readiness(),
                 group="voice-mixer-readiness",
