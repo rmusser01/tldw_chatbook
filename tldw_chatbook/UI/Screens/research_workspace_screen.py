@@ -338,6 +338,7 @@ class ResearchWorkspaceScreen(BaseAppScreen):
         )
         notes = self.query_one(ResearchQuickNotesSection)
         notes.sync_workspace(None)
+        self.query_one(ResearchChatRegion).sync_workspace(None, None)
         notes.show_recovery(f"Loading {data_source.value.title()} workspace notes...")
         self._start_catalog_refresh()
 
@@ -519,6 +520,7 @@ class ResearchWorkspaceScreen(BaseAppScreen):
             )
             notes = self.query_one(ResearchQuickNotesSection)
             notes.sync_workspace(None)
+            self.query_one(ResearchChatRegion).sync_workspace(None, None)
             notes.show_recovery(state.recovery.user_message)
             return
         if not state.workspaces:
@@ -537,6 +539,7 @@ class ResearchWorkspaceScreen(BaseAppScreen):
             )
             notes = self.query_one(ResearchQuickNotesSection)
             notes.sync_workspace(None)
+            self.query_one(ResearchChatRegion).sync_workspace(None, None)
             notes.show_recovery("Create a Research workspace to use Quick Notes.")
             return
 
@@ -570,6 +573,9 @@ class ResearchWorkspaceScreen(BaseAppScreen):
         overlay_capture = self.controller.capture_request()
         self._set_overlay_ref(workspace.ref)
         self.query_one(ResearchQuickNotesSection).sync_workspace(workspace.ref)
+        self.query_one(ResearchChatRegion).sync_workspace(
+            workspace.ref, getattr(self.app_instance, "chachanotes_db", None)
+        )
         self._start_sources_refresh()
         self._start_quick_notes_refresh()
         if self.overlay_store is None:
@@ -1002,6 +1008,12 @@ class ResearchWorkspaceScreen(BaseAppScreen):
             section.new_draft()
             self._quick_note_offset = 0
             self._start_quick_notes_refresh()
+
+    @on(ResearchChatRegion.SelectionChanged)
+    def select_quick_note_message(self, message: ResearchChatRegion.SelectionChanged) -> None:
+        section = self.query_one(ResearchQuickNotesSection)
+        if message.ref == section.editor_ref == self.controller.selected_ref:
+            section.select_message(message.message_id)
 
     @on(ResearchQuickNotesSection.CaptureSourcesRequested)
     def capture_quick_note_sources(

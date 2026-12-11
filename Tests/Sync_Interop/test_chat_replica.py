@@ -689,3 +689,20 @@ def test_origin_claims_are_reserved_and_cannot_create_product_or_review_rows(
         replica.hold_incoming(event, "chat_invalid_origin")
     assert replica.first_hold() is None
     assert db.get_conversation_by_id("c") is None
+
+
+def test_personal_chat_never_stages_or_blocks_on_workspace_history(db):
+    db.add_conversation(dict(id="thread", title="Private", scope_type="workspace", workspace_id="project"))
+    db.add_message(dict(id="question", conversation_id="thread", sender="user", content="Question"))
+    replica = owner(db)
+    while not replica.scan_page(limit=1):
+        pass
+    db.add_message(dict(id="answer", conversation_id="thread", sender="assistant", content="Answer"))
+    db.update_conversation("thread", {"title": "Revised"}, 1)
+    db.add_conversation(dict(id="personal", title="General"))
+    request = replica.next_request(lambda cursor: 1)
+    assert request.envelopes[0].object_id == "personal"
+    with db.transaction() as cursor:
+        assert not cursor.execute(
+            "SELECT 1 FROM chat_sync_intents WHERE object_id IN ('thread','question','answer')"
+        ).fetchone()

@@ -56,9 +56,12 @@ def _worker_connections(screen, *, content=False, prompts=False):
 def _capture(screen, purpose="bookmarks"):
     prompts = purpose in ("prompts", "prompts-review")
     sources = purpose.removesuffix("-review") == "research-workspace-sources"
+    chat = purpose.removesuffix("-review") == "research-workspace-chat"
     quick_notes = purpose.removesuffix("-review") == "research-quick-notes"
-    with _worker_connections(screen, prompts=prompts, content=sources or quick_notes):
+    with _worker_connections(screen, prompts=prompts, content=sources or quick_notes or chat):
         control = screen.app_instance.reading_bookmark_sync
+        if chat:
+            return control.capture_research_chat(review=purpose.endswith("-review"))
         if quick_notes:
             return control.capture_quick_notes(review=purpose.endswith("-review"))
         if sources:
@@ -83,13 +86,14 @@ def _run(screen, action, decision=None):
 
     from ...Sync_Interop.prompt_contract import FEATURE as prompts_feature
 
+    from ...Sync_Interop.research_chat_contract import FEATURE as chat_feature
     from ...Sync_Interop.research_quick_note_contract import FEATURE as quick_notes_feature
     from ...Sync_Interop.research_source_contract import FEATURE as sources_feature
 
     feature = getattr(getattr(action, "enrollment", None), "feature", None)
     with _worker_connections(
         screen,
-        content=isinstance(action, ReadingContentAction) or feature in (sources_feature, quick_notes_feature),
+        content=isinstance(action, ReadingContentAction) or feature in (sources_feature, quick_notes_feature, chat_feature),
         prompts=feature == prompts_feature,
     ):
         control = screen.app_instance.reading_bookmark_sync
@@ -106,15 +110,17 @@ async def open_reading_dialog(screen, purpose="bookmarks"):
     prompts = purpose in ("prompts", "prompts-review")
     workspaces = purpose in ("owned-workspaces", "owned-workspaces-review")
     sources = purpose.removesuffix("-review") == "research-workspace-sources"
+    chat = purpose.removesuffix("-review") == "research-workspace-chat"
     quick_notes = purpose.removesuffix("-review") == "research-quick-notes"
     subject = {
+        "research-workspace-chat": "workspace conversation",
         "research-quick-notes": "workspace Quick Notes",
         "research-workspace-sources": "workspace source list",
         "owned-workspaces": "workspace", "prompts": "prompt",
         "personal-collections": "personal collection",
     }.get(purpose.removesuffix("-review"), "Reading List")
     try:
-        if not (prompts or workspaces or sources or quick_notes) and getattr(screen.app_instance, "collections_capture_repository", None) is None:
+        if not (prompts or workspaces or sources or quick_notes or chat) and getattr(screen.app_instance, "collections_capture_repository", None) is None:
             screen.app_instance.ensure_collections_capture_services()
         action = await asyncio.to_thread(_capture, screen, purpose)
         if purpose == "review" or purpose.endswith("-review"):
@@ -136,6 +142,7 @@ async def open_reading_dialog(screen, purpose="bookmarks"):
     content = purpose == "content"
     enable = not action.selected
     what = {
+        "research-workspace-chat": "Research workspace Chat",
         "research-quick-notes": "Research Quick Notes",
         "research-workspace-sources": "Research workspace sources",
         "owned-workspaces": "owned workspaces",
@@ -146,9 +153,16 @@ async def open_reading_dialog(screen, purpose="bookmarks"):
     }[purpose]
     label = f"Enable {what}" if enable else f"Sync {what}"
     home = escape(action.server)
-    if quick_notes:
+    if chat:
         message = (
-            f"Share Quick Note workspace links, tags and verified source references with {home}? "
+            f"Share text conversations and messages in workspaces you own with {home}? "
+            "This includes shared workspaces. Existing access rules apply. Transfer starts on the next sync."
+            if enable else f"Exchange workspace conversations, messages, edits and deletions with {home}? "
+            "Sync Research Chat before Quick Notes that reference messages."
+        )
+    elif quick_notes:
+        message = (
+            f"Share Quick Note workspace links, tags and verified source and message references with {home}? "
             "This includes workspaces you own and share. Existing server permissions apply. Transfer starts on the next sync."
             if enable else f"Exchange Quick Note workspace links with {home}? Removing a server workspace "
             "entry keeps the Note in your library and in its other workspaces."
@@ -237,6 +251,7 @@ async def _review_dialog(screen, action, rows, *, subject="Reading List"):
         reason = row["reason"].replace("_", " ")
         kind = record.get("artifact_type") or record.get("kind") or {
             "personal collection": "collection", "prompt": "prompt", "workspace": "workspace", "workspace source list": "workspace sources",
+            "workspace conversation": "conversation",
             "workspace Quick Notes": "Quick Notes",
         }.get(subject, "bookmark")
         options.append(
@@ -274,6 +289,8 @@ async def _review_dialog(screen, action, rows, *, subject="Reading List"):
         detail += "\n\nIf two workspaces use the same name, rename one in its library and sync again."
     if not actionable and subject == "workspace source list" and not missing:
         detail += "\n\nSync the owned workspace and its Media files, then run Research workspace source sync again."
+    if not actionable and subject == "workspace conversation" and not missing:
+        detail += "\n\nCheck the owned workspace and the original conversation, then sync Research Chat again."
     if not actionable and subject == "workspace Quick Notes" and not missing:
         detail += "\n\nSync the owned workspace and its Notes. Check any linked sources or messages, then retry."
     choices = (

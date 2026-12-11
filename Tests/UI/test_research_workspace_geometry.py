@@ -12,6 +12,10 @@ from Tests.UI.consolidated_css import ConsolidatedCSSApp
 from tldw_chatbook.app import TldwCli
 
 
+# The real footer reads configuration registered during application bootstrap.
+pytestmark = pytest.mark.bootstrap_profile
+
+
 class _ProductionWorkspaceHarness(ConsolidatedCSSApp):
     CSS_PATH = TldwCli.CSS_PATH
 

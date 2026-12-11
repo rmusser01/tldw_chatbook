@@ -206,10 +206,11 @@ class ReadingSyncControl:
         from .prompt_contract import FEATURE as prompts_feature
         from .workspace_contract import FEATURE as workspace_feature
 
+        from .research_chat_contract import FEATURE as research_chat_feature
         from .research_quick_note_contract import FEATURE as quick_notes_feature
         from .research_source_contract import FEATURE as sources_feature
 
-        if feature in (workspace_feature, sources_feature, quick_notes_feature):
+        if feature in (workspace_feature, sources_feature, quick_notes_feature, research_chat_feature):
             db = getattr(self.app.workspace_registry_service, "db", None)
             if db is None:
                 raise ReadingUnavailable("The local workspace library is unavailable.")
@@ -404,6 +405,11 @@ class ReadingSyncControl:
 
         return capture_research_sources(self, review=review)
 
+    def capture_research_chat(self, *, review: bool = False):
+        from .research_chat_control import capture_research_chat
+
+        return capture_research_chat(self, review=review)
+
     def capture_quick_notes(self, *, review: bool = False):
         from .research_quick_note_control import capture_quick_notes
 
@@ -424,7 +430,7 @@ class ReadingSyncControl:
             LibraryProductAction,
             perform_library_product,
         )
-        from . import personal_collection_contract, prompt_contract, research_quick_note_contract, research_source_contract, workspace_contract
+        from . import personal_collection_contract, prompt_contract, research_chat_contract, research_quick_note_contract, research_source_contract, workspace_contract
         from ..runtime_policy.bootstrap import build_runtime_api_client
 
         content = action if isinstance(action, ReadingContentAction) else None
@@ -486,7 +492,7 @@ class ReadingSyncControl:
                     feature=content_feature if content is not None else action.feature,
                 )
                 identity = {"device_id": action.device, "dataset_id": dataset}
-                protocols = (personal_collection_contract, prompt_contract, workspace_contract, research_source_contract, research_quick_note_contract)
+                protocols = (personal_collection_contract, prompt_contract, workspace_contract, research_source_contract, research_quick_note_contract, research_chat_contract)
                 protocol = next((item for item in protocols if item.FEATURE == action.feature), None)
                 if personal is not None and protocol is None:
                     raise ReadingUnavailable("This personal library cannot use the selected exchange.")
@@ -511,6 +517,12 @@ class ReadingSyncControl:
 
                         source_owner, check = stack.enter_context(
                             research_source_owner(self, personal, selection, check)
+                        )
+                    elif protocol is research_chat_contract:
+                        from .research_chat_control import research_chat_owner
+
+                        source_owner, check = stack.enter_context(
+                            research_chat_owner(self, personal, selection, check)
                         )
                     elif protocol is research_quick_note_contract:
                         from .research_quick_note_control import quick_note_owner

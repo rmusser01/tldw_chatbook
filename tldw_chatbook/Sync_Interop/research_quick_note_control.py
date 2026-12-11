@@ -7,6 +7,11 @@ from . import manual_database_notes, workspace_contract
 from .manual_product_source import _Blocked
 from .personal_collection_control import LibraryProductAction, _selection_key
 from .reading_control import ReadingAction, ReadingUnavailable
+from .research_chat_control import (
+    ResearchChatAction,
+    capture_research_chat,
+    research_chat_owner,
+)
 from .research_quick_note_contract import FEATURE
 from .research_source_control import (
     ResearchSourceAction,
@@ -20,6 +25,7 @@ class QuickNoteAction(LibraryProductAction):
     workspace: ReadingAction | None = None
     notes_target: tuple | None = None
     sources: ResearchSourceAction | None = None
+    chat: ResearchChatAction | None = None
 
 
 def capture_quick_notes(control, *, review: bool) -> QuickNoteAction:
@@ -41,8 +47,12 @@ def capture_quick_notes(control, *, review: bool) -> QuickNoteAction:
         sources = capture_research_sources(control, review=True)
     except ReadingUnavailable:
         sources = None
+    try:
+        chat = capture_research_chat(control, review=True)
+    except ReadingUnavailable:
+        chat = None
     return QuickNoteAction(
-        action.enrollment, review, parent, preview["target"], sources
+        action.enrollment, review, parent, preview["target"], sources, chat
     )
 
 
@@ -89,6 +99,14 @@ def quick_note_owner(control, action, selection, check):
                     )
                 except ReadingUnavailable:
                     pass  # Notes without source provenance can still travel.
+            chat_owner = None
+            if action.chat is not None and action.chat.enrollment.selected == selection:
+                try:
+                    chat_owner, _ = stack.enter_context(
+                        research_chat_owner(control, action.chat, selection, check)
+                    )
+                except ReadingUnavailable:
+                    pass  # Only message references require the Chat selection.
 
             def authorized():
                 check()
@@ -107,6 +125,7 @@ def quick_note_owner(control, action, selection, check):
                     notes_scope=(parent.server, parent.principal, dataset),
                     notes_db=app.chachanotes_db,
                     source_owner=source_owner,
+                    chat_owner=chat_owner,
                 ),
                 authorized,
             )
