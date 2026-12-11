@@ -9182,6 +9182,28 @@ class LibraryNotesController:
             self._trash_deletion_sequence = sequences[event.button.id]
             self._refresh_library_deletion_progress()
 
+    def on_enrolled_notes_purged(self, note_ids: tuple[str, ...]) -> None:
+        """Retire a visible deleted Note, its Undo affordance and loaded Library rows."""
+        if not note_ids:
+            if self._library_notes_view == "trash" and getattr(
+                self._library_notes_trash, "deletion_status", ""
+            ):
+                self._refresh_library_deletion_progress()
+            return
+        if self._selected_note_id in note_ids:
+            self._reset_library_note_editor_state()
+            _sync_library_canvas(self, "notes")
+        receipt = self._library_note_delete_receipt
+        if receipt is not None and receipt.note_id in note_ids:
+            self._library_note_delete_receipt = None
+        if self._library_notes_view == "trash":
+            self._refresh_library_notes_trash()
+        self.run_worker(
+            self._refresh_library_notes_tree_in_place(),
+            exclusive=True,
+            group="library_note_purge_refresh",
+        )
+
     def _refresh_library_deletion_progress(self) -> None:
         """Refresh the receipt for an open Trash view or an empty Trash opener."""
         read_status = getattr(

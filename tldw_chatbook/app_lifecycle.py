@@ -1449,6 +1449,9 @@ class LifecycleMixin:
                 removed = await receive(db)
                 for screen in self.screen_stack:
                     refresh = getattr(screen, "on_enrolled_notes_purged", None)
+                    if refresh is None:
+                        notes = getattr(screen, "_notes_controller", None)
+                        refresh = getattr(notes, "on_enrolled_notes_purged", None)
                     if callable(refresh):
                         refresh(removed)
             except Exception:
