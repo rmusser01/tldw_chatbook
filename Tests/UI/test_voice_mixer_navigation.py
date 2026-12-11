@@ -7,16 +7,18 @@ Back button and keeps no voice-tool origin, whichever way it was opened.
 from __future__ import annotations
 
 import asyncio
+from unittest.mock import AsyncMock
 
 import pytest
 from textual.app import App
-from textual.widgets import Button, Select
+from textual.widgets import Button, Input, Select
 
 from Tests.private_profile import private_profile_test
 from Tests.UI.speech_playground_fixtures import FakeTTSService, _resolved
 from tldw_chatbook.TTS import kokoro_voice_mix_store
 from tldw_chatbook.UI.Screens.stts_screen import STTSScreen
 from tldw_chatbook.UI.Speech.speech_playground_pane import SpeechPlaygroundPane
+from tldw_chatbook.UI.Speech.speech_settings_pane import SpeechSettingsPane
 from tldw_chatbook.UI.Speech.voice_mixer_pane import (
     KokoroMixUseRequested,
     VoiceMixerPane,
@@ -216,3 +218,60 @@ async def test_use_selects_mix_in_playground(request, tts_service) -> None:
         await _wait_until(
             pilot, lambda: len(screen.query("#tts-open-voice-mixer-btn")) == 1
         )
+
+
+def _settings_ready(screen: STTSScreen) -> bool:
+    panes = list(screen.query(SpeechSettingsPane))
+    return bool(
+        panes
+        and panes[0].query("#studio-tts-model-mode #label")
+        and "Loading" not in str(screen.query_one("#studio-tts-status").render())
+    )
+
+
+@pytest.mark.asyncio
+@private_profile_test
+async def test_refused_use_leaves_playground_axes_unchanged(
+    request, tts_service
+) -> None:
+    """Cancelling the dirty-Studio leave prompt must not seed the next playground.
+
+    Discarding instead asks once, then seeds the mix and opens the playground.
+    """
+    app = _SpeechHost({"view": "settings"})
+    screen = app.screen_under_test
+
+    async with app.run_test(size=(150, 55)) as pilot:
+        await _wait_until(pilot, lambda: _settings_ready(screen))
+        pane = screen.query_one(SpeechSettingsPane)
+        pane.query_one("#studio-tts-model-mode", Select).value = "exact"
+        await pilot.pause()
+        pane.query_one("#studio-tts-model-id", Input).value = "keep-this-draft"
+        await pilot.pause()
+        assert pane.is_dirty
+        window = screen.stts_window
+        window._playground_axis_values.update(
+            {"tts-provider-select": "openai", "tts-model-select": "tts-1"}
+        )
+        before = dict(window._playground_axis_values)
+        cancel = AsyncMock(return_value="cancel")
+        pane._ask_leave_choice = cancel
+
+        window.post_message(KokoroMixUseRequested("mix:starter-grace"))
+        await _wait_until(pilot, lambda: cancel.await_count == 1)
+        await pilot.pause()
+
+        assert window.current_view == "settings"
+        assert window._playground_axis_values == before
+
+        discard = AsyncMock(return_value="discard")
+        pane._ask_leave_choice = discard
+        window.post_message(KokoroMixUseRequested("mix:starter-grace"))
+        await _wait_until(
+            pilot,
+            lambda: window.current_view == "playground" and _playground_ready(screen),
+        )
+        voice = screen.query_one("#tts-voice-select", Select)
+        await _wait_until(pilot, lambda: voice.value == "mix:starter-grace")
+        assert screen.query_one("#tts-provider-select", Select).value == "kokoro"
+        assert discard.await_count == 1

@@ -135,6 +135,9 @@ class SpeechNavigationDestination:
     label: str
     view: str
     provider_id: str | None
+    #: True for a temporary voice tool (a Back button returns to where it
+    #: was opened from); False for an ordinary view with its own rail row.
+    returns_to_origin: bool
 
 
 _SPEECH_NAVIGATION_DESTINATIONS = {
@@ -143,12 +146,14 @@ _SPEECH_NAVIGATION_DESTINATIONS = {
         "Voice Profiles",
         "profiles",
         None,
+        True,
     ),
     "voice-blends": SpeechNavigationDestination(
         "voice-blends",
         "Voice Mixer",
         "blends",
         "kokoro",
+        False,
     ),
 }
 
@@ -2371,22 +2376,10 @@ class STTSWindow(Container):
         self,
         message: SpeechDestinationRequested,
     ) -> None:
-        """Open an exact voice tool and retain its return destination.
-
-        The Voice Mixer is an ordinary view with its own rail row, so it
-        keeps no origin and gets no Back button.
-        """
+        """Open an exact voice tool, keeping its return destination if it has one."""
 
         message.stop()
         destination = resolve_speech_navigation(message.destination_id)
-        if destination.destination_id == "voice-blends":
-            self.run_worker(
-                self.request_view(destination.view),
-                group="speech-voice-tool-navigation",
-                exclusive=True,
-                exit_on_error=False,
-            )
-            return
         focused_id = getattr(self.screen.focused, "id", None)
         origin = (
             self.current_view,
@@ -2404,15 +2397,16 @@ class STTSWindow(Container):
         destination: SpeechNavigationDestination,
         origin: tuple[str, str | None],
     ) -> None:
+        kept_origin = origin if destination.returns_to_origin else None
         prior_origin = self._voice_tool_origin
         self._voice_tool_navigation_token += 1
         token = self._voice_tool_navigation_token
         self._voice_tool_back_in_progress = False
-        self._voice_tool_origin = origin
+        self._voice_tool_origin = kept_origin
         if not await self.request_view(destination.view):
             if (
                 token == self._voice_tool_navigation_token
-                and self._voice_tool_origin == origin
+                and self._voice_tool_origin == kept_origin
             ):
                 self._voice_tool_origin = prior_origin
 
@@ -2428,16 +2422,25 @@ class STTSWindow(Container):
         voice_id = getattr(message, "voice_id", None)
         if type(voice_id) is not str or not voice_id:
             return
-        self._playground_axis_values["tts-provider-select"] = "kokoro"
-        self._playground_axis_values["tts-voice-select"] = voice_id
-        # A model ID from the previous provider must not stick.
-        self._playground_axis_values.pop("tts-model-select", None)
         self.run_worker(
-            self.request_view("playground"),
+            self._use_kokoro_mix(voice_id),
             group="speech-voice-tool-navigation",
             exclusive=True,
             exit_on_error=False,
         )
+
+    async def _use_kokoro_mix(self, voice_id: str) -> None:
+        # Resolve a dirty Studio draft first: a refusal must leave the
+        # axes alone, and the seed must be in place before the switch
+        # mounts the playground. The draft is resolved by then, so
+        # request_view's own leave check passes without asking again.
+        if not await self.confirm_studio_preferences_leave():
+            return
+        self._playground_axis_values["tts-provider-select"] = "kokoro"
+        self._playground_axis_values["tts-voice-select"] = voice_id
+        # A model ID from the previous provider must not stick.
+        self._playground_axis_values.pop("tts-model-select", None)
+        await self.request_view("playground")
 
     @on(SpeechDestinationBackRequested)
     def on_speech_destination_back_requested(
