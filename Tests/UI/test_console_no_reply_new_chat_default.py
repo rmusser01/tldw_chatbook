@@ -17,9 +17,12 @@ provider rejected (401) or a model it could not find (404) is still refused.
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 import pytest
 from textual.widgets import Button, Static
 
+from Tests.private_profile import private_profile_test
 from tldw_chatbook.Chat.console_session_settings import (
     CONSOLE_SEND_OUTCOMES,
     ConsoleSessionSettings,
@@ -82,3 +85,84 @@ async def test_chat_settings_make_default_takes_a_no_reply_model(
     assert block_text.startswith("Unavailable: ") is refused
     # Neither outcome refuses the next send: Apply stays available.
     assert apply.disabled is False
+
+
+@private_profile_test
+async def test_the_cards_switcher_keeps_a_no_reply_default(request) -> None:
+    """G06-CR2-02, through the Get started card's Switch model.
+
+    New chats start on llama.cpp model-a, whose last first reply never
+    started; this chat's own pair (Ollama, no model) needs setup, so the card
+    blocks. The default still works, so the card's switcher applies the pick
+    to this chat only, writing no configuration, as it does for a Ready
+    default (``test_card_pick_applies_to_this_chat_only_while_a_new_chat_
+    default_works``)."""
+    from Tests.UI.test_console_setup_card_switcher import (
+        CONSOLE_SETUP_MODAL_ACTION_ID,
+        SAVED_LLAMA,
+        _config_bytes,
+        _console_app,
+        _drain,
+        _enter_key,
+        _focused_action,
+        _Harness,
+        _pair,
+        _scope,
+        _switcher_ready,
+        _until,
+        _wait_for_selector,
+    )
+    from tldw_chatbook.UI.Console_Modules import model_switcher
+    from tldw_chatbook.UI.Screens.chat_screen import ChatScreen
+    from tldw_chatbook.Widgets.Console.console_setup_modal import ConsoleSetupModal
+
+    app = _console_app(
+        {
+            "chat_defaults": {"provider": "llama_cpp", "model": "model-a"},
+            "api_settings.llama_cpp": {"api_url": SAVED_LLAMA, "model": "model-a"},
+            "api_settings.ollama": {"model": ""},
+        },
+        {"llama_cpp": ["model-a", "model-b"], "ollama": []},
+    )
+    harness = _Harness(app)
+    async with harness.run_test(size=(211, 44)) as pilot:
+        console = harness.screen
+        assert isinstance(console, ChatScreen)
+        await _wait_for_selector(console, pilot, "#console-setup-modal")
+        CONSOLE_SEND_OUTCOMES.record_no_reply("llama_cpp", "model-a")
+        default = console._console_default_readiness("llama_cpp", "model-a")
+        assert default.blocker == "no_reply_on_send"  # the precondition
+        store = console._ensure_console_chat_store()
+        session_id = store.active_session_id
+        store.replace_session_settings(
+            session_id,
+            replace(
+                store.session_settings(session_id),
+                provider="ollama",
+                model=None,
+                source="user",
+            ),
+        )
+        console._sync_console_transcript_guidance()
+        modal = console.query_one("#console-setup-modal", ConsoleSetupModal)
+        await _until(pilot, lambda: modal.is_blocking, "the Get started card")
+        await _focused_action(harness, console, pilot, CONSOLE_SETUP_MODAL_ACTION_ID)
+        assert model_switcher.has_working_new_chat_default(console)
+        before = _config_bytes()
+
+        await pilot.press("enter")
+        switcher = await _switcher_ready(harness, pilot)
+        assert _scope(switcher) == model_switcher.SCOPE_THIS_CHAT
+        switcher.query_one("#console-popover-find").value = ""
+        await pilot.pause()
+        row = switcher.highlighted_row()
+        assert (row.kind, row.provider, row.model) == ("pair", "llama_cpp", "model-a")
+        assert _enter_key(switcher) == "Enter apply to this chat"
+        await pilot.press("down", "enter")
+        await _until(pilot, lambda: harness.screen is console, "the switcher to close")
+        await _drain(app)
+        await _until(pilot, lambda: not modal.is_blocking, "the card to unlock")
+
+        assert _pair(console) == ("llama_cpp", "model-b")
+        # The 'no reply' default was kept: nothing was written.
+        assert _config_bytes() == before

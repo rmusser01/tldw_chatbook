@@ -1202,9 +1202,11 @@ def test_make_default_for_new_chats_takes_a_no_reply_model(outcome, refused) -> 
         assert mutation is not None
 
 
-# Review round r2 (G06-CR2-01): round r1 opened the default to a 'no reply'
-# model at the save, but Chat settings' default buttons still read "can it
-# send natively" ("Unavailable: …", Make default disabled).
+# Review round r2 (G06-CR2-01, G06-CR2-02): round r1 opened the default to a
+# 'no reply' model at the save, but two gates in front of it still read "can
+# it send natively": Chat settings' default buttons ("Unavailable: …", Make
+# default disabled) and the switcher's "is there a working new-chat default"
+# (a card or reopened list then made its pick the default over it).
 
 
 @pytest.mark.parametrize(
@@ -1229,6 +1231,29 @@ def test_chat_settings_default_actions_take_a_no_reply_model(outcome, refused) -
 
     assert copy.startswith("Unavailable: ") is refused
     assert bool(copy) is refused
+
+
+@pytest.mark.parametrize(
+    ("outcome", "working"), [(None, True), ("no_reply", True), ("404", False)]
+)
+@pytest.mark.usefixtures("_fresh_ledger")
+def test_a_no_reply_default_is_a_working_new_chat_default(outcome, working) -> None:
+    from tldw_chatbook.UI.Console_Modules.model_switcher import (
+        has_working_new_chat_default,
+    )
+
+    if outcome == "no_reply":
+        CONSOLE_SEND_OUTCOMES.record_no_reply("openai", "gpt-4o")
+    elif outcome == "404":
+        CONSOLE_SEND_OUTCOMES.record_status("openai", "gpt-4o", KEY, 404)
+    screen = SimpleNamespace(
+        _persisted_chat_defaults=lambda: {"provider": "openai", "model": "gpt-4o"},
+        _console_default_readiness=lambda provider, model: _timeout_readiness(
+            provider=provider, model=model
+        ),
+    )
+
+    assert has_working_new_chat_default(screen) is working
 
 
 @pytest.mark.usefixtures("_fresh_ledger")
