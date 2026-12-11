@@ -59,6 +59,7 @@ from tldw_chatbook.Chat.console_trace_custom_pii import (
     validate_custom_pii_rules_config,
 )
 from tldw_chatbook.Chat.console_runtime import ConsoleRuntime
+from tldw_chatbook.Chat.console_side_chat import ConsoleSideChatService, SideChatOutcome
 from tldw_chatbook.Chat.console_trace_final_values import (
     ProviderRequestShadowBundle,
     reconstruct_provider_gateway_kwargs,
@@ -1363,6 +1364,61 @@ def _self_hosted_streaming_resolution(
         execution_key=execution_key,
         streaming=True,
     )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("provider", ["custom", "llama_cpp"])
+@pytest.mark.parametrize(
+    "origin_stays_current", [True, False], ids=["current", "stale"]
+)
+async def test_side_chat_rechecks_origin_before_nonstreaming_fallback(
+    monkeypatch: pytest.MonkeyPatch, provider: str, origin_stays_current: bool
+) -> None:
+    calls: list[bool] = []
+    origin_lost = threading.Event()
+    fallback = {"choices": [{"message": {"content": "fallback answer"}}]}
+
+    def record_call(streaming: bool) -> None:
+        calls.append(streaming)
+        if streaming and not origin_stays_current:
+            origin_lost.set()
+
+    def adapter(**kwargs):
+        streaming = kwargs["streaming"]
+        record_call(streaming)
+        return iter(("data: [DONE]",)) if streaming else fallback
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        streaming = json.loads(request.content)["stream"]
+        record_call(streaming)
+        if streaming:
+            return httpx.Response(200, text="data: [DONE]\n\n")
+        return httpx.Response(200, json=fallback)
+
+    async def resolve(
+        _selection: ConsoleProviderSelection,
+    ) -> ConsoleProviderResolution:
+        execution_key = "llama_cpp" if provider == "llama_cpp" else "custom-openai-api"
+        return _self_hosted_streaming_resolution(provider, execution_key)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
+        gateway = ConsoleProviderGateway(chat_api_call_fn=adapter, http_client=client)
+        monkeypatch.setattr(gateway, "resolve_for_send", resolve)
+        items = [
+            item
+            async for item in ConsoleSideChatService(gateway).run(
+                selection_quote="quoted parent text",
+                prompt="Explain this.",
+                provider_selection=ConsoleProviderSelection(provider=provider),
+                origin_is_current=lambda: not origin_lost.is_set(),
+            )
+        ]
+
+    assert calls == ([True, False] if origin_stays_current else [True])
+    assert items[:-1] == (["fallback answer"] if origin_stays_current else [])
+    outcome = items[-1]
+    assert isinstance(outcome, SideChatOutcome)
+    assert outcome.status == ("complete" if origin_stays_current else "provider_error")
 
 
 @pytest.mark.asyncio

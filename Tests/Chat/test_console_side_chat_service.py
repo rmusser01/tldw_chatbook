@@ -12,6 +12,7 @@ import asyncio
 from dataclasses import dataclass, replace
 from typing import Any
 
+import httpx
 import pytest
 
 from tldw_chatbook.Provider_Contract import ChatProviderError
@@ -100,6 +101,7 @@ class FakeGateway:
         route,
         ephemeral,
         before_provider_dispatch,
+        before_fallback_dispatch,
     ):
         assert route is None and ephemeral
         await before_provider_dispatch()
@@ -683,30 +685,91 @@ async def test_owner_rechecked_between_context_notice_and_physical_dispatch():
 
 
 @pytest.mark.asyncio
-async def test_observed_parent_origin_restricts_changed_opening_settings():
-    original = WindowedGateway(endpoint="https://old.example/v1").resolution
+@pytest.mark.parametrize(
+    "original_endpoint",
+    ["https://old.example/v1", "https://proxy.example/tenant-a/v1"],
+)
+async def test_observed_parent_endpoint_restricts_changed_opening_settings(
+    original_endpoint,
+):
+    new_endpoint = "https://proxy.example/tenant-b/v1"
+    original = WindowedGateway(endpoint=original_endpoint).resolution
     snapshot = _capture(
         [_row("assistant", "only the old provider saw this")],
         destination=original.resolved_destination,
+        config={"api_settings": {"openai": {"api_base_url": new_endpoint}}},
     )
-    gate = WindowedGateway()
+    gate = WindowedGateway(endpoint=new_endpoint)
     items = await collect(
         ConsoleSideChatService(gate), **default_run_kwargs(snapshot=snapshot)
     )
     assert "0 parent messages" in items[0].summary
-    assert len(gate.messages[0].messages_payload) == 1
+    assert [row["content"] for row in gate.messages[0].messages_payload] == [
+        "Explain this\n\nSelected text:\nthe quoted transcript text"
+    ]
 
 
 @pytest.mark.asyncio
-async def test_custom_endpoint_identity_includes_the_registry_entry(monkeypatch):
+@pytest.mark.parametrize(
+    ("family", "endpoint"),
+    [
+        ("openai_compatible", "https://proxy.example/v1"),
+        ("llama_cpp", "http://127.0.0.1:9099"),
+    ],
+)
+async def test_custom_endpoint_identity_includes_the_observed_registry_entry(
+    monkeypatch, family, endpoint
+):
     config = {
         "custom_endpoints": {
             slug: {
                 "display_name": slug,
-                "family": "openai_compatible",
-                "base_url": "https://proxy.example/v1",
+                "family": family,
+                "base_url": endpoint,
             }
             for slug in ["first", "second"]
+        }
+    }
+    transport = httpx.MockTransport(
+        lambda _request: httpx.Response(200, json={"data": [{"id": "custom-model"}]})
+    )
+    async with httpx.AsyncClient(transport=transport) as client:
+        gateway = ConsoleProviderGateway(
+            config_provider=lambda: config, environ={}, http_client=client
+        )
+        monkeypatch.setattr(
+            gateway, "_schedule_context_window_refresh", lambda _target: None
+        )
+        selected = ConsoleProviderSelection(
+            provider="custom-ep:first", explicit_model="custom-model"
+        )
+        original = await gateway.resolve_for_send(selected)
+        assert original.ready
+        snapshot = _capture(
+            [_row("user", "private")],
+            parent=selected,
+            destination=original.resolved_destination,
+            config=config,
+        )
+        assert snapshot.allows(original)
+        other = await gateway.resolve_for_send(
+            replace(selected, provider="custom-ep:second")
+        )
+        assert other.ready and original.base_url == other.base_url
+        assert not snapshot.allows(other)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("has_observed_destination", [True, False])
+async def test_qwencloud_history_accepts_a_configured_full_request_url(
+    monkeypatch, has_observed_destination
+):
+    config = {
+        "api_settings": {
+            "qwencloud": {
+                "api_key": "test",
+                "api_base_url": "https://proxy.example/compatible-mode/v1/chat/completions",
+            }
         }
     }
     gateway = ConsoleProviderGateway(config_provider=lambda: config, environ={})
@@ -714,17 +777,23 @@ async def test_custom_endpoint_identity_includes_the_registry_entry(monkeypatch)
         gateway, "_schedule_context_window_refresh", lambda _target: None
     )
     selected = ConsoleProviderSelection(
-        provider="custom-ep:first", explicit_model="custom-model"
+        provider="qwencloud", explicit_model="qwen-plus"
     )
-    snapshot = _capture([_row("user", "private")], parent=selected, config=config)
-    original = await gateway.resolve_for_send(selected)
-    assert original.ready and snapshot.allows(original)
-    other = await gateway.resolve_for_send(
-        replace(selected, provider="custom-ep:second")
-    )
-    assert other.ready and original.base_url == other.base_url
-    assert not snapshot.allows(other)
-    await gateway.aclose()
+    try:
+        resolution = await gateway.resolve_for_send(selected)
+        assert resolution.ready
+        assert resolution.base_url == "https://proxy.example/compatible-mode/v1"
+        snapshot = _capture(
+            [_row("user", "parent context")],
+            parent=selected,
+            destination=(
+                resolution.resolved_destination if has_observed_destination else None
+            ),
+            config=config,
+        )
+        assert snapshot.allows(resolution)
+    finally:
+        await gateway.aclose()
 
 
 @pytest.mark.asyncio

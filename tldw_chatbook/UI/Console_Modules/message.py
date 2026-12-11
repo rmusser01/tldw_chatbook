@@ -2339,7 +2339,7 @@ class ConsoleMessageController:
 
         Args:
             note_id: Exact identifier returned by Notes creation.
-            destination_current: Optional captured authority check for a later retry.
+            destination_current: Captured authority check for dispatch and retry.
 
         Returns:
             Whether the navigation request was accepted for dispatch.
@@ -2388,6 +2388,9 @@ class ConsoleMessageController:
                     TAB_LIBRARY,
                     {LIBRARY_NAV_CONTEXT_NOTE_ID: note_id},
                     on_completion=completed,
+                    is_current=(
+                        source_is_current if destination_current is not None else None
+                    ),
                 )
             )
         )
@@ -2459,24 +2462,33 @@ class ConsoleMessageController:
 
         Args:
             note_id: Id of the note created by the capture.
-            current: Optional source guard after the user confirms a retry.
+            current: Optional source guard for confirming and dispatching a retry.
         """
         from ...Constants import LIBRARY_NAV_CONTEXT_NOTE_ID, TAB_LIBRARY
         from ...Widgets.confirmation_dialog import ConfirmationDialog
         from ..Navigation.main_navigation import NavigateToScreen
 
-        def _open_note(confirmed: bool | None) -> None:
-            if not confirmed:
-                return
-            if current is not None and not current():
+        def report_retry(succeeded: bool) -> None:
+            if not succeeded:
                 self.app_instance.notify(
                     f"Note saved ({escape_markup(note_id)}). Open it in Library > Notes.",
                     severity="warning",
                 )
+
+        def _open_note(confirmed: bool | None) -> None:
+            if not confirmed:
                 return
-            self.app_instance.post_message(
-                NavigateToScreen(TAB_LIBRARY, {LIBRARY_NAV_CONTEXT_NOTE_ID: note_id})
+            if current is not None and not current():
+                report_retry(False)
+                return
+            request = NavigateToScreen(
+                TAB_LIBRARY,
+                {LIBRARY_NAV_CONTEXT_NOTE_ID: note_id},
+                is_current=current,
+                on_completion=report_retry if current is not None else None,
             )
+            if not self.app_instance.post_message(request) and current is not None:
+                request.report_completion(False)
 
         await self.push_screen(
             ConfirmationDialog(

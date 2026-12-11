@@ -23,13 +23,15 @@ def _source_stamp(screen: Any, store: Any) -> tuple[Any, ...] | None:
         return None
     app = screen.app_instance
     policy = getattr(app, "runtime_policy", None)
+    destination = session.library_destination_runtime.resolved_destination
     return (
         session_id,
         session.incarnation_id,
         session.conversation_binding_revision,
         session.ephemeral,
         session.runtime_backend,
-        session.library_destination_runtime.resolved_destination,
+        destination,
+        getattr(destination, "history_disclosure_fingerprint", ""),
         store.sync_v2_server_profile_id,
         store.sync_v2_authenticated_principal_id,
         store.sync_v2_workspace_scope,

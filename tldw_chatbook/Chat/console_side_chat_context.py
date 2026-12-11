@@ -6,7 +6,6 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from itertools import islice
 from typing import TYPE_CHECKING
-from urllib.parse import urlsplit
 
 from tldw_chatbook.Provider_Contract.thinking_blocks import (
     ThinkingEnvelopeValidationError,
@@ -17,12 +16,12 @@ from .console_chat_models import (
     ConsoleMessageRole,
     ConsoleProviderSelection,
 )
-from .llamacpp_think_filter import split_start_anchored_thinking
-from .console_project_instructions import fingerprint_provider_destination
+from .console_library_destination import fingerprint_console_provider_endpoint
 from .console_provider_endpoints import (
     console_own_table_endpoint,
     effective_provider_endpoint,
 )
+from .llamacpp_think_filter import split_start_anchored_thinking
 
 if TYPE_CHECKING:
     from .console_dispatch_checkpoint import ConsoleResolvedDestination
@@ -44,7 +43,7 @@ class SideChatSnapshot:
     omitted: bool
     parent_provider: str = ""
     endpoint_fingerprint: str = field(default="", repr=False)
-    observed_origin: str = field(default="", repr=False)
+    observed_fingerprint: str | None = field(default=None, repr=False)
 
     @property
     def summary(self) -> str:
@@ -57,34 +56,18 @@ class SideChatSnapshot:
 
     def allows(self, resolution: ConsoleProviderResolution) -> bool:
         """Require the selected adapter and its effective endpoint, including its path."""
-        provider = getattr(resolution, "selected_provider", "") or resolution.provider
-        if not self.endpoint_fingerprint or self.parent_provider != provider:
-            return False
         destination = getattr(resolution, "resolved_destination", None)
-        if destination is None or destination.endpoint_identity == "external/unknown":
+        verified = getattr(destination, "history_disclosure_fingerprint", "")
+        provider = getattr(resolution, "selected_provider", "") or resolution.provider
+        if not verified or provider != self.parent_provider:
             return False
-        if (
-            self.observed_origin
-            and destination.endpoint_identity != self.observed_origin
-        ):
+        if self.observed_fingerprint is not None:
+            return self.observed_fingerprint == verified
+        if not self.endpoint_fingerprint:
             return False
-        return self.endpoint_fingerprint == _fingerprint(
+        return self.endpoint_fingerprint == fingerprint_console_provider_endpoint(
             provider, getattr(resolution, "base_url", None)
         )
-
-
-def _fingerprint(provider: str, endpoint: str | None) -> str:
-    if not provider or not endpoint:
-        return ""
-    try:
-        target = urlsplit(endpoint)
-        # The shared fingerprint intentionally removes credentials and query
-        # parameters. Never treat a selector it removes as an equal destination.
-        if target.username is not None or target.query or target.fragment:
-            return ""
-        return fingerprint_provider_destination(provider, endpoint)
-    except ValueError:
-        return ""
 
 
 def _parent_endpoint(
@@ -109,6 +92,16 @@ def _parent_endpoint(
     effective = effective_provider_endpoint(
         identity.readiness_key, selected, settings, custom_endpoint=entry is not None
     )
+    if identity.execution_key == "qwencloud":
+        from ..LLM_Calls.qwencloud_url import (
+            QwenCloudBaseURLValidationError,
+            normalize_qwencloud_base_url,
+        )
+
+        try:
+            return normalize_qwencloud_base_url(effective)
+        except QwenCloudBaseURLValidationError:
+            return None
     return console_own_table_endpoint(
         identity.execution_key, config, effective, settings, selected
     )
@@ -194,27 +187,19 @@ def capture_side_chat_snapshot(
     provider = parent_selection.provider if parent_selection else ""
     endpoint = (
         _parent_endpoint(parent_selection, app_config or {})
-        if parent_selection
+        if parent_selection is not None and parent_destination is None
         else None
     )
-    fingerprint = _fingerprint(provider, endpoint)
-    origin = ""
-    if parent_destination is not None:
-        origin = parent_destination.endpoint_identity
-        # Some durable destinations also carry a full transport endpoint. Both
-        # identities must agree when an opening-time selection is available.
-        observed = _fingerprint(
-            parent_destination.provider, parent_destination.continuation_base_url
-        )
-        if provider != parent_destination.provider or (
-            observed and observed != fingerprint
-        ):
-            fingerprint = ""
+    observed = (
+        parent_destination.history_disclosure_fingerprint
+        if parent_destination is not None
+        else None
+    )
     return SideChatSnapshot(
         workspace_id,
         tuple(reversed(messages)),
         history_omitted,
         provider,
-        fingerprint,
-        origin,
+        fingerprint_console_provider_endpoint(provider, endpoint),
+        observed,
     )

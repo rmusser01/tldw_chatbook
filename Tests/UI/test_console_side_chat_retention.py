@@ -1,6 +1,7 @@
 """Explicit side-answer transfers use their original Notes or composer destination."""
 
 import asyncio
+from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
@@ -159,6 +160,44 @@ async def test_save_waits_for_persistence_and_late_success_cannot_navigate(chang
     await saving
     origin.open_saved_note()
     assert len(writes) == 1 and opened == []
+
+
+@pytest.mark.asyncio
+async def test_changed_provider_path_on_same_host_refuses_retention():
+    from tldw_chatbook.Chat.console_library_destination import (
+        resolve_console_destination,
+    )
+    from tldw_chatbook.Chat.console_provider_gateway import ConsoleProviderResolution
+
+    screen, _, session, writes, opened = host()
+    resolution = ConsoleProviderResolution(
+        provider="openai",
+        model="test-model",
+        ready=True,
+        base_url="https://proxy.example/first/v1",
+        execution_key="openai",
+    )
+    original = resolve_console_destination(resolution)
+    changed = resolve_console_destination(
+        replace(resolution, base_url="https://proxy.example/second/v1")
+    )
+    assert original.endpoint_identity == changed.endpoint_identity
+    assert (
+        original.history_disclosure_fingerprint
+        != changed.history_disclosure_fingerprint
+    )
+    session.library_destination_runtime = replace(
+        session.library_destination_runtime, resolved_destination=original
+    )
+    origin = SideChatRetention(screen)
+
+    session.library_destination_runtime = replace(
+        session.library_destination_runtime, resolved_destination=changed
+    )
+
+    with pytest.raises(ValueError, match="context changed"):
+        await origin.retain("create-note", "side answer", False, lambda: True)
+    assert writes == opened == []
 
 
 @pytest.mark.asyncio

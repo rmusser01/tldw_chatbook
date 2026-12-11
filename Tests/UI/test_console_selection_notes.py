@@ -192,6 +192,117 @@ async def test_navigation_completion_failure_retries_only_the_saved_note(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("change_at", ["queue", "flush", "overlays", "retry", "never"])
+async def test_side_note_handoff_rechecks_its_source_before_navigation(
+    change_at, monkeypatch
+):
+    from Tests.UI.app_factory import _build_test_app
+    from tldw_chatbook.Constants import LIBRARY_NAV_CONTEXT_NOTE_ID, TAB_LIBRARY
+    from tldw_chatbook.UI.Console_Modules.message import ConsoleMessageController
+
+    app = _build_test_app()
+    app._initial_screen_pushed = True
+    events, jobs, receipts, switches, contexts, notices = [], [], [], [], [], []
+    source_current = True
+    store = SimpleNamespace(active_session_id="source")
+
+    async def flush():
+        nonlocal source_current
+        await asyncio.sleep(0)
+        if change_at == "flush":
+            source_current = False
+        return True
+
+    source = SimpleNamespace(
+        app=app, is_mounted=True, screen_name="chat", flush_pending_work=flush
+    )
+    app._screen_stack[:] = [object(), source]
+
+    class LibraryTarget:
+        screen_name = TAB_LIBRARY
+
+        def __init__(self, app_instance):
+            pass
+
+        def apply_navigation_context(self, context):
+            contexts.append(context)
+
+        def refresh(self, **_kwargs):
+            return self
+
+    async def mounted():
+        pass
+
+    def switch(target):
+        switches.append(target)
+        app._screen_stack[-1] = target
+        return mounted()
+
+    async def push_screen(_dialog, *, callback):
+        receipts.append(callback)
+
+    host = SimpleNamespace(
+        app_instance=app,
+        _screen=source,
+        _ensure_console_chat_store=lambda: store,
+        push_screen=push_screen,
+        run_worker=lambda work, **_kwargs: jobs.append(asyncio.create_task(work)),
+    )
+    host._offer_captured_note_handoff = lambda *args, **kwargs: (
+        ConsoleMessageController._offer_captured_note_handoff(host, *args, **kwargs)
+    )
+    monkeypatch.setattr(app, "post_message", lambda event: events.append(event) or True)
+    monkeypatch.setattr(app, "notify", lambda text, **_kwargs: notices.append(text))
+    monkeypatch.setattr(app, "switch_screen", switch)
+    monkeypatch.setattr(app, "_clear_focus_if_leaving_console", lambda _route: None)
+    monkeypatch.setattr(
+        app,
+        "_resolve_screen_navigation_target",
+        lambda _route: (TAB_LIBRARY, TAB_LIBRARY, LibraryTarget),
+    )
+    if change_at == "overlays":
+
+        async def end_overlay_dismissal(_screen_name):
+            nonlocal source_current
+            await asyncio.sleep(0)
+            source_current = False
+            return True
+
+        monkeypatch.setattr(app, "_dismiss_navigation_overlays", end_overlay_dismissal)
+
+    assert ConsoleMessageController.open_console_selection_note(
+        host, "saved-note", destination_current=lambda: source_current
+    )
+    if change_at == "retry":
+        events.pop().report_completion(False)
+        await asyncio.gather(*jobs)
+        (confirm,) = receipts
+        confirm(True)
+        notices.clear()
+
+    (request,) = events
+    if change_at in {"queue", "retry"}:
+        async with app._screen_navigation_lock():
+            navigation = asyncio.create_task(app.handle_screen_navigation(request))
+            await asyncio.sleep(0)
+            assert not navigation.done()
+            source_current = False
+        await navigation
+    else:
+        await app.handle_screen_navigation(request)
+
+    if change_at == "never":
+        assert contexts == [{LIBRARY_NAV_CONTEXT_NOTE_ID: "saved-note"}]
+        assert len(switches) == 1
+        assert not notices
+    else:
+        assert not switches
+        assert not contexts
+        assert app.screen is source
+        assert any("Note saved (saved-note)" in notice for notice in notices)
+
+
+@pytest.mark.asyncio
 async def test_tab_switch_during_save_keeps_source_provenance_and_does_not_navigate():
     entered, release = asyncio.Event(), asyncio.Event()
     opened, writes = [], []

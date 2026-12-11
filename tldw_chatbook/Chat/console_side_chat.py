@@ -245,6 +245,7 @@ class ConsoleSideChatService:
                 route=None,
                 ephemeral=True,
                 before_provider_dispatch=require_origin,
+                before_fallback_dispatch=require_origin,
             ):
                 if not isinstance(item, str):
                     continue  # non-str items (tool calls) are not side-chat text
