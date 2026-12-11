@@ -249,6 +249,10 @@ async def test_executor_exception_records_failed_and_notifies(tmp_path):
         db=db,
         dispatch_service=spy,
         executors={"recurring_question": raising_executor},
+        # Ladder off: this test pins the TERMINAL failure mapping. With the
+        # default offsets an eligible `execution_error` rearms instead --
+        # `test_automation_retry_ladder.py` owns that path (TASK-38579).
+        retry_offsets=(),
     )
 
     await handler.handle(row)
@@ -472,6 +476,9 @@ async def test_notification_policy_on_failure_false_suppresses_the_notification(
         db=db,
         dispatch_service=spy,
         executors={"recurring_question": raising_executor},
+        # Ladder off: this test pins the TERMINAL failure's notification
+        # gate (TASK-38579's ladder rearms eligible failures instead).
+        retry_offsets=(),
     )
 
     await handler.handle(row)

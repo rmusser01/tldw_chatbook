@@ -2500,6 +2500,27 @@
       "reason": "remaining Chatbook production diagnostic owner"
     },
     {
+      "call_count": 4,
+      "diagnostic_digest": "42cea3fd32d25816b591",
+      "owner": "TASK-494",
+      "path": "tldw_chatbook/Scheduling/automation_execution.py",
+      "reason": "remaining Chatbook production diagnostic owner"
+    },
+    {
+      "call_count": 2,
+      "diagnostic_digest": "a195ac671366c2629b30",
+      "owner": "TASK-494",
+      "path": "tldw_chatbook/Scheduling/automation_run_state.py",
+      "reason": "remaining Chatbook production diagnostic owner"
+    },
+    {
+      "call_count": 1,
+      "diagnostic_digest": "f434b4b48db005c041e0",
+      "owner": "TASK-494",
+      "path": "tldw_chatbook/Scheduling/constants.py",
+      "reason": "remaining Chatbook production diagnostic owner"
+    },
+    {
       "call_count": 1,
       "diagnostic_digest": "3d659da222ba81b9c89d",
       "owner": "TASK-494",
@@ -2542,8 +2563,15 @@
       "reason": "remaining Chatbook production diagnostic owner"
     },
     {
-      "call_count": 5,
-      "diagnostic_digest": "7274857d680176bc1146",
+      "call_count": 2,
+      "diagnostic_digest": "8c3a69e645c469f541db",
+      "owner": "TASK-494",
+      "path": "tldw_chatbook/Scheduling/db/migrations/v7_to_v8.py",
+      "reason": "remaining Chatbook production diagnostic owner"
+    },
+    {
+      "call_count": 7,
+      "diagnostic_digest": "4414ae48ce5320e3d01b",
       "owner": "TASK-494",
       "path": "tldw_chatbook/Scheduling/db/scheduled_tasks_db.py",
       "reason": "remaining Chatbook production diagnostic owner"
@@ -2556,8 +2584,8 @@
       "reason": "remaining Chatbook production diagnostic owner"
     },
     {
-      "call_count": 10,
-      "diagnostic_digest": "5d09f7b4ce9e3f0b1ca6",
+      "call_count": 18,
+      "diagnostic_digest": "314770a9b9b91818c5b6",
       "owner": "TASK-494",
       "path": "tldw_chatbook/Scheduling/scheduler/handlers/automation_handler.py",
       "reason": "remaining Chatbook production diagnostic owner"
@@ -2598,8 +2626,8 @@
       "reason": "remaining Chatbook production diagnostic owner"
     },
     {
-      "call_count": 24,
-      "diagnostic_digest": "b849b667deb7a5047c08",
+      "call_count": 25,
+      "diagnostic_digest": "851eaabedce8e1fff5c7",
       "owner": "TASK-494",
       "path": "tldw_chatbook/Scheduling/scheduler/loop.py",
       "reason": "remaining Chatbook production diagnostic owner"

@@ -8,7 +8,10 @@ lives here.
 
 from __future__ import annotations
 
+import math
 from typing import Any
+
+from loguru import logger
 
 #: Default scheduler poll interval, seconds ([scheduling]
 #: scheduler_poll_interval_seconds).
@@ -24,6 +27,12 @@ MISSED_FIRE_GRACE_SECONDS = 60.0
 #: running after this is cancelled and its dispatch records ``timed_out``.
 #: <=0 disables the bound.
 HANDLER_TIMEOUT_SECONDS = 300.0
+
+#: Default automation retry-ladder offsets, minutes (ADR-368 B4,
+#: TASK-38579): an eligible ``execution_error`` failure re-runs at +5/+15/+30
+#: minutes. The sanitized ``[scheduling] automation_retry_offsets_minutes``
+#: config feeds this; an empty tuple disables the ladder.
+DEFAULT_RETRY_OFFSETS_MINUTES: tuple[float, ...] = (5.0, 15.0, 30.0)
 
 
 def coerce_positive_float(
@@ -62,3 +71,29 @@ def coerce_positive_float(
     if result == 0 and not allow_zero:
         return fallback
     return result
+
+
+def _sanitize_automation_retry_offsets(raw: object) -> tuple[float, ...]:
+    """Sanitize ``[scheduling] automation_retry_offsets_minutes`` (ADR-368 B4).
+
+    A non-list value (including a missing key's ``None``) resolves to
+    ``DEFAULT_RETRY_OFFSETS_MINUTES``; a list keeps only finite positive
+    numbers (rejecting ``bool``), drops invalid items with a warning, and an
+    empty result disables the retry ladder rather than falling back.
+    """
+    if not isinstance(raw, (list, tuple)):
+        return DEFAULT_RETRY_OFFSETS_MINUTES
+    kept = tuple(
+        float(item)
+        for item in raw
+        if isinstance(item, (int, float))
+        and not isinstance(item, bool)
+        and math.isfinite(float(item))
+        and float(item) > 0
+    )
+    if len(kept) != len(raw):
+        logger.warning(
+            "Dropped invalid automation_retry_offsets_minutes entries from "
+            f"{raw!r}; kept {kept!r}"
+        )
+    return kept

@@ -538,6 +538,7 @@ def build_library_rag_answer_prompt(
     *,
     query: str,
     coverage_note: str,
+    prior_context: str | None = None,
 ) -> str:
     """Build the user message for one grounded-answer call. Pure.
 
@@ -553,15 +554,34 @@ def build_library_rag_answer_prompt(
         bundle: The evidence bundle staged for this answer.
         query: The user's question, verbatim.
         coverage_note: The panel's retrieval-coverage sentence, or ``""``.
+        prior_context: The scheduler's continuity block -- what earlier runs
+            of the same definition already reported (TASK-38577, ADR-368).
+            Rendered as a labeled section BEFORE the evidence fence, outside
+            both fences, because it is the app's own statement about history
+            the model is meant to act on (the coverage-note rule), never a
+            second source of evidence. `None` (an interactive panel call, or
+            a definition's first run) renders nothing -- byte-identical to
+            before the parameter existed.
 
     Returns:
         The user message content for the single chat call.
     """
-    sections = [
-        _EVIDENCE_FENCE_BEGIN,
-        format_evidence_for_cited_answer(bundle).rstrip(),
-        _EVIDENCE_FENCE_END,
-    ]
+    sections: list[str] = []
+    context = str(prior_context or "").strip()
+    if context:
+        sections.append(
+            "## Earlier runs — already reported (do not repeat)\n"
+            f"{context}\n"
+            "Avoid repeating what was already reported; focus on what is "
+            "new or changed since then."
+        )
+    sections.extend(
+        [
+            _EVIDENCE_FENCE_BEGIN,
+            format_evidence_for_cited_answer(bundle).rstrip(),
+            _EVIDENCE_FENCE_END,
+        ]
+    )
     note = str(coverage_note or "").strip()
     if note:
         sections.append(f"\n{_COVERAGE_LABEL} {note}")
@@ -731,6 +751,7 @@ async def generate_library_rag_answer(
     provider: str,
     model: str | None = None,
     chat: Callable[..., Any] | None = None,
+    prior_context: str | None = None,
 ) -> LibraryRagAnswer:
     """Answer one Library RAG query from its own retrieved evidence.
 
@@ -749,6 +770,12 @@ async def generate_library_rag_answer(
             `ANSWER_STATUS_NO_EVIDENCE` without calling a provider.
         coverage_note: The panel's retrieval-coverage sentence (weak matches,
             source types semantic search found nothing in), or ``""``.
+        prior_context: The scheduler's continuity block (TASK-38577,
+            ADR-368) -- what earlier runs of the same definition already
+            reported. `None` (every interactive call, and a definition's
+            first run) changes nothing about the request. Only reaches the
+            prompt builder; never the no-evidence early return, which makes
+            no call at all.
         provider: Chat endpoint to answer with.
         model: Model name to pass through, or `None` to let the provider
             handler pick its own default.
@@ -806,7 +833,7 @@ async def generate_evidence_answer(
             )
 
         user_message = build_library_rag_answer_prompt(
-            bundle, query=query, coverage_note=coverage_note
+            bundle, query=query, coverage_note=coverage_note, prior_context=prior_context
         )
 
         raw = await _invoke_chat(
