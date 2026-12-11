@@ -616,6 +616,9 @@ tldw_chatbook.Scheduling.services.watchlist_projection
 tldw_chatbook.Server_Runtime_Interop
 tldw_chatbook.Server_Runtime_Interop.server_runtime_scope_service
 tldw_chatbook.Server_Runtime_Interop.server_runtime_service
+tldw_chatbook.Setup
+tldw_chatbook.Setup.entry
+tldw_chatbook.Setup.tracks
 tldw_chatbook.Sharing_Interop
 tldw_chatbook.Sharing_Interop.server_sharing_service
 tldw_chatbook.Sharing_Interop.sharing_scope_service
@@ -820,9 +823,6 @@ tldw_chatbook.UI.Splash_Screens.card_definitions
 tldw_chatbook.UI.Views
 tldw_chatbook.UI.Views.RAGSearch
 tldw_chatbook.UI.Views.RAGSearch.search_handoff
-tldw_chatbook.UI.Wizards
-tldw_chatbook.UI.Wizards.BaseWizard
-tldw_chatbook.UI.Wizards.first_run_setup_state
 tldw_chatbook.UI.Workbench
 tldw_chatbook.UI.Workbench.focus
 tldw_chatbook.UI.Workbench.help

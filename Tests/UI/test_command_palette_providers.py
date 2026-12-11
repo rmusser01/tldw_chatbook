@@ -31,6 +31,10 @@ import os
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", ".."))
 
+# TASK-34100.20 review (g08-r1 F4): outside the try below, so a broken setup
+# palette module fails collection instead of skipping this whole suite.
+from tldw_chatbook.UI.setup_command_provider import SetupWizardProvider
+
 try:
     # First try to import the base Provider class from textual
     from textual.command import Provider
@@ -82,6 +86,9 @@ try:
         and issubclass(cmd, Provider)
         and cmd is not ConsoleCommandProvider
     ]
+    # TASK-34100.20: COMMANDS names setup's provider through a lazy factory,
+    # which the class filter above skips; cover it explicitly.
+    ALL_PROVIDERS.append(SetupWizardProvider)
 except ImportError as e:
     print(f"Import error: {e}")
     IMPORTS_AVAILABLE = False

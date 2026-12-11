@@ -132,12 +132,8 @@ from tldw_chatbook.Chat.console_settings_durability import (
 )
 from tldw_chatbook.Constants import (
     ALL_TABS,
-    LIBRARY_NAV_CONTEXT_INGEST,
-    LIBRARY_NAV_CONTEXT_NOTES_CREATE,
     TAB_CHAT,
     TAB_HOME,
-    TAB_LIBRARY,
-    TAB_SETTINGS,
     WIDE_VIEWPORT_COLUMNS,
 )
 from tldw_chatbook.css import build_css
@@ -387,6 +383,7 @@ from tldw_chatbook.app_navigation import NavigationMixin
 # TASK-33011: the command-palette providers (and their key-display helpers) live in
 # ``app_command_providers.py``. ``TldwCli.COMMANDS`` names the classes, so they are
 # imported eagerly and re-exported here for callers that import them from app.py.
+# Setup's provider loads on first palette use (``_setup_command_provider``).
 from tldw_chatbook.app_command_providers import (
     FOCUS_TOGGLE_PALETTE_ENTRY,
     CharacterProvider,
@@ -396,7 +393,6 @@ from tldw_chatbook.app_command_providers import (
     PatternGalleryProvider,
     QuickActionsProvider,
     SettingsProvider,
-    SetupWizardProvider,
     TabNavigationProvider,
     ThemeProvider,
     _bindings_to_shortcuts,
@@ -412,6 +408,18 @@ if TYPE_CHECKING:
     from tldw_chatbook.Model_Artifacts.service import ArtifactRef
 else:
     TerminalBackend = Any
+
+
+def _setup_command_provider() -> type:
+    """Setup's palette provider, imported on first palette use (TASK-34100.20).
+
+    Textual accepts a callable in ``COMMANDS`` that returns a Provider class;
+    an eager import would add the module to both ADR-097 boot ratchets.
+    """
+    from tldw_chatbook.UI.setup_command_provider import SetupWizardProvider
+
+    return SetupWizardProvider
+
 
 # Annotation-only for the cluster D stubs (TASK-33011); the bodies that use
 # these at runtime live in ``app_destinations``.
@@ -1020,7 +1028,7 @@ class TldwCli(
         CharacterProvider,
         MediaProvider,
         LibraryIngestProvider,
-        SetupWizardProvider,
+        _setup_command_provider,
         DeveloperProvider,
         ConsoleCommandProvider,
         ImageGenCommandProvider,
@@ -2843,9 +2851,7 @@ class TldwCli(
             self._deferred_focus_request = _focus_requested
             return TAB_HOME
         try:
-            from tldw_chatbook.UI.Wizards.first_run_setup_state import (
-                setup_recovery_action,
-            )
+            from tldw_chatbook.Setup.entry import setup_recovery_action
 
             if setup_recovery_action(self.app_config, os.environ) in {
                 "offer",
@@ -3716,7 +3722,7 @@ class TldwCli(
         if getattr(self, "_first_run_startup_action_scheduled", False):
             return False
         try:
-            from tldw_chatbook.UI.Wizards.first_run_setup_state import (
+            from tldw_chatbook.Setup.entry import (
                 env_keys_that_silenced_first_run,
                 setup_recovery_action,
                 should_show_resume_toast,
@@ -3933,7 +3939,7 @@ class TldwCli(
         if result == "later":
             return
 
-        from tldw_chatbook.UI.Wizards import first_run_setup_state as wizard_state
+        from tldw_chatbook.Setup import entry as wizard_state
         from tldw_chatbook.UI.Wizards.setup_entry import ORIGIN_RECOVERY, open_setup_wizard
         from tldw_chatbook.config import save_settings_to_cli_config
 
@@ -4106,85 +4112,38 @@ class TldwCli(
 
             self.post_message(NavigateToScreen(TAB_CHAT, {}))
             return
-        exit_route = result.get("exit_route")
-        completed = result.get("completed")
-        exit_context = result.get("exit_context")
-        if exit_route is None:
-            if completed is not True or exit_context is not None:
-                return
-            self._schedule_startup_model_catalog_refresh(after_setup_completion=True)
-            return
-        if type(exit_route) is not str:
-            return
+        from tldw_chatbook.Setup.exit_routes import (
+            ExitNavigate,
+            ExitRefused,
+            admit_exit_route,
+            describe_refused_exit,
+        )
 
+        # TASK-34100.20 AC#6: Setup/exit_routes.py's table admits the payload;
+        # this method only executes the answer.
+        exit_route = result.get("exit_route")
+        admission = admit_exit_route(
+            exit_route,
+            completed=result.get("completed"),
+            context=result.get("exit_context"),
+        )
         # task-18812: consume a deferred focus request from a first-run
         # launch (--focus / focus_mode config) at the moment the wizard
         # finishes, BEFORE payload validation -- the request's fate must
         # not depend on how valid the wizard's result dict is. Focus is
         # Console-only: it applies when the exit route is Chat, and is
         # simply dropped for any other destination.
-        if getattr(self, "_deferred_focus_request", False):
+        if type(exit_route) is str and getattr(self, "_deferred_focus_request", False):
             self._deferred_focus_request = False
-            if exit_route == TAB_CHAT:
-                self.focus_mode = True
-            else:
-                self.focus_mode = False
-
-        screen_context: dict[str, object] = {}
-        if exit_route == TAB_SETTINGS:
-            if completed is not False or type(exit_context) is not dict:
-                return
-            if set(exit_context) != {"category"}:
-                return
-            category = exit_context.get("category")
-            if type(category) is not str:
-                return
-            from tldw_chatbook.UI.Wizards.FirstRunSetupWizard import (
-                REQUIRED_STEP_MANUAL_SETTINGS_CATEGORIES,
-            )
-
-            if category not in set(REQUIRED_STEP_MANUAL_SETTINGS_CATEGORIES.values()):
-                return
-            screen_context = {"category": category}
-        elif exit_route in {TAB_CHAT, TAB_HOME}:
-            if completed is not True:
-                return
-            if exit_context is not None and (
-                type(exit_context) is not dict or exit_context
-            ):
-                return
-        elif exit_route == TAB_LIBRARY:
-            # task-32072: the wizard's "Add your first document" exit. The
-            # route always means Import -- the destination is fixed here
-            # rather than trusted from the wizard's payload.
-            if completed is not True:
-                return
-            if exit_context is not None and (
-                type(exit_context) is not dict or exit_context
-            ):
-                return
-            screen_context = {LIBRARY_NAV_CONTEXT_INGEST: True}
-        else:
-            from tldw_chatbook.UI.Wizards.FirstRunSetupWizard import (
-                EXIT_ROUTE_LIBRARY_NOTES,
-            )
-
-            if exit_route != EXIT_ROUTE_LIBRARY_NOTES:
-                return
-            # task-32140: the wizard's "Write your first note" exit -- a
-            # local-first user without a provider still gets a concrete
-            # first action. Not a real tab id; rewritten to TAB_LIBRARY
-            # below (same sentinel-then-rewrite shape as the ingest exit
-            # above), since two different Library destinations both need
-            # to travel as one wizard exit_route.
-            if completed is not True:
-                return
-            if exit_context is not None and (
-                type(exit_context) is not dict or exit_context
-            ):
-                return
-            exit_route = TAB_LIBRARY
-            screen_context = {LIBRARY_NAV_CONTEXT_NOTES_CREATE: True}
+            self.focus_mode = exit_route == TAB_CHAT
+        if isinstance(admission, ExitRefused):
+            logger.warning(describe_refused_exit(exit_route, admission))
+            return
+        if not isinstance(admission, ExitNavigate):
+            self._schedule_startup_model_catalog_refresh(after_setup_completion=True)
+            return
+        exit_route, screen_context = admission.tab, admission.screen_context
+        completed = admission.completed
 
         # Dismissing a rerun over Console already uncovers that same mounted
         # Console. Replacing it here would interrupt first-chat rollback and
@@ -5718,6 +5677,8 @@ def __getattr__(name: str) -> Any:
         from tldw_chatbook import app_entry
 
         return getattr(app_entry, name)
+    if name == "SetupWizardProvider":  # TASK-34100.20: loaded on first use
+        return _setup_command_provider()
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
