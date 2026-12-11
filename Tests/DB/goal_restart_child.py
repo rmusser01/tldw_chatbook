@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 import sys
+import tempfile
 import threading
 from pathlib import Path
 from types import SimpleNamespace
@@ -34,10 +35,12 @@ from tldw_chatbook.DB.Workspace_DB import WorkspaceDB
 from tldw_chatbook.Workspaces import LocalWorkspaceRegistryService
 
 root, phase, boundary = Path(sys.argv[1]), sys.argv[2], sys.argv[3]
+# Resolved on both sides: macOS TMPDIR is /var/... while pytest's tmp_path is
+# /private/var/..., so the unresolved check passed only via a "pytest" basetemp.
 assert (
-    Path(os.environ["TLDW_CONFIG_PATH"]).is_relative_to(
-        Path(os.environ["TMPDIR"]).parent
-    )
+    Path(os.environ["TLDW_CONFIG_PATH"])
+    .resolve()
+    .is_relative_to(Path(tempfile.gettempdir()).resolve().parent)
     or "pytest" in os.environ["TLDW_CONFIG_PATH"]
 )
 assert Path(__import__("tldw_chatbook").__file__).resolve().is_relative_to(Path.cwd())

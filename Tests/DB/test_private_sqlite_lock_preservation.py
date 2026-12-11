@@ -485,8 +485,13 @@ def test_copy_borrows_one_two_slot_envelope_for_sequential_preparations(
         return lease
 
     monkeypatch.setattr(process.HelperLease, "start", capture)
+    # bd1a4258ea retired settings.bulk_backup; tts.profile_migration_backup has
+    # the same private/read-only targets and centralized backup (TASK-39114).
     private_sqlite.copy_private_sqlite(
-        "settings.bulk_backup", source_path, target, operation_deadline=expires_at
+        "tts.profile_migration_backup",
+        source_path,
+        target,
+        operation_deadline=expires_at,
     )
     assert len(envelopes) == 3
     assert all(owner is envelopes[0] for owner in envelopes)

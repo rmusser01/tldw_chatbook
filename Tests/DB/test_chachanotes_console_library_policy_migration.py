@@ -207,6 +207,8 @@ def test_real_v47_fixture_gains_exact_v48_local_schema_and_seed_rows(
         ("reconstructability_json", "TEXT", 1, None, 0),
         ("created_at", "DATETIME", 1, "CURRENT_TIMESTAMP", 0),
         ("updated_at", "DATETIME", 1, "CURRENT_TIMESTAMP", 0),
+        # 7970fbcada (prompt mix-ins) appends this column on the way to current.
+        ("mixin_snapshot_schema_version", "INTEGER", 0, None, 0),
     ]
     message_state = {
         row[1]: (row[2], int(row[3]), row[4], int(row[5]))
