@@ -51,6 +51,20 @@ class ProviderEndpointCandidateList(OptionList):
     BINDINGS = [Binding("space", "select", "Select", show=False)]
 
 
+
+def _place_panel_now(banner: Static, *, shown: bool) -> None:
+    """Move the tall panel in the frame the found-engine banner shows or hides.
+
+    TASK-34100.12 (re-review 4, item 3): the banner sits above the provider
+    list, and the panel moves by its rows so the list stays put; placed by
+    the next fit instead, the list painted two rows off for one frame.
+    Imported when called: at load time the import is circular (the frame-
+    tier module imports the provider list, whose modules import this one).
+    """
+    from tldw_chatbook.UI.Wizards.first_run_frame_tier import place_provider_panel_for
+
+    place_provider_panel_for(banner, shown=shown)
+
 #: A failed check's categories where nothing answered: only then does the
 #: no-server how-to apply (review round 2, G6-VR2-09).
 NOTHING_ANSWERED = frozenset({"connection_refused", "connection_error", "timeout"})
@@ -451,6 +465,7 @@ class ProviderDetectionStep(SetupStep):
         banner = self.query_one("#setup-provider-detected", Static)
         banner.update("")
         banner.add_class("hidden")
+        _place_panel_now(banner, shown=False)
         getattr(self.wizard, "_clear_pinned_step_error", lambda: None)()
 
     def _drop_checking_status(self) -> None:
@@ -643,6 +658,7 @@ class ProviderDetectionStep(SetupStep):
             self._detected_endpoint_provider_key = ""
             banner.update("")
             banner.add_class("hidden")
+            _place_panel_now(banner, shown=False)
             return
         self.detected_server = server
         self.detected_base_url = server.base_url
@@ -652,6 +668,7 @@ class ProviderDetectionStep(SetupStep):
             f"{server_address(server)} — {count} model{'' if count == 1 else 's'}."
         )
         banner.remove_class("hidden")
+        _place_panel_now(banner, shown=True)
         # Review v3r1, G6-BV3-01: the line lands above the list being browsed.
         getattr(self, "keep_browsed_row_in_view", lambda: False)()
         self._highlight_discovered_server(server)
@@ -781,6 +798,7 @@ class ProviderDetectionStep(SetupStep):
             banner = self.query_one("#setup-provider-detected", Static)
             banner.update("")
             banner.add_class("hidden")
+            _place_panel_now(banner, shown=False)
             results = self.query_one(
                 "#setup-provider-detection-results", ProviderEndpointCandidateList
             )
