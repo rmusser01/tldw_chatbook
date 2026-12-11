@@ -3875,6 +3875,41 @@ async def _select_briefing_and_script(
     await pilot.pause()
 
 
+def _script_detail_is_current(pane) -> bool:
+    """Whether the mounted script detail shows the pane's current state.
+
+    Assigning `script_audio` only schedules the detail region's recompose,
+    so the previous `#artifacts-script-detail` stays mounted, showing the
+    old audio, until that lands (TASK-45545: "No audio yet" read after a
+    failed synthesis had already reached the pane).
+    """
+    found = pane.query("#artifacts-script-detail")
+    if not found:
+        return False
+    shown, _ansi = _render_to_console(found.first(Static).renderable)
+    current, _ansi = _render_to_console(pane._script_detail_renderable())
+    return shown == current
+
+
+async def _press_keep(screen, pilot, app) -> None:
+    """Press Keep and wait for its outcome.
+
+    Every Keep path toasts (refused, failed, kept, already kept) and clears
+    `_keep_in_flight` after. The press reaches the screen a few message hops
+    later, so settling workers straight after it could find no worker yet
+    and return early: a re-keep test then read the first Keep's late toast
+    (TASK-45545).
+    """
+    notes_before = app.notify.call_count
+    pane = screen.query_one("#watchlists-artifacts-pane", ArtifactsPane)
+    pane.query_one("#artifacts-keep-button", Button).press()
+    await _until(
+        pilot,
+        lambda: app.notify.call_count > notes_before and not screen._keep_in_flight,
+        "the Keep outcome",
+    )
+
+
 async def _press_synthesize(screen, pilot, app, script_id, *, timeout: float = 20.0):
     """Press the real Synthesize button and wait until the press is
     answered. Mirrors `_press_cast` exactly, scoped to one script's audio
@@ -3908,13 +3943,13 @@ async def _press_synthesize(screen, pilot, app, script_id, *, timeout: float = 2
             # The row lands before the pane shows it: the worker's
             # `_request_briefings_refresh()` repaints later (TASK-45545), so
             # wait for the pane to hold the newest row (newest first) and
-            # for the script detail to be mounted again.
+            # for the script detail to show it.
             panes = screen.query("#watchlists-artifacts-pane")
             pane = panes.first(ArtifactsPane) if panes else None
             if (
                 pane is not None
                 and (pane.script_audio or {}).get("id") == rows[0]["id"]
-                and pane.query("#artifacts-script-detail")
+                and _script_detail_is_current(pane)
             ):
                 return
         elif getattr(app.notify, "call_count", 0) > notes_before:
@@ -4770,7 +4805,9 @@ async def test_stop_resolves_held_row_after_refused_replay(
         await _select_briefing_and_script(screen, pilot, host, *first)
         pane = screen.query_one(ArtifactsPane)
         pane.query_one("#artifacts-play-button", Button).press()
-        await pilot.pause()
+        # The play worker starts a message hop or two after the press, so a
+        # worker wait straight after it can return first (review, TASK-45545).
+        await _until(pilot, lambda: players, "Play to start a player")
         await host.workers.wait_for_complete()
         original = players[0]
         if other_row:
@@ -4796,7 +4833,7 @@ async def test_stop_resolves_held_row_after_refused_replay(
             # it returns, which forwards to the real attempt (if any), and
             # the check is which attempt this row's Stop resolved to.
             original_attempt = screen._file_output.active
-            assert original_attempt is not None, "precondition: playing"
+            assert original_attempt is not None, "precondition: a lease was granted"
             handled: list[object] = []
             real_lookup = pane.playback_attempt_for
 
@@ -6449,10 +6486,7 @@ async def test_pressing_keep_creates_a_kept_row_and_toasts_created_with_scripts(
             await pilot.pause()
 
             pane = screen.query_one("#watchlists-artifacts-pane", ArtifactsPane)
-            pane.query_one("#artifacts-keep-button", Button).press()
-            await pilot.pause()
-            await _settle_workers(host)
-            await pilot.pause()
+            await _press_keep(screen, pilot, app)
 
         kept = chacha_db.get_kept_briefing_by_source(briefing_id)
         assert kept is not None
@@ -6491,10 +6525,7 @@ async def test_pressing_keep_again_reports_already_kept_and_the_new_count(tmp_pa
             await pilot.pause()
 
             pane = screen.query_one("#watchlists-artifacts-pane", ArtifactsPane)
-            pane.query_one("#artifacts-keep-button", Button).press()
-            await pilot.pause()
-            await _settle_workers(host)
-            await pilot.pause()
+            await _press_keep(screen, pilot, app)
             app.notify.reset_mock()
 
             # A script cast AFTER the first keep -- the additive-idempotent
@@ -6512,10 +6543,7 @@ async def test_pressing_keep_again_reports_already_kept_and_the_new_count(tmp_pa
             )
 
             pane = screen.query_one("#watchlists-artifacts-pane", ArtifactsPane)
-            pane.query_one("#artifacts-keep-button", Button).press()
-            await pilot.pause()
-            await _settle_workers(host)
-            await pilot.pause()
+            await _press_keep(screen, pilot, app)
 
         args, kwargs = app.notify.call_args
         assert args[0] == "Already kept — added 1 new scripts"
@@ -6626,10 +6654,7 @@ async def test_keep_guard_rearms_after_a_database_error(monkeypatch, tmp_path):
             await pilot.pause()
 
             pane = screen.query_one("#watchlists-artifacts-pane", ArtifactsPane)
-            pane.query_one("#artifacts-keep-button", Button).press()
-            await pilot.pause()
-            await _settle_workers(host)
-            await pilot.pause()
+            await _press_keep(screen, pilot, app)
 
             assert screen._keep_in_flight is False, "a failure must re-arm the guard"
             assert host.is_running, "a keep failure must not exit the application"

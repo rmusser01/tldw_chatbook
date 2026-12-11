@@ -1179,14 +1179,7 @@ async def test_the_header_summary_names_the_scope_with_a_live_count():
         screen.post_message(
             TreeScopeChanged(TreeScope(kind="watchlist", watchlist_id=watchlist["id"]))
         )
-        summary = ""
-        for _ in range(20):
-            await pilot.pause()
-            node = screen.query("#wc-watchlists-summary")
-            if node:
-                summary = _static_text(node[0])
-            if "Morning AI Brief" in summary:
-                break
+        summary = await _summary_once(pilot, screen, "Morning AI Brief")
 
         assert summary == "Local Watchlists snapshot: Morning AI Brief (2 sources)"
 
@@ -1982,8 +1975,7 @@ async def test_m_refuses_on_ingested_item():
         await _wait_for_items(pilot, pane)
         assert pane.items, "precondition: the ingested item is listed (filter: all)"
 
-        pane.select_item_by_id(str(pane.items[0]["id"]))
-        await pilot.pause(0.3)
+        await _open_item(pilot, screen, pane, str(pane.items[0]["id"]))
         app.notify = Mock()
         await pilot.press("m")
         for _ in range(20):
@@ -2031,8 +2023,7 @@ async def test_s_toggles_star_on_the_open_item():
         pane = screen.query_one("#watchlists-items-pane", ArticleListPane)
         await _wait_for_items(pilot, pane)
 
-        pane.select_item_by_id(str(pane.items[0]["id"]))
-        await pilot.pause(0.3)
+        await _open_item(pilot, screen, pane, str(pane.items[0]["id"]))
         assert screen._selected_content_item is not None, "precondition: item open"
 
         await pilot.press("s")
@@ -2112,8 +2103,7 @@ async def test_star_toggle_requested_toggles_the_same_path():
         pane = screen.query_one("#watchlists-items-pane", ArticleListPane)
         await _wait_for_items(pilot, pane)
 
-        pane.select_item_by_id(str(pane.items[0]["id"]))
-        await pilot.pause(0.3)
+        await _open_item(pilot, screen, pane, str(pane.items[0]["id"]))
         assert screen._selected_content_item is not None, "precondition: item open"
 
         screen.post_message(StarToggleRequested(dict(screen._selected_content_item)))
@@ -2142,8 +2132,7 @@ async def _open_item_and_get_url(pilot, screen, db, title: str, url: str) -> int
     await _initial_snapshot_after_mount(screen, pilot)
     pane = screen.query_one("#watchlists-items-pane", ArticleListPane)
     await _wait_for_items(pilot, pane)
-    pane.select_item_by_id(str(pane.items[0]["id"]))
-    await pilot.pause(0.3)
+    await _open_item(pilot, screen, pane, str(pane.items[0]["id"]))
     assert screen._selected_content_item is not None, "precondition: item open"
     return item_id
 
@@ -2482,8 +2471,7 @@ async def test_a_hostile_item_stars_queues_and_still_renders_inert():
         pane = screen.query_one("#watchlists-items-pane", ArticleListPane)
         await _wait_for_items(pilot, pane)
 
-        pane.select_item_by_id(str(pane.items[0]["id"]))
-        await pilot.pause(0.3)
+        await _open_item(pilot, screen, pane, str(pane.items[0]["id"]))
         assert screen._selected_content_item is not None, "precondition: item open"
 
         # The verbs work on the hostile item exactly as on any other.
@@ -2569,8 +2557,7 @@ async def test_space_opens_next_unread():
 
         # Open the top row (new -> reviewed on open), then space past the
         # already-reviewed middle row to "a", the only remaining unread one.
-        pane.select_item_by_id(str(displayed[0]["id"]))
-        await pilot.pause(0.3)
+        await _open_item(pilot, screen, pane, str(displayed[0]["id"]))
         assert screen._selected_content_item is not None
         pane.query_one("#items-table").focus()
         await pilot.press("space")
@@ -2601,8 +2588,7 @@ async def test_space_at_end_notifies_all_caught_up():
         await _initial_snapshot_after_mount(screen, pilot)
         pane = screen.query_one("#watchlists-items-pane", ArticleListPane)
         await _wait_for_items(pilot, pane)
-        pane.select_item_by_id(str(pane.items[0]["id"]))
-        await pilot.pause(0.3)
+        await _open_item(pilot, screen, pane, str(pane.items[0]["id"]))
         app.notify = Mock()
         pane.query_one("#items-table").focus()
         await pilot.press("space")
@@ -2990,14 +2976,7 @@ async def test_selecting_a_pane_row_keeps_the_header_summary_on_the_tree_scope()
         screen.post_message(
             TreeScopeChanged(TreeScope(kind="watchlist", watchlist_id=morning["id"]))
         )
-        summary = ""
-        for _ in range(20):
-            await pilot.pause()
-            node = screen.query("#wc-watchlists-summary")
-            if node:
-                summary = _static_text(node[0])
-            if "Morning AI Brief" in summary:
-                break
+        summary = await _summary_once(pilot, screen, "Morning AI Brief")
         assert [row["id"] for row in screen.scoped_source_rows()] == [a]
         assert summary == "Local Watchlists snapshot: Morning AI Brief (1 source)"
 
@@ -3125,17 +3104,17 @@ async def test_the_all_scope_summary_is_a_single_line_in_the_header():
         await pilot.pause(0.1)
         screen = host.screen_stack[-1]
         assert screen.active_section == "items", "precondition: lands on Read"
-        for _ in range(20):
-            await pilot.pause()
-            if list(screen.query("#wc-watchlists-summary")):
-                break
+        expected = "Local Watchlists snapshot: All sources (2 sources)"
+        # The header is built before the source snapshot lands and reads
+        # "0 sources" until a later refresh (TASK-45545); wait, bounded, for
+        # the loaded count.
+        await _wait_until(
+            pilot, lambda: _summary_text(screen) == expected, ticks=250, delay=0.02
+        )
 
         summaries = list(screen.query("#wc-watchlists-summary"))
         assert len(summaries) == 1, "the summary must not be mounted twice"
-        assert (
-            _static_text(summaries[0])
-            == "Local Watchlists snapshot: All sources (2 sources)"
-        )
+        assert _static_text(summaries[0]) == expected
 
 
 @pytest.mark.asyncio
@@ -3169,14 +3148,7 @@ async def test_the_header_summary_escapes_an_untrusted_source_name():
                 )
             )
         )
-        summary = ""
-        for _ in range(20):
-            await pilot.pause()
-            node = screen.query("#wc-watchlists-summary")
-            if node:
-                summary = _static_text(node[0])
-            if "Not Actually Bold" in summary:
-                break
+        summary = await _summary_once(pilot, screen, "Not Actually Bold")
 
         assert "[bold red]Not Actually Bold[/bold red]" in summary
 
@@ -3669,6 +3641,43 @@ def _summary_text(screen) -> str:
     return _static_text(found.first(Static)) if found else ""
 
 
+async def _open_item(pilot, screen, pane, item_id) -> None:
+    """Select a Read row and wait, bounded, for the reader to open it.
+
+    Opening loads the item's content on a worker, so the fixed 0.3 s sleep
+    these tests used raced it under load (TASK-45545).
+    """
+    pane.select_item_by_id(str(item_id))
+    assert await _wait_until(
+        pilot,
+        lambda: str((screen._selected_content_item or {}).get("id")) == str(item_id),
+        ticks=1000,
+        delay=0.02,
+    ), "precondition: item open"
+
+
+async def _move_tree_scope(screen, pilot, scope) -> None:
+    """Post a tree move and wait, bounded, for it to commit.
+
+    On Read the move stays pending until its snapshot load lands
+    (`_request_tree_scope`), so a pause or two is not enough under load: a
+    tree button pressed before the commit acted on the old scope and opened
+    no dialog (TASK-45545).
+    """
+    screen.post_message(TreeScopeChanged(scope))
+    assert await _wait_until(
+        pilot, lambda: screen.tree_scope == scope, ticks=1000, delay=0.02
+    ), f"the tree move to {scope} never committed"
+
+
+async def _summary_once(pilot, screen, needle: str) -> str:
+    """The header summary once it contains ``needle``, or as last read."""
+    await _wait_until(
+        pilot, lambda: needle in _summary_text(screen), ticks=1000, delay=0.02
+    )
+    return _summary_text(screen)
+
+
 async def _settle_mount_items_load(screen, pilot) -> None:
     """Wait for the mount-time `wc_items` load to finish.
 
@@ -3950,11 +3959,7 @@ async def test_deleting_a_watchlist_never_orphans_its_sources_into_invisibility(
         screen = host.screen_stack[-1]
         assert await _wait_until(pilot, lambda: bool(screen._tree_watchlists))
 
-        screen.post_message(
-            TreeScopeChanged(TreeScope(kind="watchlist", watchlist_id=watchlist["id"]))
-        )
-        await pilot.pause()
-        await pilot.pause()
+        await _move_tree_scope(screen, pilot, TreeScope(kind="watchlist", watchlist_id=watchlist["id"]))
         screen.query_one("#wl-tree-delete", Button).press()
 
         dialog = await _wait_for_dialog(host, ConfirmationDialog, pilot)
@@ -3997,11 +4002,7 @@ async def test_adding_a_source_to_a_watchlist_from_the_tree():
         screen = host.screen_stack[-1]
         assert await _wait_until(pilot, lambda: bool(screen._tree_watchlists))
 
-        screen.post_message(
-            TreeScopeChanged(TreeScope(kind="watchlist", watchlist_id=watchlist["id"]))
-        )
-        await pilot.pause()
-        await pilot.pause()
+        await _move_tree_scope(screen, pilot, TreeScope(kind="watchlist", watchlist_id=watchlist["id"]))
         screen.query_one("#wl-tree-add-source", Button).press()
 
         dialog = await _wait_for_dialog(host, WatchlistSourcePickerDialog, pilot)
@@ -4038,18 +4039,16 @@ async def test_removing_a_source_from_a_watchlist_keeps_the_source():
         screen = host.screen_stack[-1]
         assert await _wait_until(pilot, lambda: bool(screen._tree_watchlists))
 
-        screen.post_message(
-            TreeScopeChanged(
-                TreeScope(
-                    kind="source",
-                    parent_context="watchlist",
-                    watchlist_id=watchlist["id"],
-                    source_id=source_id,
-                )
-            )
+        await _move_tree_scope(
+            screen,
+            pilot,
+            TreeScope(
+                kind="source",
+                parent_context="watchlist",
+                watchlist_id=watchlist["id"],
+                source_id=source_id,
+            ),
         )
-        await pilot.pause()
-        await pilot.pause()
         remove_button = screen.query_one("#wl-tree-remove-source", Button)
         assert not remove_button.disabled
         remove_button.press()
@@ -4087,11 +4086,9 @@ async def test_the_server_backend_disables_all_five_verbs_with_a_stated_reason()
         screen = host.screen_stack[-1]
         assert await _wait_until(pilot, lambda: bool(screen._tree_watchlists))
         watchlist_id = screen._tree_watchlists[0]["id"]
-        screen.post_message(
-            TreeScopeChanged(TreeScope(kind="watchlist", watchlist_id=watchlist_id))
+        await _move_tree_scope(
+            screen, pilot, TreeScope(kind="watchlist", watchlist_id=watchlist_id)
         )
-        await pilot.pause()
-        await pilot.pause()
         # Locally, four of the five are live on a watchlist scope.
         assert not screen.query_one("#wl-tree-rename", Button).disabled
 

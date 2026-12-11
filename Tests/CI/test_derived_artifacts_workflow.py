@@ -1049,7 +1049,8 @@ def test_watchlists_run_nightly_only_and_once_per_file():
         if token == "Tests" or token.startswith("Tests/Watchlists")
     }
     assert not {"Tests", "Tests/Watchlists"} & elsewhere, (
-        "the directory runs whole here only"
+        "another step names Tests or Tests/Watchlists whole (a pytest run "
+        "there would repeat this directory; anything else, adjust this check)"
     )
     # A file laned elsewhere is ignored here; a single node needs --deselect.
     assert ignored == {path for path in elsewhere if "::" not in path}
