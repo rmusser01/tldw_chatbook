@@ -1308,11 +1308,13 @@ async def test_a_tick_that_removes_the_focused_row_control_moves_focus_down_not_
 async def test_the_status_lines_above_the_batch_headers_stay_one_line_at_100x30(
     tmp_path, monkeypatch
 ):
-    """Review round 5, ruling 1: "Latest run", the counts line and the
-    index-preparation line sit above every batch header. At 100x30 (about 70
-    canvas columns) they wrapped as their counts grew, so "Cancel remaining"
-    moved a line under the pointer mid-batch. Each is one line, truncated
-    with an ellipsis. RED on d0de0b5824: the lines wrapped to two."""
+    """Review round 5, ruling 1: "Latest run" and the counts line sit above
+    every batch header. At 100x30 (about 70 canvas columns) they wrapped as
+    their counts grew, so "Cancel remaining" moved a line under the pointer
+    mid-batch. Each is one line, truncated with an ellipsis. RED on
+    d0de0b5824: both wrapped to two. (The index-preparation line keeps
+    wrapping -- round 6: it must stay readable; see the index-preparation
+    file.)"""
     from Tests.UI.test_library_ingest_canvas import _CanvasHost, _default_form
     from tldw_chatbook.Library.library_ingest_state import build_library_ingest_state
 
@@ -1327,14 +1329,7 @@ async def test_the_status_lines_above_the_batch_headers_stay_one_line_at_100x30(
             + [IngestJobState.CANCELLED] * 2
         )
     ) + (_job(99, IngestJobState.DONE, batch_id="local-earlier00000", submitted_at=1.0),)
-    state = build_library_ingest_state(
-        long_jobs,
-        form=_default_form(),
-        index_preparation_line=(
-            "Preparing search for the first import: downloading the embedding "
-            "model nomic-ai/nomic-embed-text-v1.5 from huggingface.co (one time)"
-        ),
-    )
+    state = build_library_ingest_state(long_jobs, form=_default_form())
     # The canvas alone, as narrow as the 100x30 screen leaves it and then
     # some, with the sheets the Library screen loads (its own included).
     from Tests.UI.consolidated_css import APP_STYLESHEETS
@@ -1350,7 +1345,6 @@ async def test_the_status_lines_above_the_batch_headers_stay_one_line_at_100x30(
             for selector in (
                 "#library-ingest-latest-batch",
                 "#library-ingest-queue-counts",
-                "#library-ingest-index-preparation",
             )
         }
         assert set(heights.values()) == {1}, f"status lines wrapped: {heights}"

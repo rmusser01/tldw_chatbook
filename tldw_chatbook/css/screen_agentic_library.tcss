@@ -3343,9 +3343,10 @@ with stray left-edge border fragments), and padding 0 1 so the full
 
 /* TASK-34000.33 (round 5): the status lines above the batch headers stay
    one line at narrow widths, so they never change height mid-batch and move
-   "Cancel remaining" under the pointer. */
-#library-ingest-queue-counts,
-#library-ingest-index-preparation {
+   "Cancel remaining" under the pointer. Not the index-preparation line
+   (round 6): it names the model and its source, which must stay readable,
+   and it changes only when the download starts or ends. */
+#library-ingest-queue-counts {
     width: $ds-width-full;
     height: 1;
     text-wrap: nowrap;
