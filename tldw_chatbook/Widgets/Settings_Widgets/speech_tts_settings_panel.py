@@ -185,6 +185,7 @@ from tldw_chatbook.UI.Speech.settings_speech_tts import (
     restore_non_secret_defaults,
     validate_audio_cpp_managed_settings,
 )
+from tldw_chatbook.Utils.input_validation import escape_markup
 
 # TASK-21108: the draft-validation cluster below (bounds, the realtime
 # sibling draft, the detach/validate helpers, and the
@@ -2311,7 +2312,8 @@ class SpeechTTSSettingsPanel(Vertical):
             options.append((labels.get(model_id, model_id), model_id))
         current = self.state.defaults.model_id
         if current and current not in known:
-            options.append((f"{current} (custom)", current))
+            # Option labels parse markup; a stored value is plain text.
+            options.append((f"{escape_markup(current)} (custom)", current))
         options.append(("Custom…", _CUSTOM_ID_SENTINEL))
         return options
 
@@ -2321,7 +2323,8 @@ class SpeechTTSSettingsPanel(Vertical):
         known = {value for _label, value in options}
         current = self.state.defaults.voice_id
         if current and current not in known:
-            options.append((f"{current} (custom)", current))
+            # Option labels parse markup; a stored blend: key can be any text.
+            options.append((f"{escape_markup(current)} (custom)", current))
         options.append(("Custom…", _CUSTOM_ID_SENTINEL))
         return options
 
