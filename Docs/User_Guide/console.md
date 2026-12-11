@@ -1784,8 +1784,11 @@ this tab's in-flight run, use **Stop**, **Ctrl+G**, or `/stop` instead.
   usual. So is a refusal, such as a rate limit that its handler retried
   before giving up: an error status the provider itself sent (a 429, 401
   or 404, say) is then shown as it would have been inside the window, and
-  is retried the same way. Stop, or a `/redirect` sent while the provider
-  is silent, ends those 10 seconds at once (after a redirect the failure
+  is retried the same way (except a 500, 502, 503 or 504, which Console
+  can't tell apart from a network failure: in those 10 seconds it counts
+  as no answer, even a provider's own "overloaded" 503). Stop, or a
+  `/redirect` sent while the provider is silent, ends those 10 seconds at
+  once (after a redirect the failure
   says the redirect could not correct this turn). If nothing else arrives (or a
   network error such as the request's own read timeout running out), the
   failure says the model may still be loading and names that setting, or
