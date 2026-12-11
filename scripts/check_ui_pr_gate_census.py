@@ -1621,8 +1621,8 @@ MINIMUM_FILES = 3207
 
 # 2026-11-28, TASK-34100.10 (g02): the setup entry/exit, Skip, model-list consent and
 # Speech re-run pins join the tail (six files, from directories no PR lane runs).
-# Re-counted after rebasing onto dev 2fc70869d4; the floor is the measured entry count.
-MINIMUM_FILES = 3140
+# Re-counted after rebasing onto dev 4d35801ee9; the floor is the measured entry count.
+MINIMUM_FILES = 3196
 def read_census(path: Path) -> list[str]:
     """Read the census, dropping comments and blank lines.
 
