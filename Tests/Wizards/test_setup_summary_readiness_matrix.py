@@ -10,8 +10,9 @@ setup core does no I/O, so the Summary keeps its credential answer there
 without reading anything (pinned separately below).
 
 The matrix covers every catalog provider (the wizard's canonical keys, plus
-the template's own "OpenAI" spelling) over the re-review's twelve config
-shapes (setup-wizard-ux-qa/scratch/g08-rr/probe_class.py). The any-provider
+the template's own "OpenAI" spelling) over the twelve config shapes of the
+re-review's class probe, which compared the Summary rows with readiness
+on dev and on the branch. The any-provider
 question (boot offer, env-key notice) is unchanged and pinned in
 test_setup_usable_chat_provider.py.
 """
@@ -183,9 +184,10 @@ def test_the_summary_equals_readiness_for_every_catalog_provider(provider):
 
 
 # --- the negative arm (re-review M2) -------------------------------------------
-# The 1b matrix was all-ready (76 of 76), so `_keyless_provider_is_ready`
-# returning True survived the suite. Each shape here is not ready in Console
-# and must read ✗ on the Summary.
+# The 1b matrix was all-ready (76 of 76), so its keyless readiness helper
+# returning True survived the suite. `Setup/entry._readiness_verdict` now
+# answers for every provider; each shape here is not ready in Console and
+# must read ✗ on the Summary, so an always-ready verdict cannot pass.
 
 
 def _not_ready_shapes():
@@ -302,6 +304,9 @@ def test_no_question_reads_the_subscription_credential(provider):
         config["api_settings"]["anthropic"]["auth_source"] = "claude_subscription"
         has_usable_chat_provider(config, environ, provider=provider)
         _summary(config, environ)
-        has_usable_chat_provider(config, environ)
-        should_offer_wizard(config, environ)
+        # _base marks setup started, which the offer and the notice return on
+        # before reading any provider; drop it so both read the providers.
+        config.pop("first_run")
+        usable = has_usable_chat_provider(config, environ)
+        assert should_offer_wizard(config, environ) is (not usable)
         env_keys_that_silenced_first_run(config, environ)
