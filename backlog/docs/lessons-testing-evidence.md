@@ -27526,3 +27526,18 @@ to launch/grant/Stop, and enforce the declared receipt schema before aggregating
 Keep a deliberate early-exit control and mutate numerical receipts without
 replaying hardware. A valid recording and a grader resistant to false passes
 are separate pieces of evidence.
+
+## A warm config read takes no lock and meets no pause, so two lock and pause tests stopped testing anything (TASK-41033, TASK-45800, 2026-12-10)
+
+**Incident.** On 2026-09-19, 5e56aac410 (TASK-32804.1) began serving a warm config read from the cache. Such a read skips the admission handshake and takes no config lock. #2739 (037a43dd32) merged it to dev on 2026-09-21. This was intended, but it silently broke every test whose setup relied on a config read waiting for a lock or being refused by a native pause.
+
+- **First break.** `test_canvas_policy_worker.py` held the write lock around a read that no longer took it. TASK-41033 (0fb0170760) repaired it on 2026-11-29, in #3827.
+- **Second break.** `test_console_canvas_config_order.py` was red from 2026-09-21:
+  - its deadlock workers never reached `_config_file_lock` ("native reader did not enter");
+  - its native-pause refusal read returned the cached "enabled" without ever meeting the pause.
+
+  TASK-33620.15.1.2.2 recorded the reds on 2026-10-27 without a cause. TASK-45800 traced them to 5e56aac410 on 2026-12-10. With the warm path disabled, the old test passes 15/15 (review C1).
+
+**What to do.** Any test that pins contention on the config lock, or a read refused by a native pause, must drop the config caches first with `config._invalidate_config_caches()`, as a real write does (`_write_raw_cli_config_unlocked`). Otherwise the read is served warm: it takes no lock and meets no pause.
+
+Make the setup prove it reached the guarded path. For example, wait on an event set inside `_config_file_lock`, or assert that the pause refused the read. A test that only asserts the outcome passes or fails without ever exercising the path.

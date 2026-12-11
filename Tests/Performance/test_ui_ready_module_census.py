@@ -203,7 +203,13 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 #: points drops `RAG_Search.pipeline_builder_simple` from the Chat mount leg
 #: (`chat_rag_events` no longer imports it). Same-probe macOS measurement:
 #: 1039 at dev 6d60c2b7b1, 1038 here; the limit moves by that one module.
-MAX_TLDW_MODULES_AT_UI_READY = 1041
+#: 1041 -> 1042 (2026-12-10, TASK-45800; ADR-097 ledger, owner signed off
+#: 2026-12-10): PR #3919
+#: (f52ab740b3) made `Agents.tool_workers` and `Chat.console_model_workers`
+#: resident -- the Console bridge builds its persistent model and tool worker
+#: pools at mount. Linux CI read 1040 just before it and 1042 on every dev
+#: push since. Limit = that measurement.
+MAX_TLDW_MODULES_AT_UI_READY = 1042
 
 #: Modules a thread other than the UI loop imports during boot, so whether
 #: they are resident at ``_ui_ready`` depends on thread timing. They count on

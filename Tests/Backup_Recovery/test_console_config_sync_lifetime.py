@@ -58,6 +58,10 @@ screen._console_sync_in_progress=False
 # The control-bar sync now runs inside `_console_derivation_scope`, which
 # reads this class default as instance state (TASK-38973's rule: name it).
 screen._console_derivation_memo=None
+# The control-bar sync now asks the Tools Inspector whether a session has
+# tool overrides, which reads the `_console_chat_store` property (#4017);
+# no store is built in this fixture (TASK-38973's rule: name it).
+screen._console_chat_store=None
 scheduled=[]
 screen.set_timer=lambda delay,callback:scheduled.append((delay,callback))
 screen.call_after_refresh=lambda callback:scheduled.append((0,callback))

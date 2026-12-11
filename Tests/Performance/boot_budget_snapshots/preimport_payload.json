@@ -1,7 +1,7 @@
 {
   "_comment": "Screen pre-importer payload census. Written ONLY by scripts/update_boot_budget_snapshots.py (ADR-097).",
-  "pass_added_modules": 558,
-  "pass_added_loc": 427612,
+  "pass_added_modules": 559,
+  "pass_added_loc": 426133,
   "routes": {
     "acp": {
       "loc": 535,
@@ -11,7 +11,7 @@
       ]
     },
     "ccp": {
-      "loc": 59987,
+      "loc": 60308,
       "modules": [
         "tldw_chatbook.Backup_Recovery.persona_visual_participants",
         "tldw_chatbook.Character_Chat.Character_Chat_Lib",
@@ -121,7 +121,7 @@
       ]
     },
     "evals": {
-      "loc": 22147,
+      "loc": 22129,
       "modules": [
         "tldw_chatbook.Evals.character_probe",
         "tldw_chatbook.Evals.character_probe.cards",
@@ -173,7 +173,7 @@
       ]
     },
     "home": {
-      "loc": 1643,
+      "loc": 1646,
       "modules": [
         "tldw_chatbook.Home.home_rail_state",
         "tldw_chatbook.UI.Screens.home_screen",
@@ -183,7 +183,7 @@
       ]
     },
     "kanban": {
-      "loc": 979,
+      "loc": 977,
       "modules": [
         "tldw_chatbook.UI.Kanban",
         "tldw_chatbook.UI.Kanban.board_models",
@@ -192,7 +192,7 @@
       ]
     },
     "library": {
-      "loc": 132844,
+      "loc": 129158,
       "modules": [
         "tldw_chatbook.Audio.meeting_session",
         "tldw_chatbook.Chunking",
@@ -369,12 +369,11 @@
         "tldw_chatbook.Widgets.Prompts.prompt_mixin_editor",
         "tldw_chatbook.Widgets.adaptive_pane_shell",
         "tldw_chatbook.Widgets.detach_safe_text_area",
-        "tldw_chatbook.Widgets.workbench_focus",
-        "tldw_chatbook.Workspaces.link_on_use"
+        "tldw_chatbook.Widgets.workbench_focus"
       ]
     },
     "llm": {
-      "loc": 23777,
+      "loc": 23852,
       "modules": [
         "tldw_chatbook.Event_Handlers.LLM_Management_Events",
         "tldw_chatbook.Event_Handlers.LLM_Management_Events.gguf_source_modes",
@@ -407,6 +406,12 @@
         "tldw_chatbook.Widgets.delete_confirmation_dialog"
       ]
     },
+    "local_files": {
+      "loc": 794,
+      "modules": [
+        "tldw_chatbook.UI.Screens.local_files_screen"
+      ]
+    },
     "logs": {
       "loc": 936,
       "modules": [
@@ -415,7 +420,7 @@
       ]
     },
     "meetings": {
-      "loc": 4404,
+      "loc": 4394,
       "modules": [
         "tldw_chatbook.Audio.meeting_owner",
         "tldw_chatbook.Audio.system_audio_tap",
@@ -466,7 +471,7 @@
       ]
     },
     "schedules": {
-      "loc": 15107,
+      "loc": 15121,
       "modules": [
         "tldw_chatbook.Scheduling.automation_health",
         "tldw_chatbook.Scheduling.events",
@@ -490,12 +495,13 @@
       ]
     },
     "settings": {
-      "loc": 79238,
+      "loc": 80779,
       "modules": [
         "tldw_chatbook.Audio.voice_process_types",
         "tldw_chatbook.Backup_Recovery.rag_definition_participant",
         "tldw_chatbook.Chat.console_voice_settings",
         "tldw_chatbook.Internal_Prompts.authoring",
+        "tldw_chatbook.MCP.console_snapshot",
         "tldw_chatbook.MCP.hub_test_execution",
         "tldw_chatbook.MCP.local_config_saves",
         "tldw_chatbook.MCP.local_server_tools",
@@ -550,7 +556,7 @@
       ]
     },
     "stats": {
-      "loc": 1394,
+      "loc": 1383,
       "modules": [
         "tldw_chatbook.Stats",
         "tldw_chatbook.Stats.user_statistics",
@@ -558,7 +564,7 @@
       ]
     },
     "stts": {
-      "loc": 21282,
+      "loc": 21488,
       "modules": [
         "tldw_chatbook.Audio.dictation_service_lazy",
         "tldw_chatbook.Audio.duplex_contracts",
@@ -584,6 +590,7 @@
         "tldw_chatbook.UI.Speech.speech_settings_mixin",
         "tldw_chatbook.UI.Speech.speech_settings_pane",
         "tldw_chatbook.UI.Speech.speech_synthesis_mixin",
+        "tldw_chatbook.UI.file_output_attempt",
         "tldw_chatbook.UI.stts_playground_catalog",
         "tldw_chatbook.Widgets.audio_troubleshooting_dialog",
         "tldw_chatbook.Widgets.voice_blend_dialog"
@@ -604,7 +611,7 @@
       ]
     },
     "watchlists_collections": {
-      "loc": 34242,
+      "loc": 33467,
       "modules": [
         "tldw_chatbook.Subscriptions.briefing_audio",
         "tldw_chatbook.Subscriptions.briefing_export",
@@ -612,7 +619,6 @@
         "tldw_chatbook.Subscriptions.briefing_voices",
         "tldw_chatbook.Subscriptions.feed_server",
         "tldw_chatbook.Subscriptions.item_dates",
-        "tldw_chatbook.TTS.audio_player",
         "tldw_chatbook.TTS.audio_stitch",
         "tldw_chatbook.UI.Screens.watchlists_collections_screen",
         "tldw_chatbook.UI.Subscription_Modules",
@@ -647,7 +653,7 @@
       ]
     },
     "workflows": {
-      "loc": 6527,
+      "loc": 6536,
       "modules": [
         "tldw_chatbook.DB.Workflows_DB",
         "tldw_chatbook.UI.Screens.workflows_screen",
@@ -668,7 +674,7 @@
       ]
     },
     "writing": {
-      "loc": 1368,
+      "loc": 1428,
       "modules": [
         "tldw_chatbook.UI.Screens.writing_screen",
         "tldw_chatbook.UI.Writing_Modules",

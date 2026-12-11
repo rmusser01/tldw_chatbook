@@ -129,7 +129,9 @@ async def _settle_workers(h) -> None:
 
 
 @asynccontextmanager
-async def _mounted_console(tmp_path, monkeypatch, size):
+async def _mounted_console(
+    tmp_path, monkeypatch, size, *, evidence_notes: tuple[str | None, ...] = ()
+):
     monkeypatch.setattr(
         console_runtime, "LEGACY_TRACE_MAINTENANCE_READY_DELAY_SECONDS", 600.0
     )
@@ -137,21 +139,6 @@ async def _mounted_console(tmp_path, monkeypatch, size):
 
     app = _build_test_app(user_data_dir=get_user_data_dir())
     database = CharactersRAGDB(tmp_path / "chat.sqlite", "task-33621-2")
-    app.chachanotes_db = database
-    _persist_console_provider_config(
-        app,
-        provider="openai",
-        model="gpt-4.1",
-        provider_settings={"api_key": "synthetic-test-key"},
-    )
-    # The send boundary checks the saved chat is not archived. The test app
-    # has no local conversation service, so a later send would fail closed
-    # with "Local conversation storage is unavailable" before the controller.
-    app.local_chat_conversation_service = SimpleNamespace(
-        get_conversation_archive_states=lambda ids: {}
-    )
-    host = ConsoleHarness(app)
-    host.CSS_PATH = TldwCli.CSS_PATH
     calls: list[dict] = []
 
     def adapter(**kwargs):
@@ -160,6 +147,28 @@ async def _mounted_console(tmp_path, monkeypatch, size):
 
     console = None
     try:
+        seeded_evidence = []
+        for text in evidence_notes:
+            note_id = (
+                database.add_note(title="Colors", content=text) if text is not None else None
+            )
+            assert text is None or note_id is not None
+            seeded_evidence.append((text, note_id))
+        app.chachanotes_db = database
+        _persist_console_provider_config(
+            app,
+            provider="openai",
+            model="gpt-4.1",
+            provider_settings={"api_key": "synthetic-test-key"},
+        )
+        # The send boundary checks the saved chat is not archived. The test app
+        # has no local conversation service, so a later send would fail closed
+        # with "Local conversation storage is unavailable" before the controller.
+        app.local_chat_conversation_service = SimpleNamespace(
+            get_conversation_archive_states=lambda ids: {}
+        )
+        host = ConsoleHarness(app)
+        host.CSS_PATH = TldwCli.CSS_PATH
         async with host.run_test(size=size) as pilot:
             console = host.screen_stack[-1]
             await _wait_for_selector(console, pilot, "#console-native-composer")
@@ -180,6 +189,7 @@ async def _mounted_console(tmp_path, monkeypatch, size):
                 store=controller.store,
                 session=controller.store.ensure_session(),
                 database=database,
+                seeded_evidence=seeded_evidence,
                 calls=calls,
             )
     finally:

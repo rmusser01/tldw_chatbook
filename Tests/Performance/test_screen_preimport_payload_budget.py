@@ -121,7 +121,10 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 #: approved). 557 -> 556 on 2026-10-03: TASK-33642 made it lazy again.
 #: B0 TASK-33910.1: 556 -> 557 (2026-10-03), owner-approved; ADR-097 ledger.
 #: B1 TASK-33910.2: 557 -> 558 (2026-10-04), owner-approved; ADR-097 ledger.
-MAX_PASS_ADDED_MODULES = 558
+#: 558 -> 559 (2026-12-10, TASK-45800; ADR-097 ledger, owner signed off 2026-12-10):
+#: PR #3513 (7a7211c807) registers the ``local_files`` route, whose screen
+#: module is the one module it adds; Linux CI read 559 on every dev push since.
+MAX_PASS_ADDED_MODULES = 559
 
 #: TASK-31552 pinned 378,740 (363,740 + 15,000 slack). TASK-33260 re-pin:
 #: 410,347 measured + 15,000 standard slack; TASK-33276 pays it down.
@@ -281,7 +284,12 @@ MAX_SINGLE_ROUTE_ADDED_LOC = 135_111
 #: 2026-12-07 (TASK-41037 / PR #3571): unlisted ``RAG_Search.scope_evidence``
 #: (closing the 2026-11-18 "Accept until #3571" ADR-097 row); census drops
 #: 203 -> 202, pinned exactly.
-MAX_FIRST_SEND_WARMUP_ADDED_MODULES = 202
+#: 2026-12-10 (TASK-45800; ADR-097 ledger, owner signed off 2026-12-10): 202 -> 203.
+#: PR #3513 (7a7211c807) made ``Workspaces.project_index.runtime`` load
+#: ``DB.project_index_allocation`` and ``Utils.project_index_lifetime`` (the
+#: index's connection admission and binding lifetime) at module scope; Linux CI
+#: read 201 before it and 203 on every dev push since. Pinned exactly.
+MAX_FIRST_SEND_WARMUP_ADDED_MODULES = 203
 
 _CENSUS_SCRIPT = """
 import json
