@@ -2115,6 +2115,16 @@ def isolate_test_environment(monkeypatch, tmp_path, request):
             "test_dictation_capture_release.py",  # 2 -> 0 of 4
             "test_auth_account_scope_service.py",  # 2 -> 0 of 23
             "test_server_auth_account_service.py",  # 2 -> 0 of 8
+            # TASK-45911, later sweep chunks, same signature and probe; none
+            # writes config (test_canvas_settings' writer node now uses
+            # select_config_source instead):
+            "test_canvas_live_repair.py",  # 1 -> [1] of 1
+            "test_canvas_served_flow.py",  # 28 -> [12] of 61
+            "test_hidden_run_scope.py",  # 5 -> 0 of 5
+            "test_integration_diagnostic_privacy.py",  # 2 -> 0 of 4
+            "test_startup_deferral.py",  # 15 -> 0 of 23
+            "test_character_generation.py",  # 8 -> 0 of 19
+            "test_server_chat_grammars_service.py",  # 1 -> 0 of 6
         }
     )
     test_data_dir = (
