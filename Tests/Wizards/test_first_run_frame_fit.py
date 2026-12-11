@@ -870,6 +870,44 @@ async def test_model_custom_input_is_on_screen_after_show_step(size):
             )
 
 
+@pytest.mark.asyncio
+async def test_a_step_change_reveals_focus_once_the_new_step_has_layout():
+    """Code review item 2: AC#2's reveal waits for the step it reveals in.
+
+    ``show_step`` focuses a control in a step that was ``display: none``, and
+    the reveal ran after the next refresh -- before that step had any layout
+    (every region still ``Region(0, 0, 0, 0)``), so it moved nothing and
+    nothing revealed afterwards. Welcome -> Provider -> Model at 80x14 left
+    the custom-model field at rows 10-13 while the step ended on row 12.
+    """
+    async with _opened(wizard_state.TRACK_QUICK, (80, 14)) as (pilot, wizard):
+        for step_id in (wizard_state.STEP_PROVIDER, wizard_state.STEP_MODEL):
+            await _show(pilot, wizard, step_id)
+        focused = wizard.app.focused
+        assert isinstance(focused, Input) and focused.id == "setup-model-custom"
+        _assert_focus_visible(wizard, "80x14 Welcome -> Provider -> Model")
+
+
+@pytest.mark.asyncio
+async def test_back_to_provider_shows_the_picked_providers_row():
+    """Code review item 2: the same on the way back.
+
+    Back from Model to Provider with OpenAI picked, at 100x30, left the
+    focused list's highlighted OpenAI row on row 6, above the step's first
+    row (9): the step kept the scroll it had when it was hidden.
+    """
+    async with _opened(
+        wizard_state.TRACK_QUICK, (100, 30), wizard_state.STEP_PROVIDER
+    ) as (pilot, wizard):
+        _container, step = current_step(wizard)
+        await pick_provider(pilot, step, "openai")
+        await _settle(pilot)
+        await _show(pilot, wizard, wizard_state.STEP_MODEL)
+        await _show(pilot, wizard, wizard_state.STEP_PROVIDER)
+        assert isinstance(wizard.app.focused, ProviderChoiceList)
+        _assert_focus_visible(wizard, "100x30 Back to Provider with OpenAI picked")
+
+
 # -- AC#3: one bottom row --------------------------------------------------
 
 
