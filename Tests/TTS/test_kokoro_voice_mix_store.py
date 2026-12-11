@@ -192,8 +192,71 @@ def test_saved_mix_with_unreadable_file_names_problem():
 
 
 def test_oversized_file_is_unreadable(p):
-    p.write_bytes(b" " * (1024 * 1024 + 1))
+    valid = json.dumps({"format": "kokoro_voice_mixes", "version": 1, "mixes": []})
+    p.write_text(valid + " " * (1024 * 1024))
+    assert "size limit" in load_mix_store(p).error
+    p.write_text(valid)
+    assert load_mix_store(p).error is None
+
+
+def test_deeply_nested_file_is_unreadable_not_a_crash(p):
+    p.write_text("[" * 100000)
     assert load_mix_store(p).error
+
+
+V = [{"id": "af_bella", "weight": 1}]
+
+
+@pytest.mark.parametrize("bad", [
+    {"id": "nothex", "name": "A", "speed": 1, "voices": V},
+    {"id": "0123456789ab", "name": "A", "speed": 1, "voices": V, "legacy_key": 5},
+    {"id": "0123456789ab", "name": "  ", "speed": 1, "voices": V},
+    {"id": "0123456789ab", "name": "A", "speed": 1, "voices": V, "deleted": "no"},
+])
+def test_v1_mix_shape_is_validated(p, bad):
+    p.write_text(json.dumps({"format": "kokoro_voice_mixes", "version": 1, "mixes": [bad]}))
+    assert load_mix_store(p).error
+
+
+def test_missing_field_error_is_readable(p):
+    p.write_text(json.dumps({"format": "kokoro_voice_mixes", "version": 1}))
+    assert load_mix_store(p).error == "missing field 'mixes'"
+
+
+def test_legacy_keys_differing_by_case_resolve_exactly(p):
+    v = [["af_bella", 1.0]]
+    p.write_text(json.dumps({"Duet": {"voices": v}, "duet": {"voices": [["af_sarah", 1.0]]}}))
+    s = load_mix_store(p)
+    assert legacy_blend_selection("blend:Duet", s) == s.mixes[0].voice_id
+    assert legacy_blend_selection("blend:duet", s) == s.mixes[1].voice_id
+    assert legacy_blend_selection("blend:DUET", s) == s.mixes[0].voice_id
+    assert resolve_mix_voice("blend:duet", s) == "af_sarah"
+
+
+def test_blank_legacy_key_gets_untitled_name(p):
+    v = [["af_bella", 1.0]]
+    p.write_text(json.dumps({"": {"voices": v}, "  ": {"voices": v}}))
+    s = load_mix_store(p)
+    assert [m.name for m in s.mixes] == ["Untitled blend", "Untitled blend (2)"]
+    assert [m.legacy_key for m in s.mixes] == ["", "  "]
+    save_mix_store(s, p)
+    again = load_mix_store(p)
+    assert [m.legacy_key for m in again.mixes] == ["", "  "]
+
+
+def test_rename_keeps_legacy_key(p):
+    p.write_text(json.dumps(OLD))
+    s = load_mix_store(p)
+    m = s.mixes[0]
+    s = upsert_mix(s, SavedMix(m.id, "Renamed", m.terms, m.speed))
+    assert s.mixes[0].legacy_key == "Duet"
+    assert legacy_blend_selection("blend:Duet", s) == m.voice_id
+
+
+def test_deleted_flag_round_trips(p):
+    m = _mix()
+    save_mix_store(soft_delete_mix(upsert_mix(MixStore(), m), m.id), p)
+    assert load_mix_store(p).mixes[0].deleted is True
 
 
 @pytest.mark.parametrize("body", [
