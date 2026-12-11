@@ -173,6 +173,14 @@ class ConsoleHooksController:
             )
         return current is captured
 
+    def _same_owner(self, owner, reader) -> bool:
+        """Whether the owner and reader a Send's snapshot came from are current."""
+        try:
+            current = self._permissions()
+        except RuntimeError:  # The runtime may have been disposed meanwhile.
+            return False
+        return current is owner and self._same_reader(owner.snapshot, reader)
+
 
     def _refresh_current(self, flight: _HookRefreshFlight) -> bool:
         if (
@@ -361,7 +369,9 @@ class ConsoleHooksController:
         self._send_in_progress = True
         owns_busy = True
         try:
-            snapshot = await self._owned_snapshot(self._permissions().snapshot)
+            owner = self._permissions()
+            reader = owner.snapshot
+            snapshot = await self._owned_snapshot(reader)
             self._on_state(snapshot)
             if (
                 not snapshot.ready
@@ -369,7 +379,7 @@ class ConsoleHooksController:
                 and not in_worker_task()
             ):
                 continuation = self._continue_in_worker(
-                    snapshot, generation, session_id, stash, dispatch
+                    snapshot, (owner, reader), generation, session_id, stash, dispatch
                 )
                 try:
                     self._start_worker(continuation)
@@ -381,7 +391,7 @@ class ConsoleHooksController:
                     ConsolePromptDispatchStatus.AWAITING_REVIEW, session_id
                 )
             return await self._continue(
-                snapshot, generation, session_id, stash, dispatch
+                snapshot, (owner, reader), generation, session_id, stash, dispatch
             )
         finally:
             if owns_busy:
@@ -390,6 +400,7 @@ class ConsoleHooksController:
     async def _continue_in_worker(
         self,
         snapshot: HookReviewSnapshot,
+        source: tuple[Any, Any],
         generation: int,
         session_id: str,
         stash: ConsoleDraftStash | None,
@@ -405,7 +416,7 @@ class ConsoleHooksController:
             # scopes closed as awaiting_review; record how the Send ended.
             async with send_diagnostic_scope("hook_review_continuation") as diagnostic:
                 result = await self._continue(
-                    snapshot, generation, session_id, stash, dispatch
+                    snapshot, source, generation, session_id, stash, dispatch
                 )
                 diagnostic.outcome = result.status.value
                 return result
@@ -415,6 +426,7 @@ class ConsoleHooksController:
     async def _continue(
         self,
         snapshot: HookReviewSnapshot,
+        source: tuple[Any, Any],
         generation: int,
         session_id: str,
         stash: ConsoleDraftStash | None,
@@ -425,17 +437,23 @@ class ConsoleHooksController:
             result = await self._request_review(snapshot, True)
             if result.kind != "ready":
                 return self._refused(session_id, "Send cancelled; draft kept.")
-            snapshot = await self._owned_snapshot(self._permissions().snapshot)
+            owner = self._permissions()
+            source = (owner, owner.snapshot)
+            snapshot = await self._owned_snapshot(source[1])
             self._on_state(snapshot)
         # The chat is always re-checked: the dispatcher reads the visible
         # chat's send gate next. The draft only after a review: keys flow
         # during the snapshot read, and text typed after the capture belongs
         # to the next draft (TASK-340), not a reason to refuse this send.
+        # So is the owner the snapshot came from: publishing that snapshot
+        # may replace the owner or its reader, and a Send must never go out
+        # on another owner's answer.
         if (
             not snapshot.ready
             or generation != self._generation
             or self._session() != session_id
             or (reviewed and not same_captured_draft(self._stash(), stash))
+            or not self._same_owner(*source)
         ):
             return self._refused(
                 session_id, "Draft, chat or hooks changed; Send again."

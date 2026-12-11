@@ -256,9 +256,12 @@ class _OriginalTabDrift:
                 and value.node is self.screen
                 and value.group == "console-sync"
             ):
+                # d043e22438 (#3480): the worker gets the screen's bound FULL
+                # method and creates its coroutine when the worker starts.
                 assert (
-                    inspect.iscoroutine(value._work)
-                    and value._work.cr_code is self.full_code
+                    inspect.ismethod(value._work)
+                    and value._work.__self__ is self.screen
+                    and value._work.__func__.__code__ is self.full_code
                 )
                 assert type(value._task) is asyncio.Task
                 self.workers.append((value, value._task, value._work))

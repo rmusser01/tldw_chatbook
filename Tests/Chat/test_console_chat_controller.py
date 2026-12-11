@@ -12227,10 +12227,21 @@ class TestUserPromptSubmitHooks:
         # notice's payload-only trailing user-role entry carries it -- the
         # gateway must see it after the user's prompt, and the transcript
         # must hold no second user row for it (the SYSTEM record above is
-        # the only store-side trace).
+        # the only store-side trace). Since a96e47e4b9 (TASK-33620.1.18.1.9)
+        # the row carries the run-hook origin marker up to the gateway, so
+        # trace capture can name it; chat_api_call strips it before the wire.
+        from tldw_chatbook.Provider_Contract.provider_continuation import (
+            EPHEMERAL_ORIGIN_KEY,
+            RUN_HOOK_CONTEXT_ORIGIN,
+        )
+
         assert gateway.messages_seen == [
             {"role": "user", "content": "hello"},
-            {"role": "user", "content": "hook-supplied ctx"},
+            {
+                "role": "user",
+                "content": "hook-supplied ctx",
+                EPHEMERAL_ORIGIN_KEY: RUN_HOOK_CONTEXT_ORIGIN,
+            },
         ]
 
     @pytest.mark.asyncio

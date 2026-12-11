@@ -2110,6 +2110,12 @@ def acquire_storage(
         attempt.close()
 
 
+# The installed raw-member batch uses only this registered original; a
+# replaced module binding keeps the per-member route (ADR-356 rule 4: decided
+# from the current binding, never from code or defaults).
+_RAW_MEMBER_ACQUIRE = acquire_storage
+
+
 def _acquire_storage(
     path: Path | None, attempt: _Acquisition, *, related_paths: tuple[Path, ...] = ()
 ) -> StorageLease:

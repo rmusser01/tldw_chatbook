@@ -576,9 +576,13 @@ class _OriginalReadGate:
 
 @contextmanager
 def _original_close_read_drain(runtime, session_id):
-    from tldw_chatbook.Chat import console_preparation_reads as module
+    from tldw_chatbook.Backup_Recovery import runtime_producer_lifetime as module
+    from tldw_chatbook.Chat import console_preparation_reads as reexport
 
+    # 064d5cb014 (TASK-39147) moved the drain's definition into
+    # runtime_producer_lifetime; console_preparation_reads re-exports it.
     function = module.drain_preparation_reads
+    assert reexport.drain_preparation_reads is function
     code = function.__code__
     assert function.__globals__ is module.__dict__
     assert _shape(code) == _shape(_source_code(module, function.__qualname__))
@@ -622,6 +626,7 @@ def _original_close_read_drain(runtime, session_id):
         assert monitor.register_callback(tool, monitor.events.PY_RETURN, None) is returned
         monitor.free_tool_id(tool)
         assert module.drain_preparation_reads is function and function.__code__ is code
+        assert reexport.drain_preparation_reads is function
         assert type(runtime).close_session is close and close.__code__ is close_code
 
 
