@@ -758,3 +758,65 @@ async def test_the_transient_allowance_covers_every_line_below_the_step(width):
             f"Provider's top keeps {FRAME_TRANSIENT_ROWS}"
         )
 
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "size", ((220, 130), (100, 130)), ids=lambda size: f"{size[0]}x{size[1]}"
+)
+async def test_the_found_engine_banner_never_paints_the_list_out_of_place(size, monkeypatch):
+    """Re-review 4, item 3: the banner and the panel move in the same frame.
+
+    Where Provider's top makes room for the found-engine banner, the list
+    still painted two rows lower for one frame: the panel was placed by the
+    fit after that paint. Every paint is recorded here while llama.cpp (the
+    found engine) is picked, which shows the banner, and then OpenAI, which
+    hides it; the list must paint on its own row throughout.
+    """
+    from Tests.Wizards.provider_step_harness import click_provider_row
+
+    found = DiscoveredLocalServer("llama_cpp", "http://127.0.0.1:9099", ("qwen",))
+
+    async def one_server(_config, **_kwargs):
+        return (found,)
+
+    monkeypatch.setattr(local_server_discovery, "discover_local_servers", one_server)
+    wizard = _opened_on(wizard_state.STEP_PROVIDER)
+    painted: list[int] = []
+    recording = False
+    original = Screen._compositor_refresh
+
+    def record(screen: Screen) -> None:
+        original(screen)
+        if recording and screen is wizard:
+            _container, shown = current_step(wizard)
+            choices = provider_list(shown)
+            if choices.region.height:
+                painted.append(choices.region.y)
+
+    monkeypatch.setattr(Screen, "_compositor_refresh", record)
+    app = WizardHost(wizard)
+    async with app.run_test(size=size) as pilot:
+        await wait_for_step(pilot, wizard, wizard_state.STEP_PROVIDER)
+        _container, step = current_step(wizard)
+        choices = provider_list(step)
+        await wait_until(
+            pilot,
+            lambda: any(
+                str(choices.get_option_at_index(index).id) == "found-0"
+                for index in range(choices.option_count)
+            ),
+        )
+        await _settle(pilot, rounds=20)
+        resting = choices.region.y
+        banner = step.query_one("#setup-provider-detected")
+        for provider, banner_shown in (("llama_cpp", True), ("openai", False)):
+            recording = True
+            await click_provider_row(pilot, step, f"provider-{provider}")
+            await _settle(pilot, rounds=20)
+            recording = False
+            where = f"{size[0]}x{size[1]} picking {provider}"
+            assert bool(banner.display) is banner_shown, f"{where}: precondition: the banner"
+            assert painted and set(painted) == {resting}, (
+                f"{where}: the list painted on rows {painted}, its row is {resting}"
+            )
+            painted.clear()

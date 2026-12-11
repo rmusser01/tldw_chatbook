@@ -29,7 +29,7 @@ from __future__ import annotations
 import math
 from fractions import Fraction
 from pathlib import Path
-from typing import Callable, Iterable, Literal
+from typing import Callable, Iterable, Literal, Mapping
 from weakref import WeakKeyDictionary
 
 from rich.text import Text
@@ -585,8 +585,13 @@ class SetupStepViewport(Container):
         )
         return screen.size.height - bottom
 
-    def _place_panel(self, step: Widget | None) -> None:
+    def _place_panel(
+        self, step: Widget | None, assume: Mapping[Widget, bool] | None = None
+    ) -> None:
         """Pin the panel's top for ``step`` from the terminal's height alone.
+
+        ``assume`` overrides whether a line above Provider's list shows, for
+        a class change CSS has not applied yet (:func:`place_provider_panel_for`).
 
         On Provider it also hands the step its whole ceiling at once -- every
         row from the pinned top down to the hints row, less the frame (re-
@@ -604,7 +609,7 @@ class SetupStepViewport(Container):
         choices = _shown_provider_list(step)
         provider = choices is not None
         if step is not None and choices is not None:
-            fixed, above = self._provider_fixed_rows(step, choices)
+            fixed, above = self._provider_fixed_rows(step, choices, assume)
             top = provider_top(available, self.screen.size.height, fixed, above)
         else:
             top = max(0, (available - TALL_PANEL_CAP_ROWS) // 2)
@@ -743,7 +748,9 @@ class SetupStepViewport(Container):
             return None
         return rows + (below or 0)
 
-    def _provider_fixed_rows(self, step: Widget, choices: Widget) -> tuple[int, int]:
+    def _provider_fixed_rows(
+        self, step: Widget, choices: Widget, assume: Mapping[Widget, bool] | None = None
+    ) -> tuple[int, int]:
         """Every row of the Provider panel but its list and a picked section.
 
         The frame's permanent chrome (:meth:`_chrome_rows`; never a line that
@@ -758,19 +765,25 @@ class SetupStepViewport(Container):
         Args:
             step: The shown Provider step.
             choices: Its provider list.
+            assume: Lines above the list taken as shown (True) or hidden.
 
         Returns:
             The rows without the banner, frame included, and the rows the
             banner takes while it shows.
         """
-        head = self._provider_head_rows(step, choices)
-        resting = self._provider_head_rows(step, choices, with_banner=False)
+        head = self._provider_head_rows(step, choices, assume=assume)
+        resting = self._provider_head_rows(step, choices, with_banner=False, assume=assume)
         if head is None or resting is None:
             return self._chrome_rows() + PROVIDER_HEAD_FALLBACK_ROWS, 0
         return self._chrome_rows() + resting, head - resting
 
     def _provider_head_rows(
-        self, step: Widget, choices: Widget, *, with_banner: bool = True
+        self,
+        step: Widget,
+        choices: Widget,
+        *,
+        with_banner: bool = True,
+        assume: Mapping[Widget, bool] | None = None,
     ) -> int | None:
         """The Provider step's rows above its list, at the panel's width now.
 
@@ -789,6 +802,8 @@ class SetupStepViewport(Container):
             step: The Provider step, shown or about to be.
             choices: Its provider list.
             with_banner: False leaves the found-engine banner out.
+            assume: Widgets taken as shown (True) or hidden, whatever their
+                CSS says yet.
 
         Returns:
             The rows, or None while the viewport has no width.
@@ -815,7 +830,8 @@ class SetupStepViewport(Container):
             # on the way to the list, or the list itself.
             previous: int | None = None
             for sibling in parent.children:
-                shown = sibling.display and (
+                displayed = (assume or {}).get(sibling, sibling.display)
+                shown = displayed and (
                     with_banner or not sibling.has_class(ABOVE_LIST_LINE_CLASS)
                 )
                 if sibling is not below and not shown:
@@ -963,6 +979,31 @@ class SetupStepViewport(Container):
             step.styles.max_height = own if step is shown and own else budget
         if choices is not None:
             choices.styles.max_height = rows
+
+
+def place_provider_panel_for(line: Widget, *, shown: bool) -> None:
+    """Place Provider's panel in the same pass that shows or hides ``line``.
+
+    The found-engine banner sits above the provider list, and where the
+    panel has the rows, its top moves by the banner's so the list stays put
+    (re-review 3, item 1; re-review 4, item 2). The fit that moved it ran
+    after the next paint, so for one frame the list painted two rows lower
+    (re-review 4, item 3). The provider step calls this right after it
+    changes the banner's ``hidden`` class; CSS applies that class only on
+    the next refresh, so ``shown`` says what it will be.
+
+    Args:
+        line: The line above Provider's list that was shown or hidden.
+        shown: Whether it now shows.
+    """
+    viewport = next(
+        (node for node in line.ancestors if isinstance(node, SetupStepViewport)), None
+    )
+    if viewport is None:
+        return
+    step = next((node for node in line.ancestors if node.parent is viewport), None)
+    if isinstance(step, Widget) and step.display:
+        viewport._place_panel(step, assume={line: shown})
 
 
 def provider_top(
