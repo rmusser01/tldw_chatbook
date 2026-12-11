@@ -57,6 +57,9 @@ no sub-agents, skills, web search, Watchlists, workspace, character,
 Canvas, chat-fork or run-log tools, and none of chatbook's own MCP tools,
 until you turn them on. The system prompt is your session prompt, or "You
 are a helpful assistant." when it is off — not the agent operating prompt.
+If the model names one of the agent's own tools anyway (`find_tools`,
+`load_tools`, or a run-log tool such as `search_run_log`), the call is
+refused as not permitted and nothing runs.
 
 To turn more on:
 

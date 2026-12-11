@@ -259,11 +259,15 @@ _TOOL_STEP_KINDS: tuple[str, ...] = ("tool_call", "spawn")
 #: ``load_tools``) and the run reading its own log (``search_run_log``,
 #: ``run_log_stats``, ``run_log_slice``) or its own inbox
 #: (``read_agent_messages``). The full surface offered these on every send
-#: before the light surface, the loop dispatches the discovery pair even on
-#: the light surface, and small models call them reflexively: live, a 0.5B
-#: model called find_tools and load_tools for "Reply with just: hi". No real
-#: use is lost: a tool that discovery loads and the model then calls records
-#: its own ``tool_call`` step, which counts. The runtime names no such set
+#: before the light surface, and small models call them reflexively: live,
+#: a 0.5B model called find_tools and load_tools for "Reply with just: hi".
+#: Since 704454a45e (TASK-44532; pinned by TASK-34100.5.3.3) a reviewed
+#: Console run refuses a runtime tool its turn did not offer before it
+#: runs, so the light surface no longer dispatches them. The exclusion
+#: still matters for runs recorded before that and for runs with no review
+#: hook, which still dispatch them. No real use is lost: a tool that
+#: discovery loads and the model then calls records its own ``tool_call``
+#: step, which counts. The runtime names no such set
 #: (``RUNTIME_TOOL_NAMES`` also holds spawning, skills, fleet and chat-fork
 #: tools, which are agent features), so it is defined here, once, from the
 #: runtime's own name constants.
