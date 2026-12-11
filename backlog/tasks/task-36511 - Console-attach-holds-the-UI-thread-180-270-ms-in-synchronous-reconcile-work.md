@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-10-23T22:44:00Z'
-updated_date: '2026-12-11T00:24:06Z'
+updated_date: '2026-12-11T00:31:11Z'
 labels:
   - follow-up
   - performance
@@ -134,4 +134,6 @@ Kept the fully deferred repaint after the immediate checked variant missed one c
 When #4070 was marked ready, the selected smoke tier included the entire cost-chip screen file. The original file reproduced 17 failures locally. It replaced the native send fixture’s file-backed ChaChaNotes database with an in-memory one, preventing durable trace capture. Kept the factory database and synchronized the tests with the checked cost render and actual Send action. The tab test checks billed spend separately from the asynchronously refreshed context estimate. All 37 cost-chip cases passed with four workers. Ruff F checks, Bandit on context_spend.py, and git diff --check passed.
 
 Finished the selected smoke replay with the same checked presentation boundary in cost, estimate-cache, and retry tests. The queued-send pricing fixture now prepares the file-backed gateway path. The local cost, retry, and estimate-cache suites passed all 46 cases, the send-price suite passed all 54, and the isolated MCP approval suite passed all 21 after one transient storage bootstrap refusal. No production changes in these fixture follow-ups.
+
+A subsequent serial smoke isolated two stale history and staged-evidence render snapshots. Both now wait for the checked control-bar render. The runtime custody test uses the neighboring keyboard-send test’s delayed fixture timer during the cancellation assertion, then restores the normal delay for the idle chat. All three passed in the final serial retry. An intermittent local parallel run also saw a storage bootstrap refusal before the staged-evidence screen mounted.
 <!-- SECTION:NOTES:END -->

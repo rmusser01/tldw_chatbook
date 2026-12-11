@@ -324,8 +324,7 @@ async def test_editing_earlier_history_alerts_the_warm_cache_chip():
         )
         store.update_message_content(user_message.id, "EDITED EARLIER HISTORY")
 
-        await console._sync_native_console_chat_ui()
-        await pilot.pause()
+        await _sync_console_control_bar_now(console)
 
         state = context_spend_for_test(console)._last_console_cost_state
         assert state is not None
@@ -603,8 +602,8 @@ async def test_staged_evidence_changes_next_send_but_not_current_spend():
 
         composer = console.query_one("#console-native-composer", ConsoleComposerBar)
         composer.load_draft("price this request")
-        console._sync_console_settings_summary()
-        before = context_spend_for_test(console)._build_console_cost_state()
+        await _sync_console_control_bar_now(console)
+        before = context_spend_for_test(console)._last_console_cost_state
         assert before is not None
         assert "Current $0.00" in before.label
         assert "On next send ~+$" in before.label
@@ -632,9 +631,9 @@ async def test_staged_evidence_changes_next_send_but_not_current_spend():
             status="staged",
         )
         console._retrieval._stage_console_library_rag_launch(launch)
-        await pilot.pause()
+        await _sync_console_control_bar_now(console)
 
-        after = context_spend_for_test(console)._build_console_cost_state()
+        after = context_spend_for_test(console)._last_console_cost_state
 
         assert after is not None
         assert "Current $0.00" in after.label
@@ -1402,6 +1401,8 @@ async def test_runtime_custody_cancels_before_validating_and_leaves_other_chat_i
 
         monkeypatch.setattr(runtime, "_run_custodied_turn", hold_before_controller)
         refresh = console._console_draft_spend_refresh
+        normal_delay = refresh.delay_seconds
+        monkeypatch.setattr(refresh, "delay_seconds", 60.0)
         callback = Mock(wraps=refresh.refresh)
         monkeypatch.setattr(type(refresh), "refresh", callback)
         composer = console.query_one("#console-native-composer", ConsoleComposerBar)
@@ -1417,6 +1418,7 @@ async def test_runtime_custody_cancels_before_validating_and_leaves_other_chat_i
         assert refresh.timer is None
         callback.assert_not_called()
         turn_id = next(iter(runtime._turn_custody))
+        monkeypatch.setattr(refresh, "delay_seconds", normal_delay)
 
         other = store.create_session(
             title="Other idle chat", settings=store.session_settings(source_id), activate=False
