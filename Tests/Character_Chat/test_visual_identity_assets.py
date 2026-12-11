@@ -1332,9 +1332,20 @@ def test_samira_package_data_patterns_are_explicit_and_bounded() -> None:
     )
     setuptools = pyproject["tool"]["setuptools"]
     assert setuptools["include-package-data"] is False
-    assert setuptools["package-data"]["tldw_chatbook"] == [
+    patterns = setuptools["package-data"]["tldw_chatbook"]
+    samira = [p for p in patterns if p.startswith("assets/characters/samira/")]
+    assert samira == [
         "assets/characters/samira/*.json",
         "assets/characters/samira/*.png",
         "assets/characters/samira/*.md",
         "assets/characters/samira/expressions/*.webp",
     ]
+    # The list now also ships py.typed, Pixel Migu, skills and tiktoken assets;
+    # none of those patterns may reach Samira's files (TASK-45918).
+    package = REPOSITORY_ROOT / "tldw_chatbook"
+    samira_dir = package / "assets" / "characters" / "samira"
+    for pattern in patterns:
+        if pattern not in samira:
+            assert not any(
+                samira_dir in path.parents for path in package.glob(pattern)
+            ), pattern

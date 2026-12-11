@@ -89,6 +89,10 @@ def _reference_used_by(db: CharactersRAGDB, dictionary_id: int) -> list[dict[str
     rows = conn.execute(
         "SELECT id, title, metadata FROM conversations "
         "WHERE deleted = 0 AND metadata LIKE '%active_dictionaries%'"
+        # The old scan read the table in rowid order. dd8d60c9e8 added
+        # idx_conversations_archive_chronology (deleted, ...), which the
+        # planner now picks, so the order is pinned explicitly (TASK-45918).
+        " ORDER BY rowid"
     ).fetchall()
     conversations: list[dict[str, Any]] = []
     for row in rows:
