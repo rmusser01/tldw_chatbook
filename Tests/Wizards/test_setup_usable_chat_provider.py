@@ -181,13 +181,18 @@ class TestCasesThatKeepTodaysAnswer:
 
 
 class TestTemplateValuesNeverCount:
-    def test_the_template_llama_endpoint_without_a_save_does_not_count(self):
+    def test_the_template_llama_endpoint_without_a_save_never_skips_the_offer(self):
+        """The any-provider question never counts the template's address. The
+        Summary's one-provider question gives Console readiness's verdict
+        instead (code review item 1b), which counts it, as dev's Summary did
+        once setup had started."""
         config = _template()
-        config["first_run"] = {"setup_started": True}
         config["chat_defaults"] = {"provider": "llama_cpp", "model": ""}
 
         assert _usable(config, {}) is False
-        assert _provider_row(config, {}).ok is False
+        assert should_offer_wizard(config, {}) is True
+        config["first_run"] = {"setup_started": True}
+        assert _provider_row(config, {}).ok is True
 
     def test_a_keyed_providers_template_endpoint_is_not_a_provider(self):
         """Hugging Face ships an api_base_url; with no key it cannot chat."""
@@ -500,7 +505,53 @@ class TestLegacyKeylessDefault:
             model_configured=rows["Default model"].ok,
         )[0] == "start_chatting"
 
-    def test_the_legacy_fallback_reaches_only_the_provider_the_rows_name(self):
+    def test_a_setup_table_from_another_providers_save_still_ticks_it(self):
+        """Code review item 1b: the residual after item 1. Once another
+        provider's save has written ``[provider_setup]`` (here Ollama, saved
+        with Model skipped, which keeps chat_defaults), the llama.cpp default
+        has no ``confirmed`` record of its own. Dev read ✓, ✓ and Start
+        chatting and readiness is Ready; b5d17437a3 read ✗ there."""
+        from tldw_chatbook.Chat.provider_readiness import get_provider_readiness
+        from tldw_chatbook.UI.Wizards.first_run_setup_state import (
+            build_first_run_summary_actions,
+        )
+
+        config = _legacy_keyless_default()
+        draft = ProviderSetupDraft(
+            provider="ollama",
+            model="",
+            endpoint="http://127.0.0.1:11999/v1/chat/completions",
+            credential_source="none",
+            credential_revision=0,
+            draft_generation=0,
+        )
+        config = _apply(
+            config, build_provider_setup_mutation(draft, config, credential_only=True)
+        )
+        config["first_run"] = {"setup_started": True}
+
+        assert config["provider_setup"]["confirmed"] == {"ollama": True}
+        assert config["chat_defaults"]["provider"] == "llama_cpp"  # the skip kept it
+        assert get_provider_readiness("llama_cpp", config, environ={}).ready is True
+        rows = _rows(config, {})
+        assert (rows["Provider"].state, rows["Provider"].detail) == (
+            ROW_CONFIGURED,
+            "llama_cpp",
+        )
+        assert (rows["Default model"].state, rows["Default model"].detail) == (
+            ROW_CONFIGURED,
+            "qwen2.5-0.5b-instruct",
+        )
+        assert build_first_run_summary_actions(
+            provider_configured=rows["Provider"].ok,
+            model_configured=rows["Default model"].ok,
+        )[0] == "start_chatting"
+        # The boot offer's any-provider answer stays confirmed-only: the
+        # Ollama record counts, the llama.cpp default does not.
+        assert _usable(config, {}) is True
+
+    def test_only_the_provider_the_rows_name_is_asked(self):
+        """The keyless llama.cpp server never ticks a keyed default."""
         config = _legacy_keyless_default()
         config["first_run"] = {"setup_started": True}
         config["chat_defaults"]["provider"] = "OpenAI"  # the template's, keyless
@@ -645,3 +696,40 @@ def test_generated_template_configs_count_only_a_real_key_or_a_users_endpoint(
     usable = addition == "key" or (addition == "endpoint" and confirmed)
     assert _usable(config, {}) is usable
     assert should_offer_wizard(config, {}) is (not usable)
+
+
+# --- the Summary's keyless answer is Console readiness's verdict ---------------
+# --- (code review, item 1b) ----------------------------------------------------
+
+_KEYLESS_TEMPLATE_TABLES = tuple(
+    table for table in _TEMPLATE_TABLES if _provider_key(table) in KEYLESS_PROVIDER_KEYS
+)
+
+
+@pytest.mark.parametrize(
+    "shape", ["no_setup_table", "table_without_it", "confirmed", "template_sample"]
+)
+@pytest.mark.parametrize("table", _KEYLESS_TEMPLATE_TABLES)
+def test_the_summary_gives_readiness_verdict_for_every_keyless_provider(table, shape):
+    """Asked about one keyless provider (the Summary's rows), the predicate's
+    answer is the verdict Console readiness gives for it, whatever the
+    provenance record says, so the two cannot drift. The any-provider question
+    (the boot offer) stays confirmed-only and is pinned above."""
+    from tldw_chatbook.Chat.provider_readiness import get_provider_readiness
+    from tldw_chatbook.Setup.entry import has_usable_chat_provider
+
+    config = _template()
+    config["first_run"] = {"setup_started": True}
+    config["chat_defaults"] = {"provider": table, "model": "m1"}
+    key = _provider_key(table)
+    if shape == "table_without_it":
+        config["provider_setup"] = {"confirmed": {"openai": True}}
+    elif shape == "confirmed":
+        config["provider_setup"] = {"confirmed": {key: True}}
+    elif shape == "template_sample":
+        config["api_settings"][table]["template_sample"] = True
+        config["provider_setup"] = {"confirmed": {key: True}}
+
+    verdict = get_provider_readiness(table, config, environ={}).ready
+    assert has_usable_chat_provider(config, {}, provider=table) is verdict
+    assert _provider_row(config, {}).ok is verdict
