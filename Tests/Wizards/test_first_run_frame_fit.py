@@ -37,7 +37,7 @@ from Tests.Wizards.provider_step_harness import (
     wait_until,
 )
 from tldw_chatbook.UI.Wizards import first_run_setup_state as wizard_state
-from tldw_chatbook.UI.Wizards.first_run_frame_tier import control_group
+from tldw_chatbook.UI.Wizards.first_run_frame_tier import control_group, provider_top
 from tldw_chatbook.UI.Wizards.first_run_summary_step import attention_first
 from tldw_chatbook.UI.Wizards.FirstRunSetupWizard import (
     SUMMARY_KEY_HINTS,
@@ -976,12 +976,12 @@ async def test_hints_and_small_terminal_note_share_the_last_row(size, step_id):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("track", TRACKS)
 @pytest.mark.parametrize("size", ((200, 60), (260, 70)), ids=("200x60", "260x70"))
-async def test_tall_tier_panel_hugs_every_step_capped_and_centred(track, size):
+async def test_tall_tier_panel_hugs_every_step_from_a_pinned_top(track, size):
     """AC#10 (review r2 R2-3/F2, coordinator ruling B): Next near the content.
 
     The panel sizes to its step, up to the 50-row cap, from a top pinned
-    where a full panel sits centred above the hints row (code review item
-    1), so the nav sits right under the content on every step of both
+    where a full panel would sit centred above the hints row (code review
+    item 1), so the nav sits right under the content on every step of both
     tracks (Next moving between steps is accepted). The
     widest gap is reported; a fixed 50-row panel left Protect keys 30-31
     blank rows and Welcome 23-24 at 260x70. Provider's panel may pass the
@@ -1007,11 +1007,12 @@ async def test_tall_tier_panel_hugs_every_step_capped_and_centred(track, size):
             else:
                 assert region.height <= 50, f"{where}: the panel is {region.height} rows"
             # Code review item 1: the top is pinned per step from the height
-            # alone -- where a full 50-row panel sits centred above the hints
-            # row (the last row), or the first row on Provider.
+            # alone -- where a full 50-row panel would sit centred above the
+            # hints row (the last row), or Provider's own height-only top
+            # (re-review item 3: the first row at these sizes).
             assert hints.region.y == size[1] - 1, where
             expected_top = (
-                0
+                provider_top(hints.region.y, size[1])
                 if step_id == wizard_state.STEP_PROVIDER
                 else (hints.region.y - 50) // 2
             )
