@@ -316,6 +316,12 @@ Setup fits the terminal it runs in:
   take one row, and the focused one is drawn bold and underlined. On the
   Summary the five exits take two rows, so most of the read-back lines stay
   in view.
+- **From 30 up to 40 rows** (100×30, for example) the frame keeps its full
+  title, tracker and buttons, but the Summary is compact as in the short
+  layout: its exits take two rows with no blank rows between them, and the
+  read-back starts right under the title and the note, so at 100×30 it
+  still shows at least eight rows of read-back. At 40 rows and taller the
+  exits keep their spacing.
 - **At every size**, the bottom row shows the step's keys (Welcome's
   "Esc skip setup", the other steps' "Esc exit setup", the Summary's own
   hints). Below 100 columns or 30 rows a "Small terminal" note shares that
@@ -335,13 +341,18 @@ Setup fits the terminal it runs in:
   size and the step scrolls.
 
 Moving the keyboard to a control scrolls the step only as far as needed to
-show it, so the step's heading stays in view where it fits; Welcome opens
-with its heading and the track choice both visible at 80×24. In the
-provider list, what has to show is the highlighted provider, so Provider
-opens with its heading in view at 80×24 and 100×30 as well, and arrowing
-down the list scrolls the step along with it. When the terminal is resized, or an error line above the
-buttons appears or clears, the step scrolls the field you are typing in
-back into view.
+show it, together with the help and status lines directly under it (the
+key field's "Needs an OpenAI API key …" line, for example), so the step's
+heading stays in view where it fits; Welcome opens with its heading and the
+track choice both visible at 80×24. In the provider list, what has to show
+is the highlighted provider, so Provider opens with its heading in view at
+80×24 and 100×30 as well, and arrowing down the list scrolls the step along
+with it. When arrowing picks a provider, the step also scrolls that
+provider's own section into view (the Authentication box, a local server's
+address and "Check again", or Azure's fields), as far as it can while the
+list you are browsing stays in view. When the terminal is resized, or an
+error line above the buttons appears or clears, the step scrolls the field
+you are typing in back into view.
 
 The Summary lists anything that needs attention (✗ lines) first, at every
 size, then the rest in their usual order.
