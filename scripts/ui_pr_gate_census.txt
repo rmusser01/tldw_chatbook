@@ -4592,6 +4592,6 @@ Tests/UI/test_home_no_reply_readiness.py
 Tests/UI/test_console_no_reply_recovery_action.py
 # Kokoro voice mixer (spec 2026-12-10, task 6): starter and saved mixes in every
 # live Kokoro picker, stored blend: selections kept as their mix, and typed
-# mix voices Kokoro-only. 15 tests (two private-profile), 72 s serially at
-# load ~74.
+# mix voices Kokoro-only. 25 tests (four private-profile), 27 s serially at
+# load ~31.
 Tests/UI/test_kokoro_mix_pickers.py
