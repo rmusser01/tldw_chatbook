@@ -1,0 +1,555 @@
+"""TASK-34100.12 slice (a): the first-run wizard's frame fits the terminal.
+
+Review findings a11y-01 (the frame took 15 of 24 rows at 80x24), a11y-02
+(Welcome opened scrolled past its heading; focus centred), a11y-03 (the
+small-terminal note covered the key hints), a11y-04 (large terminals left
+Next 30+ rows below the content) and gap-08 (a resize left the field being
+typed in off screen).
+
+Every walk iterates the active-track registry (``active_step_ids``), never a
+hard-coded step list, so ADR-217's track changes keep these honest. The real
+app stylesheet and the wizard's own sheet load through ``WizardHost`` and the
+wizard's ``CSS_PATH``. Each test was RED on dev de1e1eca1b (Implementation
+Notes record the failures).
+"""
+
+from __future__ import annotations
+
+from contextlib import asynccontextmanager
+from typing import AsyncIterator
+
+import pytest
+from textual.geometry import Region
+from textual.widget import Widget
+from textual.widgets import Button, Input, Static
+
+from Tests.Wizards.provider_step_harness import (
+    WizardHost,
+    app_instance,
+    current_step,
+    key_input,
+    pick_provider,
+    wait_for_step,
+    wait_until,
+)
+from tldw_chatbook.UI.Wizards import first_run_setup_state as wizard_state
+from tldw_chatbook.UI.Wizards.FirstRunSetupWizard import (
+    SUMMARY_KEY_HINTS,
+    FirstRunSetupWizard,
+    SetupWizardContainer,
+)
+
+pytestmark = pytest.mark.bootstrap_profile
+
+TRACKS = (wizard_state.TRACK_QUICK, wizard_state.TRACK_FULL)
+FIT_SIZES = ((80, 24), (100, 30), (120, 40), (200, 60))
+WELCOME_HINTS = "Enter / Ctrl+N next · Ctrl+B back · Esc skip setup"
+STEP_HINTS = "Enter / Ctrl+N next · Ctrl+B back · Esc exit setup"
+_GLYPHS = ("✓", "✗", "–", "!")
+
+
+def _wizard(track: str, step_id: str = wizard_state.STEP_WELCOME) -> FirstRunSetupWizard:
+    draft = wizard_state.SetupDraft(
+        version=wizard_state.SETUP_DRAFT_VERSION,
+        track=track,
+        active_step_id=step_id,
+        values={wizard_state.STEP_WELCOME: {"track": track}},
+    )
+    return FirstRunSetupWizard(app_instance(), resume_draft=draft)
+
+
+@asynccontextmanager
+async def _opened(
+    track: str, size: tuple[int, int], step_id: str = wizard_state.STEP_WELCOME
+) -> AsyncIterator[tuple[object, FirstRunSetupWizard]]:
+    wizard = _wizard(track, step_id)
+    app = WizardHost(wizard)
+    async with app.run_test(size=size) as pilot:
+        await wait_for_step(pilot, wizard, step_id)
+        await _settle(pilot)
+        yield pilot, wizard
+
+
+async def _settle(pilot, rounds: int = 6) -> None:
+    for _ in range(rounds):
+        await pilot.pause(0.02)
+    await pilot.wait_for_scheduled_animations()
+    await pilot.pause()
+
+
+async def _show(pilot, wizard: FirstRunSetupWizard, step_id: str) -> None:
+    container = wizard.query_one(SetupWizardContainer)
+    index = container._step_index_for_id(step_id)
+    assert index is not None, step_id
+    if container.current_step != index:
+        container.show_step(index)
+    await wait_for_step(pilot, wizard, step_id)
+    await _settle(pilot)
+
+
+def _painted(wizard: FirstRunSetupWizard) -> list[str]:
+    return [strip.text for strip in wizard._compositor.render_strips()]
+
+
+def _row_text(wizard: FirstRunSetupWizard, y: int) -> str:
+    rows = _painted(wizard)
+    return rows[y] if 0 <= y < len(rows) else ""
+
+
+def _expected_hints(step) -> str:
+    step_id = step.config.id
+    if step_id == wizard_state.STEP_SUMMARY:
+        return SUMMARY_KEY_HINTS
+    if step_id == wizard_state.STEP_WELCOME:
+        return WELCOME_HINTS
+    return getattr(step, "KEY_HINTS", "") or STEP_HINTS
+
+
+def _visible_region(widget: Widget) -> Region:
+    """The part of ``widget`` the compositor actually paints."""
+    return widget.screen.find_widget(widget).visible_region
+
+
+def _fully_visible(widget: Widget) -> bool:
+    region = widget.region
+    if region.height <= 0 or region.width <= 0:
+        return False
+    return _visible_region(widget) == region
+
+
+def _assert_focus_visible(wizard: FirstRunSetupWizard, where: str) -> None:
+    focused = wizard.app.focused
+    assert focused is not None, f"{where}: nothing has focus"
+    assert focused.screen is wizard, f"{where}: focus left the wizard"
+    _container, step = current_step(wizard)
+    screen = Region(0, 0, *wizard.size)
+    assert screen.contains_region(focused.region), (
+        f"{where}: focused {focused!r} at {focused.region} is off screen"
+    )
+    if step in focused.ancestors:
+        assert step.region.contains_region(focused.region) and _fully_visible(
+            focused
+        ), (
+            f"{where}: focused {focused!r} at {focused.region} is outside the "
+            f"step viewport {step.region}"
+        )
+
+
+def _assert_hints_whole(wizard: FirstRunSetupWizard, step, where: str) -> None:
+    hints = wizard.query_one("#setup-key-hints", Static)
+    expected = _expected_hints(step)
+    assert str(hints.render()) == expected, where
+    assert hints.region.height == 1 and _fully_visible(hints), (
+        f"{where}: the key hints are not painted (region {hints.region})"
+    )
+    assert expected in _row_text(wizard, hints.region.y), (
+        f"{where}: the hint row reads {_row_text(wizard, hints.region.y)!r}, "
+        f"not the whole {expected!r}"
+    )
+
+
+def _assert_nav_on_screen(wizard: FirstRunSetupWizard, where: str) -> None:
+    for button_id in ("#wizard-back", "#wizard-next"):
+        button = wizard.query_one(button_id, Button)
+        if not button.display:
+            continue
+        assert _fully_visible(button), (
+            f"{where}: {button_id} at {button.region} is not on screen"
+        )
+
+
+def _summary_visible_lines(wizard: FirstRunSetupWizard, step) -> list[str]:
+    """The read-back lines whose first row is painted inside the viewport."""
+    rows = step.query_one("#setup-summary-rows", Static)
+    actions = step.query_one(".setup-summary-actions")
+    visible = _visible_region(rows)
+    bottom = min(visible.bottom, actions.region.y)
+    painted = _painted(wizard)
+    lines = []
+    for y in range(visible.y, bottom):
+        text = painted[y][rows.region.x : rows.region.right].strip()
+        if text.startswith(_GLYPHS):
+            lines.append(text)
+    return lines
+
+
+def _summary_exits(step) -> list[Button]:
+    return [
+        button
+        for button in step.query(Button)
+        if (button.id or "").startswith("setup-exit")
+    ]
+
+
+# -- the size matrix -------------------------------------------------------
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("track", TRACKS)
+@pytest.mark.parametrize("size", FIT_SIZES, ids=lambda size: f"{size[0]}x{size[1]}")
+async def test_every_step_fits_with_hints_focus_and_nav_on_screen(track, size):
+    """AC#1/#2/#3: per size, track and step -- the whole hint variant, the
+    focused control inside the step viewport, and the nav buttons on screen."""
+    async with _opened(track, size) as (pilot, wizard):
+        for step_id in wizard_state.active_step_ids(track, key_entered=False):
+            await _show(pilot, wizard, step_id)
+            _container, step = current_step(wizard)
+            where = f"{size[0]}x{size[1]} {track} {step_id}"
+            _assert_hints_whole(wizard, step, where)
+            _assert_focus_visible(wizard, where)
+            _assert_nav_on_screen(wizard, where)
+
+
+# -- AC#1: the short tier --------------------------------------------------
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("track", TRACKS)
+async def test_short_tier_gives_each_step_about_nineteen_rows_at_80x24(track):
+    """AC#1: a one-row header, a one-row nav, no outer border."""
+    async with _opened(track, (80, 24)) as (pilot, wizard):
+        container = wizard.query_one(SetupWizardContainer)
+        for step_id in wizard_state.active_step_ids(track, key_entered=False):
+            await _show(pilot, wizard, step_id)
+            _container, step = current_step(wizard)
+            floor = 18 if step_id == wizard_state.STEP_WELCOME else 19
+            assert step.region.height >= floor, (
+                f"{track} {step_id}: the step viewport is {step.region.height} "
+                f"rows at 80x24 (want {floor}+)"
+            )
+            nav = container.query_one(".wizard-navigation")
+            assert nav.region.height == 1, f"{step_id}: nav is {nav.region.height} rows"
+        assert container.region.y == 0 and container.styles.border_top[0] in (
+            "",
+            "none",
+        ), "the short tier drops the outer border"
+
+
+@pytest.mark.asyncio
+async def test_short_tier_header_keeps_the_step_name_and_every_attention_mark():
+    """AC#1: title and tracker share one row built from the tracker items."""
+    async with _opened(wizard_state.TRACK_QUICK, (80, 24)) as (pilot, wizard):
+        container = wizard.query_one(SetupWizardContainer)
+        await _show(pilot, wizard, wizard_state.STEP_PROVIDER)
+        await _show(pilot, wizard, wizard_state.STEP_MODEL)
+        await _show(pilot, wizard, wizard_state.STEP_VOICE)
+        from tldw_chatbook.UI.Wizards.FirstRunSetupWizard import SetupWizardProgress
+
+        items = container.query_one(".wizard-progress", SetupWizardProgress).items
+        attention = [item for item in items if item.state == "attention"]
+        assert attention, "the walk should leave Provider/Model needing attention"
+        header_row = _row_text(wizard, 0)
+        assert "Set up tldw chatbook" in header_row
+        assert "Voice" in header_row, header_row
+        assert header_row.count("!") == len(attention), header_row
+        # The 3-row title and the 4-row tracker are not painted in this tier.
+        title = container.query_one(".wizard-title")
+        progress = container.query_one(".wizard-progress")
+        assert not title.display or title.region.height == 0
+        assert not progress.display or progress.region.height == 0
+        _container, step = current_step(wizard)
+        assert step.region.y == 1, "the step viewport starts under the one header row"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("track", TRACKS)
+async def test_short_tier_summary_shows_eight_lines_attention_first_and_all_exits(
+    track,
+):
+    """AC#1: eight read-back lines, ✗/! first, five exits -- at 80x24."""
+    async with _opened(track, (80, 24)) as (pilot, wizard):
+        await _show(pilot, wizard, wizard_state.STEP_SUMMARY)
+        _container, step = current_step(wizard)
+        rows = step.query_one("#setup-summary-rows", Static)
+        await wait_until(pilot, lambda: bool(str(rows.render()).strip()))
+        await _settle(pilot)
+        visible = _summary_visible_lines(wizard, step)
+        assert len(visible) >= 8, (
+            f"{track}: only {len(visible)} read-back lines visible at 80x24: {visible}"
+        )
+        assert visible[0].startswith("✗"), visible
+        exits = _summary_exits(step)
+        assert len(exits) == 5
+        for button in exits:
+            assert _fully_visible(button) and step.region.contains_region(
+                button.region
+            ), f"{track}: {button.id} at {button.region} is not on screen"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("size", ((80, 24), (120, 40)), ids=("80x24", "120x40"))
+async def test_summary_lines_put_attention_first_at_every_size(size):
+    """AC#1: ✗ then ! then today's order; the order never depends on size."""
+    async with _opened(wizard_state.TRACK_FULL, size) as (pilot, wizard):
+        await _show(pilot, wizard, wizard_state.STEP_SUMMARY)
+        _container, step = current_step(wizard)
+        rows = step.query_one("#setup-summary-rows", Static)
+        await wait_until(pilot, lambda: bool(str(rows.render()).strip()))
+        lines = [line for line in str(rows.render()).splitlines() if line.startswith(_GLYPHS)]
+        rank = {"✗": 0, "!": 1}
+        ranks = [rank.get(line[:1], 2) for line in lines]
+        assert ranks == sorted(ranks), lines
+
+
+@pytest.mark.asyncio
+async def test_short_tier_focused_nav_button_differs_without_colour():
+    """AC#1: one-row buttons still show which one has focus under NO_COLOR."""
+    async with _opened(wizard_state.TRACK_QUICK, (80, 24)) as (pilot, wizard):
+        back = wizard.query_one("#wizard-back", Button)
+        cancel = wizard.query_one("#wizard-cancel", Button)
+        cancel.focus()
+        await _settle(pilot)
+        assert back.region.height == cancel.region.height == 1
+
+        def text_attributes(button: Button) -> set[str]:
+            line = wizard._compositor.render_strips()[button.region.y]
+            attributes: set[str] = set()
+            x = 0
+            for segment in line:
+                end = x + segment.cell_length
+                if segment.style and x < button.region.right and end > button.region.x:
+                    style = segment.style
+                    for name in ("bold", "underline", "reverse", "italic"):
+                        if getattr(style, name):
+                            attributes.add(name)
+                x = end
+            return attributes
+
+        focused = text_attributes(cancel)
+        assert focused - text_attributes(back), (
+            "the focused button must differ from an unfocused one in a "
+            f"non-colour attribute (focused {focused}, unfocused "
+            f"{text_attributes(back)})"
+        )
+
+
+@pytest.mark.asyncio
+async def test_provider_key_field_stays_visible_with_a_pinned_error_at_80x24():
+    """AC#1 + AC#14: the pinned ✗ line shrinks the viewport; the field stays."""
+    async with _opened(
+        wizard_state.TRACK_QUICK, (80, 24), wizard_state.STEP_PROVIDER
+    ) as (pilot, wizard):
+        _container, step = current_step(wizard)
+        await pick_provider(pilot, step, "openai")
+        field = key_input(step)
+        field.focus()
+        await _settle(pilot)
+        assert _fully_visible(field)
+        step.show_step_error(
+            "OpenAI rejected this key (401). Check it and try again, or "
+            "continue without checking."
+        )
+        await _settle(pilot)
+        assert wizard.app.focused is field
+        assert step.region.contains_region(field.region) and _fully_visible(field), (
+            f"the key field at {field.region} left the viewport {step.region} "
+            "once the error was pinned"
+        )
+
+
+@pytest.mark.asyncio
+async def test_choice_labels_keep_their_keyword_at_80x24():
+    """AC#1: a cut-short choice label never hides its keyword.
+
+    A standing guard rather than a RED test: Welcome, Provider and Voice
+    already lead with the keyword on dev, and no label needed changing. Every
+    radio choice on the Full track is scrolled into view and its painted row
+    must still contain the words before its first ' — ', ' · ' or ' ('.
+    """
+    from textual.widgets import RadioButton
+
+    async with _opened(wizard_state.TRACK_FULL, (80, 24)) as (pilot, wizard):
+        checked = 0
+        for step_id in wizard_state.active_step_ids(
+            wizard_state.TRACK_FULL, key_entered=False
+        ):
+            await _show(pilot, wizard, step_id)
+            _container, step = current_step(wizard)
+            for button in step.query(RadioButton):
+                if not button.display or not button.region.width:
+                    continue
+                label = str(button.label).strip()
+                keyword = label
+                for cut in (" — ", " · ", " ("):
+                    keyword = keyword.split(cut)[0]
+                button.scroll_visible(animate=False, immediate=True)
+                await pilot.pause()
+                region = button.region
+                row = _row_text(wizard, region.y)[region.x : region.right]
+                assert keyword.strip() in row, (
+                    f"{step_id}: {label!r} is painted as {row.strip()!r}"
+                )
+                checked += 1
+        assert checked >= 10, f"only {checked} choices were checked"
+
+
+# -- AC#2: first paint and focus scrolling ---------------------------------
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("size", ((80, 24), (100, 30)), ids=("80x24", "100x30"))
+@pytest.mark.parametrize("track", TRACKS)
+async def test_welcome_first_paint_shows_heading_and_focused_track_choice(track, size):
+    async with _opened(track, size) as (pilot, wizard):
+        _container, step = current_step(wizard)
+        heading = step.query_one(".setup-title", Static)
+        choice = step.query_one("#setup-track-choice")
+        assert wizard.app.focused is choice
+        assert _fully_visible(heading), f"heading at {heading.region} is scrolled away"
+        assert _fully_visible(choice) and step.region.contains_region(choice.region)
+
+
+@pytest.mark.asyncio
+async def test_moving_focus_scrolls_the_least_that_shows_the_target():
+    """AC#2: never centre -- a control just below the fold lands on the bottom edge."""
+    async with _opened(
+        wizard_state.TRACK_FULL, (100, 30), wizard_state.STEP_TOOLS
+    ) as (pilot, wizard):
+        _container, step = current_step(wizard)
+        step.scroll_home(animate=False, immediate=True)
+        await _settle(pilot)
+        viewport = step.scrollable_content_region
+        below = [
+            widget
+            for widget in step.query("Switch")
+            if widget.region.y >= viewport.bottom
+        ]
+        assert below, "the Tools step needs a switch below the fold at 100x30"
+        target = below[0]
+        before = step.scroll_y
+        needed = target.region.bottom - viewport.bottom
+        target.focus()
+        await _settle(pilot)
+        assert _fully_visible(target)
+        # The smallest scroll brings the target's last row onto the viewport's
+        # last row; Textual's own minimal reveal keeps the widget's gutter as
+        # spacing (``scroll_to_widget``), so allow that much -- centring
+        # scrolled 9 rows here on dev.
+        scrolled = step.scroll_y - before
+        assert needed <= scrolled <= needed + target.gutter.bottom, (
+            f"scrolled {scrolled} rows to show a target {needed} rows below the "
+            f"fold; it sits at {target.region}, viewport "
+            f"{step.scrollable_content_region}"
+        )
+
+
+@pytest.mark.asyncio
+async def test_model_custom_input_is_on_screen_after_show_step_at_80x24():
+    async with _opened(wizard_state.TRACK_QUICK, (80, 24)) as (pilot, wizard):
+        await _show(pilot, wizard, wizard_state.STEP_MODEL)
+        focused = wizard.app.focused
+        assert isinstance(focused, Input) and focused.id == "setup-model-custom"
+        _assert_focus_visible(wizard, "80x24 Model")
+
+
+# -- AC#3: one bottom row --------------------------------------------------
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("size", ((80, 24), (120, 28)), ids=("80x24", "120x28"))
+@pytest.mark.parametrize(
+    "step_id", (wizard_state.STEP_WELCOME, wizard_state.STEP_SUMMARY)
+)
+async def test_hints_and_small_terminal_note_share_the_last_row(size, step_id):
+    """AC#3: hints whole; the note is cut short first, with an ellipsis."""
+    async with _opened(wizard_state.TRACK_QUICK, size) as (pilot, wizard):
+        await _show(pilot, wizard, step_id)
+        _container, step = current_step(wizard)
+        _assert_hints_whole(wizard, step, f"{size} {step_id}")
+        hints = wizard.query_one("#setup-key-hints", Static)
+        note = wizard.query_one("#setup-size-hint", Static)
+        last = size[1] - 1
+        assert hints.region.y == last == note.region.y, (
+            f"hints at {hints.region}, note at {note.region}; the last row is {last}"
+        )
+        assert note.region.height == 1, "the note wraps instead of truncating"
+        row = _row_text(wizard, last)
+        assert f"Small terminal ({size[0]}×{size[1]})" in row, row
+        full_note = str(note.render())
+        if len(full_note) > note.region.width:
+            assert row.rstrip().endswith("…"), row
+
+
+# -- AC#10: tall terminals -------------------------------------------------
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("size", ((200, 60), (260, 70)), ids=("200x60", "260x70"))
+async def test_tall_tier_caps_and_centres_the_panel(size):
+    async with _opened(wizard_state.TRACK_QUICK, size) as (pilot, wizard):
+        container = wizard.query_one(SetupWizardContainer)
+        hints = wizard.query_one("#setup-key-hints", Static)
+        region = container.region
+        assert region.height <= 50, f"the panel is {region.height} rows at {size}"
+        # Centred in the rows above the hints, which stay the last row.
+        assert hints.region.y == size[1] - 1
+        assert abs(region.y - (hints.region.y - region.bottom)) <= 1, (
+            f"the panel at {region} is not centred above the hints row "
+            f"{hints.region}"
+        )
+        next_button = wizard.query_one("#wizard-next", Button)
+        assert next_button.region.bottom <= region.bottom
+        assert next_button.region.y - region.y < 50
+
+
+@pytest.mark.asyncio
+async def test_tall_tier_choice_lists_grow_and_the_key_field_stays_in_view():
+    async with _opened(
+        wizard_state.TRACK_QUICK, (260, 70), wizard_state.STEP_PROVIDER
+    ) as (pilot, wizard):
+        _container, step = current_step(wizard)
+        model_list_cap = wizard.query_one("#setup-model-choice").styles.max_height
+        assert model_list_cap is not None and model_list_cap.value > 7, (
+            f"the model list stays capped at {model_list_cap} on a 70-row terminal"
+        )
+        await pick_provider(pilot, step, "openai")
+        field = key_input(step)
+        await _settle(pilot)
+        choices = step.query_one("#setup-provider-choice")
+        assert choices.region.height > 7
+        assert _fully_visible(field) and step.region.contains_region(field.region), (
+            f"the key field at {field.region} is below the fold of {step.region}"
+        )
+
+
+@pytest.mark.asyncio
+async def test_120x40_keeps_the_key_field_above_the_fold_and_summary_docked():
+    """AC#10: nothing changes at 120x40 (TASK-1495's cap)."""
+    async with _opened(
+        wizard_state.TRACK_QUICK, (120, 40), wizard_state.STEP_PROVIDER
+    ) as (pilot, wizard):
+        _container, step = current_step(wizard)
+        await pick_provider(pilot, step, "openai")
+        await _settle(pilot)
+        field = key_input(step)
+        assert _fully_visible(field) and step.region.contains_region(field.region)
+        await _show(pilot, wizard, wizard_state.STEP_SUMMARY)
+        _container, summary = current_step(wizard)
+        actions = summary.query_one(".setup-summary-actions")
+        assert actions.styles.dock == "bottom"
+
+
+# -- AC#14: resize ---------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_a_resize_brings_the_focused_key_field_back_into_view():
+    async with _opened(
+        wizard_state.TRACK_QUICK, (200, 50), wizard_state.STEP_PROVIDER
+    ) as (pilot, wizard):
+        _container, step = current_step(wizard)
+        await pick_provider(pilot, step, "openai")
+        field = key_input(step)
+        field.focus()
+        await _settle(pilot)
+        assert _fully_visible(field)
+        await pilot.resize_terminal(80, 24)
+        await _settle(pilot, rounds=10)
+        assert wizard.app.focused is field
+        assert step.region.contains_region(field.region) and _fully_visible(field), (
+            f"after 200x50 -> 80x24 the key field is at {field.region}, viewport "
+            f"{step.region}, scroll_y {step.scroll_y}"
+        )
+        await pilot.press("x")
+        await _settle(pilot)
+        assert field.value.endswith("x")
