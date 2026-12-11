@@ -476,6 +476,32 @@ class ProviderSetupWriteExpectation:
             raise ValueError("Provider setup write generation is invalid.")
 
 
+@dataclass(frozen=True, slots=True)
+class ProviderCredentialWriteExpectation:
+    """Generation-stamped token for one save with no model (TASK-34100.7).
+
+    A credential-only save names no model, so it has no write identity; the
+    guard's generation alone fences it (review r1-03).
+    """
+
+    generation: int
+
+    def __post_init__(self) -> None:
+        if (
+            type(self.generation) is not int
+            or not 0 <= self.generation <= _MAX_IDENTITY_COUNTER
+        ):
+            raise ValueError("Provider setup write generation is invalid.")
+
+
+class ProviderSetupNothingToSave(ValueError):
+    """A credential-only save that would write no value (TASK-34100.7).
+
+    An unchanged Claude subscription sign-in with no endpoint: the sign-in
+    is already in config and a skip leaves it as it is (review r1-01).
+    """
+
+
 class ProviderSetupWriteGuard:
     """Synchronize identity changes with the provider's atomic config writer."""
 
@@ -493,6 +519,13 @@ class ProviderSetupWriteGuard:
             self._advance()
             self._identity = identity
             return ProviderSetupWriteExpectation(identity, self._generation)
+
+    def arm_credential_only(self) -> ProviderCredentialWriteExpectation:
+        """Arm for one save with no model; any later arm or invalidate fences it."""
+        with self._lock:
+            self._advance()
+            self._identity = None
+            return ProviderCredentialWriteExpectation(self._generation)
 
     def invalidate(self) -> None:
         with self._lock:
@@ -514,10 +547,16 @@ class ProviderSetupWriteGuard:
 
     def matches(
         self,
-        expectation: ProviderSetupWriteExpectation,
+        expectation: ProviderSetupWriteExpectation | ProviderCredentialWriteExpectation,
     ) -> bool:
         """Evaluate one expectation while the caller owns the guard lease."""
 
+        if type(expectation) is ProviderCredentialWriteExpectation:
+            with self._lock:
+                return bool(
+                    self._generation == expectation.generation
+                    and self._identity is None
+                )
         if type(expectation) is not ProviderSetupWriteExpectation:
             raise ValueError("Provider setup write expectation is invalid.")
         with self._lock:
@@ -725,23 +764,42 @@ class ExpectedProviderSetupState:
 
     def _matches_snapshot(self, snapshot: AtomicConfigSnapshot) -> bool:
         try:
-            current_route, current_routing, current_models, current_credential = (
-                _provider_setup_observations(
-                    snapshot.values, self.identity.provider_key
-                )
-            )
             expected_credential = object.__getattribute__(
                 self,
                 "_ExpectedProviderSetupState__credential_observation",
             )
-        except (AttributeError, TypeError, ValueError):
+        except AttributeError:
             return False
-        return bool(
-            current_route == self.configured_connection_identity
-            and current_routing == self.configured_routing_state
-            and current_models == self.configured_model_state
-            and expected_credential.matches(current_credential)
+        return _snapshot_matches_observations(
+            snapshot,
+            self.identity.provider_key,
+            (
+                self.configured_connection_identity,
+                self.configured_routing_state,
+                self.configured_model_state,
+            ),
+            expected_credential,
         )
+
+
+def _snapshot_matches_observations(
+    snapshot: object,
+    provider_key: str,
+    expected: tuple[object, object, object],
+    credential: _ProviderCredentialObservation,
+) -> bool:
+    """Compare one snapshot with a provider's recorded secret-free observations."""
+
+    try:
+        current_route, current_routing, current_models, current_credential = (
+            _provider_setup_observations(snapshot.values, provider_key)
+        )
+    except (AttributeError, TypeError, ValueError):
+        return False
+    return bool(
+        (current_route, current_routing, current_models) == expected
+        and credential.matches(current_credential)
+    )
 
 
 def capture_expected_provider_setup_state(
@@ -773,6 +831,33 @@ def provider_setup_expected_state_matches_snapshot(
     if type(snapshot) is not AtomicConfigSnapshot:
         raise ValueError("Provider setup config snapshot is invalid.")
     return expected_state._matches_snapshot(snapshot)
+
+
+def provider_setup_precondition_matches_snapshot(
+    precondition: ProviderSetupConfigPrecondition,
+    snapshot: AtomicConfigSnapshot,
+) -> bool:
+    """Whether a snapshot still shows a precondition's provider state.
+
+    Compares the same secret-free observations an expected state does
+    (endpoint, routing, remembered and default model, credential), with no
+    model identity: a save that writes no model has none (TASK-34100.7 AC#1).
+    """
+
+    if type(precondition) is not ProviderSetupConfigPrecondition:
+        raise ValueError("Provider setup config precondition is invalid.")
+    if type(snapshot) is not AtomicConfigSnapshot:
+        raise ValueError("Provider setup config snapshot is invalid.")
+    return _snapshot_matches_observations(
+        snapshot,
+        precondition.provider_key,
+        (
+            precondition.configured_connection_identity,
+            precondition.configured_routing_state,
+            precondition.configured_model_state,
+        ),
+        precondition._credential(),
+    )
 
 
 def capture_provider_setup_precondition(
@@ -824,10 +909,14 @@ def bind_provider_setup_precondition(
 
 @dataclass(frozen=True, slots=True)
 class _ProviderSetupWriteBinding:
+    """A write's CAS: guard, expectation and expected state. A credential-only
+    save (no model identity, TASK-34100.7) binds a generation-only
+    expectation and the config precondition it was decided on."""
+
     mutation_ref: ReferenceType[ProviderSetupMutation]
     guard: ProviderSetupWriteGuard
-    expectation: ProviderSetupWriteExpectation
-    expected_state: ExpectedProviderSetupState
+    expectation: ProviderSetupWriteExpectation | ProviderCredentialWriteExpectation
+    expected_state: ExpectedProviderSetupState | ProviderSetupConfigPrecondition
 
 
 @dataclass(frozen=True, slots=True, weakref_slot=True)
@@ -921,6 +1010,65 @@ def project_provider_setup_expected_state(
         require_issued=True,
         validate_credentials=True,
     )
+    return capture_expected_provider_setup_state(
+        AtomicConfigSnapshot(
+            snapshot.generation, _project_mutation_values(snapshot, mutation)
+        ),
+        identity=identity,
+    )
+
+
+def project_provider_setup_precondition(
+    snapshot: AtomicConfigSnapshot,
+    *,
+    mutation: ProviderSetupMutation,
+) -> ProviderSetupConfigPrecondition:
+    """The secret-free provider state the exact mutation leaves behind.
+
+    TASK-34100.2.5: first-run setup checks a later save of the same
+    connection against this, the config its own earlier save produced, so
+    that save no longer reads as a change made somewhere else. It carries
+    ``snapshot``'s generation: anything captured at or before it predates
+    the write.
+
+    Args:
+        snapshot: The authoritative snapshot the mutation was built from.
+        mutation: The issued mutation (with or without a default model).
+
+    Returns:
+        The provider's precondition as it will read once the write lands.
+    """
+
+    if type(snapshot) is not AtomicConfigSnapshot:
+        raise ValueError("Provider setup config snapshot is invalid.")
+    if type(mutation) is not ProviderSetupMutation:
+        raise ValueError("Provider setup mutation is invalid.")
+    _validate_provider_setup_mutation(
+        mutation,
+        require_issued=True,
+        validate_credentials=True,
+    )
+    return capture_provider_setup_precondition(
+        AtomicConfigSnapshot(
+            snapshot.generation, _project_mutation_values(snapshot, mutation)
+        ),
+        provider=_mutation_provider_key(mutation),
+    )
+
+
+def _mutation_provider_key(mutation: ProviderSetupMutation) -> str:
+    """The canonical provider whose ``api_settings`` table a mutation owns."""
+
+    for section in (*mutation.section_values, *mutation.delete_keys):
+        if section.startswith("api_settings."):
+            return _ownership_for(section.removeprefix("api_settings.")).provider_key
+    raise ValueError("Provider setup mutation is invalid.")
+
+
+def _project_mutation_values(
+    snapshot: AtomicConfigSnapshot, mutation: ProviderSetupMutation
+) -> dict[str, object]:
+    """Apply a validated mutation to a copy of a snapshot's values."""
 
     projected = deepcopy(dict(snapshot.values))
     for section, keys in mutation.delete_keys.items():
@@ -951,11 +1099,7 @@ def project_provider_setup_expected_state(
                 current[part] = child
             current = child
         current.update(values)
-
-    return capture_expected_provider_setup_state(
-        AtomicConfigSnapshot(snapshot.generation, projected),
-        identity=identity,
-    )
+    return projected
 
 
 def resolve_remembered_provider_model(
@@ -1008,6 +1152,7 @@ def build_provider_setup_mutation(
     record_environment_credentials: bool = False,
     environ: Mapping[str, str] | None = None,
     enable_streaming: bool = False,
+    credential_only: bool = False,
 ) -> ProviderSetupMutation:
     """Build one provider-owned sparse mutation without performing I/O.
 
@@ -1028,6 +1173,10 @@ def build_provider_setup_mutation(
         enable_streaming: Write ``streaming = true`` for this provider in the
             same mutation (TASK-34100.2 AC#10: setup committing a local
             OpenAI-compatible server).
+        credential_only: Save the connection (endpoint and credential) and
+            leave ``[chat_defaults]`` and the provider's remembered model as
+            they are; the draft carries no model. First-run setup's Model
+            skip (TASK-34100.7 AC#1): skipping never discards the key.
 
     A provider table the shipped template marks ``template_sample = true``
     is written ``template_sample = false``: the user saved it, so it is no
@@ -1061,20 +1210,23 @@ def build_provider_setup_mutation(
         ):
             raise ValueError("Credential preservation is invalid.")
     endpoint_key = _selected_endpoint_key(provider_settings, ownership)
-    provider_values: dict[str, object] = {ownership.model_key: model}
+    if type(credential_only) is not bool or (credential_only and draft.model.strip()):
+        raise ValueError("A credential-only provider save writes no model.")
+    provider_values: dict[str, object] = (
+        {} if credential_only else {ownership.model_key: model}
+    )
     if type(enable_streaming) is not bool:
         raise ValueError("Streaming choice is invalid.")
     if enable_streaming:
         provider_values["streaming"] = True
     if provider_settings.get("template_sample") is True:
         provider_values["template_sample"] = False
-    section_values: dict[str, dict[str, object]] = {
-        provider_section: provider_values,
-        "chat_defaults": {
+    section_values: dict[str, dict[str, object]] = {provider_section: provider_values}
+    if not credential_only:
+        section_values["chat_defaults"] = {
             "provider": ownership.provider_key,
             "model": model,
-        },
-    }
+        }
     deletes: dict[str, list[str]] = {}
     semantic_identity: ProviderDraftIdentity | None = None
 
@@ -1164,6 +1316,10 @@ def build_provider_setup_mutation(
         deletes.setdefault(provider_section, []).extend((stored_key, environment_key))
     if not preserve_credentials:
         provider_values["credential_source"] = saved_credential_source
+    if credential_only and not provider_values:
+        # TASK-34100.7 review r1-01: an unchanged Claude sign-in with no
+        # endpoint (the deletes clear keys the resolved draft found empty).
+        raise ProviderSetupNothingToSave("A credential-only save has nothing to write.")
 
     if endpoint:
         semantic_identity = ProviderDraftIdentity(
@@ -1357,7 +1513,12 @@ def persist_provider_setup(mutation: ProviderSetupMutation) -> ConfigMutationRes
         require_issued=True,
         validate_credentials=True,
     )
-    chat_defaults = mutation.section_values.get("chat_defaults", {})
+    chat_defaults = mutation.section_values.get("chat_defaults")
+    provider, model = (
+        (_mutation_provider_key(mutation), "")
+        if chat_defaults is None
+        else (chat_defaults.get("provider"), chat_defaults.get("model"))
+    )
     binding = _provider_setup_write_binding(mutation)
 
     def persist(
@@ -1367,8 +1528,8 @@ def persist_provider_setup(mutation: ProviderSetupMutation) -> ConfigMutationRes
     ) -> ConfigMutationResult:
         return persist_provider_settings_atomic(
             mutation,
-            provider=chat_defaults.get("provider"),
-            model=chat_defaults.get("model"),
+            provider=provider,
+            model=model,
             section_values=mutation.section_values,
             delete_keys=mutation.delete_keys,
             mutation_precondition=mutation_precondition,
@@ -1377,6 +1538,17 @@ def persist_provider_setup(mutation: ProviderSetupMutation) -> ConfigMutationRes
 
     if binding is None:
         return persist()
+    if type(binding.expectation) is ProviderCredentialWriteExpectation:
+        precondition = binding.expected_state  # a credential-only save's CAS
+        with binding.guard.hold():
+            return persist(
+                locked_snapshot_precondition=lambda snapshot: (
+                    binding.guard.matches(binding.expectation)
+                    and provider_setup_precondition_matches_snapshot(
+                        precondition, snapshot
+                    )
+                )
+            )
     with binding.guard.hold():
         return persist(
             locked_snapshot_precondition=lambda snapshot: (
@@ -1406,18 +1578,67 @@ def bind_provider_setup_write_expectation(
         or type(expectation) is not ProviderSetupWriteExpectation
         or type(expected_state) is not ExpectedProviderSetupState
         or expected_state.identity != expectation.identity
+        or "chat_defaults" not in mutation.section_values
     ):
         raise ValueError("Provider setup write expectation is invalid.")
+    _bind_issued_mutation(mutation, guard, expectation, expected_state)
+
+
+def bind_provider_credential_precondition(
+    mutation: ProviderSetupMutation,
+    *,
+    guard: ProviderSetupWriteGuard,
+    expectation: ProviderCredentialWriteExpectation,
+    precondition: ProviderSetupConfigPrecondition,
+) -> None:
+    """Bind a credential-only save to the provider state it was decided on.
+
+    TASK-34100.7 AC#1: the save names no model, so its guard is armed with a
+    generation only (``ProviderSetupWriteGuard.arm_credential_only``). Under
+    the writer's lock it is checked against that generation and the config
+    precondition, as a save with a model checks its expectation and expected
+    state (review r1-03: an invalidated guard fences it too).
+
+    Args:
+        mutation: An issued mutation with no ``chat_defaults``.
+        guard: The writer's guard, held while the write runs.
+        expectation: The token ``guard.arm_credential_only()`` returned.
+        precondition: The provider's state when the user decided.
+
+    Raises:
+        ValueError: The mutation writes a default, the guard or token is
+            invalid, or the precondition is for another provider.
+    """
+
+    _validate_provider_setup_mutation(
+        mutation,
+        require_issued=True,
+        validate_credentials=True,
+    )
+    if (
+        "chat_defaults" in mutation.section_values
+        or type(guard) is not ProviderSetupWriteGuard
+        or type(expectation) is not ProviderCredentialWriteExpectation
+        or type(precondition) is not ProviderSetupConfigPrecondition
+        or precondition.provider_key != _mutation_provider_key(mutation)
+    ):
+        raise ValueError("Provider credential precondition is invalid.")
+    _bind_issued_mutation(mutation, guard, expectation, precondition)
+
+
+def _bind_issued_mutation(
+    mutation: ProviderSetupMutation,
+    guard: ProviderSetupWriteGuard,
+    expectation: ProviderSetupWriteExpectation | ProviderCredentialWriteExpectation,
+    expected_state: ExpectedProviderSetupState | ProviderSetupConfigPrecondition,
+) -> None:
     mutation_id = id(mutation)
     with _ISSUED_MUTATION_LOCK:
         reference = _ISSUED_MUTATIONS.get(mutation_id)
         if reference is None or reference() is not mutation:
             raise ValueError("Provider setup mutation is invalid.")
         _WRITE_EXPECTATIONS[mutation_id] = _ProviderSetupWriteBinding(
-            reference,
-            guard,
-            expectation,
-            expected_state,
+            reference, guard, expectation, expected_state
         )
 
 
@@ -1895,8 +2116,11 @@ def _validate_combined_provider_settings_mutation(
             require_issued=True,
             validate_credentials=True,
         )
-        setup_defaults = setup_mutation.section_values["chat_defaults"]
-        if (
+        setup_defaults = setup_mutation.section_values.get("chat_defaults")
+        if setup_defaults is None:  # credential-only (TASK-34100.7 AC#1)
+            if model or _mutation_provider_key(setup_mutation) != ownership.provider_key:
+                raise error
+        elif (
             setup_defaults.get("provider") != ownership.provider_key
             or setup_defaults.get("model") != model
         ):
@@ -2093,23 +2317,6 @@ def _validate_provider_setup_mutation(
     if total_keys > _MAX_MUTATION_KEYS:
         raise error
 
-    chat_defaults = section_values.get("chat_defaults")
-    if type(chat_defaults) is not _MAPPING_PROXY_TYPE or set(chat_defaults) != {
-        "provider",
-        "model",
-    }:
-        raise error
-    provider = chat_defaults.get("provider")
-    model = chat_defaults.get("model")
-    if type(provider) is not str or type(model) is not str:
-        raise error
-    try:
-        ownership = _ownership_for(provider)
-    except ValueError as exc:
-        raise error from exc
-    if model and _safe_model(model) != model:
-        raise error
-
     provider_sections = {
         section
         for section in (*section_values, *delete_keys)
@@ -2124,8 +2331,30 @@ def _validate_provider_setup_mutation(
         )
     except ValueError as exc:
         raise error from exc
-    if section_ownership.provider_key != ownership.provider_key:
-        raise error
+    # TASK-34100.7 AC#1: a mutation with no chat_defaults is a credential-only
+    # save; it may not write the provider's model either (checked below).
+    chat_defaults = section_values.get("chat_defaults")
+    credential_only = chat_defaults is None
+    if credential_only:
+        ownership, model = section_ownership, ""
+    else:
+        if type(chat_defaults) is not _MAPPING_PROXY_TYPE or set(chat_defaults) != {
+            "provider",
+            "model",
+        }:
+            raise error
+        provider = chat_defaults.get("provider")
+        model = chat_defaults.get("model")
+        if type(provider) is not str or type(model) is not str:
+            raise error
+        try:
+            ownership = _ownership_for(provider)
+        except ValueError as exc:
+            raise error from exc
+        if model and _safe_model(model) != model:
+            raise error
+        if section_ownership.provider_key != ownership.provider_key:
+            raise error
     _validate_environment_records(environment_records, ownership)
 
     allowed_sections = {
@@ -2158,7 +2387,11 @@ def _validate_provider_setup_mutation(
         provider_values.get("template_sample", False) is not False
     ):
         raise error
-    if provider_values.get(ownership.model_key) != model:
+    if (
+        ownership.model_key in provider_values
+        if credential_only
+        else provider_values.get(ownership.model_key) != model
+    ):
         raise error
     configured_source = provider_values.get("credential_source")
     provider_deletes = delete_keys.get(provider_section, ())

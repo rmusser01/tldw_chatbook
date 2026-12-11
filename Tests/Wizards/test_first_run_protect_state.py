@@ -782,15 +782,12 @@ async def test_same_provider_draft_skip_commit_and_later_edit_remain_honest(
         "entered_key": True,
     }
     model = container.steps[container._step_index_for_id(state_module.STEP_MODEL)]
-    # No selected model takes the real skip-safe commit path and writes no key.
-    assert await model.commit() == (True, "")
-    assert (
-        module.load_cli_config_and_ensure_existence(force_reload=True)["api_settings"][
-            "openai"
-        ]["api_key"]
-        == "sk-old-synthetic"
-    )
     step = container.steps[container._step_index_for_id(STEP_PROTECT)]
+
+    def saved_key():
+        return module.load_cli_config_and_ensure_existence(force_reload=True)[
+            "api_settings"
+        ]["openai"]["api_key"]
 
     class Host(App):
         def compose(self):
@@ -803,8 +800,19 @@ async def test_same_provider_draft_skip_commit_and_later_edit_remain_honest(
             return str(step.query_one("#setup-protect-body", Static).render())
 
         back = step.query_one("#setup-protect-back-to-model", Button)
+        # Staged, and Model not left yet: the typed key is not saved.
+        assert saved_key() == "sk-old-synthetic"
         assert "OpenAI key you typed isn't saved" in body()
         assert back.display
+
+        # TASK-34100.7 AC#1 rewrote this skip-safe pin on purpose: Model with
+        # no model chosen now saves the staged key (no default model), so
+        # Protect stops calling it unsaved.
+        assert await model.commit() == (True, "")
+        assert saved_key() == "sk-new-synthetic"
+        await step._load_state_worker(step._state_generation)
+        assert "isn't saved" not in body()
+        assert not back.display
 
         assert await container.commit_staged_provider_setup("synthetic-model")
         assert (

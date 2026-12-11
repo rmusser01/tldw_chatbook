@@ -322,6 +322,11 @@ class SetupWizardContainer(step_guard.WizardErrorGuard, WizardContainer):
         self._provider_setup_committed = False
         self._committed_provider_model = ""
         self._committed_provider_expected_state: object | None = None
+        # TASK-34100.7 AC#1: the stage generation whose connection a Model
+        # skip saved; TASK-34100.2.5: (generation, discovery key, the config
+        # precondition this wizard's last provider write produced).
+        self._provider_credentials_saved_generation: int | None = None
+        self._provider_config_baseline: tuple[int, object, object] | None = None
         self._provider_stage_generation = 0
         self._provider_commit_generation = 0
         self._provider_commit_lock = asyncio.Lock()
@@ -412,6 +417,16 @@ class SetupWizardContainer(step_guard.WizardErrorGuard, WizardContainer):
         """Whether the staged provider/model pair fully reached runtime config."""
 
         return self._provider_setup_committed
+
+    @property
+    def provider_credentials_saved(self) -> bool:
+        """Whether the staged connection reached config, with or without a model."""
+
+        return self._provider_setup_committed or (
+            self._staged_provider_draft is not None
+            and self._provider_credentials_saved_generation
+            == self._provider_stage_generation
+        )
 
     @property
     def committed_provider_model(self) -> str:
@@ -507,6 +522,7 @@ class SetupWizardContainer(step_guard.WizardErrorGuard, WizardContainer):
         self._provider_setup_committed = False
         self._committed_provider_model = ""
         self._committed_provider_expected_state = None
+        self._provider_config_baseline = None
         self._first_run_selected_provider_models = {}
         self._first_run_selected_provider_outcomes = {}
         self._first_run_provider_config_preconditions = {}
@@ -528,7 +544,7 @@ class SetupWizardContainer(step_guard.WizardErrorGuard, WizardContainer):
 
         if (
             self._staged_provider_draft is not None
-            and not self._provider_setup_committed
+            and not self.provider_credentials_saved
         ):
             return (
                 "This provider connection is staged only in this wizard and has "
@@ -539,6 +555,12 @@ class SetupWizardContainer(step_guard.WizardErrorGuard, WizardContainer):
             return (
                 "Your provider and model are saved. Other completed setup steps "
                 "are also saved, and you can continue from Settings ▸ Diagnostics."
+            )
+        if self.provider_credentials_saved:  # TASK-34100.7 AC#1: Model skipped
+            return (
+                "Your provider connection is saved, with no default model. Other "
+                "completed setup steps are also saved, and you can continue from "
+                "Settings ▸ Diagnostics."
             )
         return (
             "Steps you've already completed are saved. You can continue setup any "
@@ -657,7 +679,11 @@ class SetupWizardContainer(step_guard.WizardErrorGuard, WizardContainer):
         model_provenance: Literal["discovered", "manual"] = "manual",
         config_precondition: object | None = None,
     ) -> bool:
-        """Persist the staged connection and model through one atomic mutation."""
+        """Persist the staged connection and model through one atomic mutation.
+
+        An empty ``model_id`` saves the connection alone (TASK-34100.7 AC#1);
+        ``commit_staged_provider_credentials`` is that call.
+        """
 
         if type(model_id) is not str:
             return False
@@ -728,6 +754,9 @@ class SetupWizardContainer(step_guard.WizardErrorGuard, WizardContainer):
                     )
                     operation = None
                 else:
+                    config_precondition = self._baseline_precondition(
+                        expected_key, config_precondition
+                    )
                     identity = (
                         self._provider_stage_generation,
                         normalized_model,
@@ -773,6 +802,76 @@ class SetupWizardContainer(step_guard.WizardErrorGuard, WizardContainer):
             )
         assert operation is not None
         return await asyncio.shield(operation)
+
+    async def commit_staged_provider_credentials(self) -> bool:
+        """Save the staged credential and endpoint with no default model.
+
+        TASK-34100.7 AC#1 (TASK-26837): a Model skip keeps what Provider
+        staged. ``[chat_defaults]`` and the provider's remembered model are
+        left alone; the save runs under the same lock, lease, owner-draft and
+        write-guard checks as a save with a model, against the provider state
+        seen when its models were listed. A Claude sign-in with no endpoint
+        has nothing to write and counts as kept (review r1-01).
+        """
+
+        draft = self._staged_provider_draft
+        if draft is None:
+            return False
+        try:
+            key = wizard_state.build_first_run_model_discovery_key(draft)
+        except ValueError:
+            return False
+        precondition = self._first_run_provider_config_preconditions.get(key)
+        return await self.commit_staged_provider_setup(
+            "",
+            discovery_key=key,
+            config_precondition=precondition,
+        )
+
+    def _reread_provider_precondition(
+        self, discovery_key: object, stage_generation: int
+    ) -> None:
+        """A refused skip replaces its listing's stale precondition with a
+        fresh read (review r2-03).
+
+        Dropping it (r1 F4) let the next Skip save, but a list pick then had
+        no precondition and was refused on every Next. With a fresh read both
+        can save, and a change made elsewhere after it still refuses.
+        """
+
+        preconditions = self._first_run_provider_config_preconditions
+        fresh = (
+            self.capture_provider_config_precondition(discovery_key)
+            if stage_generation == self._provider_stage_generation
+            else None
+        )
+        if fresh is None:
+            preconditions.pop(discovery_key, None)
+        else:
+            preconditions[discovery_key] = fresh
+
+    def _baseline_precondition(self, discovery_key: object, precondition: object) -> object:
+        """TASK-34100.2.5: check a precondition older than this wizard's own
+        save of the same connection against the config that save produced.
+
+        Without it, picking B after A was saved compared B's write with the
+        config from before A, so the wizard's own write read as a change made
+        elsewhere ('Connection settings changed'). A change made elsewhere
+        after A still fails the check.
+        """
+
+        baseline = self._provider_config_baseline
+        if baseline is None or precondition is None:
+            return precondition
+        generation, key, observed = baseline
+        if (
+            generation != self._provider_stage_generation
+            or key != discovery_key
+            or getattr(precondition, "config_generation", None) is None
+            or precondition.config_generation > observed.config_generation
+        ):
+            return precondition
+        return observed
 
     async def _validate_committed_provider_setup(
         self,
@@ -855,6 +954,9 @@ class SetupWizardContainer(step_guard.WizardErrorGuard, WizardContainer):
     ) -> bool:
         """Own one secret-free lease from validation through atomic persistence."""
 
+        # Code review item 3: a refusal before the write never reports the
+        # previous attempt's result ('changed in another window').
+        self._provider_last_config_result = None
         await asyncio.sleep(0)
         current_task = asyncio.current_task()
         write_started = False
@@ -892,6 +994,11 @@ class SetupWizardContainer(step_guard.WizardErrorGuard, WizardContainer):
                 if changed_draft is not None:
                     mutation = None
                 else:
+                    from tldw_chatbook.Chat.provider_setup_persistence import (
+                        ProviderSetupNothingToSave,
+                        project_provider_setup_precondition,
+                    )
+
                     try:
                         from tldw_chatbook.config import get_atomic_config_snapshot
 
@@ -900,6 +1007,7 @@ class SetupWizardContainer(step_guard.WizardErrorGuard, WizardContainer):
                             provider_draft,
                             model_id,
                             config_snapshot.values,
+                            credential_only=not model_id,
                         )
                         committed_expected_state = (
                             self._bind_provider_write_expectation(
@@ -911,6 +1019,17 @@ class SetupWizardContainer(step_guard.WizardErrorGuard, WizardContainer):
                                 config_precondition=config_precondition,
                             )
                         )
+                        baseline = project_provider_setup_precondition(
+                            config_snapshot, mutation=mutation
+                        )
+                    except ProviderSetupNothingToSave:
+                        # Review r1-01: an unchanged Claude sign-in is already
+                        # in config; a skip keeps it with nothing to write.
+                        if not self._provider_cleanup_requested:
+                            self._provider_credentials_saved_generation = (
+                                stage_generation
+                            )
+                        return True
                     except (TypeError, ValueError):
                         logger.warning(
                             "First-run provider commit rejected (category=validation)"
@@ -932,6 +1051,8 @@ class SetupWizardContainer(step_guard.WizardErrorGuard, WizardContainer):
             )
             if not saved:
                 result = self._provider_last_config_result
+                if not model_id:  # a retried skip or a list pick re-reads (r2-03)
+                    self._reread_provider_precondition(discovery_key, stage_generation)
                 if (
                     getattr(result, "conflict_reason", None) == "identity_changed"
                     and isinstance(owner, ProviderStep)
@@ -946,6 +1067,10 @@ class SetupWizardContainer(step_guard.WizardErrorGuard, WizardContainer):
                         self._refresh_changed_provider_identity(owner, current_draft)
                 return False
             if not self._provider_cleanup_requested:
+                self._provider_config_baseline = (stage_generation, discovery_key, baseline)
+                if not model_id:
+                    self._provider_credentials_saved_generation = stage_generation
+                    return True
                 self._provider_setup_committed = True
                 self._committed_provider_model = model_id
                 self._committed_provider_expected_state = committed_expected_state
@@ -973,16 +1098,38 @@ class SetupWizardContainer(step_guard.WizardErrorGuard, WizardContainer):
         model_provenance: Literal["discovered", "manual"],
         config_precondition: object | None,
     ) -> object:
-        """Bind a secret-free CAS token to the issued atomic setup mutation."""
+        """Bind a secret-free CAS token to the issued atomic setup mutation.
+
+        A save with no model (TASK-34100.7 AC#1) has no write identity: it
+        arms the guard with a generation only, binds the config precondition
+        and returns None.
+        """
 
         from tldw_chatbook.Chat.provider_setup_persistence import (
             ProviderSetupConfigPrecondition,
             ProviderSetupWriteIdentity,
+            bind_provider_credential_precondition,
             bind_provider_setup_precondition,
             bind_provider_setup_write_expectation,
             capture_expected_provider_setup_state,
+            capture_provider_setup_precondition,
             project_provider_setup_expected_state,
         )
+
+        if not model_id:  # review r1-03: fenced like a save with a model
+            bind_provider_credential_precondition(
+                mutation,
+                guard=self._provider_write_guard,
+                expectation=self._provider_write_guard.arm_credential_only(),
+                precondition=(
+                    config_precondition
+                    if type(config_precondition) is ProviderSetupConfigPrecondition
+                    else capture_provider_setup_precondition(
+                        config_snapshot, provider=discovery_key.provider_key
+                    )
+                ),
+            )
+            return None
 
         expected_identity = ProviderSetupWriteIdentity(
             provider_key=discovery_key.provider_key,
@@ -1981,6 +2128,18 @@ class SetupWizardContainer(step_guard.WizardErrorGuard, WizardContainer):
             except IndexError:
                 step = None
             if isinstance(step, SetupStep):
+                skip = getattr(step, "skip_confirmation", None)  # TASK-34100.7
+                ask = skip() if callable(skip) else None
+                if ask is not None:
+                    self._push_advance_confirmation(
+                        ask.message,
+                        title=ask.title,
+                        confirm_label=ask.confirm_label,
+                        cancel_label=ask.cancel_label,
+                        on_cancel=ask.on_cancel,
+                        classes=ask.classes,
+                    )
+                    return
                 prompt = step.confirm_before_advance()
                 if prompt:
                     self._push_advance_confirmation(prompt)
@@ -1994,20 +2153,36 @@ class SetupWizardContainer(step_guard.WizardErrorGuard, WizardContainer):
             self, self._advance(), exclusive=True, group="setup-wizard-advance"
         )
 
-    def _push_advance_confirmation(self, prompt: str) -> None:
-        """Ask before committing a step that reports itself broken."""
+    def _push_advance_confirmation(
+        self,
+        prompt: str,
+        *,
+        title: str = "Continue anyway?",
+        confirm_label: str = "Continue anyway",
+        cancel_label: str = "Keep editing",
+        on_cancel: Callable[[], None] | None = None,
+        classes: str = "",
+    ) -> None:
+        """Ask before committing a step that reports itself broken, or (Model
+        with no model, TASK-34100.7) before a skip; the cancel is focused."""
 
         dialog = _SettlingGuardedConfirmationDialog(
-            title="Continue anyway?",
+            title=title,
             message=prompt,
-            confirm_label="Continue anyway",
-            cancel_label="Keep editing",
+            confirm_label=confirm_label,
+            cancel_label=cancel_label,
+            classes=classes,
+            # Review r1 F3: the restore ran after on_cancel and put focus
+            # back on the opener; a cancel that moves focus owns it.
+            restore_focus=on_cancel is None,
         )
 
         def _resolve(confirmed: bool | None) -> None:
             if confirmed:
                 self._advance_confirmed = True
                 self.advance_programmatically()
+            elif on_cancel is not None:
+                on_cancel()
 
         self.app.push_screen(dialog, _resolve)
 
@@ -2168,12 +2343,14 @@ class SetupWizardContainer(step_guard.WizardErrorGuard, WizardContainer):
         if previous is not None:
             self.show_step(previous)
 
-    def review_provider_setup(self) -> None:
-        """Return an incomplete Summary to the provider step without mutation."""
+    def review_provider_setup(self, *, model: bool = False) -> None:
+        """Return an incomplete Summary to Provider without mutation, or to
+        Model when only the model is missing (TASK-34100.7 AC#1)."""
 
-        provider_index = self._step_index_for_id(wizard_state.STEP_PROVIDER)
-        if provider_index is not None:
-            self.show_step(provider_index)
+        step_id = wizard_state.STEP_MODEL if model else wizard_state.STEP_PROVIDER
+        index = self._step_index_for_id(step_id)
+        if index is not None:
+            self.show_step(index)
 
     def open_provider_settings(self) -> None:
         """Checkpoint the wizard before routing to provider settings."""
@@ -2246,12 +2423,13 @@ class SetupWizardContainer(step_guard.WizardErrorGuard, WizardContainer):
         checkpoint_step_id = active_step_id
         if (
             self._staged_provider_draft is not None
-            and not self._provider_setup_committed
+            and not self.provider_credentials_saved
             and active_step_id != wizard_state.STEP_PROVIDER
         ):
             # The endpoint and credential are intentionally memory-only. A
             # restart cannot safely reconstruct this staged connection, so
-            # recovery returns to Provider until Model commits it atomically.
+            # recovery returns to Provider until Model saves it, with a model
+            # or by a skip (TASK-34100.7 review r1-02).
             checkpoint_step_id = wizard_state.STEP_PROVIDER
         try:
             draft = wizard_state.setup_draft_checkpoint(
@@ -2808,11 +2986,14 @@ class _SettlingGuardedConfirmationDialog(ConfirmationDialog):
         self,
         *args: Any,
         escape_grace_seconds: float = _ESCAPE_GRACE_SECONDS,
+        restore_focus: bool = True,
         **kwargs: Any,
     ) -> None:
         super().__init__(*args, **kwargs)
         self._escape_grace_seconds = escape_grace_seconds
         self._opened_at: Optional[float] = None
+        if not restore_focus:  # the caller's cancel places focus itself
+            self.SAFE_MODAL_RESTORE_FOCUS = False
 
     def on_mount(self) -> None:
         # task-31820: anchor the settle clock to the first delivered FRAME,

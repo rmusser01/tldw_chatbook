@@ -67,9 +67,55 @@ server listed nothing and the step offers the provider's saved model list
 instead, the line names only the provider.
 
 Select a model from the list or enter its name, even when setup recommends a
-single model. Pressing **Next →** without a model leaves the new provider
-setup unsaved. **Summary** identifies the missing default model and the
-pending provider setup.
+single model; the line above the list reads "Pick a model for new chats. With
+none chosen, Next saves the connection only." **Next →** (or Enter) with no
+model chosen asks first, in a "No model chosen" dialog that names the default
+chat provider and model the skip leaves in place. After a failed check it also
+says what the check found, for example "OpenAI rejected this key when models
+were listed; Skip saves it anyway." (with the provider's own reason when it
+gave one), since Skip saves the connection without asking "Continue anyway?"
+as well. **Choose a model** (focused)
+returns to the list, or to the model ID field when nothing is listed. **Skip —
+keep the key, no default model** saves the connection, its key and server
+address, in that provider's settings and moves on. The dialog says where that
+key comes from: "Skip saves the *Provider* connection you entered" for a key
+typed on the Provider step, "… with the key already saved" when you run setup
+again and keep the saved key, and "… that reads its key from
+ANTHROPIC_API_KEY" (the variable's name, never the key) for a key in an
+environment variable. The button reads **Skip — keep the address, no default
+model** for a provider set up without a key (the dialog then says "Skip saves
+the *Provider* address without a key"), and **Skip — keep the sign-in, no
+default model** for Anthropic signed in with a Claude subscription (the
+sign-in is already saved, so nothing is written). The
+default chat provider and model stay as they were, so skipping Model never
+discards a key, and quitting afterwards resumes past Provider. The progress
+tracker then marks Model with !, and the **Summary** reads "✓ Provider —
+*Provider* (connection saved)" and "✗ Default model — not chosen — pick a
+model from *Provider* to start chatting"; its **Review provider setup** then
+opens the Model step. A key setup could not check is never ticked there
+either (see [How setup checks your key](#how-setup-checks-your-key)): "–
+Provider — NVIDIA NIM (connection saved; key not checked)". The row is read
+from the saved config, not from what the wizard remembers: if the key is
+removed after the skip (in another window, say), the Provider row is the one
+config gives, such as "✗ Provider — no credentials or saved endpoint", and
+**Review provider setup** opens Provider. When the default chat provider and model can already
+chat, the Summary keeps them and offers **Start chatting**: "✓ Default model —
+*model* (already the default; you skipped choosing one)" when that default's
+provider is the one you just set up (OpenAI, on a fresh install), or, for
+example, "✓ Default model — OpenAI · gpt-5.6-terra (unchanged; Anthropic saved
+with no model)" when you set up another provider beside a working
+default; if that provider's key has since been removed, it reads
+"(unchanged)" alone. A Claude subscription sign-in counts as saved as soon
+as Anthropic is set to use it, so a resumed Summary names it the same way.
+After a failed connection check
+the Provider row names the saved connection and what failed (for example "✗
+Provider — llama.cpp — saved, but the server couldn't be reached when models
+were checked"), and **Review provider setup** opens Provider. A Summary you
+resume after quitting reads the same way, but its **Review provider setup**
+opens Provider rather than Model: the connection held in the wizard is not
+kept when setup is interrupted, so Provider shows the saved key and its
+**Next →** brings you to Model. A model you pick after going Back,
+even from the Summary, is the one saved.
 
 When the Model step has no models to list, the list box shows one line of
 plain text instead:
@@ -327,7 +373,9 @@ valid key. Some providers need more than that:
 - **NVIDIA NIM** and **Novita AI**: the model list answers without a valid
   key and there is no key endpoint, so the key is not checked until your
   first message. Setup says the list "can't confirm this one here" and never
-  shows ✓; the summary reads "– Provider — nvidia (key not checked)".
+  shows ✓; the summary reads "– Provider — nvidia (key not checked)", or
+  "– Provider — NVIDIA NIM (connection saved; key not checked)" after a
+  skipped Model step.
 
 The summary's Provider row shows ✓ for OpenRouter and Hugging Face only when
 their key check passed in this run of setup. If it didn't run (for example,
@@ -569,9 +617,9 @@ says what it holds:
   **Next →** as well. Setup never sets a second password over encrypted keys.
   A key you typed on this run but haven't saved yet is called out here too,
   with **Back to Model**.
-- **A key you typed but that isn't saved yet** (you skipped the Model step;
-  the key is saved together with the model) — it says so and offers **Back
-  to Model**. The keyboard stays on **Next →**, so Enter still moves forward;
+- **A key you typed but that isn't saved yet** (setup saves it when you
+  leave the Model step, with a model or without one) — it says so and offers
+  **Back to Model**. The keyboard stays on **Next →**, so Enter still moves forward;
   **Back to Model** is one Tab away. An older key for the same provider does
   not count as saving its replacement. Encrypting saved keys also leaves this
   warning visible until Model saves the new draft. Only the key typed for the provider you
@@ -650,7 +698,8 @@ voice saved beside it ("kokoro (default voice); PocketTTS also saved"). It
 reads "not set up (optional)" when no voice is saved, and flags the old
 `127.0.0.1:8765` PocketTTS address as unable to speak instead of showing a ✓.
 
-The Summary's exits are **Review provider setup**, **Add your first document**
+The Summary's exits are **Review provider setup** (it opens the Model step
+when only the default model is missing), **Add your first document**
 (lands on Library's Import canvas — this is where your content lives),
 **Write your first note** (lands on Library's New note view — no provider
 needed), **Explore Home**, and **Review settings**.

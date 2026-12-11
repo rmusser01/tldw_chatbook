@@ -35,6 +35,7 @@ from tldw_chatbook.Local_Ingestion.parakeet_v2_artifact import (
     active_managed_parakeet_dir,
 )
 from tldw_chatbook.Model_Artifacts.store import managed_model_artifact_root
+from tldw_chatbook.UI.Wizards import first_run_model_skip as model_skip
 from tldw_chatbook.UI.Wizards import first_run_speech_step_state as speech_state
 from tldw_chatbook.UI.Wizards import first_run_setup_state as wizard_state
 from tldw_chatbook.UI.Wizards.first_run_setup_widgets import (
@@ -52,6 +53,10 @@ from tldw_chatbook.UI.Wizards.first_run_speech_step import SpeechSetupStep
 #: document" (task-32072), just one level further since two different
 #: Library destinations both need to travel as one wizard exit_route.
 EXIT_ROUTE_LIBRARY_NOTES = "library_notes"
+
+
+#: The rows a Model skip's overlay may change (TASK-34100.7 AC#1).
+_SKIP_ROWS = frozenset({"Provider", "Default model"})
 
 
 class SummaryStep(SetupStep):
@@ -89,6 +94,7 @@ class SummaryStep(SetupStep):
         self._speech_runtime_installed = speech_runtime_installed
         self.exit_route: Optional[str] = None
         self.provider_model_complete = False
+        self.review_lands_on_model = False  # TASK-34100.7 AC#1
         self._render_worker = None
 
     def compose_step(self) -> ComposeResult:
@@ -407,7 +413,22 @@ class SummaryStep(SetupStep):
             logger.debug("Summary probe-failure lookup skipped", exc_info=True)
         rows = apply_probe_failure_to_summary_rows(rows, probe_failure)
         staged = getattr(self.wizard, "staged_provider_draft", None)
-        if (
+        skipped = model_skip.skipped_provider(self.wizard)
+        provider_named: str | None = None
+        if skipped:
+            # TASK-34100.7 AC#1: the skip saved the connection; name the model
+            # (also after a resume, review r1-02, and after a failed check),
+            # unless the unchanged default can already chat (review r2-01).
+            rows, provider_named = model_skip.rows_after_skip(
+                rows, skipped, row_states, config, probe_failure
+            )
+            # Review r1 F1: the action follows the rows as painted, so an
+            # overlaid '✗ Default model' never offers Start chatting.
+            row_states = {
+                **row_states,
+                **{row.label: row.state for row in rows if row.label in _SKIP_ROWS},
+            }
+        elif (
             not probe_failure
             and isinstance(staged, wizard_state.FirstRunProviderDraft)
             and row_states.get("Provider") != ROW_CONFIGURED
@@ -424,14 +445,19 @@ class SummaryStep(SetupStep):
                 else row
                 for row in rows
             )
+        self.review_lands_on_model = model_skip.review_lands_on_model(
+            self.wizard, rows, probe_failure
+        )
         # TASK-34100.2 AC#3: a key nothing could check (NVIDIA NIM, Novita)
         # reads '– Provider — nvidia (key not checked)', never ✓; OpenRouter
-        # and Hugging Face only when their key check really passed.
+        # and Hugging Face only when their key check really passed. After a
+        # Model skip the row's detail is copy, so the skip names its provider.
         rows = mark_unchecked_listing_keys(
             rows,
             key_verified_for=lambda provider: listing_key_verified(
                 self.wizard, provider
             ),
+            provider=provider_named,
         )
 
         primary, _, _ = build_first_run_summary_actions(
@@ -448,6 +474,8 @@ class SummaryStep(SetupStep):
         primary_button.tooltip = (
             "Open Console with this provider and model."
             if self.provider_model_complete
+            else "Return to Model and choose a default model."
+            if self.review_lands_on_model
             else "Return to Provider and finish the connection and model setup."
         )
         # Static.update() parses "[...]" as Rich markup by default, so any
@@ -474,7 +502,7 @@ class SummaryStep(SetupStep):
     @on(Button.Pressed, "#setup-exit-chat")
     def _exit_chat(self) -> None:
         if not self.provider_model_complete:
-            self.wizard.review_provider_setup()
+            self.wizard.review_provider_setup(model=self.review_lands_on_model)
             return
         from tldw_chatbook.Constants import TAB_CHAT
 
