@@ -13,6 +13,8 @@ from types import SimpleNamespace
 import pytest
 from textual.app import App, ComposeResult
 from textual.content import Content
+from textual.message import Message
+from textual.widget import Widget
 from textual.widgets import Button, Input, Select, Static
 
 from tldw_chatbook.TTS import kokoro_voice_mix_store as store_module
@@ -73,6 +75,24 @@ class _Service:
         yield self.body
 
 
+class _Pane(VoiceMixerPane):
+    """The pane, keeping each message with a control once its handlers here returned.
+
+    The helpers below wait on this, not on ``pilot.pause()``: under load a pause
+    can return before the pane has handled an event (a row rebuild takes several
+    loop turns), and the test then reads the old rows.
+    """
+
+    def __init__(self, **kwargs: object) -> None:
+        super().__init__(**kwargs)
+        self.handled: list[Message] = []
+
+    async def _on_message(self, message: Message) -> None:
+        await super()._on_message(message)
+        if message.control is not None:
+            self.handled.append(message)
+
+
 class _Host(App[None]):
     def __init__(self) -> None:
         super().__init__()
@@ -81,7 +101,7 @@ class _Host(App[None]):
         self.notes: list[tuple[str, dict]] = []
 
     def compose(self) -> ComposeResult:
-        yield VoiceMixerPane(id="speech-voice-mixer-pane")
+        yield _Pane(id="speech-voice-mixer-pane")
 
     def notify(self, message, **kwargs) -> None:  # type: ignore[override]
         self.notes.append((message, kwargs))
@@ -137,12 +157,27 @@ def _seed(path: Path, *mixes: SavedMix) -> None:
     store_module.save_mix_store(MixStore(mixes), path)
 
 
-async def _until(pilot, predicate, tries: int = 100) -> None:
-    for _ in range(tries):
+async def _until(pilot, predicate, timeout: float = 30.0) -> None:
+    deadline = asyncio.get_running_loop().time() + timeout
+    while asyncio.get_running_loop().time() < deadline:
         if predicate():
             return
         await pilot.pause(0.02)
     raise AssertionError("condition never held")
+
+
+async def _handled(pilot, app: App, control: Widget, message: Message) -> None:
+    """Post ``message`` from ``control`` and wait until the pane has handled it."""
+    pane = app.query_one(_Pane)
+    control.post_message(message)
+    await _until(pilot, lambda: any(m is message for m in pane.handled))
+
+
+async def _drain(pane: VoiceMixerPane) -> None:
+    """Return once the pane has handled every message already posted to it."""
+    done = asyncio.Event()
+    pane.call_later(done.set)  # queued behind them, and run after their handlers
+    await asyncio.wait_for(done.wait(), 30)
 
 
 def _text(app: App, selector: str) -> str:
@@ -153,15 +188,33 @@ def _voices(app: App) -> list[str]:
     return [select.value for select in app.query(".voice-mixer-voice").results(Select)]
 
 
+# The three helpers below post the message the widget itself would post, so the
+# wait can tell it apart from any other message from the same widget.
+
+
 async def _set(pilot, app: App, selector: str, value: str) -> None:
-    app.query_one(selector, Input).value = value
-    await pilot.pause()
+    field = app.query_one(selector, Input)
+    if field.value == value:
+        return  # Input posts no Changed then
+    with field.prevent(Input.Changed):
+        field.value = value
+    await _handled(pilot, app, field, Input.Changed(field, value))
+
+
+async def _choose(pilot, app: App, selector: str, value: object) -> None:
+    select = app.query_one(selector, Select)
+    if select.value == value:
+        return  # Select posts no Changed then
+    with select.prevent(Select.Changed):
+        select.value = value
+    await _handled(pilot, app, select, Select.Changed(select, value))
 
 
 async def _press(pilot, app: App, selector: str) -> None:
-    app.query_one(selector, Button).press()
-    await pilot.pause()
-    await pilot.pause()
+    button = app.query_one(selector, Button)
+    if button.disabled or not button.display:
+        return  # Button.press() posts nothing then
+    await _handled(pilot, app, button, Button.Pressed(button))
 
 
 @pytest.mark.asyncio
@@ -204,12 +257,10 @@ async def test_weight_buttons_and_arrow_keys_step_weight(store_file, service) ->
 
         app.query_one("#voice-mixer-weight-0").focus()
         await pilot.press("left", "left")
-        await pilot.pause()
-        assert recipe.value == "af_nicole(0.9)+af_aoede(0.2)"
+        await _until(pilot, lambda: recipe.value == "af_nicole(0.9)+af_aoede(0.2)")
         assert _text(app, "#voice-mixer-share-0") == "82%"
         await pilot.press("right")
-        await pilot.pause()
-        assert recipe.value == "af_nicole(0.95)+af_aoede(0.2)"
+        await _until(pilot, lambda: recipe.value == "af_nicole(0.95)+af_aoede(0.2)")
         assert app.focused is app.query_one("#voice-mixer-weight-0")
 
 
@@ -217,8 +268,7 @@ async def test_weight_buttons_and_arrow_keys_step_weight(store_file, service) ->
 async def test_choosing_starter_fills_sample_line(store_file, service) -> None:
     app = _Host()
     async with app.run_test(size=(160, 50)) as pilot:
-        app.query_one("#voice-mixer-starter-select", Select).value = "mix:starter-emily"
-        await pilot.pause()
+        await _choose(pilot, app, "#voice-mixer-starter-select", "mix:starter-emily")
         sample = app.query_one("#voice-mixer-sample", Input).value
         assert sample == starter_by_id("mix:starter-emily").sample_text
 
@@ -288,8 +338,7 @@ async def test_save_refuses_a_mix_whose_recipe_would_not_parse(store_file, servi
 async def test_duplicate_starter_creates_copy(store_file, service) -> None:
     app = _Host()
     async with app.run_test(size=(160, 50)) as pilot:
-        app.query_one("#voice-mixer-starter-select", Select).value = "mix:starter-grace"
-        await pilot.pause()
+        await _choose(pilot, app, "#voice-mixer-starter-select", "mix:starter-grace")
         await _press(pilot, app, "#voice-mixer-starter-duplicate")
         await _press(pilot, app, "#voice-mixer-starter-duplicate")
         mixes = load_mix_store().active()
@@ -342,8 +391,7 @@ async def test_unsaved_state_tracks_draft(store_file, service) -> None:
     async with app.run_test(size=(160, 50)) as pilot:
         pane = app.query_one(VoiceMixerPane)
         assert pane.has_unsaved_editor_state() is False
-        app.query_one("#voice-mixer-mine-select", Select).value = mix.voice_id
-        await pilot.pause()
+        await _choose(pilot, app, "#voice-mixer-mine-select", mix.voice_id)
         await _press(pilot, app, "#voice-mixer-mine-edit")
         assert pane.draft.recipe == "af_heart+af_sky(0.4)" and pane.draft.speed == 0.85
         assert pane.has_unsaved_editor_state() is False
@@ -361,15 +409,13 @@ async def test_delete_confirms_with_spec_copy_and_soft_deletes(store_file, servi
     app = _Host()
     async with app.run_test(size=(160, 50)) as pilot:
         mine = app.query_one("#voice-mixer-mine-select", Select)
-        mine.value = mix.voice_id
-        await pilot.pause()
+        await _choose(pilot, app, "#voice-mixer-mine-select", mix.voice_id)
         await _press(pilot, app, "#voice-mixer-mine-delete")
         await _until(pilot, lambda: isinstance(app.screen, ConfirmationDialog))
         assert app.screen.message == SPEC_DELETE_COPY
         app.screen.query_one("#confirm-button", Button).press()
         await _until(pilot, lambda: not isinstance(app.screen, ConfirmationDialog))
-        await pilot.pause()
-        assert mine.is_blank()
+        await _until(pilot, mine.is_blank)
         assert app.query_one("#voice-mixer-mine-delete", Button).disabled
         assert not load_mix_store().active()
     assert resolve_mix_voice(mix.voice_id) == "af_sky"
@@ -387,9 +433,8 @@ async def test_markup_name_round_trips_through_mixer(store_file, service) -> Non
         assert ("Saved mix '[b]x[/]'", {"markup": False}) in app.notes
         mine = app.query_one("#voice-mixer-mine-select", Select)
         assert mine.value == saved.voice_id
-        await pilot.pause()
-        label = str(mine.query_one("SelectCurrent #label", Static).render())
-        assert label == "[b]x[/] · mix"
+        label = mine.query_one("SelectCurrent #label", Static)
+        await _until(pilot, lambda: str(label.render()) == "[b]x[/] · mix")
 
 
 @pytest.mark.asyncio
@@ -401,10 +446,9 @@ async def test_preview_disabled_when_kokoro_not_ready(store_file, service, monke
     )
     app = _Host()
     async with app.run_test(size=(160, 50)) as pilot:
-        await pilot.pause()
         preview = app.query_one("#voice-mixer-preview", Button)
+        await _until(pilot, lambda: "tldw_chatbook[local_tts]" in Content.from_markup(preview.tooltip or "").plain)
         assert preview.disabled
-        assert "tldw_chatbook[local_tts]" in Content.from_markup(preview.tooltip).plain
     assert service.requests == []
 
     monkeypatch.setattr(
@@ -498,9 +542,8 @@ async def test_preview_needs_the_runtime_the_engine_switch_selects(
         if ready:
             await _until(pilot, lambda: not preview.disabled)
         else:
-            await pilot.pause()
+            await _until(pilot, lambda: "tldw_chatbook[local_tts]" in Content.from_markup(preview.tooltip or "").plain)
             assert preview.disabled
-            assert "tldw_chatbook[local_tts]" in Content.from_markup(preview.tooltip).plain
     # The switch the engine reads: [app_tts] KOKORO_USE_ONNX, ONNX by default.
     assert reads == [("app_tts", "KOKORO_USE_ONNX", True)]
 
@@ -523,7 +566,7 @@ async def test_preview_hint_says_select_onnx_where_local_tts_has_no_pytorch(
     app = _Host()
     async with app.run_test(size=(160, 50)) as pilot:
         preview = app.query_one("#voice-mixer-preview", Button)
-        await pilot.pause()
+        await _until(pilot, lambda: "select ONNX" in Content.from_markup(preview.tooltip or "").plain)
         assert preview.disabled
         hint = Content.from_markup(preview.tooltip).plain
         assert "select ONNX instead" in hint
@@ -543,8 +586,7 @@ async def test_preview_plays_in_mixer_and_refuses_overlap(store_file, service, p
         preview.press()
         preview.press()
         await _until(pilot, lambda: len(service.requests) == 1)
-        await pilot.pause()
-        assert "already" in _text(app, "#voice-mixer-preview-status")
+        await _until(pilot, lambda: "already" in _text(app, "#voice-mixer-preview-status"))
         service.gate.set()
         await _until(pilot, lambda: len(played) == 1)
         await _until(pilot, lambda: _text(app, "#voice-mixer-preview-status") == "Playing preview.")
@@ -595,11 +637,9 @@ async def test_use_posts_message(store_file, service) -> None:
     _seed(store_file, mix)
     app = _Host()
     async with app.run_test(size=(160, 50)) as pilot:
-        app.query_one("#voice-mixer-mine-select", Select).value = mix.voice_id
-        await pilot.pause()
+        await _choose(pilot, app, "#voice-mixer-mine-select", mix.voice_id)
         await _press(pilot, app, "#voice-mixer-mine-use")
-        app.query_one("#voice-mixer-starter-select", Select).value = "mix:starter-grace"
-        await pilot.pause()
+        await _choose(pilot, app, "#voice-mixer-starter-select", "mix:starter-grace")
         await _press(pilot, app, "#voice-mixer-starter-use")
         assert app.used == [mix.voice_id, "mix:starter-grace"]
 
@@ -624,8 +664,7 @@ async def test_stale_row_events_from_a_rebuilt_row_change_nothing(store_file, se
             pane.post_message(message)
         pane.post_message(pane_module.WeightBar.Stepped(stale_bar, 1))
         pane.post_message(Select.Changed(stale_select, "am_adam"))
-        await pilot.pause()
-        await pilot.pause()
+        await _drain(pane)
         assert pane.draft == before
 
 
@@ -695,8 +734,7 @@ async def test_preview_temp_file_is_removed_when_its_write_fails(
 
 
 async def _open_saved(pilot, app: App, mix: SavedMix) -> None:
-    app.query_one("#voice-mixer-mine-select", Select).value = mix.voice_id
-    await pilot.pause()
+    await _choose(pilot, app, "#voice-mixer-mine-select", mix.voice_id)
     await _press(pilot, app, "#voice-mixer-mine-edit")
 
 
@@ -744,10 +782,8 @@ async def test_a_voice_change_its_select_no_longer_holds_is_ignored(store_file, 
         await _until(pilot, lambda: _voices(app) == ["af_sky", "af_bella"])
         before = pane.draft
         select = app.query_one("#voice-mixer-voice-0", Select)
-        handled = asyncio.Event()
         pane.post_message(Select.Changed(select, "am_adam"))  # the select holds af_sky
-        pane.call_later(handled.set)  # queued behind it: runs once its handler returns
-        await asyncio.wait_for(handled.wait(), 5)
+        await _drain(pane)
         assert pane.draft == before
         assert _voices(app) == ["af_sky", "af_bella"]
 
