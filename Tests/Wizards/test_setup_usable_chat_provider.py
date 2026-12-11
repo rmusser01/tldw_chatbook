@@ -1,0 +1,377 @@
+"""``has_usable_chat_provider``: the one setup entry predicate (TASK-34100.20 AC#4).
+
+Spec D7/§4.2: a provider is usable when its credential resolves through the
+runtime's own resolver and is not a placeholder, or, for a keyless provider,
+when its endpoint is the user's rather than the template's. The predicate
+replaced two older ones: the boot offer's ``any_provider_configured`` (keys
+only, blind to ``credential_source``) and the Summary row's
+``provider_summary_configured`` (which read a bare endpoint for whichever
+provider ``chat_defaults`` named once the wizard had started).
+
+Configs here start from the shipped template (``DEFAULT_CONFIG_FROM_TOML``),
+because template values are what the old predicates got wrong, and the
+wizard's own saves are built with the real ``build_provider_setup_mutation``.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from copy import deepcopy
+
+import pytest
+from hypothesis import HealthCheck, given, settings
+from hypothesis import strategies as st
+
+from tldw_chatbook.Chat.provider_setup_persistence import (
+    ProviderSetupDraft,
+    ProviderSetupMutation,
+    build_provider_setup_mutation,
+)
+from tldw_chatbook.config import DEFAULT_CONFIG_FROM_TOML
+from tldw_chatbook.provider_registry import (
+    KEYLESS_PROVIDER_KEYS,
+    PROVIDERS_REQUIRING_API_KEY_KEYS,
+)
+from tldw_chatbook.UI.Wizards.first_run_setup_state import (
+    build_summary_rows,
+    env_keys_that_silenced_first_run,
+    setup_recovery_action,
+    should_offer_wizard,
+)
+
+#: The template's own llama.cpp endpoint (default_config.toml).
+TEMPLATE_LLAMA_URL = "http://localhost:8080"
+USER_LLAMA_URL = "http://127.0.0.1:8194"
+
+
+def _template() -> dict:
+    return deepcopy(DEFAULT_CONFIG_FROM_TOML)
+
+
+def _usable(config: Mapping, environ: Mapping[str, str]) -> bool:
+    from tldw_chatbook.Setup.entry import has_usable_chat_provider
+
+    return has_usable_chat_provider(config, environ)
+
+
+def _apply(config: dict, mutation: ProviderSetupMutation) -> dict:
+    """Apply a provider-setup mutation to a config dict, as the writer would."""
+    for dotted, values in mutation.section_values.items():
+        table = config
+        for part in dotted.split("."):
+            table = table.setdefault(part, {})
+        table.update(values)
+    for dotted, keys in mutation.delete_keys.items():
+        table = config
+        for part in dotted.split("."):
+            table = table.get(part, {})
+        for key in keys:
+            table.pop(key, None)
+    return config
+
+
+def _llama_save(config: dict, *, endpoint: str, model: str) -> dict:
+    """The wizard's keyless llama.cpp save ("Use this server"), Model step or skip."""
+    draft = ProviderSetupDraft(
+        provider="llama_cpp",
+        model=model,
+        endpoint=endpoint,
+        credential_source="none",
+        credential_revision=0,
+        draft_generation=0,
+    )
+    mutation = build_provider_setup_mutation(
+        draft, config, credential_only=not model
+    )
+    return _apply(config, mutation)
+
+
+def _provider_row(config: Mapping, environ: Mapping[str, str]):
+    rows = build_summary_rows(config, environ, rag_deps_installed=False)
+    return {row.label: row for row in rows}["Provider"]
+
+
+# --- AC#8: the three cases that keep today's answer ---------------------------
+
+
+class TestCasesThatKeepTodaysAnswer:
+    def test_the_shipped_template_alone_offers_setup(self):
+        config = _template()
+
+        assert _usable(config, {}) is False
+        assert should_offer_wizard(config, {}) is True
+        assert setup_recovery_action(config, {}) == "offer"
+
+    def test_an_exported_key_skips_the_offer_and_names_the_variable(self):
+        config = _template()
+        environ = {"OPENAI_API_KEY": "sk-g08-exported-test-key"}
+
+        assert config["api_settings"]["openai"]["api_key_env_var"] == "OPENAI_API_KEY"
+        assert should_offer_wizard(config, environ) is False
+        assert env_keys_that_silenced_first_run(config, environ) == ("OPENAI_API_KEY",)
+
+    def test_use_this_server_at_the_template_endpoint_reads_ticked(self):
+        """F2: the one-click llama.cpp save at the template's own address."""
+        config = _llama_save(_template(), endpoint=TEMPLATE_LLAMA_URL, model="qwen2.5")
+        config["first_run"] = {"setup_started": True}
+
+        assert config["api_settings"]["llama_cpp"]["api_url"] == TEMPLATE_LLAMA_URL
+        assert _usable(config, {}) is True
+        row = _provider_row(config, {})
+        assert row.ok is True
+        assert row.detail == "llama_cpp"
+
+    def test_use_this_server_then_skip_model_still_reads_ticked(self):
+        """c394a7c584: a Model skip saves the connection and no [chat_defaults]."""
+        config = _llama_save(_template(), endpoint=TEMPLATE_LLAMA_URL, model="")
+        config["first_run"] = {"setup_started": True}
+
+        assert config["chat_defaults"]["provider"] == "OpenAI"  # untouched
+        assert config["provider_setup"]["confirmed"] == {"llama_cpp": True}
+        assert _usable(config, {}) is True
+        assert _provider_row(config, {}).ok is True
+
+
+# --- template values never count ---------------------------------------------
+
+
+class TestTemplateValuesNeverCount:
+    def test_the_template_llama_endpoint_without_a_save_does_not_count(self):
+        config = _template()
+        config["first_run"] = {"setup_started": True}
+        config["chat_defaults"] = {"provider": "llama_cpp", "model": ""}
+
+        assert _usable(config, {}) is False
+        assert _provider_row(config, {}).ok is False
+
+    def test_a_keyed_providers_template_endpoint_is_not_a_provider(self):
+        """Hugging Face ships an api_base_url; with no key it cannot chat."""
+        config = _template()
+        config["first_run"] = {"setup_started": True}
+        config["chat_defaults"] = {"provider": "huggingface", "model": ""}
+
+        assert config["api_settings"]["huggingface"]["api_base_url"]
+        assert _provider_row(config, {}).ok is False
+
+    def test_the_template_placeholder_key_does_not_count(self):
+        config = _template()
+
+        assert config["api_settings"]["google"]["api_key"] == "<API_KEY_HERE>"
+        assert _usable(config, {}) is False
+
+    def test_a_confirmed_template_sample_still_holding_its_values_does_not_count(self):
+        """Owner ruling 2026-11-05, "Values decide": a sample is not the user's."""
+        config = _template()
+        assert config["api_settings"]["vllm"]["template_sample"] is True
+        config["provider_setup"] = {"confirmed": {"vllm": True}}
+
+        assert _usable(config, {}) is False
+
+    def test_a_template_sample_pointed_at_the_users_server_counts(self):
+        config = _template()
+        config["api_settings"]["vllm"]["api_url"] = "http://127.0.0.1:8195/v1/chat/completions"
+        config["provider_setup"] = {"confirmed": {"vllm": True}}
+
+        assert _usable(config, {}) is True
+
+
+# --- credentials resolve through the runtime's resolver ------------------------
+
+
+class TestCredentialsResolveLikeTheRuntime:
+    def test_a_stored_key_counts(self):
+        config = _template()
+        config["api_settings"]["anthropic"]["api_key"] = "sk-ant-g08-stored"
+
+        assert _usable(config, {}) is True
+
+    def test_ciphertext_is_not_a_credential(self):
+        config = _template()
+        config["api_settings"]["anthropic"]["api_key"] = "enc:not-decrypted"
+
+        assert _usable(config, {}) is False
+
+    def test_stored_source_ignores_an_exported_variable(self):
+        config = _template()
+        config["api_settings"]["openai"]["credential_source"] = "stored"
+
+        assert _usable(config, {"OPENAI_API_KEY": "sk-g08-env"}) is False
+
+    def test_environment_source_ignores_a_stored_key(self):
+        config = _template()
+        config["api_settings"]["openai"]["credential_source"] = "environment"
+        config["api_settings"]["openai"]["api_key"] = "sk-g08-stored"
+
+        assert _usable(config, {}) is False
+        assert _usable(config, {"OPENAI_API_KEY": "sk-g08-env"}) is True
+
+    def test_the_default_variable_name_counts_without_api_key_env_var(self):
+        config = _template()
+        del config["api_settings"]["openai"]["api_key_env_var"]
+
+        assert _usable(config, {"OPENAI_API_KEY": "sk-g08-env"}) is True
+        assert env_keys_that_silenced_first_run(
+            config, {"OPENAI_API_KEY": "sk-g08-env"}
+        ) == ("OPENAI_API_KEY",)
+
+
+# --- behaviour deltas (listed in TASK-34100.20's notes) ------------------------
+
+
+class TestBehaviourDeltas:
+    def test_a_users_keyless_endpoint_alone_is_not_offered_setup(self):
+        """Owner question 1, default (a): spec D7/§4.2 read as "usable provider,
+        no first-run offer". The old gate offered once (its docstring called
+        that an accepted limitation)."""
+        config = _llama_save(_template(), endpoint=USER_LLAMA_URL, model="qwen2.5")
+        config.pop("first_run", None)
+
+        assert _usable(config, {}) is True
+        assert should_offer_wizard(config, {}) is False
+        assert setup_recovery_action(config, {}) == "none"
+
+    def test_a_hand_edited_keyless_endpoint_without_provenance_counts_too(self):
+        """A config written before [provider_setup] existed: values decide."""
+        config = _template()
+        config["api_settings"]["llama_cpp"]["api_url"] = USER_LLAMA_URL
+
+        assert "provider_setup" not in config
+        assert should_offer_wizard(config, {}) is False
+
+    def test_credential_source_none_with_a_key_left_in_the_table_offers_setup(self):
+        config = _template()
+        config["api_settings"]["openai"]["api_key"] = "sk-g08-left-behind"
+        config["api_settings"]["openai"]["credential_source"] = "none"
+
+        assert _usable(config, {}) is False
+        assert should_offer_wizard(config, {}) is True
+
+    def test_stored_source_with_only_an_exported_key_offers_setup(self):
+        config = _template()
+        config["api_settings"]["openai"]["credential_source"] = "stored"
+
+        assert should_offer_wizard(config, {"OPENAI_API_KEY": "sk-g08-env"}) is True
+
+    def test_another_providers_saved_server_ticks_the_summary_row(self):
+        """The row now asks the one predicate: any usable provider."""
+        config = _llama_save(_template(), endpoint=USER_LLAMA_URL, model="")
+        config["first_run"] = {"setup_started": True}
+        config["chat_defaults"] = {"provider": "anthropic", "model": ""}
+
+        assert _provider_row(config, {}).ok is True
+
+
+# --- the env-key notice follows the same gate ----------------------------------
+
+
+class TestEnvKeyNoticeFollowsTheGate:
+    def test_a_saved_keyless_server_silences_the_notice(self):
+        config = _llama_save(_template(), endpoint=USER_LLAMA_URL, model="qwen2.5")
+        config.pop("first_run", None)
+
+        assert env_keys_that_silenced_first_run(
+            config, {"OPENAI_API_KEY": "sk-g08-env"}
+        ) == ()
+
+    def test_a_stored_key_silences_the_notice(self):
+        config = _template()
+        config["api_settings"]["anthropic"]["api_key"] = "sk-ant-g08-stored"
+
+        assert env_keys_that_silenced_first_run(
+            config, {"OPENAI_API_KEY": "sk-g08-env"}
+        ) == ()
+
+    def test_a_variable_the_provider_does_not_read_is_not_named(self):
+        config = _template()
+        config["api_settings"]["openai"]["credential_source"] = "stored"
+
+        assert env_keys_that_silenced_first_run(
+            config, {"OPENAI_API_KEY": "sk-g08-env"}
+        ) == ()
+
+    def test_several_exported_keys_are_named_once_in_config_order(self):
+        config = _template()
+        environ = {
+            "ANTHROPIC_API_KEY": "sk-ant-g08-env",
+            "OPENAI_API_KEY": "sk-g08-env",
+        }
+
+        assert env_keys_that_silenced_first_run(config, environ) == (
+            "OPENAI_API_KEY",
+            "ANTHROPIC_API_KEY",
+        )
+
+
+# --- generated configs ---------------------------------------------------------
+
+_TEMPLATE_TABLES = tuple(sorted(DEFAULT_CONFIG_FROM_TOML["api_settings"]))
+_OTHER_SECTIONS = tuple(
+    sorted(name for name in DEFAULT_CONFIG_FROM_TOML if name != "api_settings")
+)
+
+
+def _provider_key(table: str) -> str:
+    from tldw_chatbook.Chat.provider_readiness import provider_config_key
+
+    return provider_config_key(table)
+
+
+_KEYED_TABLES = tuple(
+    table for table in _TEMPLATE_TABLES if _provider_key(table) in PROVIDERS_REQUIRING_API_KEY_KEYS
+)
+#: MLX-LM saves a host and port, not an endpoint URL; every other keyless table.
+_KEYLESS_URL_TABLES = tuple(
+    table
+    for table in _TEMPLATE_TABLES
+    if _provider_key(table) in KEYLESS_PROVIDER_KEYS
+    and _provider_key(table) != "local_mlx_lm"
+)
+
+
+@st.composite
+def _template_configs(draw):
+    config = {
+        name: deepcopy(DEFAULT_CONFIG_FROM_TOML[name])
+        for name in draw(st.sets(st.sampled_from(_OTHER_SECTIONS)))
+    }
+    tables = draw(st.sets(st.sampled_from(_TEMPLATE_TABLES)))
+    config["api_settings"] = {
+        table: deepcopy(DEFAULT_CONFIG_FROM_TOML["api_settings"][table])
+        for table in sorted(tables)
+    }
+    return config
+
+
+@pytest.mark.property
+@settings(
+    max_examples=60,
+    deadline=None,
+    suppress_health_check=[HealthCheck.too_slow, HealthCheck.data_too_large],
+)
+@given(
+    config=_template_configs(),
+    addition=st.sampled_from(("neither", "key", "endpoint")),
+    keyed=st.sampled_from(_KEYED_TABLES),
+    keyless=st.sampled_from(_KEYLESS_URL_TABLES),
+    confirmed=st.booleans(),
+    port=st.integers(min_value=20000, max_value=29999),
+)
+def test_generated_template_configs_count_only_a_real_key_or_a_users_endpoint(
+    config, addition, keyed, keyless, confirmed, port
+):
+    if addition == "key":
+        table = config["api_settings"].setdefault(
+            keyed, deepcopy(DEFAULT_CONFIG_FROM_TOML["api_settings"][keyed])
+        )
+        table["api_key"] = f"sk-g08-generated-{port}"
+    elif addition == "endpoint":
+        table = config["api_settings"].setdefault(
+            keyless, deepcopy(DEFAULT_CONFIG_FROM_TOML["api_settings"][keyless])
+        )
+        field_name = "api_base_url" if "api_base_url" in table else "api_url"
+        table[field_name] = f"http://127.0.0.1:{port}/v1"
+        if confirmed:
+            config["provider_setup"] = {"confirmed": {_provider_key(keyless): True}}
+
+    assert _usable(config, {}) is (addition != "neither")
+    assert should_offer_wizard(config, {}) is (addition == "neither")
