@@ -103,8 +103,6 @@ class StudioScoringDialog(StudioDialog):
         self.launch_key = None
         self.optimization_id = None
 
-    DEFAULT_CSS = """StudioScoringDialog SelectionList { height: 8; }"""
-
     def compose(self) -> ComposeResult:
         with VerticalScroll():
             yield Label(f"Score on held-out cases · baseline version #{self.prompt_id}")

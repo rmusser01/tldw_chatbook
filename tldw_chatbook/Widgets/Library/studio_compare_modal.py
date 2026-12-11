@@ -22,16 +22,6 @@ class StudioDialog(ModalScreen):
     CSS_PATH = str(
         Path(__file__).resolve().parents[2] / "css" / "screen_agentic_library.tcss"
     )
-    DEFAULT_CSS = """
-    StudioDialog { align: center middle; }
-    StudioDialog > VerticalScroll {
-        width: 92%; max-width: 104; height: 94%; padding: 1 2;
-        border: round $accent; background: $surface;
-    }
-    StudioDialog TextArea { height: 5; }
-    StudioDialog Button { margin: 0 1 0 0; }
-    StudioDialog .library-studio-answer { padding: 0 1; border-left: solid $primary; min-height: 2; }
-    """
 
     def __init__(self, service: Any, account: Callable[[], object]) -> None:
         super().__init__(classes="library-studio-dialog")
@@ -118,15 +108,9 @@ class StudioDialog(ModalScreen):
 
 
 class StudioCompareModal(StudioDialog):
-    DEFAULT_CSS = """
-    StudioCompareModal #answers, StudioCompareModal .version-result { height: auto; }
-    StudioCompareModal .version-result { width: 1fr; }
-    StudioCompareModal.narrow #answers { layout: vertical; }
-    StudioCompareModal.narrow .version-result { width: 100%; }
-    """
 
     def on_resize(self, event: events.Resize) -> None:
-        self.set_class(event.size.width < 92, "narrow")
+        self.set_class(event.size.width < 92, "library-studio-narrow")
 
     def __init__(self, service: Any, account: Callable[[], object]) -> None:
         super().__init__(service, account)
@@ -148,9 +132,9 @@ class StudioCompareModal(StudioDialog):
             yield Input(placeholder="Model", id="model")
             yield Button("Compare · run both versions", id="compare", disabled=True)
             yield Static("", id="feedback", markup=False)
-            with Horizontal(id="answers"):
+            with Horizontal(id="library-studio-answers"):
                 for side in ("baseline", "candidate"):
-                    with Vertical(classes="version-result"):
+                    with Vertical(classes="library-studio-version-result"):
                         yield Label(side.capitalize())
                         result = Static(
                             "", id=f"{side}-output", classes="library-studio-answer", markup=False
