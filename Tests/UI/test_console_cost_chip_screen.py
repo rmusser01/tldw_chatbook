@@ -986,9 +986,10 @@ async def test_first_send_draft_changes_next_send_without_changing_current():
         )
         composer = console.query_one("#console-native-composer", ConsoleComposerBar)
         composer.load_draft("hello, this is my first message")
-        console._sync_console_settings_summary()
+        await _settle_successful_full(console, pilot)
+        await _sync_console_control_bar_now(console)
 
-        state = context_spend_for_test(console)._build_console_cost_state()
+        state = context_spend_for_test(console)._last_console_cost_state
         assert state is not None
         assert "Current $0.00" in state.label
         assert "On next send ~+$" in state.label

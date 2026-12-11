@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-10-23T22:44:00Z'
-updated_date: '2026-12-11T07:08:53Z'
+updated_date: '2026-12-11T19:16:59Z'
 labels:
   - follow-up
   - performance
@@ -142,4 +142,6 @@ The hosted smoke failure in the first-request context estimate came from an unpr
 The broader local Console replay exposed two cost-chip fixture races. Wait for the checked cost projection before asserting fleet spend. After switching tabs, let that refresh settle and require the new idle draft to complete its own refresh while the source turn is in custody. Both targeted cases passed after local review, and the combined repair branch passed the hosted Console performance gate before this test-only follow-up.
 
 The full 37-case Console cost-chip replay passed 36 cases and reproduced the same checked-render race in the post-turn spend case. Applied the same checked render to that case. The two spend cases and the idle draft custody case then all passed together.
+
+The queue-head smoke job reported two fixtures reading state before a checked Console refresh. The draft-cost test now settles the full refresh and reads the rendered spend snapshot. The Dictionaries test completes the original full entry point for all passes and verifies exactly one summary for the active scope. The draft case and all nine Dictionaries tests passed locally, including the tightened scope assertion, and local review cleared the delta. Hosted receipt: https://github.com/rmusser01/tldw_chatbook/actions/runs/48849239497/job/150217562540.
 <!-- SECTION:NOTES:END -->
