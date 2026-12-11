@@ -29,6 +29,7 @@ from Tests.Chat.test_console_agent_bridge import (
     _FakeBuiltinGateForRegistry,
     _FakeMCPProvider,
     _fence,
+    _native_calls,
     _native_resolution,
     _test_resolution,
 )
@@ -1076,6 +1077,34 @@ def test_a_refused_load_tools_leaves_the_light_working_set_alone(tmp_path):
     first = _fenced_names(gateway, 0)
     assert set(first) == LIGHT, first
     assert _fenced_names(gateway, 1) == first
+    assert outcome.status == "done"
+
+
+def test_the_light_surface_refuses_an_unoffered_native_tool_call(tmp_path):
+    """The cases above use the fenced protocol. A native-tools provider
+    (OpenAI-style ``tool_calls``) whose call names an unoffered runtime tool
+    is refused the same way: no ``tool_call`` step, the refusal is the tool
+    message's whole content, and the next request offers the light set."""
+    bridge, gateway, session, assistant_id = _production_bridge(
+        tmp_path, [[_native_calls("find_tools", {"query": "web"})], ["hi"]]
+    )
+
+    outcome = _send(
+        bridge,
+        session,
+        assistant_id,
+        _native_resolution(),
+        review_tool_calls=_review_nothing,
+    )
+
+    assert _native_names(gateway, 0) == LIGHT  # find_tools never offered
+    assert _tool_trace(outcome, "find_tools") == [
+        ("tool_result", "blocked", "ERROR: Tool not permitted: find_tools")
+    ]
+    reply = gateway.messages_seen[1][-1]
+    assert reply["role"] == "tool", reply
+    assert reply["content"] == "ERROR: Tool not permitted: find_tools", reply
+    assert _native_names(gateway, 1) == LIGHT
     assert outcome.status == "done"
 
 
