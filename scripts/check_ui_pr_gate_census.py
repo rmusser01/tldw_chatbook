@@ -1631,6 +1631,8 @@ MINIMUM_FILES = 3215
 MINIMUM_FILES = 3216
 # TASK-34100.16.1.3: register the Review-time credential omission list.
 MINIMUM_FILES = 3217
+# a57a9db360; the floor is the measured entry count.
+MINIMUM_FILES = 3217
 # TASK-34100.16.1.3 (g12): register Tests/UI/test_backup_restore_reviewed_credentials.py,
 # Review restore's Replace credential list. Re-counted after rebasing onto dev
 # ad87944714; the floor is the measured entry count.
