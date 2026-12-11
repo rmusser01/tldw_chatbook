@@ -85,6 +85,13 @@ SUBSYSTEM_TESTS = {
         "Tests/UI/test_design_token_governance.py",
         CTRL_S_BINDING_CONTRACT,  # css/ holds Python too (Themes/, build_css.py)
     ],
+    "tldw_chatbook/Persona_Visual/": [
+        (
+            "Tests/Persona_Visual/test_server_video_fallback.py::"
+            "test_server_video_fallback_activates_every_raster_state"
+        ),
+        CTRL_S_BINDING_CONTRACT,
+    ],
     # Keep last: `select_changes` takes the first key a path starts with.
     "tldw_chatbook/": [CTRL_S_BINDING_CONTRACT],
 }

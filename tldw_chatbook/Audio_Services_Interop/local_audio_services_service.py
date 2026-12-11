@@ -18,11 +18,6 @@ from typing import Any
 import portalocker
 
 from tldw_chatbook.Backup_Recovery.storage_admission import acquire_storage
-from tldw_chatbook.TTS.local_speech import (
-    generate_local_speech,
-    speech_content_type,
-    speech_provider_for_model,
-)
 
 _history_lock = threading.RLock()
 _history_closed = False
@@ -57,9 +52,6 @@ def _maintenance_resume() -> None:
 
 class LocalAudioServicesService:
     """Expose local audio availability and immediate TTS generation."""
-
-    _tts_content_type = staticmethod(speech_content_type)
-    _tts_provider_for_model = staticmethod(speech_provider_for_model)
 
     def __init__(
         self,
@@ -307,6 +299,12 @@ class LocalAudioServicesService:
             stream = bool(payload.get("stream", True))
             speed = float(payload.get("speed", 1.0) or 1.0)
 
+            from tldw_chatbook.TTS.local_speech import (
+                generate_local_speech,
+                speech_content_type,
+                speech_provider_for_model,
+            )
+
             generator = self.tts_audio_generator or generate_local_speech
             audio = await self._maybe_await(
                 generator(
@@ -332,11 +330,11 @@ class LocalAudioServicesService:
                     payload.get("filename")
                     or f"local_speech_{history_id}.{response_format}"
                 )
-                content_type = self._tts_content_type(response_format)
+                content_type = speech_content_type(response_format)
                 record = {
                     "id": history_id,
                     "created_at": datetime.now(timezone.utc).isoformat(),
-                    "provider": self._tts_provider_for_model(model),
+                    "provider": speech_provider_for_model(model),
                     "model": model,
                     "voice": voice,
                     "response_format": response_format,

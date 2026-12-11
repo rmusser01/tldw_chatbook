@@ -1005,6 +1005,56 @@ async def test_note_link_picker_does_not_wait_for_another_connections_write(
     assert not worker_leases(db), "the link-picker worker kept its connection"
 
 
+def test_finite_worker_returns_committed_result_after_native_quiescence(
+    tmp_path, local_root, monkeypatch
+):
+    import concurrent.futures
+
+    from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
+    from tldw_chatbook.DB.base_db import _QuiescentSQLiteConnection
+
+    db = CharactersRAGDB(tmp_path / "notes.db", "test")
+    in_transaction = _QuiescentSQLiteConnection.in_transaction
+    db.close_connection()
+    main_thread = threading.current_thread()
+    committed = threading.Event()
+    cleanup_started = threading.Event()
+    maintenance_finished = threading.Event()
+
+    def observe_transaction(connection):
+        if committed.is_set() and threading.current_thread() is not main_thread:
+            cleanup_started.set()
+            assert maintenance_finished.wait(10)
+        return in_transaction.__get__(connection)
+
+    monkeypatch.setattr(
+        _QuiescentSQLiteConnection, "in_transaction", property(observe_transaction)
+    )
+
+    def save_note():
+        note_id = db.add_note("Saved before retirement", "body")
+        committed.set()
+        return note_id
+
+    try:
+        with concurrent.futures.ThreadPoolExecutor(1) as pool:
+            result = pool.submit(run_finite_local_worker, save_note)
+            try:
+                assert cleanup_started.wait(10)
+                with db.quiesce_connections(timeout_seconds=2):
+                    assert db.registered_connection_count() == 0
+            finally:
+                maintenance_finished.set()
+
+            note_id = result.result(timeout=10)
+
+        assert note_id is not None
+        assert db.get_note_by_id(note_id)["title"] == "Saved before retirement"
+        assert not worker_leases(db)
+    finally:
+        db.close_connection()
+
+
 def test_finite_retirement_issues_no_wal_checkpoint(tmp_path, local_root, monkeypatch):
     """A finite worker's ChaChaNotes retirement never checkpoints the WAL.
 

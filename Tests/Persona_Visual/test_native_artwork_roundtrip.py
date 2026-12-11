@@ -5,6 +5,8 @@ from dataclasses import replace
 
 import pytest
 
+from Tests.Backup_Recovery.config_test_support import select_config_source
+from Tests.Backup_Recovery.test_participant_lifetimes import local_root  # noqa: F401 -- fixture
 from Tests.Persona_Visual.test_persona_visual_importer import (
     _archive_payloads,
     _canonical,
@@ -46,13 +48,25 @@ def _credited_archive(tmp_path):
     return _write_archive(tmp_path / "credited.zip", payloads)
 
 
-def test_native_import_save_edit_offline_export_reimport_preserves_terms(tmp_path):
+@pytest.mark.usefixtures("local_root")
+def test_native_import_save_edit_offline_export_reimport_preserves_terms(
+    tmp_path, monkeypatch
+):
     path = _credited_archive(tmp_path)
     assert dict(read_buddy_archive(path).artwork) == ARTWORK
-    staging, profile = tmp_path / "staging", tmp_path / "profile"
+    staging, data_root = tmp_path / "staging", tmp_path / "data"
     staging.mkdir(mode=0o700)
-    profile.mkdir(mode=0o700)
-    db = CharactersRAGDB(tmp_path / "credits.db", client_id="native-credits")
+    data_root.mkdir(mode=0o700)
+    db_path = tmp_path / "credits.db"
+    config_path = tmp_path / "config.toml"
+    config_path.write_text(
+        f"[paths]\ndata_dir = {json.dumps(str(data_root), ensure_ascii=False)}\n"
+        f"[database]\nchachanotes_db_path = {json.dumps(str(db_path), ensure_ascii=False)}\n",
+        encoding="utf-8",
+    )
+    config = select_config_source(monkeypatch, config_path)
+    profile = config.get_user_data_dir()
+    db = CharactersRAGDB(db_path, client_id="native-credits")
     repository = PersonaVisualRepository(db)
     try:
         review = import_persona_visual_pack(

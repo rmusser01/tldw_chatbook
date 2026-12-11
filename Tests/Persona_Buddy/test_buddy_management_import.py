@@ -16,6 +16,7 @@ from tldw_chatbook.Persona_Buddy.preferences import (
     BuddySelection,
     PersonaBuddyPreferences,
 )
+from tldw_chatbook.Persona_Visual import publication
 from tldw_chatbook.UI.Navigation.buddy_management import BuddyManagementCoordinator
 from tldw_chatbook.Widgets.Persona_Widgets.buddy_management_modal import (
     BuddyManagementChoice,
@@ -270,11 +271,13 @@ async def test_review_category_provides_safe_recovery(
 @pytest.mark.asyncio
 async def test_modal_can_recover_from_a_missing_file_and_import_the_pasted_path(
     imports,
+    monkeypatch,
 ):
     import asyncio
 
     from textual.widgets import Button, Input
 
+    from Tests.Backup_Recovery.test_finite_db_retirement import worker_leases
     from Tests.UI.consolidated_css import ConsolidatedCSSApp as App
     from tldw_chatbook.Widgets.Persona_Widgets.buddy_management_modal import (
         BuddyManagementModal,
@@ -287,23 +290,54 @@ async def test_modal_can_recover_from_a_missing_file_and_import_the_pasted_path(
             initial=BuddyManagementChoice(import_path="~/missing.zip"),
             apply=manager.apply_choice,
         )
+        commit_workers = asyncio.Queue()
+        run_worker = modal.run_worker
+
+        def observe_worker(work, **kwargs):
+            worker = run_worker(work, **kwargs)
+            if kwargs.get("group") == "buddy-management-commit":
+                commit_workers.put_nowait(worker)
+            return worker
+
+        monkeypatch.setattr(modal, "run_worker", observe_worker)
         app.push_screen(modal)
         await pilot.pause()
-        modal.query_one("#buddy-apply", Button).press()
-        async with asyncio.timeout(5):
-            while "not found" not in str(
-                modal.query_one("#buddy-import-error").render()
-            ):
-                await pilot.pause()
+        apply_button = modal.query_one("#buddy-apply", Button)
+
+        async def submit():
+            apply_button.press()
+            worker = await asyncio.wait_for(commit_workers.get(), timeout=5)
+            await asyncio.wait_for(worker.wait(), timeout=30)
+            await pilot.pause()
+
+        await submit()
+        assert "not found" in str(modal.query_one("#buddy-import-error").render())
         assert app.screen is modal
+        assert not apply_button.disabled
         assert manager.controller.current_preferences() == previous
         modal.query_one("#buddy-import", Input).value = '"~/' + archive.name + '"'
-        modal.query_one("#buddy-apply", Button).press()
-        async with asyncio.timeout(5):
-            while app.screen is modal:
-                await pilot.pause()
+        await submit()
+        assert app.screen is not modal
         assert len(manager.library.list_buddies()) == 1
         assert manager.controller.current_preferences().selection != previous.selection
+        assert not worker_leases(manager.library.db)
+
+
+@pytest.mark.skipif(
+    not publication._posix_guards_available(),
+    reason="requires POSIX descriptor guards to publish the Buddy preview fixture",
+)
+@pytest.mark.asyncio
+async def test_preview_retires_its_worker_connection(imports):
+    from rich_pixels import Pixels
+
+    from Tests.Backup_Recovery.test_finite_db_retirement import worker_leases
+
+    manager, archive, _ = imports
+    buddy = manager.library.import_archive(archive)
+
+    assert isinstance(await manager._preview(buddy.id, "idle"), Pixels)
+    assert not worker_leases(manager.library.db)
 
 
 @pytest.mark.asyncio

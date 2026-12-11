@@ -227,6 +227,7 @@ class BuddyManagementCoordinator:
             open_buddy_workspace(self.app, binding)
 
     async def _open(self) -> None:
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
         from tldw_chatbook.Widgets.Persona_Widgets.buddy_management_modal import (
             BuddyManagementChoice,
             BuddyManagementModal,
@@ -236,20 +237,27 @@ class BuddyManagementCoordinator:
             controller = self.controller
             # Selection/startup publication has its own authority. Merely opening
             # this form lists installed content and never imports or seeds it.
-            buddies = await asyncio.to_thread(self.library.list_buddies)
+            buddies = await asyncio.to_thread(
+                run_finite_local_worker, self.library.list_buddies
+            )
             personas = await asyncio.to_thread(self._persona_choices)
             targets = await self._target_choices()
             saved = controller.current_preferences()
             buddy_id = getattr(saved.selection, "buddy_id", None)
             selected_buddy = (
-                await asyncio.to_thread(self.library.get_buddy, buddy_id)
+                await asyncio.to_thread(
+                    run_finite_local_worker, self.library.get_buddy, buddy_id
+                )
                 if buddy_id
                 else None
             )
 
             async def artwork_page(offset: int) -> tuple[tuple[str, str], ...]:
                 page = await asyncio.to_thread(
-                    self.library.list_buddies, limit=100, offset=offset
+                    run_finite_local_worker,
+                    self.library.list_buddies,
+                    limit=100,
+                    offset=offset,
                 )
                 return tuple((record.name, record.id) for record in page)
 
@@ -710,6 +718,7 @@ class BuddyManagementCoordinator:
     async def _preview(self, buddy_id: str, state: str) -> Any:
         from rich.text import Text
 
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
         from tldw_chatbook.Persona_Buddy.rendering import prepare_persona_buddy_frame
 
         def render() -> Any:
@@ -725,7 +734,7 @@ class BuddyManagementCoordinator:
                 lines=10,
             ).renderable
 
-        return await asyncio.to_thread(render)
+        return await asyncio.to_thread(run_finite_local_worker, render)
 
     def _closed(self, choice: Any) -> None:
         self._modal = None
@@ -819,6 +828,7 @@ class BuddyManagementCoordinator:
                 or the requested Persona assignment fails. Messages describe
                 recovery without exposing private paths or raw backend errors.
         """
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
         from tldw_chatbook.Persona_Buddy.preferences import BuddySelection
         from tldw_chatbook.Widgets.Persona_Widgets.buddy_management_modal import (
             PERSONA_UNCHANGED,
@@ -874,14 +884,21 @@ class BuddyManagementCoordinator:
                     )
                     try:
                         record = await drain_thread(
-                            self.library.publish_review, guarded
+                            run_finite_local_worker,
+                            self.library.publish_review,
+                            guarded,
                         )
                     except Exception as exc:
                         raise _buddy_publication_error(exc, staged=True) from exc
                     selected_id = record.id
                     if imports is not None:
                         imports[key] = selected_id
-                elif await drain_thread(self.library.get_buddy, selected_id) is None:
+                elif (
+                    await drain_thread(
+                        run_finite_local_worker, self.library.get_buddy, selected_id
+                    )
+                    is None
+                ):
                     raise ValueError(
                         "Imported Buddy was removed. Start a fresh review."
                     )
@@ -915,7 +932,9 @@ class BuddyManagementCoordinator:
                             ),
                         )
                         record = await drain_thread(
-                            self.library.publish_review, guarded
+                            run_finite_local_worker,
+                            self.library.publish_review,
+                            guarded,
                         )
                     except Exception as exc:
                         raise _buddy_publication_error(exc, staged=False) from exc
@@ -923,13 +942,18 @@ class BuddyManagementCoordinator:
                     if imports is not None:
                         imports[archive_path] = selected_id
                 elif (
-                    await asyncio.to_thread(self.library.get_buddy, selected_id) is None
+                    await asyncio.to_thread(
+                        run_finite_local_worker, self.library.get_buddy, selected_id
+                    )
+                    is None
                 ):
                     raise ValueError(
                         "The imported Buddy was removed. Cancel and reopen to import it again."
                     )
             elif selected_id is not None:
-                record = await asyncio.to_thread(self.library.get_buddy, selected_id)
+                record = await asyncio.to_thread(
+                    run_finite_local_worker, self.library.get_buddy, selected_id
+                )
                 if record is None:
                     raise ValueError(
                         "Selected artwork is unavailable. Choose another Buddy or import its pack."

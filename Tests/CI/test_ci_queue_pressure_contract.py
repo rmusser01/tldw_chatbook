@@ -948,6 +948,8 @@ RECOVERED_SUITES_TARGETS = (
     # cases patch get_user_data_dir, and with no app_config the Buddy-preference
     # migration returns before its writer (library.migrate_legacy_selection).
     "Tests/Persona_Visual/test_builtin_pixel_migu_buddy.py",
+    # TASK-19054.1: the server golden archive through Chatbook review and activation.
+    "Tests/Persona_Visual/test_server_video_fallback.py::test_server_video_fallback_activates_every_raster_state",
     # TASK-39119: the wake reply pins, by node (the three fleet-wake nodes run
     # their bodies in private-profile children). Four other fleet-wake nodes
     # ride pr-fast-lane; none of these does. Guard-clean, ~55 s serial.

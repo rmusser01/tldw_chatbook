@@ -5,10 +5,12 @@ Also decides how often the 0.2 s poll pays for it (TASK-33620.15.1).
 
 import sys
 import time
+from asyncio import current_task
 from collections.abc import Awaitable, Callable
 from contextlib import ExitStack, nullcontext
 from contextvars import ContextVar
 from dataclasses import dataclass
+from threading import get_ident
 from typing import Any
 
 #: TASK-33620.15.1 (owner decision 2026-10-09): while the poll ticks (it
@@ -29,6 +31,9 @@ _clock = time.monotonic
 _POLL_TICK: ContextVar[bool] = ContextVar("console_poll_tick", default=False)
 #: The running sync is the poll's (set at its entry, for its own task).
 _POLL_SYNC: ContextVar[bool] = ContextVar("console_poll_sync", default=False)
+_TERMINAL_RENDER: ContextVar[tuple[Any, Any, str | None, int, Any] | None] = (
+    ContextVar("console_terminal_render", default=None)
+)
 
 
 def run_console_config_sync(
@@ -505,7 +510,49 @@ def settle_terminal_projection(
         or getattr(store, "active_session_id", None) != session_id
     ):
         return replay_whole_console_sync(screen)
-    return project_console_tick(screen)
+    token = _TERMINAL_RENDER.set(
+        (screen, store, session_id, get_ident(), current_task())
+    )
+    try:
+        return project_console_tick(screen)
+    finally:
+        _TERMINAL_RENDER.reset(token)
+
+
+def defer_terminal_send(
+    screen: Any, was_active: bool, stop_available: bool, send_label: str
+) -> bool:
+    """Hold an active composer's return to Send until the transcript settles."""
+    pending = getattr(screen, "_console_terminal_send_owner", None)
+    if not was_active and pending is None:
+        return False
+    owner = terminal_projection_owner(screen)
+    if owner is None or (
+        not was_active and (pending[0] is not owner[0] or pending[1] != owner[1])
+    ):
+        if pending is not None:
+            screen._console_terminal_send_owner = None
+        return False
+    store, session_id = owner
+    render = _TERMINAL_RENDER.get()
+    if (
+        render is not None
+        and render[0] is screen
+        and render[1] is store
+        and render[2] == session_id
+        and render[3] == get_ident()
+        and render[4] is current_task()
+    ):
+        if pending is not None:
+            screen._console_terminal_send_owner = None
+        return False
+    # Held, Queue and continuation Stop can repaint before this transcript
+    # settles. Keep the obligation for this exact store and session.
+    screen._console_terminal_send_owner = owner
+    if stop_available or send_label != "Send":
+        return False
+    replay_whole_console_sync(screen)
+    return True
 
 
 def sync_console_core_state(screen) -> None:

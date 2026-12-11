@@ -616,6 +616,10 @@ def test_load_rejects_cumulative_decoded_work_before_frame_traversal(
     assert traversed == []
 
 
+@pytest.mark.skipif(
+    not assets_module._supports_secure_descriptor_walk(),
+    reason="requires descriptor-relative no-follow file access",
+)
 def test_load_detects_final_name_to_inode_swap(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -634,7 +638,14 @@ def test_load_detects_final_name_to_inode_swap(
             return os.stat_result(values)
         return result
 
-    monkeypatch.setattr(os, "stat", swapped_stat)
+    class AssetOS:
+        stat = staticmethod(swapped_stat)
+
+        def __getattr__(self, name: str) -> object:
+            return getattr(os, name)
+
+    # Leave admission's own file checks on the real os module.
+    monkeypatch.setattr(assets_module, "os", AssetOS())
     monkeypatch.setattr(assets_module, "_supports_secure_descriptor_walk", lambda: True)
     with pytest.raises(PersonaVisualAssetError):
         load_persona_visual_asset(

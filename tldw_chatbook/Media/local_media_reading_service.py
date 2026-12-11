@@ -22,7 +22,6 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from tldw_chatbook.STT.persistence import (
     load_transcription_provenance_document,
 )
-from tldw_chatbook.TTS.local_speech import generate_local_speech, speech_content_type
 from tldw_chatbook.Utils.egress import UrlProvenance
 
 # Sentinel for ``get_library_media_chunks``'s ``chunk_type`` filter: the
@@ -3269,8 +3268,9 @@ class LocalMediaReadingService:
             raise ValueError("reading_item_no_tts_text")
         if max_chars is not None:
             text = text[: int(max_chars)]
+        from tldw_chatbook.TTS import local_speech
         normalized_format = str(response_format or "mp3").strip().lower()
-        generator = self.tts_audio_generator or generate_local_speech
+        generator = self.tts_audio_generator or local_speech.generate_local_speech
         generated = generator(
             text=text,
             model=model,
@@ -3286,7 +3286,7 @@ class LocalMediaReadingService:
         return {
             "item_id": self._coerce_media_id(item_id),
             "content": bytes(content),
-            "content_type": speech_content_type(normalized_format),
+            "content_type": local_speech.speech_content_type(normalized_format),
             "content_disposition": f"attachment; filename={filename}",
             "filename": filename,
         }

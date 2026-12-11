@@ -38,25 +38,46 @@ def test_save_costs_clamps_negative_values_and_keeps_larger_figures(
     assert list(loaded) == ["other", "existing", "neg"]
 
 
+@pytest.mark.parametrize("handoff", ["ready", "fallback", "shutdown"])
 @pytest.mark.asyncio
 async def test_tool_cost_pending_max_merge_and_repaint_on_load(
-    console_tool_cost_file,
+    console_tool_cost_file, handoff, monkeypatch
 ) -> None:
-    """PR #3739 review: pending costs keep the max before load lands, merge
-    within LIMIT, and repaint both summary and control bar when mounted."""
+    """Saved costs load once after startup and merge pending values before repaint."""
     import asyncio
     from types import SimpleNamespace
 
-    from tldw_chatbook import console_tool_costs as store
+    from textual.app import App
+
+    from tldw_chatbook import app_lifecycle, app_startup, console_tool_costs as store
+    from tldw_chatbook.app import TldwCli
     from tldw_chatbook.UI.Console_Modules.context_spend import (
         ConsoleContextSpendController,
     )
 
     store.save_costs({"k1": 200, "k2": 500}, console_tool_cost_file)
-    calls: list[str] = []
+    loop = asyncio.get_running_loop()
+    run_in_executor = loop.run_in_executor
+    submissions, publications = [], []
+
+    def submit(executor, work):
+        submissions.append(work.args[0])
+        return run_in_executor(executor, work)
+
+    monkeypatch.setattr(loop, "run_in_executor", submit)
+    app = object.__new__(TldwCli)
+    app._ui_ready = False
+    app._post_mount_failed = False
+
+    async def failed_setup():
+        raise RuntimeError("setup failed")
+
+    app._push_initial_screen = failed_setup
     screen = SimpleNamespace(
+        app_instance=app,
         is_mounted=True,
-        _sync_console_control_bar=lambda: calls.append("bar"),
+        _sync_native_console_chat_ui=object(),
+        run_worker=lambda work, **kwargs: publications.append((work, kwargs["group"])),
     )
     ctrl = object.__new__(ConsoleContextSpendController)
     ctrl._screen = screen
@@ -64,19 +85,46 @@ async def test_tool_cost_pending_max_merge_and_repaint_on_load(
     ctrl._console_tool_costs_pending = {}
     ctrl._console_tool_costs_busy = False
     ctrl._console_tool_costs_dirty = False
-    ctrl._refresh_settings_summary = lambda: calls.append("summary")
 
-    # Start load, then record higher and lower values before load lands.
     assert ctrl._console_tool_costs_stored() == {}
     ctrl._console_store_tool_cost("k1", 350)
-    ctrl._console_store_tool_cost("k1", 100)  # must not lower pending 350
-    ctrl._console_store_tool_cost("k2", 100)  # lower than disk 500
+    ctrl._console_store_tool_cost("k1", 100)
+    ctrl._console_store_tool_cost("k2", 100)
+    assert ctrl._console_tool_costs_stored() == {}
+    assert not submissions, "tool-cost I/O started before the startup handoff"
+    assert publications == []
+
+    if handoff == "shutdown":
+        async def no_op(*_args):
+            pass
+
+        app._shutdown_app_owned_lifecycles = no_op
+        app._retire_app_sqlite_handles = no_op
+        monkeypatch.setattr(App, "_shutdown", no_op)
+        monkeypatch.setattr(app_lifecycle, "arm_exit_watchdog", lambda **_kwargs: None)
+        await app._shutdown()
+        assert not hasattr(app, "_deferred_console_tool_cost_loads")
+        assert not ctrl._console_tool_costs_busy
+        assert ctrl._console_tool_costs_stored() == {}
+        assert not hasattr(app, "_deferred_console_tool_cost_loads")
+        assert submissions == []
+        return
+
+    if handoff == "fallback":
+        await app._run_no_splash_post_mount_setup()
+        assert app._post_mount_failed
+    else:
+        app._ui_ready = True
+        app_startup._release_console_tool_cost_loads(app)
+
     for _ in range(50):
         if ctrl._console_tool_costs_disk is not None and not ctrl._console_tool_costs_busy:
             break
         await asyncio.sleep(0.02)
 
-    assert ctrl._console_tool_costs_disk is not None
-    assert ctrl._console_tool_costs_disk["k1"] == 350
-    assert ctrl._console_tool_costs_disk["k2"] == 500
-    assert "summary" in calls and "bar" in calls
+    assert submissions == ["load", "save"]
+    assert ctrl._console_tool_costs_disk == {"k1": 350, "k2": 500}
+    assert store.load_costs(console_tool_cost_file) == {"k1": 350, "k2": 500}
+    assert publications == [
+        (screen._sync_native_console_chat_ui, "console-context-publication")
+    ]

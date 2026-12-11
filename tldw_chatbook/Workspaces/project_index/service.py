@@ -27,7 +27,7 @@ from tldw_chatbook.DB.project_index_allocation import (
     verify_settlement,
 )
 from tldw_chatbook.Utils.filesystem_identity import capture_directory_chain
-from .lifetime import BindingLifetime, LifetimeBusy
+from tldw_chatbook.Utils.project_index_lifetime import BindingLifetime, LifetimeBusy
 from .models import (
     MAX_CACHE_BYTES,
     BindingSearchResult,

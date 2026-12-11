@@ -726,13 +726,22 @@ async def test_run_poll_settles_streaming_header_before_ready_composer(monkeypat
                 speaker = console.query_one_optional(selector, Static)
                 return "" if speaker is None else speaker.render().plain
 
-            await until(lambda: composer.run_active and "Streaming…" in speaker_text())
+            await until(
+                lambda: composer.run_active
+                and "Streaming…" in speaker_text()
+                and not console._console_sync_in_progress
+                and not console._console_control_bar_sync_scheduled
+                and not _replay_pending(console)
+            )
+            _isolate_checked_renders(monkeypatch)
 
             ready_headers = []
+            action_gates = []
             sync_action_state = composer.sync_action_state
 
             def observe_action_state(**kwargs):
                 sync_action_state(**kwargs)
+                action_gates.append((kwargs["send_label"], kwargs["stop_available"]))
                 if not kwargs["stop_available"] and kwargs["send_label"] == "Send":
                     ready_headers.append(speaker_text())
 
@@ -743,26 +752,66 @@ async def test_run_poll_settles_streaming_header_before_ready_composer(monkeypat
             )
             prepare = ConsoleChangeReviewProjection.prepare
             obsolete = asyncio.Event()
+            replay_held = asyncio.Event()
+            release_replay = asyncio.Event()
+            poll = asyncio.current_task()
 
             async def defer_once(projection):
-                if not obsolete.is_set():
-                    obsolete.set()
-                    return False
+                if projection is console._change_review_projection:
+                    if asyncio.current_task() is poll and not obsolete.is_set():
+                        obsolete.set()
+                        return False
+                    if obsolete.is_set() and not release_replay.is_set():
+                        assert console._console_sync_in_progress
+                        assert not console._console_control_bar_replay_whole_sync
+                        replay_held.set()
+                        await release_replay.wait()
                 return await prepare(projection)
 
             with monkeypatch.context() as deferred:
                 deferred.setattr(ConsoleChangeReviewProjection, "prepare", defer_once)
-                await config_sync.run_periodic_console_sync(
-                    composer_run_controls.sync_poll_display_ui, console
-                )
-                await asyncio.wait_for(obsolete.wait(), timeout=15)
-                assert not ready_headers
-                assert composer.run_active
-                assert "Streaming…" in speaker_text()
+                try:
+                    await config_sync.run_periodic_console_sync(
+                        composer_run_controls.sync_poll_display_ui, console
+                    )
+                    await asyncio.wait_for(obsolete.wait(), timeout=15)
+                    assert not ready_headers
+                    assert composer.run_active
+                    assert "Streaming…" in speaker_text()
+                    await asyncio.wait_for(replay_held.wait(), timeout=15)
+                    assert console._sync_console_control_bar() is True
+                    assert not ready_headers, "standalone controls restored Send early"
+                    assert composer.run_active
+                    assert "Streaming…" in speaker_text()
+
+                    with monkeypatch.context() as held:
+                        held.setattr(console, "_console_emergency_stop_copy", "Emergency stop")
+                        assert console._sync_console_control_bar() is True
+                        assert action_gates[-1] == ("Held", False)
+                        assert not composer.run_active
+                    # Citation publication can invalidate this skip token.
+                    console._console_transcript_sync_token = None
+                    assert console._sync_console_control_bar() is True
+                    assert not ready_headers, "clearing Held restored Send early"
+
+                    with monkeypatch.context() as continuation:
+                        continuation.setattr(
+                            controller.prompt_queue_coordinator,
+                            "pending_continuation_stop_available",
+                            lambda _session_id: True,
+                        )
+                        assert console._sync_console_control_bar() is True
+                        assert action_gates[-1][1] is True
+                    assert console._sync_console_control_bar() is True
+                    assert not ready_headers, "clearing continuation Stop restored Send early"
+                    assert "Streaming…" in speaker_text()
+                finally:
+                    release_replay.set()
 
             # The coalesced replay reads the now-current projection.
             await until(lambda: bool(ready_headers))
             assert ready_headers[0] == "Assistant"
+            assert console._console_terminal_send_owner is None
 
 
 def test_a_stopping_poll_hands_a_request_it_was_left_to_the_running_sync():
@@ -787,6 +836,79 @@ def test_a_stopping_poll_hands_a_request_it_was_left_to_the_running_sync():
     assert screen._console_sync_requested, (
         "the coalesced request was dropped when the poll stopped"
     )
+
+
+@pytest.mark.parametrize(
+    ("poll_running", "shutting_down"),
+    [(False, False), (True, False), (False, True), (True, True)],
+    ids=["idle", "run-poll", "shutdown-idle", "shutdown-poll"],
+)
+@pytest.mark.asyncio
+async def test_tool_cost_load_publishes_without_rendering_inline(
+    poll_running, shutting_down, monkeypatch
+):
+    from types import SimpleNamespace
+
+    from tldw_chatbook.UI.Console_Modules import context_spend
+
+    loop = asyncio.get_running_loop()
+    completions = []
+
+    def submit(_executor, _work):
+        completion = loop.create_future()
+        completions.append(completion)
+        return completion
+
+    monkeypatch.setattr(loop, "run_in_executor", submit)
+    shutdown_task = None
+    if shutting_down:
+        shutdown_task = loop.create_task(asyncio.sleep(0))
+        await shutdown_task
+    queued, rendered, inline = [], [], []
+
+    async def render_from_current_state():
+        rendered.append(controller._console_tool_costs_disk)
+
+    screen = SimpleNamespace(
+        is_mounted=True,
+        app_instance=SimpleNamespace(_console_runtime_shutdown_task=shutdown_task),
+        _console_transcript_sync_timer=object() if poll_running else None,
+        _sync_console_control_bar=lambda: inline.append("controls"),
+        _sync_native_console_chat_ui=render_from_current_state,
+        run_worker=lambda render, **_kwargs: queued.append(render),
+    )
+    controller = context_spend.ConsoleContextSpendController.__new__(
+        context_spend.ConsoleContextSpendController
+    )
+    controller._screen = screen
+    controller._console_tool_costs_busy = False
+    controller._console_tool_costs_dirty = False
+    controller._console_tool_costs_disk = None
+    controller._console_tool_costs_pending = {"saved": 42}
+    controller._refresh_settings_summary = lambda: inline.append("summary")
+
+    controller._console_tool_costs_io("load")
+    completions[0].set_result({"saved": 7})
+    await asyncio.sleep(0)
+
+    assert controller._console_tool_costs_disk == {"saved": 42}
+    assert not controller._console_tool_costs_pending
+    assert len(completions) == 2, "the newer cost still needs to be saved"
+    completions[1].set_result(None)
+    await asyncio.sleep(0)
+    assert not controller._console_tool_costs_busy
+    assert inline == [], "the load callback rendered before the checked projection"
+    if shutting_down:
+        assert not queued
+        assert config_sync._cadence(screen).published == 0
+    elif poll_running:
+        assert not queued
+        cadence = config_sync._cadence(screen)
+        assert cadence.published == 1 and cadence.owed
+    else:
+        assert len(queued) == 1
+        await queued[0]()
+        assert rendered == [{"saved": 42}]
 
 
 def test_the_core_state_push_never_waits_for_or_rebuilds_config(monkeypatch):

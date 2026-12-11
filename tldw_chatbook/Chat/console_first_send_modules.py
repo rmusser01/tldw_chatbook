@@ -266,7 +266,7 @@ FIRST_SEND_MODULES: tuple[str, ...] = (
     "tldw_chatbook.Workspaces.project_index.service",
     "tldw_chatbook.Workspaces.project_index.scanner",
     "tldw_chatbook.Tools.project_index_scan_protocol",
-    "tldw_chatbook.Workspaces.project_index.lifetime",
+    "tldw_chatbook.Utils.project_index_lifetime",
     "tldw_chatbook.DB.Workspace_Project_Index_DB",
     "tldw_chatbook.Workspaces.project_index.models",
     "tldw_chatbook.Workspaces.project_index",

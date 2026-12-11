@@ -884,10 +884,18 @@ class ConsoleContextSpendController:
             loop = asyncio.get_running_loop()
         except RuntimeError:
             return  # No loop (a bare test double): this run's figures only.
+        app = getattr(self._screen, "app_instance", None)
+
+        def closing_load() -> bool:
+            return kind == "load" and (
+                getattr(app, "_shutting_down", False) or getattr(app, "_exit", False)
+            )
+
+        if closing_load():
+            return
         snapshot = dict(self._console_tool_costs_disk or {})
         work = functools.partial(_tool_costs_job, kind, snapshot)
         self._console_tool_costs_busy = True
-        future = loop.run_in_executor(None, work)
 
         def landed(done: Any) -> None:
             self._console_tool_costs_busy = False
@@ -912,17 +920,37 @@ class ConsoleContextSpendController:
                 self._console_tool_costs_pending.clear()
                 self._console_tool_costs_disk = loaded
                 if getattr(self._screen, "is_mounted", False):
-                    with contextlib.suppress(Exception):
-                        self._refresh_settings_summary()
-                    sync_bar = getattr(self._screen, "_sync_console_control_bar", None)
-                    if callable(sync_bar):
+                    from ..Screens.chat_screen import _console_screen_is_torn_down
+                    from .config_sync import publish_console_presentation
+
+                    if not _console_screen_is_torn_down(self._screen):
                         with contextlib.suppress(Exception):
-                            sync_bar()
+                            publish_console_presentation(
+                                self._screen, "console-context-publication"
+                            )
             if self._console_tool_costs_dirty:
                 self._console_tool_costs_dirty = False
                 self._console_tool_costs_io("save")
 
-        future.add_done_callback(landed)
+        def submit() -> None:
+            if closing_load():
+                self._console_tool_costs_busy = False
+                return
+            try:
+                future = loop.run_in_executor(None, work)
+            except RuntimeError:  # The loop or its executor is shutting down.
+                self._console_tool_costs_busy = False
+                return
+            future.add_done_callback(landed)
+
+        # The first Console render can precede readiness. Hold the optional
+        # load so an executor thread cannot import its storage module yet.
+        if kind == "load" and not (
+            getattr(app, "_ui_ready", True) or getattr(app, "_post_mount_failed", False)
+        ):
+            vars(app).setdefault("_deferred_console_tool_cost_loads", []).append(submit)
+        else:
+            submit()
 
     def _console_agent_prompts(self) -> str:
         """The agent prompts' digest, resolved once per config publication.

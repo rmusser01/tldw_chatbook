@@ -184,17 +184,15 @@ def test_library_split_component_claims_stay_library_anchored():
         )
 
     sheet = Path(build_css.__file__).parent / "screen_agentic_library.tcss"
-    text = re.sub(r"/\*.*?\*/", "", sheet.read_text(encoding="utf-8"), flags=re.S)
-    claimed = [
-        " ".join(member.split())
-        for selector in re.findall(r"([^{}]+)\{", text)
-        for member in selector.split(",")
+    claimed = []
+    for unit in build_css._split_top_level_units(sheet.read_text(encoding="utf-8")):
+        selectors = build_css._unit_selector_set(unit)
         if any(
             token == claim or token.startswith(claim + "-")
-            for token in re.findall(r"[#.]([A-Za-z0-9_-]+)", member)
+            for token in build_css._SELECTOR_TOKEN_RE.findall(" ".join(selectors))
             for claim in claims
-        )
-    ]
+        ):
+            claimed.extend(sorted(selectors))
     assert len(claimed) >= 5, claimed
     assert [member for member in claimed if not anchored(member)] == []
     # The guard itself is not vacuous:

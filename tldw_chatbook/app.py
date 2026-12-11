@@ -4370,14 +4370,15 @@ class TldwCli(
             await self._push_initial_screen()
             await self._post_mount_setup()
         except Exception as e:
-            # The app keeps running with no boot gate: end the pre-ready hold.
+            from .app_startup import _release_console_tool_cost_loads
+
             self._post_mount_failed = True
             logger.opt(exception=True).error(f"No-splash post-mount setup failed: {e}")
+            _release_console_tool_cost_loads(self)
 
     async def _post_mount_setup(self) -> None:
         """Operations to perform after the main UI is expected to be fully mounted."""
-        # A delayed setup callback must not admit startup work after quit.
-        # Textual exit() sets _exit before ShutdownRequest sets our flag.
+        # Textual exit() fences delayed setup before the app's shutdown flag.
         if self._shutting_down or self._exit:
             return
         post_mount_start = time.perf_counter()
@@ -4396,7 +4397,6 @@ class TldwCli(
                     f"Failed to update splash screen progress: {e}"
                 )
 
-        # Removed populate_llm_help_texts from here - it's called when LLM tab is shown instead
         phase_start = time.perf_counter()
         # LLM help texts are populated when the LLM tab is shown
         log_histogram(

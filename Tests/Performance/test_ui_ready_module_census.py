@@ -425,6 +425,7 @@ ABSENT_AT_READY_MODULES = (
     # (chat_screen.py), never on a boot whose card is quiet.
     "tldw_chatbook.app_env_key_notice",
     "tldw_chatbook.UI.Console_Modules.setup_card_offers",
+    "tldw_chatbook.console_tool_costs",
 )
 
 #: Anti-vacuity: if these are not resident, the boot did not actually mount

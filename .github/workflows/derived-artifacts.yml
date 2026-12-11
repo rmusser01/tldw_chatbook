@@ -2742,6 +2742,7 @@ jobs:
             Tests/RAG_Search/test_keyword_leg_tiered_merge.py \
             Tests/Library/test_library_ingest_runner.py \
             Tests/Persona_Visual/test_builtin_pixel_migu_buddy.py \
+            Tests/Persona_Visual/test_server_video_fallback.py::test_server_video_fallback_activates_every_raster_state \
             Tests/Chat/test_console_fleet_wake.py::test_a_wake_takes_no_mixin_anchor_from_an_earlier_unsaved_user_row \
             Tests/Chat/test_console_fleet_wake.py::test_a_failed_wake_reply_is_saved_as_failed \
             Tests/Chat/test_console_fleet_wake.py::test_a_wake_reply_is_the_durable_active_leaf \
