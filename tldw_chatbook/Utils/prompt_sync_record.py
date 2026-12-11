@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import json
-from hashlib import sha256
+
+from .sync_record_digest import encoded as _encoded, fingerprint as fingerprint
 
 FEATURE = "prompt_artifacts_v1"
 ROUTE = "/api/v1/sync/prompts"
@@ -23,21 +24,6 @@ _FIELDS = {
     "deleted",
 }
 _RUNTIME_FIELDS = {"runtime_values", "resolved_values", "variable_values"}
-
-
-def _encoded(value: object) -> bytes:
-    return json.dumps(
-        value,
-        ensure_ascii=False,
-        allow_nan=False,
-        separators=(",", ":"),
-        sort_keys=True,
-    ).encode("utf-8")
-
-
-def fingerprint(value: object) -> str:
-    """Hash the exact field values used for acknowledgements and reviews."""
-    return "sha256:" + sha256(_encoded(value)).hexdigest()
 
 
 def canonical_keywords(values) -> list[str]:

@@ -74,7 +74,7 @@ def snapshot_runtime(checkout: Path, destination: Path) -> None:
     ]
 
 
-def configure_home(config: Path) -> None:
+def configure_home(config: Path, extra_routes: tuple[str, ...] = ()) -> None:
     """Start the normal application with only the routes needed by this home."""
     from tldw_Server_API.app.api.v1.router_registry import (
         iter_admin_router_specs,
@@ -92,6 +92,7 @@ def configure_home(config: Path) -> None:
         "reading",
         "prompts",
         "sync",
+        *extra_routes,
     }
     config.write_text(
         "[API-Routes]\nstable_only = true\ndisable = "
@@ -114,7 +115,7 @@ class ReadingHome(uvicorn.Server):
 
 if __name__ == "__main__":
     snapshot_runtime(Path(sys.argv[1]), Path.cwd() / "source")
-    configure_home(Path(os.environ["TLDW_CONFIG_FILE"]))
+    configure_home(Path(os.environ["TLDW_CONFIG_FILE"]), tuple(sys.argv[2:]))
     ReadingHome(
         uvicorn.Config(
             "tldw_Server_API.app.main:app",

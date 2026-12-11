@@ -61,7 +61,7 @@ def test_legacy_recovery_export_orders_by_id_and_keeps_missing_sources(tmp_path)
 
 
 @pytest.fixture
-def reading_home(tmp_path):
+def reading_home(tmp_path, request):
     checkout = os.environ.get("TLDW_SYNC_SERVER_ROOT")
     interpreter = os.environ.get("TLDW_SYNC_SERVER_PYTHON")
     if not checkout and not interpreter:
@@ -117,11 +117,26 @@ def reading_home(tmp_path):
         OTEL_SDK_DISABLED="true",
         HF_HUB_OFFLINE="1",
     )
+    profile = getattr(request, "param", None)
+    routes = (
+        ["workspaces"] if profile in ("owned_workspaces", "shared_workspaces") else []
+    )
+    if profile == "shared_workspaces":
+        env.pop("SINGLE_USER_API_KEY")
+        # Each authenticated user has a separate Sync database.
+        env.pop("SYNC_V2_SQLITE_PATH")
+        env.update(
+            AUTH_MODE="multi_user",
+            JWT_SECRET_KEY=uuid4().hex + uuid4().hex,
+            ENABLE_REGISTRATION="true",
+            REQUIRE_REGISTRATION_CODE="false",
+        )
+        routes.extend(("sharing", "orgs"))
     launcher = Path(__file__).with_name("reading_live_home.py").resolve()
     log = storage / "server.log"
     with log.open("w") as output:
         process = subprocess.Popen(  # nosec B603
-            [str(python), "-B", str(launcher), str(root)],
+            [str(python), "-B", str(launcher), str(root), *routes],
             cwd=storage,
             env=env,
             stdout=output,

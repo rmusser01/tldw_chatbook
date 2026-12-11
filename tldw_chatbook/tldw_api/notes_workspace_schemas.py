@@ -285,6 +285,7 @@ class WorkspaceResponse(BaseModel):
 
     id: str
     name: Optional[str] = None
+    description: Optional[str] = None
     archived: bool = False
     study_materials_policy: WorkspaceStudyMaterialsPolicy = "general"
     deleted: bool = False

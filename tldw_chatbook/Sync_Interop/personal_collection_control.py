@@ -88,7 +88,7 @@ async def perform_library_product(
     protocol, control, action, transport, identity, selection, selected, check, decision
 ):
     """Use the reviewed home binding and retain conditional receipts on both products."""
-    from . import prompt_contract
+    from . import prompt_contract, workspace_contract
 
     enrollment = action.enrollment
     binding = control.home_binding(enrollment, selection)
@@ -98,6 +98,11 @@ async def perform_library_product(
 
         owner = PromptSync(control.app.prompts_db, binding, key, check)
         singular, plural = "prompt", "prompts and recipes"
+    elif protocol is workspace_contract:
+        from ..Workspaces.workspace_sync import WorkspaceSync
+
+        owner = WorkspaceSync(control.app.workspace_registry_service, binding, key, check)
+        singular, plural = "workspace", "owned workspaces"
     else:
         from ..Library.personal_collections import PersonalCollections
 

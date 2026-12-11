@@ -27,7 +27,7 @@ class WorkspaceDB(SQLiteStoreKernel, BaseDB):
     paint, cProfile in task-2902's notes).
     """
 
-    _CURRENT_SCHEMA_VERSION = 10
+    _CURRENT_SCHEMA_VERSION = 11
     _MIGRATE_V8_TO_V9_STATEMENTS = (
         "CREATE TABLE workspace_binding_authority (binding_id TEXT PRIMARY KEY, revision INTEGER NOT NULL CHECK (typeof(revision) = 'integer' AND revision > 0))",
         'CREATE TRIGGER workspace_binding_authority_insert AFTER INSERT ON workspace_runtime_bindings BEGIN INSERT INTO workspace_binding_authority(binding_id,revision) VALUES(NEW.binding_id,1) ON CONFLICT(binding_id) DO UPDATE SET revision=revision+1; END',
@@ -627,6 +627,8 @@ COMMIT;
                 self._migrate_v8_to_v9()
             if needs_v10:
                 self._migrate_v9_to_v10()
+            if version < 11 and self._CURRENT_SCHEMA_VERSION >= 11:
+                self._migrate_v10_to_v11()
             return
 
         # Reserve every existing non-archived name up front (stripped, casefolded)
@@ -692,6 +694,8 @@ COMMIT;
             self._migrate_v8_to_v9()
         if needs_v10:
             self._migrate_v9_to_v10()
+        if version < 11 and self._CURRENT_SCHEMA_VERSION >= 11:
+            self._migrate_v10_to_v11()
 
     def _migrate_v2_to_v3(self) -> None:
         """Add durable Research source-operation intent and stage receipts."""
@@ -798,6 +802,15 @@ COMMIT;
                 if statement.strip():
                     conn.execute(statement)
             conn.execute("INSERT INTO schema_version (version) VALUES (10)")
+
+    def _migrate_v10_to_v11(self) -> None:
+        """Install workspace identity and exchange receipts in their native database."""
+        from .workspace_sync_migration import owned_workspace_migration
+
+        with self.transaction(immediate=True) as conn:
+            if conn.execute("SELECT MAX(version) FROM schema_version").fetchone()[0] == 10:
+                for statement in owned_workspace_migration():
+                    conn.execute(statement)
 
     def get_schema_version(self) -> int:
         """Return the initialized schema version."""

@@ -118,13 +118,14 @@ async def remote_selection(
 
 
 @contextmanager
-def reading_run_lock(database: Path, *, prompts: bool = False):
+def reading_run_lock(database: Path, *, prompts: bool = False, owner_id: str | None = None):
     """Serialize exchange across processes. The OS releases the lock after a crash."""
     import portalocker
+    from ..Backup_Recovery.profile_paths import PRODUCT_SYNC_LOCK_SUFFIXES
     from ..Utils.private_paths import open_private_lock_stream
 
-    suffix = ".prompt-sync.lock" if prompts else ".reading-sync.lock"
-    path = database.with_name(database.name + suffix)
+    owner = owner_id or ("db.prompts.primary" if prompts else "db.library_collections")
+    path = database.with_name(f"{database.name}.{PRODUCT_SYNC_LOCK_SUFFIXES[owner]}")
     with open_private_lock_stream(path) as file:
         try:
             portalocker.lock(file, portalocker.LOCK_EX | portalocker.LOCK_NB)
@@ -203,7 +204,13 @@ class ReadingSyncControl:
     def _product_store(self, feature):
         from .personal_collection_contract import FEATURE as collections_feature
         from .prompt_contract import FEATURE as prompts_feature
+        from .workspace_contract import FEATURE as workspace_feature
 
+        if feature == workspace_feature:
+            db = getattr(self.app.workspace_registry_service, "db", None)
+            if db is None:
+                raise ReadingUnavailable("The local workspace library is unavailable.")
+            return "db.workspaces", "db.workspaces", db
         if feature == prompts_feature:
             db = getattr(self.app, "prompts_db", None)
             if db is None:
@@ -313,7 +320,7 @@ class ReadingSyncControl:
         )
 
     def home_binding(self, action, selection):
-        """Identify this native Collections owner's authenticated home across installations."""
+        """Identify this product owner's authenticated home across installations."""
         context = self.app.server_context_provider.get_active_context()
         return _digest(
             action.server,
@@ -379,22 +386,22 @@ class ReadingSyncControl:
 
     def capture_personal_collections(self, *, review: bool = False):
         from .personal_collection_contract import FEATURE as personal_feature
-        from .personal_collection_control import LibraryProductAction
-
-        action = self.capture(feature=personal_feature)
-        if review and action.selected is None:
-            raise ReadingUnavailable(
-                "Enable personal collections and sync before reviewing changes."
-            )
-        return LibraryProductAction(action, review)
+        return self._library_action(personal_feature, "personal collections", review)
 
     def capture_prompts(self, *, review: bool = False):
-        from .personal_collection_control import LibraryProductAction
         from .prompt_contract import FEATURE as prompts_feature
+        return self._library_action(prompts_feature, "prompts and recipes", review)
 
-        action = self.capture(feature=prompts_feature)
+    def capture_workspaces(self, *, review: bool = False):
+        from .workspace_contract import FEATURE as workspace_feature
+        return self._library_action(workspace_feature, "owned workspaces", review)
+
+    def _library_action(self, feature, label, review):
+        from .personal_collection_control import LibraryProductAction
+
+        action = self.capture(feature=feature)
         if review and action.selected is None:
-            raise ReadingUnavailable("Enable prompts and recipes and sync before reviewing changes.")
+            raise ReadingUnavailable(f"Enable {label} and sync before reviewing changes.")
         return LibraryProductAction(action, review)
 
     async def perform(self, action, *, decision=None):
@@ -404,7 +411,7 @@ class ReadingSyncControl:
             LibraryProductAction,
             perform_library_product,
         )
-        from . import personal_collection_contract, prompt_contract
+        from . import personal_collection_contract, prompt_contract, workspace_contract
         from ..runtime_policy.bootstrap import build_runtime_api_client
 
         content = action if isinstance(action, ReadingContentAction) else None
@@ -431,7 +438,7 @@ class ReadingSyncControl:
                     raise ReadingUnavailable(
                         "Backup recovery has paused sync for this library."
                     )
-            stack.enter_context(reading_run_lock(Path(db.db_path), prompts=action.feature == prompt_contract.FEATURE))
+            stack.enter_context(reading_run_lock(Path(db.db_path), owner_id=owner_id))
             context = app.server_context_provider.get_active_context()
 
             def check():
@@ -466,8 +473,11 @@ class ReadingSyncControl:
                     feature=content_feature if content is not None else action.feature,
                 )
                 identity = {"device_id": action.device, "dataset_id": dataset}
-                protocol = prompt_contract if action.feature == prompt_contract.FEATURE else personal_collection_contract
-                route = protocol.ROUTE if personal is not None else ROUTE
+                protocols = (personal_collection_contract, prompt_contract, workspace_contract)
+                protocol = next((item for item in protocols if item.FEATURE == action.feature), None)
+                if personal is not None and protocol is None:
+                    raise ReadingUnavailable("This personal library cannot use the selected exchange.")
+                route = protocol.ROUTE if protocol is not None else ROUTE
                 epoch, selected = await remote_selection(
                     transport, identity, route=route
                 )
