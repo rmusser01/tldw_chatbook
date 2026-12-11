@@ -654,42 +654,53 @@ class ConsolePromptQueueCoordinator:
 
     def native_helper_deadline(
         self, session_id: str, parent_turn_id: str
-    ) -> float | None:
-        """Keep semantic checking inside actual transferred parent limits."""
-        from .response_rules.models import MAX_HELPER_SECONDS
+    ) -> tuple[float | None, bool]:
+        """Keep semantic checking inside actual transferred parent limits.
 
-        deadline = time.monotonic() + MAX_HELPER_SECONDS
+        Returns:
+            The judge deadline (None: no judge call may start), and whether
+            the refusal is the run's own limits leaving no room for one judge
+            call (TASK-42910) rather than a parent that is no longer current.
+        """
+        from .response_rules.models import MAX_HELPER_SECONDS, judge_deadline_in_run
+
+        now = time.monotonic()
+        deadline = now + MAX_HELPER_SECONDS
         chain = self._chains.get(session_id)
         if chain is not None and chain.native_budget is not None:
             turn_id, remaining, recorded_at = chain.native_budget
-            if turn_id != parent_turn_id or remaining is False:
-                return None
-            if remaining.max_total_tokens > 0:
-                return None
-            deadline = min(deadline, recorded_at + remaining.max_wall_seconds)
+            if turn_id != parent_turn_id:
+                return None, False
+            # TASK-42910: one judge call's token spend is bounded, so a finite
+            # balance admits it when it holds that bound (it once refused all).
+            allowed = judge_deadline_in_run(remaining, recorded_at, now)
+            if allowed is None:
+                return None, True
+            deadline = min(deadline, allowed)
         parent = chain.hook_parent if chain is not None else None
         if parent is None:
-            return deadline
+            return deadline, False
         lifecycle, _scope, _event, _assistant, request = parent
         if (
             request.turn_id != parent_turn_id
             or not lifecycle.live
             or not lifecycle.current()
         ):
-            return None
+            return None, False
         budget = lifecycle.terminal_budgets.get(parent_turn_id)
         if budget is False:
-            return None
+            return None, True
         if budget is not None:
-            # An auxiliary input's actual token spend is not known preflight.
-            # Refuse when it cannot be admitted within a finite token balance.
-            if budget.max_total_tokens > 0:
-                return None
             started = lifecycle.terminal_budget_times.get(parent_turn_id)
             if started is None:
-                return None
-            deadline = min(deadline, started + budget.max_wall_seconds)
-        return deadline if deadline > time.monotonic() else None
+                return None, False
+            allowed = judge_deadline_in_run(budget, started, now)
+            if allowed is None:
+                return None, True
+            deadline = min(deadline, allowed)
+        if deadline <= time.monotonic():
+            return None, True
+        return deadline, False
 
     def record_native_budget(
         self,

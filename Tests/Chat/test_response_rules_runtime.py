@@ -1090,3 +1090,115 @@ async def test_a_cancel_during_the_stop_read_does_not_leave_checking_shown(
         await runtime.wait_for_turn(turn)
 
     assert rules.state(session.id).phase != "checking"
+
+
+def _reply_through_the_agent_runtime(native):
+    """Send the next reply through the real agent runtime, the Console default.
+
+    Returns the judge requests the helper transport receives; each one records
+    the run's remaining limits and the judge lease's deadline at that moment.
+    """
+    from Tests.Chat.test_console_agent_bridge import _ChunkGateway
+    from tldw_chatbook.Chat import console_agent_bridge
+
+    runtime, rules, chats, session, gateway, controller = native
+    judge = gateway.complete_auxiliary
+    judge.__self__.judge_verdicts = ["pass"]
+    judge_calls: list[tuple] = []
+
+    async def counted(request_, *, rule_lease, **kwargs):
+        chain = rules.queue._chains.get(session.id)
+        judge_calls.append(
+            (request_, rule_lease.deadline, chain and chain.native_budget)
+        )
+        return await judge(request_, rule_lease=rule_lease, **kwargs)
+
+    gateway.complete_auxiliary = counted
+    scripts = _ChunkGateway([["Evidence: completed by the real agent runtime"]])
+    gateway.stream_chat = scripts.stream_chat
+    bridge = console_agent_bridge.ConsoleAgentBridge(
+        agent_runs_db=controller._agent_bridge.runs_db,
+        store=chats,
+        provider_gateway=gateway,
+    )
+    controller._agent_bridge = bridge
+    runtime.set_agent_bridge(bridge)
+    controller._agent_runtime_enabled = True
+    return judge_calls, scripts
+
+
+@pytest.mark.asyncio
+async def test_agent_runtime_reply_judges_semantic_rules_within_the_run_limits(native):
+    """TASK-42910: with the agent runtime on (the default) and the stock token
+    cap, a reply's semantic rule is judged: one judge request, inside what the
+    run has left. The run's remaining token balance used to refuse every judge
+    call, so the rule was saved "Couldn't verify" and no request was made."""
+    from tldw_chatbook.Chat import console_agent_bridge
+    from tldw_chatbook.config import DEFAULT_CONSOLE_AGENT_MAX_TOTAL_TOKENS
+
+    runtime, rules, _chats, session, _gateway, _controller = native
+    activate_semantic_and_deterministic(native)
+    judge_calls, scripts = _reply_through_the_agent_runtime(native)
+    # The stock budget has a finite token cap (0 would mean unlimited).
+    stock = console_agent_bridge.console_run_budget()
+    assert stock.max_total_tokens == DEFAULT_CONSOLE_AGENT_MAX_TOTAL_TOKENS > 0
+
+    result = await runtime.wait_for_turn(runtime.accept_turn(request(native)))
+
+    assert result.accepted, result.visible_copy
+    assert scripts.calls == 1
+    assessment = rules.state(session.id).assessment
+    checks = {check.rule_id: check for check in assessment.checks}
+    assert len(judge_calls) == 1, checks["judged"].reason
+    assert checks["judged"].reason == "semantic_grounded"
+    assert checks["rule"].verdict == "pass"
+    assert assessment.outcome == "pass"
+    from tldw_chatbook.Chat.response_rules.models import (
+        MAX_HELPER_OUTPUT_TOKENS,
+        MAX_JUDGE_CALL_TOKENS,
+    )
+
+    judge_request, lease_deadline, native_budget = judge_calls[0]
+    turn_id, remaining, recorded_at = native_budget
+    assert turn_id == request(native).turn_id
+    # Within the run's limits: the whole judge call (its input bytes bound its
+    # input tokens, plus its output cap) fits the tokens the run has left, and
+    # its lease ends no later than the run's own deadline.
+    assert 0 < remaining.max_total_tokens <= stock.max_total_tokens
+    assert remaining.max_total_tokens >= MAX_JUDGE_CALL_TOKENS
+    assert judge_request.max_output_tokens == MAX_HELPER_OUTPUT_TOKENS
+    sent = sum(len(m["content"].encode("utf-8")) for m in judge_request.messages)
+    assert sent + judge_request.max_output_tokens <= MAX_JUDGE_CALL_TOKENS
+    assert lease_deadline <= recorded_at + remaining.max_wall_seconds
+
+
+@pytest.mark.asyncio
+async def test_a_run_with_no_room_left_for_the_judge_says_so(native, monkeypatch):
+    """TASK-42910: when the run's own token balance cannot hold one judge call,
+    no judge request goes out and the semantic rule is saved unverified with
+    a reason that names the run's limits, not missing helper capacity. The
+    literal rule is still checked."""
+    from tldw_chatbook.Chat import console_agent_bridge
+    from tldw_chatbook.Chat.response_rules.evaluator import RUN_LIMIT_UNVERIFIED_REASON
+    from tldw_chatbook.Chat.response_rules.models import MAX_JUDGE_CALL_TOKENS
+
+    runtime, rules, _chats, session, _gateway, _controller = native
+    activate_semantic_and_deterministic(native)
+    judge_calls, scripts = _reply_through_the_agent_runtime(native)
+    budget = console_agent_bridge.console_run_budget()
+    monkeypatch.setattr(
+        console_agent_bridge,
+        "console_run_budget",
+        lambda: replace(budget, max_total_tokens=MAX_JUDGE_CALL_TOKENS - 1),
+    )
+
+    result = await runtime.wait_for_turn(runtime.accept_turn(request(native)))
+
+    assert result.accepted, result.visible_copy
+    assert scripts.calls == 1
+    assert judge_calls == []
+    assessment = rules.state(session.id).assessment
+    checks = {check.rule_id: check for check in assessment.checks}
+    assert checks["judged"].reason == RUN_LIMIT_UNVERIFIED_REASON
+    assert checks["rule"].verdict == "pass"
+    assert assessment.outcome == "couldnt_verify"

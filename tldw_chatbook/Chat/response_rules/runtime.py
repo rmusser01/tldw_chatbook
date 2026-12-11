@@ -20,6 +20,7 @@ from .builder import ResponseRuleBuilder
 from .corrections import NativeCorrectionProposal
 from .evaluator import (
     EMERGENCY_STOP_UNVERIFIED_REASON,
+    RUN_LIMIT_UNVERIFIED_REASON,
     ResponseRuleEvaluator,
     _unverified,
     aggregate_checks,
@@ -38,6 +39,7 @@ from .models import (
     RuleScope,
     RuleSource,
     digest_payload,
+    judge_deadline_in_run,
 )
 from .resources import RuleHelperPool
 from .store import ResponseRuleStore
@@ -574,18 +576,18 @@ class ResponseRuleRuntime:
                 return None
         self._project(source.session_id, phase="checking", reason="")
         waiting = self.queue.registry.snapshot(source.session_id).waiting_count
-        deadline = self.queue.native_helper_deadline(
+        deadline, run_limited = self.queue.native_helper_deadline(
             source.session_id, source.parent_turn_id
         )
         direct_budget = self._direct_budgets.get(source.session_id)
-        if direct_budget is not None:
-            remaining, recorded_at = direct_budget
-            if remaining is False or remaining.max_total_tokens > 0:
-                deadline = None
-            elif deadline is not None:
-                deadline = min(deadline, recorded_at + remaining.max_wall_seconds)
-                if deadline <= time.monotonic():
-                    deadline = None
+        if direct_budget is not None and deadline is not None:
+            allowed = judge_deadline_in_run(*direct_budget, time.monotonic())
+            run_limited = allowed is None
+            deadline = None if allowed is None else min(deadline, allowed)
+        if semantic and judge_held is None and run_limited:
+            # TASK-42910: say the run's own limits left no room for the judge,
+            # not that helper capacity was unavailable.
+            judge_held = RUN_LIMIT_UNVERIFIED_REASON
         lease = (
             self.helpers.try_acquire(source, purpose="checking", deadline=deadline)
             if semantic and judge_held is None and not waiting and deadline is not None

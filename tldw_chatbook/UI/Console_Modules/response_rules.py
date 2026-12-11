@@ -61,16 +61,26 @@ def rule_status(state: RuleRuntimeState) -> str:
     if state.assessment is not None:
         from tldw_chatbook.Chat.response_rules.evaluator import (
             EMERGENCY_STOP_UNVERIFIED_REASON,
+            RUN_LIMIT_UNVERIFIED_REASON,
         )
 
         # TASK-33620.1.1: a semantic rule the emergency stop left unjudged
-        # names the stop rather than the generic unavailable copy.
-        stopped = any(
-            c.reason == EMERGENCY_STOP_UNVERIFIED_REASON
-            for c in state.assessment.checks
+        # names the stop rather than the generic unavailable copy; TASK-42910
+        # does the same for a run whose own limits left no room for the judge.
+        held_causes = {
+            EMERGENCY_STOP_UNVERIFIED_REASON: "the emergency stop was on",
+            RUN_LIMIT_UNVERIFIED_REASON: "too little agent run budget left",
+        }
+        held = next(
+            (
+                held_causes[c.reason]
+                for c in state.assessment.checks
+                if c.reason in held_causes
+            ),
+            None,
         )
-        if stopped and state.assessment.outcome == "couldnt_verify":
-            return "Couldn't verify: the emergency stop was on"
+        if held and state.assessment.outcome == "couldnt_verify":
+            return f"Couldn't verify: {held}"
         text = {
             "pass": "Passed active rules",
             "violation": "Rule violation",
@@ -82,8 +92,8 @@ def rule_status(state: RuleRuntimeState) -> str:
             for c in state.assessment.checks
         ):
             text += (
-                " · some checks not run: the emergency stop was on"
-                if stopped
+                f" · some checks not run: {held}"
+                if held
                 else " · some checks unavailable"
             )
         return text
