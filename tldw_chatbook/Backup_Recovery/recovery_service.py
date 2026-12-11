@@ -405,6 +405,12 @@ _CREDENTIAL_ROW_CAUSES = MappingProxyType(
             "A retrieval definition has a format the safety copy cannot check for "
             "credentials, so any it holds are not kept."
         ),
+        # Code review item 2: an MCP target whose auth_reference names a kind
+        # the safety copy does not handle.
+        "credential_scope_unsupported": (
+            "An MCP server setting refers to a kind of credential the safety copy "
+            "does not support, so it is not kept."
+        ),
         "credential_connection_format_unsupported": (
             "A connection file has a format the safety copy cannot check, so "
             "credentials it names are not kept."

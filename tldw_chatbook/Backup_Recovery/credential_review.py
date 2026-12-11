@@ -163,6 +163,63 @@ def _cause(code: str) -> str:
     return credential_row_cause(code.split(":", 1)[0])
 
 
+# Codes that carry no record id, named by where they come from (code review
+# item 2): "Saved settings" read as if settings were dropped.
+_BARE_LABELS = {
+    "credential_connection_format_unsupported": (
+        "Credentials named in MCP connections ({mcp_local})"
+    ),
+    "credential_scope_unsupported": "An MCP server's credential reference ({mcp_targets})",
+    "credential_processing_unavailable": "All credentials in this safety copy",
+    "credential_format_unreadable": (
+        "Credentials in a settings file that could not be read"
+    ),
+}
+
+
+def _rows(issues, records, files, target_items):
+    """Review rows for the safety copy's issue codes, and the settled codes.
+
+    Args:
+        issues: The rollback pass's issue codes, in order.
+        records: Material records (values removed) by record id.
+        files: Staged relative paths mapped to owner ids.
+        target_items: The plan's target inventory items.
+
+    Returns:
+        The listed ``CredentialReviewRow`` tuple, and the codes of credentials
+        a working keychain answered "nothing stored" for.
+    """
+    from .recovery_service import owner_label
+
+    rows = []
+    settled = []
+    for code in dict.fromkeys(issues):
+        if code.startswith("credential_missing:"):
+            # A working keychain answered "nothing stored": there is no value
+            # to keep and nothing for the user to decide (review r2).
+            settled.append(code)
+            continue
+        prefix, _, identity = code.partition(":")
+        record = records.get(identity)
+        if record is not None:
+            label = _label(record, files)
+        elif not identity and prefix in _BARE_LABELS:
+            label = _BARE_LABELS[prefix].format_map(
+                {
+                    "mcp_local": owner_label("mcp.local"),
+                    "mcp_targets": owner_label("mcp.targets"),
+                }
+            )
+        else:
+            item = next(
+                (row for row in target_items if row.logical_id == identity), None
+            )
+            label = owner_label(item.owner) if item is not None else "Saved settings"
+        rows.append(CredentialReviewRow(code, label, _cause(code)))
+    return tuple(rows), tuple(settled)
+
+
 def _affected(plan):
     """The originals ``_checked_originals`` will hand the safety copy.
 
@@ -354,25 +411,5 @@ def review_rollback_credentials(
         # pass as unavailable (review r1, F7).
         if os.path.lexists(stage):
             shutil.rmtree(stage)
-    rows = []
-    settled = []
-    for code in dict.fromkeys(issues):
-        if code.startswith("credential_missing:"):
-            # A working keychain answered "nothing stored": there is no value
-            # to keep and nothing for the user to decide (review r2).
-            settled.append(code)
-            continue
-        identity = code.split(":", 1)[1] if ":" in code else ""
-        record = records.get(identity)
-        if record is not None:
-            label = _label(record, files)
-        else:
-            item = next(
-                (row for row in plan.target.items if row.logical_id == identity),
-                None,
-            )
-            from .recovery_service import owner_label
-
-            label = owner_label(item.owner) if item is not None else "Saved settings"
-        rows.append(CredentialReviewRow(code, label, _cause(code)))
-    return CredentialReview(tuple(rows), settled=tuple(settled))
+    rows, settled = _rows(issues, records, files, plan.target.items)
+    return CredentialReview(rows, settled=settled)
