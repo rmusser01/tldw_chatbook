@@ -195,7 +195,18 @@ MAX_PASS_ADDED_MODULES = 559
 #: is dev's own, over its 558 row). Dev's growth since B3's plan measured
 #: it (423,788 on d7bab8ee25) left 1,697 of headroom, one line short. A
 #: LOC-only re-pin at the measurement; ADR-097 ledger.
-MAX_PASS_ADDED_LOC = 427_831
+#: 427,831 -> 427,855 (2026-12-11, TASK-33910.54/.55/.57/.61/.64, the Roleplay
+#: B3 focus and guard follow-ups, stacked on B3 101509dc77 over dev
+#: 4d35801ee9): 2026-12-11, owner: expand limits, never contort code; owner
+#: decision 2026-11-05 "Re-pin per PR (Rec.)". Paired arms: B3 101509dc77 559
+#: modules / 427,831 LOC -> head 559 / 427,855, +24, all `personas_screen`, a
+#: module the Roleplay (`ccp`) route already pre-imports (62,006 -> 62,030):
+#: typing, the conversations search and text areas end the stray Ctrl+S chip,
+#: the header paint re-lands focus off the hidden blocked chip, the focus-steal
+#: check reads Roleplay's own focus, the unsaved report reads the shared visual
+#: identity (Save and continue's shown-Save read is -4). No new pre-imported
+#: module. A LOC-only re-pin at the measurement; ADR-097 ledger.
+MAX_PASS_ADDED_LOC = 427_855
 #: Historical B2b source pin only (TASK-33910.4): 425,347 -> 440,410;
 #: integration retains current dev 426,512 above. The old measurement at
 #: B2b's Task 5 (425,410) plus ADR-097's standard 15,000-line slack, modules
