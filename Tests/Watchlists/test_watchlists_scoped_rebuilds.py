@@ -2534,3 +2534,25 @@ async def test_a_header_refresh_keeps_the_tab_strip_so_a_tab_press_lands():
         assert screen.active_section == "sources", (
             "a tab press made beside a header refresh was lost"
         )
+
+
+async def test_a_header_refresh_that_cannot_build_its_markers_keeps_the_old_ones(
+    monkeypatch,
+):
+    """TASK-45540 review: the new markers are built before the old ones are
+    removed, so a raise while building them leaves the header as it was
+    instead of without its summary."""
+    app = _build_test_app()
+    watchlist_id = _seed(app)
+    async with _open(app, watchlist_id) as (screen, pilot, host):
+        workbench = screen.query_one(WatchlistsWorkbench)
+        summary = screen.query_one("#wc-watchlists-summary")
+
+        def _boom(_section):
+            raise RuntimeError("marker build failed")
+
+        monkeypatch.setattr(screen, "_centre_status_markers", _boom)
+        with pytest.raises(RuntimeError, match="marker build failed"):
+            await screen._refresh_centre_status(workbench)
+
+        assert screen.query_one("#wc-watchlists-summary") is summary

@@ -4286,13 +4286,9 @@ async def test_a_zombie_generating_audio_row_is_recovered_on_a_plain_artifacts_l
         in_flight_at_call: list[bool] = []
         real_sweep = screen_module.fail_interrupted_audio
 
-        def _recording_sweep(
-            db_arg, script_id_arg=None, *, exclude=(), exclude_scripts=()
-        ):
+        def _recording_sweep(db_arg, script_id_arg=None, **kwargs):
             in_flight_at_call.append(bool(screen._audio_in_flight))
-            return real_sweep(
-                db_arg, script_id_arg, exclude=exclude, exclude_scripts=exclude_scripts
-            )
+            return real_sweep(db_arg, script_id_arg, **kwargs)
 
         monkeypatch.setattr(screen_module, "fail_interrupted_audio", _recording_sweep)
 
@@ -4343,13 +4339,9 @@ async def test_synthesizing_recovers_a_zombie_audio_row_via_its_own_sweep(monkey
         in_flight_at_call: list[bool] = []
         real_sweep = screen_module.fail_interrupted_audio
 
-        def _recording_sweep(
-            db_arg, script_id_arg=None, *, exclude=(), exclude_scripts=()
-        ):
+        def _recording_sweep(db_arg, script_id_arg=None, **kwargs):
             in_flight_at_call.append(bool(screen._audio_in_flight))
-            return real_sweep(
-                db_arg, script_id_arg, exclude=exclude, exclude_scripts=exclude_scripts
-            )
+            return real_sweep(db_arg, script_id_arg, **kwargs)
 
         monkeypatch.setattr(screen_module, "fail_interrupted_audio", _recording_sweep)
 
@@ -4798,10 +4790,13 @@ async def test_stop_resolves_held_row_after_refused_replay(
         assert original.stops == ([original.token] if blocked else [])
         if other_row:
             # `original.stops` already holds the blocked attempt's token, so
-            # it cannot show this press was handled. Wrap the lookup the
-            # press goes through: the screen calls `stop()` on what it
-            # returns, which forwards to the real attempt (if any). A Stop
-            # that wrongly reached the original would add a second token.
+            # it cannot show this press was handled, and a misrouted stop
+            # reaches the player only later, on a thread. Wrap the lookup the
+            # press goes through instead: the screen calls `stop()` on what
+            # it returns, which forwards to the real attempt (if any), and
+            # the check is which attempt this row's Stop resolved to.
+            original_attempt = screen._file_output.active
+            assert original_attempt is not None, "precondition: playing"
             handled: list[object] = []
             real_lookup = pane.playback_attempt_for
 
@@ -4818,9 +4813,10 @@ async def test_stop_resolves_held_row_after_refused_replay(
             pane.query_one("#artifacts-stop-button", Button).press()
             await _until(pilot, lambda: handled, "Stop to reach the screen")
             pane.playback_attempt_for = real_lookup
-            assert original.stops == [original.token], (
+            assert all(attempt is not original_attempt for attempt in handled), (
                 "another row's Stop must not stop this playback"
             )
+            assert original.stops == [original.token]
             await _select_briefing_and_script(screen, pilot, host, *first)
         original.can_stop = True
         expected = [original.token] * (2 if blocked else 1)

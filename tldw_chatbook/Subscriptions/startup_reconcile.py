@@ -76,6 +76,7 @@ __all__ = [
     "PriorProcessBoundary",
     "capture_prior_process_boundary",
     "fail_interrupted_watchlist_runs",
+    "latest_row_id",
     "reconcile_interrupted_subscription_work",
 ]
 
