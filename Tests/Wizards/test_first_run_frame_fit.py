@@ -11,9 +11,8 @@ hard-coded step list, so ADR-217's track changes keep these honest. The real
 app stylesheet and the wizard's own sheet load through ``WizardHost`` and the
 wizard's ``CSS_PATH``. Each test was RED on dev de1e1eca1b except the
 standing guards, which pass there by design: the 120x40 and 200x60 rows of
-the size matrix, Welcome at 100x30, the keyword guard, the 120x40 guard, the
-100x30 Summary guard and Provider's first paint at 100x30 (Implementation
-Notes record the failures).
+the size matrix, Welcome at 100x30, the keyword guard, the 120x40 guards and
+Provider's first paint at 100x30 (Implementation Notes record the failures).
 """
 
 from __future__ import annotations
@@ -245,19 +244,29 @@ def _assert_nav_on_screen(wizard: FirstRunSetupWizard, where: str) -> None:
         )
 
 
-def _summary_visible_lines(wizard: FirstRunSetupWizard, step) -> list[str]:
-    """The read-back lines whose first row is painted inside the viewport."""
+def _summary_visible_rows(wizard: FirstRunSetupWizard, step) -> list[str]:
+    """Every painted row of the read-back above the docked exits.
+
+    A long read-back line (Tools) wraps onto several rows; each counts here.
+    """
     rows = step.query_one("#setup-summary-rows", Static)
     actions = step.query_one(".setup-summary-actions")
     visible = _visible_region(rows)
     bottom = min(visible.bottom, actions.region.y)
     painted = _painted(wizard)
-    lines = []
-    for y in range(visible.y, bottom):
-        text = painted[y][rows.region.x : rows.region.right].strip()
-        if text.startswith(_GLYPHS):
-            lines.append(text)
-    return lines
+    return [
+        painted[y][rows.region.x : rows.region.right].strip()
+        for y in range(visible.y, bottom)
+    ]
+
+
+def _summary_visible_lines(wizard: FirstRunSetupWizard, step) -> list[str]:
+    """The read-back lines whose first row is painted inside the viewport."""
+    return [
+        text
+        for text in _summary_visible_rows(wizard, step)
+        if text.startswith(_GLYPHS)
+    ]
 
 
 def _summary_exits(step) -> list[Button]:
@@ -338,59 +347,90 @@ async def test_short_tier_header_keeps_the_step_name_and_every_attention_mark():
         assert step.region.y == 1, "the step viewport starts under the one header row"
 
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize("track", TRACKS)
-async def test_short_tier_summary_shows_eight_lines_attention_first_and_all_exits(
-    track,
-):
-    """AC#1: eight read-back lines, ✗/! first, five exits -- at 80x24."""
-    async with _opened(track, (80, 24)) as (pilot, wizard):
+@asynccontextmanager
+async def _summary_with_every_exit(
+    track: str, size: tuple[int, int]
+) -> AsyncIterator[tuple[FirstRunSetupWizard, Widget]]:
+    """The Summary at ``size``, its five exits asserted on screen."""
+    async with _opened(track, size) as (pilot, wizard):
         await _show(pilot, wizard, wizard_state.STEP_SUMMARY)
         _container, step = current_step(wizard)
         rows = step.query_one("#setup-summary-rows", Static)
         await wait_until(pilot, lambda: bool(str(rows.render()).strip()))
         await _settle(pilot)
+        exits = _summary_exits(step)
+        assert len(exits) == 5
+        for button in exits:
+            assert _fully_visible(button) and step.region.contains_region(
+                button.region
+            ), f"{size} {track}: {button.id} at {button.region} is not on screen"
+        lines = _summary_visible_lines(wizard, step)
+        # Provider's ✗ line is first in build order too, so this reads that
+        # the line shows, not the sort (test_summary_lines_put_attention_
+        # first_at_every_size pins the order).
+        assert lines and lines[0].startswith("✗ Provider"), lines
+        yield wizard, step
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("track", TRACKS)
+async def test_short_tier_summary_shows_eight_lines_and_all_exits(track):
+    """AC#1: eight read-back lines and all five exits -- at 80x24."""
+    async with _summary_with_every_exit(track, (80, 24)) as (wizard, step):
         visible = _summary_visible_lines(wizard, step)
         assert len(visible) >= 8, (
             f"{track}: only {len(visible)} read-back lines visible at 80x24: {visible}"
         )
-        assert visible[0].startswith("✗"), visible
-        exits = _summary_exits(step)
-        assert len(exits) == 5
-        for button in exits:
-            assert _fully_visible(button) and step.region.contains_region(
-                button.region
-            ), f"{track}: {button.id} at {button.region} is not on screen"
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("track", TRACKS)
-async def test_100x30_summary_keeps_its_first_attention_line_and_every_exit(track):
-    """Review r1 (F4): a standing guard at the top of the regular tier.
+async def test_100x30_summary_shows_eight_read_back_rows_and_all_exits(track):
+    """Review r2 (R2-4/F3, coordinator ruling C): the fit list at 100x30.
 
-    At 100x30 the Summary keeps its 3-row exits, so it shows only 2 (Quick)
-    or 5 (Full) read-back lines -- fewer than at 100x29, where the short tier
-    applies. That cliff at the 30-row boundary is left to g31's size matrix
-    (AC#16); what is pinned here is that the first line still needs
-    attention and every exit stays in view.
+    The regular tier kept the spaced exits there, so the Summary painted 2
+    (Quick) or 5 (Full) read-back rows -- against 14 at 100x29, in the short
+    tier. From 30 up to 40 rows the Summary is compact now: every row between
+    its defaults note and the exits is read-back. Counted in painted rows, as
+    the r2 live review measured: Quick's Tools line wraps onto five rows at
+    this width, so Quick shows six whole lines (eight need 18 step rows; the
+    regular frame leaves 15 -- Implementation Notes).
     """
-    async with _opened(track, (100, 30)) as (pilot, wizard):
+    async with _summary_with_every_exit(track, (100, 30)) as (wizard, step):
+        painted = _summary_visible_rows(wizard, step)
+        assert len(painted) >= 8 and all(painted), (
+            f"{track}: {len(painted)} read-back rows at 100x30, "
+            f"blank ones included: {painted}"
+        )
+        note = step.query_one("#setup-summary-defaults-note", Static)
+        rows = step.query_one("#setup-summary-rows", Static)
+        assert rows.region.y == note.region.bottom, (
+            f"{track}: a spacing row sits between the defaults note "
+            f"{note.region} and the read-back {rows.region}"
+        )
+        if track == wizard_state.TRACK_FULL:
+            lines = _summary_visible_lines(wizard, step)
+            assert len(lines) >= 8, f"only {len(lines)} lines at 100x30: {lines}"
+
+
+@pytest.mark.asyncio
+async def test_120x40_summary_exits_keep_their_spacing():
+    """Ruling C: the compact Summary stops below 40 rows; 120x40 is unchanged.
+
+    The exits stay two docked rows with a blank row under each, as on dev.
+    """
+    async with _opened(wizard_state.TRACK_QUICK, (120, 40)) as (pilot, wizard):
         await _show(pilot, wizard, wizard_state.STEP_SUMMARY)
         _container, step = current_step(wizard)
-        rows = step.query_one("#setup-summary-rows", Static)
-        await wait_until(pilot, lambda: bool(str(rows.render()).strip()))
-        await _settle(pilot)
-        visible = _summary_visible_lines(wizard, step)
-        assert visible and visible[0].startswith("✗"), (
-            f"{track}: the first visible read-back line at 100x30 is not the "
-            f"attention line: {visible}"
+        first = step.query_one("#setup-exit-library", Button)
+        second = step.query_one("#setup-exit-home", Button)
+        actions = step.query_one(".setup-summary-actions")
+        assert actions.styles.dock == "bottom"
+        assert second.region.y - first.region.y == 2, (first.region, second.region)
+        assert actions.region.bottom - second.region.bottom == 2, (
+            actions.region,
+            second.region,
         )
-        exits = _summary_exits(step)
-        assert len(exits) == 5
-        for button in exits:
-            assert _fully_visible(button) and step.region.contains_region(
-                button.region
-            ), f"{track}: {button.id} at {button.region} is not on screen"
 
 
 def test_attention_first_orders_x_then_bang_then_build_order():
