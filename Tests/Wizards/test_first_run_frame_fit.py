@@ -30,6 +30,7 @@ from textual.widgets import Button, Input, OptionList, Static
 from Tests.Wizards.provider_step_harness import (
     WizardHost,
     app_instance,
+    click_provider_row,
     current_step,
     key_input,
     pick_provider,
@@ -1168,6 +1169,34 @@ async def test_tall_tier_double_click_picks_the_provider_clicked(size, provider)
         assert choices.region.y == list_y, (
             f"{where}: the list moved from row {list_y} to {choices.region.y}"
         )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "size",
+    ((200, 66), (200, 67), (200, 68), (260, 70)),
+    ids=("200x66", "200x67", "200x68", "260x70"),
+)
+async def test_a_short_section_after_a_tall_one_leaves_no_scrollbar(size):
+    """Re-review 2, item 4 (M4): no scrollbar hysteresis on Provider.
+
+    Picking llama.cpp (whose section overflowed) and then BytePlus kept the
+    step's vertical scrollbar: BytePlus's key note wrapped to three lines in
+    the narrower step and the Authentication box's bottom row was clipped,
+    while rows below the panel sat empty. The tall tier's Provider step keeps
+    its scrollbar gutter now, so the width does not change with overflow.
+    """
+    async with _opened(
+        wizard_state.TRACK_QUICK, size, wizard_state.STEP_PROVIDER
+    ) as (pilot, wizard):
+        _container, step = current_step(wizard)
+        for provider in ("llama_cpp", "byteplus"):
+            await click_provider_row(pilot, step, f"provider-{provider}")
+            await _settle(pilot, rounds=10)
+        assert step.selected_provider_key == "byteplus"
+        where = f"{size[0]}x{size[1]} BytePlus after llama.cpp"
+        assert step.max_scroll_y == 0, f"{where}: the step overflows by {step.max_scroll_y}"
+        assert not step.show_vertical_scrollbar, f"{where}: a scrollbar is left showing"
 
 
 @pytest.mark.asyncio

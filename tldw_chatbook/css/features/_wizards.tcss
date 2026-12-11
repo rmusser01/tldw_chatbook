@@ -1743,6 +1743,14 @@ FirstRunSetupWizard.setup-frame-tall SetupStep {
     max-height: $ds-size-36;
     padding: $ds-space-1 $ds-space-2 $ds-space-0 $ds-space-2;
 }
+/* Re-review 2, item 4: Provider's sections differ in height, and a vertical
+   scrollbar that came with a tall one (llama.cpp) stayed after a short one
+   (BytePlus) replaced it: the narrower step wrapped the key note onto one
+   more row and clipped the Authentication box while the panel still had
+   room. A stable gutter keeps the step's width whatever it overflows. */
+FirstRunSetupWizard.setup-frame-tall ProviderStep {
+    scrollbar-gutter: stable;
+}
 /* The Model list grows from 7 rows to 18, which keeps the whole Model step
    (the list, the custom-model field and its notes) inside the 50-row panel.
    The provider list has no rule here: the tier module sizes it from the
