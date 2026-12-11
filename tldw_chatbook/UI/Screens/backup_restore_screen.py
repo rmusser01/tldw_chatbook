@@ -3,6 +3,7 @@
 import sqlite3
 from dataclasses import asdict
 from pathlib import Path
+from threading import Event
 from types import MappingProxyType
 
 from rich.text import Text
@@ -123,6 +124,10 @@ class BackupRestoreScreen(Screen):
         self._reviewed_restore_codes = ()
         # Their ticks, kept for the next rebuild of that list (review r2).
         self._reviewed_restore_ticks = frozenset()
+        # Code review item 5: the revision whose Review is still running, and
+        # the cancel its credential pass watches; _invalidate sets it.
+        self._restore_review_running = None
+        self._restore_review_cancel = None
         self._restore_retention_accepted = False
         # Personal Context locked cases ticked before Review's own list
         # replaced them (TASK-34100.16.1.3 review r1).
@@ -1600,6 +1605,16 @@ class BackupRestoreScreen(Screen):
 
     def _invalidate(self):
         self._revision += 1
+        if self._restore_review_cancel is not None:
+            # The Review this revision belonged to is void: stop its
+            # credential pass between copies (code review item 5).
+            self._restore_review_cancel.set()
+            self._restore_review_cancel = None
+            if self._restore_review_running is not None:
+                self.query_one("#backup-restore-preview", Static).update(
+                    "Stopped checking credentials because the form changed. "
+                    "Choose Review restore again."
+                )
         self._preview = self._reviewed = None
         self._fetch_removal = ()
         self.query_one("#backup-remove-plugin-downloads", Button).display = False
@@ -2588,6 +2603,10 @@ class BackupRestoreScreen(Screen):
     def _review_restore(self):
         if self._inspection_id is None:
             return
+        if self._restore_review_running == self._revision:
+            # Code review item 5: nothing changed since this Review started,
+            # and it is still running; a second one would only repeat it.
+            return
         data_groups = self.query_one(
             "#backup-restore-data", BackupDataGroupSelector
         ).selection()
@@ -2692,6 +2711,8 @@ class BackupRestoreScreen(Screen):
                 ),
             )
         self._invalidate()
+        cancel = self._restore_review_cancel = Event()
+        self._restore_review_running = self._revision
         self._preview_restore(
             self.app,
             self._revision,
@@ -2710,6 +2731,7 @@ class BackupRestoreScreen(Screen):
             ),
             data_groups,
             None if displayed_groups is None else tuple(sorted(displayed_groups)),
+            cancel=cancel,
         )
 
     @work(exclusive=True, thread=True, group="backup-restore-preview")
@@ -2726,6 +2748,40 @@ class BackupRestoreScreen(Screen):
         safety_scope,
         data_groups=None,
         displayed_groups=None,
+        cancel=None,
+    ):
+        try:
+            self._preview_restore_body(
+                app,
+                revision,
+                inspection,
+                mode,
+                destinations,
+                names,
+                target,
+                acknowledged,
+                safety_scope,
+                data_groups,
+                displayed_groups,
+                cancel,
+            )
+        finally:
+            self._deliver(app, self._restore_review_finished, revision)
+
+    def _preview_restore_body(
+        self,
+        app,
+        revision,
+        inspection,
+        mode,
+        destinations,
+        names,
+        target,
+        acknowledged,
+        safety_scope,
+        data_groups,
+        displayed_groups,
+        cancel,
     ):
         from tldw_chatbook.Plugins.backup import FetchRemovalRequired
 
@@ -2770,8 +2826,11 @@ class BackupRestoreScreen(Screen):
             if availability is not None and availability[0]:
                 # TASK-34100.16.1.3: what the safety copy cannot keep, found
                 # now, before Confirm writes any journal.
+                # Code review item 5: say so while the pass copies files,
+                # and let a voided Review stop it.
+                self._deliver(app, self._restore_review_checking, revision)
                 plan, credentials = self.service.review_restore_credentials(
-                    inspection, plan, **choices
+                    inspection, plan, cancel=cancel, **choices
                 )
                 availability = self.service.replacement_capability(plan)
                 if availability[0] and credentials.unavailable is None:
@@ -2797,6 +2856,22 @@ class BackupRestoreScreen(Screen):
             self._deliver(
                 app, self._restore_ready, revision, plan, None, availability, credentials
             )
+
+    def _restore_review_checking(self, revision):
+        """Show that Review is checking credentials (code review item 5)."""
+        if not self.is_mounted or revision != self._revision:
+            return
+        self.query_one("#backup-restore-preview", Static).update(
+            "Checking which credentials the safety copy can keep. Nothing is "
+            "changed: private copies of the files that hold credentials are read, "
+            "which can take a while for a large chat database. Editing the form "
+            "stops the check."
+        )
+
+    def _restore_review_finished(self, revision):
+        """Allow a new Review once this one has ended (code review item 5)."""
+        if self._restore_review_running == revision:
+            self._restore_review_running = None
 
     def _fetch_removal_ready(self, revision, members):
         """List newer plugin download folders and what removing them deletes."""

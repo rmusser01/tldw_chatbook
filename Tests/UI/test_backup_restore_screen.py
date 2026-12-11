@@ -742,7 +742,9 @@ async def test_retention_review_survives_target_omissions_only_for_same_selectio
                 monkeypatch.setattr(
                     screen,
                     "_preview_restore",
-                    lambda *args: acknowledged.append(args[7]),
+                    # The worker also takes its Review's cancel (code review
+                    # item 5, TASK-34100.16.1.3) as a keyword.
+                    lambda *args, **kwargs: acknowledged.append(args[7]),
                 )
                 review = screen._review_restore
             else:

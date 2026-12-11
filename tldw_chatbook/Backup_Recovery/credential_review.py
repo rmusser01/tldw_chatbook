@@ -379,6 +379,10 @@ def review_rollback_credentials(
                         else:
                             owners[item.owner].capture(item, path, cancel)
                         physical[key] = path
+        # Code review item 5: a Review the screen voided stops between copies
+        # and again here, before the credential pass reads the stage.
+        if cancel.is_set():
+            raise InterruptedError("cancelled")
         rebound = Inventory(
             tuple(
                 replace(item, path=staged_paths[item.logical_id]) for item in included

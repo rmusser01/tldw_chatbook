@@ -7,7 +7,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from dataclasses import replace as dc_replace
 from pathlib import Path
-from threading import Event, RLock
+from threading import Event, Lock, RLock
 from types import MappingProxyType
 from uuid import uuid4
 
@@ -642,6 +642,8 @@ class RecoveryService:
         # Review-time credential findings (TASK-34100.16.1.3), keyed by
         # ``_reviewed_plan_key``.
         self._credential_reviews = {}
+        # One credential pass at a time (code review item 5).
+        self._credential_review_lock = Lock()
 
     def _update(self, operation, **changes):
         with self._lock:
@@ -1024,45 +1026,54 @@ class RecoveryService:
         """
         from .credential_review import CredentialReview, review_rollback_credentials
 
-        with self._lock:
-            review = self._credential_reviews.get(_reviewed_plan_key(plan))
-        ran = review is None
-        if ran:
+        # Code review item 5: one pass at a time. The pass copies every
+        # credential-bearing original under a 60 s maintenance lease, so a
+        # second pass alongside it would only wait for that lease. A caller that
+        # arrives while the same plan is being checked waits, then reuses the
+        # result from the cache; one whose review was already cancelled (the
+        # screen voided it) runs nothing.
+        with self._credential_review_lock:
+            if cancel is not None and cancel.is_set():
+                raise InterruptedError("cancelled")
             with self._lock:
-                work, _ = self._workspaces[inspection_id]
-            try:
-                review = review_rollback_credentials(
-                    plan, staging_parent=work, cancel=cancel
-                )
-            except InterruptedError:
-                raise
-            except Exception as error:  # noqa: BLE001 - only a bounded code leaves
-                # The pass needs a discoverable profile: a damaged config
-                # (which Replace may still recover) cannot be discovered.
-                # Review goes on, and the safety copy's own check remains the
-                # backstop.
-                review = CredentialReview((), unavailable=self.issue_code(error))
-        acknowledged = tuple(
-            sorted({*plan.acknowledged_credential_issues, *review.settled})
-        )
-        refreshed = plan
-        if ran or acknowledged != plan.acknowledged_credential_issues:
-            refreshed = self.preview_restore(
-                inspection_id,
-                **{**choices, "acknowledged_credential_issues": acknowledged},
+                review = self._credential_reviews.get(_reviewed_plan_key(plan))
+            ran = review is None
+            if ran:
+                with self._lock:
+                    work, _ = self._workspaces[inspection_id]
+                try:
+                    review = review_rollback_credentials(
+                        plan, staging_parent=work, cancel=cancel
+                    )
+                except InterruptedError:
+                    raise
+                except Exception as error:  # noqa: BLE001 - only a bounded code leaves
+                    # The pass needs a discoverable profile: a damaged config
+                    # (which Replace may still recover) cannot be discovered.
+                    # Review goes on, and the safety copy's own check remains the
+                    # backstop.
+                    review = CredentialReview((), unavailable=self.issue_code(error))
+            acknowledged = tuple(
+                sorted({*plan.acknowledged_credential_issues, *review.settled})
             )
-            if (
-                dc_replace(
-                    refreshed,
-                    target_fingerprint=plan.target_fingerprint,
-                    acknowledged_credential_issues=plan.acknowledged_credential_issues,
+            refreshed = plan
+            if ran or acknowledged != plan.acknowledged_credential_issues:
+                refreshed = self.preview_restore(
+                    inspection_id,
+                    **{**choices, "acknowledged_credential_issues": acknowledged},
                 )
-                != plan
-            ):
-                raise ValueError("target_changed")
-        if ran and review.unavailable is None:
-            with self._lock:
-                self._credential_reviews[_reviewed_plan_key(refreshed)] = review
+                if (
+                    dc_replace(
+                        refreshed,
+                        target_fingerprint=plan.target_fingerprint,
+                        acknowledged_credential_issues=plan.acknowledged_credential_issues,
+                    )
+                    != plan
+                ):
+                    raise ValueError("target_changed")
+            if ran and review.unavailable is None:
+                with self._lock:
+                    self._credential_reviews[_reviewed_plan_key(refreshed)] = review
         return refreshed, review
 
     def preview_restore(self, inspection_id, **choices):
