@@ -614,37 +614,79 @@ async def test_nonpromoted_attachment_turn_releases_before_actual_next_queue_cus
 @pytest.mark.asyncio
 @pytest.mark.parametrize("replacement", ["different-store", "same-store-same-id"])
 async def test_already_recorded_recovery_cannot_restore_into_a_successor_session(
-    replacement,
+    replacement, monkeypatch
 ):
+    from Tests.Chat.test_console_prompt_queue_coordinator import SequencedGateway
+    from tldw_chatbook.Chat import console_plugin_context
+
     runtime, store, session, request = _case()
-    attachment = _attachment("captured-attachment")
+    controller = ConsoleChatController(store=store, provider_gateway=SequencedGateway())
+    bind_runtime_app(controller, runtime)
+    runtime.set_chat_controller(controller)
+    attachment = PendingAttachment(
+        "/captured-attachment",
+        "captured.png",
+        "image",
+        "attachment",
+        data=b"processed-image",
+        mime_type="image/png",
+    )
     assert store.add_pending_attachment(session.id, attachment)
-    request = replace(request, attachment_ids=(attachment.attachment_id,))
-    turn_id = runtime.accept_turn(request)
-    await _cancel_custody(runtime)
-    entry = runtime.recoveries_for_session(session.id)[0]
-    # 11d71e5db5 (TASK-39147): cancelled before its physical admission, the
-    # turn leaves its attachment in the original tray and records none.
-    assert entry.turn_id == turn_id and entry.draft == request.draft
-    assert entry.attachments == ()
-    assert store.pending_attachments(session.id)[0] is attachment
-    if replacement == "different-store":
-        successor_store = ConsoleChatStore()
-        successor_store.create_session(session_id=session.id, ephemeral=True)
-        runtime.set_chat_store(successor_store)
-    else:
-        store.close_session(session.id)
-        store.create_session(session_id=session.id, ephemeral=True)
-        successor_store = store
-    successor_attachment = _attachment("successor-attachment")
-    assert successor_store.add_pending_attachment(session.id, successor_attachment)
-    assert runtime.recoveries_for_session(session.id) == ()
-    with pytest.raises(RuntimeError, match="owner changed"):
-        runtime.restore_turn_recovery(turn_id)
-    assert runtime._turn_recoveries[turn_id] is entry
-    assert successor_store.session_draft(session.id) == ""
-    assert successor_store.pending_attachments(session.id) == [successor_attachment]
-    assert successor_store.pending_attachments(session.id)[0] is successor_attachment
+    request = replace(
+        request,
+        attachment_ids=(attachment.attachment_id,),
+        configuration=ConsoleTurnConfigurationSnapshot.capture(
+            session_id=session.id,
+            provider_selection=ConsoleProviderSelection(
+                provider="llama_cpp", explicit_model="test-model"
+            ),
+            capabilities={"vision": True, "max_history_images": 1},
+        ),
+    )
+    # 11d71e5db5 (TASK-39147) moves the attachment at physical admission, not
+    # at accept. Hold the send just after that admission so the cancelled turn
+    # records the transferred attachment, which Restore must not leak into a
+    # successor's tray.
+    admitted, hold = asyncio.Event(), asyncio.Event()
+    original_references = console_plugin_context._prepare_native_references
+
+    async def held_after_admission(*args, **kwargs):
+        admitted.set()
+        await hold.wait()
+        return await original_references(*args, **kwargs)
+
+    monkeypatch.setattr(
+        console_plugin_context, "_prepare_native_references", held_after_admission
+    )
+    try:
+        turn_id = runtime.accept_turn(request)
+        await asyncio.wait_for(admitted.wait(), 5)
+        assert store.pending_attachments(session.id) == []
+        await _cancel_custody(runtime)
+        entry = runtime.recoveries_for_session(session.id)[0]
+        assert entry.turn_id == turn_id and entry.draft == request.draft
+        assert len(entry.attachments) == 1
+        assert entry.attachments[0].attachment_id == attachment.attachment_id
+        if replacement == "different-store":
+            successor_store = ConsoleChatStore()
+            successor_store.create_session(session_id=session.id, ephemeral=True)
+            runtime.set_chat_store(successor_store)
+        else:
+            store.close_session(session.id)
+            store.create_session(session_id=session.id, ephemeral=True)
+            successor_store = store
+        successor_attachment = _attachment("successor-attachment")
+        assert successor_store.add_pending_attachment(session.id, successor_attachment)
+        assert runtime.recoveries_for_session(session.id) == ()
+        with pytest.raises(RuntimeError, match="owner changed"):
+            runtime.restore_turn_recovery(turn_id)
+        assert runtime._turn_recoveries[turn_id] is entry
+        assert successor_store.session_draft(session.id) == ""
+        assert successor_store.pending_attachments(session.id) == [successor_attachment]
+        assert successor_store.pending_attachments(session.id)[0] is successor_attachment
+    finally:
+        hold.set()
+        await _retire(runtime)
 
 
 @pytest.mark.asyncio
