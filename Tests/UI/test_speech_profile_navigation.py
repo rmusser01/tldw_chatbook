@@ -49,6 +49,7 @@ def test_voice_profiles_action_never_opens_blend_editor() -> None:
     assert target.view == "profiles"
     assert target.provider_id is None
     assert target.label == "Voice Profiles"
+    assert target.returns_to_origin is True
 
 
 def test_voice_mixer_is_labeled_and_scoped_to_kokoro() -> None:
@@ -59,6 +60,8 @@ def test_voice_mixer_is_labeled_and_scoped_to_kokoro() -> None:
     assert target.view == "blends"
     assert target.provider_id == "kokoro"
     assert target.label == "Voice Mixer"
+    # An ordinary view with its own rail row: no Back, no kept origin.
+    assert target.returns_to_origin is False
 
 
 @pytest.fixture(autouse=True)
