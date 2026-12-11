@@ -115,7 +115,13 @@ class ReadingHome(uvicorn.Server):
 
 if __name__ == "__main__":
     snapshot_runtime(Path(sys.argv[1]), Path.cwd() / "source")
-    configure_home(Path(os.environ["TLDW_CONFIG_FILE"]), tuple(sys.argv[2:]))
+    routes = list(sys.argv[2:])
+    if "--notes-ledger" in routes:
+        from binary_companion_home import provision_notes_ledger
+
+        routes.remove("--notes-ledger")
+        provision_notes_ledger(Path.cwd())
+    configure_home(Path(os.environ["TLDW_CONFIG_FILE"]), tuple(routes))
     ReadingHome(
         uvicorn.Config(
             "tldw_Server_API.app.main:app",

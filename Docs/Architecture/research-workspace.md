@@ -19,7 +19,7 @@ The shell destination id is `research`, but its **primary route is `research_wor
 | Quick notes | `Research_Workspace/quick_notes.py` | save requests with app-minted operation ids, receipt validation at the authority boundary, provenance-as-keywords encoding, conflict errors |
 | Presentation | `Research_Workspace/overlay_store.py`, `paste_staging.py`, `layout_state.py`, `source_urls.py` | per-user overlay JSON (folders/annotations/pane prefs); private paste staging (2 MiB/artifact, 100 artifacts); pane layout; http/https-only URL admission |
 | Runs engine | `Research_Interop/` | `LocalResearchService` (SQLite sessions/runs/events/artifacts/checkpoints; lease + fencing per ADR-070), `LocalResearchEngine` (phases planning→collecting→synthesizing→packaging; reuses the deep-search pipeline), `ResearchScopeService` (LOCAL\|SERVER routing on a single-worker executor to preserve read-check-write ordering), budget ledger, chat handoff |
-| Persistence | `DB/Workspace_DB.py` (schema v8; `research_source_operations` + quick-note receipts), `DB/ChaChaNotes_DB.py` (`research_quick_note_owner_proofs`, local-only) | see below |
+| Persistence | `DB/Workspace_DB.py` (schema v13; `research_source_operations` + quick-note receipts), `DB/ChaChaNotes_DB.py` (`research_quick_note_owner_proofs`, local-only) | see below |
 | Wiring | `app_service_wiring.py`, `app.py`, `app_ingest_queue.py` | research service wiring; screen late-binding of both ports; held ingest dispatch/retry/reconcile helpers |
 
 ## Source admission (dataflow)
@@ -38,6 +38,8 @@ Startup reconciliation fans out three workers: held-job linking/dispatch, associ
 ## Quick notes (write path)
 
 Local saves hold a note-write lock, reconcile receipts first, then write through the notes scope with provenance encoded as base64 keywords. The receipt machine walks `pending → owner_committed → projection_committed` (+ `blocked`), each transition revision-checked and CHECK-floored. Owner proofs (64-hex) live in a **deliberately local-only** ChaChaNotes table with no sync/FTS/export triggers; legacy `research-receipt-proof:` keywords are filtered from visible tags forever. Stale optimistic updates raise a conflict error surfaced as a modal; a dirty editor on owner switch flushes first, with a recovery modal (retry/discard/cancel — cancel keeps the draft and blocks the switch).
+
+WorkspaceDB v13 journals incoming Quick Note membership and metadata against the enrolled Notes and workspace identities. The Notes database owns the text. The server editor links its native workspace row to the canonical Note and exposes a versioned unlink. A stale request returns a conflict and leaves the link intact. [Workspace sync](../Development/Owned-workspace-sync.md#research-quick-notes)
 
 ## Runs lifecycle
 

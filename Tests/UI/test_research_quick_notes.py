@@ -420,6 +420,8 @@ async def test_server_delete_is_visible_disabled_with_exact_owner_reason() -> No
     async with app.run_test(size=(72, 44)) as pilot:
         await pilot.pause()
         section = app.screen.query_one(ResearchQuickNotesSection)
+        section.sync_workspace(SERVER_REF)
+        section.sync_note(note(SERVER_REF))
         capability = ResearchCapability(
             False,
             "version_precondition_unavailable",
@@ -429,11 +431,15 @@ async def test_server_delete_is_visible_disabled_with_exact_owner_reason() -> No
         section.sync_capabilities({"delete_note": capability})
 
         delete = section.query_one("#research-quick-note-delete", Button)
-        assert delete.disabled
+        assert delete.disabled and str(delete.label) == "Remove link"
         assert "version check" in str(delete.tooltip)
         assert "version check" in str(
             section.query_one("#research-quick-note-owner-limits", Static).render()
         )
+        section.sync_capabilities(
+            {"delete_note": ResearchCapability(True, "available", "Remove link", "notes")}
+        )
+        assert not delete.disabled and str(delete.label) == "Remove link"
 
 
 @pytest.mark.asyncio

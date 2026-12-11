@@ -20,6 +20,14 @@ def research_source_migration() -> tuple[str, ...]:
     )
 
 
+def research_quick_note_migration() -> tuple[str, ...]:
+    """Read the installed Quick Note relation and apply journal declarations."""
+    return _migration(
+        Path(__file__).with_name("migrations")
+        / "workspaces_v12_to_v13_research_quick_note_sync.sql"
+    )
+
+
 def _migration(sql: Path) -> tuple[str, ...]:
     return tuple(
         part.strip().removesuffix(";")

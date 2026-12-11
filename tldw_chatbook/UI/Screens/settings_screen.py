@@ -19110,12 +19110,14 @@ class SettingsScreen(BaseAppScreen):
                         with Horizontal(classes="settings-action-row"):
                             yield Button("Prompts and recipes…", id="settings-prompts")
                             yield Button("Review prompt changes…", id="settings-prompts-review")
-                        with Horizontal(classes="settings-action-row"):
-                            yield Button("Owned workspaces…", id="settings-owned-workspaces")
-                            yield Button("Review workspace changes…", id="settings-owned-workspaces-review")
-                        with Horizontal(classes="settings-action-row"):
-                            yield Button("Research workspace sources…", id="settings-research-workspace-sources")
-                            yield Button("Review source changes…", id="settings-research-workspace-sources-review")
+                        for subject, key, review in (
+                            ("Owned workspaces", "owned-workspaces", "workspace"),
+                            ("Research workspace sources", "research-workspace-sources", "source"),
+                            ("Research Quick Notes", "research-quick-notes", "Quick Note"),
+                        ):
+                            with Horizontal(classes="settings-action-row"):
+                                yield Button(f"{subject}…", id=f"settings-{key}", classes="workspace-sync-action")
+                                yield Button(f"Review {review} changes…", id=f"settings-{key}-review", classes="workspace-sync-action")
             with Collapsible(
                 title="Advanced / Diagnostics",
                 collapsed=self._overview_sync_details_collapsed,
@@ -26931,10 +26933,7 @@ class SettingsScreen(BaseAppScreen):
     @on(Button.Pressed, "#settings-personal-collections-review")
     @on(Button.Pressed, "#settings-prompts")
     @on(Button.Pressed, "#settings-prompts-review")
-    @on(Button.Pressed, "#settings-research-workspace-sources")
-    @on(Button.Pressed, "#settings-research-workspace-sources-review")
-    @on(Button.Pressed, "#settings-owned-workspaces")
-    @on(Button.Pressed, "#settings-owned-workspaces-review")
+    @on(Button.Pressed, ".workspace-sync-action")
     def handle_reading_bookmarks(self, event: Button.Pressed) -> None:
         event.stop()
         self._prepare_reading_bookmarks(event.button.id.removeprefix("settings-").removeprefix("reading-"))
