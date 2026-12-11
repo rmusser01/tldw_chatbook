@@ -17,6 +17,7 @@ Provider's first paint at 100x30 (Implementation Notes record the failures).
 
 from __future__ import annotations
 
+import asyncio
 from contextlib import asynccontextmanager
 from typing import AsyncIterator
 
@@ -906,6 +907,39 @@ async def test_back_to_provider_shows_the_picked_providers_row():
         await _show(pilot, wizard, wizard_state.STEP_PROVIDER)
         assert isinstance(wizard.app.focused, ProviderChoiceList)
         _assert_focus_visible(wizard, "100x30 Back to Provider with OpenAI picked")
+
+
+@pytest.mark.asyncio
+async def test_the_step_change_reveal_outlasts_a_slow_tracker_recompose(monkeypatch):
+    """Re-review item 2: the reveal waits for the layout, however long.
+
+    The step-change reveal polled 25 times, 20 ms apart, for the new step's
+    layout. A tracker recompose that held ``App.batch_update`` for 0.7 s
+    outlasted that, and the poll gave up silently with the Model custom
+    field outside the step -- the original bug. The reveal now waits on the
+    screen's ``screen_layout_refresh_signal``, which Textual publishes at
+    the end of every layout refresh.
+    """
+    from tldw_chatbook.UI.Wizards.FirstRunSetupWizard import SetupWizardProgress
+
+    original = SetupWizardProgress.recompose
+
+    async def slow_recompose(self):
+        async with self.batch():
+            await asyncio.sleep(0.7)
+        await original(self)
+
+    monkeypatch.setattr(SetupWizardProgress, "recompose", slow_recompose)
+    async with _opened(wizard_state.TRACK_QUICK, (80, 14)) as (pilot, wizard):
+        container = wizard.query_one(SetupWizardContainer)
+        for step_id in (wizard_state.STEP_PROVIDER, wizard_state.STEP_MODEL):
+            container.show_step(container._step_index_for_id(step_id))
+            await wait_for_step(pilot, wizard, step_id)
+            for _ in range(60):  # 1.2 s: well past the held batch
+                await pilot.pause(0.02)
+        focused = wizard.app.focused
+        assert isinstance(focused, Input) and focused.id == "setup-model-custom"
+        _assert_focus_visible(wizard, "80x14 Model after a 0.7 s tracker batch")
 
 
 # -- AC#3: one bottom row --------------------------------------------------
