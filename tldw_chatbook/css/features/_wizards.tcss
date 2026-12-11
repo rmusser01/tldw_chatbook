@@ -1734,13 +1734,12 @@ FirstRunSetupWizard.setup-frame-tall SetupStep {
     max-height: $ds-size-36;
     padding: $ds-space-1 $ds-space-2 $ds-space-0 $ds-space-2;
 }
-/* 18 rows: the most a list can take while the whole Provider step (heading
-   to the Authentication box, a cloud provider picked) or Model step fits
-   the capped panel's 35-36-row step. The provider list's regular 40vh would
-   reach 24-28 rows at 60-70 rows and push the key field out of the panel. */
+/* The Model list grows from 7 rows to 18, which keeps the whole Model step
+   (the list, the custom-model field and its notes) inside the 50-row panel.
+   The provider list has no rule here: the tier module sizes it from the
+   step's leftover rows, never shorter than its regular 40vh, and lets the
+   Provider panel grow past 50 rows by what that needs (review r2,
+   coordinator ruling A). */
 FirstRunSetupWizard.setup-frame-tall SetupRadioSet {
     max-height: $ds-size-18;
-}
-FirstRunSetupWizard.setup-frame-tall ProviderChoiceList {
-    max-height: $ds-size-18 !important;
 }
