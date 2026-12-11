@@ -1809,10 +1809,14 @@ _BUDGETS: dict[str, tuple[str, int, int]] = {
     #: reveal (the batch-settle re-read scrolled 100x30 back to the path
     #: field), and leaving Import pays the rail re-read a batch held back:
     #: +12 lines, methods unchanged.
+    #: 2026-12-11, TASK-34000.33 PR #4085 CI (same owner decision): the
+    #: recompose focus seam hands a busy Import form's owed control back
+    #: instead of the rail (the post-submit focus loss): +8 lines, methods
+    #: unchanged.
     #: Rebased onto dev 439c790c03 (dev's row 33648/1318,
-    #: file 33648 lines / 1318 methods): 33667 lines, 1318
+    #: file 33648 lines / 1318 methods): 33675 lines, 1318
     #: methods (measured).
-    "tldw_chatbook/UI/Screens/library_screen.py": ("LibraryScreen", 33667, 1318),
+    "tldw_chatbook/UI/Screens/library_screen.py": ("LibraryScreen", 33675, 1318),
 }
 
 # Retired 2026-09-19 (core-review TASK-32809.1). This was a one-time guard

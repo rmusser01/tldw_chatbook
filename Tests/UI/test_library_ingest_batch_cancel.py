@@ -520,16 +520,16 @@ async def _import_the_folder(screen, pilot, folder) -> None:
 async def _focus_left_in_the_path_field(screen, pilot) -> None:
     """The state AC#5 starts from: focus still in the path field after Enter.
 
-    Usually the import leaves it there. A separate, pre-existing defect --
-    the submit's plain screen recompose can hand focus to the rail when its
-    restore runs before the Import canvas is focusable (2 of 12 CI-shaped
-    runs on 8552819620 with a 120-file batch) -- is not what these pins
-    measure, so the user's state is put back here rather than failing on it.
+    Waited for, never repaired: the submit's busy recompose used to hand
+    focus to the rail (PR #4085 CI); that is fixed at the root and pinned by
+    ``test_focus_returns_to_the_path_field_after_a_slow_submit_check``.
     """
-    if getattr(screen.focused, "id", None) != "library-ingest-path":
-        screen.query_one("#library-ingest-path").focus()
-        await pilot.pause(0.2)
-    assert getattr(screen.focused, "id", None) == "library-ingest-path"
+    await _wait_for_condition(
+        pilot,
+        lambda: getattr(screen.focused, "id", None) == "library-ingest-path",
+        timeout=10.0,
+        message=lambda: f"after the submit focus is on {getattr(screen.focused, 'id', None)!r}",
+    )
 
 
 async def test_at_100x30_the_scrolled_queue_holds_with_focus_left_in_the_path_field(
@@ -1442,5 +1442,52 @@ async def test_leaving_import_mid_batch_pays_the_held_back_rail_read_at_once(
         await _wait_for_condition(
             pilot, lambda: bool(reads), timeout=10.0,
             message="leaving Import did not pay the held-back rail re-read",
+        )
+
+
+@pytest.mark.parametrize("size", SIZES)
+async def test_focus_returns_to_the_path_field_after_a_slow_submit_check(
+    tmp_path, monkeypatch, size
+):
+    """PR #4085 CI (and live r5 on a 300-file submit): after Enter imports a
+    folder, focus belongs back in the path field -- the AC#5 keyboard route
+    starts there, and from the rail Tab never reaches the Import controls.
+    The submit's readiness check walks the whole folder while the form shows
+    "busy" (its controls disabled); the busy recompose's focus restore found
+    the path field disabled and fell back to the first control in the
+    content, the rail's collapse button, which the next recompose then
+    restored. Slowing that check makes it deterministic. RED on 37613baaeb:
+    focus ended on 'library-rail-collapse'."""
+    from tldw_chatbook.UI.Screens import library_screen as screen_module
+
+    folder, app, host = await _importing_folder(tmp_path, monkeypatch, size, files=12)
+    real_analyze = screen_module.analyze_path
+    async with host.run_test(size=size) as pilot:
+        screen = _active_library_screen(host)
+        await _wait_for_library_shell(screen, pilot)
+        await _wait_for_selector(screen, pilot, "#library-ingest-path")
+        await _type_path(screen, pilot, str(folder))
+        await pilot.press("enter")
+        await _wait_for_condition(
+            pilot,
+            lambda: getattr(screen._ingest_state.form.preflight, "source_is_folder", False),
+            timeout=10.0, message="the folder was never checked",
+        )
+        await pilot.pause(0.3)
+
+        def slow_analyze(*args, **kwargs):
+            time.sleep(1.5)  # a large folder's walk, on the readiness worker
+            return real_analyze(*args, **kwargs)
+
+        monkeypatch.setattr(screen_module, "analyze_path", slow_analyze)
+        await pilot.press("enter")
+        await _wait_for_selector(screen, pilot, BUTTON)
+        await _wait_for_condition(
+            pilot, lambda: not screen._library_external_submit_busy, timeout=15.0,
+            message="the submit's readiness check never finished",
+        )
+        await pilot.pause(1.0)
+        assert getattr(screen.focused, "id", None) == "library-ingest-path", (
+            f"after the submit focus landed on {getattr(screen.focused, 'id', None)!r}"
         )
 

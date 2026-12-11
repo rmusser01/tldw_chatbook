@@ -8246,6 +8246,10 @@ class LibraryScreen(BaseAppScreen):
         """
         if self._library_selected_row_id == LIBRARY_ROW_BROWSE_MEDIA:
             return self._capture_library_media_focus_identity()
+        if self._library_selected_row_id == LIBRARY_ROW_INGEST_MEDIA:
+            owed = self._ingest_controller._library_ingest_focus_identity()
+            if owed is not None:
+                return owed
         return super()._focus_identity_for_recompose()
 
     def restore_focus_after_recompose(self, previous: str | None) -> None:
@@ -8285,6 +8289,10 @@ class LibraryScreen(BaseAppScreen):
             return
         if self._library_selected_row_id == LIBRARY_ROW_BROWSE_MEDIA:
             self._restore_library_media_focus(previous)
+        if self._library_selected_row_id == LIBRARY_ROW_INGEST_MEDIA and (
+            self._ingest_controller._hold_library_ingest_focus_while_busy(previous)
+        ):
+            return
         super().restore_focus_after_recompose(previous)
 
     def _library_focus_channel_owns_this_window(self) -> bool:

@@ -1415,6 +1415,58 @@ class LibraryIngestController:
             ):
                 self._sync_library_landing_lifecycle_presentation()
 
+    #: The Import control focus belongs on, held while the form is busy.
+    _library_ingest_focus_owed: str | None = None
+
+    def _hold_library_ingest_focus_while_busy(self, previous: str | None) -> bool:
+        """Keep focus's place on a busy Import form instead of the rail.
+
+        TASK-34000.33 (PR #4085 CI; live r5 on a 300-file submit). After
+        Enter imports a folder, the readiness check walks it while the form
+        is busy (its controls disabled). A whole-screen recompose's restore
+        found the path field disabled and fell back to the first control in
+        the content -- the rail's collapse button -- which the next recompose
+        then restored, and from the rail Tab never reaches the Import form.
+        Instead the control is owed: nothing takes focus while the form is
+        busy, and the recompose that ends the busy state restores it.
+
+        Args:
+            previous: The identity the screen's recompose captured.
+
+        Returns:
+            True when the restore is held for the busy form.
+        """
+        screen = self._screen
+        focused = screen.focused
+        if previous is None or (focused is not None and focused.is_attached):
+            return False
+        try:
+            target = screen.query_one(previous)
+        except QueryError:
+            return False
+        if target.focusable:
+            self._library_ingest_focus_owed = None
+            return False
+        canvas = next(iter(screen.query(LibraryIngestCanvas)), None)
+        if (
+            canvas is None
+            or canvas not in target.ancestors
+            or not getattr(canvas, "external_busy", False)
+        ):
+            return False
+        self._library_ingest_focus_owed = previous
+        return True
+
+    def _library_ingest_focus_identity(self) -> str | None:
+        """The owed Import control, while nothing else has taken focus.
+
+        A newer focus choice drops it: the user's own move wins.
+        """
+        if self._library_ingest_focus_owed is not None and self._screen.focused is None:
+            return self._library_ingest_focus_owed
+        self._library_ingest_focus_owed = None
+        return None
+
     def _pay_library_ingest_snapshot_if_owed(self) -> None:
         """Run the rail re-read an Import batch held back, once.
 

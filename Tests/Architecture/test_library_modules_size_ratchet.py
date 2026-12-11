@@ -347,7 +347,10 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-11, TASK-34000.33 review round 5 M3 (same owner decision): the
     # held-back rail re-read is paid by one method, also on leaving Import:
     # 3426 -> 3436 (measured).
-    "tldw_chatbook/UI/Library_Modules/library_ingest_controller.py": 3436,
+    # 2026-12-11, TASK-34000.33 PR #4085 CI (same owner decision): a busy
+    # Import form holds focus's place for the recompose that ends the busy
+    # state, instead of the rail taking it: 3436 -> 3488 (measured).
+    "tldw_chatbook/UI/Library_Modules/library_ingest_controller.py": 3488,
     # Re-pinned to the measured value 2026-09-19 by the core-review ratchet
     # re-baseline (TASK-32809.1), which SUPERSEDES the prior Library-wave
     # stance of holding this row at 371. That stance was correct FOR A
