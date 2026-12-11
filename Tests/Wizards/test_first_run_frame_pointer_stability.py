@@ -401,3 +401,80 @@ async def test_providers_computed_head_is_the_head_laid_out(width, monkeypatch):
         assert computed == laid_out, (
             f"{width} columns, banner shown: head {computed} computed, {laid_out} laid out"
         )
+
+
+# -- TASK-34100.12.6: a found engine's row, below about 80 rows ---------------
+
+
+async def _double_click_the_found_engine(size: tuple[int, int], monkeypatch) -> None:
+    """Double-click llama.cpp's row with llama.cpp found running; assert the pick."""
+    found = DiscoveredLocalServer("llama_cpp", "http://127.0.0.1:9099", ("qwen",))
+
+    async def one_server(_config, **_kwargs):
+        return (found,)
+
+    monkeypatch.setattr(local_server_discovery, "discover_local_servers", one_server)
+    wizard = _opened_on(wizard_state.STEP_PROVIDER)
+    app = WizardHost(wizard)
+    async with app.run_test(size=size) as pilot:
+        await wait_for_step(pilot, wizard, wizard_state.STEP_PROVIDER)
+        _container, step = current_step(wizard)
+        choices = provider_list(step)
+        await wait_until(
+            pilot,
+            lambda: any(
+                str(choices.get_option_at_index(index).id) == "found-0"
+                for index in range(choices.option_count)
+            ),
+        )
+        await _settle(pilot, rounds=20)
+        x = choices.content_region.x + 4
+        first = _row_y(choices, "provider-llama_cpp")
+        await pilot.click(offset=(x, first))
+        await pilot.pause(DOUBLE_CLICK_GAP)
+        second = _row_y(choices, "provider-llama_cpp")
+        await pilot.click(offset=(x, first))
+        await _settle(pilot)
+        banner = step.query_one("#setup-provider-detected")
+        assert (second, step.selected_provider_key) == (first, "llama_cpp"), (
+            f"{size[0]}x{size[1]}: the first click moved llama.cpp's row {first} -> "
+            f"{second}; the double-click picked {step.selected_provider_key!r}"
+        )
+        assert banner.display, "precondition: the found-engine banner shows"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("size", ((200, 80), (220, 100)), ids=lambda size: f"{size[0]}x{size[1]}")
+async def test_double_clicking_a_found_engines_row_picks_it_from_80_rows(size, monkeypatch):
+    """Re-review 3, item 4: the found-engine banner does not move the list here.
+
+    Picking a server found running shows a two-row "✓ Using the … server
+    found at …" banner above the list. From about 80 rows Provider's top
+    counts it and moves up by those rows, so the list stays where it was
+    and a double-click on the row picks it.
+    """
+    await _double_click_the_found_engine(size, monkeypatch)
+
+
+@pytest.mark.asyncio
+@pytest.mark.xfail(
+    strict=True,
+    reason=(
+        "TASK-34100.12.6: picking a server found running shows the 2-row "
+        "'✓ Using the … server found at …' banner above the list; below about "
+        "80 rows Provider's top is already row 0, so the list moves down under "
+        "the second click"
+    ),
+)
+@pytest.mark.parametrize("size", ((200, 60), (200, 70)), ids=lambda size: f"{size[0]}x{size[1]}")
+async def test_double_clicking_a_found_engines_row_picks_it(size, monkeypatch):
+    """TASK-34100.12.6 (re-review 3, items 4-5): RED until that task lands.
+
+    With llama.cpp found running at 127.0.0.1:9099, a double-click on its
+    provider row picks Anthropic instead (Ollama at 79 rows): the first
+    click shows the found-engine banner above the list, and with Provider's
+    top already at row 0 the list moves down two rows. Dev misfires the same
+    way at these sizes. Remove the xfail mark when the task lands; strict,
+    so an unannounced fix fails here.
+    """
+    await _double_click_the_found_engine(size, monkeypatch)
