@@ -67,6 +67,50 @@ def test_the_app_registers_the_setup_provider_through_a_factory():
     assert issubclass(SetupWizardProvider, Provider)
 
 
+def _hit_owner(command: object) -> type:
+    """The class of the provider whose bound handler a palette hit calls."""
+    func = getattr(command, "func", command)  # a functools.partial, or not
+    return type(getattr(func, "__self__", None))
+
+
+async def test_textuals_palette_loads_the_factory_and_finds_the_setup_command():
+    """Review g08-r1 F3: drive Textual's own CommandPalette over
+    ``TldwCli.COMMANDS``, so its lazy-provider path (a callable in COMMANDS)
+    turns the factory into the provider, rather than a test calling it."""
+    from textual.app import App
+    from textual.command import CommandList, CommandPalette
+
+    from tldw_chatbook.app import SetupWizardProvider, TldwCli
+
+    class _PaletteHost(App):
+        COMMANDS = TldwCli.COMMANDS
+
+    app = _PaletteHost()
+    async with app.run_test(size=(120, 40)) as pilot:
+        app.action_command_palette()
+        await pilot.pause()
+        palette = app.screen
+        assert isinstance(palette, CommandPalette)
+        assert SetupWizardProvider in palette._provider_classes
+
+        await pilot.press(*"run setup wizard")
+        setup_hits: list[str] = []
+        for _ in range(200):  # the search runs in a worker; poll up to ~10 s
+            await pilot.pause(0.05)
+            commands = palette.query_one(CommandList)
+            setup_hits = [
+                str(option.hit.text)
+                for option in (
+                    commands.get_option_at_index(index)
+                    for index in range(commands.option_count)
+                )
+                if _hit_owner(option.hit.command) is SetupWizardProvider
+            ]
+            if setup_hits:
+                break
+        assert setup_hits == ["Setup: Run setup wizard…"]
+
+
 def test_the_provider_lives_in_its_own_setup_palette_module():
     from tldw_chatbook import app_command_providers
 
