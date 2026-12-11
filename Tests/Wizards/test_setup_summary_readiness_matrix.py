@@ -166,15 +166,50 @@ def _summary(config: dict, environ: dict[str, str]) -> tuple[bool, bool]:
 @pytest.mark.parametrize("provider", CATALOG)
 def test_the_summary_equals_readiness_for_every_catalog_provider(provider):
     mismatches = []
+    verdicts = set()
     for shape in SHAPES:
         config, environ = _shape(provider, shape)
         default = config["chat_defaults"]["provider"]
         verdict = get_provider_readiness(default, config, environ=environ).ready
+        verdicts.add(verdict)
         answer = has_usable_chat_provider(config, environ, provider=default)
         rows = _summary(config, environ)
         if answer is not verdict or rows != (verdict, verdict):
             mismatches.append((shape, verdict, answer, rows))
     assert mismatches == []
+    # Re-review M2: every provider has a not-ready shape, so an answer that
+    # always says ready cannot pass.
+    assert False in verdicts
+
+
+# --- the negative arm (re-review M2) -------------------------------------------
+# The 1b matrix was all-ready (76 of 76), so `_keyless_provider_is_ready`
+# returning True survived the suite. Each shape here is not ready in Console
+# and must read ✗ on the Summary.
+
+
+def _not_ready_shapes():
+    keyless_enc = _base("llama_cpp")
+    _table(keyless_enc, "llama_cpp")["api_key"] = "enc:abcdef"
+    keyed_no_key = _base("OpenAI")
+    azure_no_url = _base("azure")
+    _table(azure_no_url, "azure")["api_key"] = KEY
+    return {
+        "keyless_with_encrypted_key": (keyless_enc, "llama_cpp"),
+        "keyed_with_no_key": (keyed_no_key, "OpenAI"),
+        "azure_key_without_url": (azure_no_url, "azure"),
+    }
+
+
+@pytest.mark.parametrize(
+    "shape", ["keyless_with_encrypted_key", "keyed_with_no_key", "azure_key_without_url"]
+)
+def test_a_default_console_calls_not_ready_never_ticks(shape):
+    config, provider = _not_ready_shapes()[shape]
+
+    assert get_provider_readiness(provider, config, environ={}).ready is False
+    assert has_usable_chat_provider(config, {}, provider=provider) is False
+    assert _summary(config, {}) == (False, False)
 
 
 # --- the shapes the re-review named (RED on 32f7bcff4c) ------------------------
