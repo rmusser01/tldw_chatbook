@@ -45,6 +45,7 @@ from tldw_chatbook.DB.sql_validation import (
     validate_column_name,
     validate_table_name,
 )
+from tldw_chatbook.Utils.token_counter import ContextWindowResolution
 
 FIXTURE_PATH = Path(__file__).with_name("fixtures") / "console_trace_growth_v1.json"
 FIXTURE_CHECKSUM_PATH = FIXTURE_PATH.with_suffix(".sha256")
@@ -667,6 +668,11 @@ async def _run_fixture(
             execution_key="openai",
             api_key="fixture-secret-must-not-be-persisted",
             streaming=False,
+            # ADR-337 decision 17 pins an append-only fixture: every turn sends
+            # the whole surface. An unlisted model takes the unverified 32k
+            # fallback window, whose safety window starts dropping the oldest
+            # message at turn 104 and turns the fixture into a sliding window.
+            context_window=ContextWindowResolution(1_000_000, "fixture", True),
         )
         active: list[tuple[dict[str, str], TraceProvenance]] = []
         start = _trace_owned_size(database)
