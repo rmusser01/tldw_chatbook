@@ -6198,3 +6198,8 @@ The paired Settings tests had reached that same workspace through the native API
 When verifying a browser edit, read the result through the other product,
 then make a different edit there and reopen the browser. Exercise the
 route-and-method guard alongside the component tests.
+
+
+## Research workspace identity with a real API-key profile (TASK-1602.16.2)
+
+The Research adapter tests used a credential source named `test`. On a real enrolled connection, the provider emitted a principal fingerprint containing `credential_store:api_key:`. Research rejected that label before it could open the workspace even though both sync controls worked. The paired Quick Notes test now lists the owned workspace and removes its link through the connected Research adapter using the same enrolled profile. [Paired check](../../Tests/Sync_Interop/test_workspace_quick_notes_live.py)

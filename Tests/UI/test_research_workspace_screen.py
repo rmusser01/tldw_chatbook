@@ -10,6 +10,10 @@ from textual.widgets import Button
 from Tests.UI.consolidated_css import ConsolidatedCSSApp
 
 
+# The real footer reads configuration registered during application bootstrap.
+pytestmark = pytest.mark.bootstrap_profile
+
+
 class _WorkspaceHarness(ConsolidatedCSSApp):
     async def on_mount(self) -> None:
         from tldw_chatbook.UI.Screens.research_workspace_screen import (

@@ -1042,6 +1042,11 @@ class _Restrictions:
                     "research_sync_state",
                     "research_sync_receipts",
                     "research_sync_reviews",
+                    "quick_note_sync_selections",
+                    "quick_note_sync_state",
+                    "quick_note_sync_receipts",
+                    "quick_note_sync_reviews",
+                    "quick_note_sync_installs",
                 }
                 allowed = (
                     action == sqlite3.SQLITE_ALTER_TABLE

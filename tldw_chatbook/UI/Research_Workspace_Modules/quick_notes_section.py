@@ -349,9 +349,13 @@ class ResearchQuickNotesSection(Vertical):
         self.query_one(
             "#research-quick-note-save", Button
         ).disabled = not self._save_available
-        self.query_one("#research-quick-note-delete", Button).disabled = (
-            not self._delete_available or self._note_id is None
+        unlink = self.query_one("#research-quick-note-delete", Button)
+        unlink.label = (
+            "Remove link"
+            if self.editor_ref and self.editor_ref.data_source.value == "server"
+            else "Delete"
         )
+        unlink.disabled = not self._delete_available or self._note_id is None
 
     def set_source_provenance(self, source_ids: tuple[str, ...]) -> None:
         self._source_ids = tuple(dict.fromkeys(source_ids))[:100]

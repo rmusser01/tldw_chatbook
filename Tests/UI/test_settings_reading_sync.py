@@ -114,6 +114,11 @@ async def test_settings_overview_button_cancel_and_confirm(request):
             "Enable prompts and recipes", ("system and user text", "keywords"), "Compare prompt versions",
         ),
         (
+            "capture_quick_notes", "#settings-research-quick-notes", "#settings-research-quick-notes-review",
+            "Enable Research Quick Notes", ("workspace links", "workspaces you own and share"),
+            "Compare workspace Quick Notes versions",
+        ),
+        (
             "capture_research_sources", "#settings-research-workspace-sources", "#settings-research-workspace-sources-review",
             "Enable Research workspace sources", ("membership, order, and selection", "visible to collaborators"),
             "Compare workspace source list versions",
@@ -212,3 +217,15 @@ async def test_missing_home_collection_only_offers_to_restore_the_local_copy():
         ("Close", "close"),
     )
     assert actions == [(row, "local")]
+
+
+def test_quick_note_review_distinguishes_equal_titles_and_provenance_counts():
+    from tldw_chatbook.UI.Settings_Modules.reading_sync import _describe_quick_notes
+
+    notes = [
+        {"note_id": uid, "tags": [], "sources": [source], "messages": []}
+        for uid, source in (("n1", "source-A"), ("n2", "source-B"))
+    ]
+    text = _describe_quick_notes({"notes": notes}, {"n1": "Log", "n2": "Log"})
+    assert "Log (n1)\n  Sources · source-A" in text
+    assert "Log (n2)\n  Sources · source-B" in text

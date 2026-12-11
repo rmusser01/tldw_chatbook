@@ -6,7 +6,19 @@ import base64
 import binascii
 import hashlib
 import json
+import re
 from typing import Any
+
+
+def is_keyring_principal_fingerprint(value: str) -> bool:
+    """Recognize the non-secret scope emitted for a supported keyring credential."""
+    return (
+        re.fullmatch(
+            r"credential-fingerprint:credential_store:(?:api_key|bearer_token|access_token):[0-9a-f]{24}",
+            value,
+        )
+        is not None
+    )
 
 
 def event_principal_id_from_active_context(context: Any) -> str | None:

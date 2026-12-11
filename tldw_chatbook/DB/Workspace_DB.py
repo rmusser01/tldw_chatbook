@@ -27,7 +27,7 @@ class WorkspaceDB(SQLiteStoreKernel, BaseDB):
     paint, cProfile in task-2902's notes).
     """
 
-    _CURRENT_SCHEMA_VERSION = 12
+    _CURRENT_SCHEMA_VERSION = 13
     _MIGRATE_V8_TO_V9_STATEMENTS = (
         "CREATE TABLE workspace_binding_authority (binding_id TEXT PRIMARY KEY, revision INTEGER NOT NULL CHECK (typeof(revision) = 'integer' AND revision > 0))",
         'CREATE TRIGGER workspace_binding_authority_insert AFTER INSERT ON workspace_runtime_bindings BEGIN INSERT INTO workspace_binding_authority(binding_id,revision) VALUES(NEW.binding_id,1) ON CONFLICT(binding_id) DO UPDATE SET revision=revision+1; END',
@@ -631,6 +631,8 @@ COMMIT;
                 self._migrate_v10_to_v11()
             if version < 12 and self._CURRENT_SCHEMA_VERSION >= 12:
                 self._migrate_v11_to_v12()
+            if version < 13 and self._CURRENT_SCHEMA_VERSION >= 13:
+                self._migrate_v12_to_v13()
             return
 
         # Reserve every existing non-archived name up front (stripped, casefolded)
@@ -700,6 +702,8 @@ COMMIT;
             self._migrate_v10_to_v11()
         if version < 12 and self._CURRENT_SCHEMA_VERSION >= 12:
             self._migrate_v11_to_v12()
+        if version < 13 and self._CURRENT_SCHEMA_VERSION >= 13:
+            self._migrate_v12_to_v13()
 
     def _migrate_v2_to_v3(self) -> None:
         """Add durable Research source-operation intent and stage receipts."""
@@ -823,6 +827,15 @@ COMMIT;
         with self.transaction(immediate=True) as conn:
             if conn.execute("SELECT MAX(version) FROM schema_version").fetchone()[0] == 11:
                 for statement in research_source_migration():
+                    conn.execute(statement)
+
+    def _migrate_v12_to_v13(self) -> None:
+        """Install recoverable Research Quick Note relationships."""
+        from .workspace_sync_migration import research_quick_note_migration
+
+        with self.transaction(immediate=True) as conn:
+            if conn.execute("SELECT MAX(version) FROM schema_version").fetchone()[0] == 12:
+                for statement in research_quick_note_migration():
                     conn.execute(statement)
 
     def get_schema_version(self) -> int:

@@ -39,6 +39,7 @@ class ServerNotesWorkspaceClient(Protocol):
     async def delete_server_note(self, *args: Any, **kwargs: Any) -> Any: ...
     async def delete_workspace(self, *args: Any, **kwargs: Any) -> Any: ...
     async def delete_workspace_artifact(self, *args: Any, **kwargs: Any) -> Any: ...
+    async def unlink_workspace_note_version(self, *args: Any, **kwargs: Any) -> Any: ...
     async def delete_workspace_note(self, *args: Any, **kwargs: Any) -> Any: ...
     async def delete_workspace_source(self, *args: Any, **kwargs: Any) -> Any: ...
     async def get_note_neighbors(self, *args: Any, **kwargs: Any) -> Any: ...
@@ -803,6 +804,15 @@ class ServerNotesWorkspaceService:
             )
         return self.normalize_workspace_note(
             self._coerce_resource(response, "note", "item")
+        )
+
+    async def unlink_workspace_note_version(
+        self, workspace_id: str, note_id: int, expected_version: int
+    ) -> dict[str, Any]:
+        """Unlink the observed version using the dedicated conditional endpoint."""
+        self._enforce_policy(self._note_action_id("delete", "workspace"))
+        return await self._require_client().unlink_workspace_note_version(
+            workspace_id, note_id, expected_version
         )
 
     async def delete_workspace_note(

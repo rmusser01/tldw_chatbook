@@ -939,14 +939,19 @@ class ResearchWorkspaceScreen(BaseAppScreen):
                     group="research-quick-note-delete",
                 )
 
+        server = message.ref.data_source is WorkspaceDataSource.SERVER
         self.app.push_screen(
             ConfirmationDialog(
-                title="Delete Quick Note?",
+                title="Remove Quick Note from workspace?"
+                if server
+                else "Delete Quick Note?",
                 message=(
-                    "This deletes the canonical note from its selected owner and "
+                    "The Note stays in your library and its other workspaces."
+                    if server
+                    else "This deletes the canonical note from its selected owner and "
                     "removes the workspace association."
                 ),
-                confirm_label="Delete note",
+                confirm_label="Remove link" if server else "Delete note",
             ),
             callback=confirmed,
         )

@@ -97,6 +97,29 @@ def test_qualified_workspace_ref_rejects_blank_workspace_ids(workspace_id: str) 
         QualifiedWorkspaceRef(WorkspaceDataSource.LOCAL, workspace_id)
 
 
+def test_qualified_workspace_accepts_runtime_keyring_fingerprint_only() -> None:
+    from types import SimpleNamespace
+    from tldw_chatbook.runtime_policy.server_event_scope import (
+        event_principal_id_from_active_context,
+    )
+
+    scope = event_principal_id_from_active_context(
+        SimpleNamespace(
+            auth_token="example fixture", credential_source="credential_store:api_key"
+        )
+    )
+    assert (
+        QualifiedWorkspaceRef(
+            WorkspaceDataSource.SERVER, "ws", "profile", scope
+        ).principal_id
+        == scope
+    )
+    with pytest.raises(ValueError, match="principal_id"):
+        QualifiedWorkspaceRef(
+            WorkspaceDataSource.SERVER, "ws", "profile", scope + "-extra"
+        )
+
+
 def test_server_ref_requires_profile_identity() -> None:
     with pytest.raises(ValueError, match="server_profile_id"):
         QualifiedWorkspaceRef(WorkspaceDataSource.SERVER, "workspace-1")

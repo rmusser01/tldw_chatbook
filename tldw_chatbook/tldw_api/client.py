@@ -2529,6 +2529,20 @@ class TLDWAPIClient(NotesPurgeAPI, ProductSyncAPI):
             "DELETE", f"/api/v1/workspaces/{workspace_id}/notes/{note_id}"
         )
 
+    async def unlink_workspace_note_version(
+        self, workspace_id: str, note_id: int, expected_version: int
+    ) -> Dict[str, Any]:
+        """Remove the observed workspace link, preserving its canonical Note."""
+        workspace_path = _workspace_source_path_id(workspace_id, "workspace_id")
+        if type(note_id) is not int or note_id < 1:
+            raise ValueError("note_id must be a positive integer")
+        if type(expected_version) is not int or expected_version < 1:
+            raise ValueError("expected_version must be a positive integer")
+        return await self._request(
+            "DELETE",
+            f"/api/v1/workspaces/{workspace_path}/notes/{note_id}/versions/{expected_version}",
+        )
+
     async def list_workspace_sources(self, workspace_id: str) -> list[Dict[str, Any]]:
         workspace_path = _workspace_source_path_id(workspace_id, "workspace_id")
         response = await self._request(

@@ -164,10 +164,17 @@ workspace, or editor navigation, a non-empty dirty draft is saved to its exact
 captured owner. If saving fails, navigation pauses with **Retry**, **Discard
 editor changes**, and **Cancel**.
 
-Server Quick Note Delete is visible but disabled because the current server
-endpoint does not enforce the supplied expected version. Use a server client
-that provides versioned deletion. **Capture message** is also disabled until
-Grounded Chat exposes a canonical message owner.
+In a server workspace, **Remove link** removes the selected Note from that workspace.
+The Note stays in the library and in any other workspace that links it. If someone
+edited the Note after you opened it, reload it before confirming removal. Older
+servers leave this action disabled. In a local workspace, **Delete** moves the
+library Note to Trash. **Capture message** requires a canonical Grounded Chat
+message.
+
+To exchange Quick Notes, enable **Database Notes sync** and **Owned workspaces**
+for the same home, then enable **Settings → Overview → Research Quick Notes…**.
+Use the Notes sync control for titles and bodies and the Quick Notes control for
+workspace links and tags. [Setup and recovery](../Development/Owned-workspace-sync.md#research-quick-notes)
 
 ## Current limitations
 
@@ -177,8 +184,7 @@ Grounded Chat exposes a canonical message owner.
   Report, Compare Sources, and the extended output set remain future phases;
   this screen does not advertise working generation buttons.
 - Cross-authority Move/Copy is not implemented in this phase.
-- Server web search and version-safe Server Quick Note deletion remain
-  unavailable for the reasons shown beside their controls.
+- Server web search availability appears beside the control.
 
 ## Related settings and screens
 
