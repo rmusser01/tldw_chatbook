@@ -41,6 +41,7 @@ from textual.widgets import (
 
 from tldw_chatbook.Chat.provider_readiness import provider_config_key
 from tldw_chatbook.config import get_runtime_config_snapshot
+from tldw_chatbook.UI.Wizards import first_run_frame_tier as frame_tier
 from tldw_chatbook.UI.Wizards import first_run_model_discovery as model_discovery
 from tldw_chatbook.UI.Wizards import first_run_setup_state as wizard_state
 from tldw_chatbook.UI.Wizards import first_run_step_guard as step_guard
@@ -262,9 +263,11 @@ class SetupWizardNavigation(WizardNavigation):
 
     def compose(self) -> ComposeResult:
         yield Static("", id="wizard-progress", classes="wizard-progress-text")
-        yield Button("← Back", id="wizard-back", variant="default", disabled=True)
-        yield Button("Next →", id="wizard-next", variant="default", disabled=True)
-        yield Button("Cancel", id="wizard-cancel", variant="error")
+        # TASK-34100.12: the class is the short tier's one-row-button hook.
+        row = "setup-frame-nav-button"
+        yield Button("← Back", id="wizard-back", variant="default", disabled=True, classes=row)
+        yield Button("Next →", id="wizard-next", variant="default", disabled=True, classes=row)
+        yield Button("Cancel", id="wizard-cancel", variant="error", classes=row)
 
 
 class SetupWizardContainer(step_guard.WizardErrorGuard, WizardContainer):
@@ -1166,12 +1169,12 @@ class SetupWizardContainer(step_guard.WizardErrorGuard, WizardContainer):
     def compose(self) -> ComposeResult:
         """Compose with progress derived from the resolved setup track."""
 
-        yield Label(self.title, classes="wizard-title")
-        yield SetupWizardProgress(
-            wizard_state.build_setup_progress(self.active_ids, 0),
-            classes="wizard-progress",
-        )
-        with Container(classes="wizard-steps-container"):
+        items = wizard_state.build_setup_progress(self.active_ids, 0)
+        yield Label(self.title, classes="wizard-title setup-frame-title")
+        yield SetupWizardProgress(items, classes="wizard-progress")
+        # TASK-34100.12: below 30 rows this one row replaces the title and tracker.
+        yield frame_tier.SetupFrameHeader(self.title, items)
+        with frame_tier.SetupStepViewport(classes="wizard-steps-container"):
             yield from self.steps
         yield _ProviderSaveStatus(
             "",
@@ -1710,6 +1713,7 @@ class SetupWizardContainer(step_guard.WizardErrorGuard, WizardContainer):
                 provider_warned=model_discovery.provider_check_forbidden(self),
             )
             self.query_one(".wizard-progress", SetupWizardProgress).set_items(items)
+            self.query_one(frame_tier.SetupFrameHeader).set_items(items)
         except Exception:
             logger.debug("Wizard progress rebuild skipped", exc_info=True)
 
@@ -3037,6 +3041,8 @@ class FirstRunSetupWizard(WizardScreen):
     #: navigation arriving while this screen is on the stack as spurious and
     #: ignores it rather than tearing the wizard down.
     blocks_stray_navigation: bool = True
+    #: TASK-34100.12: the height-tier rules, split off the boot bundle.
+    CSS_PATH = frame_tier.FRAME_SHEET
 
     def __init__(
         self,
@@ -3051,23 +3057,29 @@ class FirstRunSetupWizard(WizardScreen):
         self.provider_dismiss_warning_seconds = provider_dismiss_warning_seconds
 
     def compose(self) -> ComposeResult:
+        frame_tier.apply_frame_tier(self, self.app.size.height)  # TASK-34100.12
         yield SetupWizardContainer(
             self.app_instance,
             rerun=self.rerun,
             resume_draft=self.resume_draft,
             provider_dismiss_warning_seconds=self.provider_dismiss_warning_seconds,
         )
-        # TASK-1505: the wizard's keys are otherwise undiscoverable — one
-        # quiet, always-visible line names them.
-        yield Static(
-            "Enter / Ctrl+N next · Ctrl+B back · Esc skip setup",
-            id="setup-key-hints",
-            classes="setup-key-hints",
-        )
-        # TASK-21148 (UAT Z-1/Z-2): stock macOS Terminal is 80x24 — every
-        # step still works there, but content scrolls hard and nothing used
-        # to say so. One quiet line names the fix.
-        yield Static("", id="setup-size-hint", classes="setup-size-hint hidden")
+        # TASK-34100.12 (a11y-03): the hints and the size note share one row;
+        # the note is cut short first, so the hints never are.
+        with frame_tier.SetupFrameBottomRow():
+            # TASK-1505: the wizard's keys are otherwise undiscoverable — one
+            # quiet, always-visible line names them.
+            yield Static(
+                "Enter / Ctrl+N next · Ctrl+B back · Esc skip setup",
+                id="setup-key-hints",
+                classes="setup-key-hints setup-frame-hints",
+            )
+            # TASK-21148 (UAT Z-1/Z-2): stock macOS Terminal is 80x24 — every
+            # step still works there, but content scrolls hard and nothing used
+            # to say so. One quiet line names the fix.
+            yield Static(
+                "", id="setup-size-hint", classes="setup-size-hint setup-frame-note hidden"
+            )
 
     def on_mount(self) -> None:
         if not self.rerun:
@@ -3077,13 +3089,28 @@ class FirstRunSetupWizard(WizardScreen):
     def on_resize(self, event: object = None) -> None:
         self._sync_size_hint()
 
+    def set_focus(
+        self,
+        widget: Widget | None,
+        scroll_visible: bool = True,
+        from_app_focus: bool = False,
+    ) -> None:
+        """TASK-34100.12 (a11y-02): reveal a newly focused control with the
+        smallest scroll. Textual's own reveal centres any widget it cannot see
+        whole, which opened Welcome at 80x24 scrolled past its heading."""
+        changed = widget is not self.focused
+        super().set_focus(widget, scroll_visible=False, from_app_focus=from_app_focus)
+        if scroll_visible and changed and widget is not None and self.focused is widget:
+            frame_tier.reveal_after_refresh(widget)
+
     def _sync_size_hint(self) -> None:
         """Show the enlarge-terminal nudge below ~100x30 (UAT Z-2)."""
+        width, height = self.size.width, self.size.height
+        frame_tier.apply_frame_tier(self, height)  # TASK-34100.12 height tier
         try:
             hint = self.query_one("#setup-size-hint", Static)
         except NoMatches:
             return
-        width, height = self.size.width, self.size.height
         small = 0 < width < 100 or 0 < height < 30
         if small:
             hint.update(
