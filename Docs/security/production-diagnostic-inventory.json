@@ -2998,6 +2998,13 @@
     },
     {
       "call_count": 1,
+      "diagnostic_digest": "f0ab310c94ea5ab4b0bf",
+      "owner": "TASK-494",
+      "path": "tldw_chatbook/TTS/kokoro_voice_mix_store.py",
+      "reason": "remaining Chatbook production diagnostic owner"
+    },
+    {
+      "call_count": 1,
       "diagnostic_digest": "89f989fd9ebd956da889",
       "owner": "TASK-494",
       "path": "tldw_chatbook/TTS/legacy_bridge.py",
