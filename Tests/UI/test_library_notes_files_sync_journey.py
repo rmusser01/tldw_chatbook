@@ -14,7 +14,6 @@ from pathlib import Path
 import subprocess
 import sys
 import textwrap
-import threading
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import Mock
@@ -23,7 +22,6 @@ import pytest
 from textual.widgets import Button, Input, Static, TextArea
 
 from Tests.UI.app_factory import _build_test_app
-from Tests.private_profile import private_profile_test
 from Tests.Notes.test_notes_sync_runtime import (
     _Adapter as _RuntimeAdapter,
     _input as _runtime_input,
@@ -133,7 +131,6 @@ from tldw_chatbook.Widgets.Library import (
 )
 from tldw_chatbook.app import TldwCli
 from tldw_chatbook.UI.Screens import library_screen as library_screen_module
-from tldw_chatbook.UI.Library_Modules import library_note_import_wiring
 
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -825,7 +822,6 @@ def test_session_git_journey_does_not_delegate_to_other_pytest_tests() -> None:
     assert delegated == []
 
 
-@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 @pytest.mark.parametrize("size", ((120, 36), (60, 20)))
 async def test_database_notes_import_once_journey_is_painted_focused_and_retained(
@@ -903,14 +899,12 @@ async def test_database_notes_import_once_journey_is_painted_focused_and_retaine
         assert len(dialogs) == 1
 
 
-@private_profile_test
 @pytest.mark.asyncio
 @pytest.mark.parametrize("size", ((120, 36), (60, 20)))
 async def test_import_once_checks_cancels_then_persists_a_reviewed_receipt(
     size: tuple[int, int],
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-    request: pytest.FixtureRequest,
 ) -> None:
     """Review/cancel, import to SQLite, and reopen the receipt at both sizes."""
     notes_path = tmp_path / "notes.sqlite"
@@ -930,7 +924,7 @@ async def test_import_once_checks_cancels_then_persists_a_reviewed_receipt(
         folder_repository=folders,
     )
     monkeypatch.setattr(
-        library_note_import_wiring,
+        library_screen_module,
         "get_notes_sync_state_db_path",
         lambda: receipt_path,
     )
@@ -956,19 +950,18 @@ async def test_import_once_checks_cancels_then_persists_a_reviewed_receipt(
             controller = screen._library_note_import_controller
             original_factory = controller._executor_factory
             started = asyncio.Event()
-            release = threading.Event()
-            loop = asyncio.get_running_loop()
+            release = asyncio.Event()
             observed_cancel = None
 
             class _GatedCancelledExecutor:
-                def execute(
-                    self, approved, *, cancel_event, progress_callback, on_admitted
+                async def execute_async(
+                    self, approved, *, cancel_event, progress_callback
                 ) -> ImportExecutionReceipt:
                     nonlocal observed_cancel
-                    del progress_callback, on_admitted
+                    del progress_callback
                     observed_cancel = cancel_event
-                    loop.call_soon_threadsafe(started.set)
-                    assert release.wait(5)
+                    started.set()
+                    await release.wait()
                     return ImportExecutionReceipt(
                         approval_id=approved.approval_id,
                         state=ImportSessionState.CANCELLED,
