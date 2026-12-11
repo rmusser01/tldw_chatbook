@@ -602,6 +602,7 @@ async def test_staged_evidence_changes_next_send_but_not_current_spend():
 
         composer = console.query_one("#console-native-composer", ConsoleComposerBar)
         composer.load_draft("price this request")
+        await _settle_successful_full(console, pilot)
         await _sync_console_control_bar_now(console)
         before = context_spend_for_test(console)._last_console_cost_state
         assert before is not None
@@ -631,6 +632,7 @@ async def test_staged_evidence_changes_next_send_but_not_current_spend():
             status="staged",
         )
         console._retrieval._stage_console_library_rag_launch(launch)
+        await _settle_successful_full(console, pilot)
         await _sync_console_control_bar_now(console)
 
         after = context_spend_for_test(console)._last_console_cost_state
@@ -1054,6 +1056,7 @@ async def test_console_next_send_token_estimate_counts_context_not_just_draft():
     must count the assembled payload (system prompt + draft turn), not the
     draft text alone -- the first-message case where the gap is largest."""
     from tldw_chatbook.Chat.console_chat_models import ConsoleContextSnapshot
+    from tldw_chatbook.Chat.console_configuration_preparation import publish_cold_skill_trust
     from tldw_chatbook.Utils.token_counter import estimate_tokens
 
     app = _build_test_app()
@@ -1073,6 +1076,7 @@ async def test_console_next_send_token_estimate_counts_context_not_just_draft():
         )
         await pilot.pause()
 
+        await publish_cold_skill_trust(app)
         snapshot = await controller.build_context_snapshot(
             draft="hello there", session_id=session_id
         )
