@@ -663,7 +663,6 @@ async def run_live(args: argparse.Namespace, evidence: dict) -> None:
         "default_speed": args.speed,
         "KOKORO_USE_ONNX": args.engine == "onnx",
         "KOKORO_DEVICE_DEFAULT": args.device,
-        "KOKORO_ENABLE_VOICE_MIXING": False,
         "KOKORO_VOICE_BLENDS_DIR": str(root / "blends"),
     }
     assets = [args.model]
