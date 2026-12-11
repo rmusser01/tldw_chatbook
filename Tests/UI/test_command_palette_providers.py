@@ -31,6 +31,10 @@ import os
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", ".."))
 
+# TASK-34100.20 review (g08-r1 F4): outside the try below, so a broken setup
+# palette module fails collection instead of skipping this whole suite.
+from tldw_chatbook.UI.setup_command_provider import SetupWizardProvider
+
 try:
     # First try to import the base Provider class from textual
     from textual.command import Provider
@@ -72,7 +76,6 @@ try:
     )
     from tldw_chatbook.UI.console_command_provider import ConsoleCommandProvider
     from tldw_chatbook.UI.Navigation.main_navigation import NavigateToScreen
-    from tldw_chatbook.UI.setup_command_provider import SetupWizardProvider
 
     IMPORTS_AVAILABLE = True
 
