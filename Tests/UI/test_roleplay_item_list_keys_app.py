@@ -584,23 +584,46 @@ async def test_slash_is_inert_on_buttons_and_types_in_fields(
 # ---- Frame slice B3: `n` and `i` (spec 4.6; RP-040, RP-043) ----
 
 
-@pytest.mark.parametrize(
-    "start", ["#personas-library-rows", "#personas-mode-characters"]
-)
+#: Where ``n`` and ``i`` are pressed: the list, the active kind's chip, a
+#: kind chip that is not active, and the items pane's rail grip (shown once
+#: the pane is collapsed). The last two were never pressed before
+#: TASK-33910.65.
+_CREATE_STARTS = [
+    "#personas-library-rows",
+    "#personas-mode-characters",
+    "#personas-mode-lore",
+    "#personas-library-rail-open",
+]
+
+
+async def _focus_create_start(pilot, screen, start: str):
+    """Focus ``start``, collapsing the items pane first for its grip."""
+    if start == "#personas-library-rail-open":
+        pane = screen.query_one("#personas-library-pane")
+        assert await pilot.click("#personas-library-rail-collapse")
+        await wait_until(pilot, lambda: not pane.display, what="collapsed")
+    widget = screen.query_one(start)
+    await wait_until(pilot, lambda: widget in screen.focus_chain, what=start)
+    widget.focus()
+    await settle(pilot)
+    assert screen.focused is widget
+    return widget
+
+
+@pytest.mark.parametrize("start", _CREATE_STARTS)
 async def test_n_opens_the_new_chooser_from_the_list_and_the_strip(
     mock_app_instance, volume_348, start
 ):
     """RP-040: ``n`` opens the one New chooser on the active kind's Blank, as
-    ``+ New`` and Ctrl+N do, from the list and from the kind strip; Escape
-    closes it with nothing created and focus back where ``n`` was pressed.
-    On dev ``n`` was unbound; B3 binds it."""
+    ``+ New`` and Ctrl+N do, from the list, from the kind strip (the active
+    kind's chip or another) and from a pane's rail grip; Escape closes it
+    with nothing created and focus back where ``n`` was pressed. On dev
+    ``n`` was unbound; B3 binds it."""
     async with open_styled_roleplay(
         "mock", mock_app_instance, size=(160, 45), character_db=volume_348
     ) as pilot:
         screen = pilot.app.screen
-        widget = screen.query_one(start)
-        widget.focus()
-        await settle(pilot)
+        widget = await _focus_create_start(pilot, screen, start)
         await pilot.press("n")
         options = await wait_for_chooser(pilot)
         assert options.highlighted_option.id == "character:blank"
@@ -613,23 +636,20 @@ async def test_n_opens_the_new_chooser_from_the_list_and_the_strip(
         assert screen.focused is widget
 
 
-@pytest.mark.parametrize(
-    "start", ["#personas-library-rows", "#personas-mode-characters"]
-)
+@pytest.mark.parametrize("start", _CREATE_STARTS)
 async def test_i_opens_the_import_picker(
     mock_app_instance, volume_348, monkeypatch, start
 ):
     """RP-043: ``i`` opens the one Import picker, as ``Import…`` does, from
-    the list and from the kind strip; a Cancel imports nothing. On dev ``i``
-    was unbound; B3 binds it."""
+    the list, from the kind strip (the active kind's chip or another) and
+    from a pane's rail grip; a Cancel imports nothing. On dev ``i`` was
+    unbound; B3 binds it."""
     opened = fake_file_picker(monkeypatch, None)
     async with open_styled_roleplay(
         "mock", mock_app_instance, size=(160, 45), character_db=volume_348
     ) as pilot:
         screen = pilot.app.screen
-        widget = screen.query_one(start)
-        widget.focus()
-        await settle(pilot)
+        await _focus_create_start(pilot, screen, start)
         rows = visible_item_ids(screen)
         await pilot.press("i")
         await wait_until(pilot, lambda: len(opened) == 1, what="the Import picker")
@@ -675,7 +695,9 @@ async def test_server_characters_never_advertise_n_new(mock_app_instance, monkey
     """The read-only runtime: in server Characters ``+ New`` is off, so the
     footer and F1 name neither ``n`` nor Ctrl+N, and ``n`` still answers,
     with the read-only reason and no chooser (ADR-299 task-1340: bound with
-    guidance). ``i import`` stays: Import is offered in every kind (B2b)."""
+    guidance). ``i import`` stays: Import is offered in every kind (B2b),
+    and ``i`` opens the Import picker there (pressed since TASK-33910.65)."""
+    opened = fake_file_picker(monkeypatch, None)
     remote = [{"id": n, "name": f"Remote {n:03d}"} for n in range(1, 4)]
     _server_world(mock_app_instance, remote=remote, search=[])
     async with open_styled_roleplay("mock", mock_app_instance, size=(160, 45)) as pilot:
@@ -698,6 +720,13 @@ async def test_server_characters_never_advertise_n_new(mock_app_instance, monkey
         await settle(pilot)
         assert notices == [frame_state.SERVER_CHARACTERS_READ_ONLY]
         assert pilot.app.screen is screen and not screen._new_chooser_open
+        assert screen.focused is screen.query_one(RoleplayItemList)
+        await pilot.press("i")
+        await wait_until(pilot, lambda: len(opened) == 1, what="the Import picker")
+        await settle(pilot)
+        assert opened[0].get("context") == "character_import"
+        assert notices == [frame_state.SERVER_CHARACTERS_READ_ONLY]
+        assert pilot.app.screen is screen and not screen._roleplay_import_running
 
 
 # ---- Frame slice B3: `del`, the marks or else the cursor row (owner decision O4) ----
