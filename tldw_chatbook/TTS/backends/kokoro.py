@@ -1218,11 +1218,20 @@ class KokoroTTSBackend(LocalTTSBackend):
                 packs[term.voice_id] = await self._run_native_work(
                     self._load_voice_pack, term.voice_id
                 )
-            voice_pack = (
-                blend_styles(resolved.terms, packs.__getitem__)
-                if resolved.is_blend
-                else packs[resolved.base_voice]
-            )
+            voice_pack = packs[resolved.base_voice]
+            if resolved.is_blend:
+                shapes = {v: tuple(pack.shape) for v, pack in packs.items()}
+                if len(set(shapes.values())) > 1:
+                    # The recipe is valid but the files on disk disagree: an
+                    # install fault. Name the packs rather than broadcast them.
+                    raise TTSOperationError(
+                        code="configuration_invalid",
+                        message="Kokoro voice packs have different shapes: "
+                        + ", ".join(f"{v} {shape}" for v, shape in shapes.items()),
+                        retryable=False,
+                        operation_id="kokoro_voice",
+                    )
+                voice_pack = blend_styles(resolved.terms, packs.__getitem__)
             lang = self._request_language(request, resolved)
 
             # Split text into chunks
@@ -1275,7 +1284,6 @@ class KokoroTTSBackend(LocalTTSBackend):
                     voice_pack,
                     lang=lang,
                     speed=request.speed,
-                    voice_dir=self.voice_dir,
                 )
 
                 # Convert to numpy

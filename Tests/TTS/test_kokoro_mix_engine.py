@@ -201,15 +201,19 @@ async def test_language_param_wins_over_base_voice(onnx):
     assert onnx.calls[0]["lang"] == "es"
 
 
-@pytest.mark.asyncio
-async def test_pytorch_blends_packs(tmp_path, monkeypatch):
+@pytest.fixture
+def pytorch(tmp_path, monkeypatch):
     torch = pytest.importorskip("torch")
     packs = {"af_nicole": torch.full(SHAPE, 1.0), "af_aoede": torch.full(SHAPE, 3.0)}
-    used = []
+    used, loaded = [], []
 
     def generate(_model, _text, voice, **_kwargs):
         used.append(voice)
         return np.zeros(24, np.float32), "phonemes"
+
+    def load_voice_pack(voice_id):
+        loaded.append(voice_id)
+        return packs[voice_id]
 
     backend = KokoroTTSBackend(
         {
@@ -222,11 +226,53 @@ async def test_pytorch_blends_packs(tmp_path, monkeypatch):
     backend.model_loaded = True
     backend.kokoro_model_pt = object()
     backend._kokoro_pt_modules = {"generate": generate}
-    monkeypatch.setattr(backend, "_download_voice_if_needed", AsyncMock())
-    monkeypatch.setattr(backend, "_load_voice_pack", packs.__getitem__)
-    await speak(backend, "af_nicole+af_aoede(0.2)")
-    (pack,) = used
+    download = AsyncMock()
+    monkeypatch.setattr(backend, "_download_voice_if_needed", download)
+    monkeypatch.setattr(backend, "_load_voice_pack", load_voice_pack)
+    return SimpleNamespace(
+        torch=torch, backend=backend, packs=packs, used=used, loaded=loaded, download=download
+    )
+
+
+@pytest.mark.asyncio
+async def test_pytorch_blends_packs(pytorch):
+    torch = pytorch.torch
+    await speak(pytorch.backend, "af_nicole+af_aoede(0.2)")
+    (pack,) = pytorch.used
     assert torch.allclose(pack, torch.full(SHAPE, (1.0 + 0.2 * 3.0) / 1.2))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("voice", ["mix:nope", "af_nicole+af_nicole"])
+async def test_pytorch_unresolvable_voice_is_request_invalid_before_any_io(pytorch, voice):
+    with pytest.raises(TTSOperationError) as caught:
+        await speak(pytorch.backend, voice)
+    assert caught.value.code == "request_invalid"
+    assert caught.value.retryable is False
+    assert caught.value.operation_id == "kokoro_voice"
+    pytorch.download.assert_not_awaited()
+    assert pytorch.loaded == []
+    assert pytorch.used == []
+
+
+@pytest.mark.asyncio
+async def test_pytorch_mismatched_pack_shapes_fail_instead_of_broadcasting(pytorch):
+    pytorch.packs["af_aoede"] = pytorch.torch.full((510, 256), 3.0)
+    with pytest.raises(TTSOperationError) as caught:
+        await speak(pytorch.backend, "af_nicole+af_aoede(0.2)")
+    assert caught.value.code == "configuration_invalid"
+    assert caught.value.retryable is False
+    assert "af_nicole" in str(caught.value) and "af_aoede" in str(caught.value)
+    assert pytorch.used == []
+
+
+def test_pytorch_generate_takes_only_voice_packs():
+    """Mixing lives in the backend (blend_styles); generate never parses or blends."""
+    pytest.importorskip("torch")
+    from tldw_chatbook.TTS import kokoro_pytorch
+
+    assert not hasattr(kokoro_pytorch, "parse_voice_mix")
+    assert not hasattr(kokoro_pytorch, "mix_voices")
 
 
 @pytest.mark.asyncio
@@ -241,14 +287,3 @@ async def test_old_mixing_paths_are_gone(onnx):
     assert onnx.calls == []
     assert onnx.style_calls == []
 
-
-def test_pytorch_voice_string_uses_shared_recipe_grammar():
-    pytest.importorskip("torch")
-    from tldw_chatbook.TTS import kokoro_pytorch
-
-    assert kokoro_pytorch.parse_voice_mix("af_bella(0.5)+af_sky") == [
-        ("af_bella", 0.5),
-        ("af_sky", 1.0),
-    ]
-    with pytest.raises(ValueError, match="af_bella"):
-        kokoro_pytorch.parse_voice_mix("af_bella+af_bella")
