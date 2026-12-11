@@ -51,8 +51,10 @@ from tldw_chatbook.UI.Wizards.FirstRunSetupWizard import (
 
 pytestmark = pytest.mark.bootstrap_profile
 
-#: Sizes where Provider's top sits below row 0, so a moving top would show.
-SIZES = ((220, 100), (120, 90), (210, 80))
+#: The reviewer's sizes, and 220x130, where Provider's top is still below
+#: row 0 since re-review 4 reserved its tallest section (row 7), so a top that
+#: moved would show there.
+SIZES = ((220, 100), (120, 90), (210, 80), (220, 130))
 SOURCES = (
     "pinned-error",
     "busy-line",
@@ -240,7 +242,8 @@ async def test_a_transient_line_never_moves_the_provider_list(size, source, monk
         choices = provider_list(step)
         where = f"{size[0]}x{size[1]} {source}"
         resting = (container.region.y, choices.region.y)
-        assert resting[0] > 0, f"{where}: precondition: Provider's top is below row 0"
+        if size == (220, 130):
+            assert resting[0] > 0, f"{where}: precondition: Provider's top is below row 0"
 
         def placed() -> tuple[int, int]:
             return (container.region.y, choices.region.y)
@@ -403,7 +406,7 @@ async def test_providers_computed_head_is_the_head_laid_out(width, monkeypatch):
         )
 
 
-# -- TASK-34100.12.6: a found engine's row, below about 80 rows ---------------
+# -- TASK-34100.12.6: a found engine's row, below about 125 rows --------------
 
 
 async def _double_click_the_found_engine(size: tuple[int, int], monkeypatch) -> None:
@@ -444,14 +447,17 @@ async def _double_click_the_found_engine(size: tuple[int, int], monkeypatch) -> 
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("size", ((200, 80), (220, 100)), ids=lambda size: f"{size[0]}x{size[1]}")
-async def test_double_clicking_a_found_engines_row_picks_it_from_80_rows(size, monkeypatch):
+@pytest.mark.parametrize("size", ((200, 125), (220, 130)), ids=lambda size: f"{size[0]}x{size[1]}")
+async def test_double_clicking_a_found_engines_row_picks_it_where_the_top_has_room(
+    size, monkeypatch
+):
     """Re-review 3, item 4: the found-engine banner does not move the list here.
 
     Picking a server found running shows a two-row "✓ Using the … server
-    found at …" banner above the list. From about 80 rows Provider's top
-    counts it and moves up by those rows, so the list stays where it was
-    and a double-click on the row picks it.
+    found at …" banner above the list. Where Provider's top has two rows to
+    give, it moves up by them, so the list stays where it was and a double-
+    click on the row picks it: from about 122 rows (125 at 80-100 columns)
+    since re-review 4 reserved Provider's tallest section; 80 rows before.
     """
     await _double_click_the_found_engine(size, monkeypatch)
 
@@ -462,11 +468,13 @@ async def test_double_clicking_a_found_engines_row_picks_it_from_80_rows(size, m
     reason=(
         "TASK-34100.12.6: picking a server found running shows the 2-row "
         "'✓ Using the … server found at …' banner above the list; below about "
-        "80 rows Provider's top is already row 0, so the list moves down under "
+        "125 rows Provider's top is already row 0, so the list moves down under "
         "the second click"
     ),
 )
-@pytest.mark.parametrize("size", ((200, 60), (200, 70)), ids=lambda size: f"{size[0]}x{size[1]}")
+@pytest.mark.parametrize(
+    "size", ((200, 60), (200, 70), (220, 100)), ids=lambda size: f"{size[0]}x{size[1]}"
+)
 async def test_double_clicking_a_found_engines_row_picks_it(size, monkeypatch):
     """TASK-34100.12.6 (re-review 3, items 4-5): RED until that task lands.
 
@@ -474,7 +482,257 @@ async def test_double_clicking_a_found_engines_row_picks_it(size, monkeypatch):
     provider row picks Anthropic instead (Ollama at 79 rows): the first
     click shows the found-engine banner above the list, and with Provider's
     top already at row 0 the list moves down two rows. Dev misfires the same
-    way at these sizes. Remove the xfail mark when the task lands; strict,
-    so an unannounced fix fails here.
+    way at these sizes. 220x100 joined them when re-review 4 reserved
+    Provider's tallest section, which puts its top at row 0 there. Remove the
+    xfail mark when the task lands; strict, so an unannounced fix fails here.
     """
     await _double_click_the_found_engine(size, monkeypatch)
+
+
+# -- Re-review 4, item 1: a scrolled Provider step under a double-click ------
+
+
+async def _scroll_provider_to_its_key_field(pilot, wizard, *, refused: bool) -> int:
+    """The reviewer's flow: llama.cpp, Authentication open, Find, then the key.
+
+    Returns the step's scroll once the key field has focus.
+    """
+    from Tests.Wizards.provider_step_harness import click_provider_row
+
+    _container, step = current_step(wizard)
+    await click_provider_row(pilot, step, "provider-llama_cpp")
+    await _settle(pilot, rounds=15)
+    title = step.query_one("#setup-provider-auth-toggle").query_one("CollapsibleTitle")
+    await pilot.click(offset=(title.region.x + 2, title.region.y))
+    await _settle(pilot, rounds=15)
+    await pilot.click("#setup-provider-detect")
+    await _settle(pilot, rounds=25)
+    if refused:
+        field = step.query_one("#setup-provider-endpoint", Input)
+        field.focus()
+        await pilot.pause()
+        field.value = "htp://127.0.0.1:9099"
+        await pilot.pause()
+        await pilot.press("ctrl+n")
+        await wait_until(pilot, lambda: "valid address" in pinned_error(wizard))
+        await _settle(pilot, rounds=15)
+    key_input(step).focus()
+    await _settle(pilot, rounds=15)
+    return int(step.scroll_y)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("which", ("first", "middle", "last"))
+@pytest.mark.parametrize("flow", ("find", "find-refused"))
+@pytest.mark.parametrize(
+    "size", ((220, 100), (120, 90), (210, 80)), ids=lambda size: f"{size[0]}x{size[1]}"
+)
+async def test_a_scrolled_provider_step_never_moves_the_list_under_a_double_click(
+    size, flow, which, monkeypatch
+):
+    """Re-review 4, item 1: nothing clamps a scrolled step between two clicks.
+
+    The reviewer's flow at 220x100: click llama.cpp, open Authentication,
+    press Find local servers (nothing found), and Tab to the API key field,
+    which scrolls the step. A double-click on Google then picked DeepSeek:
+    the first click's pick shortened the content (and cleared a refused
+    Next's line, which gave the step its rows back), so the step's scroll
+    clamped and the list moved down 2-3 rows under the second click. Dev
+    picks the row clicked. The list's screen row must not change between
+    the clicks, and the clicked provider must be picked.
+    """
+    monkeypatch.setattr(local_server_discovery, "discover_local_servers", _no_servers)
+    # The harness's app has no catalog service, as in the reviewer's probe:
+    # llama.cpp's status then takes the rows that made the step scroll.
+    wizard = _opened_on(wizard_state.STEP_PROVIDER)
+    app = WizardHost(wizard)
+    async with app.run_test(size=size) as pilot:
+        await wait_for_step(pilot, wizard, wizard_state.STEP_PROVIDER)
+        await _settle(pilot, rounds=15)
+        scrolled = await _scroll_provider_to_its_key_field(
+            pilot, wizard, refused=flow == "find-refused"
+        )
+        _container, step = current_step(wizard)
+        choices = provider_list(step)
+        region = choices.content_region
+        inside = step.scrollable_content_region  # not the step's padding row
+        shown = [
+            str(option.id)
+            for option in (
+                choices.get_option_at_index(index) for index in range(choices.option_count)
+            )
+            if str(option.id or "").startswith("provider-")
+            and not option.disabled
+            and str(option.id) not in ("provider-llama_cpp", "provider-custom")
+            and region.y <= _row_y(choices, str(option.id)) < region.bottom
+            and inside.y <= _row_y(choices, str(option.id)) < inside.bottom
+        ]
+        target = shown[{"first": 0, "middle": len(shown) // 2, "last": len(shown) - 1}[which]]
+        x = choices.content_region.x + 4
+        first = _row_y(choices, target)
+        await pilot.click(offset=(x, first))
+        await pilot.pause(DOUBLE_CLICK_GAP)
+        second = _row_y(choices, target)
+        await pilot.click(offset=(x, first))
+        await _settle(pilot)
+        assert (second, step.selected_provider_key) == (first, target.removeprefix("provider-")), (
+            f"{size[0]}x{size[1]} {flow} {which} (step scrolled {scrolled}): the first "
+            f"click moved {target}'s row {first} -> {second}; the double-click picked "
+            f"{step.selected_provider_key!r}"
+        )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "size", ((220, 100), (100, 100), (80, 100)), ids=lambda size: f"{size[0]}x{size[1]}"
+)
+async def test_the_section_reserve_covers_every_providers_tallest_section(size, monkeypatch):
+    """Re-review 4, item 1: Provider's top reserves the tallest reachable section.
+
+    Re-review 2 reserved 24 rows, measured with the collapsibles shut; a local
+    server's section with "Don't have a local server yet?" and Authentication
+    open and Find's results shown takes 39-42, so the step overflowed and its
+    scroll clamped under a double-click. This opens every collapsible in every
+    provider's section and presses Find local servers wherever it shows, so
+    copy that makes a section taller than ``PROVIDER_SECTION_ROWS`` fails here.
+    """
+    from textual.widgets import Collapsible
+
+    from tldw_chatbook.UI.Wizards.first_run_frame_tier import PROVIDER_SECTION_ROWS
+
+    async def nothing_answers(**kwargs) -> ModelDiscoveryResult:
+        # A local server that is not running: its section adds the tallest
+        # status ("! Nothing is answering at ..."); cloud rows are unchanged.
+        return ModelDiscoveryResult(
+            provider=kwargs.get("provider", "llama_cpp"),
+            provider_list_key=None,
+            endpoint_fingerprint=None,
+            status="error",
+            error=ModelDiscoveryError(
+                kind="request_failed",
+                message="Model discovery request failed.",
+                recovery_hint="",
+                category="connection_refused",
+            ),
+        )
+
+    monkeypatch.setattr(local_server_discovery, "discover_local_servers", _no_servers)
+    wizard = _opened_on(wizard_state.STEP_PROVIDER)
+    wizard.app_instance.llm_provider_catalog_scope_service = SimpleNamespace(
+        discover_models=nothing_answers
+    )
+    app = WizardHost(wizard)
+    async with app.run_test(size=size) as pilot:
+        await wait_for_step(pilot, wizard, wizard_state.STEP_PROVIDER)
+        await _settle(pilot)
+        _container, step = current_step(wizard)
+        choices = provider_list(step)
+        keys = [
+            str(option.id).removeprefix("provider-")
+            for option in (
+                choices.get_option_at_index(index) for index in range(choices.option_count)
+            )
+            if str(option.id or "").startswith("provider-") and not option.disabled
+        ]
+        assert len(keys) > 40, "precondition: the catalog's providers are listed"
+
+        def section_rows() -> int:
+            shown = [
+                child
+                for child in choices.parent.children
+                if child.display and child.region.y >= choices.region.bottom
+            ]
+            if not shown:
+                return 0
+            bottom = max(child.region.bottom + child.styles.margin.bottom for child in shown)
+            return bottom - choices.region.bottom
+
+        tallest: dict[str, int] = {}
+        for key in keys:
+            await pick_provider(pilot, step, key)
+            for collapsible in step.query(Collapsible):
+                if collapsible.display and collapsible.region.y >= choices.region.bottom:
+                    collapsible.collapsed = False
+            detect = step.query("#setup-provider-detect")
+            if detect and detect.first().display:
+                results = step.query_one("#setup-provider-detection-results")
+                results.add_class("hidden")  # shown again when this Find answers
+                detect.first().press()
+                await wait_until(pilot, lambda: not results.has_class("hidden"))
+            await _settle(pilot, rounds=6)
+            tallest[key] = section_rows()
+        worst = max(tallest, key=tallest.__getitem__)
+        assert tallest[worst] <= PROVIDER_SECTION_ROWS, (
+            f"{size[0]}x{size[1]}: {worst}'s section takes {tallest[worst]} rows with "
+            f"everything open; Provider's top reserves {PROVIDER_SECTION_ROWS}"
+        )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("width", (80, 220))
+async def test_the_transient_allowance_covers_every_line_below_the_step(width):
+    """Re-review 4, item 1: ``FRAME_TRANSIENT_ROWS`` covers what can show at once.
+
+    The pinned step error, the save status and the busy line can all show
+    together on Provider (a failed save's status stays; a refused Next's
+    error is not cleared when the next Next starts). Provider's top keeps
+    their rows free, so this shows the tallest return notice the state
+    module words, the tallest save status and a busy line together and
+    checks they fit; a notice that grows a line fails here.
+    """
+    from tldw_chatbook.UI.Wizards.first_run_frame_tier import (
+        FRAME_TRANSIENT_ROWS,
+        SetupStepViewport,
+    )
+
+    notices = {
+        copy.provider_notice
+        for copy in wizard_state.PROBE_FAILURE_COPY.values()
+        if copy.provider_notice
+    } | {wizard_state.PROVIDER_REFUSED_KEY_NOTICE}
+    saves = (
+        "Finishing save…",
+        "Saving is taking longer than expected. Keep this setup screen open; it "
+        "will finish automatically, or let you retry here if it fails.",
+        "Couldn't finish saving the provider. Review the endpoint and credential, "
+        "then retry.",
+    )
+    wizard = _opened_on(wizard_state.STEP_PROVIDER)
+    app = WizardHost(wizard)
+    async with app.run_test(size=(width, 100)) as pilot:
+        await wait_for_step(pilot, wizard, wizard_state.STEP_PROVIDER)
+        await _settle(pilot)
+        container = wizard.query_one(SetupWizardContainer)
+        viewport = wizard.query_one(SetupStepViewport)
+        _container, step = current_step(wizard)
+
+        async def rows_of(show) -> int:
+            show()
+            await _settle(pilot, rounds=4)
+            return viewport._transient_rows()
+
+        pinned = {}
+        for notice in sorted(notices):
+            pinned[notice] = await rows_of(lambda notice=notice: step.show_step_error(notice))
+        container._clear_pinned_step_error()
+        saved = {}
+        for text in saves:
+            saved[text] = await rows_of(
+                lambda text=text: container._show_provider_save_status(text)
+            )
+        busy = wizard.query_one(SetupBusyStatus)
+        busy.start("Saving the ByteDance Seed (BytePlus) connection…")
+        await wait_until(pilot, lambda: bool(busy.display))
+        tallest_notice = max(pinned, key=pinned.__getitem__)
+        tallest_save = max(saved, key=saved.__getitem__)
+        together = await rows_of(
+            lambda: (
+                step.show_step_error(tallest_notice),
+                container._show_provider_save_status(tallest_save),
+            )
+        )
+        assert together <= FRAME_TRANSIENT_ROWS, (
+            f"{width} columns: the lines below the step take {together} rows together "
+            f"({tallest_notice[:50]!r}..., {tallest_save[:30]!r}..., the busy line); "
+            f"Provider's top keeps {FRAME_TRANSIENT_ROWS}"
+        )

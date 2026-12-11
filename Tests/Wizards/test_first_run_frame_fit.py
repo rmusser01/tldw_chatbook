@@ -1230,14 +1230,20 @@ async def test_the_tall_provider_list_keeps_one_height_while_discovery_arrives(
     ((200, 66), (200, 67), (200, 68), (260, 70)),
     ids=("200x66", "200x67", "200x68", "260x70"),
 )
-async def test_a_short_section_after_a_tall_one_leaves_no_scrollbar(size):
-    """Re-review 2, item 4 (M4): no scrollbar hysteresis on Provider.
+async def test_a_short_section_after_a_tall_one_shows_whole(size):
+    """Re-review 2, item 4 (M4): BytePlus after llama.cpp is not clipped.
 
     Picking llama.cpp (whose section overflowed) and then BytePlus kept the
     step's vertical scrollbar: BytePlus's key note wrapped to three lines in
     the narrower step and the Authentication box's bottom row was clipped,
     while rows below the panel sat empty. The tall tier's Provider step keeps
     its scrollbar gutter now, so the width does not change with overflow.
+
+    Since re-review 4 (item 1) Provider's content keeps the tallest height it
+    has had this visit, so llama.cpp's overflow -- and its scrollbar -- stay
+    as blank rows under BytePlus's shorter section; that is the accepted
+    cost of a list that never moves under a double-click. What re-review 2
+    fixed still holds: BytePlus's whole Authentication box shows, unscrolled.
     """
     async with _opened(
         wizard_state.TRACK_QUICK, size, wizard_state.STEP_PROVIDER
@@ -1248,8 +1254,13 @@ async def test_a_short_section_after_a_tall_one_leaves_no_scrollbar(size):
             await _settle(pilot, rounds=10)
         assert step.selected_provider_key == "byteplus"
         where = f"{size[0]}x{size[1]} BytePlus after llama.cpp"
-        assert step.max_scroll_y == 0, f"{where}: the step overflows by {step.max_scroll_y}"
-        assert not step.show_vertical_scrollbar, f"{where}: a scrollbar is left showing"
+        auth = step.query_one("#setup-provider-auth-toggle")
+        shown = step.scrollable_content_region
+        assert (int(step.scroll_y), auth.region.bottom <= shown.bottom) == (0, True), (
+            f"{where}: the step is scrolled {int(step.scroll_y)} and the "
+            f"Authentication box ends on row {auth.region.bottom}, the step's "
+            f"visible rows on {shown.bottom}"
+        )
 
 
 @pytest.mark.asyncio
@@ -1313,16 +1324,19 @@ async def test_a_local_servers_whole_section_fits_below_providers_top(size, monk
 
 
 @pytest.mark.asyncio
-async def test_provider_top_at_100_rows_leaves_room_for_the_tallest_section():
-    """Re-review item 3: arriving at Provider no longer jumps to the top row.
+async def test_provider_top_leaves_room_for_the_tallest_section():
+    """Re-review item 3: arriving at Provider does not jump to the top row.
 
     At 220x100 the panel went from row 24 on Welcome to row 0 on Provider,
     with about 19 empty rows below it. Provider's top now comes from the
     terminal's height alone: as low as it can sit while still leaving room
     for dev's list plus the tallest section (a local server's), so a pick
-    never moves it and the whole step still fits.
+    never moves it and the whole step still fits. Since re-review 4 (item 1)
+    that section is the tallest reachable one, both collapsibles open and
+    Find's results shown (42 rows), so the top is row 0 up to about 120 rows
+    and this runs at 220x130 (row 7; Welcome's is 39).
     """
-    async with _opened(wizard_state.TRACK_QUICK, (220, 100)) as (pilot, wizard):
+    async with _opened(wizard_state.TRACK_QUICK, (220, 130)) as (pilot, wizard):
         container = wizard.query_one(SetupWizardContainer)
         welcome_top = container.region.y
         await _show(pilot, wizard, wizard_state.STEP_PROVIDER)
