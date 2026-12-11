@@ -826,9 +826,7 @@ def test_flat_delete_leaves_a_marked_first_message_fork_live(shown):
 
     assert scope.removed_count == deleted.count == 3
     assert scope.prompt.startswith("Delete this message and 2 later messages")
-    assert console_delete_receipt_copy(deleted.count) == (
-        "Deleted 3 messages from transcript."
-    )
+    assert console_delete_receipt_copy(deleted.count) == "Deleted 3 messages."
     assert sorted(message_id for message_id, _version in deleted.tombstones) == [
         "f1",
         "f2",

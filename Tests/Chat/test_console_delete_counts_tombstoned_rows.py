@@ -30,6 +30,8 @@ from tldw_chatbook.Chat.console_conversation_hydration import (
     console_messages_from_conversation_tree,
 )
 from tldw_chatbook.Chat.console_message_delete import (
+    ConsoleDeleteScope,
+    console_delete_receipt_copy,
     console_delete_scope,
     delete_subtree_for_undo,
     restore_deleted_subtree,
@@ -215,6 +217,106 @@ def test_delete_scope_and_receipt_count_the_rows_the_delete_tombstones(
     assert scope.removed_count == len(tombstoned)
     assert scope.confirm_label == f"Delete {len(tombstoned)} messages"
     assert deleted.count == len(tombstoned)
+
+
+#: The confirmation names how many removed rows the transcript does not show
+#: (owner decision 2026-12-11), from the same count the preview read; with
+#: none hidden it says nothing more. The u1 delete in the mid-chain shape also
+#: reaches a1, which the transcript hangs on another branch.
+_PROMPTS = [
+    pytest.param(
+        _TOOL_MID_CHAIN,
+        "a3",
+        "u1",
+        "Delete this message and 5 later messages (1 on other branches, 1 not shown)?",
+        "Deleted 6 messages.",
+        id="tool-row-mid-chain",
+    ),
+    pytest.param(
+        _TOOL_LEAF,
+        "a2",
+        "a1",
+        "Delete this message and 3 later messages (1 not shown)?",
+        "Deleted 4 messages.",
+        id="tool-row-leaf",
+    ),
+    pytest.param(
+        _EMPTY_MID_CHAIN,
+        "a2",
+        "a1",
+        "Delete this message and 3 later messages (1 not shown)?",
+        "Deleted 4 messages.",
+        id="empty-row-mid-chain",
+    ),
+    pytest.param(
+        _FLAT_WITH_TOOL_ROOT,
+        "f3",
+        "f1",
+        "Delete this message and 3 later messages (1 not shown)?",
+        "Deleted 4 messages.",
+        id="flat-hidden-tool-root",
+    ),
+    pytest.param(
+        _TOOL_AND_EMPTY,
+        "a2",
+        "a1",
+        "Delete this message and 4 later messages (2 not shown)?",
+        "Deleted 5 messages.",
+        id="tool-and-empty-rows",
+    ),
+    pytest.param(
+        _PLAIN,
+        "a2",
+        "u2",
+        "Delete this message and 1 later message?",
+        "Deleted 2 messages.",
+        id="no-hidden-rows",
+    ),
+    pytest.param(
+        _PLAIN,
+        "a2",
+        "a2",
+        "Delete this message?",
+        "Deleted 1 message.",
+        id="one-message",
+    ),
+]
+
+
+@pytest.mark.parametrize(("rows", "leaf", "target", "prompt", "receipt"), _PROMPTS)
+def test_the_confirmation_names_rows_the_transcript_does_not_show(
+    rows, leaf, target, prompt, receipt
+):
+    """Owner decision 2026-12-11: "(N not shown)" when, and only when, N > 0.
+
+    The receipt's action copy counts the same rows and no longer says
+    "from transcript": some of them were never in it.
+    """
+    db = CharactersRAGDB(":memory:", "delete-counts")
+    conversation_id = _seed(db, rows, leaf)
+    store, _session_id, native = _open_store(db, conversation_id)
+
+    scope = console_delete_scope(store, native[target])
+    deleted, _held = delete_subtree_for_undo(store, native[target])
+
+    assert scope.prompt == prompt
+    assert ("not shown" in scope.prompt) is bool(scope.hidden_row_ids)
+    assert console_delete_receipt_copy(deleted.count) == receipt
+
+
+def test_a_scope_names_off_branch_and_unshown_rows_in_one_note():
+    """Both notes share one parenthesis, other branches first."""
+    scope = ConsoleDeleteScope(
+        message_id="m1",
+        subtree_ids=("m1", "m2", "m3"),
+        off_branch_count=2,
+        hidden_row_ids=("t1",),
+    )
+
+    assert scope.prompt == (
+        "Delete this message and 3 later messages (2 on other branches, 1 not shown)?"
+    )
+    assert scope.confirm_label == "Delete 4 messages"
 
 
 @pytest.mark.parametrize(("rows", "leaf", "target", "removed"), _CASES)

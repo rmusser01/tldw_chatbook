@@ -73,17 +73,20 @@ def _messages(count: int) -> str:
 
 
 def console_delete_receipt_copy(count: int) -> str:
-    """Return the receipt for ``count`` removed messages.
+    """Return the action copy for ``count`` removed messages.
+
+    It says what the receipt's heading says. Some of the messages may never
+    have been in the transcript (a tool result, an empty reply), so it does
+    not say "from transcript" (TASK-33628.3).
 
     Args:
-        count: How many transcript messages the delete removed.
+        count: How many messages the delete removed: its transcript
+            messages, saved or not, plus the other saved rows it removed.
 
     Returns:
-        The receipt copy, singular for one message.
+        The copy, singular for one message.
     """
-    if count == 1:
-        return "Deleted message from transcript."
-    return f"Deleted {count} messages from transcript."
+    return f"Deleted {count} {_messages(count)}."
 
 
 def _never_shown(
@@ -147,16 +150,25 @@ class ConsoleDeleteScope:
 
     @property
     def prompt(self) -> str:
-        """Return the scoped question shown on the selected row."""
+        """Return the scoped question shown on the selected row.
+
+        It names how many removed messages sit on other branches, and how
+        many the transcript does not show (owner decision 2026-12-11), in
+        one note; a count of none is left out.
+        """
         later = self.removed_count - 1
         if later <= 0:
             return "Delete this message?"
-        branches = (
-            f" ({self.off_branch_count} on other branches)"
-            if self.off_branch_count
-            else ""
-        )
-        return f"Delete this message and {later} later {_messages(later)}{branches}?"
+        notes = [
+            f"{count} {label}"
+            for count, label in (
+                (self.off_branch_count, "on other branches"),
+                (len(self.hidden_row_ids), "not shown"),
+            )
+            if count
+        ]
+        note = f" ({', '.join(notes)})" if notes else ""
+        return f"Delete this message and {later} later {_messages(later)}{note}?"
 
     @property
     def guide(self) -> str:
@@ -192,8 +204,13 @@ def console_delete_scope(store: Any, message_id: str) -> ConsoleDeleteScope:
         KeyError: The message is no longer in the store.
         Exception: Whatever the database read raised.
     """
-    scope, hidden_rows = _scope_reading(store, message_id)
+    scope, _tree, hidden_rows = _scope_reading(store, message_id)
     return replace(scope, hidden_row_ids=hidden_rows())
+
+
+#: How many times the off-loop scope is measured again when the transcript's
+#: tree moved during its read, before Delete gives up and says so.
+_SCOPE_READ_ATTEMPTS = 3
 
 
 async def console_delete_scope_off_loop(
@@ -203,40 +220,54 @@ async def console_delete_scope_off_loop(
 
     The tree is read on the loop first; only the read of the saved rows
     moves (inline for a ``:memory:`` database, as for the delete itself).
+    The tree can change while that read runs (a turn added under the
+    message), so it is read again afterwards and the scope measured again
+    if it moved (TASK-33628.3 review): a stale tree half would count, and a
+    confirm would then delete, rows the user was never shown.
 
     Args:
         store: The Console store holding the message.
         message_id: Native id of the selected message.
 
     Returns:
-        What :func:`console_delete_scope` returns.
+        What :func:`console_delete_scope` returns, for a tree that held
+        still across its read.
 
     Raises:
         KeyError: The message is no longer in the store.
+        RuntimeError: The tree kept changing across every read.
         Exception: Whatever the database read raised.
     """
-    scope, hidden_rows = _scope_reading(store, message_id)
     persistence = store.persistence
     database = getattr(persistence, "db", None) if persistence is not None else None
+    for _attempt in range(_SCOPE_READ_ATTEMPTS):
+        scope, tree, hidden_rows = _scope_reading(store, message_id)
 
-    def settle(
-        hidden: tuple[str, ...] | None, error: BaseException | None
-    ) -> ConsoleDeleteScope:
-        if error is not None:
-            raise error
-        return replace(scope, hidden_row_ids=hidden or ())
+        def settle(
+            hidden: tuple[str, ...] | None,
+            error: BaseException | None,
+            scope: ConsoleDeleteScope = scope,
+        ) -> ConsoleDeleteScope:
+            if error is not None:
+                raise error
+            return replace(scope, hidden_row_ids=hidden or ())
 
-    return await run_durable_off_loop(database, hidden_rows, settle)
+        measured = await run_durable_off_loop(database, hidden_rows, settle)
+        if _scope_reading(store, message_id)[1] == tree:
+            return measured
+    raise RuntimeError("The conversation kept changing while Delete read it.")
 
 
 def _scope_reading(
     store: Any, message_id: str
-) -> tuple[ConsoleDeleteScope, Callable[[], tuple[str, ...]]]:
+) -> tuple[ConsoleDeleteScope, tuple[Any, ...], Callable[[], tuple[str, ...]]]:
     """Read the tree half of a scope, and bind the read of its hidden rows.
 
     Returns:
-        The scope without hidden rows, and a call that reads them; the call
-        reads no store state, so it may run on any thread.
+        The scope without hidden rows; everything that read took from the
+        store (to tell whether the tree moved since); and a call that reads
+        the hidden rows, which reads no store state, so it may run on any
+        thread.
 
     Raises:
         KeyError: The message is no longer in the store.
@@ -263,7 +294,7 @@ def _scope_reading(
         )
         return _never_shown(rows, seeds)
 
-    return scope, hidden_rows
+    return scope, (scope, seeds, anchor, scan_conversation_id), hidden_rows
 
 
 @dataclass(frozen=True)

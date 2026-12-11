@@ -18,6 +18,7 @@ from __future__ import annotations
 import asyncio
 import sqlite3
 import threading
+import time
 from typing import Any
 
 import pytest
@@ -36,6 +37,7 @@ from Tests.UI.test_product_maturity_gate1_core_loop_screen_adaptation import (
     ConsoleHarness,
 )
 from tldw_chatbook.Chat.chat_conversation_service import ChatConversationService
+from tldw_chatbook.Chat.console_chat_models import ConsoleMessageRole
 from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
 from tldw_chatbook.UI.Console_Modules.message_delete import (
     handle_console_delete_action,
@@ -171,9 +173,14 @@ async def test_delete_confirmation_receipt_and_undo_count_every_removed_row():
         confirm = f"#console-message-action-delete-confirm-{target}"
         await _wait_for_selector(console, pilot, confirm)
         assert str(console.query_one(confirm, Button).label) == "Delete 5 messages"
+        # Two of them are never on screen, and the question says so (owner
+        # decision 2026-12-11).
         await _wait_until(
             pilot,
-            lambda: "Delete this message and 4 later messages?" in _painted(host),
+            lambda: (
+                "Delete this message and 4 later messages (2 not shown)?"
+                in _painted(host)
+            ),
         )
         assert _row_states(db, conversation_id) == before
 
@@ -183,9 +190,7 @@ async def test_delete_confirmation_receipt_and_undo_count_every_removed_row():
         )
         # ... and the receipt counts the rows it did remove.
         assert "Deleted 5 messages" in _painted(host)
-        assert console._last_console_action.visible_copy == (
-            "Deleted 5 messages from transcript."
-        )
+        assert console._last_console_action.visible_copy == "Deleted 5 messages."
         after_delete = _row_states(db, conversation_id)
         tombstoned = {mid for mid, (flag, _version) in after_delete.items() if flag}
         assert tombstoned == {"a1", "t1", "u2", "x1", "a2"}
@@ -352,13 +357,169 @@ async def test_the_scope_is_read_off_the_loop_and_a_moved_selection_wins(tmp_pat
         confirming = asyncio.create_task(
             handle_console_delete_action(controller, "delete-confirm", target)
         )
-        await _until(confirm_gate.entered.is_set, "the confirm's row read to start")
-        transcript.select_message(native["u1"])
-        await console._sync_native_console_chat_ui()
-        assert console._pending_console_delete_message_id is None
-        confirm_gate.release.set()
+        try:
+            await _until(confirm_gate.entered.is_set, "the confirm's row read to start")
+            transcript.select_message(native["u1"])
+            # A sync already in flight can absorb the first one; the move is
+            # what this waits for, not a sync count.
+            deadline = time.monotonic() + 15.0
+            while console._pending_console_delete_message_id is not None:
+                assert time.monotonic() < deadline, "the move never dropped it"
+                await console._sync_native_console_chat_ui()
+                await pilot.pause(0.05)
+            assert confirm_gate.thread != loop_thread
+            assert not confirming.done()
+        finally:
+            confirm_gate.release.set()
         assert await confirming is True
         await pilot.pause(0.2)
 
         assert not host.screen.query("#console-delete-receipt")
         assert _row_states(db, conversation_id) == before
+
+
+class _HoldFirst:
+    """Hold the first off-loop call of one database method; let later ones run."""
+
+    def __init__(self, db: CharactersRAGDB, name: str, loop_thread: int) -> None:
+        self.entered = threading.Event()
+        self.release = threading.Event()
+        self.calls = 0
+        real = getattr(db, name)
+
+        def held(*args: Any, **kwargs: Any) -> Any:
+            self.calls += 1
+            if self.calls == 1 and threading.get_ident() != loop_thread:
+                self.entered.set()
+                assert self.release.wait(60), f"{name} gate never released"
+            return real(*args, **kwargs)
+
+        setattr(db, name, held)
+
+
+async def _open_on_file(
+    tmp_path: Any, notices: list[str]
+) -> tuple[Any, CharactersRAGDB]:
+    db = CharactersRAGDB(tmp_path / "delete-counts.db", "delete-counts")
+    app = _build_test_app()
+    app.chachanotes_db = db
+    app.notify = lambda message, **kwargs: notices.append(str(message))
+    return ConsoleHarness(app), db
+
+
+async def _arm_on_file(console: Any, pilot: Any, target: str) -> None:
+    """Select ``target`` and arm its Delete through the controller."""
+    transcript = console.query_one("#console-native-transcript", ConsoleTranscript)
+    await _wait_until(pilot, lambda: transcript._message_by_id(target) is not None)
+    transcript.select_message(target)
+    await _wait_until(pilot, lambda: transcript.selected_message_id == target)
+    assert await handle_console_delete_action(console._message, "delete", target)
+    confirm = f"#console-message-action-delete-confirm-{target}"
+    await _wait_for_selector(console, pilot, confirm, timeout=15.0)
+    assert str(console.query_one(confirm, Button).label) == "Delete 5 messages"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("persist", [False, True], ids=["unsaved", "saved"])
+async def test_a_turn_added_while_confirm_reads_its_rows_asks_again(tmp_path, persist):
+    """Review M1: the transcript's own rows are checked again after the read.
+
+    A turn lands under the armed message while the confirm reads its saved
+    rows off the loop. Unsaved, the read cannot see it; saved, the read sees
+    it as a row the transcript does not show. Either way confirm must ask
+    again with the count it now removes, not delete six rows after showing
+    five.
+    """
+    notices: list[str] = []
+    host, db = await _open_on_file(tmp_path, notices)
+
+    async with host.run_test(size=(160, 48)) as pilot:
+        loop_thread = threading.get_ident()
+        console = host.screen_stack[-1]
+        await _wait_for_selector(console, pilot, "#console-native-transcript")
+        conversation_id, native = await _open(console, db)
+        before = _row_states(db, conversation_id)
+        target = native["a1"]
+        confirm = f"#console-message-action-delete-confirm-{target}"
+        await _arm_on_file(console, pilot, target)
+        store = console._ensure_console_chat_store()
+
+        gate = _HoldFirst(db, "get_message_subtree_ids", loop_thread)
+        confirming = asyncio.create_task(
+            handle_console_delete_action(console._message, "delete-confirm", target)
+        )
+        await _until(gate.entered.is_set, "the confirm's row read to start")
+        added = store.append_message(
+            store.session_id_for_message(target),
+            role=ConsoleMessageRole.USER,
+            content="One more question.",
+            persist=persist,
+        )
+        assert added.id in store.subtree_message_ids(target)
+        gate.release.set()
+        assert await confirming is True
+        await pilot.pause(0.2)
+
+        assert not host.screen.query("#console-delete-receipt")
+        assert any("changed" in n for n in notices), notices
+        flags = _row_states(db, conversation_id)
+        assert not {mid for mid, (flag, _v) in flags.items() if flag}
+        assert {mid: state for mid, state in flags.items() if mid in before} == before
+        await _wait_until(
+            pilot,
+            lambda: (
+                bool(console.query(confirm))
+                and str(console.query_one(confirm, Button).label) == "Delete 6 messages"
+            ),
+        )
+        await _wait_until(
+            pilot,
+            lambda: (
+                "Delete this message and 5 later messages (2 not shown)?"
+                in _painted(host)
+            ),
+        )
+
+
+@pytest.mark.asyncio
+async def test_a_confirm_whose_read_outlives_a_cancel_and_re_arm_deletes_nothing(
+    tmp_path,
+):
+    """Review M3: a re-armed confirmation supersedes an earlier confirm.
+
+    The user confirms, then cancels and arms the same message again while
+    the first confirm is still reading its rows. The pending message is the
+    same again, but the confirmation on screen is a new one: the first
+    confirm must not delete.
+    """
+    notices: list[str] = []
+    host, db = await _open_on_file(tmp_path, notices)
+
+    async with host.run_test(size=(160, 48)) as pilot:
+        loop_thread = threading.get_ident()
+        console = host.screen_stack[-1]
+        await _wait_for_selector(console, pilot, "#console-native-transcript")
+        conversation_id, native = await _open(console, db)
+        before = _row_states(db, conversation_id)
+        target = native["a1"]
+        controller = console._message
+        await _arm_on_file(console, pilot, target)
+        first_scope = controller._console_delete_scope
+
+        gate = _HoldFirst(db, "get_message_subtree_ids", loop_thread)
+        confirming = asyncio.create_task(
+            handle_console_delete_action(controller, "delete-confirm", target)
+        )
+        await _until(gate.entered.is_set, "the confirm's row read to start")
+        assert await handle_console_delete_action(controller, "delete-cancel", target)
+        assert await handle_console_delete_action(controller, "delete", target)
+        rearmed = controller._console_delete_scope
+        assert rearmed is not first_scope and rearmed.same_rows(first_scope)
+        gate.release.set()
+        assert await confirming is True
+        await pilot.pause(0.2)
+
+        assert not host.screen.query("#console-delete-receipt")
+        assert _row_states(db, conversation_id) == before
+        assert controller._pending_console_delete_message_id == target
+        assert controller._console_delete_scope is rearmed

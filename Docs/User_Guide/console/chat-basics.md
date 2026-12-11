@@ -968,9 +968,12 @@ itself, and offers Undo afterwards.
    and **Cancel**, and the line beneath it states the scope — for example
    "Delete this message and 7 later messages?", with "(2 on other branches)"
    added when some of them sit on branches you can't see. The count is every
-   saved message the delete removes, including ones the transcript never
-   shows — a tool result, or an empty message left by a failed reply — so it
-   can be higher than the number of rows you see. Focus moves to
+   message the delete removes: the ones in the transcript, saved or not, and
+   any saved ones the transcript never shows, such as a tool result or an
+   empty message left by a failed reply. When some aren't shown, the question
+   says how many, for example "Delete this message and 4 later messages (1 not
+   shown)?", so the count can be higher than the number of rows you see; with
+   both, the note reads "(2 on other branches, 1 not shown)". Focus moves to
    **Cancel**. The Inspector's Selected Message section repeats the question,
    but you never need it open.
 2. Click **Delete N messages** to confirm. **Cancel**, **Esc**, or selecting
@@ -1007,7 +1010,7 @@ reads such a conversation as one chain in saved order, so "later messages"
 means every message saved after the one you delete. Rows the transcript never
 shows, such as a tool result or an empty message saved between them, are
 deleted with them, so they leave search and exports too. They are part of the
-count, and Undo puts them back with the rest.
+count and of its "(N not shown)" note, and Undo puts them back with the rest.
 
 A new first message in such a conversation stays its own branch beside the
 old one: an **Edit & resend** of the first message, or a prompt sent after
