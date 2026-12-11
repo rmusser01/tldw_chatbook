@@ -3104,13 +3104,10 @@ async def test_focus_scrolls_offscreen_widget_into_view_when_step_overflows(
     app = _build_fresh_wizard_app(monkeypatch, tmp_path)
 
     with patch_app_global("get_cli_setting", side_effect=_test_cli_setting):
-        # Moved from 100x18 to 100x24 (TASK-34100.71): dev's frame gives the
-        # step only 2 rows at 100x18, too few for the 3-row key Input, so the
-        # focus-scroll check cannot run there. Provider still overflows at 24.
-        # TASK-34100.12 (PR #4105) fixes that short-height tier and restores
-        # 100x18 here, with the 24-row bounds below, when it rebases over this.
-        # TASK-21148 (7209a6e6c9) had moved this test to 18 rows.
-        async with app.run_test(size=(100, 24)) as pilot:
+        # Back at 100x18 (TASK-34100.12): the short frame gives the step 15 of
+        # 18 rows. TASK-34100.71 had moved it to 100x24 while dev's frame left
+        # the step only 2 rows here. TASK-21148 (7209a6e6c9) first moved it to 18.
+        async with app.run_test(size=(100, 18)) as pilot:
             await _wait_until(pilot, lambda: _wizard_settled(app))
 
             _select_radio(app.screen, "#setup-track-full")
@@ -3142,11 +3139,10 @@ async def test_focus_scrolls_offscreen_widget_into_view_when_step_overflows(
                 )
             )
             await pilot.pause(0.2)
-            # Textual's Collapsible scrolls itself into view once expanded,
-            # which at 100x24 already shows the key Input. Start from the
-            # top, as a user arriving on the step does (TASK-34100.71).
-            # TASK-34100.12 (PR #4105) adds its own scroll_home here: on its
-            # rebase keep one, and put this test back at 100x18.
+            # TASK-34100.12: the short frame gives this step 15 of 18 rows, so
+            # opening the Authentication section (which scrolls itself into
+            # view) can already show the key Input. Start from the top, as a
+            # user arriving on the step does, so the overflow stays genuine.
             await pilot.pause()
             provider_step.scroll_home(animate=False, immediate=True)
             await pilot.pause()
@@ -3155,11 +3151,11 @@ async def test_focus_scrolls_offscreen_widget_into_view_when_step_overflows(
             region_before = key_input.region
             fits_before = (
                 region_before.y >= 0
-                and region_before.bottom <= 24
+                and region_before.bottom <= 18
                 and region_before.right <= 100
             )
             assert not fits_before, (
-                "test assumption broken: key Input already fits at 100x24 "
+                "test assumption broken: key Input already fits at 100x18 "
                 f"without any scroll ({region_before}) -- this test needs "
                 "genuine overflow to prove the scroll-into-view fix"
             )
@@ -3169,7 +3165,7 @@ async def test_focus_scrolls_offscreen_widget_into_view_when_step_overflows(
 
             region_after = key_input.region
             assert region_after.width > 0 and region_after.height > 0
-            assert region_after.y >= 0 and region_after.bottom <= 24, (
+            assert region_after.y >= 0 and region_after.bottom <= 18, (
                 f"key Input still clipped after focusing it: {region_after}"
             )
             assert region_after.right <= 100
@@ -3182,7 +3178,7 @@ async def test_focus_scrolls_offscreen_widget_into_view_when_step_overflows(
                 button = app.screen.query_one(widget_id, Button)
                 region = button.region
                 assert region.width > 0 and region.height > 0
-                assert region.right <= 100 and region.bottom <= 24
+                assert region.right <= 100 and region.bottom <= 18
 
 
 # ---------------------------------------------------------------------------
