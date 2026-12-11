@@ -478,6 +478,57 @@ async def test_a_read_timeout_inside_the_grace_window_still_reads_as_no_first_to
     assert time.monotonic() - started < 10
 
 
+class _LateFirstToken(_Moonshot):
+    """200 + SSE headers at once; the first content chunk after ``delay``."""
+
+    def post(self, _session, url, *_args, **_kwargs):
+        if not str(url).endswith("/chat/completions"):
+            raise requests.exceptions.ConnectionError("no network in this test")
+        self.posts.append(time.monotonic())
+        delay, release = self.delay, self.release
+
+        class _Response(requests.Response):
+            def iter_content(self, chunk_size=1, decode_unicode=False):
+                deadline = time.monotonic() + delay
+                while time.monotonic() < deadline and not release.is_set():
+                    release.wait(0.05)
+                chunk = {"choices": [{"index": 0, "delta": {"content": "hi"}}]}
+                yield f"data: {json.dumps(chunk)}\n\n".encode()
+                yield b"data: [DONE]\n\n"
+
+        response = _Response()
+        response.status_code = 200
+        response.reason = "OK"
+        response.headers["Content-Type"] = "text/event-stream"
+        response.url = str(url)
+        response.encoding = "utf-8"
+        return response
+
+
+@pytest.mark.bootstrap_profile
+@pytest.mark.usefixtures("_no_backoff_sleep")
+async def test_a_reply_that_starts_inside_the_grace_window_says_it_started_late(
+    tmp_path, monkeypatch
+):
+    """Review round r2 (G06-CR2-03): the reply's first token arrives 2.4 s
+    after the request, inside the grace that follows the 2 s window. The turn
+    still ends there (the grace never lengthens the wait for an answer), but
+    its copy no longer says the provider hadn't started answering: it says the
+    first token came after the window and names the setting that waits
+    longer. Not retried; readiness reads 'no reply' (nothing arrived inside
+    the window)."""
+    late = await _send(tmp_path, monkeypatch, _LateFirstToken(2.4), retries=0)
+
+    assert STALL_COPY not in late.copy, late.copy
+    assert "hasn't started answering" not in late.copy, late.copy
+    assert (
+        f"the first token came after the {WINDOW:g} s first-token window" in late.copy
+    ), late.copy
+    assert "first_token_timeout_seconds" in late.copy
+    assert late.posts == 1
+    assert CONSOLE_SEND_OUTCOMES.outcome_for("moonshot", MODEL, KEY) == "no_reply"
+
+
 @pytest.mark.bootstrap_profile
 @pytest.mark.usefixtures("_no_backoff_sleep")
 async def test_a_stop_inside_the_grace_window_ends_the_turn_at_once(

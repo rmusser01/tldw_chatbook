@@ -111,7 +111,21 @@ def describe_stream_failure(exc: BaseException) -> str:
                 is_self_hosted_provider,
             )
 
-            if not is_self_hosted_provider(getattr(exc, "provider", None)):
+            local = is_self_hosted_provider(getattr(exc, "provider", None))
+            if getattr(exc, "answered_late", False):
+                # TASK-34100.3.2 review r2: the first token came inside the
+                # grace after the window. The provider had started answering
+                # (a local model had loaded), too late for this turn.
+                who = "the model" if local else "the provider"
+                other = "try a smaller model" if local else "retry"
+                return (
+                    f"the first token came after the {stall_seconds:g} s "
+                    f"first-token window — {who} started answering too late "
+                    "for this turn. Wait longer by raising "
+                    "chat_defaults.first_token_timeout_seconds in config.toml, "
+                    f"or {other}."
+                )
+            if not local:
                 return (
                     f"no first token after {stall_seconds:g} s — the provider "
                     "hasn't started answering. Retry, or wait longer by "

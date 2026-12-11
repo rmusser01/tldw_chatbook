@@ -401,7 +401,12 @@ def test_the_bridge_keeps_the_stall_window_for_a_cloud_first_token(
 
     assert stalls == ["anthropic"]
     summaries = " ".join(getattr(step, "summary", "") for step in outcome.steps)
-    assert "no first token after 0.1 s" in summaries, summaries
+    # The token lands at 0.5 s, inside TASK-34100.3.2's grace after the 0.1 s
+    # window: the turn ends there, saying the first token came late (review
+    # r2, G06-CR2-03; it said "no first token after 0.1 s").
+    assert "the first token came after the 0.1 s first-token window" in summaries, (
+        summaries
+    )
 
 
 def test_the_read_floor_follows_a_configured_longer_gap_window(monkeypatch) -> None:
@@ -767,6 +772,75 @@ async def test_the_grace_window_never_extends_the_wait_for_an_answer() -> None:
 
     assert caught.value.first_token is True
     assert caught.value.timeout_seconds == UNIT_WINDOW
+
+
+# Review round r2 (G06-CR2-03): that late start ended the turn with "the
+# provider hasn't started answering", which was untrue: it had, after the
+# window. The stall now carries what happened, and its copy says so.
+
+
+@pytest.mark.parametrize(
+    ("late_item", "answered_late"),
+    [("Hi", True), (SimpleNamespace(kind="thinking"), True), ("  \n", False)],
+    ids=["text", "non-text item", "blank delta"],
+)
+async def test_a_late_first_item_is_reported_as_a_late_start(
+    late_item, answered_late
+) -> None:
+    """A blank delta is not the answer starting (review round 1, A-F5)."""
+
+    async def late_answer():
+        await asyncio.sleep(UNIT_WINDOW + 0.3)
+        yield late_item
+
+    with pytest.raises(StreamStallError) as caught:
+        async for _item in watch_content_stalls(
+            late_answer(),
+            UNIT_WINDOW,
+            first_item_timeout_seconds=UNIT_WINDOW,
+            first_item_grace_seconds=5.0,
+            should_stop=lambda: False,
+        ):
+            pass
+
+    assert caught.value.first_token is True
+    assert caught.value.answered_late is answered_late
+    assert ("came after" in str(caught.value)) is answered_late
+
+
+async def test_nothing_in_the_grace_window_is_no_late_start() -> None:
+    with pytest.raises(StreamStallError) as caught:
+        async for _item in watch_content_stalls(
+            _blocked_forever(),
+            UNIT_WINDOW,
+            first_item_timeout_seconds=UNIT_WINDOW,
+            first_item_grace_seconds=0.3,
+            should_stop=lambda: False,
+        ):
+            pass
+
+    assert caught.value.answered_late is False
+
+
+@pytest.mark.parametrize(
+    ("provider", "names"),
+    [("openai", "the provider"), (None, "the provider"), ("llama_cpp", "the model")],
+)
+def test_a_late_start_never_says_the_provider_had_not_started(provider, names) -> None:
+    copy = describe_stream_failure(
+        StreamStallError(5, provider=provider, first_token=True, answered_late=True)
+    )
+
+    assert copy.startswith("the first token came after the 5 s first-token window")
+    assert f"{names} started answering" in copy
+    assert "hasn't started" not in copy
+    assert "may still be loading" not in copy  # a local model had loaded
+    assert "chat_defaults.first_token_timeout_seconds" in copy
+    assert ("smaller model" in copy) is (provider == "llama_cpp")
+    # The stall that saw nothing keeps its own copy.
+    assert "hasn't started answering" in describe_stream_failure(
+        StreamStallError(5, provider="openai", first_token=True)
+    )
 
 
 async def test_the_grace_window_is_bounded() -> None:

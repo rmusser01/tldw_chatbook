@@ -62,6 +62,10 @@ class StreamStallError(RuntimeError):
     Args:
         timeout_seconds: The content-idle window that elapsed with no new item.
         provider: Optional provider label for the message.
+        first_token: No content arrived inside the first-token window.
+        answered_late: TASK-34100.3.2 review r2: the first item did arrive,
+            inside the grace window after that window, so the provider had
+            started answering, too late for this turn.
     """
 
     def __init__(
@@ -70,16 +74,23 @@ class StreamStallError(RuntimeError):
         provider: Optional[str] = None,
         *,
         first_token: bool = False,
+        answered_late: bool = False,
     ) -> None:
         self.timeout_seconds = float(timeout_seconds)
         self.provider = provider
-        #: True when NO content ever arrived (the first-token window expired).
+        #: True when NO content arrived inside the first-token window.
         self.first_token = bool(first_token)
+        #: True when the first item came after that window, inside the grace.
+        self.answered_late = self.first_token and bool(answered_late)
         detail = f" (provider={provider})" if provider else ""
-        what = "no first token" if self.first_token else "no content"
-        super().__init__(
-            f"stream produced {what} for {self.timeout_seconds:g}s{detail}"
-        )
+        if self.answered_late:
+            message = (
+                f"stream's first token came after {self.timeout_seconds:g}s{detail}"
+            )
+        else:
+            what = "no first token" if self.first_token else "no content"
+            message = f"stream produced {what} for {self.timeout_seconds:g}s{detail}"
+        super().__init__(message)
 
 
 def first_token_timeout_seconds(
@@ -206,8 +217,23 @@ class _NoOutcomeInGrace(Exception):
     """Inside the grace window the read ended with no definite outcome.
 
     An item (a late answer), the stream's end, or a failure the caller does
-    not count as an outcome: the first-token stall stands.
+    not count as an outcome: the first-token stall stands. ``answered`` says
+    the provider started answering (a non-blank item), so the stall's copy
+    can say so (review r2).
     """
+
+    def __init__(self, *, answered: bool = False) -> None:
+        super().__init__()
+        self.answered = answered
+
+
+def _starts_the_answer(item: object) -> bool:
+    """Whether ``item`` is the answer starting: anything but a blank text delta.
+
+    Review round 1 (A-F5): a cold server still reading the prompt streams a
+    stray blank delta; that is not the answer starting.
+    """
+    return not (isinstance(item, str) and not item.strip())
 
 
 async def _next_item(
@@ -305,7 +331,7 @@ async def _next_item(
             raise _Stopped from None
         raise
     if in_grace():
-        raise _NoOutcomeInGrace
+        raise _NoOutcomeInGrace(answered=_starts_the_answer(item))
     return item
 
 
@@ -339,8 +365,8 @@ async def watch_content_stalls(
             anything else (an item, the stream's end, another failure, or
             nothing) still ends the stream with the first-token
             :class:`StreamStallError`, so the grace never lengthens the wait
-            for an answer. A Stop ends it at once. Gaps between items never
-            get one.
+            for an answer; after a non-blank item it is ``answered_late``.
+            A Stop ends it at once. Gaps between items never get one.
         first_item_grace_outcome: TASK-34100.3.2 review round r1: which
             failures raised inside the grace window are a definite outcome
             (the Console's: a refusal the provider sent). ``None``: every
@@ -392,10 +418,13 @@ async def watch_content_stalls(
                 )
             except (StopAsyncIteration, _Stopped):
                 return
-            except _NoOutcomeInGrace:
+            except _NoOutcomeInGrace as late:
                 # TASK-34100.3.2: the grace window only carries back a definite
-                # outcome already on its way; a late answer is still a stall.
-                raise StreamStallError(window, provider, first_token=True) from None
+                # outcome already on its way; a late answer is still a stall,
+                # one that says the answer started late (review r2).
+                raise StreamStallError(
+                    window, provider, first_token=True, answered_late=late.answered
+                ) from None
             except asyncio.TimeoutError:
                 if window is None:
                     # No stall window is running: this is the source's own.
@@ -406,7 +435,7 @@ async def watch_content_stalls(
                 # provider blocked inside a wedged read is not aborted by that
                 # close -- see TASK-30015; the run is freed regardless.)
                 raise StreamStallError(window, provider, first_token=first)
-            if not (isinstance(item, str) and not item.strip()):
+            if _starts_the_answer(item):
                 # Review round 1 (A-F5): a blank delta from a cold server
                 # still reading the prompt is not the answer starting.
                 first = False

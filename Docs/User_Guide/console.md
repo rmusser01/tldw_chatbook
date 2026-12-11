@@ -1778,14 +1778,19 @@ this tab's in-flight run, use **Stop**, **Ctrl+G**, or `/stop` instead.
   before giving up: an error status the provider itself sent (a 429, 401
   or 404, say) is then shown as it would have been inside the window, and
   is retried the same way. Stop, or a `/redirect` sent while the provider
-  is silent, ends those 10 seconds at once. If nothing else arrives (or
-  only the start of a reply, or a network error such as the request's own
-  read timeout running out), the failure says the model may still be
-  loading and names that setting, or suggests a smaller model, and the
-  model reads "Not ready · no reply" until a reply arrives. A cloud model's first token gets the 90-second
+  is silent, ends those 10 seconds at once. If nothing else arrives (or a
+  network error such as the request's own read timeout running out), the
+  failure says the model may still be loading and names that setting, or
+  suggests a smaller model, and the model reads "Not ready · no reply"
+  until a reply arrives. If the start of a reply arrives in those 10
+  seconds, the turn still ends there (they never lengthen the wait for an
+  answer), and the failure says the first token came after the window, the
+  model started answering too late for this turn, and names that same
+  setting. A cloud model's first token gets the 90-second
   window unless you set `first_token_timeout_seconds`; if it runs out, the
   failure says the provider hasn't started answering and suggests Retry or
-  that same setting. Console stops waiting at once, but a local server may
+  that same setting (or, when the reply started in those 10 seconds, that
+  it started too late). Console stops waiting at once, but a local server may
   keep reading the abandoned prompt for up to 30 seconds more, until its
   connection times out.
 - **Quitting while a reply waits can hold the terminal.** If you quit while
