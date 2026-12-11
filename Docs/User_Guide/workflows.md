@@ -208,15 +208,16 @@ Workflows uses the active server and shows its address and account in each revie
 - **More → Publish to server** reviews the selected saved revision and the JSON
   the server will receive, including defaults. **Publish privately** creates a
   definition and verifies the stored JSON by its server ID. A server name/version
-  pair can identify only one definition within a tenant. Publish a saved revision
-  with a different name or version when you intend to create a separate row.
+  pair can identify only one definition within a tenant. The server reports
+  a duplicate and retains the existing definition. Use a different name or
+  version when you intend to create a separate row.
 
 Review prompts, inputs and metadata before sending. Fields and values that
 would be dropped or changed are refused. Use runtime secret references for API
 keys and signing secrets. The server can also reject step configurations that
-it does not support. If creation or readback is uncertain, including when a
-server returns a generic error for a duplicate, check **Fetch from server**
-for the definition before trying again.
+it does not support. Older server builds can report a generic error for a
+duplicate. If creation or readback is uncertain, check **Fetch from server**
+before trying again.
 
 Server exchange is manual and account-private. Use JSON export for sharing with
 another person. Fetch retains the server's stored JSON, including default
