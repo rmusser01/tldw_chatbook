@@ -1,7 +1,5 @@
 # First-Run Setup
 
-> Verified against: fix/task-32959-summary-voice-line, 2026-09-27 (task-32959: the Summary gains a Voice line read back from the saved `[app_tts]` table). Previously: feat/wizard-omnivoice-tts, 2026-09-26 (task-32958: OmniVoice as a fourth Voice service).
-
 On your first launch, chatbook offers a guided setup. It is entirely optional —
 every step can be skipped (Next moves on without configuring it; on the
 Provider step, Next with an empty key field, **Enter** in that field, and the
@@ -1016,46 +1014,3 @@ open."
 
 On a re-run, current values are prefilled and stored API keys are shown only
 as "configured" — never displayed.
-
-*Verified against fix/library-crit8-polish-shell — 2026-09-08 (task-32072: the
-Summary now offers "Add your first document", which finishes setup on Library's
-Import canvas; the wizard previously never mentioned Library at all.)*
-
-*Verified against fix/library-notes-onboarding — 2026-09-09 (task-32140: the
-Summary offered no path into Notes for a local-first user without a
-provider — every exit pointed at provider setup or the generic Import
-canvas. Added "Write your first note", which finishes setup on Library's
-New note view directly. The Console's post-setup "Get started" card gained
-the matching "Write a note in Library" action, which needs no provider and
-stays available for the whole time the card blocks the composer.)*
-
-*Tools step verified against `fix/approval-wave-b-card` @ e7409210cc and
-`fix/approval-wave-c-hub` @ a999fcf6e6 — 2026-09-10 (task-32290, against code
-and tests, not a live screen): the step's own copy, the read-class "Asks
-before running unless you approve a longer scope." descriptions, and the
-summary's "all off; turn them on under MCP ▸ Servers ▸ Tool gates"
-destination, which replaces this page's older "there is no Tools category"
-pointer. Read-class wording updated 2026-09-11 (task-32290 part 2, Qodo
-follow-up to task-32284/32289): the blurb's old closing sentence is gone,
-replaced by the "approve a longer scope" wording quoted above, once the
-wizard's copy moved onto `GateableTool.blurb` alongside the rest of the
-tool row.*
-
-*Verified against fix/library-notes-w3-wizard-toast — 2026-09-11 (task-32266:
-the Voice step's save raised the global "Settings saved successfully!" toast,
-which Textual docks bottom-right of the current screen — by the time the write
-settled the wizard had advanced, so the toast landed over the Protect step's
-buttons or the Summary's exit actions, "Write your first note" among them. The
-wizard's save no longer announces itself; the step that made it still reports
-every outcome in place.)*
-
-*Verified against fix/library-notes-w4-console-handoff — 2026-09-14 (task-32555
-AC#3, at 235x52): on the Provider step with OpenAI picked and no key, the key
-field's hint ends "No key yet? Enter skips this step — you can add a provider
-later in Settings." and Enter in the empty field moves from Step 2 of 6 to Step
-3 of 6; the Summary then reads "✗ Provider — no credentials or saved endpoint"
-(`wave4-caps/console-handoff/handoff-12a-wizard-key-hint`, `12-wizard-skip`,
-`12b-wizard-summary`). Enter used to do nothing there — no probe, no advance,
-no message. A provider that is already ready without a typed key (an exported
-environment variable, a local server) is not cleared by that Enter; the hint
-does not offer the skip in that state.*

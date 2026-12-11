@@ -94,4 +94,7 @@ text lines. Worth a rider.
 
 **User Guide verification record (moved here by TASK-41101, which removed the pages' "Verified against" stamps):**
 - `Docs/User_Guide/console.md`: Capture `10b-console-card-100x30`.
+
+**User Guide verification record, moved from First_Run_Setup.md (TASK-34100.15 AC#7), 2026-12-11** (the page's "Verified against" stamps were deleted; the text below is the stamp as it stood on dev 967ed291ad):
+- `Docs/User_Guide/First_Run_Setup.md` (line 1052; the same live check as the `12a-wizard-key-hint`, `12-wizard-skip` and `12b-wizard-summary` captures listed above, kept for the strings it observed): Verified against fix/library-notes-w4-console-handoff — 2026-09-14 (task-32555 AC#3, at 235x52): on the Provider step with OpenAI picked and no key, the key field's hint ends "No key yet? Enter skips this step — you can add a provider later in Settings." and Enter in the empty field moves from Step 2 of 6 to Step 3 of 6; the Summary then reads "✗ Provider — no credentials or saved endpoint" (`wave4-caps/console-handoff/handoff-12a-wizard-key-hint`, `12-wizard-skip`, `12b-wizard-summary`). Enter used to do nothing there — no probe, no advance, no message. A provider that is already ready without a typed key (an exported environment variable, a local server) is not cleared by that Enter; the hint does not offer the skip in that state.
 <!-- SECTION:NOTES:END -->
