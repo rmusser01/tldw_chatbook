@@ -19,7 +19,7 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 from textual import events
 from textual.screen import ModalScreen
-from textual.widgets import Button, Checkbox, Input, Static, TextArea
+from textual.widgets import Button, Checkbox, Input, Select, Static, TextArea
 
 import tldw_chatbook.app  # noqa: F401  -- collection-time import (lessons-testing-evidence: Tests/UI RecoveryRequired at setup)
 import tldw_chatbook.UI.CCP_Modules.ccp_character_handler as character_handler_module
@@ -31,6 +31,7 @@ from Tests.UI.roleplay_frame_harness import (
     fake_file_picker,
     open_styled_roleplay,
     roleplay_full_app,
+    seed_mock_characters,
     select_roleplay_item,
     settle,
     start_new,
@@ -1421,16 +1422,31 @@ async def test_f6_into_the_items_pane_lands_on_the_list(mock_app_instance, volum
 _RETURN_TARGET = "#personas-preview-toggle"
 
 
-@pytest.mark.parametrize("move", ["none", "down", "click", "shift+f6", "slash"])
+#: The keys of each move. One F6 from the list lands on the remembered
+#: toggle itself, which would hide a steal, so F6 moves twice (to the
+#: Inspector's chats list; TASK-33910.65 added it).
+_MOVE_KEYS = {
+    "down": ("down",),
+    "shift+f6": ("shift+f6",),
+    "slash": ("slash",),
+    "f6": ("f6", "f6"),
+}
+
+
+@pytest.mark.parametrize(
+    "move", ["none", "down", "click", "shift+f6", "slash", "f6"]
+)
 async def test_an_arrow_during_a_deep_link_load_keeps_the_users_focus(
     mock_app_instance, volume_348, move
 ):
     """R3, spec 4.3 Return: a deep link back to Roleplay remembers a control
     (``return_focus``), focused once the list has loaded, but only if no key
     or click came since the link arrived; the user's own move wins. Keys the
-    App runs before the screen sees them (``/``, Shift+F6) count too. ``none``
-    is the positive control. On dev the remembered control took focus whatever
-    the user had done during the load; B3 fixes it."""
+    App runs before the screen sees them (``/``, F6, Shift+F6) count too.
+    ``none`` is the positive control. A return that stands down drops the
+    remembered id too, so no later return can take focus with it. On dev
+    the remembered control took focus whatever the user had done during the
+    load; B3 fixes it."""
     async with open_styled_roleplay(
         "mock", mock_app_instance, size=(160, 45), character_db=volume_348
     ) as pilot:
@@ -1441,9 +1457,11 @@ async def test_an_arrow_during_a_deep_link_load_keeps_the_users_focus(
         if move == "click":
             assert await pilot.click("#personas-library-search")
         elif move != "none":
-            await pilot.press(move)
+            await pilot.press(*_MOVE_KEYS[move])
         await settle(pilot)
         chosen = screen.focused
+        if move != "none":  # a move that lands on the target would hide a steal
+            assert chosen is not screen.query_one(_RETURN_TARGET), move
         screen._restore_character_return_focus()
         await settle(pilot)
         if move == "none":
@@ -1565,6 +1583,84 @@ async def test_a_return_focus_id_that_leaves_or_is_hidden_lands_on_the_list(
         screen._restore_character_return_focus()
         await settle(pilot)
         assert screen.focused is screen.query_one(RoleplayItemList), screen.focused
+
+
+@pytest.mark.parametrize("move", ["none", "click"])
+async def test_the_tts_selector_never_steals_focus_after_a_click(
+    mock_app_instance, monkeypatch, move
+):
+    """R3: the Voice Profile hand-off focuses the card's profile selector
+    after a refresh, and stands down when the user moved since it was
+    scheduled. ``test_personas_workbench``'s
+    ``test_the_tts_selector_never_steals_focus_after_a_key`` covers a key
+    and typing; this is the click (TASK-33910.65), on the screen header's
+    title, which takes no focus, so only the click's own count
+    (``get_focusable_widget_at``, ``on_mouse_down``) can stand the hand-off
+    down. ``none`` is the positive control: the held hand-off focuses the
+    selector. On dev the selector took focus whatever the user had done;
+    B3 fixes it."""
+    from dataclasses import replace
+
+    from Tests.UI.test_personas_workbench import (
+        CHARACTERS,
+        _CharacterTTSProfileService,
+        _character_tts_profile,
+        _configure_character_tts_app,
+    )
+    from tldw_chatbook.TTS import LoadedCharacterTTSAssignment, TTSProfilePageSnapshot
+
+    seed_mock_characters(monkeypatch, CHARACTERS)
+    profile = replace(_character_tts_profile(1), revision=2)
+    service = _CharacterTTSProfileService(
+        page=TTSProfilePageSnapshot(
+            repository_generation=7, profiles=(profile,), total=1
+        ),
+        assigned=LoadedCharacterTTSAssignment(7, None),
+    )
+    _configure_character_tts_app(mock_app_instance, service)
+    suggestion = personas_screen_module.CharacterTTSProfileSuggestion(
+        profile_id=profile.profile_id, repository_generation=7, profile_revision=2
+    )
+    app = PersonasTestApp(mock_app_instance)
+    screen = PersonasScreen(mock_app_instance)
+    screen.apply_navigation_context(
+        {"view": "characters", "voice_profile_suggestion": suggestion}
+    )
+    async with app.run_test(size=(160, 45)) as pilot:
+        await app.push_screen(screen)
+        await pilot.app.workers.wait_for_complete()
+        await pilot.pause()
+        held = []
+        original = screen.call_after_refresh
+
+        def hold(callback, *args, **kwargs):
+            if getattr(callback, "__name__", "") == "_focus_character_tts_profile_selector":
+                held.append((callback, args, kwargs))
+                return True
+            return original(callback, *args, **kwargs)
+
+        monkeypatch.setattr(screen, "call_after_refresh", hold)
+        await screen._select_character("1", "Detective Sam")
+        await pilot.app.workers.wait_for_complete()
+        await pilot.pause()
+        assert len(held) == 1
+        item_list = screen.query_one(RoleplayItemList)
+        screen.set_focus(item_list)
+        await pilot.pause()
+        if move == "click":
+            title = screen.query_one("#personas-header #workbench-header-title")
+            assert not title.focusable
+            assert await pilot.click(title)
+            await pilot.pause()
+        assert app.focused is item_list
+        callback, args, kwargs = held[0]
+        callback(*args, **kwargs)
+        await pilot.pause()
+        selector = screen.query_one(
+            "#personas-character-card-tts .personas-character-tts-profile", Select
+        )
+        expected = selector if move == "none" else item_list
+        assert app.focused is expected, app.focused
 
 
 #: Bindings that work from every focus: check_action passes them everywhere
