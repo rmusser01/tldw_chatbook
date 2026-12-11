@@ -479,21 +479,62 @@ async def test_a_read_timeout_inside_the_grace_window_still_reads_as_no_first_to
 
 
 class _LateFirstToken(_Moonshot):
-    """200 + SSE headers at once; the first content chunk after ``delay``."""
+    """200 + SSE headers at once; the reply's chunks start after ``delay``."""
+
+    CHUNKS = ("Hello", " there", ", late reply.")
 
     def post(self, _session, url, *_args, **_kwargs):
         if not str(url).endswith("/chat/completions"):
             raise requests.exceptions.ConnectionError("no network in this test")
         self.posts.append(time.monotonic())
-        delay, release = self.delay, self.release
+        delay, release, chunks = self.delay, self.release, self.CHUNKS
 
         class _Response(requests.Response):
             def iter_content(self, chunk_size=1, decode_unicode=False):
                 deadline = time.monotonic() + delay
                 while time.monotonic() < deadline and not release.is_set():
                     release.wait(0.05)
-                chunk = {"choices": [{"index": 0, "delta": {"content": "hi"}}]}
-                yield f"data: {json.dumps(chunk)}\n\n".encode()
+                # The shape the strict SSE decoder accepts
+                # (Tests/LLM_Calls/test_hosted_unreadable_reply.py).
+                head = {
+                    "id": "chatcmpl-1",
+                    "object": "chat.completion.chunk",
+                    "created": 1,
+                    "model": MODEL,
+                }
+                events = [
+                    {
+                        **head,
+                        "choices": [
+                            {
+                                "index": 0,
+                                "delta": (
+                                    {"role": "assistant", "content": text}
+                                    if index == 0
+                                    else {"content": text}
+                                ),
+                                "finish_reason": None,
+                            }
+                        ],
+                    }
+                    for index, text in enumerate(chunks)
+                ]
+                events.append(
+                    {**head, "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]}
+                )
+                events.append(
+                    {
+                        **head,
+                        "choices": [],
+                        "usage": {
+                            "prompt_tokens": 3,
+                            "completion_tokens": 3,
+                            "total_tokens": 6,
+                        },
+                    }
+                )
+                for event in events:
+                    yield f"data: {json.dumps(event)}\n\n".encode()
                 yield b"data: [DONE]\n\n"
 
         response = _Response()
@@ -507,26 +548,32 @@ class _LateFirstToken(_Moonshot):
 
 @pytest.mark.bootstrap_profile
 @pytest.mark.usefixtures("_no_backoff_sleep")
-async def test_a_reply_that_starts_inside_the_grace_window_says_it_started_late(
+async def test_a_reply_that_starts_inside_the_grace_window_is_shown_in_full(
     tmp_path, monkeypatch
 ):
-    """Review round r2 (G06-CR2-03): the reply's first token arrives 2.4 s
-    after the request, inside the grace that follows the 2 s window. The turn
-    still ends there (the grace never lengthens the wait for an answer), but
-    its copy no longer says the provider hadn't started answering: it says the
-    first token came after the window and names the setting that waits
-    longer. Not retried; readiness reads 'no reply' (nothing arrived inside
-    the window)."""
-    late = await _send(tmp_path, monkeypatch, _LateFirstToken(2.4), retries=0)
+    """Code review item 1 (2026-12-10, on 312b3ce9c3): the reply's first token
+    arrives 2.4 s after the request, inside the grace that follows the 2 s
+    window. Rounds r1 and r2 ended the turn there and threw the answer away
+    (round r2 at least said it "started answering too late"): the trace held
+    it as ``stopped`` and readiness read "Not ready · no reply" for a model
+    that had replied. The reply is now shown in full, the trace call settles
+    ``complete``, and nothing is recorded for readiness."""
+    async with _console(tmp_path, monkeypatch, _LateFirstToken(2.4), retries=0) as app:
+        result = await app.controller.submit_draft("Reply with just: hi")
+        messages = app.store.messages_for_session(app.session.id)
+        system = [m.content for m in messages if m.role is ConsoleMessageRole.SYSTEM]
+        assistant = [
+            m.content for m in messages if m.role is ConsoleMessageRole.ASSISTANT
+        ]
+        status = app.controller.run_state.status.value
+        calls = _calls(app.db)
 
-    assert STALL_COPY not in late.copy, late.copy
-    assert "hasn't started answering" not in late.copy, late.copy
-    assert (
-        f"the first token came after the {WINDOW:g} s first-token window" in late.copy
-    ), late.copy
-    assert "first_token_timeout_seconds" in late.copy
-    assert late.posts == 1
-    assert CONSOLE_SEND_OUTCOMES.outcome_for("moonshot", MODEL, KEY) == "no_reply"
+    assert result.accepted
+    assert not any("first token" in copy for copy in system), system
+    assert assistant and assistant[-1] == "Hello there, late reply.", assistant
+    assert status != "failed", (status, system)
+    assert calls == [("agent_first", "complete")], calls
+    assert CONSOLE_SEND_OUTCOMES.outcome_for("moonshot", MODEL, KEY) is None
 
 
 @pytest.mark.bootstrap_profile

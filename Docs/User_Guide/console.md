@@ -439,9 +439,10 @@ serving the same model id starts from its own window.
 A send that fails also changes the word. If the provider rejects the key on
 a message (401), the chat reads "Not ready · key rejected"; if it cannot find
 the model (404), "Not ready · model not found"; if the model's first reply
-never started before the first-token window ran out, "Not ready · no reply"
-for that model (a reply that stopped partway changes nothing, and a refusal
-that arrives late reads as that refusal). These words explain the last
+never started before the first-token window and the 10 seconds after it ran
+out, "Not ready · no reply" for that model (a reply that starts in those 10
+seconds or stops partway changes nothing, and a refusal that arrives late
+reads as that refusal). These words explain the last
 failure but never lock the composer, not even before a new profile's first
 reply: an empty chat shows the word and its reason on one line instead of the
 Get started card. Send again to retry; a reply clears them, as does saving
@@ -1778,8 +1779,9 @@ this tab's in-flight run, use **Stop**, **Ctrl+G**, or `/stop` instead.
   with no answer the reply line reads "Waiting for a reply · 42s · model may
   be loading" (a cloud model's line has no loading hint). The
   composer's **Stop** (Ctrl+G) ends the wait. When the window runs out,
-  Console waits up to 10 seconds more for a refusal the provider may
-  already be sending, such as a rate limit that its handler retried
+  Console waits up to 10 seconds more for an answer the provider may
+  already be sending. A reply that starts in those 10 seconds is shown as
+  usual. So is a refusal, such as a rate limit that its handler retried
   before giving up: an error status the provider itself sent (a 429, 401
   or 404, say) is then shown as it would have been inside the window, and
   is retried the same way. Stop, or a `/redirect` sent while the provider
@@ -1788,15 +1790,10 @@ this tab's in-flight run, use **Stop**, **Ctrl+G**, or `/stop` instead.
   network error such as the request's own read timeout running out), the
   failure says the model may still be loading and names that setting, or
   suggests a smaller model, and the model reads "Not ready · no reply"
-  until a reply arrives. If the start of a reply arrives in those 10
-  seconds, the turn still ends there (they never lengthen the wait for an
-  answer), and the failure says the first token came after the window, the
-  model started answering too late for this turn, and names that same
-  setting. A cloud model's first token gets the 90-second
+  until a reply arrives. A cloud model's first token gets the 90-second
   window unless you set `first_token_timeout_seconds`; if it runs out, the
   failure says the provider hasn't started answering and suggests Retry or
-  that same setting (or, when the reply started in those 10 seconds, that
-  it started too late). Console stops waiting at once, but a local server may
+  that same setting. Console stops waiting at once, but a local server may
   keep reading the abandoned prompt for up to 30 seconds more, until its
   connection times out.
 - **Quitting while a reply waits can hold the terminal.** If you quit while

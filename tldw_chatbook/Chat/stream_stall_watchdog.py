@@ -20,11 +20,12 @@ consumption boundary is sufficient and does not need to see raw bytes:
   for a short grace window before the source is closed. A provider whose
   refusal is already on its way (a handler that retried a 429 itself, so the
   final 429 lands after the window) then ends the turn with that refusal,
-  exactly as an in-window one would; with nothing in the grace window, the
-  first-token stall is raised as before. Only a failure the caller counts as
-  a definite outcome leaves the grace (a transport read timeout there is no
-  answer), and a caller's ``end_grace_when`` (a redirect) skips it: the
-  stall then says so (``redirected``, review r2).
+  exactly as an in-window one would, and a reply that starts in it is shown
+  (code review item 1); with nothing in the grace window, the first-token
+  stall is raised as before. Only a failure the caller counts as a definite
+  outcome leaves the grace (a transport read timeout there is no answer),
+  and a caller's ``end_grace_when`` (a redirect) skips it: the stall then
+  says so (``redirected``, review r2).
 
 The stall is reported as a distinct exception so callers can tell it apart from
 a network error and from a user cancel (AC#3).
@@ -63,10 +64,8 @@ class StreamStallError(RuntimeError):
     Args:
         timeout_seconds: The content-idle window that elapsed with no new item.
         provider: Optional provider label for the message.
-        first_token: No content arrived inside the first-token window.
-        answered_late: TASK-34100.3.2 review r2: the first item did arrive,
-            inside the grace window after that window, so the provider had
-            started answering, too late for this turn.
+        first_token: No content arrived inside the first-token window (or
+            the grace window after it).
         redirected: TASK-34100.3.2 review r2: the caller's ``end_grace_when``
             ended the grace (the Console passes its redirect probe), so the
             correction could not run on this turn.
@@ -78,27 +77,19 @@ class StreamStallError(RuntimeError):
         provider: Optional[str] = None,
         *,
         first_token: bool = False,
-        answered_late: bool = False,
         redirected: bool = False,
     ) -> None:
         self.timeout_seconds = float(timeout_seconds)
         self.provider = provider
         #: True when NO content arrived inside the first-token window.
         self.first_token = bool(first_token)
-        #: True when the first item came after that window, inside the grace.
-        self.answered_late = self.first_token and bool(answered_late)
         #: True when a redirect ended the grace after the first-token window.
         self.redirected = self.first_token and bool(redirected)
         detail = f" (provider={provider})" if provider else ""
-        if self.answered_late:
-            message = (
-                f"stream's first token came after {self.timeout_seconds:g}s{detail}"
-            )
-        else:
-            what = "no first token" if self.first_token else "no content"
-            message = f"stream produced {what} for {self.timeout_seconds:g}s{detail}"
-            if self.redirected:
-                message += "; a redirect ended the wait"
+        what = "no first token" if self.first_token else "no content"
+        message = f"stream produced {what} for {self.timeout_seconds:g}s{detail}"
+        if self.redirected:
+            message += "; a redirect ended the wait"
         super().__init__(message)
 
 
@@ -206,9 +197,9 @@ def self_hosted_read_timeout(configured: float) -> float:
 #: runs out, for an outcome already on its way. Live, Moonshot's handler
 #: retried an overloaded 429 itself and raised the final one seconds after the
 #: 90 s window, when the read had already been cancelled: the turn said "no
-#: first token" and the trace call was left dispatch-unknown. Short and fixed:
-#: it never extends the wait for an answer (``first_token_timeout_seconds``
-#: does that), and a Stop ends it at once.
+#: first token" and the trace call was left dispatch-unknown. Short and fixed
+#: (``first_token_timeout_seconds`` is the setting for a longer wait); a reply
+#: that starts in it is shown (code review item 1), and a Stop ends it at once.
 FIRST_TOKEN_OUTCOME_GRACE_SECONDS = 10.0
 
 
@@ -227,17 +218,12 @@ class _GraceEnded(Exception):
 
 
 class _NoOutcomeInGrace(Exception):
-    """Inside the grace window the read ended with no definite outcome.
+    """Inside the grace window the read ended with no answer and no outcome.
 
-    An item (a late answer), the stream's end, or a failure the caller does
-    not count as an outcome: the first-token stall stands. ``answered`` says
-    the provider started answering (a non-blank item), so the stall's copy
-    can say so (review r2).
+    A blank delta, the stream's end, or a failure the caller does not count
+    as an outcome: the first-token stall stands. (A non-blank item is the
+    reply starting, and is returned: code review item 1.)
     """
-
-    def __init__(self, *, answered: bool = False) -> None:
-        super().__init__()
-        self.answered = answered
 
 
 def _starts_the_answer(item: object) -> bool:
@@ -281,8 +267,9 @@ async def _next_item(
     Raises:
         _Stopped: ``should_stop()`` turned true before an item arrived.
         _GraceEnded: ``end_grace_when()`` ended the grace (review r2).
-        _NoOutcomeInGrace: After ``window``, inside ``grace``, an item
+        _NoOutcomeInGrace: After ``window``, inside ``grace``, a blank delta
             arrived, the stream ended, or a failure ``grace_outcome`` refused.
+            A non-blank item there is returned: the reply started.
         TimeoutError: ``window`` (plus ``grace``) passed with no item.
     """
     loop = asyncio.get_running_loop()
@@ -347,8 +334,10 @@ async def _next_item(
         if grace_ended:
             raise _GraceEnded from None
         raise
-    if in_grace():
-        raise _NoOutcomeInGrace(answered=_starts_the_answer(item))
+    if in_grace() and not _starts_the_answer(item):
+        # Code review item 1: a reply that starts in the grace is the answer,
+        # returned like any other; a blank delta there is not, and stalls.
+        raise _NoOutcomeInGrace
     return item
 
 
@@ -378,12 +367,13 @@ async def watch_content_stalls(
             window runs out, the read stays open this much longer (``0``:
             not at all). A failure the source raises in that time that
             ``first_item_grace_outcome`` accepts is the stream's outcome and
-            propagates unchanged, as it would have inside the window;
-            anything else (an item, the stream's end, another failure, or
-            nothing) still ends the stream with the first-token
-            :class:`StreamStallError`, so the grace never lengthens the wait
-            for an answer; after a non-blank item it is ``answered_late``.
-            A Stop ends it at once. Gaps between items never get one.
+            propagates unchanged, as it would have inside the window, and a
+            non-blank item there is the reply starting and is yielded (code
+            review item 1: the answer the app already has is never thrown
+            away). Anything else (a blank delta, the stream's end, another
+            failure, or nothing) still ends the stream with the first-token
+            :class:`StreamStallError`. A Stop ends it at once. Gaps between
+            items never get one.
         first_item_grace_outcome: TASK-34100.3.2 review round r1: which
             failures raised inside the grace window are a definite outcome
             (the Console's: a refusal the provider sent). ``None``: every
@@ -443,13 +433,11 @@ async def watch_content_stalls(
                 raise StreamStallError(
                     window, provider, first_token=True, redirected=True
                 ) from None
-            except _NoOutcomeInGrace as late:
-                # TASK-34100.3.2: the grace window only carries back a definite
-                # outcome already on its way; a late answer is still a stall,
-                # one that says the answer started late (review r2).
-                raise StreamStallError(
-                    window, provider, first_token=True, answered_late=late.answered
-                ) from None
+            except _NoOutcomeInGrace:
+                # TASK-34100.3.2: the grace window carries back a definite
+                # outcome already on its way, or the reply starting; nothing
+                # else in it (a blank delta, an empty end) is an answer.
+                raise StreamStallError(window, provider, first_token=True) from None
             except asyncio.TimeoutError:
                 if window is None:
                     # No stall window is running: this is the source's own.
