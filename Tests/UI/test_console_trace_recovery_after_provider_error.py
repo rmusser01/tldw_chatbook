@@ -526,8 +526,8 @@ def select_a_mixin(h, monkeypatch):
     return scope, scope.records[A.record_uuid]
 
 
-def search_automatically(h, *found: str | None) -> list[str]:
-    """Put the chat on Automatic Library, whose searches find ``found`` in turn.
+def search_automatically(h) -> list[str]:
+    """Put the chat on Automatic Library, returning the seeded notes in turn.
 
     Returns the queries searched for. A found text is a saved note's, which the
     app's own evidence capture authorizes.
@@ -540,14 +540,11 @@ def search_automatically(h, *found: str | None) -> list[str]:
         ConsoleLibraryPolicyCandidate,
     )
 
-    remaining, queries = [], []
-    for text in found:
-        rows = []
-        if text is not None:
-            note_id = h.database.add_note(title="Colors", content=text)
-            assert note_id is not None
-            rows.append(_row(text, note_id))
-        remaining.append(rows)
+    remaining = [
+        [] if text is None else [_row(text, note_id)]
+        for text, note_id in h.seeded_evidence
+    ]
+    queries: list[str] = []
 
     async def search(query, *_args, **_kwargs):
         queries.append(query)
@@ -628,13 +625,15 @@ async def test_retry_anyway_is_disabled_when_the_send_changed_its_rows(
 
     (tmp_path / "colors.txt").write_text("FILE-TEXT")
     draft = f"{DRAFT} from @colors.txt" if how == "file-reference" else DRAFT
-    async with _mounted_console(tmp_path, monkeypatch, (160, 52)) as h:
+    automatic = how.startswith("automatic-")
+    evidence = ("EVIDENCE", "EVIDENCE") if automatic else ()
+    async with _mounted_console(tmp_path, monkeypatch, (160, 52), evidence_notes=evidence) as h:
         posts: list[str] = []
         real_provider_adapter(h, monkeypatch)
-        automatic, how_changed = how.startswith("automatic-"), how
+        how_changed = how
         if automatic:
             how_changed = how.removeprefix("automatic-")
-            search_automatically(h, "EVIDENCE", "EVIDENCE")
+            search_automatically(h)
         # A dictionary or world book applies once the chat has been saved.
         saved = how_changed in ("chat-dictionary", "world-info")
         answer_http(monkeypatch, [200] * saved + [429, 200], posts)
@@ -685,12 +684,14 @@ async def test_retry_anyway_searches_an_automatic_library_again(
     pressing it searches the Library again: the request carries what that
     search finds, and nothing of the first one's.
     """
-    async with _mounted_console(tmp_path, monkeypatch, (160, 52)) as h:
+    async with _mounted_console(
+        tmp_path, monkeypatch, (160, 52), evidence_notes=(first, "SECOND-EVIDENCE")
+    ) as h:
         posts: list[str] = []
         real_provider_adapter(h, monkeypatch)
         answer_http(monkeypatch, [429, 200], posts)
         bodies = record_bodies(monkeypatch)
-        queries = search_automatically(h, first, "SECOND-EVIDENCE")
+        queries = search_automatically(h)
         fail_the_retry_reservation(h, monkeypatch, "dispatch_unknown")
         await unknown_delivery(h)
         assert (queries, len(posts)) == ([DRAFT], 1)
@@ -728,12 +729,14 @@ async def test_retry_anyway_never_searches_for_what_a_send_does_not(
 
     (The control, plain text that is searched for again, is the test above.)
     """
-    async with _mounted_console(tmp_path, monkeypatch, (160, 52)) as h:
+    async with _mounted_console(
+        tmp_path, monkeypatch, (160, 52), evidence_notes=("EVIDENCE", "EVIDENCE")
+    ) as h:
         posts: list[str] = []
         real_provider_adapter(h, monkeypatch)
         answer_http(monkeypatch, [429, 200], posts)
         bodies = record_bodies(monkeypatch)
-        queries = search_automatically(h, "EVIDENCE", "EVIDENCE")
+        queries = search_automatically(h)
         fail_the_retry_reservation(h, monkeypatch, "dispatch_unknown")
         if not draft:
             from Tests.Chat.test_console_automatic_library_preparation import (

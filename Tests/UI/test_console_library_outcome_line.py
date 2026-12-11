@@ -286,11 +286,13 @@ async def _retry_anyway_line(
         visible_text,
     )
 
-    async with _mounted_console(tmp_path, monkeypatch, (160, 52)) as h:
+    async with _mounted_console(
+        tmp_path, monkeypatch, (160, 52), evidence_notes=(first, second)
+    ) as h:
         posts: list[str] = []
         real_provider_adapter(h, monkeypatch)
         answer_http(monkeypatch, [429, 200], posts)
-        queries = search_automatically(h, first, second)
+        queries = search_automatically(h)
         fail_the_retry_reservation(h, monkeypatch, "dispatch_unknown")
         if bypass:
             service = bound_app(h.controller).library_rag_search_service
@@ -531,11 +533,13 @@ async def test_a_retry_anyway_that_ends_on_an_error_waits_for_its_record(
     )
     from tldw_chatbook.Chat import console_library_preparation as preparation
 
-    async with _mounted_console(tmp_path, monkeypatch, (160, 52)) as h:
+    async with _mounted_console(
+        tmp_path, monkeypatch, (160, 52), evidence_notes=("FIRST-EVIDENCE", None)
+    ) as h:
         posts: list[str] = []
         real_provider_adapter(h, monkeypatch)
         answer_http(monkeypatch, [429], posts)
-        search_automatically(h, "FIRST-EVIDENCE", None)
+        search_automatically(h)
         fail_the_retry_reservation(h, monkeypatch, "dispatch_unknown", nth=(2, 4))
         replace = preparation.RetryLibraryRecord._replace
 

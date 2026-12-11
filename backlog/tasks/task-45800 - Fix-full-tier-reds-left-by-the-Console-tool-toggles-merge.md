@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-12-10T18:56:00Z'
-updated_date: '2026-12-11T00:56:31Z'
+updated_date: '2026-12-11T01:06:06Z'
 labels:
   - ci
   - dev-red
@@ -124,4 +124,6 @@ Round 5 (fifth commit; record fixes after the round-4 review `_arch-sdd/fu-DRA-r
 Replayed all seven original commits on dev ad87944714 without changing their patches. The Notes focus test now waits for ScreenResume and the Notes row reload before pressing the new row. Automatic Library search fixtures now seed saved notes before a send and return those stored results, so fixture database writes do not happen inside the search. The two original failing nodes passed locally after the changes, and the fast-lane contract passed all 175 cases. Hosted CI and broader Linux replay are separate follow-up evidence.
 
 Independent review identified that the active filter can retain settled rows during the resume-triggered browse reload. The focus fixture now waits for the Notes tree and Trash workers and the actual canvas repaint before selecting the row. The exact focus regression passed again.
+
+The broader Linux run reproduced SQLite locking in the test fixture itself: 131 cases passed, but the stop-during-retry case attempted its first note insert while Console mount work was still active. The shared Console fixture now seeds every case’s ordered saved result in the fresh file-backed DB before ConsoleHarness construction, under the fixture’s database cleanup. The focused Linux replay passed all 17 Library retry cases, including both the previously failing trace-refusal case and the reproduced lock case. Independent review checked all five callers and the retained assertions.
 <!-- SECTION:NOTES:END -->
