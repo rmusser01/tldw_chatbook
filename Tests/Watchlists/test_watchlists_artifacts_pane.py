@@ -696,6 +696,8 @@ async def test_generation_refresh_selects_the_generated_briefing(monkeypatch):
     screen = WatchlistsCollectionsScreen(app)
     screen.tree_scope = TreeScope(kind="watchlist", watchlist_id=7)
     screen._sweep_and_guard = Mock(return_value=([], []))
+    # The sweep ceiling is read off this Mock db too (TASK-45545).
+    monkeypatch.setattr(screen_module, "latest_briefing_id", lambda _db: 0)
     screen._request_briefings_refresh = Mock()
     monkeypatch.setattr(
         screen_module,
@@ -718,15 +720,15 @@ async def test_detached_cast_does_not_request_artifacts_refresh(monkeypatch):
     app = _build_test_app()
     screen = WatchlistsCollectionsScreen(app)
     screen._sweep_and_guard_cast = Mock(return_value=([], []))
+    # The sweep ceiling is read off this Mock db too (TASK-45545).
+    monkeypatch.setattr(screen_module, "latest_script_id", lambda _db: 0)
     screen._request_briefings_refresh = Mock()
-    monkeypatch.setattr(
-        screen_module,
-        "generate_script",
-        AsyncMock(return_value={"id": 51, "status": "complete"}),
-    )
+    cast = AsyncMock(return_value={"id": 51, "status": "complete"})
+    monkeypatch.setattr(screen_module, "generate_script", cast)
 
     await screen._cast_script(Mock(), 41, None)
 
+    cast.assert_awaited_once()
     assert not screen.is_attached
     screen._request_briefings_refresh.assert_not_called()
 
@@ -832,13 +834,9 @@ async def test_a_stuck_generating_row_is_refused_then_recovered(monkeypatch):
         in_flight_at_call: list[bool] = []
         real_fail = screen_module.fail_interrupted_briefings
 
-        def _recording_fail(
-            db, watchlist_id=None, *, exclude=(), exclude_watchlists=()
-        ):
+        def _recording_fail(db, watchlist_id=None, **kwargs):
             in_flight_at_call.append(bool(screen._briefing_in_flight))
-            return real_fail(
-                db, watchlist_id, exclude=exclude, exclude_watchlists=exclude_watchlists
-            )
+            return real_fail(db, watchlist_id, **kwargs)
 
         monkeypatch.setattr(
             screen_module, "fail_interrupted_briefings", _recording_fail
@@ -2965,16 +2963,9 @@ async def test_a_zombie_generating_script_is_recovered_on_a_plain_artifacts_load
         in_flight_at_call: list[bool] = []
         real_sweep = screen_module.fail_interrupted_scripts
 
-        def _recording_sweep(
-            db_arg, briefing_id_arg=None, *, exclude=(), exclude_briefings=()
-        ):
+        def _recording_sweep(db_arg, briefing_id_arg=None, **kwargs):
             in_flight_at_call.append(bool(screen._cast_in_flight))
-            return real_sweep(
-                db_arg,
-                briefing_id_arg,
-                exclude=exclude,
-                exclude_briefings=exclude_briefings,
-            )
+            return real_sweep(db_arg, briefing_id_arg, **kwargs)
 
         monkeypatch.setattr(screen_module, "fail_interrupted_scripts", _recording_sweep)
 
@@ -3031,16 +3022,9 @@ async def test_casting_recovers_a_zombie_script_via_its_own_sweep(monkeypatch):
         in_flight_at_call: list[bool] = []
         real_sweep = screen_module.fail_interrupted_scripts
 
-        def _recording_sweep(
-            db_arg, briefing_id_arg=None, *, exclude=(), exclude_briefings=()
-        ):
+        def _recording_sweep(db_arg, briefing_id_arg=None, **kwargs):
             in_flight_at_call.append(bool(screen._cast_in_flight))
-            return real_sweep(
-                db_arg,
-                briefing_id_arg,
-                exclude=exclude,
-                exclude_briefings=exclude_briefings,
-            )
+            return real_sweep(db_arg, briefing_id_arg, **kwargs)
 
         monkeypatch.setattr(screen_module, "fail_interrupted_scripts", _recording_sweep)
 

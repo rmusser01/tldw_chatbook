@@ -1128,6 +1128,24 @@ async def generate_briefing(
         )
 
 
+def latest_briefing_id(db: "SubscriptionsDB") -> int:
+    """The highest ``briefings.id`` right now, ``0`` for an empty table.
+
+    A UI-gated sweep snapshots the live claims on the event loop and runs
+    its UPDATE later, on a worker thread; a generation that claims and
+    inserts in between is in neither. Read this BEFORE the snapshot and pass
+    it as ``fail_interrupted_briefings``'s ``max_row_id``: a row inserted
+    after the read is above it and spared, and a live row at or below it
+    already holds the claim the snapshot names (TASK-45545). Blocking; run it
+    off the event loop.
+    """
+    with db.transaction() as conn:
+        row = conn.execute(
+            "SELECT COALESCE(MAX(id), 0) AS max_id FROM briefings"
+        ).fetchone()
+    return int(row["max_id"])
+
+
 def fail_interrupted_briefings(
     db: "SubscriptionsDB",
     watchlist_id: int | None = None,
@@ -1187,10 +1205,10 @@ def fail_interrupted_briefings(
             reconcile passes the boundary it captured before this process
             could insert anything (``Subscriptions/startup_reconcile.py``),
             which is what stops it failing rows this process's own scheduler
-            created moments earlier (Qodo, PR #1972). ``None`` -- every
-            pre-existing, UI-gated caller -- is unbounded as before; those
-            callers protect live rows with the claim-registry ``exclude``
-            arguments above instead.
+            created moments earlier (Qodo, PR #1972). The UI-gated callers
+            pass ``latest_briefing_id`` read before their claim snapshot,
+            which spares a row a generation inserts after that snapshot
+            (TASK-45545). ``None`` is unbounded.
 
     Returns:
         How many rows were failed.

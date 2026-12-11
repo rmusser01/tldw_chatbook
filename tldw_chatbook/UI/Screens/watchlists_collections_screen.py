@@ -54,6 +54,7 @@ from ...Subscriptions.briefing_cast import (
     active_cast_claim_row_ids,
     fail_interrupted_scripts,
     generate_script,
+    latest_script_id,
     pending_cast_claim_briefing_ids,
 )
 from ...Subscriptions.briefing_export import (
@@ -74,6 +75,7 @@ from ...Subscriptions.briefing_service import (
     extract_citation_ids,
     fail_interrupted_briefings,
     generate_briefing,
+    latest_briefing_id,
     pending_briefing_claim_watchlist_ids,
 )
 from ...Subscriptions.feed_server import (
@@ -10626,6 +10628,10 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
             # sweep cannot distinguish navigation from process loss and must
             # never race the coordinator's accepted generation.
             return 0
+        # The ceiling comes first: a generation that claims and inserts after
+        # the snapshot below is in neither claim set, but its row is above
+        # this id, so the sweep spares it (TASK-45545).
+        ceiling = await asyncio.to_thread(latest_briefing_id, db)
         if not self._zombie_sweep_is_safe():
             return 0
         claims = active_briefing_claim_row_ids()
@@ -10636,6 +10642,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
             watchlist_id,
             exclude=claims,
             exclude_watchlists=pending,
+            max_row_id=ceiling,
         )
 
     def _sweep_and_guard(
@@ -10644,6 +10651,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         watchlist_id: int,
         exclude: Collection[int],
         exclude_watchlists: Collection[int] = (),
+        max_row_id: int | None = None,
     ) -> tuple[list[str], list[str]]:
         """Zombie sweep, then the generating-check. Runs off the UI thread.
 
@@ -10689,7 +10697,11 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
             if str(row.get("status") or "").strip().lower() == STATUS_GENERATING
         ]
         fail_interrupted_briefings(
-            db, watchlist_id, exclude=exclude, exclude_watchlists=exclude_watchlists
+            db,
+            watchlist_id,
+            exclude=exclude,
+            exclude_watchlists=exclude_watchlists,
+            max_row_id=max_row_id,
         )
         blocking = [
             self._briefing_row_label(row)
@@ -10746,12 +10758,17 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         generation_failed = False
         try:
             try:
+                # Ceiling before the claim snapshot (TASK-45545): another
+                # caller's row inserted after it survives, so `blocking`
+                # names it and this press refuses instead of failing it.
+                ceiling = await asyncio.to_thread(latest_briefing_id, db)
                 recovered, blocking = await asyncio.to_thread(
                     self._sweep_and_guard,
                     db,
                     watchlist_id,
                     active_briefing_claim_row_ids(),
                     pending_briefing_claim_watchlist_ids(),
+                    ceiling,
                 )
             except Exception as exc:  # noqa: BLE001 - reported, not raised
                 logger.warning(
@@ -10973,6 +10990,8 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         inside `_start_script`'s own `to_thread` hop. Passed as `exclude_
         briefings`, never in place of `exclude`.
         """
+        # Ceiling first, as in `_fail_interrupted_briefings_if_safe`.
+        ceiling = await asyncio.to_thread(latest_script_id, db)
         if not self._cast_sweep_is_safe():
             return 0
         claims = active_cast_claim_row_ids()
@@ -10983,6 +11002,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
             briefing_id,
             exclude=claims,
             exclude_briefings=pending,
+            max_row_id=ceiling,
         )
 
     @staticmethod
@@ -11002,6 +11022,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         briefing_id: int,
         exclude: Collection[int],
         exclude_briefings: Collection[int] = (),
+        max_row_id: int | None = None,
     ) -> tuple[list[str], list[str]]:
         """Zombie sweep, then the generating-check, for a cast. Runs off the
         UI thread. Sibling of `_sweep_and_guard` -- see that method's own
@@ -11027,7 +11048,11 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
             if str(row.get("status") or "").strip().lower() == STATUS_GENERATING
         ]
         fail_interrupted_scripts(
-            db, briefing_id, exclude=exclude, exclude_briefings=exclude_briefings
+            db,
+            briefing_id,
+            exclude=exclude,
+            exclude_briefings=exclude_briefings,
+            max_row_id=max_row_id,
         )
         blocking = [
             self._script_row_label(row)
@@ -11203,12 +11228,15 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         )
         try:
             try:
+                # Ceiling before the claim snapshot, as in Generate.
+                ceiling = await asyncio.to_thread(latest_script_id, db)
                 _recovered, blocking = await asyncio.to_thread(
                     self._sweep_and_guard_cast,
                     db,
                     briefing_id,
                     active_cast_claim_row_ids(),
                     pending_cast_claim_briefing_ids(),
+                    ceiling,
                 )
             except Exception as exc:  # noqa: BLE001 - reported, not raised
                 logger.warning(
