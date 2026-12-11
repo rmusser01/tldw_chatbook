@@ -91,6 +91,37 @@ def _triggers(connection: sqlite3.Connection) -> set[str]:
     }
 
 
+def _write_message_as_v44(
+    historical: CharactersRAGDB,
+    message_id: str,
+    expected_version: int,
+    *,
+    content: str | None = None,
+) -> None:
+    """Edit (``content``) or soft-delete a message as the v44-era writer did.
+
+    Today's message writers go through the semantic-revision coordinator and
+    advance the semantic graph epoch (c78f641adf), both on v56 tables no
+    genuine v44 database has. The v44 triggers still write the update and
+    delete intents and the FTS changes this module purges.
+    """
+    change = "content = ?" if content is not None else "deleted = 1"
+    with historical.transaction() as cursor:
+        cursor.execute(
+            f"UPDATE messages SET {change}, last_modified = ?, version = ?, "
+            "client_id = ? WHERE id = ? AND version = ? AND deleted = 0",
+            (
+                *(() if content is None else (content,)),
+                historical._get_current_utc_timestamp_iso(),
+                expected_version + 1,
+                historical.client_id,
+                message_id,
+                expected_version,
+            ),
+        )
+        assert cursor.rowcount == 1
+
+
 @pytest.fixture
 def db(tmp_path: Path):
     instance = CharactersRAGDB(tmp_path / "chachanotes.db", client_id="v46-test")
@@ -138,7 +169,7 @@ def test_upgrading_a_real_v44_database_purges_its_backlog(tmp_path: Path):
                 "content": deleted_body,
             }
         )
-        historical.soft_delete_message(deleted_id, expected_version=1)
+        _write_message_as_v44(historical, deleted_id, expected_version=1)
         edited_id = historical.add_message(
             {
                 "conversation_id": conversation_id,
@@ -146,8 +177,8 @@ def test_upgrading_a_real_v44_database_purges_its_backlog(tmp_path: Path):
                 "content": superseded_body,
             }
         )
-        historical.update_message(edited_id, {"content": "second"}, expected_version=1)
-        historical.update_message(edited_id, {"content": kept_body}, expected_version=2)
+        _write_message_as_v44(historical, edited_id, 1, content="second")
+        _write_message_as_v44(historical, edited_id, 2, content=kept_body)
         with historical.transaction() as conn:
             conn.execute(
                 "INSERT INTO sync_log(entity, entity_id, operation, timestamp, "
@@ -227,7 +258,7 @@ def test_a_failure_mid_step_rewinds_to_v44_with_nothing_applied(
                 "content": f"body {needle}",
             }
         )
-        historical.soft_delete_message(message_id, expected_version=1)
+        _write_message_as_v44(historical, message_id, expected_version=1)
         rows_before = (
             historical.get_connection()
             .execute("SELECT COUNT(*) FROM sync_log")
@@ -411,7 +442,7 @@ def test_upgrading_reindexes_only_live_rows_into_messages_fts(tmp_path: Path):
                 "content": f"gone {needle}",
             }
         )
-        historical.soft_delete_message(gone_id, expected_version=1)
+        _write_message_as_v44(historical, gone_id, expected_version=1)
 
     migrated = CharactersRAGDB(db_path, client_id="v46-upgrade")
     try:

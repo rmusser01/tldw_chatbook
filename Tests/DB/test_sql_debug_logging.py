@@ -209,21 +209,22 @@ def test_add_message_debug_log_redacts_sensitive_insert_params(db):
     finally:
         logger.remove(sink_id)
 
+    debug_logs = [str(message) for message in captured_messages]
+    # Non-vacuous: the sink saw add_message's own DEBUG output.
+    assert any(message_id_sentinel in message for message in debug_logs)
+    # c78f641adf moved the INSERT off execute_query into the semantic
+    # coordinator, which logs no SQL, so no INSERT line appears now; one that
+    # comes back must still redact its parameters.
     insert_logs = [
-        str(message)
-        for message in captured_messages
-        if "INSERT INTO messages" in str(message)
+        message for message in debug_logs if "INSERT INTO messages" in message
     ]
-    assert len(insert_logs) == 1
-    insert_log = insert_logs[0]
-    assert "Params: <redacted>" in insert_log
-    for sentinel in (
-        body_sentinel,
-        message_id_sentinel,
-        sender_sentinel,
-        client_id_sentinel,
-    ):
-        assert sentinel not in insert_log
+    for insert_log in insert_logs:
+        assert "Params: <redacted>" in insert_log
+        assert message_id_sentinel not in insert_log
+    # No DEBUG line at all carries the message's private values.
+    for message in debug_logs:
+        for sentinel in (body_sentinel, sender_sentinel, client_id_sentinel):
+            assert sentinel not in message
 
 
 class TestPreviewParamsHelperShapes:

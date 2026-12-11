@@ -20,6 +20,7 @@ from tldw_chatbook.DB import (
     Prompts_DB,
     RAG_Indexing_DB,
     base_db,
+    store_kernel,
 )
 from tldw_chatbook.DB.private_sqlite_protocol import PrepareRequest
 from tldw_chatbook.Utils.private_paths import PrivatePathError, PrivatePathStatus
@@ -146,11 +147,12 @@ CORE_OWNER_CASES = (
         True,
     ),
     # TASK-39117: the kernel opener passes check_same_thread=False once the
-    # store joins its file's registry. (This case is red on dev for another
-    # reason: the module no longer imports connect_private_sqlite itself.)
+    # store joins its file's registry. cbb39dd767 (TASK-33132) moved the
+    # store onto SQLiteStoreKernel, whose opener is the seam that calls
+    # connect_private_sqlite, so the seam is patched there.
     OwnerCase(
         "rag_indexing",
-        RAG_Indexing_DB,
+        store_kernel,
         "db.rag_indexing",
         {"check_same_thread": False},
         {},

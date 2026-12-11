@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 
+from Tests.DB.test_automatic_work_migration import _drop_later_history
 from tldw_chatbook.Agents.agent_models import AgentDefinition, definition_from_row
 from tldw_chatbook.Chat.console_raw_cli import local_command_resume_marker
 from tldw_chatbook.DB.AgentRuns_DB import (
@@ -1310,6 +1311,10 @@ def _seed_v18_definitions(path):
         conn.execute("ALTER TABLE agent_definitions DROP COLUMN max_wall_seconds")
         conn.execute("DELETE FROM schema_version WHERE version >= ?", (19,))
         conn.execute("DROP TABLE agent_worktrees")
+        # 175ea27008 (workflow admission): the workflow steps re-run once their
+        # version rows are gone, and a step creates tables without IF NOT
+        # EXISTS. A genuine pre-workflow database has none of these tables.
+        _drop_later_history(conn)
         conn.commit()
         columns = {
             row[1] for row in conn.execute("PRAGMA table_info(agent_definitions)")
@@ -2228,6 +2233,10 @@ def test_v20_routing_upgrade_preserves_wall_caps_worktrees_and_owner_data(tmp_pa
         ):
             conn.execute(f"ALTER TABLE agent_runs DROP COLUMN {column}")
         conn.execute("DELETE FROM schema_version WHERE version > 20")
+        # 175ea27008 (workflow admission): the workflow steps re-run once their
+        # version rows are gone, and a step creates tables without IF NOT
+        # EXISTS. A genuine pre-workflow database has none of these tables.
+        _drop_later_history(conn)
         before = _snapshot_v18_data(conn)
         worktree_schema = conn.execute(
             "SELECT sql FROM sqlite_master WHERE name = 'agent_worktrees'"

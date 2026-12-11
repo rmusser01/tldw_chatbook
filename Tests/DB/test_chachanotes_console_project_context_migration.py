@@ -65,6 +65,8 @@ def _minimal_v41_partial_database(
     )
     db = object.__new__(CharactersRAGDB)
     db.db_path_str = ":memory:"
+    # d617cbfb13 (#2190) logs the path-free reference __init__ sets.
+    db._db_diagnostic_ref = "memory"
     return db, connection
 
 

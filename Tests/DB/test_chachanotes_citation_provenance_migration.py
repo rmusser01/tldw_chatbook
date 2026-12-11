@@ -145,6 +145,9 @@ UNIQUE_INDEX_CONTRACT = {
             ),
         ),
         (1, 0, ("profile_id", "trace_id")),
+        # a102776f0d wired the voice trace provenance step in as v71->v72; its
+        # lookup index (plan-pinned in scripts/index_plan_pin_census.tsv).
+        (0, 0, ("legacy_message_id",)),
     },
     "rag_evidence_runs": {
         (1, 0, ("profile_id", "trace_id", "run_ordinal")),
@@ -176,6 +179,8 @@ UNIQUE_INDEX_CONTRACT = {
         (1, 1, ("profile_id", "message_id", "message_revision")),
         (1, 0, ("profile_id", "idempotency_key")),
         (1, 0, ("profile_id", "message_id", "message_revision", "trace_id")),
+        # a102776f0d (v71->v72 voice trace provenance), as above.
+        (0, 0, ("message_id",)),
     },
     "rag_source_observations": {
         (
