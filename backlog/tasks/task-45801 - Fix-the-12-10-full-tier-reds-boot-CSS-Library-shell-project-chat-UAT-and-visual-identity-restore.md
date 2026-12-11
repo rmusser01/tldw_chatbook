@@ -7,7 +7,7 @@ status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-10T19:10:00Z'
-updated_date: '2026-12-11T00:50:20Z'
+updated_date: '2026-12-11T06:39:35Z'
 labels:
   - ci
   - nightly-reds
@@ -82,4 +82,6 @@ Two reds are fixed at their cause, one was attributed to the wrong node, and two
   - Tests/Architecture, run serially on head: 2 failed (`test_code_identity_ratchet`, `__func__` 130 vs 128), and this diff adds no `__func__` reads. Plain dev 2fc70869d4 fails the same two (1607 passed on each), so no failure is head-only.
 
 On dev ad87944714, #4058 and this patch both changed the generated CSS. Rebuilt the sheets from the merged sources and refreshed the ADR-097 CSS snapshot using its generator. Boot CSS measured 607,777 B, 313 B below the unchanged 608,090 B cap. The bundle sync check reproduced all the generated sheets, and the focused CSS and Library layout run passed 245 cases.
+
+Local review found that the selector guard checked exact names while the splitter also claims hyphenated suffixes. The guard now checks both forms.
 <!-- SECTION:NOTES:END -->

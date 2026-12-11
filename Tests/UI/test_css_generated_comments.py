@@ -189,7 +189,11 @@ def test_library_split_component_claims_stay_library_anchored():
         " ".join(member.split())
         for selector in re.findall(r"([^{}]+)\{", text)
         for member in selector.split(",")
-        if claims & set(re.findall(r"[#.]([A-Za-z0-9_-]+)", member))
+        if any(
+            token == claim or token.startswith(claim + "-")
+            for token in re.findall(r"[#.]([A-Za-z0-9_-]+)", member)
+            for claim in claims
+        )
     ]
     assert len(claimed) >= 5, claimed
     assert [member for member in claimed if not anchored(member)] == []
