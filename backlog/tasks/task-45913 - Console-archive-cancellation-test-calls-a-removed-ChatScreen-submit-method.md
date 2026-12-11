@@ -35,13 +35,15 @@ Found while fixing TASK-43105 (dev 2bb0e6277d, 2026-12-11). `Tests/UI/test_conso
 The cancellation the test checks, per owner state (a first send saves the chat, so the check runs; the gate then blocks):
 - visible: the turn is stopped with `action_stop_console_run`;
 - background: the user switches away, then comes back and stops;
-- closed and closed-visible: the tab is closed through `runtime.close_session`, the call the tab's close button makes.
+- closed and closed-visible: the tab is closed through `_close_console_session_tab`, the tab's close button route, with its loss confirmation stubbed to accept. Review (the first version called `runtime.close_session` and then ran the draft swap itself) pointed out that this skipped the route's own cleanup and UI sync.
 
 The assertions: the provider is never called for the held send. A stopped chat keeps "unsent draft later" in both the composer and its saved draft. The other tab's draft is never touched. A closed chat is gone, has no shelf entry, and none of its text moves into the remaining tab.
 
 Tab switches go through `_sync_console_session_draft()` (the synchronous draft swap). The first version used `_sync_native_console_chat_ui()`, which can swap later: then the swap ran after the test loaded "other tab draft" and saved it under the wrong chat. That failed 1-2 of 6 nodes per run under load.
 
-Verification on dev d8e6e3b175: 6 passed, three times running, at `-n 4`. Negative control: with `runtime.cancel_received_intents` made a no-op, so Stop no longer cancels the held send, `[visible]` and `[background]` fail ("The stopped turn did not retire"). A gate that ignores cancellation stays green: Stop and close both re-check the turn after the gate (`require_received`) and refuse it. So the close variants have no control that breaks only the close.
+Verification on dev d8e6e3b175: 6 passed, three times running, at `-n 4`. Negative control: with `runtime.cancel_received_intents` made a no-op, so Stop no longer cancels the held send, `[visible]` and `[background]` fail ("The stopped turn did not retire"). A gate that ignores cancellation stays green: Stop and close both re-check the turn after the gate (`require_received`) and refuse it. Close-route control (after review, base 82280a724f): making `_close_console_session_tab` put the closed tab's live composer text back after its sync turns `[closed-visible]` red (`'unsent draft later' == ''`). The test as first written would have stayed green, because it ran the swap itself. Dropping the route's `_sync_native_console_chat_ui` call alone stays green: the 0.2 s transcript poll runs the same draft swap.
+
+Also after review: the wait for the send to reach the archive gate went from 10 s to 30 s. Under load ~22 it timed out once in `[closed]` before any close ran. It only bounds a hang. After these changes: 6 passed, five times, serially.
 
 AC#3: the file goes on a PR lane in the lanes PR for this burn-down.
 <!-- SECTION:NOTES:END -->

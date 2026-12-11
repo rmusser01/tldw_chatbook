@@ -56,18 +56,20 @@ async def test_cancelled_archive_preflight_restores_only_own_keyboard_draft(
         composer = console._console_composer_or_none()
         composer.load_draft("unsent draft")
         await console._send_console_message_from_visible_action(session_id=session_id)
-        await asyncio.wait_for(entered.wait(), 10)
+        # Bounds a hang only; the send reaches the gate in well under a second.
+        await asyncio.wait_for(entered.wait(), 30)
         composer.insert_text(" later")
         runtime = console._console_runtime()
         if owner_state in {"background", "closed"}:
             _show(console, store, other.id)
             composer.load_draft("other tab draft")
         if owner_state in {"closed", "closed-visible"}:
-            impact = console._session._session_close_impact(session_id)
-            await runtime.close_session(
-                session_id, expected_revision=impact.lifecycle.revision
-            )
-            console._session._sync_console_session_draft()
+            # The tab's close button route, with its loss confirmation accepted.
+            async def _accept(_impact):
+                return True
+
+            monkeypatch.setattr(console._session, "_confirm_session_close", _accept)
+            await console._session._close_console_session_tab(session_id)
         else:
             if owner_state == "background":
                 _show(console, store, session_id)
