@@ -48,7 +48,8 @@ from tldw_chatbook.TTS.studio_preferences import (
     StudioTTSPreferenceStore,
     StudioTTSPreferencesSnapshot,
 )
-from tldw_chatbook.TTS.voice_blend_paths import kokoro_ui_blend_file
+from tldw_chatbook.TTS.kokoro_voice_mix_store import legacy_blend_selection
+from tldw_chatbook.TTS.legacy_catalogs import legacy_voice_options
 from tldw_chatbook.Utils.input_validation import escape_markup
 from tldw_chatbook.UI.Speech.speech_effects_pane import SpeechEffectsPane
 from tldw_chatbook.UI.Speech.speech_playground_pane import (
@@ -375,12 +376,6 @@ class AudioBookGenerationWidget(Widget):
                         ],
                         id="narrator-voice-select",
                     )
-                yield Static(
-                    "Voice Blends",
-                    id="audiobook-voice-blends-label",
-                    classes="hidden",
-                    markup=False,
-                )
 
                 with Horizontal(classes="form-row"):
                     yield Label("Enable Multi-voice:", classes="form-label")
@@ -1282,8 +1277,6 @@ class AudioBookGenerationWidget(Widget):
     def _update_voice_options(self, provider: str) -> None:
         """Update voice options based on provider"""
         voice_select = self.query_one("#narrator-voice-select", Select)
-        blend_group = self.query_one("#audiobook-voice-blends-label", Static)
-        blend_group.add_class("hidden")
 
         if provider == "openai":
             voice_select.set_options(
@@ -1308,38 +1301,7 @@ class AudioBookGenerationWidget(Widget):
             )
         elif provider == "kokoro":
             logger.info(f"Setting up Kokoro voices for provider: {provider}")
-            voice_options = [
-                ("Bella (US Female)", "af_bella"),
-                ("Nicole (US Female)", "af_nicole"),
-                ("Sarah (US Female)", "af_sarah"),
-                ("Adam (US Male)", "am_adam"),
-                ("Michael (US Male)", "am_michael"),
-                ("Emma (UK Female)", "bf_emma"),
-                ("George (UK Male)", "bm_george"),
-            ]
-
-            # Add saved voice blends
-            blend_file = kokoro_ui_blend_file()
-            if blend_file.exists():
-                try:
-                    import json
-
-                    with open(blend_file, "r") as f:
-                        blends = json.load(f)
-                        if blends:
-                            blend_group.remove_class("hidden")
-                            for blend_name, blend_data in blends.items():
-                                display_name = f"🎭 {blend_name}"
-                                if blend_data.get("description"):
-                                    display_name += (
-                                        f" - {blend_data['description'][:30]}"
-                                    )
-                                voice_options.append(
-                                    (display_name, f"blend:{blend_name}")
-                                )
-                except Exception as e:
-                    logger.error(f"Failed to load voice blends: {e}")
-
+            voice_options = legacy_voice_options("kokoro")
             voice_select.set_options(voice_options)
 
             # Find first valid voice option (skip separators)
@@ -1367,7 +1329,7 @@ class AudioBookGenerationWidget(Widget):
         )
         normalized = normalize_provider_voice_selection(
             provider,
-            voice_select.value,
+            legacy_blend_selection(voice_select.value),
             available_voice_ids,
         )
         voice_select.value = normalized if normalized is not None else Select.NULL

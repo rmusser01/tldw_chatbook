@@ -122,7 +122,7 @@ from tldw_chatbook.TTS.legacy_catalogs import (
     LEGACY_DEFAULT_VOICES,
     LEGACY_MODEL_LABELS,
     LEGACY_MODELS,
-    LEGACY_VOICE_OPTIONS,
+    legacy_voice_options,
 )
 from tldw_chatbook.Third_Party.textual_fspicker import (
     FileOpen,
@@ -2316,8 +2316,8 @@ class SpeechTTSSettingsPanel(Vertical):
         return options
 
     def _legacy_voice_options(self, provider_id: str) -> list[tuple[str, str]]:
-        """Labeled known voices for a legacy provider, plus the custom entry."""
-        options: list[tuple[str, str]] = list(LEGACY_VOICE_OPTIONS.get(provider_id, ()))
+        """Labeled known voices (Kokoro's with mixes), plus the custom entry."""
+        options: list[tuple[str, str]] = legacy_voice_options(provider_id)
         known = {value for _label, value in options}
         current = self.state.defaults.voice_id
         if current and current not in known:

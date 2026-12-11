@@ -30,6 +30,7 @@ from textual.message import Message
 #
 # Local imports
 from tldw_chatbook.TTS.audiobook_generator import Character
+from tldw_chatbook.TTS.legacy_catalogs import legacy_voice_options
 from tldw_chatbook.Widgets.recompose_capture_guard import RecomposeCaptureGuard
 #
 #######################################################################################################################
@@ -343,14 +344,7 @@ class CharacterVoiceWidget(RecomposeCaptureGuard, Widget):
                 ("Sam", "yoZ06aMxZJJ28mfd3POQ"),
             ]
         elif self.provider == "kokoro":
-            self.voice_options = [
-                ("Bella (US Female)", "af_bella"),
-                ("Nicole (US Female)", "af_nicole"),
-                ("Adam (US Male)", "am_adam"),
-                ("Michael (US Male)", "am_michael"),
-                ("Emma (UK Female)", "bf_emma"),
-                ("George (UK Male)", "bm_george"),
-            ]
+            self.voice_options = legacy_voice_options("kokoro")
         else:
             self.voice_options = [("Default Voice", "default")]
 
