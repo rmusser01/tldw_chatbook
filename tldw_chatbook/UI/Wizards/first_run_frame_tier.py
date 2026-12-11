@@ -56,13 +56,19 @@ TALL_PANEL_CAP_ROWS = 50
 #: Dev's provider-list cap (``$ds-setup-provider-list-max-height: 40vh``): the
 #: tall tier's provider list is never shorter (review r2, coordinator ruling A).
 PROVIDER_LIST_SHARE = Fraction(2, 5)
-#: The rows a tall Provider panel may need besides its list: the frame (14),
-#: the step's top padding (1), the heading, intro and filter rows (3), and
-#: the tallest picked section -- a local server's address, "Check again",
-#: its status line and the collapsed Authentication box (24, measured live
-#: with llama.cpp at 260x70). Provider's pinned top leaves this much room
-#: below it (re-review item 3).
-PROVIDER_PANEL_RESERVE_ROWS = 42
+#: The tallest section a pick adds under the provider list: a local server's
+#: address, "Check again", its "! Nothing is answering at ..." status line,
+#: what local discovery looked at, and the collapsed Authentication box --
+#: 24 rows with llama.cpp at 100 columns, 26 at 80, where those lines wrap
+#: (re-review 2, item 2). Everything else on Provider is measured.
+PROVIDER_SECTION_ROWS = 24
+#: Spare rows below Provider's tallest section, for the wrapping its 24 rows
+#: were not measured at (re-review 2, item 2: 80 columns needs 2 of them).
+PROVIDER_SECTION_SLACK_ROWS = 3
+#: The step's own rows above the list until Provider first lays out: its top
+#: padding, the heading, a two-row intro and the filter row (re-review 2,
+#: item 2). The measured rows replace it in the same visit's first fit.
+PROVIDER_HEAD_FALLBACK_ROWS = 5
 #: From 30 rows up to (not including) this many, the regular tier's Summary
 #: is compact too: one-row exits without spacing rows (review r2 R2-4,
 #: coordinator ruling C). 120x40 keeps its spaced exits.
@@ -568,9 +574,14 @@ class SetupStepViewport(Container):
         ):
             return
         available = self._available_rows()
-        provider = _shown_provider_list(step) is not None
-        if provider:
-            top = provider_top(available, self.screen.size.height)
+        choices = _shown_provider_list(step)
+        provider = choices is not None
+        if step is not None and choices is not None:
+            top = provider_top(
+                available,
+                self.screen.size.height,
+                self._provider_fixed_rows(step, choices),
+            )
         else:
             top = max(0, (available - TALL_PANEL_CAP_ROWS) // 2)
         if top != self._top:
@@ -584,6 +595,41 @@ class SetupStepViewport(Container):
             container.styles.max_height = ceiling
         if provider and step is not None and ceiling is not None:
             step.styles.max_height = max(1, ceiling - self._frame_rows)
+
+    def _provider_fixed_rows(self, step: Widget, choices: Widget) -> int:
+        """Every row of the Provider panel but its list and a picked section.
+
+        The frame around the step, the step's own padding, and what sits
+        above the list -- the heading, the intro (two rows at 100 columns,
+        one at 200) and the filter row -- as laid out, so the width they wrap
+        at counts (re-review 2, item 2: a fixed 42-row reserve, measured at
+        260 columns, left llama.cpp's section 2 rows short at 80x100). None
+        of it changes with a pick, so neither does the top. Until Provider
+        first lays out, :data:`PROVIDER_HEAD_FALLBACK_ROWS` stands in for the
+        step's part.
+
+        Args:
+            step: The shown Provider step.
+            choices: Its provider list.
+
+        Returns:
+            The rows, frame included.
+        """
+        if not choices.outer_size.height:
+            return self._frame_rows + PROVIDER_HEAD_FALLBACK_ROWS
+        rows = 0
+        node: Widget = choices
+        while node is not step and isinstance(node.parent, Widget):
+            parent = node.parent
+            rows += parent.gutter.height
+            for sibling in parent.children:
+                if sibling is node:
+                    break
+                if sibling.display:
+                    margin = sibling.styles.margin
+                    rows += sibling.outer_size.height + margin.top + margin.bottom
+            node = parent
+        return self._frame_rows + rows
 
     def on_resize(self, event: Resize) -> None:
         del event
@@ -719,24 +765,31 @@ class SetupStepViewport(Container):
             choices.styles.max_height = rows
 
 
-def provider_top(available: int, terminal_rows: int) -> int:
-    """Provider's pinned top in the tall tier, from the terminal's height alone.
+def provider_top(available: int, terminal_rows: int, fixed_rows: int) -> int:
+    """Provider's pinned top in the tall tier; no pick ever changes it.
 
-    As low as the panel can start while still leaving room for dev's list
-    and the tallest picked section (:data:`PROVIDER_PANEL_RESERVE_ROWS`), so
-    no pick ever needs to lift it (ruling A; code review item 1). At 70 rows
-    and below that is row 0; at 100 rows it is row 17, near Welcome's 24,
-    where row 0 left about 19 empty rows below the panel (re-review item 3).
+    As low as the panel can start while still leaving room for the rows it
+    always has (``fixed_rows``), dev's list, and the tallest picked section
+    with some slack (:data:`PROVIDER_SECTION_ROWS`,
+    :data:`PROVIDER_SECTION_SLACK_ROWS`), so no pick ever needs to lift it
+    (ruling A; code review item 1). At 70 rows and below that is row 0; at
+    100 rows it is row 13 or 14, below Welcome's 24, where row 0 left about
+    19 empty rows below the panel (re-review item 3).
 
     Args:
         available: Rows above the bottom hints row.
         terminal_rows: The terminal's height (dev's list is 40% of it).
+        fixed_rows: Every panel row but the list and a picked section: the
+            frame, the step's padding and what sits above the list.
 
     Returns:
         The panel's top row.
     """
     dev_rows = math.ceil(terminal_rows * PROVIDER_LIST_SHARE)
-    return max(0, available - (PROVIDER_PANEL_RESERVE_ROWS + dev_rows))
+    reserve = (
+        fixed_rows + dev_rows + PROVIDER_SECTION_ROWS + PROVIDER_SECTION_SLACK_ROWS
+    )
+    return max(0, available - reserve)
 
 
 def _step_at(container: Widget, index: int) -> Widget | None:

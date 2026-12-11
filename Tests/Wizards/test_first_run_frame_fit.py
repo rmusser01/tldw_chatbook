@@ -38,7 +38,7 @@ from Tests.Wizards.provider_step_harness import (
     wait_until,
 )
 from tldw_chatbook.UI.Wizards import first_run_setup_state as wizard_state
-from tldw_chatbook.UI.Wizards.first_run_frame_tier import control_group, provider_top
+from tldw_chatbook.UI.Wizards.first_run_frame_tier import control_group
 from tldw_chatbook.UI.Wizards.first_run_summary_step import attention_first
 from tldw_chatbook.UI.Wizards.FirstRunSetupWizard import (
     SUMMARY_KEY_HINTS,
@@ -1050,11 +1050,12 @@ async def test_tall_tier_panel_hugs_every_step_from_a_pinned_top(track, size):
                 assert region.height <= 50, f"{where}: the panel is {region.height} rows"
             # Code review item 1: the top is pinned per step from the height
             # alone -- where a full 50-row panel would sit centred above the
-            # hints row (the last row), or Provider's own height-only top
-            # (re-review item 3: the first row at these sizes).
+            # hints row (the last row), or Provider's own top, which leaves
+            # room for its tallest section (re-review item 3; re-review 2,
+            # item 2: the first row at these sizes).
             assert hints.region.y == size[1] - 1, where
             expected_top = (
-                provider_top(hints.region.y, size[1])
+                0
                 if step_id == wizard_state.STEP_PROVIDER
                 else (hints.region.y - 50) // 2
             )
@@ -1242,6 +1243,66 @@ async def test_a_short_section_after_a_tall_one_leaves_no_scrollbar(size):
         where = f"{size[0]}x{size[1]} BytePlus after llama.cpp"
         assert step.max_scroll_y == 0, f"{where}: the step overflows by {step.max_scroll_y}"
         assert not step.show_vertical_scrollbar, f"{where}: a scrollbar is left showing"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("size", ((100, 100), (80, 100)), ids=("100x100", "80x100"))
+async def test_a_local_servers_whole_section_fits_below_providers_top(size, monkeypatch):
+    """Re-review 2, item 2 (M2): Provider's top leaves room for what renders.
+
+    Provider's top reserved a fixed 42 rows besides dev's list, measured in
+    this harness -- where no discovery probe runs, so llama.cpp's "! Nothing
+    is answering at ..." status line never renders and its section measured
+    2-3 rows short. Live at 80x100 the local-server step then scrolled 2-3
+    rows while 17 rows above the panel sat empty. The probe's refusal is
+    stubbed here, so that line renders, and the whole step must fit.
+    """
+    from types import SimpleNamespace
+
+    from tldw_chatbook.Chat import local_server_discovery
+    from tldw_chatbook.LLM_Provider_Catalog.model_discovery_contracts import (
+        ModelDiscoveryError,
+        ModelDiscoveryResult,
+    )
+
+    async def nothing_found(_config, **_kwargs):
+        return ()
+
+    async def refused(**kwargs):
+        return ModelDiscoveryResult(
+            provider=kwargs.get("provider", "llama_cpp"),
+            provider_list_key=None,
+            endpoint_fingerprint=None,
+            status="error",
+            error=ModelDiscoveryError(
+                kind="request_failed",
+                message="Model discovery request failed.",
+                recovery_hint="",
+                category="connection_refused",
+            ),
+        )
+
+    monkeypatch.setattr(local_server_discovery, "discover_local_servers", nothing_found)
+    wizard = _wizard(wizard_state.TRACK_QUICK, wizard_state.STEP_PROVIDER)
+    wizard.app_instance.llm_provider_catalog_scope_service = SimpleNamespace(
+        discover_models=refused
+    )
+    app = WizardHost(wizard)
+    async with app.run_test(size=size) as pilot:
+        await wait_for_step(pilot, wizard, wizard_state.STEP_PROVIDER)
+        await _settle(pilot)
+        container = wizard.query_one(SetupWizardContainer)
+        _container, step = current_step(wizard)
+        top = container.region.y
+        await pick_provider(pilot, step, "llama_cpp")
+        status = step.query_one("#setup-provider-probe-status", Static)
+        await wait_until(pilot, lambda: "Nothing is answering" in str(status.render()))
+        await _settle(pilot, rounds=10)
+        assert container.region.y == top, "the pick moved the panel"
+        assert step.max_scroll_y == 0, (
+            f"{size[0]}x{size[1]}: llama.cpp's section with its status line "
+            f"overflows the step by {step.max_scroll_y} rows (panel top {top})"
+        )
 
 
 @pytest.mark.asyncio
