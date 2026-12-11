@@ -104,7 +104,7 @@ ConsoleDispatchRecoveryRegion #console-dispatch-recovery-warning {
 }
 
 ConsoleDispatchRecoveryRegion #console-dispatch-recovery-actions {
-    height: 3;
+    height: auto;
     width: 1fr;
 }
 

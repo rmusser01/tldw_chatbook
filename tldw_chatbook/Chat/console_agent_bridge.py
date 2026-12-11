@@ -1795,9 +1795,65 @@ def format_question_marker(
 TRANSCRIPT_START_MARKER_ANCHOR = ""
 
 
+@dataclass(frozen=True)
+class ResumeMarkerBlockGroups:
+    """What ``ConsoleAgentBridge.resume_marker_block_groups`` returns.
+
+    Attributes:
+        primary: One ``(assistant_message_id, block)`` pair per primary run,
+            oldest first (``inject_resume_agent_markers``'s
+            ``anchored_blocks``).
+        local: One ``(anchor, block)`` pair per local-command run.
+        answering_null_runs: Positions in ``primary`` of runs that finished
+            (``done``) without recording their reply id.
+    """
+
+    primary: list[tuple[str | None, list[ConsoleChatMessage]]]
+    local: list[tuple[str, list[ConsoleChatMessage]]]
+    answering_null_runs: frozenset[int] = frozenset()
+
+
+def _off_path_branch_points(
+    messages: Sequence[ConsoleChatMessage],
+    by_persisted: Mapping[str, int],
+    anchor_ids: Sequence[str],
+    persisted_parents: Mapping[str, str | None],
+) -> dict[str, int]:
+    """Map each off-path reply id to the on-path message its branch replaced.
+
+    Walks up from the reply to its nearest ancestor that is on the active
+    path (or the root); the branch replaced that ancestor's on-path child.
+    A regenerated reply 2 the user swiped back from replaced reply 2 itself;
+    an old turn 3 after a /rewind replaced the new turn 3's user message.
+    The value is that child's index in ``messages`` (``len(messages)`` when
+    the ancestor is the path's last message). An id with no ``persisted_
+    parents`` entry, or a chain that never reaches the path, is left out:
+    its branch point is unknown.
+    """
+    path_child: dict[str | None, int] = {}
+    for index, message in enumerate(messages):
+        if message.role is not ConsoleMessageRole.TOOL:
+            path_child.setdefault(message.parent_message_id, index)
+    points: dict[str, int] = {}
+    for anchor_id in anchor_ids:
+        node, visited = anchor_id, set()
+        while node in persisted_parents and node not in visited:
+            visited.add(node)
+            parent = persisted_parents[node]
+            if parent is None or parent in by_persisted:
+                points[anchor_id] = path_child.get(parent, len(messages))
+                break
+            node = parent
+    return points
+
+
 def inject_resume_agent_markers(
     messages: list[ConsoleChatMessage],
     anchored_blocks: list[tuple[str | None, list[ConsoleChatMessage]]],
+    *,
+    local_command_blocks: Sequence[tuple[str, list[ConsoleChatMessage]]] = (),
+    persisted_parents: Mapping[str, str | None] | None = None,
+    answering_null_runs: AbstractSet[int] = frozenset(),
 ) -> list[ConsoleChatMessage]:
     """Interleave AgentRunsDB-derived TOOL marker blocks into a resumed transcript.
 
@@ -1822,13 +1878,62 @@ def inject_resume_agent_markers(
       an unrelated assistant reply.
     - **Anchor id is ``None``** -- a legacy (pre-Phase-C) run, a sub-agent
       run, or one whose terminal path never got to record the id (crash /
-      never-persisted reply). Falls back to the prior ordinal placement:
-      the Nth null-anchored block is matched to the Nth ASSISTANT message
-      in ``messages`` that isn't already claimed by an id-anchored block,
-      oldest first. A null block left over with no unclaimed assistant
-      message to pair with is appended at the end of the transcript
-      instead of being silently dropped, preserving the pre-Task-3
-      leftover behavior for this fallback path.
+      never-persisted reply, or a send paused on the trace card and then
+      answered by another run). It is placed in its own turn
+      (TASK-34100.3.1 AC#4), inside a window: after the reply of the latest
+      on-path id-anchored run listed before it, up to the reply of the next
+      one listed after it. It takes the oldest assistant message in the
+      window not yet claimed, else that next run's reply (the run that
+      answered the same turn). It passes over a reply saved as a finished
+      generation (``assistant_generation_state`` ``complete``): an attempt
+      that never reached a finalizer finished no reply of its own, so a
+      finished reply no run claims was answered on the plain path (a
+      one-shot ``/prefill``, or the ``[console] agent_runtime`` kill-switch
+      off), which records no run (code review item 1). It does take one when
+      the run listed next answered it (below). A NULL run in
+      ``answering_null_runs`` (it finished, so it answered a turn without
+      recording its reply) goes with the NULL attempt listed just before it
+      instead: Send without capture answering a blocked turn (review r2 F5).
+      Before every id-anchored run this pairing needs the attempt's reply to
+      carry a generation state, which legacy replies lack (code review item
+      2). With no attempt just before it, such a run is a turn of its own
+      whose reply id was not recorded (killed before the write, or the write
+      failed): it takes its reply by the rule above, finished or not, and no
+      later run pairs with it (re-review item 1). A NULL attempt after
+      another attempt is a new turn and keeps the rule above.
+      Off-path id-anchored runs listed between it and those bounds tell
+      where its turn can be (review r2 F2): one listed before it ran on a
+      branch that left the path at some message, so the NULL run's turn
+      comes after that message (a regenerate the user swiped back from
+      leaves the window as it was); one listed after it whose branch left
+      the path inside the window, at or before the reply the NULL run would
+      take, means its turn most likely left the path too. When the window
+      cannot hold its turn, or a branch point is unknown (no
+      ``persisted_parents`` entry), it is **dropped** like an off-path run:
+      hiding is the documented choice over drawing it on another turn's
+      reply. NULL runs listed before every id-anchored run keep the prior
+      ordinal placement (passing over finished replies as above; legacy
+      replies have no generation state): the Nth null-anchored run is
+      matched to the Nth unclaimed ASSISTANT message, oldest first, and a
+      null block left over with no assistant message to pair with is
+      appended at the end of the transcript, preserving the pre-Task-3
+      leftover behavior for this fallback path. After an id-anchored run, a leftover is appended only
+      when the transcript continues past the window's start (a turn with no
+      reply row yet); otherwise it is dropped.
+
+    Every primary-run block takes part in placement, an empty one too: an
+    id-anchored run with nothing to show still claims the reply it produced,
+    and a null-anchored one still holds its ordinal slot. Dropping empty
+    blocks first left those replies unclaimed, so a blocked attempt's error
+    row was drawn on turn 1's or turn 2's reply after a relaunch. For legacy
+    data this changes the ordinal fallback on purpose (code review item 3):
+    it counts runs, one reply each, so a plain legacy answer no longer hands
+    its reply to the next legacy run's rows (the common case). A legacy run
+    that left no reply row and no rows (killed first) now moves later
+    legacy rows one reply down, as a run with rows of its own always did.
+    ``local_command_blocks`` take no part: a local command is anchored to the
+    transcript's leaf when it ran (possibly a USER message), not to a reply
+    it produced, so it neither claims a reply nor bounds a NULL run's turn.
 
     Idempotent: a block whose marker texts are already present as TOOL
     messages anywhere in ``messages`` is skipped, so calling this twice (or
@@ -1841,14 +1946,25 @@ def inject_resume_agent_markers(
             live with ``persist=False``).
         anchored_blocks: Per-run ``(assistant_message_id, marker_block)``
             pairs, oldest run first (see
-            ``ConsoleAgentBridge.resume_marker_messages``).
+            ``ConsoleAgentBridge.resume_marker_block_groups``).
+        local_command_blocks: Per local-command run ``(anchor, block)``
+            pairs, each drawn after its anchor message, at the transcript
+            start for the sentinel, or dropped when the anchor is off-path.
+        persisted_parents: Persisted message id -> persisted parent id for
+            the conversation's whole tree, off-path branches included. Only
+            read for off-path anchors, to find where each one's branch left
+            the active path; without an entry the branch point is unknown.
+        answering_null_runs: Positions in ``anchored_blocks`` of NULL-anchored
+            runs that finished (``done``), so they answered a turn (see
+            ``ResumeMarkerBlockGroups``).
 
     Returns:
         A new list with marker blocks interleaved; ``messages`` itself is
         not mutated.
     """
-    non_empty = [(anchor, block) for anchor, block in anchored_blocks if block]
-    if not non_empty:
+    if not any(block for _anchor, block in anchored_blocks) and not any(
+        block for _anchor, block in local_command_blocks
+    ):
         return list(messages)
 
     existing_tool_contents = {
@@ -1865,32 +1981,200 @@ def inject_resume_agent_markers(
         for index, message in enumerate(messages)
         if message.persisted_message_id
     }
-
-    matched: dict[int, list[list[ConsoleChatMessage]]] = {}
-    transcript_start_blocks: list[list[ConsoleChatMessage]] = []
-    null_blocks: list[list[ConsoleChatMessage]] = []
-    used_indexes: set[int] = set()
-    for anchor_id, block in non_empty:
-        if anchor_id == TRANSCRIPT_START_MARKER_ANCHOR:
-            transcript_start_blocks.append(block)
-            continue
-        if anchor_id is None:
-            null_blocks.append(block)
-            continue
-        index = by_persisted.get(anchor_id)
-        if index is None:
-            continue  # off-path: this run's reply lives on another branch
-        matched.setdefault(index, []).append(block)
-        used_indexes.add(index)
-
-    unclaimed_assistant_indexes = [
+    assistant_indexes = [
         index
         for index, message in enumerate(messages)
-        if message.role is ConsoleMessageRole.ASSISTANT and index not in used_indexes
+        if message.role is ConsoleMessageRole.ASSISTANT
     ]
-    for index, block in zip(unclaimed_assistant_indexes, null_blocks):
-        matched.setdefault(index, []).append(block)
-    leftover_blocks = null_blocks[len(unclaimed_assistant_indexes) :]
+
+    count = len(anchored_blocks)
+    # Per block, in list order: the message index it is drawn after; None
+    # when it is dropped (off-path), drawn at the start, or left over.
+    targets: list[int | None] = [None] * count
+    anchored: list[int | None] = [None] * count  # on-path run anchors only
+    run_anchor = [
+        anchor_id is not None and anchor_id != TRANSCRIPT_START_MARKER_ANCHOR
+        for anchor_id, _block in anchored_blocks
+    ]
+    for position, (anchor_id, _block) in enumerate(anchored_blocks):
+        if run_anchor[position]:
+            anchored[position] = targets[position] = by_persisted.get(anchor_id)
+    claimed = {index for index in anchored if index is not None}
+    branch_points = _off_path_branch_points(
+        messages,
+        by_persisted,
+        [
+            anchor_id
+            for position, (anchor_id, _block) in enumerate(anchored_blocks)
+            if run_anchor[position] and anchored[position] is None
+        ],
+        persisted_parents or {},
+    )
+
+    # One pass each way (review r1 F8: per-run rescans were quadratic).
+    # Before each position: the latest on-path reply (``lower``), whether any
+    # id-anchored run came first, and where a NULL run's window starts. An
+    # off-path run listed since that reply ran on a branch that replaced the
+    # on-path message at its branch point, so the start moves past it (None:
+    # unknown branch point, review r2 F2).
+    lower_at = [-1] * count
+    start_at: list[int | None] = [-1] * count
+    seen_at = [False] * count
+    lower, start, seen = -1, -1, False
+    for position, (anchor_id, _block) in enumerate(anchored_blocks):
+        lower_at[position], start_at[position], seen_at[position] = lower, start, seen
+        if not run_anchor[position]:
+            continue
+        seen = True
+        index = anchored[position]
+        if index is not None:
+            lower = max(lower, index)
+            start = lower
+        elif start is not None:
+            point = branch_points.get(anchor_id)
+            start = None if point is None else max(start, point)
+    # After each position: the nearest on-path reply, where its run is
+    # listed, and (into ``off_path``) the first off-path run listed after it.
+    off_path = [
+        position
+        for position in range(count)
+        if run_anchor[position] and anchored[position] is None
+    ]
+    next_on: list[int | None] = [None] * count
+    next_on_at = [count] * count
+    off_from = [len(off_path)] * count
+    upcoming, upcoming_at, first_off = None, count, len(off_path)
+    for position in range(count - 1, -1, -1):
+        next_on[position], next_on_at[position] = upcoming, upcoming_at
+        off_from[position] = first_off
+        if run_anchor[position]:
+            if anchored[position] is not None:
+                upcoming, upcoming_at = anchored[position], position
+            else:
+                first_off -= 1
+
+    def _branch_left_in_window(position: int, start: int, target: int | None) -> bool:
+        """Whether an off-path run listed after a NULL run, before the next
+        on-path one, left the path at or before the reply it would take."""
+        for later in off_path[off_from[position] :]:
+            if later >= next_on_at[position]:
+                break
+            point = branch_points.get(anchored_blocks[later][0])
+            if point is None or (point > start and (target is None or point <= target)):
+                return True
+        return False
+
+    last_row = max(
+        (
+            index
+            for index, message in enumerate(messages)
+            if message.role is not ConsoleMessageRole.TOOL
+        ),
+        default=-1,
+    )
+    leftover_positions: list[int] = []
+    cursor = 0  # into assistant_indexes; the lower bound only rises
+    # The reply the latest NULL attempt took; a NULL run that answered
+    # (``answering_null_runs``) right after it goes with it. Any id-anchored
+    # run in between ends that pairing.
+    attempt_reply: int | None = None
+
+    def _finished(index: int) -> bool:
+        """Whether the reply at ``index`` was saved as a finished generation."""
+        return messages[index].assistant_generation_state == "complete"
+    for position, (anchor_id, _block) in enumerate(anchored_blocks):
+        if anchor_id is not None:
+            if run_anchor[position]:
+                attempt_reply = None
+            continue
+        lower, start, upper = lower_at[position], start_at[position], next_on[position]
+        if upper is not None and upper <= lower:  # anchors out of order
+            upper = next(
+                (
+                    index
+                    for index in anchored[position + 1 :]
+                    if index is not None and index > lower
+                ),
+                None,
+            )
+        in_window = seen_at[position]
+        # A run that finished is not an attempt: it answered a turn, its own
+        # or (just after an attempt) the attempt's (re-review item 1).
+        done = position in answering_null_runs
+        # Before every id-anchored run, only a reply saved with a generation
+        # state (any build that records reply ids) shows the pairing's shape;
+        # legacy runs keep the ordinal fallback (code review item 2).
+        answers = done and (
+            in_window
+            or (
+                attempt_reply is not None
+                and messages[attempt_reply].assistant_generation_state is not None
+            )
+        )
+        # A NULL attempt never finished a reply of its own: a finished reply
+        # no run claims was answered on the plain path (a one-shot /prefill,
+        # or the agent_runtime kill-switch off), which records no run. Unless
+        # the run listed next answered this attempt (code review item 1).
+        skips_finished = not done and position + 1 not in answering_null_runs
+        # Its turn cannot lie in the window: it left the path.
+        hidden = in_window and (start is None or (upper is not None and upper <= start))
+        target: int | None = None
+        free = False
+        if not hidden:
+            while cursor < len(assistant_indexes) and (
+                assistant_indexes[cursor] <= lower or assistant_indexes[cursor] in claimed
+            ):
+                cursor += 1
+            probe = cursor
+            while probe < len(assistant_indexes) and (
+                assistant_indexes[probe] <= start
+                or assistant_indexes[probe] in claimed
+                or (skips_finished and _finished(assistant_indexes[probe]))
+            ):
+                probe += 1
+            follows = answers and attempt_reply is not None
+            free = not follows and probe < len(assistant_indexes) and (
+                upper is None or assistant_indexes[probe] < upper
+            )
+            if follows:
+                target = attempt_reply
+            else:
+                target = assistant_indexes[probe] if free else upper
+            hidden = in_window and _branch_left_in_window(position, start, target)
+        if not done:
+            attempt_reply = None if hidden else target
+        if hidden:
+            continue
+        if target is None:
+            if not in_window or last_row > start:
+                leftover_positions.append(position)
+            continue
+        if free:
+            cursor = probe + 1
+        targets[position] = target
+        claimed.add(target)
+
+    matched: dict[int, list[list[ConsoleChatMessage]]] = {}
+    for (_anchor_id, block), target in zip(anchored_blocks, targets):
+        if block and target is not None:
+            matched.setdefault(target, []).append(block)
+    transcript_start_blocks = [
+        block
+        for anchor_id, block in anchored_blocks
+        if block and anchor_id == TRANSCRIPT_START_MARKER_ANCHOR
+    ]
+    for anchor_id, block in local_command_blocks:
+        if not block:
+            continue
+        if anchor_id == TRANSCRIPT_START_MARKER_ANCHOR:
+            transcript_start_blocks.append(block)
+        elif (index := by_persisted.get(anchor_id)) is not None:
+            matched.setdefault(index, []).append(block)
+    leftover_blocks = [
+        anchored_blocks[position][1]
+        for position in leftover_positions
+        if anchored_blocks[position][1]
+    ]
 
     result: list[ConsoleChatMessage] = []
     for block in transcript_start_blocks:
@@ -8970,6 +9254,22 @@ class ConsoleAgentBridge:
         thinking_round_ordinals_by_assistant_message_id: Mapping[str, AbstractSet[int]]
         | None = None,
     ) -> list[tuple[str | None, list[ConsoleChatMessage]]]:
+        """``resume_marker_block_groups``'s two lists, primary runs first."""
+        groups = self.resume_marker_block_groups(
+            conversation_id,
+            thinking_round_ordinals_by_assistant_message_id=(
+                thinking_round_ordinals_by_assistant_message_id
+            ),
+        )
+        return [*groups.primary, *groups.local]
+
+    def resume_marker_block_groups(
+        self,
+        conversation_id: str,
+        *,
+        thinking_round_ordinals_by_assistant_message_id: Mapping[str, AbstractSet[int]]
+        | None = None,
+    ) -> ResumeMarkerBlockGroups:
         """Re-derive transcript TOOL marker messages from ``AgentRunsDB`` for resume.
 
         Plan-B final-review Medium-1: the rail (``historical_snapshot``) and
@@ -8981,9 +9281,11 @@ class ConsoleAgentBridge:
 
         Returns one ``(assistant_message_id, marker_block)`` pair per
         non-superseded PRIMARY run for the conversation, oldest run first,
-        followed by one bounded display marker per ``local_command`` run.
-        Local commands are queried by their exact kind and never enter the
-        primary reconstruction below. A missing anchor denotes a command
+        and, apart from them, one bounded display marker per
+        ``local_command`` run (TASK-34100.3.1 review r1: placement must not
+        read a local command's anchor as a reply it produced). Local commands
+        are queried by their exact kind and never enter the primary
+        reconstruction below. A missing anchor denotes a command
         issued before the first transcript message and uses the explicit
         transcript-start placement rather than primary-run ordinal fallback.
 
@@ -9000,8 +9302,9 @@ class ConsoleAgentBridge:
         same formatter the live bridge uses -- so a resumed transcript's
         markers are byte-identical to what the live run produced. A run
         with no marker-worthy steps (e.g. a plain answer, no
-        tool/spawn/error step) yields an empty block; callers should skip
-        those rather than inject nothing.
+        tool/spawn/error step) yields an empty block; callers must pass it
+        through, because it still claims its reply (or holds its ordinal
+        slot) in ``inject_resume_agent_markers`` (TASK-34100.3.1 AC#4).
 
         task-6 (turn-file-annotate, spec §4) + fix round: each block also
         ends with one diff-feedback disclosure row per delivery batch
@@ -9016,6 +9319,10 @@ class ConsoleAgentBridge:
         healer for the live seam's stamp-then-append: if the live append
         never happened (e.g. it raised after the stamp landed), resume
         still surfaces the row from the DB.
+
+        ``answering_null_runs`` lists the primary positions whose run
+        finished (``done``) with no reply id recorded: it answered a turn,
+        so placement keeps it with the attempt it answered (review r2 F5).
 
         Placement of the returned blocks into a transcript is the caller's
         job -- see ``inject_resume_agent_markers``.
@@ -9073,7 +9380,13 @@ class ConsoleAgentBridge:
             except Exception:  # noqa: BLE001 -- resume must not die on this
                 disclosure_batches = {}
             blocks: list[tuple[str | None, list[ConsoleChatMessage]]] = []
+            answering: set[int] = set()
             for record in records:
+                if (
+                    record.get("assistant_message_id") is None
+                    and record.get("status") == RUN_DONE
+                ):
+                    answering.add(len(blocks))
                 block: list[ConsoleChatMessage] = []
                 steps = record.get("steps") or []
                 planning_deriver = _PendingPrimaryPlanningDeriver()
@@ -9156,6 +9469,7 @@ class ConsoleAgentBridge:
                     )
                 blocks.append((record.get("assistant_message_id"), block))
 
+            local_blocks: list[tuple[str, list[ConsoleChatMessage]]] = []
             try:
                 local_records = self._db.local_command_resume_records(conversation_id)
             except Exception:  # noqa: BLE001 -- poison local rows must not break resume
@@ -9168,7 +9482,7 @@ class ConsoleAgentBridge:
                     continue
                 marker = local_command_resume_marker(record)
                 if marker is not None:
-                    blocks.append(
+                    local_blocks.append(
                         (
                             anchor
                             if anchor is not None
@@ -9176,7 +9490,7 @@ class ConsoleAgentBridge:
                             [marker],
                         )
                     )
-            return blocks
+            return ResumeMarkerBlockGroups(blocks, local_blocks, frozenset(answering))
 
     def append_todo_marker(
         self, session_id: str, tasks: list[dict[str, object]]

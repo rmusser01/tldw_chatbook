@@ -10154,6 +10154,11 @@ ChatScreen.-focus #console-workbench-header {
 }
 
 
+#console-dispatch-recovery {
+    padding: $ds-space-0 $ds-space-2;
+}
+
+
 #console-staged-evidence-strip {
     width: $ds-width-full;
     min-width: $ds-size-0;

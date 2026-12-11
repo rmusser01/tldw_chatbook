@@ -2,6 +2,14 @@
 
 Read alongside [the general testing evidence lessons](lessons-testing-evidence.md).
 
+## A widget mounted in a bare App has none of the Console's stylesheet, so a layout pin there passes on a broken layout (TASK-34100.3.1, 2026-11-28)
+
+**Incident.** AC#7 added a line to the dispatch-recovery panel saying why Retry anyway is unavailable. Live at 80x24 the panel (max-height 8) then painted neither button: Discard, the one working action, sat below its fold (`setup-wizard-ux-qa/evidence/g04v6-oai/10-panel-at-80x24.txt`). The first pin mounted `ConsoleDispatchRecoveryRegion` in a bare `App` with `CSS_PATH = TldwCli.CSS_PATH`, and it passed on the broken layout as well. In that host `styles.max_height` was `None` and the region filled the whole screen: the widget's `BUNDLED_CSS` reaches the app through the generated widget-default sheets, and the `ds-panel` border and padding come from the Console. Remounted on the real Console screen (`_ready_host` plus `_mounted_console` from `Tests/UI/test_console_dictation.py`), the pin was red at 80 columns on the old layout (`{'discard': 0, 'retry anyway': 0}` painted rows) and green after the fix.
+
+**What to do.** Assert geometry (fold, clipping, what fits at a width) only on the real screen the widget lives in, and count what the compositor paints (`screen.find_widget(w)`, then the region intersected with its clip), not what the widget tree holds. Before trusting such a pin, run it once against the layout it is meant to catch, and read `styles.max_height` (or the property in question) to confirm the stylesheet actually loaded.
+
+**Update, review r1 (2026-11-28).** The remounted pin was still too weak: it asserted that each widget painted at least one row, and passed with the reason clipped to 1 of its 3 rows ("Retry anyway is unavailable because", `g04v6-oai/11`). Its gateway also lacked `cached_context_window`, so the Console's 0.25 s readiness poll failed it from a timer under load (2 of 6 paired runs). Assert painted rows equal the widget's height, give the mounted Console a gateway that answers what the screen polls, and wait for layout instead of one `pilot.pause()`; the fixed node passed 40 of 40 serial runs at load 21-34.
+
 ## Scratch UI diagnostics need the existing fixture plugin and an actual input-delivery witness
 
 **Post-PR3207 book audit, 2026-10-22.** Two scratch audiobook probes outside

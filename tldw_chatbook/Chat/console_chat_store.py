@@ -12158,6 +12158,20 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
             for message in self._nodes_by_session[session_id].values()
         ]
 
+    def persisted_parents_for_session(self, session_id: str) -> dict[str, str | None]:
+        """Persisted id -> persisted parent id over a session's whole tree.
+
+        :meth:`all_messages_for_session`'s tree without copying any node, for
+        resume marker placement (TASK-34100.3.1 code review item 4). Nodes
+        not saved yet are left out.
+        """
+        self._session_or_raise(session_id)
+        return {
+            message.persisted_message_id: message.parent_message_id
+            for message in self._nodes_by_session[session_id].values()
+            if message.persisted_message_id
+        }
+
     def has_live_reply_output(self, session_id: str) -> bool:
         """Read current reply output without copying history or persisting chunks."""
         self._session_or_raise(session_id)

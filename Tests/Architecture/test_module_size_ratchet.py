@@ -585,7 +585,13 @@ _BUDGETS: dict[str, int] = {
     # that predicate and its row rule; 22,350 + 31 = 22,381, exact.
     # 2026-12-08, TASK-33620.1.10 (PR #3739 rebased onto dev 4308b60ca6):
     # +27, a raw command anchors past unsaved System rows -> 22,408.
-    "tldw_chatbook/Chat/console_chat_store.py": 22408,
+    # owner decision 2026-10-04 (expand limits), 2026-12-03: TASK-34100.3.1
+    # code review item 4 +14: ``persisted_parents_for_session`` reads the
+    # tree's persisted parents without copying a node, for resume marker
+    # placement. 22,309 -> 22,323, exact measurement.
+    # 2026-12-10, owner decision 2026-10-04 (expand limits): TASK-34100.3.1 rebased onto
+    # dev 2fc70869d4 -- dev measures 22404, this branch adds 14: 22418, exact.
+    "tldw_chatbook/Chat/console_chat_store.py": 22418,
     # TASK-33622.14: the aggregate Roleplay draft guard moved to
     # UI/Persona_Modules/roleplay_draft_guard.py (dev had grown to 16,533,
     # over this row; the move brings it to 16,397).
@@ -1438,7 +1444,34 @@ _BUDGETS: dict[str, int] = {
     # the admitted request's re-dispatch mark.
     # 2026-12-07, PR #3919 (agent runtime ownership): 10177 -> 10189.
     # 2026-12-08, PR #3854 / TASK-33620.1.18.1.9 (hook context trace component): 10189 -> 10196.
-    "tldw_chatbook/Chat/console_agent_bridge.py": 10196,
+    # owner decision 2026-10-04 (expand limits): TASK-34100.3.1 +45 (AC#4:
+    # resume places a NULL-anchored run in its own turn, and empty blocks
+    # still claim their reply), 10,177 -> 10,222, exact measurement.
+    # owner decision 2026-10-04 (expand limits): TASK-34100.3.1 review r1 +75
+    # (AC#4: a NULL run beside an off-path run is hidden, local commands
+    # neither claim nor bound a reply, placement is one pass each way),
+    # 10,222 -> 10,297, exact measurement.
+    # owner decision 2026-10-04 (expand limits): TASK-34100.3.1 review r2 +153
+    # (AC#4: an off-path run's branch point bounds a NULL run's window, an
+    # unanchored finished run stays with the attempt it answered, and the
+    # block groups carry those runs' positions), 10,297 -> 10,450, exact
+    # measurement.
+    # owner decision 2026-10-04 (expand limits), 2026-12-03: TASK-34100.3.1
+    # code review item 1 +19 (AC#4: a NULL attempt passes over a finished
+    # reply no run claims, a plain-path reply), 10,450 -> 10,469, exact
+    # measurement.
+    # owner decision 2026-10-04 (expand limits), 2026-12-03: TASK-34100.3.1
+    # code review item 2 +11 (AC#4: an unanchored answer pairs with its
+    # attempt on a chat's first turn), 10,469 -> 10,480, exact measurement.
+    # owner decision 2026-10-04 (expand limits), 2026-12-03: TASK-34100.3.1
+    # code review item 3 +5 (the docstring records why empty legacy runs
+    # hold their ordinal slot), 10,480 -> 10,485, exact measurement.
+    # owner decision 2026-10-04 (expand limits), 2026-12-03: TASK-34100.3.1
+    # re-review item 1 +6 (AC#4: a finished NULL run is not an attempt),
+    # 10,485 -> 10,491, exact measurement.
+    # 2026-12-10, owner decision 2026-10-04 (expand limits): TASK-34100.3.1 rebased onto
+    # dev 2fc70869d4 -- dev measures 10189, this branch adds 314: 10503, exact.
+    "tldw_chatbook/Chat/console_agent_bridge.py": 10503,
     # 2026-12-05, TASK-43260 (owner rule 2026-10-04: raise by the change's own
     # lines; dev 1337f4e2fb measures exactly its row): +4, exact measurement.
     # The service finds git with Utils.path_programs, never in the current

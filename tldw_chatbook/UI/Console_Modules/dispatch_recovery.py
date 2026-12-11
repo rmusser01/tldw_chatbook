@@ -34,6 +34,10 @@ class ConsoleDispatchRecoveryPresentation:
     warning: str
     actions: tuple[ConsoleDispatchRecoveryActionPresentation, ...]
     markup: bool = False
+    #: TASK-34100.3.1 AC#7: why an offered action is unavailable, drawn on
+    #: the panel. A disabled button's tooltip was its only explanation, and
+    #: a click on a disabled button does nothing at all.
+    reason: str = ""
 
 
 DISPATCH_RECOVERY_BUSY_COPY = "Working… actions are disabled until it finishes."
@@ -50,6 +54,18 @@ def derive_dispatch_recovery_presentation(
     from tldw_chatbook.Chat.console_predispatch_block import presented_owner
 
     recovery = presented_owner(recovery) or recovery
+    # In flight, every action shares the busy reason the warning line shows.
+    reason = (
+        ""
+        if recovery.in_flight
+        else " ".join(
+            dict.fromkeys(
+                action.disabled_reason
+                for action in recovery.actions
+                if not action.enabled and action.disabled_reason
+            )
+        )
+    )
     return ConsoleDispatchRecoveryPresentation(
         visible=True,
         visible_copy=recovery.visible_copy,
@@ -64,12 +80,24 @@ def derive_dispatch_recovery_presentation(
             )
             for action in recovery.actions
         ),
+        reason=reason,
     )
 
 
 class ConsoleDispatchRecoveryRegion(Widget):
     """Small recovery surface whose repeated in-flight intents are inert."""
 
+    # TASK-34100.3.1 AC#7: in the Console, ``.ds-panel``'s padding (one row
+    # top and bottom) outranks this region's own, so border and padding took
+    # four of the 8 rows: at 80 columns the copy, the two-line duplicate
+    # warning and the buttons, and no room for the two lines an unavailable
+    # Retry anyway's reason wraps to. ``#console-dispatch-recovery`` drops
+    # that vertical padding in ``css/features/_console_panels.tcss`` (a
+    # class-default rule here cannot outrank the app sheet's ``.ds-panel``),
+    # and the cap stays 8, so the transcript keeps its rows at 80x24 (a cap
+    # of 10 left it none, re-review item 3). The buttons' row is
+    # ``height: auto`` (it was 3): Console buttons are one row tall, and a
+    # fixed 3 made every panel overflow its cap with a scroll thumb.
     BUNDLED_CSS = """
     ConsoleDispatchRecoveryRegion {
         display: none;
@@ -93,7 +121,7 @@ class ConsoleDispatchRecoveryRegion(Widget):
     }
 
     ConsoleDispatchRecoveryRegion #console-dispatch-recovery-actions {
-        height: 3;
+        height: auto;
         width: 1fr;
     }
 
@@ -131,7 +159,7 @@ class ConsoleDispatchRecoveryRegion(Widget):
             markup=False,
         )
         yield Static(
-            presentation.warning,
+            self._warning_line(),
             id="console-dispatch-recovery-warning",
             markup=False,
         )
@@ -144,6 +172,17 @@ class ConsoleDispatchRecoveryRegion(Widget):
             )
             button.tooltip = action.disabled_reason or action.label
             buttons.append(button)
+        # The reason is drawn whole, in the model's words, on a line above
+        # the buttons: on the warning line when the panel has no warning (see
+        # ``_warning_line``), else on a line of its own under the warning.
+        # Beside the buttons it had 38 cells at 80 columns, too few for the
+        # model's reason (review of 7ec429702b).
+        if presentation.reason and presentation.warning:
+            yield Static(
+                presentation.reason,
+                id="console-dispatch-recovery-reason",
+                markup=False,
+            )
         yield Horizontal(*buttons, id="console-dispatch-recovery-actions")
 
     def sync_recovery(
@@ -180,6 +219,15 @@ class ConsoleDispatchRecoveryRegion(Widget):
             self.refresh(recompose=True, layout=True)
         return True
 
+    def _warning_line(self) -> str:
+        """The warning line's idle text: the warning, else the reason.
+
+        TASK-34100.3.1 AC#7 (review r1): a panel with no warning of its own
+        (an accepted or not-sent turn) says why on that line, which it would
+        otherwise leave blank.
+        """
+        return self._presentation.warning or self._presentation.reason
+
     def _show_pending(self, action_id: str | None) -> None:
         """Acknowledge a pressed action at once, until its outcome arrives.
 
@@ -194,7 +242,7 @@ class ConsoleDispatchRecoveryRegion(Widget):
                     f"#console-dispatch-recovery-{action.action_id}", Button
                 ).disabled = action_id is not None or not action.enabled
             self.query_one("#console-dispatch-recovery-warning", Static).update(
-                self._presentation.warning
+                self._warning_line()
                 if action_id is None
                 else "Discarding…"
                 if action_id == "discard"
@@ -206,11 +254,15 @@ class ConsoleDispatchRecoveryRegion(Widget):
 
         prefix = "console-dispatch-recovery-"
         button_id = event.button.id or ""
-        if (
-            self._model_in_flight
-            or self._pending_intent is not None
-            or not button_id.startswith(prefix)
-        ):
+        if not button_id.startswith(prefix):
+            return
+        if self._model_in_flight:
+            # TASK-34100.3.1 AC#7: the owner went in flight before this panel
+            # repainted. Show the busy state now instead of ignoring the press.
+            event.stop()
+            self._show_pending(None)
+            return
+        if self._pending_intent is not None:
             return
         action_id = button_id.removeprefix(prefix)
         action = next(

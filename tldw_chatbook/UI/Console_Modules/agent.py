@@ -745,6 +745,34 @@ def console_send_activity_copy(
     return "Streaming reply…" if reply_started else "Waiting for reply…"
 
 
+def _resume_persisted_parents(
+    store_accessor: Any,
+    messages: Sequence[ConsoleChatMessage],
+    anchored_blocks: Sequence[tuple[str | None, Any]],
+) -> dict[str, str | None]:
+    """Persisted id -> parent id over the resumed conversation's whole tree.
+
+    ``inject_resume_agent_markers`` reads it only for an off-path anchor, to
+    find where that run's branch left the active path (TASK-34100.3.1 review
+    r2 F2), so the tree is read only when some anchor is off the path, and
+    then without copying its nodes (code review item 4). Any failure returns
+    ``{}``: placement then treats the branch point as unknown and hides the
+    NULL run next to it, as before.
+    """
+    on_path = {message.persisted_message_id for message in messages}
+    if not any(anchor and anchor not in on_path for anchor, _block in anchored_blocks):
+        return {}
+    try:
+        store = store_accessor()
+        native_id = next(
+            message.id for message in messages if message.role is not ConsoleMessageRole.TOOL
+        )
+        return store.persisted_parents_for_session(store.session_id_for_message(native_id))
+    except Exception as error:  # noqa: BLE001 -- resume must not die on this
+        logger.debug("Resume marker placement has no conversation tree: {}", type(error).__name__)
+        return {}
+
+
 def _viewed_provider_is_self_hosted(controller: Any, session_id: Any) -> bool:
     """Whether the viewed session's provider is self-hosted (review A-F6)."""
     store = getattr(controller, "store", None)
@@ -3477,20 +3505,24 @@ class ConsoleAgentController:
         agent activity survives a restart without being written into the
         conversation itself).
 
-        Task 3: ``resume_marker_messages`` now pairs each run's block with
-        the ``assistant_message_id`` of the reply it produced, and
-        ``inject_resume_agent_markers`` anchors placement to that id
+        Task 3: ``resume_marker_block_groups`` pairs each primary run's
+        block with the ``assistant_message_id`` of the reply it produced,
+        and ``inject_resume_agent_markers`` anchors placement to that id
         against ``messages``'s own ``persisted_message_id``s -- a run
         whose reply isn't on the active path (edited/regenerated onto
         another branch) has its block hidden rather than misattributed to
-        a different reply; a legacy/null-id run keeps the prior ordinal
-        placement. ``messages`` is the caller's already-active-path
-        transcript (``_console_messages_from_conversation_tree`` walks the
-        active thread only), so this composes correctly with branching
-        without any extra filtering here. See ``inject_resume_agent_
-        markers`` for the full placement/idempotency contract, and
-        ``resume_marker_messages`` for how each run's marker block and
-        anchor id are derived.
+        a different reply. A run with no recorded id (a blocked attempt, a
+        crash) is placed in its own turn, between the replies of the
+        id-anchored runs listed around it (TASK-34100.3.1 AC#4); only NULL
+        runs listed before every id-anchored one keep the ordinal fallback.
+        Local-command blocks go apart, placed by their anchor alone.
+        ``messages`` is the caller's already-active-path transcript
+        (``_console_messages_from_conversation_tree`` walks the active
+        thread only); the whole tree's parents are read only when an anchor
+        is off the path (``_resume_persisted_parents``). See ``inject_
+        resume_agent_markers`` for the full placement/idempotency contract,
+        and ``resume_marker_block_groups`` for how each run's marker block
+        and anchor id are derived.
 
         Returns ``messages`` unchanged when there is no durable agent
         bridge available (e.g. an in-memory test harness, matching
@@ -3511,15 +3543,19 @@ class ConsoleAgentController:
             and isinstance(message.thinking, ThinkingEnvelope)
         }
 
-        # bridge.resume_marker_messages returns the (anchor_id, block) pairs
-        # inject_resume_agent_markers now expects directly -- no reshaping
-        # needed here, just passed straight through.
+        # The (anchor_id, block) pairs inject_resume_agent_markers expects;
+        # local commands go apart, so they never claim or bound a reply
+        # (TASK-34100.3.1 review r1).
+        groups = bridge.resume_marker_block_groups(
+            conversation_id,
+            thinking_round_ordinals_by_assistant_message_id=thinking_rounds_by_owner,
+        )
         return inject_resume_agent_markers(
             messages,
-            bridge.resume_marker_messages(
-                conversation_id,
-                thinking_round_ordinals_by_assistant_message_id=(
-                    thinking_rounds_by_owner
-                ),
+            groups.primary,
+            local_command_blocks=groups.local,
+            persisted_parents=_resume_persisted_parents(
+                getattr(self, "_ensure_console_chat_store", None), messages, groups.primary
             ),
+            answering_null_runs=groups.answering_null_runs,
         )

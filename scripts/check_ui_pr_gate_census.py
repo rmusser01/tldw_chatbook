@@ -1590,6 +1590,12 @@ MINIMUM_FILES = 3118
 MINIMUM_FILES = 3133
 # TASK-32720.1: register the RAG resume mode-change regression.
 MINIMUM_FILES = 3134
+# 2026-11-28..12-03, TASK-34100.3.1 (g04): the trace-pause relaunch file and the
+# recovery-reason file, listed by node id after dev's entries (several nodes run
+# over the 30 s per-entry budget alone: relaunch nodes 18-150 s, the mounted
+# reason widths ~55 s at load 22-50). Re-counted after rebasing onto dev
+# 2fc70869d4; the floor is the measured entry count.
+MINIMUM_FILES = 3148
 
 
 def read_census(path: Path) -> list[str]:
