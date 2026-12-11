@@ -6,7 +6,9 @@ from unittest.mock import AsyncMock
 
 import pytest
 from textual.app import App
-from textual.widgets import Button, Input, Select, Static, TextArea
+from textual.widgets import Button, Input, Select, SelectionList, Static, TextArea
+
+from Tests.UI.pump_probe import until
 
 
 class StudioApp(App):
@@ -69,6 +71,23 @@ async def choose_versions(app, pilot):
     app.screen.query_one("#provider", Input).value = "local"
     app.screen.query_one("#model", Input).value = "mock"
     await pilot.pause()
+
+
+async def open_scoring(app, case_ids):
+    app.screen.query_one("#score", Button).press()
+    assert await until(
+        lambda: bool(app.screen.query("#cases"))
+        and app.screen.query_one("#cases", SelectionList).selected == case_ids,
+        seconds=5.0,
+    ), "Scoring dialog did not load the selected project cases"
+    return app.screen
+
+
+async def wait_for_text(screen, selector, expected):
+    widget = screen.query_one(selector, Static)
+    assert await until(lambda: expected in str(widget.content), seconds=5.0), (
+        f"{selector} shows {widget.content!r}, expected {expected!r}"
+    )
 
 
 @pytest.mark.asyncio
@@ -246,67 +265,63 @@ async def test_held_out_preview_launch_replay_and_report():
             {"optimization": {"id": 51}, "job_id": "job-1"},
         ]
     )
+    report = {
+        "id": 51,
+        "status": "completed",
+        "final_metrics": {
+            "held_out": {
+                "protocol": "bootstrap_holdout_v1",
+                "graded_pair_count": 2,
+                "held_out_count": 2,
+                "eligible_count": 3,
+                "gained": 1,
+                "regressed": 0,
+                "unchanged": 1,
+                "incomplete": 0,
+                "failed_side_count": 0,
+                "not_run_side_count": 0,
+                "baseline_mean": 0.5,
+                "candidate_mean": 1.0,
+                "recommended_prompt_id": 71,
+                "decision_reason": "candidate_improved",
+                "pairs": [
+                    {
+                        "case_id": 2,
+                        "grader": "exact_response",
+                        "baseline": {"outcome": "graded", "score": 0, "run_id": 80},
+                        "candidate": {
+                            "outcome": "graded",
+                            "score": 1,
+                            "run_id": 81,
+                        },
+                    }
+                ],
+            }
+        },
+    }
     service.get_optimization = AsyncMock(
-        return_value={
-            "id": 51,
-            "status": "completed",
-            "final_metrics": {
-                "held_out": {
-                    "protocol": "bootstrap_holdout_v1",
-                    "graded_pair_count": 2,
-                    "held_out_count": 2,
-                    "eligible_count": 3,
-                    "gained": 1,
-                    "regressed": 0,
-                    "unchanged": 1,
-                    "incomplete": 0,
-                    "failed_side_count": 0,
-                    "not_run_side_count": 0,
-                    "baseline_mean": 0.5,
-                    "candidate_mean": 1.0,
-                    "recommended_prompt_id": 71,
-                    "decision_reason": "candidate_improved",
-                    "pairs": [
-                        {
-                            "case_id": 2,
-                            "grader": "exact_response",
-                            "baseline": {"outcome": "graded", "score": 0, "run_id": 80},
-                            "candidate": {
-                                "outcome": "graded",
-                                "score": 1,
-                                "run_id": 81,
-                            },
-                        }
-                    ],
-                }
-            },
-        }
+        side_effect=[{"id": 51, "status": "running"}, report]
     )
     app = StudioApp(service)
     async with app.run_test(size=(80, 24)) as pilot:
         await choose_versions(app, pilot)
-        app.screen.query_one("#score", Button).press()
-        await pilot.pause()
-        app.screen.query_one("#preview", Button).press()
-        await pilot.pause()
-        assert "Training: 3" in str(app.screen.query_one("#split", Static).content)
+        scoring = await open_scoring(app, [2, 3, 4])
+        scoring.query_one("#preview", Button).press()
+        await wait_for_text(scoring, "#split", "Training: 3")
         service.create_optimization.assert_not_called()
-        app.screen.query_one("#launch", Button).press()
-        await pilot.pause()
-        app.screen.query_one("#launch", Button).press()
-        await pilot.pause()
+        launch = scoring.query_one("#launch", Button)
+        launch.press()
+        await wait_for_text(scoring, "#feedback", "Retry to recover the same job")
+        launch.press()
+        await wait_for_text(scoring, "#feedback", "Optimization #51")
         first, second = service.create_optimization.await_args_list
         assert first == second
         assert first.kwargs["idempotency_key"]
         assert first.args[0]["preview_digest"] == "f" * 64
-        app.screen.query_one("#refresh-report", Button).press()
-        await pilot.pause()
-        assert "2 of 2 pairs graded" in str(
-            app.screen.query_one("#report", Static).content
-        )
-        assert "candidate_improved" in str(
-            app.screen.query_one("#report", Static).content
-        )
+        await wait_for_text(scoring, "#report", "Optimization running")
+        scoring.query_one("#refresh-report", Button).press()
+        await wait_for_text(scoring, "#report", "2 of 2 pairs graded")
+        assert "candidate_improved" in str(scoring.query_one("#report", Static).content)
 
 
 @pytest.mark.asyncio
@@ -503,18 +518,20 @@ async def test_stale_preview_and_insufficient_groups_require_new_preview():
     app = StudioApp(service)
     async with app.run_test() as pilot:
         await choose_versions(app, pilot)
-        app.screen.query_one("#score", Button).press()
-        await pilot.pause()
-        app.screen.query_one("#preview", Button).press()
-        await pilot.pause()
-        assert app.screen.query_one("#launch", Button).disabled
-        assert "2, 3" in str(app.screen.query_one("#split", Static).content)
-        app.screen.query_one("#preview", Button).press()
-        await pilot.pause()
-        app.screen.query_one("#launch", Button).press()
-        await pilot.pause()
-        assert app.screen.query_one("#launch", Button).disabled
-        assert "Preview again" in str(app.screen.query_one("#feedback", Static).content)
+        scoring = await open_scoring(app, [1, 2, 3])
+        preview = scoring.query_one("#preview", Button)
+        launch = scoring.query_one("#launch", Button)
+        preview.press()
+        await wait_for_text(scoring, "#split", "2, 3")
+        assert launch.disabled
+        preview.press()
+        assert await until(lambda: not launch.disabled, seconds=5.0), (
+            "The refreshed preview did not enable launch"
+        )
+        launch.press()
+        await wait_for_text(scoring, "#feedback", "Preview again")
+        assert launch.disabled
+        service.create_optimization.assert_awaited_once()
 
 
 @pytest.mark.asyncio
