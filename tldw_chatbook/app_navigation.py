@@ -306,7 +306,10 @@ class NavigationMixin:
         try:
             try:
                 async with self._screen_navigation_lock():
-                    succeeded = await self._handle_screen_navigation_locked(message)
+                    guard = message.ordinary_source_guard
+                    succeeded = (guard is None or guard()) and (
+                        await self._handle_screen_navigation_locked(message)
+                    )
             except asyncio.CancelledError:
                 # Waiting to acquire the FIFO lock is cancellable too. Once the
                 # destination owns Textual's stack, however, a later cancellation
@@ -496,14 +499,10 @@ class NavigationMixin:
         screen_name, current_tab_value, screen_class = self._resolve_screen_navigation_target(requested_screen)
         logger.info(f"Navigating to screen: {requested_screen}")
 
-        # NOT ``self.screen`` (TASK-16300): with a pushed screen on top --
-        # the nav overflow menu, the command palette, a picker, a confirm
-        # dialog -- ``self.screen`` IS that overlay, and every hook below
-        # (flush, confirm, transition admission, and ``save_state`` inside
-        # ``_complete_screen_navigation``) was asked of it. Overlays answer
-        # none of them, so Console's busy-fleet confirmation never ran and
-        # the tab being left was never snapshotted.
+        # Ask the content screen for transition hooks and its snapshot.
+        # An overlay can be the top screen without owning either (TASK-16300).
         current_screen = self._navigation_outgoing_screen()
+        guard = message.ordinary_source_guard
 
         # Screens are never reused across navigations, so anything the
         # outgoing screen has not persisted is destroyed with its instance.
@@ -596,17 +595,11 @@ class NavigationMixin:
                 )
                 return False
 
-        # TASK-1143 (F5): give the outgoing screen one awaited chance to
-        # ASK before navigation proceeds. Mirrors the flush-veto seam
-        # immediately above: False keeps the outgoing screen in place,
-        # only here the decision comes from a user-facing confirmation
-        # dialog rather than an unresolved save conflict. TASK-31520 note:
-        # for REUSABLE routes leaving suspends rather than tears down, so
-        # a screen whose only stake was "leaving destroys my work" should
-        # return True unconditionally once flagged reusable (Console's
-        # does -- its runs and approvals survive navigation now); the seam
-        # itself stays for non-reusable screens and for hooks that gate on
-        # something other than teardown.
+        if guard is not None and not guard():
+            return False
+
+        # An outgoing screen can veto navigation after user confirmation.
+        # Reusable screens suspend, preserving their runs and approvals.
         confirm_navigation = getattr(current_screen, "confirm_navigation", None)
         if callable(confirm_navigation):
             try:
@@ -644,6 +637,9 @@ class NavigationMixin:
                     current_screen, screen_name=screen_name
                 )
                 return False
+
+        if guard is not None and not guard():
+            return False
 
         release_navigation = None
         acquire_navigation = getattr(
@@ -883,12 +879,8 @@ class NavigationMixin:
                 if outgoing_screen_class is not None:
                     outgoing_key = resolved_outgoing_key
 
-        # A Console snapshot that fails to be replaced below must not survive
-        # with its published prompt-target projection attached (the stale
-        # target `publish_console_prompt_target` would otherwise be read back
-        # against). Since task-15860 this discards VIEW state only: Console's
-        # sessions and transcripts live in the app-owned `ConsoleRuntime`
-        # store, which no snapshot lifecycle can drop.
+        # Clear the previous Console view's prompt-target projection even if
+        # saving a new snapshot fails. ConsoleRuntime owns chats and transcripts.
         if outgoing_key == TAB_CHAT:
             self.screen_state_store.discard(outgoing_key)
 
@@ -1021,7 +1013,18 @@ class NavigationMixin:
                 **navigation_context,
             }
             prepared = None
+            guard = message.ordinary_source_guard
             try:
+                # A guarded route must still own its source after overlay
+                # teardown, before it applies context to a retained destination.
+                if guard is not None:
+                    if not guard():
+                        return False
+                    if not await self._dismiss_navigation_overlays(screen_name):
+                        self._notify_navigation_failure(screen_name)
+                        return False
+                    if not guard():
+                        return False
                 if message.require_character_inspection_admission:
                     current = message.is_current or (lambda: True)
                     prepare = getattr(new_screen, "prepare_character_inspection", None)
@@ -1064,14 +1067,10 @@ class NavigationMixin:
                             type(exc).__name__,
                         )
 
-                # TASK-16300: `switch_screen` replaces the TOP of the stack, so
-                # the content screen has to BE the top before it runs -- see
-                # `_dismiss_navigation_overlays`. Done here, after the veto
-                # hooks and the construction of the incoming screen, so a
-                # navigation that never happens never costs the user the dialog
-                # they had open. Failing to reduce aborts: switching anyway is
-                # exactly how the outgoing screen is left resident.
-                if not await self._dismiss_navigation_overlays(screen_name):
+                # Preserve overlay teardown order for other routes (TASK-16300).
+                if guard is None and not await self._dismiss_navigation_overlays(
+                    screen_name
+                ):
                     logger.warning(
                         "Aborting navigation: a pushed screen would not leave "
                         "the stack (route={}).",
@@ -1080,10 +1079,11 @@ class NavigationMixin:
                     self._notify_navigation_failure(screen_name)
                     return False
 
-                # Textual replaces the top stack entry synchronously, then its
-                # awaitable finishes mounting/removing. The source callback must
-                # commit at that ownership transfer rather than after unrelated
-                # bookkeeping below.
+                if guard is not None and not guard():
+                    return False
+
+                # Textual transfers stack ownership synchronously and finishes
+                # mounting afterward. Commit the source callback at transfer.
                 try:
                     switch_result = self.switch_screen(new_screen)
                 except Exception as exc:

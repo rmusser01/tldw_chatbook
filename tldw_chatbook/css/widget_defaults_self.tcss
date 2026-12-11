@@ -1544,30 +1544,13 @@ ConsoleSelectionMenu {
     padding: 0 1;
 }
 
-ConsoleSelectionMenu Button {
+ConsoleSelectionMenu#console-selection-menu > Button {
     height: 1 !important;
     min-height: 1 !important;
     border: none !important;
     border-top: none !important;
     border-bottom: none !important;
     padding: 0 1 !important;
-}
-
-ConsoleSelectionMenu #console-selection-copy,
-ConsoleSelectionMenu #console-selection-copy-all,
-ConsoleSelectionMenu #console-selection-copy-all-messages,
-ConsoleSelectionMenu #console-selection-full-message,
-ConsoleSelectionMenu #console-selection-add-to-chat,
-ConsoleSelectionMenu #console-selection-more-details,
-ConsoleSelectionMenu #console-selection-ask-side-chat,
-ConsoleSelectionMenu #console-selection-create-note,
-ConsoleSelectionMenu #console-selection-create-note-go,
-ConsoleSelectionMenu #console-selection-request-changes,
-ConsoleSelectionMenu #console-selection-lgm,
-ConsoleSelectionMenu #console-selection-comment {
-    border: none !important;
-    border-top: none !important;
-    border-bottom: none !important;
 }
 ConsoleSelectionMenu #console-selection-feedback-hint {
     color: $text-muted;
@@ -1588,12 +1571,6 @@ ConsoleSelectionMenu.shrunk-for-short-owner #console-selection-feedback-hint {
 ConsoleSessionTabButton {
     text-wrap: nowrap;
     text-overflow: clip;
-}
-
-/* ===== WIDGET: ConsoleSideChatModal (Widgets/Console/console_side_chat_modal.py) ===== */
-
-ConsoleSideChatModal {
-    align: center middle;
 }
 
 /* ===== WIDGET: ConsoleSummarizePreviewModal (Widgets/Console/console_summarize_preview_modal.py) ===== */

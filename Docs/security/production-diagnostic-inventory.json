@@ -4810,8 +4810,8 @@
       "reason": "remaining Chatbook production diagnostic owner"
     },
     {
-      "call_count": 2,
-      "diagnostic_digest": "fd3c40d9f3d798e91fc4",
+      "call_count": 3,
+      "diagnostic_digest": "fd21f5c4b2ac47c9b97d",
       "owner": "TASK-494",
       "path": "tldw_chatbook/Widgets/Console/console_side_chat_modal.py",
       "reason": "remaining Chatbook production diagnostic owner"

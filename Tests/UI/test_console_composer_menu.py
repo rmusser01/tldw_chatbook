@@ -20,6 +20,7 @@ from textual import on
 from tldw_chatbook.Widgets.Console.console_composer_menu_modal import (
     ACTION_GENERATE_CAPTION,
     ACTION_GENERATE_IMAGE,
+    ACTION_SIDE_QUESTION,
     ACTION_ATTACH_CONTEXT,
     ACTION_LIBRARY_ACCESS,
     ACTION_IMPERSONATE,
@@ -51,6 +52,7 @@ def test_menu_lists_the_requested_actions_in_order():
         ACTION_ATTACH_CONTEXT,
         ACTION_LIBRARY_ACCESS,
         ACTION_SAVE_CHATBOOK,
+        ACTION_SIDE_QUESTION,
         ACTION_GENERATE_IMAGE,
         ACTION_GENERATE_CAPTION,
         ACTION_IMPERSONATE,
@@ -486,121 +488,51 @@ async def test_generate_image_modal_returns_the_composed_command():
     assert received == ["/generate-image a fox"]
 
 
-def _fake_controller_with(messages):
-    """Build a controller stub whose transcript is ``messages``.
-
-    The stub bypasses ``__init__`` deliberately (it supplies only a store),
-    so every controller collaborator the subject reaches has to be wired
-    here by hand. task-14803 (commit 5be9e6a04) made ``impersonate_user_reply``
-    resolve its provider selection through
-    ``resolve_turn_execution_context`` -> ``_turn_context_provider``, which
-    this stub then lacked entirely; the screen wires that seam in production,
-    so wire the same production seam here rather than reaching past it.
-    """
-    from tldw_chatbook.Chat.console_chat_controller import ConsoleChatController
-    from tldw_chatbook.Chat.console_chat_models import (
-        ConsoleChatMessage,
-        ConsoleMessageRole,
-        ConsoleProviderSelection,
-    )
-    from tldw_chatbook.Chat.console_turn_context import ConsoleTurnConfigurationSnapshot
-
-    class _Store:
-        def sessions(self):
-            return ()
-
-        def messages_for_session(self, session_id):
-            # The REAL transcript row type, not a three-attribute stand-in:
-            # the hand-rolled one drifted twice (`metadata`, read by
-            # `_context_content_for` since commit c2038dfe3, was the second),
-            # and a stand-in for a dataclass whose fields all have defaults
-            # buys nothing but drift.
-            return [
-                ConsoleChatMessage(
-                    role=(
-                        ConsoleMessageRole.USER
-                        if r == "user"
-                        else ConsoleMessageRole.ASSISTANT
-                    ),
-                    content=c,
-                    status=s,
-                )
-                for r, c, s in messages
-            ]
-
-    controller = ConsoleChatController.__new__(ConsoleChatController)
-    controller.store = _Store()
-    controller._turn_context_provider = lambda session_id: (
-        ConsoleTurnConfigurationSnapshot.capture(
-            session_id=session_id,
-            provider_selection=ConsoleProviderSelection(provider="test-provider"),
-        )
-    )
-    return controller
-
-
 @pytest.mark.unit
 @pytest.mark.asyncio
 async def test_impersonate_payload_obeys_the_provider_contract():
-    """cubic PR #1160: the request must be user-first and user-final.
-
-    A seeded character greeting is an assistant-first row, which strict
-    providers reject (task-427); a completed turn leaves the transcript
-    ending on an assistant row, which user-final providers reject.
-    """
+    """Send conversation history that begins and ends with a user turn."""
+    from Tests.Chat.test_console_chat_controller import RecordingStreamingGateway
+    from tldw_chatbook.Chat.console_chat_controller import ConsoleChatController
     from tldw_chatbook.Chat.console_chat_models import ConsoleMessageRole
+    from tldw_chatbook.Chat.console_chat_store import ConsoleChatStore
 
-    captured: dict[str, list] = {}
-
-    controller = _fake_controller_with(
-        [
-            ("assistant", "Greetings, traveller.", "ok"),  # seeded greeting
-            ("user", "hello", "ok"),
-            ("assistant", "broken reply", "failed"),  # failed row
-            ("assistant", "a real reply", "ok"),  # ends assistant
-        ]
+    store = ConsoleChatStore()
+    session = store.ensure_session()
+    store.append_message(
+        session.id, role=ConsoleMessageRole.ASSISTANT, content="Greetings, traveller."
+    )
+    store.append_message(session.id, role=ConsoleMessageRole.USER, content="hello")
+    failed = store.append_message(
+        session.id, role=ConsoleMessageRole.ASSISTANT, content=""
+    )
+    store.append_stream_chunk(failed.id, "broken reply")
+    store.mark_message_failed(failed.id)
+    store.append_message(
+        session.id, role=ConsoleMessageRole.ASSISTANT, content="a real reply"
     )
 
-    class _Resolution:
-        ready = True
+    gateway = RecordingStreamingGateway()
+    controller = ConsoleChatController(
+        store=store, provider_gateway=gateway, model="test-model"
+    )
+    result = await controller.impersonate_user_reply(session.id)
 
-    async def _resolve(_selection):
-        return _Resolution()
-
-    async def _capture(_session_id, _configuration):
-        return _Resolution(), object()
-
-    async def _collect(_resolution, messages, **_kwargs):
-        captured["messages"] = messages
-        return "drafted reply"
-
-    controller.provider_gateway = type(
-        "_G", (), {"resolve_for_send": staticmethod(_resolve)}
-    )()
-    controller._capture_and_resolve_turn_execution_context = _capture
-    controller._collect_summary_completion = _collect
-    # `_seeded_greeting_text` used to be a @staticmethod(session_messages),
-    # which is why it was re-bound onto the instance here; commit c2038dfe3
-    # (roleplay identity) made it an ordinary method taking (session_id,
-    # session_messages), so the re-bind dropped `self` and the real method on
-    # the class is now the right -- and only correct -- way to reach it.
-
-    result = await controller.impersonate_user_reply("s1")
-    assert result.text == "drafted reply"
-
-    messages = captured["messages"]
-    roles = [m["role"] for m in messages]
+    assert result.text == "ok", result
+    messages = gateway.messages_seen
+    assert messages is not None, "Impersonate must send a provider request"
+    roles = [message["role"] for message in messages]
     assert roles[0] == ConsoleMessageRole.SYSTEM.value
-    # First conversation row is the USER turn -- the greeting was dropped.
     assert roles[1] == ConsoleMessageRole.USER.value
-    assert "Greetings, traveller." not in messages[1]["content"]
-    # The greeting still reaches the model, folded into the system row.
+    assert roles[-1] == ConsoleMessageRole.USER.value, "Send a user-final request"
     assert "Greetings, traveller." in messages[0]["content"]
-    # The failed row never ships.
-    blob = " ".join(str(m["content"]) for m in messages)
-    assert "broken reply" not in blob
-    # And the array ends on a USER turn.
-    assert roles[-1] == ConsoleMessageRole.USER.value
+    assert all("broken reply" not in message["content"] for message in messages), (
+        "Keep failed replies out of the provider request"
+    )
+    assert [message["content"] for message in messages[1:-1]] == [
+        "hello",
+        "a real reply",
+    ]
 
 
 @pytest.mark.unit
@@ -790,15 +722,13 @@ async def test_activate_console_session_for_workspace_keeps_temporary_chip_hones
     from Tests.UI.test_product_maturity_gate1_core_loop_screen_adaptation import (
         ConsoleHarness,
     )
-    from tldw_chatbook.Widgets.Console.console_status_chips import (
-        ConsoleTemporaryChip,
-    )
+    from Tests.UI.pump_probe import console_attach_ended
 
     app = _build_test_app()
     host = ConsoleHarness(app)
     async with host.run_test(size=(160, 44)) as pilot:
-        await pilot.pause(0.2)
         console = host.screen_stack[-1]
+        await console_attach_ended(console)
         store = console._ensure_console_chat_store()
 
         normal = store.create_session(title="Normal", workspace_id="workspace-b")
@@ -1206,7 +1136,7 @@ def _bare_promote_screen(store):
     invalidated: list[bool] = []
 
     dispatched: list[object] = []
-    screen.run_worker = lambda coroutine, **_kwargs: dispatched.append(coroutine)
+    screen.run_worker = lambda work, **_kwargs: dispatched.append(work)
 
     notifications: list[tuple[str, str]] = []
 
@@ -1225,13 +1155,7 @@ def _bare_promote_screen(store):
         session._console_active_session_is_ephemeral()
     )
     session._invalidate_persisted_rows_cache_fn = lambda: invalidated.append(True)
-    # Never awaited in these tests (only the coroutine OBJECT is captured
-    # and closed) -- mirrors the pre-move test, which relied on the real
-    # `ChatScreen._sync_native_console_chat_ui` bound method for the exact
-    # same reason: calling it only creates the coroutine, it never runs.
-    session._sync_native_console_chat_ui_fn = lambda: (
-        screen._sync_native_console_chat_ui()
-    )
+    session._sync_native_console_chat_ui_fn = screen._sync_native_console_chat_ui
     screen._session = session
 
     return screen, chip_calls, invalidated, dispatched, notifications
@@ -1252,11 +1176,9 @@ def test_promote_console_temporary_session_saves_and_refreshes_the_chip():
     outside. This asserts the store call happened and the session came back
     non-temporary, not merely that a notification fired.
 
-    F5 (final review): ``_promote_console_temporary_session`` is now async
-    and offloads the store call via ``asyncio.to_thread`` -- driven directly
-    with ``asyncio.run`` here (bypassing ``run_worker`` dispatch entirely,
-    which is covered separately below) so this test still exercises the
-    real save logic synchronously to completion.
+    Drive the save coroutine directly so the store call completes before
+    the assertions. The fixture records the Console refresh for Textual
+    to start as a separate worker.
     """
 
     class _Store:
@@ -1284,8 +1206,7 @@ def test_promote_console_temporary_session_saves_and_refreshes_the_chip():
     assert store._session.ephemeral is False, "the session must come back non-temporary"
     assert chip_calls == [False], "the chip refresh must see the now-saved session"
     assert invalidated == [True]
-    assert len(dispatched) == 1, "_sync_native_console_chat_ui must run as a worker"
-    dispatched[0].close()
+    assert dispatched == [screen._sync_native_console_chat_ui]
     assert notifications == [("Chat saved.", "information")]
 
 

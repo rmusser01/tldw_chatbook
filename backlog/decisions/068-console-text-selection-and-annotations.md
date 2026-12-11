@@ -274,3 +274,9 @@ double-trigger — the THIRD occurrence in this program (feedback dispatch,
 keyboard Enter, now notes). The pattern is that the non-exclusive-worker
 *rationale* gets copied from `_console_selection_feedback_flow` while its
 `_inflight` guard does not; both halves are load-bearing.
+
+## Amendment — contextual side questions and explicit retention (TASK-38932 and TASK-38933)
+
+A side question may start from the composer or a transcript selection. Capture a bounded snapshot of visible conversational text on the active branch at opening. Keep instructions, internal reasoning, tool payloads, attachments and live configuration out of this snapshot. Restrict disclosure to the authorized provider destination and the selected model's capacity. Compare an observed parent destination by its exact provider and effective endpoint, including its path, using a credential-free fingerprint held in live state. Show the user when history is omitted. A side request runs independently of the primary turn, uses no tools, and rechecks the same request owner before a provider fallback.
+
+The user may explicitly create a Note from an answer or append the answer to the originating chat's unsent draft. Partial answers stay identifiable. These actions reuse the existing Notes and composer owners, recheck the destination, and claim no parent-message provenance for generated side text. A queued note handoff carries that check until the destination screen takes ownership. We chose explicit retention over persistent side transcripts so that dismissal remains disposable.

@@ -1289,8 +1289,11 @@ async def test_escape_returns_focus_to_previously_focused_transcript():
         transcript.focus()
         await pilot.pause()
         await _finish_drag_selection(pilot)
-        menu = app.query_one(ConsoleSelectionMenu)
-        assert app.focused is app.query_one("#console-selection-copy")
+        menu = await _wait_for_menu(
+            app,
+            pilot,
+            lambda owner: app.focused is owner.query_one("#console-selection-copy"),
+        )
         assert menu._previous_focus is transcript  # captured before the grab
 
         await pilot.press("escape")

@@ -50,6 +50,38 @@ if TYPE_CHECKING:  # pragma: no cover - typing only
     from textual.screen import Screen
     from textual.signal import Signal
 
+
+def selection_note_buttons(
+    id_prefix: str, disabled_reason: str | None = None
+) -> ComposeResult:
+    """Build the shared Create Note actions for a selection or side answer.
+
+    Args:
+        id_prefix: Widget ID prefix for the owning surface.
+        disabled_reason: Optional explanation shown when Notes is unavailable.
+
+    Yields:
+        The stay-in-Console and open-in-Library note buttons.
+    """
+    for label, suffix, help_text in (
+        (
+            "Create Note",
+            "create-note",
+            "Save the complete selection and stay in Console.",
+        ),
+        (
+            "Create+Go to Note",
+            "create-note-go",
+            "Create a note from the selection and open it in Library > Notes.",
+        ),
+    ):
+        button = Button(
+            label, id=f"{id_prefix}-{suffix}", disabled=bool(disabled_reason)
+        )
+        button.tooltip = disabled_reason or help_text
+        yield button
+
+
 # --- Transcript input ownership (ADR-365) -----------------------------------
 # Lives here, not in its own module, to keep the UI-ready module census
 # (ADR-097) flat: this module is already resident with every importer.
@@ -334,44 +366,15 @@ class ConsoleSelectionMenu(Vertical):
         background: $surface;
         padding: 0 1;
     }
-    /* One row per action (clamp-fix review): the library Button chrome
-       (line-pad 1 + tall bottom border) stacked 3 rows per button, so the
-       6-action feedback variant measured ~24 rows and towered over short
-       transcripts, bleeding past the owner-box clamp onto the composer.
-       !important is load-bearing: the library's variant/hover/disabled
-       rules re-assert border-top/bottom at equal-or-higher specificity. */
-    ConsoleSelectionMenu Button {
+    /* Each direct button occupies one row. The menu's ID keeps these
+       declarations above Textual's ANSI disabled and variant chrome. */
+    ConsoleSelectionMenu#console-selection-menu > Button {
         height: 1 !important;
         min-height: 1 !important;
         border: none !important;
         border-top: none !important;
         border-bottom: none !important;
         padding: 0 1 !important;
-    }
-    /* ANSI color mode (increment review): the library's disabled rule
-       (Button:ansi.-style-flat:disabled, specificity (0,3,1)) beats the
-       generic compact rule above ((0,0,2)) -- both !important, so
-       specificity decides -- and re-grew tall borders on the run-gated
-       pair (2-row border-only boxes, labels clipped, 11-row menu). Per-ID
-       rules ((1,0,1)) beat any class/pseudo stack textual throws. Applied
-       to ALL action IDs, not just the two gated ones: any action may
-       end up disabled, and every action must stay one row in every state
-       and color mode. */
-    ConsoleSelectionMenu #console-selection-copy,
-    ConsoleSelectionMenu #console-selection-copy-all,
-    ConsoleSelectionMenu #console-selection-copy-all-messages,
-    ConsoleSelectionMenu #console-selection-full-message,
-    ConsoleSelectionMenu #console-selection-add-to-chat,
-    ConsoleSelectionMenu #console-selection-more-details,
-    ConsoleSelectionMenu #console-selection-ask-side-chat,
-    ConsoleSelectionMenu #console-selection-create-note,
-    ConsoleSelectionMenu #console-selection-create-note-go,
-    ConsoleSelectionMenu #console-selection-request-changes,
-    ConsoleSelectionMenu #console-selection-lgm,
-    ConsoleSelectionMenu #console-selection-comment {
-        border: none !important;
-        border-top: none !important;
-        border-bottom: none !important;
     }
     ConsoleSelectionMenu #console-selection-feedback-hint {
         color: $text-muted;
@@ -575,23 +578,9 @@ class ConsoleSelectionMenu(Vertical):
             yield Button("Add to chat", id="console-selection-add-to-chat")
         yield Button("More Details", id="console-selection-more-details")
         yield Button("Ask in Side Chat", id="console-selection-ask-side-chat")
-        for label, button_id, help_text in (
-            (
-                "Create Note",
-                "console-selection-create-note",
-                "Save the complete selection and stay in Console.",
-            ),
-            (
-                "Create+Go to Note",
-                "console-selection-create-note-go",
-                "Create a note from the selection and open it in Library > Notes.",
-            ),
-        ):
-            button = Button(
-                label, id=button_id, disabled=bool(self._note_disabled_reason)
-            )
-            button.tooltip = self._note_disabled_reason or help_text
-            yield button
+        yield from selection_note_buttons(
+            "console-selection", self._note_disabled_reason
+        )
         if self._feedback_available:
             gated = not self._run_active
             request = Button(

@@ -6018,6 +6018,7 @@ class ConsoleProviderGateway:
         dispatch_purpose: ConsoleProviderCallPurpose = ConsoleProviderCallPurpose.CONVERSATION,
         provisional_trace_attempt: ProvisionalTraceAttempt | None = None,
         before_provider_dispatch: Callable[[], Awaitable[None]] | None = None,
+        before_fallback_dispatch: Callable[[], Awaitable[None]] | None = None,
         emission_observer: Callable[[bool], None] | None = None,
     ) -> AsyncIterator[ProviderStreamItem]:
         """Dispatch streaming for a resolved Console provider.
@@ -6033,6 +6034,9 @@ class ConsoleProviderGateway:
                 returned native tool-calls, the final item is a
                 ``ProviderToolCalls`` instead of a str.
             signals: Optional out-of-band stream provenance signals.
+            before_provider_dispatch: Optional callback for the initial call.
+            before_fallback_dispatch: Optional callback to recheck ownership
+                before a non-streaming fallback enters its adapter.
 
         Yields:
             Assistant-visible content chunks, and -- only when ``tools`` was
@@ -6526,15 +6530,10 @@ class ConsoleProviderGateway:
                 def _capture_llamacpp_fallback(
                     wire_payload: dict[str, Any], text: str, capture_failed: bool
                 ) -> None:
-                    """Give the stream->complete retry its own capture (task-19324).
+                    """Record the llama.cpp completion retry in its own call scope.
 
-                    The retry is a second HTTP request issued *inside*
-                    ``stream_llamacpp_chat``, below the seam that captures
-                    ``stream_chat``'s own call. It gets a fresh call-scoped
-                    signals view off the aggregate so it lands as its own
-                    row rather than being folded into the streaming call it
-                    replaced. Needs the aggregate: a caller that handed us
-                    an already-scoped view has no second call to open.
+                    The second HTTP request needs a fresh view of the aggregate
+                    signals. An already scoped call has no second row (TASK-19324).
                     """
                     fallback_provenance = request_route_provenance(
                         ConsoleRequestRoute.LLAMA_FALLBACK
@@ -6603,6 +6602,8 @@ class ConsoleProviderGateway:
                     endpoint: str,
                     wire_payload: Mapping[str, Any],
                 ) -> _ProviderAdapterAdmission:
+                    if before_fallback_dispatch is not None:
+                        await before_fallback_dispatch()
                     reserved = reserve_stream_fallback_call()
                     if reserved is None:
                         return self._capture_off_admission(
@@ -6729,12 +6730,10 @@ class ConsoleProviderGateway:
                             observe_emission(emission.synthetic)
                             yield emission.item
                     except _StreamFallbackRequired:
-                        # The retry runs after this handler, so its own
-                        # failure is not chained to the internal signal.
+                        # Keep retry failures separate from the stream-refusal signal.
                         stream_refused = True
                 if stream_refused:
-                    # Each physical request owns its own admission, usage,
-                    # trace and exchange. The logical bridge observes both.
+                    # Each physical request owns its admission, usage, trace and exchange.
                     if call_signals is not None:
                         call_signals._aggregate.mark_model_retry()
                         call_signals.close_exchange(status="error")
@@ -6755,6 +6754,7 @@ class ConsoleProviderGateway:
                             if reserved
                             else self._capture_off_admission(ConsoleRequestRoute.LLAMA_FALLBACK),
                             route=ConsoleRequestRoute.LLAMA_FALLBACK,
+                            before_provider_dispatch=before_fallback_dispatch,
                             dispatch_purpose=dispatch_purpose,
                             fallback_retry=True,
                         ):

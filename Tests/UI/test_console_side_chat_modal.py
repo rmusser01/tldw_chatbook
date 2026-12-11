@@ -15,19 +15,22 @@ live LLM.
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable
 from dataclasses import dataclass
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from textual.app import App
 from textual.screen import Screen
 from textual.widgets import Button, Static, TextArea
 
+from Tests.UI.consolidated_css import ConsolidatedCSSApp
 from tldw_chatbook.Provider_Contract import ChatProviderError
 from tldw_chatbook.Chat.console_chat_models import ConsoleProviderSelection
 from tldw_chatbook.Chat.console_side_chat import (
     SIDE_CHAT_BUFFER_CAP,
     ConsoleSideChatService,
+    SideChatSnapshot,
 )
 from tldw_chatbook.Widgets.Console.console_side_chat_modal import (
     ConsoleSideChatModal,
@@ -42,6 +45,9 @@ from tldw_chatbook.Widgets.Console.console_side_chat_modal import (
 class FakeResolution:
     provider: str = "openai"
     model: str = "gpt-test"
+    selected_provider: str = ""
+    base_url: str = "https://api.openai.com/v1"
+    resolved_destination: Any = None
     ready: bool = True
     visible_copy: str = ""
 
@@ -73,9 +79,28 @@ class FakeGateway:
     ) -> FakeResolution:
         return self.resolution
 
+    def prepare_chat_request(self, resolution, messages, **kwargs):
+        return SimpleNamespace(
+            messages=messages,
+            known_overflow=False,
+            dropped_messages=0,
+            capacity=SimpleNamespace(effective_input_ceiling_tokens=1000),
+            accounting=SimpleNamespace(total_input_tokens=73),
+        )
+
     async def stream_chat(
-        self, resolution: FakeResolution, messages: list[dict[str, str]]
+        self,
+        resolution: FakeResolution,
+        messages,
+        *,
+        route=None,
+        ephemeral=True,
+        before_provider_dispatch=None,
+        **kwargs,
     ):
+        if before_provider_dispatch:
+            await before_provider_dispatch()
+        messages = getattr(messages, "messages", messages)
         self.stream_calls += 1
         self.messages.append(messages)
         if self.error is not None and not self.error_after_chunks:
@@ -106,6 +131,9 @@ def _modal(
     provider_selection: ConsoleProviderSelection | None = _SESSION_SELECTION,
     sidechat_model: str = "",
     callback: Any = None,
+    snapshot: SideChatSnapshot | None = None,
+    origin_is_current: Callable[[], bool] | None = None,
+    retain_answer: Any = None,
 ) -> ConsoleSideChatModal:
     return ConsoleSideChatModal(
         service=_service(gateway),
@@ -114,10 +142,13 @@ def _modal(
         quote=quote,
         auto_send_prompt=AUTO_PROMPT if auto else None,
         callback=callback,
+        snapshot=snapshot,
+        origin_is_current=origin_is_current,
+        retain_answer=retain_answer,
     )
 
 
-class _SideChatApp(App[None]):
+class _SideChatApp(ConsolidatedCSSApp[None]):
     CSS = "Screen { align: center middle; }"
 
     def __init__(self) -> None:
@@ -134,9 +165,9 @@ def _displayed(modal: ConsoleSideChatModal, selector: str) -> bool:
 
 
 async def _await_status(
-    modal: ConsoleSideChatModal, expected: str, timeout: float = 5.0
+    modal: ConsoleSideChatModal, expected: str, wait_seconds: float = 5.0
 ) -> None:
-    deadline = asyncio.get_running_loop().time() + timeout
+    deadline = asyncio.get_running_loop().time() + wait_seconds
     while _text(modal, "#console-side-chat-status") != expected:
         if asyncio.get_running_loop().time() > deadline:
             pytest.fail(
@@ -147,12 +178,12 @@ async def _await_status(
 
 
 async def _await_button_settled(
-    modal: ConsoleSideChatModal, selector: str, timeout: float = 5.0
+    modal: ConsoleSideChatModal, selector: str, wait_seconds: float = 5.0
 ) -> None:
     """Wait out Textual's ``-active`` click debounce: a second click on a
     still-``-active`` Button is intentionally swallowed by ``_on_click``."""
     button = modal.query_one(selector, Button)
-    deadline = asyncio.get_running_loop().time() + timeout
+    deadline = asyncio.get_running_loop().time() + wait_seconds
     while button.has_class("-active"):
         if asyncio.get_running_loop().time() > deadline:
             pytest.fail(f"{selector} never settled after its click animation")
@@ -160,10 +191,10 @@ async def _await_button_settled(
 
 
 async def _await_stream_calls(
-    gateway: FakeGateway, expected: int, timeout: float = 5.0
+    gateway: FakeGateway, expected: int, wait_seconds: float = 5.0
 ) -> None:
     """Wait until the gateway has seen ``expected`` stream_chat calls."""
-    deadline = asyncio.get_running_loop().time() + timeout
+    deadline = asyncio.get_running_loop().time() + wait_seconds
     while gateway.stream_calls < expected:
         if asyncio.get_running_loop().time() > deadline:
             pytest.fail(
@@ -454,10 +485,16 @@ async def test_escape_mid_stream_cancels_worker_and_dismisses():
 async def test_reply_buffer_is_tail_capped():
     raw = "a" * (SIDE_CHAT_BUFFER_CAP + 10_000)
     gateway = FakeGateway(chunks=[raw])
-    modal = _modal(gateway)
+    kept = []
+
+    async def retain(action, answer, partial, current):
+        kept.append((answer, partial))
+        return True
+
+    modal = _modal(gateway, retain_answer=retain)
 
     app = _SideChatApp()
-    async with app.run_test(size=(100, 40)) as _pilot:
+    async with app.run_test(size=(100, 40)) as pilot:
         await app.push_screen(modal, callback=app.results.append)
         await _await_status(modal, "Complete.")
 
@@ -465,6 +502,9 @@ async def test_reply_buffer_is_tail_capped():
         assert displayed.startswith("…\n")
         assert len(displayed) == SIDE_CHAT_BUFFER_CAP + 2
         assert displayed.endswith(raw[-SIDE_CHAT_BUFFER_CAP:])
+        assert _text(modal, "#console-side-chat-answer-label") == "Partial answer"
+        assert await pilot.click("#console-side-chat-add-to-draft")
+        assert kept == [(displayed, True)]
 
 
 # ---------------------------------------------------------------------------
@@ -553,3 +593,266 @@ async def test_close_button_dismisses_without_result():
         await pilot.pause()
         assert app.screen is host
         assert app.results == [None]
+
+
+@pytest.mark.asyncio
+async def test_composer_entry_discloses_omissions_and_uses_no_empty_quote():
+    gateway = FakeGateway(chunks=["ok"])
+    snapshot = SideChatSnapshot(
+        _SESSION_SELECTION.workspace_context.active_workspace_id,
+        (("user", "undisclosed history"),),
+        True,
+    )
+    modal = _modal(gateway, auto=False, quote="", snapshot=snapshot)
+    app = _SideChatApp()
+    async with app.run_test(size=(80, 24)) as pilot:
+        await app.push_screen(modal)
+        await pilot.pause()
+        assert not _displayed(modal, "#console-side-chat-quote")
+        assert "omitted" in _text(modal, "#console-side-chat-context").lower()
+        modal.query_one(TextArea).text = "Which file?"
+        await pilot.click("#console-side-chat-send")
+        await _await_status(modal, "Complete.")
+        sent = str(gateway.messages[0])
+        assert "Which file?" in sent
+        assert "undisclosed history" not in sent
+        assert "Selected text:" not in sent
+        disclosure = _text(modal, "#console-side-chat-context")
+        assert "gpt-test" in disclosure
+        assert "73 of 1,000 tokens" in disclosure
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("button_id", "action"),
+    [
+        ("create-note", "create-note"),
+        ("create-note-go", "create-and-go"),
+        ("add-to-draft", "add-to-draft"),
+    ],
+)
+async def test_retain_the_displayed_answer_once_after_explicit_activation(
+    button_id, action
+):
+    shown = "Exact [bold]answer[/bold]\n  including spaces.  "
+    calls = []
+    started, finish = asyncio.Event(), asyncio.Event()
+
+    async def retain(chosen, answer, partial, current):
+        assert current()
+        calls.append((chosen, answer, partial))
+        started.set()
+        await finish.wait()
+        return True
+
+    modal = _modal(FakeGateway(chunks=[shown]), retain_answer=retain)
+    app = _SideChatApp()
+    async with app.run_test(size=(80, 24)) as pilot:
+        await app.push_screen(modal, callback=app.results.append)
+        await _await_status(modal, "Complete.")
+        assert not calls
+        assert _text(modal, "#console-side-chat-answer-label") == "Answer"
+        button = modal.query_one(f"#console-side-chat-{button_id}", Button)
+        assert await pilot.click(button)
+        await asyncio.wait_for(started.wait(), timeout=2)
+        assert calls == [(action, shown, False)]
+        assert app.screen is modal
+        assert "Keeping" in _text(modal, "#console-side-chat-retention-status")
+        # Simulate an already queued second activation, even though the
+        # real button is now disabled.
+        modal.post_message(Button.Pressed(button))
+        await pilot.pause()
+        assert calls == [(action, shown, False)]
+        finish.set()
+        await pilot.pause()
+        if action == "create-and-go":
+            assert app.screen is not modal
+            assert app.results == [True]
+        else:
+            assert app.screen is modal
+            assert button.disabled
+            expected = (
+                "Added to parent draft."
+                if action == "add-to-draft"
+                else "Note created."
+            )
+            assert _text(modal, "#console-side-chat-retention-status") == expected
+            if action == "create-note":
+                assert modal.query_one(
+                    "#console-side-chat-create-note-go", Button
+                ).disabled
+
+
+@pytest.mark.asyncio
+async def test_visible_partial_retained_exactly_and_retry_can_keep_new_answer():
+    gateway = FakeGateway(chunks=["  first part"], block_after_first_chunk=True)
+    kept = []
+
+    async def retain(action, answer, partial, current):
+        kept.append((action, answer, partial))
+        return True
+
+    modal = _modal(gateway, retain_answer=retain)
+    app = _SideChatApp()
+    async with app.run_test(size=(80, 24)) as pilot:
+        await app.push_screen(modal)
+        await asyncio.wait_for(gateway.first_chunk_sent.wait(), timeout=2)
+        assert _text(modal, "#console-side-chat-answer-label") == "Partial answer"
+        assert await pilot.click("#console-side-chat-create-note")
+        assert kept == [("create-note", "  first part", True)]
+        assert "when streaming ends" in _text(
+            modal, "#console-side-chat-retention-status"
+        )
+        assert await pilot.click("#console-side-chat-stop")
+        await _await_status(modal, "Cancelled.")
+        assert modal.query_one("#console-side-chat-create-note", Button).disabled
+        gateway.block_after_first_chunk = False
+        gateway.chunks = ["second reply"]
+        assert await pilot.click("#console-side-chat-retry")
+        await _await_status(modal, "Complete.")
+        await _await_button_settled(modal, "#console-side-chat-create-note")
+        assert await pilot.click("#console-side-chat-create-note")
+        assert kept[-1] == ("create-note", "second reply", False)
+
+
+@pytest.mark.asyncio
+async def test_failed_note_can_be_retried_with_the_same_partial_answer():
+    gateway = FakeGateway(
+        chunks=["part"], error=ChatProviderError("dropped"), error_after_chunks=True
+    )
+    kept = []
+
+    async def retain(action, answer, partial, current):
+        kept.append((answer, partial))
+        if len(kept) == 1:
+            raise ValueError("Notes are unavailable.")
+        return True
+
+    modal = _modal(gateway, retain_answer=retain)
+    app = _SideChatApp()
+    async with app.run_test(size=(80, 24)) as pilot:
+        await app.push_screen(modal)
+        await _await_status(modal, "Provider error: dropped")
+        assert _text(modal, "#console-side-chat-answer-label") == "Partial answer"
+        assert await pilot.click("#console-side-chat-create-note")
+        assert (
+            _text(modal, "#console-side-chat-retention-status")
+            == "Notes are unavailable."
+        )
+        await _await_button_settled(modal, "#console-side-chat-create-note")
+        assert await pilot.click("#console-side-chat-create-note")
+        assert kept == [("part", True), ("part", True)]
+        assert _text(modal, "#console-side-chat-retention-status") == "Note created."
+
+
+@pytest.mark.asyncio
+async def test_dismissal_revokes_pending_keep_and_go_navigation():
+    started = asyncio.Event()
+    predicates = []
+
+    async def retain(action, answer, partial, current):
+        predicates.append(current)
+        started.set()
+        await asyncio.Event().wait()
+
+    modal = _modal(FakeGateway(), retain_answer=retain)
+    app = _SideChatApp()
+    async with app.run_test(size=(80, 24)) as pilot:
+        host = app.screen
+        await app.push_screen(modal, callback=app.results.append)
+        await _await_status(modal, "Complete.")
+        assert await pilot.click("#console-side-chat-create-note-go")
+        await asyncio.wait_for(started.wait(), timeout=2)
+        await pilot.press("escape")
+        await pilot.pause()
+        assert not predicates[0]()
+        assert app.screen is host
+        assert app.results == [None]
+
+
+@pytest.mark.asyncio
+async def test_changed_parent_refuses_late_answer_and_retention():
+    started, finish = asyncio.Event(), asyncio.Event()
+    current = True
+
+    class DelayedGateway(FakeGateway):
+        async def stream_chat(self, *args, **kwargs):
+            self.stream_calls += 1
+            yield "visible partial"
+            started.set()
+            await finish.wait()
+            yield "late continuation"
+
+    gateway = DelayedGateway()
+
+    async def retain(*args):
+        pytest.fail("a changed parent must never receive a retention action")
+
+    modal = _modal(gateway, origin_is_current=lambda: current, retain_answer=retain)
+    app = _SideChatApp()
+    async with app.run_test(size=(80, 24)) as pilot:
+        await app.push_screen(modal)
+        await asyncio.wait_for(started.wait(), timeout=2)
+        current = False
+        finish.set()
+        await pilot.pause()
+        assert _text(modal, "#console-side-chat-reply") == "visible partial"
+        assert "changed or closed" in _text(modal, "#console-side-chat-status")
+        assert await pilot.click("#console-side-chat-add-to-draft")
+        assert "changed or closed" in _text(
+            modal, "#console-side-chat-retention-status"
+        )
+        assert gateway.stream_calls == 1
+
+
+@pytest.mark.asyncio
+async def test_stop_refuses_late_chunks_from_uncancellable_gateway():
+    class LateGateway(FakeGateway):
+        async def stream_chat(self, *args, **kwargs):
+            yield "visible"
+            self.first_chunk_sent.set()
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                yield "stale"
+
+    gateway = LateGateway()
+    modal = _modal(gateway)
+    app = _SideChatApp()
+    async with app.run_test(size=(80, 24)) as pilot:
+        await app.push_screen(modal)
+        await asyncio.wait_for(gateway.first_chunk_sent.wait(), timeout=2)
+        assert await pilot.click("#console-side-chat-stop")
+        await _await_status(modal, "Cancelled.")
+        assert _text(modal, "#console-side-chat-reply") == "visible"
+        assert _displayed(modal, "#console-side-chat-retry")
+
+
+@pytest.mark.asyncio
+async def test_saved_note_finishing_under_another_screen_offers_recovery():
+    started, saved = asyncio.Event(), asyncio.Event()
+
+    async def retain(action, answer, partial, current):
+        started.set()
+        await saved.wait()
+        return True
+
+    modal = _modal(FakeGateway(), retain_answer=retain)
+    app = _SideChatApp()
+    async with app.run_test(size=(80, 24)) as pilot:
+        await app.push_screen(modal, callback=app.results.append)
+        await _await_status(modal, "Complete.")
+        assert await pilot.click("#console-side-chat-create-note-go")
+        await asyncio.wait_for(started.wait(), timeout=2)
+        covering = Screen()
+        await app.push_screen(covering)
+        saved.set()
+        await pilot.pause()
+        assert app.screen is covering
+        await app.pop_screen()
+        assert app.screen is modal
+        assert not app.results
+        assert "Open the saved note" in _text(
+            modal, "#console-side-chat-retention-status"
+        )
+        assert modal.query_one("#console-side-chat-create-note-go", Button).disabled

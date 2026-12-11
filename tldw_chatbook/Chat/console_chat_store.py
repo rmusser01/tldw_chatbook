@@ -12214,16 +12214,25 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
             KeyError: If ``session_id`` does not identify a stored session.
         """
         self._session_or_raise(session_id)
-        snapshots: list[ConsoleChatMessage] = []
-        for message in self._messages_by_session[session_id]:
-            snapshot = self._snapshot(message)
-            buffer = self._stream_chunks_by_message.get(message.id)
-            if buffer and self._stream_materialized_counts.get(message.id) != len(
-                buffer
-            ):
-                snapshot.content = "".join(buffer)
-            snapshots.append(snapshot)
-        return snapshots
+        return [
+            self._read_only_snapshot(message)
+            for message in self._messages_by_session[session_id]
+        ]
+
+    def iter_read_only_messages_newest_first(
+        self, session_id: str
+    ) -> Iterator[ConsoleChatMessage]:
+        """Yield active-branch snapshots without folding or persisting a live stream."""
+        self._session_or_raise(session_id)
+        for message in reversed(self._messages_by_session[session_id]):
+            yield self._read_only_snapshot(message)
+
+    def _read_only_snapshot(self, message: ConsoleChatMessage) -> ConsoleChatMessage:
+        snapshot = self._snapshot(message)
+        buffer = self._stream_chunks_by_message.get(message.id)
+        if buffer and self._stream_materialized_counts.get(message.id) != len(buffer):
+            snapshot.content = "".join(buffer)
+        return snapshot
 
     def get_message(self, message_id: str) -> ConsoleChatMessage:
         """Return a message by native message ID."""

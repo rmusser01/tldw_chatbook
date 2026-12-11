@@ -4073,10 +4073,6 @@ App.-wide-viewport #console-citation-sources-modal {
   width: $ds-percent-85;
   max-width: $ds-size-170;
 }
-App.-wide-viewport #console-side-chat-modal {
-  width: $ds-percent-85;
-  max-width: $ds-size-170;
-}
 App.-wide-viewport #console-edit-message-modal {
   width: $ds-percent-85;
   max-width: $ds-size-170;
@@ -8199,6 +8195,9 @@ ConsoleWorkspaceFilesModal.-short #console-workspace-files-actions Button {
     color: $ds-focus-fg;
     text-style: bold underline;
 }
+
+/* ===== MODULE: features/_console_side_chat.tcss ===== */
+
 
 /* ===== MODULE: features/_console_panels.tcss ===== */
 

@@ -856,6 +856,59 @@ def _save_chat_capture(screen: Any) -> tuple[bool | None, bool | None]:
     return saved, snapshot.next_capture_enabled
 
 
+def open_side_question(
+    screen: Any, *, quote: str = "", more_details: bool = False
+) -> None:
+    """Freeze the parent before either side-question entry opens the modal."""
+    from ...config import DEFAULT_CONSOLE_SIDECHAT_PROMPT_TEMPLATE, get_cli_setting
+    from ...Chat.console_side_chat import (
+        ConsoleSideChatService,
+        capture_side_chat_snapshot,
+        render_prompt,
+    )
+    from ...Widgets.Console.console_side_chat_modal import ConsoleSideChatModal
+    from .side_chat_retention import SideChatRetention
+
+    store = screen._ensure_console_chat_store()
+    session = screen._session._active_native_console_session()
+    if session is None:
+        screen.notify("Open a conversation to ask a side question.", severity="warning")
+        return
+    provider = screen._build_console_provider_selection()
+    snapshot = capture_side_chat_snapshot(
+        store.iter_read_only_messages_newest_first(session.id),
+        workspace_id=session.workspace_id,
+        parent_destination=session.library_destination_runtime.resolved_destination,
+        parent_selection=provider,
+        app_config=screen._provider_readiness_app_config(),
+    )
+    sidechat_model = str(get_cli_setting("console", "sidechat_model", "") or "")
+    auto_send_prompt = None
+    if more_details:
+        template = get_cli_setting(
+            "console",
+            "sidechat_prompt_template",
+            DEFAULT_CONSOLE_SIDECHAT_PROMPT_TEMPLATE,
+        )
+        auto_send_prompt = render_prompt(str(template or ""), quote)
+
+    retention = SideChatRetention(screen)
+    modal = ConsoleSideChatModal(
+        service=ConsoleSideChatService(screen._ensure_console_provider_gateway()),
+        provider_selection=provider,
+        sidechat_model=sidechat_model,
+        quote=quote,
+        auto_send_prompt=auto_send_prompt,
+        snapshot=snapshot,
+        origin_is_current=retention.origin_is_current,
+        retain_answer=retention.retain,
+    )
+    screen.app.push_screen(
+        modal,
+        callback=lambda open_saved: retention.open_saved_note() if open_saved else None,
+    )
+
+
 async def open_composer_menu(screen: Any) -> None:
     """Open the Composer actions menu (palette route, TASK-33622.2).
 
