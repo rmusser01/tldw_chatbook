@@ -1618,6 +1618,9 @@ MINIMUM_FILES = 3192
 # TASK-44962: register the three mid-prune refresh regressions. The floor is the
 # measured entry count (re-counted 2026-12-11 after rebasing onto B3 101509dc77).
 MINIMUM_FILES = 3195
+# TASK-44962 AC#5: register the two Workflows teardown-race regressions. The floor is
+# the measured entry count (re-counted 2026-12-11 after rebasing onto B3 101509dc77).
+MINIMUM_FILES = 3197
 
 
 def read_census(path: Path) -> list[str]:

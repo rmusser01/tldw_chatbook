@@ -1714,6 +1714,147 @@ async def test_workflows_load_after_the_exit_fence_posts_no_status():
 
 
 @pytest.mark.asyncio
+async def test_workflows_console_context_read_landing_mid_prune_ends_quietly(
+    monkeypatch,
+):
+    """TASK-44962 AC#5: the Console context's thread worker reads the Home
+    active-work adapter and hands the result back with ``call_from_thread``.
+    A read returning after the Workflows screen began pruning found the status
+    row gone: ``apply_context`` checked only ``is_mounted``, which never turns
+    False again, so ``query_one`` raised NoMatches and the WorkerFailed ended
+    the app (the FIFO navigation node lost it under xdist load). The status
+    row's exit is held after it left the DOM, then the read is released.
+    """
+    import threading
+
+    from tldw_chatbook.UI.Screens.workflows_screen import WorkflowsScreen
+    from tldw_chatbook.UI.Workflows_Modules.console_context import (
+        WorkflowConsoleContext,
+    )
+
+    app = _build_unsplashed_test_app()
+    read_started, release_read = threading.Event(), threading.Event()
+
+    def held_build(**kwargs):
+        if not read_started.is_set():
+            read_started.set()
+            release_read.wait(timeout=30)
+        return SimpleNamespace(active_work_items=())
+
+    async with app.run_test(size=(160, 40)) as pilot:
+        await _wait_for_initial_screen(pilot)
+        app.post_message(NavigateToScreen("workflows"))
+        assert await _settle(
+            pilot,
+            lambda: isinstance(app.screen, WorkflowsScreen) and app.screen._loaded,
+            timeout=30,
+        ), "workflows never finished mounting"
+        screen = app.screen
+        context = screen.query_one(WorkflowConsoleContext)
+
+        def context_workers():
+            return [
+                worker
+                for worker in app.workers
+                if worker.node is context
+                and worker.group == "workflows-console-context"
+                and not worker.is_finished
+            ]
+
+        assert await _settle(pilot, lambda: not context_workers(), timeout=30)
+        monkeypatch.setattr(
+            app,
+            "home_active_work_adapter",
+            SimpleNamespace(build_dashboard_input=held_build),
+            raising=False,
+        )
+        context.refresh_context()
+        assert await _settle(pilot, read_started.is_set, timeout=30)
+        (worker,) = context_workers()
+        status = context.query_one("#workflows-run-status")
+        finish_exit = status._message_loop_exit
+        status_gone, release_prune = asyncio.Event(), asyncio.Event()
+
+        async def leave_then_hold():
+            await finish_exit()
+            status_gone.set()
+            await release_prune.wait()
+
+        monkeypatch.setattr(status, "_message_loop_exit", leave_then_hold)
+        try:
+            app.post_message(NavigateToScreen("schedules"))
+            await asyncio.wait_for(status_gone.wait(), timeout=15)
+            assert context.is_attached and context._pruning
+            assert not context.query("#workflows-run-status")
+            release_read.set()
+            await asyncio.wait_for(worker.wait(), timeout=15)
+        finally:
+            release_read.set()
+            release_prune.set()
+        assert await _settle(pilot, lambda: not context.is_attached, timeout=30)
+
+
+@pytest.mark.asyncio
+async def test_workflows_layout_before_the_authoring_panes_mount_is_quiet(
+    monkeypatch,
+):
+    """TASK-44962 AC#5: authoring init sets the controller and then awaits
+    ``recompose()``, which removes the unavailable layout before it mounts
+    ``#workflow-panes``. A layout callback (``on_resize`` queues one) landing
+    in that window passed ``_controls_live()`` and the controller check, then
+    ``query_one('#workflow-panes')`` raised NoMatches (the removal-window node
+    lost the Workflows mount to it under xdist load). The old content's exit
+    is held after it left the DOM, so the recompose stays in that window.
+    """
+    from tldw_chatbook.UI.Screens.workflows_screen import WorkflowsScreen
+
+    app = _build_unsplashed_test_app()
+    real_ensure = app.ensure_workflow_authoring
+    held, release = asyncio.Event(), asyncio.Event()
+
+    async def held_ensure():
+        held.set()
+        await release.wait()
+        await real_ensure()
+
+    app.ensure_workflow_authoring = held_ensure
+
+    async with app.run_test(size=(160, 40)) as pilot:
+        await _wait_for_initial_screen(pilot)
+        app.post_message(NavigateToScreen("workflows"))
+        await asyncio.wait_for(held.wait(), timeout=15)
+        screen = app.screen
+        assert isinstance(screen, WorkflowsScreen) and screen.controller is None
+        content = screen.query_one("#screen-content")
+        finish_exit = content._message_loop_exit
+        content_gone, release_prune = asyncio.Event(), asyncio.Event()
+
+        async def leave_then_hold():
+            await finish_exit()
+            content_gone.set()
+            await release_prune.wait()
+
+        monkeypatch.setattr(content, "_message_loop_exit", leave_then_hold)
+        errors = []
+        try:
+            release.set()
+            await asyncio.wait_for(content_gone.wait(), timeout=15)
+            assert screen.is_attached and not screen._pruning
+            assert screen.controller is not None
+            assert not screen.query("#workflow-panes")
+            try:
+                screen._layout_panes()
+            except Exception as exc:  # noqa: BLE001 - collected for the assert
+                errors.append(exc)
+        finally:
+            release.set()
+            release_prune.set()
+        assert not errors, f"the layout queried panes that were not mounted: {errors}"
+        assert await _settle(pilot, lambda: screen._loaded, timeout=30)
+        assert screen.query("#workflow-panes")
+
+
+@pytest.mark.asyncio
 async def test_navigation_keypress_during_splash_is_safely_ignored():
     """Regression lock for the F9-during-splash crash (task-1339).
 

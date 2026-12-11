@@ -4508,3 +4508,6 @@ Tests/UI/test_roleplay_guide_keys.py
 Tests/UI/test_screen_navigation.py::test_sources_refresh_landing_after_the_screen_began_unmounting_ends_quietly
 Tests/UI/test_screen_navigation.py::test_rag_query_status_refresh_ends_quietly_when_its_controls_left_mid_prune
 Tests/UI/test_screen_navigation.py::test_rag_query_status_refresh_stops_when_a_prune_starts_during_its_removals
+# TASK-44962 AC#5: Workflows console-context and layout callbacks landing mid-prune or pre-mount end quietly.
+Tests/UI/test_screen_navigation.py::test_workflows_console_context_read_landing_mid_prune_ends_quietly
+Tests/UI/test_screen_navigation.py::test_workflows_layout_before_the_authoring_panes_mount_is_quiet
