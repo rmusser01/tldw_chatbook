@@ -3,13 +3,10 @@
 #
 from __future__ import annotations
 
-from tldw_chatbook.TTS import loose_voice_lifetime as voice_files
-
 # Imports
 import asyncio
 import hashlib
 import io
-import json
 import os
 import shutil
 import sys
@@ -53,20 +50,10 @@ from tldw_chatbook.TTS.audio_service import get_audio_service
 from tldw_chatbook.TTS.base_backends import LocalTTSBackend
 from tldw_chatbook.TTS.kokoro_voice_mix import KOKORO_VOICE_LANGUAGES
 from tldw_chatbook.TTS.text_processing import TextChunker, TextNormalizer
-from tldw_chatbook.TTS.voice_blend_paths import (
-    default_kokoro_backend_blend_directory,
-    write_private_json,
-)
 from tldw_chatbook.Utils.path_validation import (
     validate_filename,
     validate_path,
-    validate_path_simple,
 )
-from tldw_chatbook.Utils.private_paths import (
-    secure_private_directory,
-    verify_trusted_directory,
-)
-from tldw_chatbook.Utils.timestamps import utc_now_iso
 
 #######################################################################################################################
 #
@@ -272,7 +259,6 @@ class KokoroTTSBackend(LocalTTSBackend):
     - https://github.com/remsky/Kokoro-FastAPI
     """
 
-    @voice_files.call
     def __init__(self, config: Optional[Dict[str, Any]] = None):
         super().__init__(config)
 
@@ -340,44 +326,6 @@ class KokoroTTSBackend(LocalTTSBackend):
 
         # Voice mixing configuration
         self.enable_voice_mixing = self.config.get("KOKORO_ENABLE_VOICE_MIXING", False)
-
-        # Voice blend storage
-        configured_blends_dir = self.config.get("KOKORO_VOICE_BLENDS_DIR")
-        if configured_blends_dir is None:
-            configured_blends_dir = get_cli_setting(
-                "app_tts", "KOKORO_VOICE_BLENDS_DIR", None
-            )
-        self._voice_blends_directory_is_application_owned = (
-            configured_blends_dir is None
-        )
-        if self._voice_blends_directory_is_application_owned:
-            self.voice_blends_dir = default_kokoro_backend_blend_directory()
-            secure_private_directory(
-                self.voice_blends_dir,
-                create=True,
-                application_owned=True,
-            )
-        else:
-            self.voice_blends_dir = validate_path_simple(
-                Path(configured_blends_dir).expanduser(),
-                probe_existing=False,
-            )
-            if self.voice_blends_dir.exists():
-                verify_trusted_directory(
-                    self.voice_blends_dir,
-                    allow_shared_sticky=False,
-                )
-            else:
-                secure_private_directory(
-                    self.voice_blends_dir,
-                    create=True,
-                    application_owned=True,
-                )
-        self.saved_blends = self._load_saved_blends()
-
-        # Initialize default blends if none exist
-        if not self.saved_blends:
-            self._create_default_blends()
 
         # Performance tracking
         self.track_performance = self.config.get("KOKORO_TRACK_PERFORMANCE", True)
@@ -1724,219 +1672,6 @@ class KokoroTTSBackend(LocalTTSBackend):
             current_time += word_duration
 
         return word_timestamps
-
-    @voice_files.call
-    def _load_saved_blends(self) -> Dict[str, Dict[str, Any]]:
-        """Load saved voice blends from disk"""
-        blends = {}
-        blend_file = self.voice_blends_dir / "voice_blends.json"
-
-        if blend_file.exists():
-            try:
-                with voice_files.open_text(self, blend_file, "r") as f:
-                    blends = json.load(f)
-                logger.info(f"Loaded {len(blends)} saved voice blends")
-            except Exception as e:
-                logger.error(f"Failed to load voice blends: {e}")
-
-        return blends
-
-    @voice_files.call
-    def _save_blends(self) -> bool:
-        """Atomically save voice blends to disk."""
-        blend_file = self.voice_blends_dir / "voice_blends.json"
-        try:
-            write_private_json(
-                blend_file,
-                self.saved_blends,
-                application_owned_directory=(
-                    self.voice_blends_dir
-                    if self._voice_blends_directory_is_application_owned
-                    else None
-                ),
-            )
-            logger.info(f"Saved {len(self.saved_blends)} voice blends")
-            return True
-        except Exception as e:
-            logger.error(f"Failed to save voice blends: {e}")
-            return False
-
-    @voice_files.call
-    def _create_default_blends(self):
-        """Create default voice blend presets"""
-        default_blends = [
-            # Professional blends
-            (
-                "professional_female",
-                [("af_bella", 0.6), ("af_sarah", 0.4)],
-                "Professional female voice blend",
-            ),
-            (
-                "professional_male",
-                [("am_adam", 0.7), ("am_michael", 0.3)],
-                "Professional male voice blend",
-            ),
-            # Character blends
-            (
-                "warm_storyteller",
-                [("af_nicole", 0.5), ("bf_emma", 0.5)],
-                "Warm storytelling voice",
-            ),
-            (
-                "dynamic_narrator",
-                [("am_michael", 0.4), ("bm_george", 0.3), ("am_adam", 0.3)],
-                "Dynamic narrator with varied tones",
-            ),
-            # Language-specific blends
-            (
-                "english_blend",
-                [("af_bella", 0.3), ("af_sarah", 0.3), ("bf_emma", 0.4)],
-                "Balanced English female voices",
-            ),
-            (
-                "male_chorus",
-                [
-                    ("am_adam", 0.25),
-                    ("am_michael", 0.25),
-                    ("bm_george", 0.25),
-                    ("bm_lewis", 0.25),
-                ],
-                "All male voices blended equally",
-            ),
-            # Creative blends
-            (
-                "soft_whisper",
-                [("af_sky", 0.7), ("bf_isabella", 0.3)],
-                "Soft, gentle voice blend",
-            ),
-            (
-                "energetic",
-                [("bf_emma", 0.6), ("af_nicole", 0.4)],
-                "Energetic and upbeat voice",
-            ),
-        ]
-
-        for name, voices, description in default_blends:
-            self.save_voice_blend(name, voices, description, {"is_default": True})
-
-        logger.info(f"Created {len(default_blends)} default voice blends")
-
-    @voice_files.call
-    def save_voice_blend(
-        self,
-        name: str,
-        voices: List[Tuple[str, float]],
-        description: str = "",
-        metadata: Optional[Dict[str, Any]] = None,
-    ) -> bool:
-        """
-        Save a custom voice blend for later use.
-
-        Args:
-            name: Unique name for the blend
-            voices: List of (voice_name, weight) tuples
-            description: Optional description
-            metadata: Optional additional metadata
-
-        Returns:
-            Success status
-        """
-        updated = False
-        had_existing_blend = name in self.saved_blends
-        previous_blend = self.saved_blends.get(name)
-        try:
-            # Validate and normalize weights
-            total_weight = sum(w for _, w in voices)
-            if total_weight <= 0:
-                raise ValueError("Total weight must be positive")
-
-            normalized_voices = [(v, w / total_weight) for v, w in voices]
-
-            # Create blend entry
-            blend_data = {
-                "voices": normalized_voices,
-                "description": description,
-                "created_at": utc_now_iso(),
-                "metadata": metadata or {},
-            }
-
-            # Save to memory and disk
-            self.saved_blends[name] = blend_data
-            updated = True
-            if not self._save_blends():
-                if had_existing_blend:
-                    self.saved_blends[name] = previous_blend
-                else:
-                    self.saved_blends.pop(name, None)
-                return False
-
-            logger.info(f"Saved voice blend '{name}' with {len(voices)} voices")
-            return True
-
-        except Exception as e:
-            if updated:
-                if had_existing_blend:
-                    self.saved_blends[name] = previous_blend
-                else:
-                    self.saved_blends.pop(name, None)
-            logger.error(f"Failed to save voice blend: {e}")
-            return False
-
-    def get_voice_blend(self, name: str) -> Optional[Dict[str, Any]]:
-        """Get a saved voice blend by name"""
-        return self.saved_blends.get(name)
-
-    def list_voice_blends(self) -> List[Dict[str, Any]]:
-        """List all saved voice blends"""
-        blends = []
-        for name, data in self.saved_blends.items():
-            blend_info = {
-                "name": name,
-                "voices": data["voices"],
-                "description": data.get("description", ""),
-                "created_at": data.get("created_at", ""),
-                "voice_count": len(data["voices"]),
-            }
-            blends.append(blend_info)
-        return blends
-
-    @voice_files.call
-    def delete_voice_blend(self, name: str) -> bool:
-        """Delete a saved voice blend"""
-        if name not in self.saved_blends:
-            return False
-
-        removed_blend = self.saved_blends.pop(name)
-        try:
-            if not self._save_blends():
-                self.saved_blends[name] = removed_blend
-                return False
-            logger.info(f"Deleted voice blend '{name}'")
-            return True
-        except Exception as e:
-            self.saved_blends[name] = removed_blend
-            logger.error(f"Failed to delete voice blend: {e}")
-            return False
-
-    def create_blend_from_preset(self, preset_name: str) -> Optional[str]:
-        """
-        Create a voice blend string from a saved preset.
-
-        Args:
-            preset_name: Name of the saved blend
-
-        Returns:
-            Voice string in format "voice1:weight1,voice2:weight2" or None
-        """
-        blend = self.get_voice_blend(preset_name)
-        if not blend:
-            return None
-
-        voice_parts = []
-        for voice, weight in blend["voices"]:
-            voice_parts.append(f"{voice}:{weight:.2f}")
-
-        return ",".join(voice_parts)
 
     async def generate_from_phonemes(
         self, phonemes: str, voice: str = "af_bella", speed: float = 1.0
