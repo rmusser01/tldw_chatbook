@@ -628,8 +628,9 @@ def test_rechunk_stored_auto_json_string_config_re_resolves(media_db):
 # is RE-STAMPED with the re-resolved outcome -- the stale-template-key bug.
 # Template tier at ingest -> store changes -> re-chunk lands plan/plain ->
 # the OLD "template" key would linger while the rows carry NULL, and both
-# #2 readers (get_documents_using_template's LIKE, get_template_statistics's
-# json_extract) keep counting the item under a template it no longer uses.
+# #2 readers (get_documents_using_template, get_template_statistics; both
+# json_extract the top-level template key) keep counting the item under a
+# template it no longer uses.
 # ---------------------------------------------------------------------------
 
 
