@@ -6,82 +6,96 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
-from Tests.UI.app_factory import _build_test_app
-from Tests.UI.test_destination_shells import _wait_for_selector
-from Tests.UI.test_product_maturity_gate1_core_loop_screen_adaptation import (
-    ConsoleHarness,
+from Tests.UI.test_console_blocked_send_recovery import (
+    _mounted_console,
+    _send,
+    _until,
 )
 from tldw_chatbook.Chat import conversation_archive_actions
 from tldw_chatbook.UI.Console_Modules import archive
-from tldw_chatbook.Widgets.Console import ConsoleComposerBar
+
+
+def _show(console, store, session_id):
+    """Switch tabs and swap the composer's draft now, not on a later refresh."""
+    store.switch_session(session_id)
+    console._session._sync_console_session_draft()
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile
 @pytest.mark.parametrize(
     "owner_state", ["visible", "background", "closed", "closed-visible"]
 )
 async def test_cancelled_archive_preflight_restores_only_own_keyboard_draft(
-    monkeypatch, owner_state
+    tmp_path, monkeypatch, owner_state
 ):
-    app = _build_test_app()
-    host = ConsoleHarness(app)
-    entered = asyncio.Event()
+    """A send held in the archive check and then stopped or closed sends nothing.
 
-    async def blocked_gate(*_args):
-        entered.set()
-        await asyncio.Event().wait()
+    Sent through the composer's send action (TASK-45913: the screen's private
+    submit coroutine this test used was removed on 2026-09-08). The runtime
+    runs the saved chat's archive check inside its turn custody, before the
+    composer's draft is taken. Stopping the turn there keeps that chat's
+    draft, keys typed since included. Another chat's draft is never touched,
+    and closing the chat ends the turn without moving its text anywhere.
+    """
+    async with _mounted_console(tmp_path, monkeypatch, (160, 45)) as h:
+        console, store = h.console, h.store
+        await _send(h, "Hello")  # saves the chat, so the archive check runs
+        session_id = store.active_session_id
+        other = store.create_session(title="Other")
+        _show(console, store, session_id)
+        entered = asyncio.Event()
 
-    monkeypatch.setattr(
-        "tldw_chatbook.Chat.conversation_archive_actions.conversation_send_refusal",
-        blocked_gate,
-    )
-    async with host.run_test(size=(120, 36)) as pilot:
-        console = host.screen
-        await _wait_for_selector(console, pilot, "#console-native-composer")
-        composer = console.query_one("#console-native-composer", ConsoleComposerBar)
-        controller = console._ensure_console_chat_controller()
-        session = controller.store.ensure_session()
-        controller.store.switch_session(session.id)
-        console._session._sync_console_session_draft()
-        composer.load_draft("unsent draft")
-        stash = composer.stash_draft_for_send()
-        console._console_inflight_send_stashes[session.id] = stash
-        task = asyncio.create_task(
-            console._submit_console_native_draft_observed(stash.text, session.id)
+        async def blocked_gate(*_args):
+            entered.set()
+            await asyncio.Event().wait()
+
+        monkeypatch.setattr(
+            conversation_archive_actions, "conversation_send_refusal", blocked_gate
         )
-        await asyncio.wait_for(entered.wait(), 5)
+        composer = console._console_composer_or_none()
+        composer.load_draft("unsent draft")
+        await console._send_console_message_from_visible_action(session_id=session_id)
+        # Bounds a hang only; the send reaches the gate in well under a second.
+        await asyncio.wait_for(entered.wait(), 30)
+        composer.insert_text(" later")
+        runtime = console._console_runtime()
         if owner_state in {"background", "closed"}:
-            other = controller.store.create_session(title="Other")
-            controller.store.switch_session(other.id)
-            console._console_visible_draft_session_id = other.id
-            controller.store.set_session_draft(session.id, " later")
+            _show(console, store, other.id)
             composer.load_draft("other tab draft")
-            if owner_state == "closed":
-                controller.store.close_session(session.id)
+        if owner_state in {"closed", "closed-visible"}:
+            # The tab's close button route, with its loss confirmation accepted.
+            async def _accept(_impact):
+                return True
+
+            monkeypatch.setattr(console._session, "_confirm_session_close", _accept)
+            await console._session._close_console_session_tab(session_id)
         else:
-            composer.insert_text(" later")
-            if owner_state == "closed-visible":
-                controller.store.close_session(session.id)
-        task.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await task
-        assert session.id not in console._console_inflight_send_stashes
-        assert not console._console_submit_session_by_task
-        if owner_state in {"background", "closed"}:
-            assert composer.draft_text() == "other tab draft"
-            if owner_state == "closed":
-                assert all(
-                    item.id != session.id for item in controller.store.sessions()
-                )
-            else:
-                assert (
-                    controller.store.session_draft(session.id) == "unsent draft later"
-                )
-        elif owner_state == "closed-visible":
-            assert composer.draft_text() == " later"
-            assert all(item.id != session.id for item in controller.store.sessions())
+            if owner_state == "background":
+                _show(console, store, session_id)
+            await console.action_stop_console_run()
+        await _until(
+            h.pilot,
+            lambda: not runtime.has_custodied_turns(session_id),
+            timeout=20,
+            what="The stopped turn did not retire.",
+        )
+
+        assert len(h.calls) == 1, "the stopped send reached the provider"
+        if owner_state in {"closed", "closed-visible"}:
+            assert all(item.id != session_id for item in store.sessions())
+            assert runtime.recoveries_for_session(session_id) == ()
+            assert store.active_session_id == other.id
+            expected = "other tab draft" if owner_state == "closed" else ""
+            assert composer.draft_text() == expected
+            assert store.session_draft(other.id) == expected
         else:
+            assert store.active_session_id == session_id
             assert composer.draft_text() == "unsent draft later"
+            assert store.session_draft(session_id) == "unsent draft later"
+            assert store.session_draft(other.id) == (
+                "other tab draft" if owner_state == "background" else ""
+            )
 
 
 @pytest.mark.asyncio
