@@ -365,8 +365,13 @@ def _normalize_items_status_filter(value: Any) -> str:
 
 
 def _normalize_items_search(value: str) -> str:
-    """The search term as the Reader query sees it: stripped and casefolded."""
-    return value.strip().casefold()
+    """The search term as both Reader search modes see it (TASK-45982).
+
+    FTS5's default tokenizer folds case but not `ß` to `ss`, and the LIKE
+    fallback folds ASCII case only: only edge whitespace and ASCII case
+    leave the matched rows unchanged in both.
+    """
+    return "".join(c.lower() if c.isascii() else c for c in value.strip())
 
 
 @dataclass(frozen=True)
@@ -12830,9 +12835,10 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
             # (`_request_tree_counts_refresh`) already exists to avoid.
             self._request_items_search_reload()
         elif event.search_query != previous_search:
-            # A whitespace- or case-only edit leaves the query as it was, and
-            # the parked rows still answer it: no re-query, and the pane gets
-            # back the authority it dropped on the keystroke (TASK-45982).
+            # The term changed only in edge whitespace or ASCII case, which
+            # neither search mode tells apart: no re-query. Re-push the
+            # screen's authority, which the pane dropped on the keystroke; it
+            # is False while a search reload is pending or has failed.
             self._push_items_pager_state()
 
     #: Debounce for the search-driven items reload (TASK-3791): one corpus

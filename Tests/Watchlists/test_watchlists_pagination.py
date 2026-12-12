@@ -1039,6 +1039,56 @@ async def test_a_whitespace_or_case_only_search_edit_keeps_the_committed_results
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("committed", "typed"), [("STRASSE", "straße"), ("ÉLAN", "élan")]
+)
+async def test_a_non_ascii_case_edit_is_a_new_query(committed, typed):
+    """TASK-45982 review: only what both search modes fold is one query.
+
+    FTS5's default tokenizer folds case but not `ß` to `ss`, and the LIKE
+    fallback folds ASCII case only, so each pair here can return different
+    rows. A casefolded comparison called them one query: no re-query, and
+    the committed page was pushed back as the new term's results.
+    """
+    controller = AsyncMock()
+    controller.list_reader_items_page.return_value = _page(
+        [4, 3, 2], high_water=4, snapshot_count=3
+    )
+
+    async with _open_screen(controller) as (screen, pilot):
+        assert await screen._replace_items_snapshot(reason="initial") is True
+        pane = screen.query_one("#watchlists-items-pane", ArticleListPane)
+        search = pane.query_one("#items-search-input", Input)
+        search.value = committed
+        await _wait_until(pilot, lambda: screen._items_search_query == committed)
+        await _wait_until(pilot, lambda: not screen._items_page_loading)
+        assert pane.search_results_authoritative is True
+        requested: list[object] = []
+        release = asyncio.Event()
+
+        async def held(**kwargs):
+            requested.append(kwargs.get("search"))
+            await release.wait()
+            return _page([3], high_water=4, snapshot_count=1)
+
+        controller.list_reader_items_page.side_effect = held
+        try:
+            search.value = typed
+            await _wait_until(pilot, lambda: screen._items_search_query == typed)
+            assert screen._items_page_loading is True, "a different query re-fetches"
+            assert pane.search_results_authoritative is False, (
+                "the committed page must not be presented as the new term's result"
+            )
+            assert [row["item_id"] for row in pane.displayed_items()] == []
+            await _wait_until(pilot, lambda: requested == [typed])
+        finally:
+            release.set()
+        await _wait_until(pilot, lambda: not screen._items_page_loading)
+        assert pane.search_results_authoritative is True
+        assert [row["item_id"] for row in pane.displayed_items()] == [3]
+
+
+@pytest.mark.asyncio
 async def test_a_rollback_before_the_keystrokes_filter_message_keeps_the_pane_reset():
     """TASK-45982 review: a rollback keeps the reset the pane made on a keystroke.
 
