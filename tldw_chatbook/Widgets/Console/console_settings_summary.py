@@ -335,14 +335,15 @@ class ConsoleSettingsSummary(RecomposeCaptureGuard, Vertical):
         button is re-sized only when its label, the one input its size reads,
         changes. A row shown or hidden still lays out through ``display``.
 
-        TASK-46537: inside a collapsed Console rail, ``state`` still updates
-        at once and nothing else happens until the rail opens
-        (``rebuild_if_deferred``). The Inspector rail is collapsed by default
-        and the context estimate changes about 0.8 times a second while a
-        reply streams. Each change used to show the rows again inside the
-        hidden rail (``row.display``, against the rail's collapse cascade)
-        and repaint one, and Textual rebuilds its whole widget map when a
-        widget it is not showing asks for a repaint.
+        TASK-46537: inside a collapsed Console rail, ``state`` updates at
+        once and a row's text is kept current for readers; which rows show,
+        the action button and the section's reconcile wait for the rail's
+        opening (``rebuild_if_deferred``). The Inspector rail is collapsed by
+        default and the context estimate changes about 0.8 times a second
+        while a reply streams. Each change used to show the rows again inside
+        the hidden rail (``row.display``, against the rail's collapse
+        cascade) and repaint one, and Textual rebuilds its whole widget map
+        when a widget it is not showing asks for a repaint.
 
         Args:
             state: Latest settings-summary display state.
@@ -355,9 +356,25 @@ class ConsoleSettingsSummary(RecomposeCaptureGuard, Vertical):
         self.state = state
         if self.is_mounted and hidden_by_console_rail(self):
             self._rail_rows_deferred = True
+            self._write_hidden_row_text()
             return
         self._rail_rows_deferred = False
         self._apply_state()
+
+    def _write_hidden_row_text(self) -> None:
+        """Keep hidden rows' text current, at no cost to the screen.
+
+        The rail's collapse cascade has turned each row's own ``display``
+        off, and Textual posts no repaint for such a widget, so the write
+        reaches neither a layout nor the compositor. A row that is missing,
+        or that something has shown again, waits for the rail's opening.
+        """
+        for widget_id, value in self._body_row_values():
+            row = next(iter(self.query(f"#{widget_id}").results(Static)), None)
+            if row is None or row.display:
+                continue
+            if type(row.content) is not str or row.content != value:
+                row.update(value, layout=False)
 
     def rebuild_if_deferred(self) -> bool:
         """Apply the state a collapsed rail held back (TASK-46537).

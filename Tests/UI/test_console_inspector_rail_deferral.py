@@ -646,7 +646,13 @@ async def test_a_hidden_settings_summary_asks_the_screen_for_no_repaint(
             hidden_calls = list(calls)
         assert _names(hidden_calls) == []
         assert not _names([widget for widget in sent if summary in widget.ancestors])
-        assert _summary_rows(summary) == held, "a hidden row was written or shown"
+        now = _summary_rows(summary)
+        assert [(row_id, shown) for row_id, _text, shown in now] == [
+            (row_id, shown) for row_id, _text, shown in held
+        ], "a hidden row was shown"
+        # A reader of the hidden row still finds the current text: a row whose
+        # own display is off posts no repaint, so that write costs nothing.
+        assert ("console-settings-context-row", states[-1].context_row, False) in now
         assert summary.state == states[-1]
 
 
