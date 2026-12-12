@@ -28,6 +28,7 @@ from contextlib import nullcontext
 from pathlib import Path, PurePosixPath
 from typing import Any, BinaryIO, Callable, Dict, List, Mapping, Optional, Tuple
 
+import yaml
 from loguru import logger
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -2704,6 +2705,7 @@ class ChatbookImporter:
         ))
         notes_dir = extract_dir / "content" / "notes"
         logger.info(f"ChatbookImporter._import_notes: Looking for notes in {notes_dir}")
+        casefolded_note_files: Optional[Dict[str, Path]] = None
 
         for note_id in note_ids:
             status.record_processed(ContentType.NOTE)
@@ -2732,6 +2734,22 @@ class ChatbookImporter:
                 logger.debug(
                     f"ChatbookImporter._import_notes: Loading note file from {note_file}"
                 )
+                if not note_file.exists():
+                    # TASK-34000.81: a bundle the old creator wrote on Windows
+                    # or macOS holds ONE member for two titles differing only
+                    # in case (or NFC/NFD form): the first note's path, the
+                    # second note's file. On a case-sensitive filesystem the
+                    # second item's path is then missing, so take the member
+                    # whose path matches it NFC-normalized and casefolded (the
+                    # preflight admits at most one); the id check below decides
+                    # whose file it is.
+                    if casefolded_note_files is None:
+                        casefolded_note_files = self._casefolded_note_files(
+                            extract_dir, notes_dir
+                        )
+                    note_file = casefolded_note_files.get(
+                        self._casefolded_member_path(note_item.file_path), note_file
+                    )
                 if not note_file.exists():
                     logger.warning(
                         f"ChatbookImporter._import_notes: Note file not found: {note_file}"
@@ -2867,16 +2885,16 @@ class ChatbookImporter:
 
         Returns:
             ``(tags, body, note_id)``; ``tags`` is ``[]`` and ``note_id`` is
-            ``None`` when the file carries none. ``note_id`` is ``str()`` of
-            what YAML read, so ``id: 7`` compares equal to a manifest ``"7"``.
+            ``None`` when the file carries none (``id: ""`` and ``id: null``
+            included). ``note_id`` is the text as written, never a YAML-typed
+            value: see ``_frontmatter_note_id``.
         """
         metadata, body = split_frontmatter(content)
         if metadata is not None:
-            raw_id = metadata.get("id")
             return (
                 ChatbookImporter._tags_from_metadata(metadata),
                 body.strip(),
-                None if raw_id is None else str(raw_id),
+                ChatbookImporter._frontmatter_note_id(metadata, content),
             )
         if content.startswith("---"):
             parts = content.split("---", 2)
@@ -2889,9 +2907,66 @@ class ChatbookImporter:
                             {"tags": line[len("tags:") :]}
                         )
                     elif line.startswith("id:") and legacy_id is None:
-                        legacy_id = line[len("id:") :].strip() or None
+                        raw = line[len("id:") :].strip()
+                        if len(raw) >= 2 and raw[0] == raw[-1] and raw[0] in "'\"":
+                            raw = raw[1:-1]
+                        legacy_id = raw or None
                 return legacy_tags or [], parts[2].strip(), legacy_id
         return [], content, None
+
+    @staticmethod
+    def _frontmatter_note_id(
+        metadata: Mapping[Any, Any], content: str
+    ) -> Optional[str]:
+        """Return a parsed block's ``id`` as the author wrote it, or ``None``.
+
+        YAML 1.1 types an unquoted ``010`` as 8, ``0755`` as 493, ``12:30``
+        as 750 and ``true`` as True, and comparing ``str()`` of those with
+        the manifest id would refuse the file (TASK-34000.81 review). An id
+        is a name, so a typed value is re-read with ``yaml.BaseLoader``
+        (every scalar a string), as ``_with_raw_scalar_title`` does for
+        ``title``. ``null`` and ``""`` mean no id.
+        """
+        value = metadata.get("id")
+        if value is None:
+            return None
+        if not isinstance(value, str):
+            lines = content.split("\n")
+            end = next(
+                (
+                    index
+                    for index, line in enumerate(lines[1:], start=1)
+                    if line.rstrip() in {"---", "..."}
+                ),
+                None,
+            )
+            raw = None
+            if end is not None:
+                try:
+                    raw = yaml.load("\n".join(lines[1:end]), Loader=yaml.BaseLoader)
+                except (yaml.YAMLError, RecursionError, ValueError, TypeError):
+                    raw = None
+            raw_id = raw.get("id") if isinstance(raw, Mapping) else None
+            value = raw_id if isinstance(raw_id, str) else str(value)
+        return value or None
+
+    @staticmethod
+    def _casefolded_member_path(path: str) -> str:
+        """Return ``path`` NFC-normalized and casefolded: the preflight's member key."""
+        return unicodedata.normalize("NFC", str(path)).casefold()
+
+    @staticmethod
+    def _casefolded_note_files(extract_dir: Path, notes_dir: Path) -> Dict[str, Path]:
+        """Map each extracted note file's casefolded bundle path to the file."""
+        if not notes_dir.is_dir():
+            return {}
+        return {
+            ChatbookImporter._casefolded_member_path(
+                path.relative_to(extract_dir).as_posix()
+            ): path
+            for path in notes_dir.rglob("*")
+            if path.is_file()
+        }
 
     @staticmethod
     def _tags_from_metadata(metadata: Mapping[Any, Any] | None) -> list[str]:
