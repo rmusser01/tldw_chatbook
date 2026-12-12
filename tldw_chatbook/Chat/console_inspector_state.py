@@ -100,10 +100,13 @@ class InspectorSectionRow:
             patch in place (same ``row_id``s in the same order) or requires
             a recompose (rows added/removed/reordered).
         primary_text: First (non-dimmed) line, e.g. "glyph + name + elapsed".
-            Any glyph embedded here (a status marker, a row's own trailing
-            "▸"/"▾" affordance marker -- TASK-31664 I3) is resolved through
-            ``glyph_fallback.resolve_glyph_text`` at RENDER time
-            (``ConsoleInspectorSectionRow``), never here: callers building
+            The app's own glyphs composed onto its ends (a status marker, a
+            row's own trailing "▸"/"▾" affordance marker -- TASK-31664 I3)
+            are declared in ``leading_marker``/``trailing_marker`` and
+            resolved through ``glyph_fallback`` at RENDER time
+            (``ConsoleInspectorSectionRow``), never here; the rest is caller
+            text (a branch, file, check, task or agent name) and paints
+            literally in ASCII mode too (TASK-34675). Callers building
             this value (including every pure projection, e.g.
             ``console_environment_state.py``) stay free of the
             ``appearance.ascii_glyphs`` global, so they stay testable
@@ -149,6 +152,15 @@ class InspectorSectionRow:
             row above it was the blank line the old two-line row shape
             happened to leave -- a cue TASK-31662 removed when it made
             rows one line tall.
+        leading_marker: The app-authored glyph ``primary_text`` starts with
+            (a status marker such as "✓"), or ``""``. Only the declared ends
+            resolve to their ASCII substitutes in ``appearance.ascii_glyphs``
+            (TASK-34675): the composed text cannot say which of its
+            characters are the app's, and running all of it through the
+            fallback table rewrote a user's own "✓" or "▸" inside a name.
+        trailing_marker: The app-authored glyph ``primary_text`` ends with
+            (the "▸"/"▾" expand chevron, or a mark in fixed app copy such as
+            "Local instance ✓"), or ``""``.
     """
 
     row_id: str
@@ -159,6 +171,21 @@ class InspectorSectionRow:
     cancellable: bool = False
     indent: int = 0
     wrap_secondary: bool = False
+    leading_marker: str = ""
+    trailing_marker: str = ""
+
+    def __post_init__(self) -> None:
+        """Refuse a declared marker that is not where ``primary_text`` has it."""
+        text = self.primary_text
+        if (
+            not text.startswith(self.leading_marker)
+            or not text.endswith(self.trailing_marker)
+            or len(self.leading_marker) + len(self.trailing_marker) > len(text)
+        ):
+            raise ValueError(
+                f"row {self.row_id!r}: markers {self.leading_marker!r}/"
+                f"{self.trailing_marker!r} are not the ends of {text!r}"
+            )
 
 
 @dataclass(frozen=True)

@@ -83,6 +83,31 @@ CONSOLE_RAIL_PRIOR_DISPLAY = "_console_rail_prior_display"
 CONSOLE_RAIL_COLLAPSED = "_console_rail_collapsed"
 
 
+def resolved_primary_text(row: InspectorSectionRow) -> str:
+    """The row's primary line as painted in the current glyph mode.
+
+    TASK-34675: only the app-authored ends the row declares
+    (``leading_marker``/``trailing_marker``) go through the ASCII fallback;
+    the text between them is caller text -- a branch, file, check, task or
+    agent name -- and keeps every character, including a "✓" or "▸" of its
+    own. Identity while ASCII mode is off.
+
+    Args:
+        row: The row whose ``primary_text`` to resolve.
+
+    Returns:
+        ``row.primary_text`` with its declared markers resolved.
+    """
+    text = row.primary_text
+    head, tail = len(row.leading_marker), len(row.trailing_marker)
+    middle = text[head : len(text) - tail]
+    return (
+        resolve_glyph_text(row.leading_marker)
+        + middle
+        + resolve_glyph_text(row.trailing_marker)
+    )
+
+
 def hidden_by_console_rail(widget: Widget) -> bool:
     """Whether a collapsed Console rail is hiding ``widget`` (TASK-37000).
 
@@ -690,7 +715,7 @@ class ConsoleInspectorSection(RecomposeCaptureGuard, Vertical):
                     # shape the OTHER mode chose.
                     not row.wrap_secondary
                     and row_fits_one_line(
-                        resolve_glyph_text(row.primary_text),
+                        resolved_primary_text(row),
                         row.secondary_text,
                         indent=max(0, row.indent) * ROW_INDENT_COLUMNS,
                     ),
@@ -855,11 +880,15 @@ class ConsoleInspectorSection(RecomposeCaptureGuard, Vertical):
         # running -> done flips it without changing row identity/order), so
         # it too is always re-synced here, unconditionally.
         row_widget.cancellable = row.cancellable
-        if row.primary_text != previous_row.primary_text:
+        if (row.primary_text, row.leading_marker, row.trailing_marker) != (
+            previous_row.primary_text,
+            previous_row.leading_marker,
+            previous_row.trailing_marker,
+        ):
             # TASK-31664 I3: resolved at this render seam, not in the
             # (pure) projection that built `row.primary_text` -- see
             # `InspectorSectionRow.primary_text`'s docstring.
-            resolved_primary = resolve_glyph_text(row.primary_text)
+            resolved_primary = resolved_primary_text(row)
             row_widget._primary_text = resolved_primary
             self.query_one(f"#{self._row_primary_id(index)}", Static).update(
                 resolved_primary, layout=layout
@@ -935,7 +964,7 @@ class ConsoleInspectorSectionRow(Vertical):
         # TASK-31664 I3: resolved here (render time), not by whatever pure
         # projection built `row.primary_text` -- see
         # `InspectorSectionRow.primary_text`'s docstring.
-        self._primary_text = resolve_glyph_text(row.primary_text)
+        self._primary_text = resolved_primary_text(row)
         self._secondary_text = row.secondary_text
         self._wrap_secondary = row.wrap_secondary
         self.indent = max(0, row.indent)
