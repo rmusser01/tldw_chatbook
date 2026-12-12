@@ -824,21 +824,31 @@ async def test_status_then_search_ends_on_the_final_query_whichever_reload_runs(
             assert status_reload is not None and status_reload[0] == final_key
 
             # The search reload's debounce elapses now, through its own timer.
+            # The wrapper marks the search reload's first step; the test only
+            # resumes once that step has decided between joining and fetching.
+            real_replace = screen._replace_items_snapshot
+            search_started = asyncio.Event()
+
+            async def replace(**kwargs):
+                search_started.set()
+                return await real_replace(**kwargs)
+
+            screen._replace_items_snapshot = replace
             screen._ITEMS_SEARCH_DEBOUNCE_SECONDS = 0.01
             screen._request_items_search_reload()
             if held_at == "rollback":
                 await _wait_until(pilot, rolling_back.is_set)
-                await _wait_until(
-                    pilot,
-                    lambda: any(
-                        worker.is_running and not worker.is_cancelled
-                        for worker in running_reloads()
-                    ),
-                )
+                await _wait_until(pilot, search_started.is_set)
                 assert not status_reload[1].done(), (
                     "forced order: the cancelled status reload is still in "
-                    "flight when the same-key search reload starts"
+                    "flight after the same-key search reload's first step"
                 )
+                inflight = screen._items_inflight_replacement
+                assert fetches == 2 and inflight is not None, (
+                    "the search reload must fetch for itself, not join the "
+                    "status reload its own start cancelled"
+                )
+                assert inflight[2] is not status_reload[2]
         finally:
             release.set()
         await _wait_until(
