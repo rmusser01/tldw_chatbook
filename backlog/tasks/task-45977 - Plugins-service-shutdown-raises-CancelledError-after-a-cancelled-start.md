@@ -1,7 +1,7 @@
 ---
 id: TASK-45977
 title: Plugins service shutdown raises CancelledError after a cancelled start
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-12-12 03:25'
 labels:
@@ -40,7 +40,7 @@ By reading (not yet reproduced in isolation): `_call` awaits `asyncio.wrap_futur
 ## Acceptance Criteria
 - [x] Cancelling a caller that is waiting for the plugin worker to start does not cancel the shared readiness future, or `aclose` handles a cancelled readiness future without raising
 - [x] A regression test cancels a waiter during worker startup and shows `aclose` completes
-- [ ] The 6 size-matrix nodes above pass on macOS and in a Linux run
+- [x] The 6 size-matrix nodes above pass on macOS and in a Linux run
 
 ## Implementation Plan
 
@@ -61,14 +61,19 @@ By reading (not yet reproduced in isolation): `_call` awaits `asyncio.wrap_futur
 - `_start` and `aclose` check `cancelled()` before calling `.exception()`.
 
 **Tests (`Tests/Plugins/test_service_startup_cancellation.py`):**
-- `test_a_cancelled_startup_waiter_leaves_readiness_and_close_intact` holds the worker at `PluginRuntimeOwner.try_acquire`, cancels a waiting `_call`, and asserts the shared readiness future is not cancelled. A later call then succeeds and `aclose` completes.
+- `test_a_cancelled_startup_waiter_leaves_readiness_and_close_intact` holds the worker at `PluginRuntimeOwner.try_acquire`, cancels a waiting `_call`, asserts the shared readiness future is not cancelled, and checks that `aclose` completes once the start settles. It runs on every platform.
+- `test_after_a_cancelled_startup_waiter_the_next_call_runs` (`@managed_runtime`) checks that the next `_call` runs after the cancellation. The real runtime owner refuses every platform but 64-bit macOS (`runtime_owner._qualify_root`), so this half is marked. The other platform's run found that.
 - `test_a_failed_start_after_a_cancelled_waiter_still_closes` lets the start fail (`plugin_owner_busy`) after the waiter is cancelled. `aclose` completes and no "never retrieved" is reported.
-- With dev's `service.py`, both fail: the first at `assert not service._ready.cancelled()`, the second with `CancelledError`. With the fix, both pass.
+- With dev's `service.py`, all three fail; with the fix, all three pass.
 
 **Runs (macOS, scratch-profile runner):**
 - `Tests/Plugins` at -n 4: 1297 passed, 4 failed. Three of the four are dev reds that #4109 fixes. The fourth, `test_mcp_initialization.py::test_owned_result_currentness_after_required_post_join[definition]`, passed 4 of 4 serially with the new tests, and flakes on dev's service too under EPERM.
 - The six size-matrix nodes, with TASK-45973's re-pinned destination tables from `arch/bl-wlui-rest` laid over this tree, passed 6 of 6 in each of 5 serial runs.
 - One early run logged a "never retrieved" start failure, from a `_call` waiter abandoned at teardown; the retrieval callback was added after it. The last 3 runs logged none.
 
-**Open:** AC #3 also needs a Linux run of those six nodes. Not done yet, so the task stays In Progress.
+**Linux (ubuntu:24.04 aarch64 container, Python 3.12.3, CI-like install, network off; run by another session on 3bf4521fd2):** the six nodes, serial, with the same two test files.
+- With the fix: 18 of 18 at load 1 to 2, and 6 of 6 in two more runs at load 26 to 28, with no `aclose` frame in any log.
+- Plain dev 02768d14b8: 1 of 18; all 17 failures were `CancelledError`.
+
+That run also found the platform refusal behind the test split above. The commit after it changes only the test file.
 <!-- SECTION:NOTES:END -->

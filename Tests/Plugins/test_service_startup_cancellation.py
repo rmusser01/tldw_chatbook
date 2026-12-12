@@ -6,16 +6,15 @@ import threading
 
 import pytest
 
+from Tests.Plugins.platform_support import managed_runtime
 
-@pytest.mark.asyncio
-async def test_a_cancelled_startup_waiter_leaves_readiness_and_close_intact(
-    tmp_path, monkeypatch
-):
+
+def _held_service(tmp_path, monkeypatch, entered, release):
+    """A service whose worker start waits at the runtime-owner acquisition."""
     from tldw_chatbook.Plugins import runtime_owner
     from tldw_chatbook.Plugins.authority_store import FilePluginMarkerStore
     from tldw_chatbook.Plugins.service import PluginService
 
-    entered, release = threading.Event(), threading.Event()
     original = runtime_owner.PluginRuntimeOwner.try_acquire
 
     def held(self):
@@ -24,20 +23,48 @@ async def test_a_cancelled_startup_waiter_leaves_readiness_and_close_intact(
         return original(self)
 
     monkeypatch.setattr(runtime_owner.PluginRuntimeOwner, "try_acquire", held)
-    service = PluginService(
+    return PluginService(
         tmp_path / "profile",
         workspace_lookup=lambda _: None,
         marker_store_factory=lambda _: FilePluginMarkerStore(tmp_path / "marker"),
         accept_reduced_protection=True,
     )
+
+
+async def _cancel_a_startup_waiter(service, entered):
+    waiter = asyncio.create_task(service._call(lambda: None))
+    assert await asyncio.to_thread(entered.wait, 5), "the worker never started"
+    waiter.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await waiter
+
+
+@pytest.mark.asyncio
+async def test_a_cancelled_startup_waiter_leaves_readiness_and_close_intact(
+    tmp_path, monkeypatch
+):
+    entered, release = threading.Event(), threading.Event()
+    service = _held_service(tmp_path, monkeypatch, entered, release)
     try:
-        waiter = asyncio.create_task(service._call(lambda: None))
-        assert await asyncio.to_thread(entered.wait, 5), "the worker never started"
-        waiter.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await waiter
+        await _cancel_a_startup_waiter(service, entered)
         # One caller's cancellation must not reach the future every caller shares.
         assert not service._ready.cancelled()
+    finally:
+        release.set()
+    # The start settles on its own (it is refused off qualified platforms).
+    await asyncio.to_thread(service._ready.exception, 5)
+    await asyncio.wait_for(service.aclose(), 10)
+
+
+@managed_runtime
+@pytest.mark.asyncio
+async def test_after_a_cancelled_startup_waiter_the_next_call_runs(
+    tmp_path, monkeypatch
+):
+    entered, release = threading.Event(), threading.Event()
+    service = _held_service(tmp_path, monkeypatch, entered, release)
+    try:
+        await _cancel_a_startup_waiter(service, entered)
     finally:
         release.set()
     assert await asyncio.wait_for(service._call(lambda: "ready"), 10) == "ready"
