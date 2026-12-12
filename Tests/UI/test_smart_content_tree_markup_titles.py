@@ -5,8 +5,9 @@ Textual's ``Tree.process_label`` runs every ``str`` label through Rich's
 (``[/b]``) raised ``MarkupError`` while the tree was populated, and a title
 carrying ``[tag]`` text silently lost it from the label. These tests mount the
 real widget, let its mount-time worker load the content, paint the tree, and
-drive the real Select All / Select None buttons, which relabel every row with
-the selection check mark.
+drive the real Select All / Select None / Invert buttons, which relabel every
+row with the selection check mark, and a search, whose rebuild re-marks the
+selected rows that survive the filter.
 """
 
 from __future__ import annotations
@@ -16,7 +17,7 @@ import asyncio
 import pytest
 from textual.app import App, ComposeResult
 from textual.containers import Container
-from textual.widgets import Tree
+from textual.widgets import Input, Tree
 
 # Collection-time import of the app (Tests/UI RecoveryRequired at setup); see
 # Tests/UI/test_smart_content_tree_perf.py for the same pattern.
@@ -74,6 +75,18 @@ async def _wait_for_rows(pilot, tree: SmartContentTree, count: int) -> None:
             )
 
 
+async def _settle_search(pilot, tree: SmartContentTree, query: str) -> None:
+    """Type ``query`` into the search box and wait out the debounced filter."""
+    tree.query_one("#content-search", Input).value = query
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + 5.0
+    while tree.search_query != query.lower() or tree._search_debounce_timer:
+        await pilot.pause(0.05)
+        if loop.time() > deadline:
+            raise TimeoutError(f"search {query!r} never applied")
+    await pilot.pause()
+
+
 def _painted_labels(tree: SmartContentTree) -> dict[str, str]:
     """Plain text of every content row the Tree has laid out, by item id."""
     widget = tree.query_one("#content-tree", Tree)
@@ -129,3 +142,29 @@ async def test_markup_shaped_titles_render_literally_and_survive_selection(items
         await pilot.pause()
         assert _painted_labels(tree) == expected
         assert tree.selected_count == 0
+
+        # Invert selects every (unselected) row through the same relabel.
+        await pilot.click("#select-invert")
+        await pilot.pause()
+        selected = {item_id: f"✓ {label}" for item_id, label in expected.items()}
+        assert _painted_labels(tree) == selected
+        assert tree.selected_count == len(items)
+
+        # A search rebuilds the rows and re-marks the selected survivors
+        # (_render_filtered_content -> _mark_node_selected). The query is
+        # itself markup-shaped and matches by title or subtitle text.
+        await _settle_search(pilot, tree, "[tag]")
+        matching = {
+            item.id
+            for item in items
+            if "[tag]" in f"{item.title} {item.subtitle or ''}".lower()
+        }
+        assert matching and matching != set(expected)
+        assert _painted_labels(tree) == {
+            item_id: label for item_id, label in selected.items() if item_id in matching
+        }
+
+        # Clearing the search re-marks every row; selection survived the filter.
+        await _settle_search(pilot, tree, "")
+        assert _painted_labels(tree) == selected
+        assert tree.selected_count == len(items)
