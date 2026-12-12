@@ -1242,7 +1242,10 @@ _BUDGETS: dict[str, int] = {
     # same rule): 2204 -> 2233 (+29). A same-text history fill leaves an
     # in-flight run alone (no second bill), and the deferred landing on Run
     # yields to a newer focus.
-    "tldw_chatbook/UI/Library_Modules/library_rag_search_controller.py": 2233,
+    # 2026-12-11, TASK-34000.34 L-27 fix round 2 (owner decision 2026-10-04,
+    # same rule): 2233 -> 2240 (+7). Typing and the history fill judge a
+    # change by the question Run would send (library_rag_query_changes_run).
+    "tldw_chatbook/UI/Library_Modules/library_rag_search_controller.py": 2240,
     "tldw_chatbook/UI/Library_Modules/library_skill_import_controller.py": 805,
     # 2026-09-25, TASK-32954 (built-in skills): +3 lines threading the
     # Library-only `include_disabled_builtins` flag through the browse read so

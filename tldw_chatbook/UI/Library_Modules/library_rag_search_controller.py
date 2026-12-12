@@ -359,6 +359,7 @@ from ...Library.library_rag_state import (
     LIBRARY_RAG_USE_IN_CONSOLE_LOCKED_NOTICE,
     LibraryRagPanelState,
     library_rag_history_row_fills,
+    library_rag_query_changes_run,
     library_rag_scope_summary,
     update_search_history,
 )
@@ -901,8 +902,12 @@ class LibraryRagSearchController:
         self._patch_sibling_library_search_input("#library-search-input", event.value)
         if event.value == self._library_rag_query:
             return
+        changes_run = library_rag_query_changes_run(self._library_rag_query, event.value)
         self._library_rag_query = event.value
-        self._reset_library_rag_in_flight_status()
+        if changes_run:
+            # TASK-34000.34 L-27 fix round 2: a whitespace-only edit leaves
+            # the question Run sends -- and any run of it in flight -- as is.
+            self._reset_library_rag_in_flight_status()
         await self._refresh_search_rag_panel_state_widgets(
             include_results_and_history=False
         )
@@ -1052,7 +1057,9 @@ class LibraryRagSearchController:
         if index is None or index >= len(self._library_search_history):
             return
         query = self._library_search_history[index]
-        text_changed = query != self._library_rag_query
+        # The question Run would send, not the raw box text (fix round 2):
+        # the shared rule typing uses, see `library_rag_query_changes_run`.
+        text_changed = library_rag_query_changes_run(self._library_rag_query, query)
         self._library_rag_query = query
         # Repopulate the visible query input too -- otherwise it keeps
         # whatever text (or blank) it held before the history row was
@@ -1091,9 +1098,9 @@ class LibraryRagSearchController:
         own reason is shown, as an attempted run said before (R1).
 
         Args:
-            text_changed: Whether the entry differs from the query box's
-                text. Only a change resets an in-flight run's status, as
-                typing does (B5's equal-value guard). The likeliest row is
+            text_changed: Whether the entry changes the question Run would
+                send (`library_rag_query_changes_run`). Only a change resets
+                an in-flight run's status, as typing does. The likeliest row is
                 the question being answered (Run puts it first), and a reset
                 there re-opened Run while the provider call went on, so one
                 more Enter billed again (fix round 1, I1).

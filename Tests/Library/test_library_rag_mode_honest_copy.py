@@ -173,3 +173,24 @@ def test_history_copy_follows_the_gate_the_fill_leaves_behind():
         masked = LibraryRagQueryState.from_values(query="", **ready, **blocker)
         assert masked.run_action.disabled_reason == "Enter a question or search query."
         assert masked.answer_target == "", blocker
+
+
+@pytest.mark.parametrize(
+    ("current", "new", "changes"),
+    [
+        ("alpha", "alpha", False),
+        ("alpha", "alpha ", False),
+        ("alpha", "  alpha", False),
+        ("alpha  beta", "alpha beta", False),
+        ("", "   ", False),
+        ("alpha", "beta", True),
+        ("alpha", "", True),
+    ],
+)
+def test_query_text_change_is_judged_by_what_run_would_send(current, new, changes):
+    """Fix round 2 (TASK-34000.34 L-27 I1): Run sends the collapsed query, so
+    a whitespace-only difference is not a new question. The history fill and
+    typing both ask this before resetting an in-flight run."""
+    from tldw_chatbook.Library.library_rag_state import library_rag_query_changes_run
+
+    assert library_rag_query_changes_run(current, new) is changes

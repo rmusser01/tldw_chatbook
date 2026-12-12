@@ -378,6 +378,26 @@ def searching_status_line(source_types: Sequence[str]) -> str:
     return f"searching · {labels}…" if labels else "searching…"
 
 
+def library_rag_query_changes_run(current: Any, new: Any) -> bool:
+    """Return whether new query box text changes the question Run would send.
+
+    TASK-34000.34 L-27 fix round 2: Run sends the sanitized, whitespace-
+    collapsed query (`LibraryRagQueryState.query`), the same form an
+    outcome's staleness check compares, so "alpha " and "  alpha" are the
+    question "alpha". Typing and the Recent searches fill both ask this
+    before they reset an in-flight run; a raw comparison re-opened Run on
+    the question being answered, and one more Enter billed it again.
+
+    Args:
+        current: The query box text now.
+        new: The text replacing it.
+
+    Returns:
+        `True` when the two send different questions.
+    """
+    return _sanitize_query(new)[0] != _sanitize_query(current)[0]
+
+
 def library_rag_history_row_fills(mode: Any) -> bool:
     """Return whether a Recent searches row fills the query instead of running.
 

@@ -433,9 +433,12 @@ async def _expand_history_while_busy(screen, pilot):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "asked", ["alpha", "alpha ", "  alpha"], ids=["exact", "trailing", "leading"]
+)
 @pytest.mark.parametrize("route", ["keyboard", "mouse"])
 async def test_selecting_the_question_being_answered_keeps_the_run_in_flight(
-    monkeypatch, route
+    monkeypatch, route, asked
 ):
     """Fix round 1, I1 (TASK-34000.34 L-27). Run records its query at the top
     of Recent searches, so `history-0` IS the question being answered.
@@ -443,7 +446,10 @@ async def test_selecting_the_question_being_answered_keeps_the_run_in_flight(
     would not (B5) -- it must not reset the in-flight state: Run stays
     "Answering…" and disabled, the "Asking openai…" line stays, focus lands
     on the query box, and the Enter that follows dispatches nothing. On
-    c0afae9046 the reset re-enabled Run, so one more Enter billed again."""
+    c0afae9046 the reset re-enabled Run, so one more Enter billed again.
+    Fix round 2: the box may hold the question with extra whitespace
+    ("alpha ", "  alpha"); Run sends it collapsed, so it is still the
+    question being answered (67d7cd322b compared raw text and reset)."""
     from tldw_chatbook.Library.library_rag_state import LIBRARY_RAG_ANSWERING_LABEL
 
     host, app, service, _answers = _host("textual-dark")
@@ -463,6 +469,12 @@ async def test_selecting_the_question_being_answered_keeps_the_run_in_flight(
         assert screen._rag_search_state.history == ("alpha",)
         field = screen.query_one("#library-rag-query-input", Input)
         run = screen.query_one("#library-rag-run-query", Button)
+        field.value = asked
+        await _wait_until(
+            pilot,
+            lambda: screen._rag_search_state.query == asked,
+            f"the box never held {asked!r}",
+        )
         try:
             chat.release_event.clear()  # hold the next answer in flight
             field.focus()
@@ -526,6 +538,61 @@ async def test_selecting_the_question_being_answered_keeps_the_run_in_flight(
         assert (len(service.calls), len(chat.calls)) == (2, 2)
         assert screen._rag_search_state.answer is not None
         assert not run.disabled
+
+
+@pytest.mark.asyncio
+async def test_typing_whitespace_mid_answer_keeps_the_run_in_flight(monkeypatch):
+    """Fix round 2 (TASK-34000.34 L-27 I1): typing asks the same helper as
+    the history fill. A space added to the question being answered leaves
+    what Run sends unchanged, so the in-flight run keeps its gate: Run stays
+    "Answering…" and the Enter that follows dispatches nothing."""
+    from tldw_chatbook.Library.library_rag_state import LIBRARY_RAG_ANSWERING_LABEL
+
+    host, app, service, _answers = _host("textual-dark")
+    chat = RecordingAnswerChat(gated=True)
+    app.library_rag_answer_chat = chat
+    async with host.run_test(size=(170, 48)) as pilot:
+        screen = _active_library_screen(host)
+        await _open(screen, pilot)
+        screen.query_one("#library-rag-mode-toggle", Button).focus()
+        await pilot.press("enter")
+        await _settle(screen, pilot)
+        field = screen.query_one("#library-rag-query-input", Input)
+        run = screen.query_one("#library-rag-run-query", Button)
+        field.value = "alpha"
+        await _wait_for_library_rag_query_ready(screen, pilot, "alpha")
+        try:
+            field.focus()
+            await pilot.pause()
+            await pilot.press("enter")
+            await _wait_until(
+                pilot,
+                lambda: len(chat.calls) == 1
+                and str(run.label) == LIBRARY_RAG_ANSWERING_LABEL,
+                "the answer never went in flight",
+            )
+            assert screen.focused is field
+            await pilot.press("end", "space")
+            await _wait_until(
+                pilot,
+                lambda: screen._rag_search_state.query == "alpha ",
+                "the space never reached the query",
+            )
+            for _ in range(5):
+                await pilot.pause(0.02)
+            assert run.disabled and str(run.label) == LIBRARY_RAG_ANSWERING_LABEL
+            assert screen._rag_search_state.answer_in_flight
+            calls = (len(service.calls), len(chat.calls))
+            assert calls == (1, 1)
+            await pilot.press("enter")  # refused: the same question is in flight
+            for _ in range(10):
+                await pilot.pause(0.02)
+            assert (len(service.calls), len(chat.calls)) == calls
+        finally:
+            chat.release_event.set()
+        await _settle(screen, pilot)
+        assert (len(service.calls), len(chat.calls)) == (1, 1)
+        assert screen._rag_search_state.answer is not None
 
 
 @pytest.mark.asyncio
