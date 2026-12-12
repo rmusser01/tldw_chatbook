@@ -1034,6 +1034,12 @@ class MCPPermissionStore:
         ``load()``'s permissive in-memory fallback but must never back up,
         create, normalize on disk, or otherwise alter a policy file.
         """
+        from .recovery_activation import readable
+
+        if not readable(self, "mcp.permissions"):
+            # TASK-46190: the same view as load(): a store still awaiting its
+            # recovery review shows defaults, never the unreviewed policy.
+            return _fresh_payload()
         try:
             with mcp_sources.reader(self) as handle:
                 raw_text = handle.read()
