@@ -6,7 +6,7 @@ title: >-
 status: Done
 assignee: []
 created_date: '2026-08-24 00:12'
-updated_date: '2026-08-24 01:45'
+updated_date: '2026-12-12 01:46'
 labels:
   - performance
   - console
@@ -39,7 +39,8 @@ Discovered while implementing TASK-21121. `ConsoleChatStore.restore_state` clear
 
 <!-- SECTION:NOTES:BEGIN -->
 - Still present on dev 647f3e6484: `restore_state` cleared ~40 caches but never `_tool_markers_by_session`, and no commit on dev ever added that clear.
-- Fix: one line, `self._tool_markers_by_session.clear()`, next to `self._nodes_by_session.clear()` in `_restore_state_with_fenced_trace_settlements` (`tldw_chatbook/Chat/console_chat_store.py`). Restore inputs never carry markers (`_ingest_linear_messages` skips TOOL rows), so nothing from the new snapshot is lost. It also fixes an anchored marker coming back when the restored transcript reuses its anchor's message id, which the description assumed could not happen. Production no longer calls `ConsoleChatStore.restore_state` on tab switches (task-15860, `chat_screen._restore_native_console_state`), so live agent traces are not affected.
+- Fix: one line, `self._tool_markers_by_session.clear()`, next to `self._nodes_by_session.clear()` in `_restore_state_with_fenced_trace_settlements` (`tldw_chatbook/Chat/console_chat_store.py`). Restore inputs do not carry markers in practice (the `_ingest_linear_messages` docstring says so); the code tolerates a TOOL row, indexing it but never registering it as a tree node, and the recompute drops it either way. The clear only touches the registry, which the restore path never fills from the snapshot, so it drops nothing from the new snapshot. It also fixes an anchored marker coming back when the restored transcript reuses its anchor's message id, which the description assumed could not happen. Production no longer calls `ConsoleChatStore.restore_state` on tab switches (task-15860, `chat_screen._restore_native_console_state`), so live agent traces are not affected.
+- Left alone: `_pending_trajectory_tool_rows` holds trajectory payloads captured from TOOL markers appended while their anchor was still streaming, keyed by the anchor's native id, plus an `__unanchored__` bucket whose entries carry their session id. `restore_state` does not clear it, as it does not clear the rest of the trajectory state (`_trajectory_timing`, `_trajectory_written_ids`, `_pending_trajectory_event_rows`); `close_session` drops a session's entries. It is persistence state, not a view, so AC#1 holds. Should restore drop it? Probably, for the same reason as the markers: a restored message that reused a pending anchor's native id and then persisted would flush the replaced state's payloads under its own id (the `__unanchored__` bucket is never flushed, only dropped). That changes what reaches the trajectory table, and no production caller of `ConsoleChatStore.restore_state` exists, so it is out of scope here.
 - Placement: PR #4103 adds lines after `self._sessions.clear()` and PR #3839 adds lines at the end of the same function; this line is ~35 lines from either hunk. #3610, #3636, #3863 and #4071 do not touch the function.
 - Size ratchet: `console_chat_store.py` was exactly at its row (22,418); the row moves to 22,419 with a comment, per the owner rule of raising by the change's own lines.
 - Test: `Tests/Chat/test_console_chat_store_tree.py::test_restore_state_drops_replaced_tool_markers_for_a_reused_session_id` (real store, no mocks). On dev's store: fails, the restored view is the leading anchor-None marker, `q`, then the anchored marker. With the fix: passes.
