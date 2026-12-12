@@ -814,7 +814,13 @@ class ConsoleRunInspector(RecomposeCaptureGuard, Vertical):
                 id="console-inspector-dictionaries-heading",
                 classes="console-inspector-group-heading destination-section",
             )
-            body = []
+            body = [
+                Static(
+                    "Linked rules may change your message. Card copies alone are inactive.",
+                    classes="console-inspector-row",
+                    markup=False,
+                )
+            ]
             for entry in dict_rows:
                 body.append(
                     Static(
@@ -850,7 +856,13 @@ class ConsoleRunInspector(RecomposeCaptureGuard, Vertical):
                 id="console-inspector-worldbooks-heading",
                 classes="console-inspector-group-heading destination-section",
             )
-            body = []
+            body = [
+                Static(
+                    "Linked facts depend on keywords and budget. Card copies alone are inactive.",
+                    classes="console-inspector-row",
+                    markup=False,
+                )
+            ]
             for entry in world_book_rows:
                 body.append(
                     Static(

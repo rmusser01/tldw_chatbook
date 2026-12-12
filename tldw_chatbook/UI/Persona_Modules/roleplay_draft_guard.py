@@ -34,6 +34,12 @@ from ...Widgets.Persona_Widgets.persona_profile_editor_widget import (
 from ...Widgets.Persona_Widgets.personas_character_editor_widget import (
     PersonasCharacterEditorWidget,
 )
+from ...Widgets.Persona_Widgets.personas_dictionary_detail import (
+    DictionarySettingsSaveRequested,
+)
+from ...Widgets.Persona_Widgets.personas_lore_detail import (
+    LoreBookSettingsSaveRequested,
+)
 from ..Navigation.character_conversation_navigation import (
     RoleplayDraftNavigationDialog,
     RoleplayDraftRecoveryDialog,
@@ -104,7 +110,9 @@ async def confirm_roleplay_drafts(screen: PersonasScreen, ask: AskPrompt) -> boo
         )
     )
     try:
-        choice = await ask(RoleplayDraftNavigationDialog(domains))
+        dialog = RoleplayDraftNavigationDialog(domains)
+        dialog.item_name = screen.state.selected_entity_name or "New item"
+        choice = await ask(dialog)
     except Exception:  # noqa: BLE001 - broken presentation fails closed
         logger.opt(exception=True).warning(
             "Could not present aggregate Roleplay navigation guard"
@@ -131,11 +139,22 @@ async def confirm_roleplay_drafts(screen: PersonasScreen, ask: AskPrompt) -> boo
             *screen.query(PersonaProfileEditorWidget),
         ):
             editor.discard_unsaved_form()
+        detail = screen._selected_settings_detail()
+        if detail is not None:
+            detail.discard_settings()
         screen.state.has_unsaved_changes = False
         return not roleplay_has_unsaved_work(
             screen._aggregate_roleplay_draft_snapshot()
         )
     return False
+
+
+def _form_domain(screen: PersonasScreen) -> str:
+    return {
+        "personas": "Persona form",
+        "dictionaries": "dictionary settings",
+        "lore": "lore settings",
+    }.get(screen.state.active_mode, "character form")
 
 
 async def _save_aggregate_roleplay_drafts(
@@ -144,9 +163,7 @@ async def _save_aggregate_roleplay_drafts(
     """Save each incumbent owner and return exact domains still failing."""
 
     failures: list[str] = []
-    form_domain = (
-        "Persona form" if screen.state.active_mode == "personas" else "character form"
-    )
+    form_domain = _form_domain(screen)
     character_visual = screen._visual_identity_authoring
     if snapshot.character_visual_dirty and character_visual is not None:
         try:
@@ -166,7 +183,22 @@ async def _save_aggregate_roleplay_drafts(
             except Exception:  # noqa: BLE001
                 if "Persona visuals" not in failures:
                     failures.append("Persona visuals")
-    if snapshot.form_dirty:
+    detail = screen._selected_settings_detail()
+    if snapshot.form_dirty and detail is not None:
+        try:
+            if screen.state.selected_entity_kind == "lore":
+                screen._handle_lore_settings_save(
+                    LoreBookSettingsSaveRequested(detail.settings_payload())
+                )
+                await _await_roleplay_save_owners(screen)
+            else:
+                await screen._handle_dictionary_settings_save(
+                    DictionarySettingsSaveRequested(detail.settings_payload())
+                )
+        except Exception:  # noqa: BLE001 - keep the draft on failure
+            logger.opt(exception=True).warning("Could not save {}", form_domain)
+            failures.append(form_domain)
+    elif snapshot.form_dirty:
         try:
             prior_owners = (
                 screen._character_save_worker_handle,
@@ -211,6 +243,11 @@ async def _await_roleplay_save_owners(screen: PersonasScreen) -> None:
     ):
         if worker is not None:
             waits.append(worker.wait())
+    if screen._lore_settings_save_in_flight():
+        waits.append(screen._lore_settings_save_worker_handle.wait())
+    dictionary_save = screen._dictionary_settings_save_completion
+    if dictionary_save is not None:
+        waits.append(asyncio.shield(dictionary_save))
     completion = screen._profile_save_completion
     if completion is not None and not completion.done():
         waits.append(asyncio.shield(completion))
@@ -232,6 +269,6 @@ def _aggregate_roleplay_dirty_domains(
     """Name the mounted form owner while preserving stable visual labels."""
 
     domains = list(snapshot.dirty_domains)
-    if screen.state.active_mode == "personas" and "character form" in domains:
-        domains[domains.index("character form")] = "Persona form"
+    if "character form" in domains:
+        domains[domains.index("character form")] = _form_domain(screen)
     return tuple(domains)

@@ -406,6 +406,33 @@ class PersonasCharacterEditorWidget(Container):
             classes="destination-section",
         )
         with VerticalScroll(id="personas-char-editor-body"):
+            with Vertical(classes="ds-field-row"):
+                yield Label("Name (required)")
+                yield Input(
+                    id="personas-char-editor-name", placeholder="Character name"
+                )
+            with Vertical(classes="ds-field-row"):
+                with Horizontal(classes="ds-field-label-row"):
+                    yield Label("Description")
+                    gen = Button(
+                        GENERATE_BUTTON_LABEL,
+                        id="personas-char-editor-generate-description",
+                        classes="console-action-subdued personas-generate-button",
+                    )
+                    gen.tooltip = "Generate this field with the Console's model"
+                    yield gen
+                yield TextArea(id="personas-char-editor-description")
+            with Vertical(classes="ds-field-row"):
+                with Horizontal(classes="ds-field-label-row"):
+                    yield Label("First message")
+                    gen = Button(
+                        GENERATE_BUTTON_LABEL,
+                        id="personas-char-editor-generate-first-message",
+                        classes="console-action-subdued personas-generate-button",
+                    )
+                    gen.tooltip = "Generate this field with the Console's model"
+                    yield gen
+                yield TextArea(id="personas-char-editor-first-message")
             with Horizontal(id="personas-char-editor-generate-toolbar"):
                 context_toggle = Button(
                     _CONTEXT_MODE_LABELS["whole_character"],
@@ -439,7 +466,7 @@ class PersonasCharacterEditorWidget(Container):
                     id="personas-char-editor-concept-cancel",
                     classes="console-action-subdued",
                 )
-            # Preview lives ABOVE the fields and is always in view: generated
+            # Preview stays beside the generation toolbar: generated
             # text is proposed, never written over the author's own words until
             # they accept it.
             with Vertical(id="personas-char-editor-generate-preview"):
@@ -465,33 +492,6 @@ class PersonasCharacterEditorWidget(Container):
                         id="personas-char-editor-generate-discard",
                         classes="console-action-subdued",
                     )
-            with Vertical(classes="ds-field-row"):
-                yield Label("Name")
-                yield Input(
-                    id="personas-char-editor-name", placeholder="Character name"
-                )
-            with Vertical(classes="ds-field-row"):
-                with Horizontal(classes="ds-field-label-row"):
-                    yield Label("First message")
-                    gen = Button(
-                        GENERATE_BUTTON_LABEL,
-                        id="personas-char-editor-generate-first-message",
-                        classes="console-action-subdued personas-generate-button",
-                    )
-                    gen.tooltip = "Generate this field with the Console's model"
-                    yield gen
-                yield TextArea(id="personas-char-editor-first-message")
-            with Vertical(classes="ds-field-row"):
-                with Horizontal(classes="ds-field-label-row"):
-                    yield Label("Description")
-                    gen = Button(
-                        GENERATE_BUTTON_LABEL,
-                        id="personas-char-editor-generate-description",
-                        classes="console-action-subdued personas-generate-button",
-                    )
-                    gen.tooltip = "Generate this field with the Console's model"
-                    yield gen
-                yield TextArea(id="personas-char-editor-description")
             with Vertical(classes="ds-field-row"):
                 with Horizontal(classes="ds-field-label-row"):
                     yield Label("Personality")
@@ -1544,7 +1544,11 @@ class PersonasCharacterEditorWidget(Container):
         """
         validation = self.query_one("#personas-char-editor-validation", Static)
         if errors:
-            validation.update("Validation errors:\n" + "\n".join(errors))
+            validation.update("Validation errors:\n" + "\n".join(
+                "Character name: required. Enter a name to save."
+                if error in {"personas-char-editor-name: required", "name: required"}
+                else error for error in errors
+            ))
         else:
             validation.update("")
 
@@ -2011,8 +2015,11 @@ class PersonasCharacterEditorWidget(Container):
         # untouched blank form (clicking Save with nothing else edited must
         # still block + mark the offending field).
         self._user_touched = True
-        if any(level == "error" for _fid, _msg, level in self._run_validation()):
-            return
+        for field_id, _message, level in self._run_validation():
+            if level == "error":
+                if field_id == "personas-char-editor-name":
+                    self.query_one("#personas-char-editor-name", Input).focus()
+                return
         self.post_message(
             CharacterSaveRequested(
                 self.get_character_data(), submitted_snapshot=self._form_snapshot()

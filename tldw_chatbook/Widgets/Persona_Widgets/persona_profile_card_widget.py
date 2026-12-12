@@ -57,7 +57,7 @@ class PersonaProfileCardWidget(Container):
     _FIELD_ROWS: tuple[tuple[str, str], ...] = (
         ("Name", "personas-card-name"),
         ("Description", "personas-card-description"),
-        ("System prompt", "personas-card-system-prompt"),
+        ("Instructions for the AI", "personas-card-system-prompt"),
     )
 
     def __init__(self, **kwargs) -> None:
@@ -67,12 +67,6 @@ class PersonaProfileCardWidget(Container):
 
     def compose(self) -> ComposeResult:
         yield Static("Persona Profile", classes="destination-section")
-        with VerticalScroll(id="personas-card-body"):
-            # markup=False: these Statics render profile content, which must
-            # display literally (an unmatched [/tag] would raise MarkupError at
-            # render time with markup enabled).
-            for _label, dom_id in self._FIELD_ROWS:
-                yield Static("", id=dom_id, classes="ds-field-row", markup=False)
         with Horizontal(classes="ds-toolbar"):
             yield Button(
                 "Edit",
@@ -80,6 +74,16 @@ class PersonaProfileCardWidget(Container):
                 disabled=True,
                 classes="console-action-secondary",
             )
+        with VerticalScroll(id="personas-card-body"):
+            yield Static(
+                "AI profile. Set your own name in Console settings.",
+                classes="destination-purpose",
+            )
+            # markup=False: these Statics render profile content, which must
+            # display literally (an unmatched [/tag] would raise MarkupError at
+            # render time with markup enabled).
+            for _label, dom_id in self._FIELD_ROWS:
+                yield Static("", id=dom_id, classes="ds-field-row", markup=False)
 
     def show_persona(self, data: Dict[str, Any]) -> None:
         self._persona_id = str(data.get("id", "")) or None

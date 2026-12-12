@@ -8,6 +8,7 @@ ADRs explain why significant architectural decisions were made. Backlog tasks, S
 
 | ADR | Status | Decision |
 | --- | --- | --- |
+| [ADR-404](404-roleplay-task-actions-and-scope.md) | Accepted | Roleplay task actions and conversation scope. |
 | [ADR-401](401-converge-native-sync-schema-histories.md) | Accepted | Recognize both installed Notes and Chat histories before native upgrade or detached restore. |
 | [ADR-377](377-production-sync-owner-transactions.md) | Accepted | Product-store ownership for two-way Sync v2. |
 | [ADR-378](378-native-chat-attachments-and-managed-media-originals.md) | Proposed | Native Chat attachments and managed Library Media originals. |

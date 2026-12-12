@@ -33,7 +33,7 @@ PREVIEW_MESSAGE_MAX_CHARS = 4000
 #: The toggle's label states the payoff (task-2234) - what you get and that
 #: it costs nothing - rather than the feature name. The ▸/▾ glyph still
 #: tracks expand state.
-PREVIEW_TOGGLE_LABEL = "Try a test chat (nothing saved)"
+PREVIEW_TOGGLE_LABEL = "Test chat (not saved)"
 
 #: Neutral speaker labels used before and after a character is seeded.
 _DEFAULT_CHARACTER_LABEL = "character"

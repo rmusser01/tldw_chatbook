@@ -690,9 +690,13 @@ def fake_dict_service(mock_app_instance):
 def stub_characters(monkeypatch):
     import tldw_chatbook.UI.CCP_Modules.ccp_character_handler as character_handler_module
 
-    monkeypatch.setattr(character_handler_module, "fetch_all_characters", lambda _db: [])
     monkeypatch.setattr(
-        character_handler_module, "fetch_character_by_id", lambda _db, character_id: None
+        character_handler_module, "fetch_all_characters", lambda _db: []
+    )
+    monkeypatch.setattr(
+        character_handler_module,
+        "fetch_character_by_id",
+        lambda _db, character_id: None,
     )
     patch_character_paging(monkeypatch)
 
@@ -1252,6 +1256,8 @@ class TestDictionaryEntries:
             assert "whole number" in error.lower()
 
 
+# The styled screen imports config during collection and reads it on mount.
+@pytest.mark.bootstrap_profile
 class TestDictionarySettings:
     async def _select_first(self, pilot, screen):
         await select_roleplay_item(pilot, screen, index=0)
@@ -1310,6 +1316,32 @@ class TestDictionarySettings:
             assert screen.state.has_unsaved_changes is True
             # Roleplay frame B1: the header's unsaved chip (spec R24).
             assert screen.query_one("#personas-header-unsaved").display is True
+
+    @pytest.mark.parametrize("decision", ["save", "discard"])
+    async def test_dictionary_settings_navigation_veto(
+        self, mock_app_instance, stub_characters, fake_dict_service, decision
+    ):
+        from tldw_chatbook.UI.Persona_Modules.roleplay_draft_guard import (
+            confirm_roleplay_drafts,
+        )
+
+        app = PersonasTestApp(mock_app_instance)
+        async with app.run_test() as pilot:
+            screen = await _enter_dictionaries(pilot)
+            await self._select_first(pilot, screen)
+            name = screen.query_one("#personas-dict-name", Input)
+            original = name.value
+            name.value = "Harbor terms"
+            await pilot.pause()
+
+            async def choose(_dialog):
+                return decision
+
+            assert await confirm_roleplay_drafts(screen, choose)
+            await pilot.pause()
+            expected = "Harbor terms" if decision == "save" else original
+            assert name.value == fake_dict_service.records[1]["name"] == expected
+            assert screen._aggregate_roleplay_draft_snapshot().is_clean
 
     async def test_reverting_edit_clears_dirty_flag(
         self, mock_app_instance, stub_characters, fake_dict_service
@@ -1491,19 +1523,19 @@ class TestDictionaryNewDuplicate:
                 ),
                 None,
             )
-            assert copy_rec is not None, (
-                "Duplicate dictionary should exist despite strategy update failure"
-            )
+            assert (
+                copy_rec is not None
+            ), "Duplicate dictionary should exist despite strategy update failure"
 
             # Verify its strategy is still default (update failed, so strategy wasn't changed)
-            assert copy_rec["strategy"] == "sorted_evenly", (
-                f"Strategy should remain default after failed update, but got {copy_rec['strategy']}"
-            )
+            assert (
+                copy_rec["strategy"] == "sorted_evenly"
+            ), f"Strategy should remain default after failed update, but got {copy_rec['strategy']}"
 
             # Verify the screen selected the new copy (not orphaned)
-            assert screen.state.selected_entity_name == "Medical Abbrev (copy)", (
-                f"Screen should have selected the copy despite update failure, but selected {screen.state.selected_entity_name}"
-            )
+            assert (
+                screen.state.selected_entity_name == "Medical Abbrev (copy)"
+            ), f"Screen should have selected the copy despite update failure, but selected {screen.state.selected_entity_name}"
 
 
 class TestDictionaryToggleDelete:
@@ -1726,6 +1758,7 @@ class TestDictionaryTryIt:
             status = screen.query_one("#personas-dict-tryit-status", Static)
             assert "No differences" in str(status.renderable)
 
+    @pytest.mark.bootstrap_profile
     async def test_preview_pane_swapped_by_mode(
         self, mock_app_instance, stub_characters, fake_dict_service
     ):
@@ -1743,7 +1776,11 @@ class TestDictionaryTryIt:
             assert screen.query_one(PersonasPreviewPane).display is True
             await pilot.click("#personas-mode-dictionaries")
             await pilot.pause()
+            assert screen.query_one(PersonasDictionaryTryItWidget).display is False
+            assert await pilot.click("#personas-sample-toggle")
+            await pilot.pause()
             assert screen.query_one(PersonasDictionaryTryItWidget).display is True
+            assert not screen.query_one("#personas-detail-stack").display
             assert screen.query_one(PersonasPreviewPane).display is False
             await pilot.click("#personas-mode-characters")
             await pilot.pause()

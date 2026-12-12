@@ -1,5 +1,10 @@
 # Lore books — world facts injected on keywords
 
+At 40 rows or fewer, choose **Try a sample** to open the preview and
+**Back to editor** to return. On taller terminals the preview stays
+below the editor. Save settings and entries before testing changes.
+
+
 ## What this screen is for
 
 A lore book (also called a world book) is a bundle of short facts about your
@@ -12,7 +17,7 @@ is too big for one card, or when several conversations share a world.
 
 ## Getting there
 
-Press **Ctrl+4** to open Roleplay & Chat Dictionaries, then click the **Lore**
+Press **Ctrl+4** to open Roleplay, then click the **Lore**
 chip in the mode strip (or press **l** — the mode keys on this screen are the
 single letters **c / p / d / l**, active when focus is outside a text box).
 The line above the rail
@@ -35,8 +40,8 @@ yet, the rail reads "No lore books yet - use New or Import to add one."
 - **Detail** (centre) — three tabs: **Entries**, **Settings**, and
   **Attachments**, plus a status line underneath that reports the result of
   whatever you just did.
-- **Try it — injection preview** (below the tabs) — a sample-text box and a
-  **Run preview** button that shows exactly what this book would inject.
+- **Try it** (below the tabs) — a sample-text box and a
+  **Run preview** button that shows which facts match your sample.
 - **Inspector** (right) — for a lore selection it shows "Type: lore",
   "Console chat is for characters and personas.", and **Duplicate**,
   **Delete** and the Buddy controls; Console handoffs are a
@@ -87,13 +92,21 @@ settings** writes them; a blank name is refused with "A name is required."
 depth" or "Token budget" and it quietly reverts to 3 and 500 with no warning,
 so re-open the tab to check what was actually saved.
 
+If you change settings and then open another item, switch modes, leave
+Roleplay or quit, choose **Stay** to keep editing, **Save and continue**
+to apply changes first, or **Discard and continue** to return to the last
+saved settings. A failed save keeps the draft open for retry. These choices
+cover the settings form. They do not undo entry edits already saved.
+The book's Enabled switch saves immediately.
+
 ### Attachments tab
 
-Attaching a book to a conversation is what makes it fire during real chats.
-Until you do, the tab reads "Not attached to any conversation yet." **Attach
-to conversation…** opens a picker titled "Attach to conversation" with a
-"Search conversations…" box; **Detach** removes the highlighted one.
-Conversations with no title show as "(untitled)".
+For native Console, open **Link to chat…** and select a saved conversation
+in the picker. **Unlink** removes just the selected conversation's link.
+The list reads "No linked chats yet." until you link one. Check this list
+before revising a book. All linked chats can use the new text on later
+turns. Inclusion also depends on the book and entry being enabled, world
+info being on, matching keywords, scan depth and available budget.
 
 ### Try it — injection preview
 
@@ -110,11 +123,9 @@ Type a line of sample dialogue, then click **Run preview** (or press
 - Then one row per fired entry (its keys, a snippet, its priority and token
   cost) and one dim row per near-miss explaining why it did not fire.
 
-The **"Include recent turns (soon)"** switch is deliberately disabled, with
-the tooltip "Scanning recent conversation turns arrives in a later Lore
-cycle." **The preview only ever scans the text you typed into the sample
-box** — never real conversation history — so a book that depends on words
-spoken several turns ago looks quieter here than it is in a live chat.
+**Sample only · no chat history** means that the preview uses just your
+sample text. A real conversation can match earlier turns within the book's
+scan depth. Include an earlier keyword in the sample to check that case.
 
 ### Import and export
 
@@ -137,13 +148,11 @@ Renamed to avoid a name clash." Export lives on the Settings tab.
 
 ### Attaching a book to a character
 
-A character can carry its own copy of a book. On a character's card or editor,
-the panel **"World Books (copied into this character)"** offers **Attach world
-book…** and **Detach**. The wording is literal: what gets stored is a
-**snapshot**. Editing the original book afterwards does *not* update the
-character's copy — detach and re-attach to pick up changes. Importing a
-character card that ships with a lorebook attaches one automatically
-("Lorebook 'Ashfall' attached (12 entries)."). See
+In **World Books**, choose **Copy to card…** to store a snapshot.
+Editing the source leaves the copy unchanged. To refresh the copy, choose
+**Remove copy** and copy it again. Imported cards may already contain a book.
+To use lore in native Console, link the book to each saved conversation.
+A card copy by itself does not establish a chat link. See
 [Characters and personas](characters-and-personas.md).
 
 ## Common tasks
@@ -158,7 +167,7 @@ character card that ships with a lorebook attaches one automatically
    (comma-separated)", write the fact in the content box, and click **Add**.
 
 ### Check that an entry actually fires
-1. In the "Try it — injection preview" box, type a sentence containing one of
+1. In the **Try it** box, type a sentence containing one of
    the entry's keywords.
 2. Click **Run preview** (or press **Ctrl+Enter**).
 3. Read the diagnostics line. A near-miss row tells you why it did not fire —
@@ -171,7 +180,7 @@ character card that ships with a lorebook attaches one automatically
    the raised entry should move up the fired list.
 
 ### Attach a book to a conversation
-1. Open the **Attachments** tab and click **Attach to conversation…**.
+1. Open the **Attachments** tab and click **Link to chat…**.
 2. Find the conversation with "Search conversations…" and confirm with
    **Attach**. The toast reads "Attached to conversation."
 
@@ -226,8 +235,7 @@ keys live in the [guide index](../index.md); the mode letters are covered on
 - **Scan depth and token budget are per book, not per entry.** One noisy
   entry can eat the whole budget and starve the rest; the fix is priority,
   shorter content, or splitting the world across two books.
-- **The preview does not see your chat history.** "Include recent turns
-  (soon)" is disabled, so previews scan only your sample text — a real reply
+- **The preview does not see your chat history.** Previews scan only your sample text — a real reply
   scans the last few messages as well, up to "Scan depth".
 - **Character copies are frozen.** A book attached to a character is a
   snapshot; edits to the source never reach it.

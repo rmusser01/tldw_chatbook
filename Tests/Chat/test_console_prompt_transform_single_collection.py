@@ -221,9 +221,9 @@ async def test_one_console_send_collects_world_books_and_dictionaries_once(
     # One send, one collection per side (TASK-34435).
     assert counts["dicts"] == 1, f"dictionary collection ran {counts['dicts']}x"
     assert counts["books"] == 1, f"world-book collection ran {counts['books']}x"
-    assert counts["book_fetch"] == 1, (
-        f"underlying world-book fetch ran {counts['book_fetch']}x"
-    )
+    assert (
+        counts["book_fetch"] == 1
+    ), f"underlying world-book fetch ran {counts['book_fetch']}x"
     assert counts["captures"] >= 1
 
 
@@ -334,3 +334,73 @@ async def test_runtime_applier_override_diagnostic_reports_only_ignored_keys(
         )
     finally:
         await runtime.dispose()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("copy_to_card", "link_to_chat", "enabled"),
+    [
+        pytest.param(True, False, True, id="card-only"),
+        pytest.param(False, True, True, id="chat-only"),
+        pytest.param(True, True, True, id="same-name"),
+        pytest.param(True, True, False, id="disabled-link-no-card-fallback"),
+    ],
+)
+async def test_native_roleplay_resource_scope(db, copy_to_card, link_to_chat, enabled):
+    """Check both prompt carriers at the gateway without contacting a model."""
+    char_id = db.add_character_card({"name": "Harbor pilot"})
+    dictionaries = LocalChatDictionaryService(db)
+    dictionary = dictionaries.create_dictionary(
+        {
+            "name": "Harbor terms",
+            "entries": [{"pattern": "HQ", "replacement": "Harbor Quay"}],
+        }
+    )
+    dict_id = dictionary["id"]
+    books = WorldBookManager(db)
+    book_id = books.create_world_book("Harbor atlas")
+    books.create_world_book_entry(
+        book_id, keys=["beacon"], content="East light marks the channel."
+    )
+    if copy_to_card:
+        dictionaries.attach_to_character(dict_id, char_id)
+        books.attach_world_book_to_character(book_id, char_id)
+        assert dictionaries.list_character_dictionaries(char_id)["dictionaries"]
+        assert books.get_world_books_for_character(char_id)
+
+    gateway = RecordingGateway()
+    controller, _ = _armed_controller(db, gateway)
+    session = controller.store.create_session(
+        assistant_kind="character",
+        assistant_id=str(char_id),
+        character_id=char_id,
+        character_name="Harbor pilot",
+        settings=ConsoleSessionSettings(provider="llama_cpp"),
+        project_instruction_state=ProjectInstructionControlState.legacy_disabled(),
+    )
+    assert not session.persisted_conversation_id
+
+    async def check_turn(message, expect_transforms):
+        gateway.messages_seen = None
+        result = await controller.submit_draft(message)
+        assert result.accepted, result.visible_copy
+        messages = gateway.messages_seen
+        assert messages[-1]["role"] == "user"
+        for marker in ("Harbor Quay", "East light marks the channel."):
+            assert messages[-1]["content"].count(marker) == int(expect_transforms)
+            assert all(marker not in str(m["content"]) for m in messages[:-1])
+
+    await check_turn("HQ at the beacon", False)
+    conversation = session.persisted_conversation_id
+    assert conversation
+    if link_to_chat:
+        dictionaries.attach_to_conversation(dict_id, conversation)
+        books.associate_world_book_with_conversation(conversation, book_id)
+        if not enabled:
+            dictionaries.update_dictionary(
+                dict_id,
+                {"is_active": False},
+                expected_version=dictionaries.get_dictionary(dict_id)["version"],
+            )
+            books.update_world_book(book_id, enabled=False)
+    await check_turn("Return to HQ at the beacon", link_to_chat and enabled)

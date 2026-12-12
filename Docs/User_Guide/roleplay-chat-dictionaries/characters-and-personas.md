@@ -2,42 +2,29 @@
 
 ## What this screen is for
 
-A **character** is who the AI plays: a name, a description, a personality, an
-opening line, and the prompt text that keeps it in role. A **persona** is the
-smaller cousin — an assistant profile (name, description, system prompt) you
-can stage into a chat without inventing a whole cast member. Both live behind
-mode chips on the Roleplay & Chat Dictionaries screen, and both can be handed
-to Console with one button. Come here to write, import, illustrate, or hand
-off a character; come here for a persona when a full character is overkill.
+A **character** gives the AI a role, a scenario and an optional opening line.
+A **persona** gives the AI reusable instructions. For example, make a
+Copy editor persona to flag unsupported claims in your essays. Both belong
+to the assistant. To change your own name, use **Your name in this chat**
+in Console settings or set the default **Chat display name** in Settings.
 
 ## Getting there
 
-Press **Ctrl+4** (or **Ctrl+P** → "Tab Navigation: Switch to Roleplay &
-Chat Dictionaries"), then pick
-the **Characters** chip in the Modes strip — it is the mode the screen opens
-on. **Personas** is the chip beside it. Once you are on this screen,
-**c** and **p** jump to those two modes (they type into a focused text box
-instead — see [Keyboard & commands](#keyboard--commands)).
+Press **Ctrl+4** to open Roleplay. You can also search **Ctrl+P** for
+“assistant profiles” and choose Roleplay. Select **Characters** or
+**Personas**. Outside a text field, press **c** or **p** to switch.
 
 ## Layout tour
 
 ![Character editor](../images/roleplay/character-editor.svg)
 
-Three panes: the **Library** rail, the centre pane, and the **Inspector**
-rail. The rails behave the same in every mode and are described on the
-[parent page](../roleplay-chat-dictionaries.md); this page is about the
-centre, which shows either **the character card** (read-only, with **Edit**
-and **Conversations (N)** buttons; "No character loaded. Select one from the
-library." before you pick one) or **the character editor**, headed
-"Character Editor". Below either sit two collapsed panels, **▸ Dictionaries
-(N)** and **▸ World Books (N)**: the dictionaries and world books copied into
-this character as snapshots. The rail's **+ New** opens the New chooser and
-its **Import…** the one Import picker (both described on the parent page);
-the Inspector's **Chat now**, **Send to Console draft**, **Export JSON**,
-**Export PNG**, **Export Actor Pack**, **Duplicate** and **Delete** act on
-the current selection: the open item, never the marked
-rows. To export or delete several items at once, mark them in the list and
-use the marks bar (see [Marks and the marks bar](../roleplay-chat-dictionaries.md#marks-and-the-marks-bar)).
+Select an item in the Library list and press **Enter** to open it. The
+open card has an **Edit** action. A character also has **Conversations**
+for returning to earlier stories and two panels for copies of dictionaries
+and world books. **+ New** and **Import…** are in the Library rail.
+
+The card actions affect the open item even if you have marked other rows.
+For bulk export or deletion, use the [marks bar](../roleplay-chat-dictionaries.md#marks-and-the-marks-bar).
 
 ## Included pixel-migu character and Buddy
 
@@ -49,8 +36,7 @@ For the complete setup, movement, voice, and troubleshooting workflow, see the
 A fresh local profile includes **pixel-migu** in both **Characters** and
 **Personas**. No art import or image-generation setup is required.
 
-- For character chat, select **pixel-migu** in Characters and choose **Chat
-  now**. Its avatar follows the idle, thinking, speaking, and error states.
+- For character chat, select **pixel-migu** in Characters and choose **New chat**. Its avatar follows the idle, thinking, speaking, and error states.
   The Console reaction picker offers all 18 expressions, including happy,
   surprised, confused, wave, celebrate, and love.
 - For the animated companion, select **pixel-migu** in Personas and choose
@@ -80,7 +66,7 @@ Three rows always show: **"Tags: none"** (or a comma-separated list),
 the first alternate greeting, if any, is previewed underneath. **Edit** opens
 the editor, and stays disabled until a saved character is loaded. Below the
 rows sit the **Voice & Speech** block (next section) and, in Characters and
-Personas modes, the **Try a test chat (nothing saved)** pane.
+Personas modes, the **Test chat (not saved)** pane.
 
 ### Voice & Speech
 
@@ -99,7 +85,7 @@ underneath you, **"Voice profiles changed; reselect to retry."**
 ### Try a test chat (Preview conversation)
 
 In Characters and Personas modes the centre pane starts with a
-**Try a test chat (nothing saved)** toggle — "Test the selected character
+**Test chat (not saved)** toggle — "Test the selected character
 or persona in an ephemeral conversation; nothing is saved." Expand it to
 try the character before committing to a real chat:
 
@@ -110,7 +96,7 @@ try the character before committing to a real chat:
 | "Test message..." | Type the line you want to try |
 | **Test Reply** | Sends it and shows the reply in the transcript above |
 | **Reset** | Clears the test conversation |
-| **Send to Console draft** | Stages this test chat as a Console draft — the same secondary CTA as the Inspector button of the same name |
+| **Send to Console draft** | Stages the temporary test in a separate Console conversation |
 | **Configure** | "Open Settings > Providers & Models to change which provider answers character chats." |
 
 Nothing here is saved: closing the pane or leaving the screen discards the
@@ -278,22 +264,17 @@ required"** and **"image exceeds 5 MB"** both block **Save** (the offending
 row is outlined in red), while **"greeting N is blank"** is only a *warning*
 and never blocks the save.
 
-**Save** persists and toasts **"Character saved."** (failures read "Save
-failed: …"); the editor stays open on the saved character so you can keep
-working. **Cancel** leaves it. Either way, unsaved edits raise the
-**"Unsaved Changes"** dialog — 'The tab "{name}" has unsaved changes. Are you
-sure you want to close it?' with **Close Without Saving** / **Keep Open**.
+**Save** names the saved character and leaves the editor open for further
+changes. If you switch items while editing a draft, choose **Save and
+continue**, **Discard and continue** or **Stay**. Press **Escape** in the
+dialog to stay in the editor.
 
-**Creating, duplicating, deleting.** **+ New** in the Library rail (or
-**Ctrl+N**), then **Enter** on "Character · Blank", opens a blank editor
-with the cursor in Name. **Duplicate** (in the Inspector, beside
-**Delete**) copies the selection — description, personality, scenario,
-greetings, tags, avatar and all — as **"{name} (copy)"**, then "(copy 2)",
-"(copy 3)"…, with **no confirmation**. **Delete** (Inspector) confirms with **"Delete {name}? This
-cannot be undone here."** (**Delete** / **Cancel**) and reports "Deleted."
-To delete several characters, mark them and press **Delete…** in the marks
-bar: the same dialog lists up to five names, then "and N more", and its
-button reads **Delete N marked**.
+**Creating, duplicating, deleting.** Use **Ctrl+N** then **Enter** on
+**Character · Blank** to start with the cursor in Name. **Duplicate** makes
+a copy immediately. Check the new name before editing it. **Delete open
+card** targets only the open character. For several items use **Delete N
+marked** in the marks bar. Verify the listed names before confirming.
+There is no undo on this screen.
 
 ### Importing and exporting a card
 
@@ -332,8 +313,7 @@ over already has one.
 **Exporting.** The Inspector offers **Export JSON** (characters and personas)
 and **Export PNG** (characters only), opening "Export as JSON" / "Export as
 PNG" with the name pre-filled; the JSON export carries the avatar. A
-checkbox, **"Include assigned voice profile"**, sits between **Send to
-Console draft** and **Export JSON** — it only appears once the character
+checkbox, **"Include assigned voice profile"**, appears once the character
 has a voice profile assigned; tick it to carry this character's voice with
 the export. Results read "Exported to
 the selected destination." or "Export failed. The selected item was not
@@ -344,66 +324,58 @@ this action; the selection has unsaved edits."
 
 ### Handing a character to Console
 
-One CTA pair everywhere: the Inspector's primary **Chat now** and secondary
-**Send to Console draft** (the preview pane's Console button is the same
-secondary, and stages your test exchange with it):
+**New chat** opens a conversation with the saved character as the AI.
+The character prompt can include description, personality, scenario,
+system prompt, example dialogue and post-history instructions. The first
+message can appear as a greeting. No user message is sent automatically.
+If the provider is unavailable, configure it before starting the chat.
+Use **Conversations** to resume an existing story instead. Changes saved to
+the character are best tested in a new chat.
 
-| | **Send to Console draft** | **Chat now** |
-|---|---|---|
-| Staged prompt | "Use {name} to guide the next response." | "Respond as {name}." |
-| Toast | "Staged in Console." | "Chat staged in Console." |
-| Blocked when the model isn't ready? | No | Yes — "Chat now blocked: {reason}" |
-
-Both carry the character's Name plus its non-empty Description, Personality,
-Scenario and System prompt. **Send to Console draft** only stages context
-for you to send later, so it stays available even when the model isn't
-ready; **Chat now** opens a chat, so it waits for a ready model. The
-Inspector's readiness line says which — "Ready to chat in Console.", "Chat
-now blocked: {reason}", or the reason both are blocked. Neither works on an
-unsaved selection.
+**Add to draft** keeps the current assistant. It appends an editable card
+summary to your message. For characters the summary includes the name
+and nonempty description, personality, scenario and system prompt. For
+personas it includes the name, description and AI instructions. Console
+takes at most 4,000 characters of the summary and marks partial excerpts.
+Review the draft for private instructions and remove any unwanted text
+before sending. An empty draft can also include a suggested message.
+If no provider is ready, Console prompts you to set one up first. Finish
+a pending slash or shell command before adding a summary. You can undo
+the inserted text in the composer before sending.
 
 ### Dictionaries and World Books copied into a character
 
-The **"Dictionaries (copied into this character)"** panel lists the chat
-dictionaries travelling with this character (columns "dictionary" and
-"entries"), with **Attach dictionary…** and **Detach**, and reads "No
-dictionaries attached to this character yet." when empty. Each attached
-dictionary is a **snapshot** — editing the original later does *not* update
-the copy; re-attach to refresh. See [Chat dictionaries](chat-dictionaries.md).
-
-The **"World Books (copied into this character)"** panel is identical for lore
-(columns "world book" and "entries", **Attach world book…** / **Detach**) and
-carries the same snapshot warning. See [Lore books](lore-books.md).
+**Copy to card…** stores a snapshot. **Remove copy** removes that snapshot.
+Later edits to the source do not update existing copies. To use a resource
+in a native Console conversation, choose **Link to chat…** in the source
+resource's Attachments tab and check that it is enabled. **Unlink** removes
+the chat link. A copy on the card alone does not establish active context.
+See [Chat dictionaries](chat-dictionaries.md) and [Lore books](lore-books.md).
 
 ### Personas
 
-Switch to the **Personas** chip. A persona is deliberately thin: the card is
-headed **"Persona Profile"** and shows **Name**, **Description** and **System
-prompt** with an **Edit** button. The **"Persona Editor"** holds **Name**
-(placeholder "Persona name"), **Description**, **System prompt**,
-**Personality traits**, **Mode** — two choices, "session_scoped" and
-"persistent_scoped", shown exactly like that; the value is stored with the
-persona, but nothing in the app reads it today — and an **Enabled** switch
-that starts on, over **Save** / **Cancel**. Save toasts "Persona saved.", and
-the unsaved-changes dialog behaves as it does for characters. What is
-*missing* compared to characters: **no Duplicate** (hidden for personas)
-and **no Export PNG** — only Export JSON. **Import…** is offered in this
-mode too; a file lands in its own kind (a card in Characters). **Send to
-Console draft** and **Chat now** stage the persona's Description and System
-prompt the same way.
+Choose **Personas** and **+ New**, then **Persona · Blank**. Enter a
+required **AI name**, a short description and **Instructions for the AI**.
+Put behavior such as “Ask before rewriting my sentences” in the instructions.
+This field supplies the system prompt for a new persona chat. A persona
+does not seed a greeting. Description helps identify the profile and can
+be included when adding the profile to a draft.
+
+A named workspace can supply a default persona. An explicit assistant
+choice for a new chat takes precedence over that default. Resuming an
+existing chat retains its own identity. Editing a workspace default does
+not change a chat that has already started.
+
+Persona profiles support JSON export. PNG card export and card duplication
+are specific to characters. Import detects the kind of item in the file.
 
 ### Placeholders in your text
 
-Character text traditionally uses placeholders, and this app resolves them —
-but **nothing in the app tells you so**: no tooltip or hint on this screen
-mentions them, so this guide is where you learn them.
-
-- `{{char}}`, `{{character}}`, `{{persona}}` and `<CHAR>` all become the
-  **character's** name.
-- `{{user}}`, `{{random_user}}` and `<USER>` become **your** name.
-
-Note the trap: `{{persona}}` resolves to the *character*, never to you. In the
-previews on this screen, `{{user}}` comes out as the literal word "User".
+In trusted character and persona templates, `{{char}}`, `{{character}}`,
+`{{persona}}` and `<CHAR>` use the assistant name. The aliases `{{user}}`,
+`{{random_user}}` and `<USER>` use your chat display name. The Roleplay
+preview can show “User” in place of that name. A card summary added to
+your draft is ordinary editable text. Check placeholders before sending.
 
 ## Common tasks
 
@@ -421,12 +393,10 @@ previews on this screen, `{{user}}` comes out as the literal word "User".
    row → choose a PNG, WebP or JSON card. The new character is selected for
    you (unless you have unsaved edits or moved on meanwhile: then the toast
    says where it went); if a lorebook came with it, the toast says so.
-5. **Start a chat as the character.** Select it, then Inspector →
-   **Chat now** ("Chat staged in Console."). If it is blocked, read the
-   readiness line and fix the model — or use **Send to Console draft** instead.
-6. **Make a persona.** **Personas** chip (or **p**) → **+ New** →
-   **Enter** on "Persona · Blank" → fill in Name, Description and System
-   prompt → **Save**.
+5. **Start a chat with the character.** Open its card and choose **New chat**.
+   If the provider is unavailable, use **Add to draft** to stage the summary.
+6. **Make a persona.** **Personas** → **+ New** → **Persona · Blank** →
+   **AI name** and **Instructions for the AI** → **Save**.
 
 ## Keyboard & commands
 
@@ -436,7 +406,7 @@ previews on this screen, `{{user}}` comes out as the literal word "User".
 | Ctrl+F | Jump to the Library rail's search box |
 | Ctrl+S | Save — works in both the character editor and the persona editor |
 | Escape | Cancel the open editor (the **Cancel** path, unsaved guard included) |
-| Ctrl+Enter | Attach the selection to Console (does nothing when Attach is unavailable) |
+| Ctrl+Enter | Add the saved selection to the Console draft |
 | c / p | Switch to the Characters / Personas mode — **only when focus is not in a text box** (in a text box they type the letter) |
 
 **Ctrl+1 – Ctrl+4 always change screens here** — the mode keys are the single

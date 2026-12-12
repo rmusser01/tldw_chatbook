@@ -328,7 +328,10 @@ def test_a_name_with_a_line_break_or_tab_paints_on_one_row(name):
 def test_purpose_line_keeps_the_pre_move_copy():
     """Moved verbatim from the screen in B1 (F-033); B6 retires it."""
     assert fs.purpose_line("characters", 2) == "Characters — who the AI plays · 2"
-    assert fs.purpose_line("personas", None) == "Personas — who you play in the chat."
+    assert (
+        fs.purpose_line("personas", None)
+        == "Personas — reusable instructions for the AI."
+    )
     assert fs.mode_descriptor("unknown") == "unknown"
 
 

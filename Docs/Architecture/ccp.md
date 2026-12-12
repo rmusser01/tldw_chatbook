@@ -24,9 +24,22 @@ Surviving data seams named after CCP: conversation `discovery_owner` values `{ge
 ## A Roleplay turn today (dataflow)
 
 1. PersonasScreen composes character/persona browsing through the live CCP handlers.
-2. "Start chat" routes through `open_chat_with_handoff` with an explicit intent marker (the legacy route launched a blank main-chat tab via the retired chat-tab container — unqueryable from a pushed screen).
+2. "New chat" routes through `open_chat_with_handoff` with an explicit intent marker (the legacy route launched a blank main-chat tab via the retired chat-tab container — unqueryable from a pushed screen).
 3. Live conversation turns run through the **Console** (`ChatScreen` + the provider gateway), with the conversation record tagged `discovery_owner=ccp_character|ccp_persona`; Roleplay→Console activation is a cancellable preflight lane.
 4. The old CCP-with-tool-calls experience is gone: the Console transcript owns tool rendering, and the retained non-streaming `chat_wrapper` adapter (which raises on `streaming=True`) has **zero production callers** — a census test pins the approved-caller set to empty, and media analysis calls `chat_api_call` directly. The adapter and its docstring's "CCP … still use" claim survive only pending a retirement decision.
+
+**Add to draft** follows a separate explicit intent. On the receiving
+screen, `UI/Console_Modules/roleplay_card_draft.py` appends editable,
+bounded card text to the native composer and reports the result. The
+summary can include the system prompt. The operation keeps the current
+assistant and does not send or create Library citations. Console links
+to saved conversations govern native dictionary and world book use.
+A snapshot copied to a character is independent of those links.
+
+The Roleplay screen uses its aggregate draft guard for local changes
+of selection and destination changes, including unsaved dictionary and
+lore settings. See [ADR-404](../../backlog/decisions/404-roleplay-task-actions-and-scope.md).
+
 
 ## Boundaries and tests
 
