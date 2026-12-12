@@ -7,11 +7,14 @@ import json
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass, field
 from types import MappingProxyType
-from typing import Literal, Self
+from typing import TYPE_CHECKING, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, model_validator
 
 from tldw_chatbook.Chat.provider_usage import ProviderUsage
+
+if TYPE_CHECKING:
+    from tldw_chatbook.Agents.agent_models import RunBudget
 
 CaseType = Literal[
     "recorded_violation",
@@ -50,6 +53,46 @@ MAX_SHARED_CONTINUATIONS = 3
 MAX_CHAIN_SECONDS = 120
 RULE_SCHEMA_VERSION = 1
 EVALUATOR_PROTOCOL_VERSION = 1
+#: The largest rules-and-cases document one judge call may send.
+MAX_JUDGE_INPUT_BYTES = 64 * 1024
+#: Room for the judge's fixed instruction (under 2 KiB) and chat framing.
+MAX_JUDGE_FRAMING_TOKENS = 4096
+#: TASK-42910: the most tokens one judge request can ask for, so a run with a
+#: finite token balance can admit one before it starts. A token covers at
+#: least one byte of text, so the input's bytes bound its tokens. The output
+#: cap sent to the provider is at most MAX_HELPER_OUTPUT_TOKENS: on Anthropic
+#: the judge sends thinking "off" (ResponseRuleEvaluator._batch), because a
+#: thinking budget at or above the cap makes the adapter raise max_tokens to
+#: the budget plus 1,024 (33,792 at "max"); no other adapter raises the cap.
+#: This bounds the request, not a provider that bills hidden reasoning
+#: outside its output cap.
+MAX_JUDGE_CALL_TOKENS = (
+    MAX_JUDGE_INPUT_BYTES + MAX_JUDGE_FRAMING_TOKENS + MAX_HELPER_OUTPUT_TOKENS
+)
+
+
+def judge_deadline_in_run(
+    remaining: RunBudget | bool, recorded_at: float, now: float
+) -> float | None:
+    """Return when a judge call must end to stay inside a run's limits.
+
+    TASK-42910. ``remaining`` is what a settled run had left when
+    ``recorded_at`` was taken (``remaining_root_budget``; False when a limit
+    ran out). A finite token balance admits the judge only when it holds one
+    whole judge call; 0 means unlimited. The wall-clock time left must hold
+    the judge's whole time limit (``MAX_HELPER_SECONDS``), so an admitted
+    judge can only time out on its own limit, never on the run's deadline.
+
+    Returns:
+        The run's own deadline, or None when its limits leave no room for one
+        judge call: a limit ran out, the token balance is below
+        ``MAX_JUDGE_CALL_TOKENS``, or less than ``MAX_HELPER_SECONDS`` of
+        wall-clock time is left at ``now``.
+    """
+    if remaining is False or 0 < remaining.max_total_tokens < MAX_JUDGE_CALL_TOKENS:
+        return None
+    deadline = recorded_at + remaining.max_wall_seconds
+    return deadline if deadline - now >= MAX_HELPER_SECONDS else None
 
 
 def canonical_json(value: object) -> str:

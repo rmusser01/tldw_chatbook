@@ -3053,6 +3053,13 @@ helpers can spend about three times the number you set. Their wall-clock is
 the exception — that comes from `[agents] child_max_wall_seconds`, so
 raising the run's wall limit does not extend theirs.
 
+**Response-rule checks are not charged to the run.** After a run, a
+response rule that needs the judge model is checked only when the run
+still has 30 seconds and, unless the token budget is 0, 73,728 tokens left,
+and no other limit has run out. The judge's own tokens are not counted
+against the budget. See
+[Response rules](../../../backlog/docs/console-response-rules.md).
+
 **The token budget counts what a turn cost, not what it sent.** When your
 provider serves part of the prompt from its cache — which Anthropic does by
 default, and a long agent run is almost entirely cache reads by

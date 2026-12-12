@@ -16,7 +16,7 @@ from tldw_chatbook.Widgets.Console.console_composer_bar import ConsoleComposerBa
 
 
 @asynccontextmanager
-async def mounted_rules_console(tmp_path, size=(80, 24)):
+async def mounted_rules_console(tmp_path, size=(80, 24), *, agent_runtime=False):
     from tldw_chatbook.config import get_user_data_dir
 
     app = _build_test_app(user_data_dir=get_user_data_dir())
@@ -35,8 +35,10 @@ async def mounted_rules_console(tmp_path, size=(80, 24)):
     _configure_native_ready_console(app, model="test-model")
     from tldw_chatbook.config import save_setting_to_cli_config
 
-    assert save_setting_to_cli_config("console", "agent_runtime", False)
-    app.app_config.setdefault("console", {})["agent_runtime"] = False
+    # Off unless asked: the agent runtime (the Console default) settles a run
+    # budget that limits rule checks (TASK-42910).
+    assert save_setting_to_cli_config("console", "agent_runtime", agent_runtime)
+    app.app_config.setdefault("console", {})["agent_runtime"] = agent_runtime
     host = ConsoleHarness(app)
     async with host.run_test(size=size) as pilot:
         console = host.screen_stack[-1]

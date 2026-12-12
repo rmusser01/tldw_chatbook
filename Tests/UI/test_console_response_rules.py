@@ -1395,3 +1395,118 @@ def test_a_check_skipped_for_the_emergency_stop_says_so(literal_passes, expected
     other = replace(held, reason="judge_unavailable")
     generic = aggregate_checks(source(), (literal, other), inputs=answer)
     assert "emergency stop" not in rule_status(replace(state, assessment=generic))
+
+
+@pytest.mark.parametrize(
+    ("literal_passes", "expected"),
+    [
+        (True, "Couldn't verify: too little agent run budget left"),
+        (
+            False,
+            "Rule violation · some checks not run: too little agent run budget left",
+        ),
+    ],
+)
+def test_a_check_with_no_room_in_the_run_limits_says_so(literal_passes, expected):
+    """TASK-42910: a semantic rule left unjudged because the run's own limits
+    had no room for one judge call names the run budget, not the generic
+    "Couldn't verify" that a missing helper gets."""
+    from Tests.Chat.response_rules_fixtures import inputs, revision, source
+    from Tests.Chat.test_response_rules_semantic import semantic
+    from tldw_chatbook.Chat.response_rules.evaluator import (
+        RUN_LIMIT_UNVERIFIED_REASON,
+        _unverified,
+        aggregate_checks,
+        check_deterministic,
+    )
+    from tldw_chatbook.Chat.response_rules.models import RuleRuntimeState
+    from tldw_chatbook.UI.Console_Modules.response_rules import rule_status
+
+    answer = inputs("Evidence: ran it" if literal_passes else "Missing proof")
+    literal = check_deterministic(revision(), answer)
+    held = _unverified(semantic(rule_id="judged"), RUN_LIMIT_UNVERIFIED_REASON)
+    assessment = aggregate_checks(source(), (literal, held), inputs=answer)
+
+    assert rule_status(RuleRuntimeState("idle", assessment, None, "")) == expected
+
+
+@pytest.mark.asyncio
+async def test_a_send_with_the_agent_runtime_on_judges_its_semantic_rule(tmp_path):
+    """TASK-42910: on the mounted Console with the agent runtime on (the
+    default) and the stock run budget, a reply checked against a semantic rule
+    sends exactly one judge request over the provider transport, after the one
+    chat request. On dev the run's finite token balance refused every judge
+    call, so the transport saw only the chat request."""
+    from dataclasses import replace
+
+    from Tests.Chat.response_rules_fixtures import source
+    from Tests.Chat.response_rules_store_fixtures import learning
+    from Tests.Chat.test_response_rules_semantic import semantic
+    from Tests.UI.test_response_rules_end_to_end import wait_for
+    from tldw_chatbook.Chat.console_agent_bridge import console_run_budget
+    from tldw_chatbook.UI.Console_Modules.response_rules import rule_status
+
+    async with mounted_rules_console(tmp_path, agent_runtime=True) as case:
+        assert case.controller._agent_runtime_enabled
+        assert console_run_budget().max_total_tokens > 0  # the stock cap
+        answer = seed_answer(case)
+        session = next(s for s in case.chats.sessions() if s.id == case.session_id)
+        origin = source(
+            profile_id=case.rules.profile_id,
+            session_id=session.id,
+            conversation_id=session.persisted_conversation_id,
+            message_id=answer.persisted_message_id,
+            branch_id=answer.id,
+            message_version=case.chats.response_rule_source_version(answer.id),
+        )
+        tested = learning(origin).validation
+        judged = replace(semantic(rule_id="judged"), origin=origin)
+        validation = replace(
+            tested,
+            candidate_digest=judged.candidate.candidate_digest(),
+            detector_digest=judged.candidate.detector_digest(),
+            case_results=tuple(
+                replace(c, check=replace(c.check, rule_id="judged"))
+                for c in tested.case_results
+            ),
+        )
+        await case.rules.run_db_call(
+            case.rules.store.activate,
+            judged,
+            validation,
+            case.rules.scopes(session.id)[0],
+            expected_binding_revision=0,
+        )
+        case.transport.judge_verdicts = ["pass"]
+        case.reply = "Evidence: completed by the agent runtime"
+        case.composer.load_draft("Explain another result")
+        send = case.console.query_one("#console-send-message", Button)
+        await wait_for(
+            case, lambda: not send.disabled and not send.has_class("-active")
+        )
+        assert await case.pilot.click("#console-send-message")
+        # A cold first agent-runtime send prepares for about 20 s on a loaded
+        # Windows host before its chat request, so this bound is wider than
+        # _STATE_SECONDS. It bounds state, not latency.
+        try:
+            async with asyncio.timeout(120):
+                while not (
+                    case.rules.state(session.id).assessment is not None
+                    and case.rules.state(session.id).phase == "idle"
+                ):
+                    await case.pilot.pause(0.05)
+        except TimeoutError:
+            pytest.fail(
+                "the reply's rule assessment: not within 120 s "
+                f"(chat requests {len(case.requests)}, "
+                f"helper requests {len(case.transport.requests)}, "
+                f"rules {case.rules.state(session.id)!r}, "
+                f"failures {case.failures!r})"
+            )
+
+        state = case.rules.state(session.id)
+        judge_requests = [w for w in case.transport.requests if "rules" in w]
+        assert len(case.requests) == 1, case.failures  # the one chat request
+        assert len(judge_requests) == 1, state.assessment.checks
+        assert state.assessment.outcome == "pass"
+        assert rule_status(state) == "Passed active rules"

@@ -517,3 +517,88 @@ async def test_foreground_admission_invalidates_native_transaction_gate():
     )
     with pytest.raises(ContinuationAdmissionRefused):
         gate.consume()
+
+
+@pytest.mark.parametrize("path", ["native", "hook"])
+@pytest.mark.parametrize(
+    ("tokens", "budget", "wall", "room"),
+    [
+        ("unlimited", True, "plenty", True),
+        ("one_judge_call", True, "plenty", True),
+        ("stock", True, "plenty", True),
+        ("under_one_judge_call", True, "plenty", False),
+        ("stock", False, "plenty", False),  # a limit of the run itself ran out
+        ("stock", True, "spent", False),
+        ("stock", True, "under_the_judge_limit", False),
+        ("stock", True, "the_judge_limit", True),
+    ],
+)
+def test_the_judge_gets_a_deadline_only_when_the_run_has_room_for_it(
+    path, tokens, budget, wall, room
+):
+    """TASK-42910: a run's finite token balance admits one judge call when it
+    holds the bound on one call; before, every finite balance (the stock cap
+    is 25,000,000) refused it. The wall-clock time left must hold the judge's
+    whole time limit, so the run's deadline never cuts an admitted judge off.
+    A refusal by the run's own limits is reported as such; a parent that is
+    no longer current is not."""
+    from tldw_chatbook.Agents.agent_models import RunBudget
+    from tldw_chatbook.Chat.response_rules.models import (
+        MAX_HELPER_SECONDS,
+        MAX_JUDGE_CALL_TOKENS,
+    )
+    from tldw_chatbook.config import DEFAULT_CONSOLE_AGENT_MAX_TOTAL_TOKENS
+
+    queue, session, origin, _assessment = rig()
+    chain = queue._chains[session]
+    turn = chain.request.turn_id
+    remaining = (
+        RunBudget(
+            max_total_tokens={
+                "unlimited": 0,
+                "one_judge_call": MAX_JUDGE_CALL_TOKENS,
+                "stock": DEFAULT_CONSOLE_AGENT_MAX_TOTAL_TOKENS - 1200,
+                "under_one_judge_call": MAX_JUDGE_CALL_TOKENS - 1,
+            }[tokens],
+            max_wall_seconds=60.0,
+        )
+        if budget
+        else False
+    )
+    # The run had 60 s left when it settled; this much of it has since passed.
+    recorded_at = (
+        time.monotonic()
+        - {
+            "plenty": 0.0,
+            "spent": 61.0,
+            "under_the_judge_limit": 60.0 - MAX_HELPER_SECONDS + 1.0,
+            "the_judge_limit": 60.0 - MAX_HELPER_SECONDS - 1.0,
+        }[wall]
+    )
+    if path == "native":
+        queue.record_native_budget(session, turn, remaining, recorded_at)
+    else:
+        chain.hook_parent = (
+            SimpleNamespace(
+                live=True,
+                current=lambda: True,
+                terminal_budgets={turn: remaining},
+                terminal_budget_times={turn: recorded_at},
+            ),
+            "scope",
+            SimpleNamespace(event_id="stop"),
+            origin.message_id,
+            chain.request,
+        )
+    before = time.monotonic()
+
+    deadline, run_limited = queue.native_helper_deadline(session, turn)
+
+    if room:
+        assert deadline is not None and not run_limited
+        assert before < deadline <= recorded_at + 60.0
+        assert deadline <= time.monotonic() + MAX_HELPER_SECONDS
+    else:
+        assert (deadline, run_limited) == (None, True)
+    # Another turn's parent is not this run's limits: no deadline, no claim.
+    assert queue.native_helper_deadline(session, "other-turn") == (None, False)
