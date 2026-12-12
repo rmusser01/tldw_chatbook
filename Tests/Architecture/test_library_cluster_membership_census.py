@@ -79,6 +79,9 @@ _STAYED: dict[str, frozenset[str]] = {
             # press dispatch returns; the controller forwards to the screen.
             "_project_library_export_canvas",
             "_run_library_export_counts_worker",
+            # TASK-34100.16.1.5: the @work wrapper above runs this body through
+            # run_finite_local_worker; both stay on the screen.
+            "_run_library_export_counts_worker_sync",
             "_run_library_export_worker",
             "_start_library_export_counts_worker",
             "_start_library_export_worker",
