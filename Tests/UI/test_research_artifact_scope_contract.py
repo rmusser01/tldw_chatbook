@@ -279,6 +279,8 @@ def _local_with_bracketed_text(path):
         ),
         ("notes.md", "text/markdown", "clean notes"),
         ("closing.md", "text/markdown", "a [/x] b"),
+        ("stale [/x].md", "text/markdown", "stale body"),
+        ("odd [x].md", "text/markdown", "odd body"),
     ):
         local.save_artifact(
             "run-m", artifact_name=name, content_type=content_type, content=content
@@ -294,7 +296,10 @@ async def test_mounted_bundle_and_artifact_text_renders_literally(
     """With markup on, the detail panes dropped every ``[word]`` (a claim's
     status, link text, the truncation marker), and an unmatched ``[/x]``
     raised inside ``update()``; the window swallowed that and left the
-    PREVIOUS artifact on screen under a "Loaded research artifact" status."""
+    PREVIOUS artifact on screen under a "Loaded research artifact" status.
+    The status line had the same defect for an artifact name: it is checked
+    as painted, because ``status_message`` changed even when the paint did
+    not."""
     local = _local_with_bracketed_text(tmp_path / "research.sqlite3")
     scope = ResearchScopeService(local_service=local, server_service=None)
     app = _Harness(scope, local)
@@ -352,5 +357,28 @@ async def test_mounted_bundle_and_artifact_text_renders_literally(
             assert "Artifact: closing.md" in detail
             assert "a [/x] b" in detail
             assert "clean notes" not in detail
+            assert _text(window, "#research-status") == (
+                "Loaded research artifact closing.md."
+            )
+
+            # Bracketed artifact names paint literally in the status line: an
+            # unmatched `[/x]` used to leave the previous status painted, and
+            # a `[word]` used to vanish.
+            for name, body in (
+                ("stale [/x].md", "stale body"),
+                ("odd [x].md", "odd body"),
+            ):
+                window.query_one("#research-artifact-name", Input).value = name
+                await _press(
+                    pilot,
+                    window,
+                    "research-load-artifact",
+                    f"Loaded research artifact {name}.",
+                )
+                await pilot.pause()
+                assert _text(window, "#research-status") == (
+                    f"Loaded research artifact {name}."
+                )
+                assert body in _text(window, "#research-artifact-detail")
     finally:
         local.close()
