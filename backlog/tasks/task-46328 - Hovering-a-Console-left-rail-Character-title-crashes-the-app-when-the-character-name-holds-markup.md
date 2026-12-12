@@ -1,8 +1,9 @@
 ---
 id: TASK-46328
 title: Hovering a Console left-rail Character title crashes the app when the character name holds markup
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@claude'
 created_date: '2026-12-12 11:03'
 labels:
   - console
@@ -33,7 +34,28 @@ Source: local review of PR #4131 (TASK-33792), pass 2, 2026-12-12.
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 With a character named `Dungeon [/] Master`, hovering the Character title and its collapse toggle shows the name literally and the app keeps running
-- [ ] #2 All three tooltip sites escape the title, and fixed-string section titles read exactly as before
-- [ ] #3 A mounted test with tooltips turned on (or rendering each tooltip's text as markup) fails on dev and passes with the fix
+- [x] #1 With a character named `Dungeon [/] Master`, hovering the Character title and its collapse toggle shows the name literally and the app keeps running
+- [x] #2 All three tooltip sites escape the title, and fixed-string section titles read exactly as before
+- [x] #3 A mounted test with tooltips turned on (or rendering each tooltip's text as markup) fails on dev and passes with the fix
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. Escape the runtime title with `escape_markup(...)` (`Utils/input_validation.py`, the TASK-1513 tooltip rule) at the three sites: the Character sync's `title.tooltip` and `_present_header_title`'s `title.tooltip` in `UI/Console_Modules/left_rail.py`, and `DestinationRailSectionHeader._toggle_tooltip` in `Widgets/destination_rail.py`. Escape only the interpolated title, so fixed titles (Home, Library, the other Console sections) give the same string as before.
+2. Add a mounted test in a new `Tests/UI/` file: a minimal app hosting the real `ConsoleLeftRail`, a Character state whose current card is `Dungeon [/] Master`, `run_test(tooltips=True)`. Hover the title and the collapse toggle and read the shown tooltip; separately read each site's tooltip string right after the path that writes it and render it with `Content.from_markup`. Add a pure test of `_toggle_tooltip` for a markup title and for fixed titles.
+3. Show the new tests failing with the product files swapped back to origin/dev, and passing with the fix.
+4. Decide whether the new file joins `scripts/ui_pr_gate_census.txt`; run the markup census guard, ruff, and the backlog checks.
+<!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+The card name now reaches the three Character tooltips through `escape_markup(...)` (`Utils/input_validation.py`, the TASK-1513 tooltip rule): `sync_character_context` and `_present_header_title` in `UI/Console_Modules/left_rail.py`, and `DestinationRailSectionHeader._toggle_tooltip` in `Widgets/destination_rail.py`. `_toggle_tooltip` escapes only `self.title`; `escape_markup` touches nothing but `[`, so the fixed titles Home, Library and the other Console sections pass give the same string as before. The painted title was already a `markup=False` Static and is unchanged. No `scripts/markup_interpolation_census.tsv` row: `check_markup_interpolation.py` passes, and an escaped site needs none.
+
+New `Tests/UI/test_console_character_title_tooltip_markup.py`. It hosts the real `ConsoleLeftRail` under the app stylesheets with a real `ConsoleCharacterContextController` (only the navigation read is a stand-in: one current card, `Dungeon [/] Master`, one chat), wired as the Console wires it: each publication goes to `sync_character_context`. One test hovers the title and then the toggle with `run_test(tooltips=True)` and reads the text Textual's tooltip shows. One runs each writer alone on a cleared tooltip (the Character sync, the reconcile's `_present_header_title`, `sync_open(True)` and `sync_open(False)`) and renders the result with `Content.from_markup`, so an unescaped site is named. Pure tests pin the toggle copy: every fixed title passed today (the Console descriptors, "Model ⚠", "Details", "Diagnostics", "Browse", "Needs Attention (3)") gives exactly the old f-string, and a markup title renders literally.
+
+Evidence (Windows, private-profile runner, `-n 2`). Red with dev's product code (this branch's base, 78ab4c8a90, differs from origin/dev 87e7233194 only under `backlog/`): 4 failed, 20 passed. The hover test failed with "the app stopped while showing console-rail-section-title-character's tooltip", and `run_test` then re-raised `MarkupError: auto closing tag ('[/]') has nothing to close`. The per-site test showed that MarkupError under all four keys, and both markup params of the pure test failed. With the fix: 24 passed. Neighbouring files (`test_destination_rail.py`, `test_console_rail_sections.py`, `test_console_character_context.py`, `test_home_triage_rail.py`, `test_library_crit9_rail.py`, `test_console_character_section_collapsed_render.py`, plus the new file): 186 passed, 10 failed. Eight of the 10 are `test_library_crit9_rail.py` with `RecoveryRequired: raw_source_selection_changed`, the known local full-app profile trap. The other two (`test_console_character_context.py::test_widget_query_validation_preserves_search_and_clear[needle-invalid1]` and `::test_character_mount_loads_groups_without_duplicate_cold_resume_worker`) passed when re-run serially with the fix (9 passed, both tests' params).
+
+The new file joins `scripts/ui_pr_gate_census.txt` (floor 3216 to 3217), so later edits to the left rail or the shared header run it on their PR. No User Guide change: the only visible difference is that the tooltip shows the name instead of ending the app.
+<!-- SECTION:NOTES:END -->
