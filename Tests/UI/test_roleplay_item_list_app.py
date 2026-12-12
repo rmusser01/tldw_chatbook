@@ -4833,6 +4833,10 @@ async def test_a_failed_character_read_shows_the_recovery_row_and_retry_reloads(
         )
         retry = screen.query_one("#personas-library-retry", Button)
         assert str(pane.border_title) == "Characters (?)" and retry.display
+        purpose = screen.query_one("#personas-purpose", Static)
+        # TASK-39101: the header claims no count over the failure, then
+        # recovers the library's count with the list.
+        assert str(purpose.renderable) == "Characters — who the AI plays · (?)"
         fail["on"] = False
         assert await pilot.click("#personas-library-retry")
         await wait_until(
@@ -4843,6 +4847,7 @@ async def test_a_failed_character_read_shows_the_recovery_row_and_retry_reloads(
         await settle(pilot)
         assert list_state(screen).state == "rows" and not retry.display
         assert str(pane.border_title) == "Characters 349"
+        assert str(purpose.renderable) == "Characters — who the AI plays · 349"
 
 
 def _failing_read(mode: str, mock_app_instance, db, monkeypatch, fail: dict) -> str:
