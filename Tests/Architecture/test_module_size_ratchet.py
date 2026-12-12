@@ -1549,7 +1549,10 @@ _BUDGETS: dict[str, int] = {
     # TASK-34943 +48 on dev 647f3e6484's measured 9,253 (no-key read warning,
     # the edit check's per-window verdict, mtime/size in the settings posture,
     # last good config across failed reads), exact: 9,301.
-    "tldw_chatbook/config.py": 9301,
+    # owner decision 2026-10-04 (expand limits): TASK-34700 review r1 +25 (an
+    # unchanged broken file is parsed and logged once, not on every read),
+    # exact: 9,326.
+    "tldw_chatbook/config.py": 9326,
     # PR3295, 2026-10-31: user size waiver; exact integrated measurement.
     # PR3304, 2026-11-01: user size waiver; exact integration measurement.
     # 2026-11-07, TASK-36947.6 (owner rule 2026-10-04: raise by the change's own lines):

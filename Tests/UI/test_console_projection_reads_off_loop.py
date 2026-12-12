@@ -1567,13 +1567,17 @@ async def test_a_finite_checked_reader_leaves_a_core_push_release_window(request
                     assert config._settings_cache_hit(path) is None
                     # Filter before Loguru's sink lock: other logging does not
                     # enter this gate. It blocks only this actual checked reader.
+                    # The hook is the settings rebuild's own log, which every
+                    # cold read of the broken file makes under both config
+                    # locks. (It was the parse-failure ERROR, but an unchanged
+                    # broken file is parsed and logged once since TASK-34700
+                    # review r1, so the reader's read no longer logs it.)
                     sink = logger.add(
                         hold_one_reader,
-                        level="ERROR",
+                        level="INFO",
                         filter=lambda record: (
                             record["name"] == "tldw_chatbook.config"
-                            and record["function"]
-                            == "_load_cli_config_bootstrap_unlocked"
+                            and record["function"] == "_load_settings_uncached"
                         ),
                         backtrace=False,
                         diagnose=False,

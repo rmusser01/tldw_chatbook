@@ -167,6 +167,12 @@ def counted_open(*args, **kwargs):
     return real_open(*args, **kwargs)
 
 config.open_private_binary = counted_open
+errors = []
+from loguru import logger as _logger
+_logger.add(
+    lambda message: errors.append(1) if 'Error decoding CLI TOML' in message else None,
+    level='ERROR',
+)
 with open(selected, 'r+', encoding='utf-8') as handle:
     text = handle.read()
     handle.seek(0)
@@ -174,24 +180,31 @@ with open(selected, 'r+', encoding='utf-8') as handle:
     handle.truncate()
 time.sleep(WINDOW)
 broken = {cli() for _ in range(50)} | {settings() for _ in range(5)}
-broken_opens = opens['n']
+broken_io = (opens['n'], len(errors))
 failure_recorded = config.get_config_load_failure() is not None
-edit_in_place('repaired')
+edit_in_place('still-broken')  # a second broken save: a new stamp
+time.sleep(WINDOW)
+broken |= {cli() for _ in range(20)} | {settings() for _ in range(2)}
+second_io = (opens['n'], len(errors))
 with open(selected, 'r+', encoding='utf-8') as handle:
     text = handle.read()
     handle.seek(0)
-    handle.write(text.replace('[general', '[general]', 1))
+    handle.write(text.replace('[general', '[general]', 1).replace('still-broken', 'repaired'))
     handle.truncate()
 time.sleep(WINDOW)
 repaired = [cli(), settings()]
 report = (
-    f'broken={sorted(broken)} broken_opens={broken_opens} '
+    f'broken={sorted(broken)} broken_io={broken_io} second_io={second_io} '
     f'failure_recorded={failure_recorded} repaired={repaired} '
     f'failure_after_repair={config.get_config_load_failure()}'
 )
 print(report)
 assert broken == {'fixture'}, 'last_good_not_served: ' + report
 assert failure_recorded, 'failure_not_recorded: ' + report
+# Review r1 (F1): each broken save is opened, parsed and logged once, not on
+# every read while it stays broken (55 opens and 55 tracebacks before).
+assert broken_io == (1, 1), 'reparsed_while_unchanged: ' + report
+assert second_io == (2, 2), 'new_break_not_parsed_once: ' + report
 assert repaired == ['repaired', 'repaired'], 'repair_not_read: ' + report
 assert config.get_config_load_failure() is None, 'failure_kept: ' + report
 """ + _DONE
@@ -278,8 +291,10 @@ def test_a_mid_edit_break_keeps_the_last_good_config_until_it_is_repaired(tmp_pa
     defaults, the failure is recorded, and the repair is read after the
     window. The first failed read emptied the cache, so the second found
     nothing to retain and served defaults (``users_name`` became
-    ``default_user``). A broken file still leaves config cold and is parsed
-    on each read, as TASK-36511 designs for."""
+    ``default_user``). A broken file still leaves config cold, as TASK-36511
+    designs for, but each broken save is opened, parsed and logged once:
+    review r1 measured 100 reads of a broken 2,646-line profile at 1,084 ms
+    and 401 log records while every cold read parsed it again."""
     _run(tmp_path, "throttle", "broken", script=_BROKEN_THEN_REPAIRED, timeout=60)
 
 
