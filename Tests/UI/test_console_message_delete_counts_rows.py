@@ -525,3 +525,155 @@ async def test_a_confirm_whose_read_outlives_a_cancel_and_re_arm_deletes_nothing
         assert _row_states(db, conversation_id) == before
         assert controller._pending_console_delete_message_id == target
         assert controller._console_delete_scope is rearmed
+
+
+async def _select_and_arm(console: Any, pilot: Any, target: str, label: str) -> None:
+    """Select ``target`` and arm its Delete through the controller."""
+    transcript = console.query_one("#console-native-transcript", ConsoleTranscript)
+    await _wait_until(pilot, lambda: transcript._message_by_id(target) is not None)
+    transcript.select_message(target)
+    await _wait_until(pilot, lambda: transcript.selected_message_id == target)
+    assert await handle_console_delete_action(console._message, "delete", target)
+    confirm = f"#console-message-action-delete-confirm-{target}"
+    await _wait_for_selector(console, pilot, confirm, timeout=15.0)
+    assert str(console.query_one(confirm, Button).label) == label
+
+
+@pytest.mark.asyncio
+async def test_a_tree_that_moves_during_every_read_gives_up_after_three(
+    monkeypatch,
+):
+    """Delta review 1: the re-measure is bounded, and its refusal deletes nothing.
+
+    Each read of the saved rows adds a turn under the armed message, so the
+    tree never holds still across a read. The confirm reads three times,
+    then refuses with the read-failure notice; the armed confirmation is
+    left as it was, and a later confirm asks again with the new count.
+    """
+    app = _build_test_app()
+    db = attach_chachanotes_db(app)
+    notices: list[str] = []
+    app.notify = lambda message, **kwargs: notices.append(str(message))
+    host = ConsoleHarness(app)
+
+    async with host.run_test(size=(160, 48)) as pilot:
+        console = host.screen_stack[-1]
+        await _wait_for_selector(console, pilot, "#console-native-transcript")
+        conversation_id, native = await _open(console, db)
+        before = _row_states(db, conversation_id)
+        target = native["a1"]
+        controller = console._message
+        store = console._ensure_console_chat_store()
+        session_id = store.session_id_for_message(target)
+        await _select_and_arm(console, pilot, target, "Delete 5 messages")
+        armed = controller._console_delete_scope
+
+        real_read = db.get_message_subtree_ids
+        reads: list[str] = []
+
+        def moving_read(*args: Any, **kwargs: Any) -> list[str]:
+            # A :memory: read runs inline on the loop, so this append is
+            # made where the store expects one.
+            reads.append(
+                store.append_message(
+                    session_id,
+                    role=ConsoleMessageRole.USER,
+                    content=f"Turn added during read {len(reads) + 1}.",
+                ).id
+            )
+            return real_read(*args, **kwargs)
+
+        monkeypatch.setattr(db, "get_message_subtree_ids", moving_read)
+        assert await handle_console_delete_action(controller, "delete-confirm", target)
+        await pilot.pause(0.2)
+
+        assert len(reads) == 3
+        assert any(_SCOPE_READ_FAILED in n for n in notices), notices
+        assert not host.screen.query("#console-delete-receipt")
+        assert _row_states(db, conversation_id) == before
+        assert controller._pending_console_delete_message_id == target
+        assert controller._console_delete_scope is armed
+
+        # The tree now holds three more turns: a later confirm asks again.
+        monkeypatch.setattr(db, "get_message_subtree_ids", real_read)
+        notices.clear()
+        assert await handle_console_delete_action(controller, "delete-confirm", target)
+        await pilot.pause(0.2)
+        assert any("changed" in n for n in notices), notices
+        assert not host.screen.query("#console-delete-receipt")
+        assert _row_states(db, conversation_id) == before
+        confirm = f"#console-message-action-delete-confirm-{target}"
+        await _wait_until(
+            pilot,
+            lambda: (
+                bool(console.query(confirm))
+                and str(console.query_one(confirm, Button).label) == "Delete 8 messages"
+            ),
+        )
+
+
+@pytest.mark.asyncio
+async def test_a_turn_saved_while_confirm_reads_its_rows_is_counted_once(
+    monkeypatch,
+):
+    """Delta review 2: the re-check compares the seeds, not only the tree.
+
+    An unsaved turn under the armed message is saved while the confirm reads
+    its rows. The tree's ids do not change, but its saved row is now in the
+    read; measured against the old seeds it would count twice, as a
+    transcript message and as a row the transcript does not show. Delete
+    must remove the six it showed and say six.
+    """
+    app = _build_test_app()
+    db = attach_chachanotes_db(app)
+    notices: list[str] = []
+    app.notify = lambda message, **kwargs: notices.append(str(message))
+    host = ConsoleHarness(app)
+
+    async with host.run_test(size=(160, 48)) as pilot:
+        console = host.screen_stack[-1]
+        await _wait_for_selector(console, pilot, "#console-native-transcript")
+        conversation_id, native = await _open(console, db)
+        target = native["a1"]
+        store = console._ensure_console_chat_store()
+        unsaved = store.append_message(
+            store.session_id_for_message(target),
+            role=ConsoleMessageRole.USER,
+            content="A turn not saved yet.",
+        )
+        assert unsaved.persisted_message_id is None
+        await console._sync_native_console_chat_ui()
+        await _select_and_arm(console, pilot, target, "Delete 6 messages")
+
+        real_read = db.get_message_subtree_ids
+        saved: list[str | None] = []
+
+        def saving_read(*args: Any, **kwargs: Any) -> list[str]:
+            if not saved:
+                saved.append(
+                    store.persist_message_if_needed(unsaved.id).persisted_message_id
+                )
+            return real_read(*args, **kwargs)
+
+        monkeypatch.setattr(db, "get_message_subtree_ids", saving_read)
+        assert await handle_console_delete_action(
+            console._message, "delete-confirm", target
+        )
+        assert saved and saved[0] is not None
+        # Counted twice, the scope would differ from the armed one and ask
+        # again with "Delete 7 messages".
+        assert not any("changed" in n for n in notices), (
+            notices,
+            str(
+                console._message._console_delete_scope
+                and console._message._console_delete_scope.confirm_label
+            ),
+        )
+        await _wait_until(
+            pilot, lambda: bool(host.screen.query("#console-delete-receipt-undo"))
+        )
+        assert "Deleted 6 messages" in _painted(host)
+        tombstoned = {
+            mid for mid, (flag, _v) in _row_states(db, conversation_id).items() if flag
+        }
+        assert tombstoned == {"a1", "t1", "u2", "x1", "a2", saved[0]}
