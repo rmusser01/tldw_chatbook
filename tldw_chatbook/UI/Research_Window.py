@@ -264,8 +264,15 @@ class ResearchWindow(Vertical):
                     )
                     yield Button("Ask Follow-up", id="research-followup-ask")
                 yield Static("No follow-up yet.", id="research-followup-answer")
-                yield Static("No bundle loaded.", id="research-bundle-detail")
-                yield Static("No artifact loaded.", id="research-artifact-detail")
+                # Run queries, reports and claim lines are runtime text: a
+                # `[word]` would vanish as a style tag and an unmatched `[/x]`
+                # would raise inside update() (TASK-37330, CLAUDE.md markup rule).
+                yield Static(
+                    "No bundle loaded.", id="research-bundle-detail", markup=False
+                )
+                yield Static(
+                    "No artifact loaded.", id="research-artifact-detail", markup=False
+                )
                 yield Static(
                     "No research events captured yet.", id="research-event-log"
                 )

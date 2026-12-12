@@ -2,16 +2,20 @@
 
 ``ResearchScopeService.get_artifact`` takes ``run_id`` and ``artifact_name``
 as keyword-only arguments. The controller used to pass them positionally,
-so every Local artifact load (including the report a Load Bundle opens by
-default) raised ``TypeError`` before anything rendered. The permissive fake
-in ``test_research_screen.py`` accepted positional arguments and hid it.
+so every artifact load, Local or Server (including the report a Load Bundle
+opens by default), raised ``TypeError`` at the scope's boundary before
+anything rendered. The permissive fake in ``test_research_screen.py``
+accepted positional arguments and hid it.
 
 These tests drive the real controller against the real scope service and a
 real SQLite-backed ``LocalResearchService``; the contract test checks every
-controller call against the real service signature.
+controller call against the real service signature. Once artifact text
+reached the screen, the detail panes had to render it literally, not as
+Textual markup.
 """
 
 import asyncio
+import inspect
 from types import SimpleNamespace
 from unittest.mock import create_autospec
 
@@ -22,6 +26,7 @@ from Tests.private_profile import private_profile_test
 from Tests.UI.consolidated_css import BUNDLED_STYLESHEET, ConsolidatedCSSApp
 from tldw_chatbook.Research_Interop.local_research_service import LocalResearchService
 from tldw_chatbook.Research_Interop.research_scope_service import ResearchScopeService
+from tldw_chatbook.UI.Research_Modules.bundle_rendering import _MAX_TEXT_CHARS
 from tldw_chatbook.UI.Research_Modules.research_controller import ResearchController
 from tldw_chatbook.UI.Screens.research_screen import ResearchScreen
 
@@ -91,6 +96,23 @@ async def test_controller_calls_match_the_real_scope_signature(
     getattr(scope, scope_method).assert_called_once()
 
 
+def test_every_public_controller_call_is_in_the_contract_table():
+    """``_CONTROLLER_CALLS`` is hand-kept: a controller method added later
+    fails here until it is listed, so the signature check cannot skip it.
+    The one async generator, ``stream_run_events``, has its own test below."""
+    public = {
+        name
+        for name, member in inspect.getmembers(ResearchController)
+        if not name.startswith("_")
+        and (
+            inspect.iscoroutinefunction(member)
+            or inspect.isasyncgenfunction(member)
+        )
+    }
+
+    assert public == {row[0] for row in _CONTROLLER_CALLS} | {"stream_run_events"}
+
+
 @pytest.mark.asyncio
 async def test_controller_stream_call_matches_the_real_scope_signature():
     scope = create_autospec(ResearchScopeService, instance=True)
@@ -157,6 +179,24 @@ async def _press(pilot, window, button_id, expected_status):
         raise pilot.app._exception
 
 
+async def _select_local_run(pilot, window, monkeypatch, run_id):
+    monkeypatch.setattr(window, "_start_local_engine", lambda run_id: None)
+    await window.load_runs("local")
+    view = window.query_one("#research-run-list", ListView)
+    view.focus()
+    view.index = next(
+        i
+        for i, row in enumerate(view.children)
+        if row.id == f"research-run-{run_id}"
+    )
+    await pilot.press("enter")
+    await _until(
+        lambda: (
+            window.selected_run is not None and window.selected_run["id"] == run_id
+        )
+    )
+
+
 @pytest.mark.asyncio
 @private_profile_test
 async def test_mounted_load_bundle_and_artifact_show_real_local_content(
@@ -168,22 +208,7 @@ async def test_mounted_load_bundle_and_artifact_show_real_local_content(
     try:
         async with app.run_test(size=(160, 50)) as pilot:
             window = app.screen.query_one("#research-window")
-            monkeypatch.setattr(window, "_start_local_engine", lambda run_id: None)
-            await window.load_runs("local")
-            view = window.query_one("#research-run-list", ListView)
-            view.focus()
-            view.index = next(
-                i
-                for i, row in enumerate(view.children)
-                if row.id == "research-run-run-b"
-            )
-            await pilot.press("enter")
-            await _until(
-                lambda: (
-                    window.selected_run is not None
-                    and window.selected_run["id"] == "run-b"
-                )
-            )
+            await _select_local_run(pilot, window, monkeypatch, "run-b")
 
             # Load Bundle opens the run's default report through the scope.
             await _press(
@@ -227,5 +252,105 @@ async def test_mounted_load_bundle_and_artifact_show_real_local_content(
             await pilot.pause()
             assert window.current_artifact is None
             assert "B owned notes" not in _text(window, "#research-artifact-detail")
+    finally:
+        local.close()
+
+
+def _local_with_bracketed_text(path):
+    """One run whose query and artifacts carry text Textual markup would eat."""
+    local = LocalResearchService(path)
+    local.create_run(id="run-m", query="Is [draft] text kept?", status="completed")
+    for name, content_type, content in (
+        (
+            "report.md",
+            "text/markdown",
+            "See [the docs](http://e) here.\n" + "y" * _MAX_TEXT_CHARS,
+        ),
+        (
+            "claims.json",
+            "application/json",
+            {
+                "claim_count": 2,
+                "claims": [
+                    {"claim_id": "c1", "status": "supported", "text": "alpha"},
+                    {"claim_id": "c2", "status": "unverified", "text": "beta"},
+                ],
+            },
+        ),
+        ("notes.md", "text/markdown", "clean notes"),
+        ("closing.md", "text/markdown", "a [/x] b"),
+    ):
+        local.save_artifact(
+            "run-m", artifact_name=name, content_type=content_type, content=content
+        )
+    return local
+
+
+@pytest.mark.asyncio
+@private_profile_test
+async def test_mounted_bundle_and_artifact_text_renders_literally(
+    request, tmp_path, monkeypatch
+):
+    """With markup on, the detail panes dropped every ``[word]`` (a claim's
+    status, link text, the truncation marker), and an unmatched ``[/x]``
+    raised inside ``update()``; the window swallowed that and left the
+    PREVIOUS artifact on screen under a "Loaded research artifact" status."""
+    local = _local_with_bracketed_text(tmp_path / "research.sqlite3")
+    scope = ResearchScopeService(local_service=local, server_service=None)
+    app = _Harness(scope, local)
+    try:
+        async with app.run_test(size=(160, 50)) as pilot:
+            window = app.screen.query_one("#research-window")
+            await _select_local_run(pilot, window, monkeypatch, "run-m")
+
+            await _press(
+                pilot,
+                window,
+                "research-load-bundle",
+                "Loaded research bundle for run-m.",
+            )
+            await pilot.pause()
+            assert "Query: Is [draft] text kept?" in _text(
+                window, "#research-bundle-detail"
+            )
+            report = _text(window, "#research-artifact-detail")
+            assert "See [the docs](http://e) here." in report
+            assert "… [truncated]" in report
+
+            window.query_one("#research-artifact-name", Input).value = "claims.json"
+            await _press(
+                pilot,
+                window,
+                "research-load-artifact",
+                "Loaded research artifact claims.json.",
+            )
+            await pilot.pause()
+            claims = _text(window, "#research-artifact-detail")
+            assert "  [supported] c1: alpha" in claims
+            assert "  [unverified] c2: beta" in claims
+
+            window.query_one("#research-artifact-name", Input).value = "notes.md"
+            await _press(
+                pilot,
+                window,
+                "research-load-artifact",
+                "Loaded research artifact notes.md.",
+            )
+            await pilot.pause()
+            assert "clean notes" in _text(window, "#research-artifact-detail")
+
+            # The unmatched closing tag replaces the previous artifact.
+            window.query_one("#research-artifact-name", Input).value = "closing.md"
+            await _press(
+                pilot,
+                window,
+                "research-load-artifact",
+                "Loaded research artifact closing.md.",
+            )
+            await pilot.pause()
+            detail = _text(window, "#research-artifact-detail")
+            assert "Artifact: closing.md" in detail
+            assert "a [/x] b" in detail
+            assert "clean notes" not in detail
     finally:
         local.close()
