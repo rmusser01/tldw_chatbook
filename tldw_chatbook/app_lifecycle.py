@@ -1522,6 +1522,7 @@ class LifecycleMixin:
 
     async def _perform_change_review_retention(self) -> None:
         """Run one change-review retention pass off the UI thread (TASK-1975)."""
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
         try:
             db = getattr(self, "chachanotes_db", None)
             db_path = getattr(db, "db_path", None) if db is not None else None
@@ -1540,7 +1541,7 @@ class LifecycleMixin:
                     if allowed:
                         run_retention_for_app(db_path)
 
-            await asyncio.to_thread(retained_cleanup)
+            await asyncio.to_thread(run_finite_local_worker, retained_cleanup)
         except Exception:  # noqa: BLE001 -- retention must never surface to the UI
             self.loguru_logger.opt(exception=True).warning(
                 "Change-review retention pass failed"
@@ -1600,6 +1601,7 @@ class LifecycleMixin:
 
     async def perform_media_cleanup(self) -> None:
         """Perform media cleanup based on configuration settings."""
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
         try:
             if not self.media_db:
                 self.loguru_logger.warning("Media database not available for cleanup")
@@ -1629,6 +1631,7 @@ class LifecycleMixin:
 
             # Check for candidates first
             candidates = await asyncio.to_thread(
+                run_finite_local_worker,
                 run_cleanup_method, db.get_deletion_candidates, cleanup_days
             )
 
@@ -1652,6 +1655,7 @@ class LifecycleMixin:
 
             # Perform the cleanup
             deleted_count = await asyncio.to_thread(
+                run_finite_local_worker,
                 run_cleanup_method, db.hard_delete_old_media, cleanup_days
             )
 

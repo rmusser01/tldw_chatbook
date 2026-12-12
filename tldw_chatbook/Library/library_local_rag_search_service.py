@@ -1012,6 +1012,7 @@ class LibraryLocalRagSearchService:
             return SeamState.UNAVAILABLE, []
 
         async def run_match(fts_query: str) -> list[dict[str, Any]]:
+            from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
             # Pre-built MATCH string, same as the notes/media/prompts seams.
             # TASK-19558: this used to arrive through the plain-text
             # `search_query` parameter and work only because that argument
@@ -1027,6 +1028,7 @@ class LibraryLocalRagSearchService:
                 )
             else:
                 raw_results = await asyncio.to_thread(
+                    run_finite_local_worker,
                     partial(
                         db.search_conversations_by_content,
                         query,

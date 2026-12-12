@@ -218,6 +218,7 @@ class MCPTools:
             conversation match ``query`` -- not fabricated from an
             unrelated field.
         """
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
         if not isinstance(query, str) or not query.strip():
             return [{"error": "query must be a non-empty string"}]
         if not validate_text_input(
@@ -241,6 +242,7 @@ class MCPTools:
 
         try:
             results = await asyncio.to_thread(
+                run_finite_local_worker,
                 self.chachanotes_db.search_conversations_by_content,
                 search_query=query,
                 limit=limit,
@@ -251,6 +253,7 @@ class MCPTools:
             for result in results:
                 preview = ""
                 matching_messages = await asyncio.to_thread(
+                    run_finite_local_worker,
                     self.chachanotes_db.search_messages_by_content,
                     content_query=query,
                     conversation_id=result["id"],
@@ -378,8 +381,10 @@ class MCPTools:
         Returns:
             List of character profiles
         """
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
         try:
             characters = await asyncio.to_thread(
+                run_finite_local_worker,
                 self.chachanotes_db.list_character_cards
             )
             return [

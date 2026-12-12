@@ -20883,6 +20883,14 @@ class SettingsScreen(BaseAppScreen):
         is caught and reported via notify rather than propagating out of
         the worker.
         """
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
+
+        run_finite_local_worker(
+            self._rag_backfill_worker_sync,
+            reconcile_for_recovery=reconcile_for_recovery,
+        )
+
+    def _rag_backfill_worker_sync(self, *, reconcile_for_recovery: bool = False) -> None:
         try:
             if not semantic_indexing_available():
                 self.app.call_from_thread(
@@ -30116,6 +30124,11 @@ class SettingsScreen(BaseAppScreen):
     @work(exclusive=True, thread=True, group="settings-rag-recovery-review")
     def _rag_recovery_review_worker(self, fingerprint: str | None = None) -> None:
         """Review or approve the same current settings; neither action indexes."""
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
+
+        run_finite_local_worker(self._rag_recovery_review_worker_sync, fingerprint)
+
+    def _rag_recovery_review_worker_sync(self, fingerprint: str | None = None) -> None:
         from ...RAG_Search.activation import (
             approve_recovery_review,
             preview_recovery_review,

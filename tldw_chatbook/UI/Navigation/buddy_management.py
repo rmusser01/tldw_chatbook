@@ -382,6 +382,7 @@ class BuddyManagementCoordinator:
 
     async def _review_petdex(self, modal: Any) -> Any:
         """Validate prepared native bytes, then retain only immutable data and source guard."""
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
         from pathlib import Path
         from tempfile import TemporaryDirectory
 
@@ -415,7 +416,9 @@ class BuddyManagementCoordinator:
         with TemporaryDirectory(prefix="buddy-petdex-review-") as folder:
             archive = Path(folder) / "reviewed.tldw-persona-vpack"
             await drain_thread(archive.write_bytes, result.archive)
-            review = await drain_thread(self.library.review_archive, archive)
+            review = await drain_thread(
+                run_finite_local_worker, self.library.review_archive, archive
+            )
             if not review_current() or not await drain_thread(result.source.is_current):
                 raise ValueError("Source or profile changed.")
             # The temporary archive has been validated completely. Its immutable
@@ -425,6 +428,7 @@ class BuddyManagementCoordinator:
 
     async def _review_character(self, modal: Any, buddy_id: str) -> None:
         """Explicitly publish from a saved independent owner without applying this form."""
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
         from tldw_chatbook.Character_Chat.buddy_conversion import suggest_buddy_mappings
         from tldw_chatbook.Persona_Visual.snapshot import read_saved_buddy
         from tldw_chatbook.Petdex.review import drain_thread
@@ -445,14 +449,17 @@ class BuddyManagementCoordinator:
             raise ValueError("Profile or selection changed.")
         library = self.library
         snapshot = await drain_thread(
+            run_finite_local_worker,
             read_saved_buddy,
             library.repository,
             None,
             library.profile_root,
             buddy_id=buddy_id,
         )
-        rows = await drain_thread(suggest_buddy_mappings, snapshot)
-        if not review_current() or not await drain_thread(snapshot.is_current):
+        rows = await drain_thread(run_finite_local_worker, suggest_buddy_mappings, snapshot)
+        if not review_current() or not await drain_thread(
+            run_finite_local_worker, snapshot.is_current
+        ):
             raise ValueError("Source or profile changed.")
         if not review_current():
             raise ValueError("Profile or selection changed.")
@@ -918,6 +925,7 @@ class BuddyManagementCoordinator:
                 selected_id = imports.get(archive_path) if imports is not None else None
                 if selected_id is None:
                     review = await asyncio.to_thread(
+                        run_finite_local_worker,
                         _review_buddy_import, self.library, archive_path
                     )
                     require_current()

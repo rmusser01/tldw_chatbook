@@ -9418,9 +9418,11 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         the additive-idempotent re-keep, surfaced honestly rather than
         claiming a fresh keep happened.
         """
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
         try:
             try:
                 result = await asyncio.to_thread(
+                    run_finite_local_worker,
                     keep_briefing, subs_db, chacha_db, briefing_id, origin="manual"
                 )
             except KeepRefused as exc:
@@ -10154,11 +10156,12 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         never the modal -- when `chachanotes_db` is unbound or the lookup
         fails.
         """
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
         db = getattr(self.app_instance, "chachanotes_db", None)
         if db is None:
             return []
         try:
-            cards = await asyncio.to_thread(db.list_character_cards)
+            cards = await asyncio.to_thread(run_finite_local_worker, db.list_character_cards)
         except Exception as exc:  # noqa: BLE001 - degrade the field, not the modal
             logger.warning(
                 "Failed to load character cards for briefing presets: "

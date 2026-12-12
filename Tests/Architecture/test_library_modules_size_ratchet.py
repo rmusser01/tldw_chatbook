@@ -1570,7 +1570,9 @@ _SLACK_TOLERANCE_LINES = 50
 # contort code): Home's read-it-later link lands on the Read later set --
 # ``_apply_navigation_context_state`` reads ``browse_subview`` into
 # ``_pending_library_read_later_review``: 841 -> 848 (measured).
-_BUDGETS["tldw_chatbook/UI/Library_Modules/library_unavailable_navigation.py"] = 848
+# 2026-12-12, # owner decision 2026-10-04 (expand limits): TASK-34100.16.1.5: the character authority read runs through
+# run_finite_local_worker: +3 -> 851 (rebased onto dev).
+_BUDGETS["tldw_chatbook/UI/Library_Modules/library_unavailable_navigation.py"] = 851
 
 
 # ADR-172 / TASK-32870–32872: initial exact pins for the new artifact owners.

@@ -966,6 +966,7 @@ class WorkflowSession:
         deadline: float,
         note_id: str,
     ) -> dict:
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
         binding = self._bindings
         cleanup_failed = False
 
@@ -1003,7 +1004,7 @@ class WorkflowSession:
 
             try:
                 confirmed = await self._physical(
-                    asyncio.create_task(asyncio.to_thread(reconcile))
+                    asyncio.create_task(asyncio.to_thread(run_finite_local_worker, reconcile))
                 )
             except Exception as read_error:  # noqa: BLE001 - failed readback is explicitly uncertain
                 cleanup_failed |= isinstance(read_error, LocalNoteCleanupError)

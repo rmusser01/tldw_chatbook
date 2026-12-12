@@ -1816,6 +1816,7 @@ _BUDGETS: dict[str, tuple[str, int, int]] = {
     #: names what its Enter does ("ask <model>" on the Search canvas in RAG
     #: Answer, "run search" elsewhere): 33650 -> 33658 lines, methods
     #: unchanged at 1318 (measured).
+<<<<<<< HEAD
     #: 2026-12-11, TASK-34000.32 L-22 (owner decision: expand limits, don't contort code): the "Open manager" delegator removed: 33658 -> 33654 lines, 1318 -> 1317 methods (measured).
     #: 2026-12-12, TASK-34000.32 L-19 (owner decision: expand limits, don't contort code): the Keywords… opener and chooser delegators: 33654 -> 33662 lines, 1317 -> 1319 methods (measured).
     #: 2026-12-12, TASK-34000.32 L-19 review fix round 1, coordinator ruling on I-1 (owner decision: expand limits, don't contort code): the Keywords… chooser joins the converged choice-strip registry (Escape closes it, footer "esc cancel"): 33662 -> 33676 lines, methods unchanged at 1319 (measured).
@@ -1945,7 +1946,9 @@ _BUDGETS: dict[str, tuple[str, int, int]] = {
     #: guard, the Read later door call sites and Sets count): 33916 lines, 1321
     #: methods (measured). The dated TASK-34000.36 blocks above record the
     #: per-commit growth on their own bases.
-    "tldw_chatbook/UI/Screens/library_screen.py": ("LibraryScreen", 33916, 1321),
+    #: 2026-12-15, owner decision 2026-10-04 (expand limits): TASK-34100.16.1.5: the export-count and ingest-preflight thread workers run their bodies through run_finite_local_worker;
+    #: re-measured after rebasing onto dev.
+    "tldw_chatbook/UI/Screens/library_screen.py": ("LibraryScreen", 33948, 1323),
 }
 
 # Retired 2026-09-19 (core-review TASK-32809.1). This was a one-time guard

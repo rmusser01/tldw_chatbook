@@ -1296,6 +1296,7 @@ async def generate_script_from_text(
             cast_from_text` ever runs, so no `kept_scripts` row is written
             for the refused attempt either.
     """
+    from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
     with _claim_kept_cast(kept_briefing_id):
         (
             body,
@@ -1306,6 +1307,7 @@ async def generate_script_from_text(
             style_notes,
             preset_name,
         ) = await asyncio.to_thread(
+            run_finite_local_worker,
             _start_cast_from_text, chacha_db, subs_db, kept_briefing_id, preset_id
         )
 
@@ -1331,6 +1333,7 @@ async def generate_script_from_text(
             raise
 
         return await asyncio.to_thread(
+            run_finite_local_worker,
             _finish_cast_from_text,
             chacha_db,
             kept_briefing_id,
