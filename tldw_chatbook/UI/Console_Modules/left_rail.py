@@ -602,11 +602,16 @@ class ConsoleLeftRail(Vertical):
         """Build the collapsed summary from an already-loaded snapshot."""
 
         current = next((group for group in state.groups if group.is_current), None)
-        if current is None and state.groups:
-            current = state.groups[0]
-        if current is None:
-            return "Character · No chats"
-        return f"Character · {current.character_label} · {current.total} chats"
+        if current is not None:
+            return f"Character · {current.character_label} · {current.total} chats"
+        scope = state.scope_fingerprint
+        if scope is not None and scope.current_character_id is not None:
+            # A soft-deleted or missing current card has no group; name it as
+            # the body does.
+            label = scope.current_character_label or "Current character"
+            return f"Character · {label} · unavailable"
+        # TASK-33792: other characters' groups; naming one claimed it current.
+        return "Character · none" if state.groups else "Character · No chats"
 
     def invalidate_character_avatar_geometry(self) -> None:
         """Start a new source/viewport epoch for the Character contain fit."""
