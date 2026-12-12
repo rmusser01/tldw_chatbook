@@ -1612,16 +1612,17 @@ def refuse_real_profile_writes():
 # not enrolled. Enrolled tests share the worker's bootstrap profile, so none
 # may leave state there that changes a later test's outcome:
 # _restore_bootstrap_profile_config hands the config bytes back after each
-# test, and a test that writes elsewhere in the profile (HOME, the tool
-# sandbox, a data directory) points that write at its own tmp_path, or stays
-# in _T45911_NOT_ENROLLED. A scratch probe that snapshots the profile around
+# test, _t45911_restore_profile_state does the same for the state files in
+# _T45911_PROFILE_STATE, and a test that writes elsewhere in the profile
+# (HOME, the tool sandbox, a data directory) points that write at its own
+# tmp_path, or stays in _T45911_NOT_ENROLLED. A scratch probe that snapshots the profile around
 # every test checked this. A test that re-selects config calls
 # select_config_source, never a bare TLDW_CONFIG_PATH setenv. Counts: red
 # nodes in one unshuffled -n 4 run over the same paths, dev 647f3e6484
 # without this block -> with it (EPERM reds left out), of the entry's total.
-# "fd-exhaustion victims" pass alone; they failed only after their xdist
-# worker held over 1024 open files. The task notes group the reds left by
-# cause.
+# "pass alone": red only in that full run; the task notes trace most of them
+# to their xdist worker running out of file descriptors, and group every red
+# left by cause.
 _T45911_DIRECTORIES = frozenset(
     {
         "Chatbooks",  # 76 -> 8 of 774
@@ -1636,30 +1637,30 @@ _T45911_DIRECTORIES = frozenset(
         "integration",  # 39 -> 18 of 162
         "Internal_Prompts",  # 15 -> 14 of 88
         "Library",  # 45 -> 8 of 4186
-        "LLM_Calls",  # 7 -> 5 of 2560 (1 of them fd-exhaustion victims)
-        "MCP",  # 23 -> 156 of 1989 (149 of them fd-exhaustion victims)
+        "LLM_Calls",  # 7 -> 5 of 2560 (1 passes alone)
+        "MCP",  # 23 -> 156 of 1989 (149 pass alone)
         "MCP_Governance",  # 1 -> 0 of 14
         "Media",  # 5 -> 0 of 358
         "Outputs",  # 1 -> 0 of 12
-        "ProductionApp",  # 35 -> 19 of 106 (1 of them fd-exhaustion victims)
+        "ProductionApp",  # 35 -> 19 of 106 (1 passes alone)
         "RAG_Admin",  # 21 -> 0 of 89
         "RAG_Eval",  # 4 -> 3 of 372
-        "RAG_Search",  # 101 -> 51 of 528 (48 of them fd-exhaustion victims)
+        "RAG_Search",  # 101 -> 51 of 528 (48 pass alone)
         "Research",  # 8 -> 0 of 268
-        "RuntimePolicy",  # 33 -> 2 of 445 (1 of them fd-exhaustion victims)
-        "Scheduling",  # 59 -> 11 of 1130 (2 of them fd-exhaustion victims)
+        "RuntimePolicy",  # 33 -> 2 of 445 (1 fixed since)
+        "Scheduling",  # 59 -> 11 of 1130 (2 pass alone)
         "Server_Runtime",  # 2 -> 0 of 13
         "Skills",  # 51 -> 3 of 581
         "STT",  # 37 -> 1 of 946
         "Study_Interop",  # 2 -> 0 of 146
         "Sync_Interop",  # 6 -> 1 of 680
         "Text2SQL_Interop",  # 1 -> 0 of 12
-        "Tools",  # 198 -> 48 of 2449 (41 of them fd-exhaustion victims)
+        "Tools",  # 198 -> 48 of 2449 (41 pass alone)
         "Tools_Interop",  # 1 -> 0 of 10
         "Transcription",  # 69 -> 43 of 237
         "Translation",  # 1 -> 0 of 11
         "User_Governance",  # 1 -> 0 of 10
-        "Utils",  # 10 -> 7 of 2542 (1 of them fd-exhaustion victims)
+        "Utils",  # 10 -> 7 of 2542 (1 passes alone)
         "Web_Scraping",  # 125 -> 17 of 387
         "Web_Scraping_Interop",  # 1 -> 0 of 11
         "Web_Server",  # 2 -> 0 of 333
@@ -1787,11 +1788,15 @@ def _t45911_keeps_bootstrap_profile(path: Path) -> bool:
 # Shared-profile files that enrolled tests change and the config restore does
 # not cover, as globs under the worker's bootstrap root ("*" is the data
 # directory's user folder). The probe saw full-app tests leave the runtime
-# policy in server mode and add MCP server targets, scheduler tests leave
-# their heartbeat, and RAG tests pile their tmp databases into the projection
-# dependencies of the profile's default collection.
+# policy in server mode, add MCP server targets and create the hook
+# permission store, scheduler tests leave their heartbeat, and RAG tests pile
+# their tmp databases into the projection dependencies of the profile's
+# default collection. The app log and the flock instance lock it also leaves
+# carry no state a later test reads.
 _T45911_PROFILE_STATE = (
     "config/runtime_policy.json",
+    "home/.local/share/tldw_cli/*/hook_permissions.json",
+    "home/.local/share/tldw_cli/*/research_paste_staging/index.json",
     "home/.local/share/tldw_cli/*/mcp_server_targets.json",
     "home/.local/share/tldw_cli/*/scheduler_heartbeat.json",
     "home/.config/tldw_cli/recovery-bootstrap/projection-dependencies/*.json",
