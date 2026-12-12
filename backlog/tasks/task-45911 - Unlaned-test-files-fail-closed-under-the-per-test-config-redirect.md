@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-12-11 09:18'
-updated_date: '2026-12-11 12:22'
+updated_date: '2026-12-12 08:10'
 labels:
   - follow-up
   - architecture-review-2026-10-25
@@ -128,33 +128,25 @@ In the 13 sweep chunks that had finished, 38 unlaned files failed on dev with th
 **Verification.** Preflight passed. `ruff --select F` is clean on every changed .py. `Tests/lint/ruff_gate.py`: RATCHET OK (1065 findings, baseline 1099). Tests/CI at -n 4 on the final head: 2449 passed, 2 skipped. Directory runs at -n 4, load 6 to 19, with every red listed above: Tests/Agents 29 failed, 5856 passed; Tests/App 3 failed, 411 passed; Tests/Audio 33 failed and 23 errors, 1662 passed (native duplex environment, plus one `test_duplex_transport.py::test_dropped_route_awaitable_still_owns_native_teardown` red at load 18.9 that passes 68/68 alone); Tests/Auth_Account 31 passed; Tests/Canvas 16 failed, 1214 passed; Tests/Character_Chat 6 failed, 1266 passed; Tests/Chat_Grammars 14 passed; Tests/Backup_Recovery 179 failed and 15 errors, 7385 passed (sweep: 181 and 15). Tests/Architecture serially (`-p no:xdist --timeout=2400`): base 2bb0e6277d + 7c8d531053 1609 passed, 5 skipped; head 8871c118f7 1609 passed, 5 skipped. No failures either side, so no size-ratchet row was re-pinned.
 **Filed (coordinator, 2026-12-11).** The different-cause reds from the 13 finished chunks are filed by area: TASK-45915 (Agents), TASK-45916 (App), TASK-45917 (Canvas browser), TASK-45918 (Character_Chat), TASK-45919 (ChaChaNotesDB), TASK-45920 (Benchmarks trace growth). Audio native duplex stays unfiled: the native component is built only by the voice release workflow. The Backup_Recovery directory-run interference is TASK-45910. AC #1 and #4 stay open for the chunks after Chat_Grammars, which the sweep has not finished.
 
-### Continuation (2026-12-11/12, branch `arch/unlaned-config-reds-2`, base dev 9fa0329ed0)
+### Continuation (2026-12-11/12, branch `arch/unlaned-config-reds-2`, base dev 647f3e6484)
 
-Scope: the 55 directories left by the first half. Done: 41 directories plus the 81 files directly under `Tests/` (commit 65f79f0ee7) and 12 more directories (commit f33ba9ea24). **Not done: `Tests/Chat`.** Its before-run was stopped at 36% (load near 50, over two hours to go) and nothing in it was edited.
+Scope: the 55 directories left by the first half. Done: 41 directories plus the files directly under `Tests/` (commit 1f92c5fa1f) and 12 more directories (commit fdc3570e43). The review round below (commits c69329db2b to b02b43138d) revised both. **Not done: `Tests/Chat`.** Its before-run was stopped at 36% (load near 50, over two hours to go) and nothing in it was edited.
 
-**Method.** I used the first half's probe, which only logs, plus a seeded shuffle of module, then class, then function. pytest-randomly is not installed in the venv, so the probe does the shuffling. "Before" is an unshuffled `-n 4` run on the unedited tree at 9fa0329ed0. "After" is two shuffled `-n 4` runs with the block, seeds 11 and 4242. "Alone" means each red file run by itself with `-p no:xdist`.
+**Enrollment.** One block sits above `isolate_test_environment` in `Tests/conftest.py` (from line 1603), and `keep_bootstrap_profile` gains one predicate line.
+- 43 directories enroll whole, matched on the first path component under `Tests/`.
+- 68 files enroll one by one: 2 directly under `Tests/` (`test_database_path_privacy.py`, `test_websearch_config.py`) and 66 in Local_Ingestion (12), Notes (5), RAG (19), Subscriptions (21) and TTS (9). Enrolling those five directories whole broke files that never had the signature: in one shuffled run `TTS/test_profile_reference_repository.py` went from 1 red to 78, and the other four showed in-file teardown and database errors.
+- 13 files in enrolled directories stay out (`_T45911_NOT_ENROLLED`), each with its reason on its line.
+- `_t45911_restore_profile_state` hands six kinds of shared-profile state file back after each enrolled test (finding 2 below).
 
-**Enrollment.** One self-contained block sits above `isolate_test_environment` in `Tests/conftest.py`, and `keep_bootstrap_profile` gains one predicate line.
-- 44 directories enroll whole, matched on the first path component under `Tests/`.
-- 73 files enroll one by one. Three of them sit directly under `Tests/`. The other 70 are in TTS, Notes, RAG, Subscriptions and Local_Ingestion. Enrolling those five directories whole broke files that never had the signature. In one shuffled run, `TTS/test_profile_reference_repository.py` went from 1 red to 78. In-file teardown errors and database errors appeared in the other four directories.
-- 12 files stay out (`_T45911_NOT_ENROLLED`), each with its reason on its line.
+**Shared profile.** Enrolled tests share their xdist worker's bootstrap profile (config, HOME, data directory). The rule: no enrolled test may leave state there that can change another test's outcome. `_restore_bootstrap_profile_config` (TASK-36478) restores the config bytes. A scratch pytest plugin (never committed) snapshots the worker's bootstrap root before and after every test (path, size, mtime_ns, sha256 under 1 MB) and reports every node that created, changed or deleted anything else. It ran over every enrolled entry. The kinds it reports that are left alone on purpose: app databases created with their real schema, standard app directories, the append-only app log, `config.toml.lock`, and the flock `.instance.lock` (the lock is the flock, not the file). Every other kind was fixed (finding 2).
 
-**Writers (deviation from the brief).** Some enrolled tests do write the shared config:
-- ProductionApp app start-up (`_stamp_new_profile_library_lifecycle`)
-- settings saves
-- `RuntimePolicy/test_runtime_policy_full_app.py`
-- `Skills/test_skills_library_flow.py`
-- `RAG/test_first_run_import.py`
-- `Web_Scraping/test_search_backend_settings.py`
-- `Tools/test_file_tool_sandbox.py`
+**Config writers.** Some enrolled tests write the shared config: ProductionApp start-up (`_stamp_new_profile_library_lifecycle`), settings saves, `RuntimePolicy/test_runtime_policy_full_app.py`, `Skills/test_skills_library_flow.py`, `RAG/test_first_run_import.py` and `Web_Scraping/test_search_backend_settings.py`. The first pass's write hook saw `_restore_bootstrap_profile_config` write the bytes back at teardown after every such write: 102 of 107 writer nodes in one group and 10 of 10 in the other. The other 5 (Widgets settings panels) restore through their own `isolated_config` fixture. So these files stay enrolled. `select_config_source` does not work for full-app tests: modules that bound a config function at import fail with `config_source_not_installed` (the Live trash test needed every loaded consumer rebound, finding 5).
 
-The probe saw `_restore_bootstrap_profile_config` (TASK-36478) write the bytes back at teardown after every such write: 102 of 107 writer nodes in G3 and 10 of 10 in G2. The other 5 (Widgets settings panels) restore through their own `isolated_config` fixture, and they wrote the bootstrap config before enrollment as well. So no write is shared across tests, and these files stay enrolled. Taking them out brings the signature back. `select_config_source` does not work for full-app tests: the Live trash test shows modules that bound a config function at import fail with `config_source_not_installed`. If you want them out anyway, add one `_T45911_NOT_ENROLLED` line per file.
-
-**Test-side fixes.** Every bare `TLDW_CONFIG_PATH` setenv in these files now calls `select_config_source`, passing the namespaces of any modules that bind config at import:
+**Test-side fixes (first pass).** Every bare `TLDW_CONFIG_PATH` setenv in these files now calls `select_config_source`, with the namespaces of the modules that bind config at import:
 - Utils: `test_config_api_key_resolution`, `test_config_import_hygiene` (three sites), `test_config_nested_settings`
 - Library: `test_library_collections_config`
 - Live: `test_library_media_trash_paging_closeout`
-- QA: `test_console_notes_workspace_uat`, `test_console_watchlists_workflow_uat`
+- QA: `test_console_notes_workspace_uat`
 - RuntimePolicy: `test_server_context_provider`
 - Skills: `test_skill_script_service`
 - Widgets: `test_console_endpoint_template_params`
@@ -166,116 +158,222 @@ The probe saw `_restore_bootstrap_profile_config` (TASK-36478) write the bytes b
 - Tools: `test_shared_search_backend`, `test_web_deep_search`
 - Web_Scraping: `test_deep_search_pipeline`
 
-Separately, `Skills/test_skill_script_service.py::test_plan_for_script_does_not_read_the_whole_file_into_memory` now unpatches `Path.read_bytes` and `Path.open` before teardown. The bootstrap restore reads through those methods, so the patch would otherwise fail the restore.
+### Review round (2026-12-12)
 
-**Per-directory counts.** Each cell is distinct red nodes, with the signature count in brackets. "Before" is the unshuffled `-n 4` run. A is seed 11 and B is seed 4242.
-- G3: ROOT is the 81 files directly under `Tests/`. Audio, Auth_Account, Chat_Grammars and Live are not enrolled.
-- G2: Tools A and B are reruns of `Tests/Tools` alone after it went back to directory level.
-- G2 TTS: A still had the nine backend files below enrolled; B is the final state, with them out.
+An independent review raised seven findings. Each was checked, then fixed as follows.
 
-| Directory | Before (sig) | After A | After B | Nodes |
+1. **Vacuous HOME guard.** `Tests/test_user_data_dir_isolation.py:59` now selects the config source before HOME changes. The selection re-executes config.py, so selecting after the change let an import-time HOME snapshot pass `test_get_user_data_dir_honors_home_set_after_import` (`:73`). `_drop_settings_caches` (`:28`) now clears the module that is selected at teardown, not the one replaced at setup. Control: a scratch copy of config.py with a module-level `Path.home()` snapshot in `get_user_data_dir` made `honors_home_set_after_import` and `ignores_xdg_data_home` fail (2 failed, 6 passed). config.py was restored: sha256 bfe01ed4b368… matches dev.
+2. **Shared-profile writes.** The probe above ran over every enrolled entry. Each mutator:
+   - `Tools/test_file_tool_sandbox.py` (junk ChaChaNotes DB and `-wal`, `mcp_permissions.json`, `tool_sandbox/`) and `Tools/test_local_tool_sensitive_paths.py` (planted credentials): un-enrolled. Each now selects its own per-test config in an autouse fixture (`:13` and `:74`). 16/16 and 57/57 pass.
+   - `Chatbooks/test_chatbook_export_directory_default.py:229`: the test points HOME at its own tmp path, so the old export stays its own.
+   - `Tools/test_git_tool_sensitive_paths.py:105`: `_own_home` gives each test its own HOME before a test makes HOME a repository.
+   - `Skills/test_skill_script_service.py:13` and `Skills/test_script_output_retention.py:16`: `_own_tool_sandbox` keeps kept-run directories (with their artifacts) out of the profile's `tool_sandbox`. The retention test's pruning had been deleting other tests' runs.
+   - `Utils/test_sensitive_paths.py:220`: the six-byte `some_future_state_file.db` marker is removed, pass or fail.
+   - `config.toml.bak` and `config.toml.corrupt-*`: the probe found no enrolled node that leaves either.
+   - Full-app, scheduler and RAG tests leave state files on every run: `runtime_policy.json` in server mode (1 node), MCP server targets (5 nodes, 2 files), the hook permission store (3 files), the research paste index (2 files), the scheduler heartbeat (26 nodes, 9 files) and the projection dependencies of the profile's default collection (92 nodes, 14 files in RAG_Search and Tools). No test-side fix exists for these: full-app tests cannot redirect one write, and a per-test HOME brings the signature back. So `_t45911_restore_profile_state` (`Tests/conftest.py:1810`, list at `:1799`) restores those files' bytes, or removes them, after each enrolled test, as a per-test sandbox would start without them. A probe run over ProductionApp, RuntimePolicy, Scheduling and RAG_Search with the first four files restored still showed the hook store and the paste index, so those two were added. Its only reds not red on dev were 2 `Scheduling/test_scheduler_loop.py` timing nodes; dev fails other nodes of that file the same way when the file runs alone. The probe over the final full branch run shows none of the six.
+   - Stale comments that promised a per-test HOME or config now name the shared profile: `RAG/test_first_run_import.py:916-948`, `Tools/test_file_tool_sandbox.py` (it is per-test again), `Tools/test_git_tool_sensitive_paths.py:36-41`, `Tools/test_web_tool_impls.py:918-921`, `Chatbooks/test_chatbook_export_directory_default.py:229-233`, `Utils/test_sensitive_paths.py` (two).
+3. **Same-order counts.** Both sides now run the same paths unshuffled at `-n 4` (table below). Reds the branch adds were traced node by node:
+   - `RuntimePolicy/test_runtime_policy_bootstrap.py::test_explicit_runtime_policy_path_never_gains_default_directory_authority` patched `DEFAULT_CONFIG_PATH`, which `config._resolve_effective_config_path` (an `lru_cache` keyed on HOME and the override) does not key on. With one HOME per worker, the next test without an override read its tmp path. It now clears that cache on both sides of the patch (`:101`). Control, `-p no:xdist`, the pair in that order: without the fix 1 failed, 1 passed; with it 2 passed; dev 2 passed.
+   - `Tools/test_file_tool_sandbox.py:302-303` (asserts per-test HOME and config): passes un-enrolled.
+   - `TTS/test_legacy_bridge.py::test_legacy_modules_import_without_optional_audio_dependencies`: passes (1 passed alone; 0 reds in the full run).
+   - `Web_Scraping/test_article_extractor.py` (3 nodes): they reached the egress guard once the signature stopped swallowing them. The new `public_egress_dns` fixture (`:29`) answers the guard's DNS lookups with a public address, so no network is touched.
+   - The remaining full-run-only reds are listed under "Reds only the branch has" below.
+   - The conftest header no longer claims "Every red left has a different cause".
+4. **studio_preferences write counter.** `TTS/test_studio_preferences.py:632` patches the writer on the config module the store actually imports at write time, after each `_store()` selects a new source. Control: a scratch copy that forces one extra write fails with `assert 2 == 1`.
+5. **`select_config_source` namespaces.**
+   - `Live/test_library_media_trash_paging_closeout.py:1383`: `_loaded_config_consumers` rebinds every loaded app module that holds a config function (`TTS/adapter_bootstrap`'s `get_user_data_dir` among them). The `config_source_not_installed` raise is gone; the test still fails on the separate TASK-31971 cause (`'fresh' == 'stale'`).
+   - `Utils/test_config_nested_settings.py:268` (`test_library_ingest_browse_location_audit_fix`): the stale holder was the `library_browse_location` namespace the method actually reads, taken now from the method's `__globals__`. Control: with a scratch plugin that re-imports that module before the test, the old binding failed with `config_source_not_installed` and the new one passed.
+   - `QA/test_console_watchlists_workflow_uat.py`: this branch's edit is reverted, and all of `Tests/QA` is out of enrollment. Any change to that file makes the PR smoke also run `Tests/UI/test_console_watchlists_mounted_uat.py`, which TASK-45973 owns. Its 3 signature nodes moved to TASK-45973.
+6. **Enrollments that only swapped one fail-closed code for another.**
+   - `test_prompt_dump_storage.py:38` and `Local_Ingestion/test_quick_ingest_db_path.py:64`: each now selects a real config of its own and is not enrolled. 4 failed → 4 passed and 1 failed → 3 passed.
+   - `test_database_path_privacy.py:72`: `_write_data_dir_settings` writes the data-directory settings into the real selected config, so the directory guard sees what the test means. 25 → 2 red. The 2 left have a different cause (listed below).
+   - `TTS/test_tts_app_ownership.py`: stays enrolled, 4 → 2 red. One of the 2 is red on dev without the signature; the other now fails a path assertion.
+   - `TTS/test_legacy_bridge.py`: stays enrolled, 1 → 0 red.
+   - `Utils/test_embedding_cache_path.py`: un-enrolled (commit 7d25484947). Its one node patches `get_user_data_dir`, so enrolled it only traded the signature for `config_directory_selection_unavailable`.
+7. **Nits.**
+   - Counts: every entry in the conftest now carries its same-order count. The Tools and Utils figures no longer mix in files that are not enrolled.
+   - File count: 68 files enroll one by one (2 root + 66). The old "73" counted files that are now un-enrolled.
+   - `Tools/test_workspace_tool_executor.py` is enrolled. The earlier note called it not enrolled.
+   - `Skills/test_skill_script_runner.py` stays excluded (`Tests/conftest.py:1756`): enrolled at 647f3e6484 (with #4092), `test_sandbox_unsupported_raises_before_any_spawn` still errors at teardown with `cannot instantiate 'WindowsPath'` (21 passed, 1 error).
+   - The conftest and these notes now cite only dev 647f3e6484 and this branch's own commits, and the counts are re-measured there.
+   - `Skills/test_skill_script_service.py:586`: the `Path.read_bytes`/`Path.open` patches end in a `monkeypatch.context()`, failed or not.
+   - `_real_config` helpers (`Utils/test_config_api_key_resolution.py:75`, `Utils/test_config_import_hygiene.py:97`, `Utils/test_config_nested_settings.py:65`, `Local_Ingestion/test_transcription_config_reaches_backend.py:52`): the selection lasts only for the `with` block, and the test's own config is selected again on exit. Control: with the selection left in place, `test_transcribe_dispatches_on_the_configured_provider` ran `transcribe()` under the scratch config and failed loading its model; with the scoping, 40 passed across the four files.
+
+**Same-order counts.** Distinct red nodes in one unshuffled `-n 4` run over the same paths: dev 647f3e6484 (before) and 459226abd7 (after; `Utils/test_embedding_cache_path.py`, un-enrolled at 7d25484947, was measured alone), both under the per-label TMPDIR `run.sh`, EPERM reds left out. A run that died at collection was repeated. "Nodes" is the entry's node count. Over the 111 enrolled entries: 2176 red before, 248 after.
+
+| Directory | Before | After | Nodes | Branch-only, pass alone |
 |---|---|---|---|---|
-| Audio | 55(0) | 55(0) | 57(0) | 1725 |
-| Auth_Account | 0(0) | 0(0) | 0(0) | 31 |
-| Chat_Grammars | 0(0) | 0(0) | 0(0) | 14 |
-| Collections | 1(1) | 0(0) | 0(0) | 15 |
-| Diarization | 2(2) | 0(0) | 0(0) | 26 |
-| Evals | 64(56) | 2(0) | 6(0) | 937 |
-| Evaluations_Interop | 1(1) | 0(0) | 0(0) | 46 |
-| External_Connectors | 1(1) | 0(0) | 0(0) | 10 |
-| Feedback | 1(1) | 0(0) | 0(0) | 15 |
-| integration | 40(33) | 19(0) | 19(0) | 164 |
-| Internal_Prompts | 15(1) | 13(0) | 13(0) | 88 |
-| Library | 47(42) | 9(0) | 8(0) | 4189 |
-| Live | 8(1) | 8(0) | 8(0) | 591 |
-| LLM_Calls | 7(3) | 4(0) | 4(0) | 2560 |
-| MCP | 45(10) | 20(0) | 21(0) | 2081 |
-| MCP_Governance | 1(1) | 0(0) | 0(0) | 14 |
-| Media | 5(5) | 0(0) | 0(0) | 358 |
-| Outputs | 1(1) | 0(0) | 0(0) | 12 |
-| ProductionApp | 35(31) | 19(0) | 17(0) | 106 |
-| QA | 8(4) | 7(0) | 7(0) | 90 |
-| RAG_Admin | 21(21) | 0(0) | 0(0) | 89 |
-| RAG_Eval | 4(1) | 3(0) | 3(0) | 372 |
-| Research | 8(8) | 1(0) | 0(0) | 268 |
-| ROOT | 49(33) | 43(0) | 45(0) | 1164 |
-| RuntimePolicy | 33(32) | 1(0) | 1(0) | 445 |
-| Scheduling | 54(46) | 9(0) | 11(0) | 1130 |
-| Server_Runtime | 2(2) | 0(0) | 0(0) | 13 |
-| Skills | 52(49) | 6(0) | 5(0) | 602 |
-| STT | 36(35) | 1(0) | 1(0) | 946 |
-| Study_Interop | 2(2) | 0(0) | 0(0) | 146 |
-| Sync_Interop | 3(2) | 1(0) | 1(0) | 680 |
-| Text2SQL_Interop | 1(1) | 0(0) | 0(0) | 12 |
-| Tools_Interop | 1(1) | 0(0) | 0(0) | 10 |
-| Translation | 1(1) | 0(0) | 0(0) | 11 |
-| User_Governance | 1(1) | 0(0) | 0(0) | 10 |
-| Utils | 40(36) | 76(2) | 12(0) | 2616 |
-| Web_Scraping_Interop | 1(1) | 0(0) | 0(0) | 11 |
-| Web_Server | 1(1) | 0(0) | 0(0) | 335 |
-| WebClipper | 1(1) | 0(0) | 0(0) | 11 |
-| Widgets | 15(9) | 9(0) | 8(0) | 884 |
-| Workspaces | 11(7) | 9(0) | 28(0) | 1118 |
-| Writing_Interop | 1(1) | 0(0) | 0(0) | 58 |
+| Chatbooks | 76 | 9 | 774 |  |
+| Chunking | 298 | 0 | 878 |  |
+| Collections | 1 | 0 | 15 |  |
+| Diarization | 2 | 0 | 26 |  |
+| Evals | 64 | 2 | 937 |  |
+| Evaluations_Interop | 1 | 0 | 46 |  |
+| Event_Handlers | 17 | 1 | 57 |  |
+| External_Connectors | 1 | 0 | 10 |  |
+| Feedback | 1 | 0 | 15 |  |
+| integration | 39 | 19 | 162 |  |
+| Internal_Prompts | 15 | 14 | 88 |  |
+| Library | 46 | 8 | 4186 |  |
+| LLM_Calls | 8 | 5 | 2560 | 1 |
+| MCP | 20 | 10 | 1989 | 1 |
+| MCP_Governance | 1 | 0 | 14 |  |
+| Media | 5 | 0 | 358 |  |
+| Outputs | 1 | 0 | 12 |  |
+| ProductionApp | 35 | 18 | 106 | 1 |
+| RAG_Admin | 21 | 0 | 89 |  |
+| RAG_Eval | 4 | 3 | 372 |  |
+| RAG_Search | 100 | 2 | 528 |  |
+| Research | 8 | 0 | 268 |  |
+| RuntimePolicy | 33 | 1 | 445 |  |
+| Scheduling | 55 | 11 | 1130 | 1 |
+| Server_Runtime | 2 | 0 | 13 |  |
+| Skills | 51 | 4 | 581 |  |
+| STT | 36 | 1 | 946 |  |
+| Study_Interop | 2 | 0 | 146 |  |
+| Sync_Interop | 3 | 1 | 680 |  |
+| Text2SQL_Interop | 1 | 0 | 12 |  |
+| Tools | 194 | 10 | 2449 | 3 |
+| Tools_Interop | 1 | 0 | 10 |  |
+| Transcription | 69 | 43 | 237 |  |
+| Translation | 1 | 0 | 11 |  |
+| User_Governance | 1 | 0 | 10 |  |
+| Utils | 10 | 5 | 2541 |  |
+| Web_Scraping | 125 | 17 | 387 |  |
+| Web_Scraping_Interop | 1 | 0 | 11 |  |
+| Web_Server | 1 | 0 | 333 |  |
+| WebClipper | 1 | 0 | 11 |  |
+| Widgets | 13 | 7 | 881 | 1 |
+| Workspaces | 20 | 35 | 1118 | 22 |
+| Writing_Interop | 1 | 0 | 58 |  |
 
-| Directory | Before (sig) | After A | After B | Nodes |
+| File | Before | After | Nodes | Branch-only, pass alone |
 |---|---|---|---|---|
-| Chatbooks | 76(76) | 15(0) | 19(0) | 774 |
-| Chunking | 300(298) | 2(0) | 3(0) | 885 |
-| Event_Handlers | 17(17) | 0(0) | 0(0) | 57 |
-| Local_Ingestion | 158(158) | 5(0) | 10(0) | 487 |
-| Notes | 169(162) | 52(0) | 56(0) | 4247 |
-| RAG | 189(186) | 9(0) | 15(0) | 1023 |
-| RAG_Search | 99(98) | 4(0) | 6(0) | 528 |
-| Subscriptions | 221(206) | 37(0) | 47(0) | 1094 |
-| Tools | 218(213) | 33(7) | 36(6) | 2535 |
-| Transcription | 69(44) | 43(0) | 43(0) | 237 |
-| TTS | 357(224) | 307(0) | 328(144) | 5772 |
-| Web_Scraping | 125(125) | 22(0) | 20(0) | 387 |
+| Local_Ingestion/test_audio_model_dir_routing.py | 2 | 0 | 2 |  |
+| Local_Ingestion/test_book_ingestion_chunking.py | 4 | 0 | 16 |  |
+| Local_Ingestion/test_engine_version_stamp.py | 2 | 0 | 8 |  |
+| Local_Ingestion/test_ingest_option_wiring.py | 79 | 0 | 89 |  |
+| Local_Ingestion/test_ingest_template_persistence.py | 7 | 0 | 7 |  |
+| Local_Ingestion/test_ingest_template_resolution.py | 22 | 0 | 65 |  |
+| Local_Ingestion/test_local_file_ingestion.py | 6 | 0 | 34 |  |
+| Local_Ingestion/test_parse_url_routing.py | 3 | 0 | 3 |  |
+| Local_Ingestion/test_transcribe_cpp_ingestion.py | 4 | 0 | 5 |  |
+| Local_Ingestion/test_video_download_cookies.py | 9 | 0 | 9 |  |
+| Local_Ingestion/test_video_egress_guard.py | 5 | 0 | 7 |  |
+| Local_Ingestion/test_web_article_ingestion.py | 11 | 0 | 13 |  |
+| Notes/test_note_backlink_query.py | 10 | 0 | 11 |  |
+| Notes/test_note_import_executor.py | 135 | 0 | 141 |  |
+| Notes/test_notes_scope_service_library_canvas.py | 14 | 0 | 16 |  |
+| Notes/test_notes_sync_legacy_migration.py | 2 | 0 | 33 |  |
+| Notes/test_notes_sync_version_states.py | 1 | 0 | 9 |  |
+| RAG/simplified/test_chroma_persist_directory.py | 2 | 1 | 9 |  |
+| RAG/simplified/test_chunking_algorithms.py | 16 | 0 | 17 |  |
+| RAG/simplified/test_collection_fingerprint.py | 1 | 0 | 13 |  |
+| RAG/simplified/test_collection_indexes.py | 1 | 0 | 10 |  |
+| RAG/simplified/test_compatibility.py | 10 | 0 | 10 |  |
+| RAG/simplified/test_index_isolation_integration.py | 1 | 0 | 8 |  |
+| RAG/simplified/test_rag_service_basic.py | 23 | 1 | 26 |  |
+| RAG/simplified/test_search_service.py | 1 | 0 | 27 |  |
+| RAG/simplified/test_search_signature_contract.py | 2 | 0 | 5 |  |
+| RAG/simplified/test_store_error_degradation.py | 5 | 0 | 7 |  |
+| RAG/simplified/test_vector_store_selection.py | 6 | 0 | 32 |  |
+| RAG/test_active_config_resolution.py | 22 | 0 | 37 |  |
+| RAG/test_chunking_service.py | 10 | 0 | 17 |  |
+| RAG/test_config_profiles.py | 42 | 0 | 46 |  |
+| RAG/test_config_unification_parity.py | 1 | 0 | 2 |  |
+| RAG/test_first_run_import.py | 25 | 0 | 27 |  |
+| RAG/test_lazy_embeddings_rag_dependency_check.py | 1 | 0 | 6 |  |
+| RAG/test_parent_child_adapter.py | 7 | 0 | 7 |  |
+| RAG/test_scope_store_filtering.py | 11 | 2 | 25 |  |
+| Subscriptions/test_app_watchlists_db_wiring.py | 2 | 0 | 2 |  |
+| Subscriptions/test_briefing_cast.py | 21 | 2 | 67 |  |
+| Subscriptions/test_briefing_presets_db.py | 3 | 1 | 25 |  |
+| Subscriptions/test_briefing_selection.py | 17 | 0 | 26 |  |
+| Subscriptions/test_briefing_service.py | 24 | 0 | 42 |  |
+| Subscriptions/test_daily_report_demo.py | 13 | 0 | 17 |  |
+| Subscriptions/test_feed_server.py | 1 | 0 | 51 |  |
+| Subscriptions/test_item_persist.py | 9 | 0 | 9 |  |
+| Subscriptions/test_server_watchlists_service.py | 1 | 0 | 17 |  |
+| Subscriptions/test_subscriptions_smoke.py | 2 | 1 | 2 |  |
+| Subscriptions/test_url_monitor_off_loop.py | 3 | 0 | 3 |  |
+| Subscriptions/test_watchlist_check_in_flight_guard.py | 6 | 1 | 6 |  |
+| Subscriptions/test_watchlist_check_now_source_id.py | 2 | 0 | 2 |  |
+| Subscriptions/test_watchlist_content_kind_producer.py | 13 | 0 | 24 |  |
+| Subscriptions/test_watchlist_failure.py | 35 | 0 | 84 |  |
+| Subscriptions/test_watchlist_feed_api_in_flight_guard.py | 5 | 3 | 5 |  |
+| Subscriptions/test_watchlist_preview_service.py | 4 | 0 | 4 |  |
+| Subscriptions/test_watchlist_scope_service.py | 3 | 0 | 19 |  |
+| Subscriptions/test_watchlists_db_instance_and_off_loop.py | 11 | 0 | 17 |  |
+| Subscriptions/test_watchlists_operation_coordinator.py | 11 | 0 | 15 |  |
+| Subscriptions/test_watchlists_service_off_loop.py | 22 | 2 | 22 |  |
+| test_database_path_privacy.py | 25 | 2 | 57 |  |
+| test_websearch_config.py | 1 | 0 | 1 |  |
+| TTS/test_alltalk_backend.py | 4 | 0 | 4 |  |
+| TTS/test_legacy_backend_registry.py | 1 | 0 | 15 |  |
+| TTS/test_legacy_bridge.py | 1 | 0 | 82 |  |
+| TTS/test_local_provider_contracts.py | 21 | 4 | 25 |  |
+| TTS/test_openai_compatible_endpoint.py | 12 | 0 | 88 |  |
+| TTS/test_stts_audio_cpp_generation.py | 6 | 0 | 78 |  |
+| TTS/test_tts_app_ownership.py | 4 | 2 | 45 |  |
+| TTS/test_tts_connection_error_copy.py | 1 | 0 | 4 |  |
+| TTS/test_tts_logging_privacy.py | 4 | 0 | 23 |  |
 
-**Isolation.** No shuffled run shows a bootstrap write that outlives its test. Results by group:
-- **G3.** Seed 11 had 2 signature reds, both in `test_config_import_hygiene.py`, fixed afterwards. Seed 4242 had 0. All 101 red or edited files were then run alone, and none showed the signature. Three enrollment-induced reds came up and were handled:
-  - `MCP/test_permission_store.py` patches `Path.read_bytes` past the restore, so it is unenrolled.
-  - `Utils/test_optional_deps.py` asserts that the redirect raises, so it is unenrolled.
-  - The `test_skill_script_service.py` teardown, fixed as described above.
+Not enrolled, same run (before -> after, of nodes):
+- `Local_Ingestion/test_quick_ingest_db_path.py`: 1 -> 0 of 3
+- `QA`: 4 -> 4 of 90
+- `test_prompt_dump_storage.py`: 4 -> 0 of 4
+- `integration/test_first_run_pocket_tts_flow.py`: 1 -> 1 of 2
+- `Library/test_library_collections_config.py`: 2 -> 0 of 3
+- `MCP/test_permission_store.py`: 0 -> 0 of 84
+- `Skills/test_skill_script_runner.py`: 0 -> 0 of 21
+- `Tools/test_file_tool_sandbox.py`: 7 -> 0 of 16
+- `Tools/test_local_tool_sensitive_paths.py`: 6 -> 0 of 57
+- `Tools/test_shared_search_backend.py`: 13 -> 0 of 13
+- `Utils/test_config_api_key_resolution.py`: 8 -> 0 of 9
+- `Utils/test_config_import_hygiene.py`: 6 -> 0 of 12
+- `Utils/test_config_nested_settings.py`: 16 -> 0 of 16
+- `Utils/test_embedding_cache_path.py`: 1 -> 1 of 1
+- `Utils/test_optional_deps.py`: 0 -> 0 of 37
+- `Widgets/test_console_endpoint_template_params.py`: 2 -> 0 of 3
 
-  Reds that pass alone are order effects of the shuffle:
-  - `Utils/test_startup_polish_regressions.py` (65): the process-global splash `EFFECTS_REGISTRY` is emptied.
-  - `test_effective_config_path_memo.py`
-  - `Research/test_local_research_engine.py` (module-global counter)
-- **G2.** Not checked alone; see Environment. The shuffled runs show no signature except in the files left out on purpose.
-
-**Negative control.** I deleted the `RAG_Admin` line from `_T45911_DIRECTORIES` and ran `Tests/RAG_Admin` at `-n 4`: 21 failed and 68 passed, and all 21 had the signature (21 before). With the line restored, 89 passed.
+**Reds only the branch has.** 30 nodes, red on the branch side and green on dev, all in directory entries: Workspaces 22, Tools 3, and 1 each in LLM_Calls, MCP, ProductionApp, Scheduling and Widgets. All 30 passed when their 17 files ran again on the branch at `-n 4` (657 passed; that run's one failure, `ProductionApp/test_backup_restore_end_to_end.py::test_f9_created_archive_restores_and_opens_through_actual_controls[selected_encrypted]`, is red in the dev run too, and its one error was `private_sqlite_helper_timeout`). A scratch fd probe logged each worker's open file count after every test. By cause:
+- Load timing (19): the Workspaces native change review files (`test_native_change_review_git`, `_git_custody`, `_initialization`, `_ownership`), at 307 to 514 open fds. These files are timing-bound on dev as well: run as a group on dev at load 35 they gave 64 failed and 26 errors; on the branch, at a lower load, 24 failed.
+- Worker past 1,000 open files (6): `MCP/test_control_plane_tool_execute.py` (1), `Tools/test_workspace_tool_executor.py` (1), `Tools/test_workspace_worker_test_support.py` (1, `filedescriptor out of range in select()`), `Workspaces/test_native_confirmed_undo.py` (2) and `Workspaces/test_project_semantic_search.py` (1). Three workers reached 1,251 to 1,524 fds. `select()` cannot watch an fd above 1023, and admission checks that catch the `ValueError` refuse quietly. The open fds are SQLite files under other tests' `tmp_path` that are never closed (top: Chatbooks import tests, `Notes/test_note_import_executor.py`, `MCP/test_character_authoring.py`, `Library/test_media_chunk_tool_service.py`). Those tests pass on dev but fail early there with the signature, so on dev they never open the files; enrolled, they run and leak. A serial run of the top leakers gave 1,438 fds on dev and 1,286 on the branch, so enrollment adds no leak of its own. An earlier fd-probed branch run (before the restore fixture) had 123 nodes of this kind, mostly MCP streamable HTTP and Tools remote sessions; the final one had 6. Proposed follow-up: close those connections (or the caches holding them) in the leaking tests, then re-check MCP and Tools in one worker.
+- One-off flakes (5): `LLM_Calls/test_llamacpp_bounded.py` (6 different nodes fail in each of two dev runs of that file), `Scheduling/test_scheduler_loop.py::test_reload_request_during_tick_is_not_erased_before_sleep` (red in the earlier dev run and in a dev file run), `ProductionApp/test_backup_restore_end_to_end.py` `[encrypted_credentials]` (its sibling is red in this dev run), `Tools/test_remote_transport_call.py::test_no_marker_exit_127_is_interpreter_missing` and `Widgets/test_console_endpoint_template_modal.py::test_template_modal_llama_url_placeholder_explains_both_defaults`. Each passed in both earlier branch runs, as well as alone.
+Neither the RuntimePolicy cache red nor any profile-state red recurred in the final run. The profile probe over the final branch run reported only the app log and the instance lock (31 and 6 changes).
 
 **Signature reds still red (AC #1 still open):**
 - `Tests/Chat`: not done.
 - Nine TTS backend files, 144 nodes, left unenrolled: `chatterbox_initialization_lifecycle`, `chatterbox_validation`, `higgs_validation`, `kokoro_download_hardening`, `kokoro_encoded_audio_limits`, `kokoro_encoded_audio`, `kokoro_onnx_lifecycle`, `kokoro_pytorch_runtime` and `kokoro_validation`. Under the shared profile they fail `raw_resources_not_retired` instead. The cause is that `kokoro.py:337` reads config inside a `loose_voice_lifetime` scope (`config_participants.py:541`).
-- `Tools/test_local_tool_sensitive_paths.py`, 6 nodes, left unenrolled: its credential-path tests collide in the shared HOME.
-- Enrolled, but now failing at the directory guard (`config_directory_selection_unavailable` / `_changed`) because the tests mock `get_cli_setting` / `get_user_data_dir`:
-  - `test_database_path_privacy.py` (23)
-  - `test_prompt_dump_storage.py` (4)
-  - `Utils/test_embedding_cache_path.py` (1)
-  - `Skills/test_skill_script_service.py::test_scratch_root_inside_skill_directory_is_rejected`
-- Left with a different cause after `select_config_source`:
-  - `QA/test_console_notes_workspace_uat.py`: no local provider is composed.
-  - `Live/test_library_media_trash_paging_closeout.py`: `TTS/adapter_bootstrap.py:118` still holds the old config source.
+- `QA/test_console_watchlists_workflow_uat.py`: 3 nodes, moved to TASK-45973 (finding 5).
+- `Utils/test_embedding_cache_path.py`: 1 node, patches `get_user_data_dir` (finding 6).
+- Left with a different cause once the signature was fixed:
+  - `test_database_path_privacy.py::test_explicit_root_does_not_create_a_default_selection_lock`: the explicit root's admission creates `~/.config` in the test's HOME (`[...'/home/.config'] == []`).
+  - `test_database_path_privacy.py::test_two_default_roots_require_explicit_selection`: `PrivatePathError: operation_failed: ambiguous_default_data_root` comes out of `Backup_Recovery/raw_participants.py:999-1000` instead of the refusal the test expects.
+  - `TTS/test_tts_app_ownership.py::test_app_captures_profile_repository_path_without_constructing_owner`: the captured repository path is the bootstrap profile's, not the path the test expects.
+  - `QA/test_console_notes_workspace_uat.py`: no local provider is composed (`assert None is not None`).
+  - `Live/test_library_media_trash_paging_closeout.py`: TASK-31971 (`'fresh' == 'stale'`).
   - `integration/test_first_run_pocket_tts_flow.py`: `_VoiceFlowApp` has no `audio_output`.
-- Order-dependent signature in files not enrolled, under shuffling only: `Tools/test_workspace_tool_executor.py::test_parent_exclusions_survive_root_replacement_and_worker_env_stripping`, raised in its worker child.
 
-**Different cause (AC #4 still open).** 1037 node entries are listed in `.worktrees/_arch-sdd/unlaned2-different-cause.md`: 353 in G3, 637 in G2 and 47 in Tools. Each entry gives the E line, whether the node failed alone, and a cause marked EVIDENCE or GUESS. None were filed or fixed here. The three #4092 WindowsPath nodes are listed as fixed by #4092 and are not enrolled.
+**Different cause (AC #4 still open).** 1037 node entries are listed in `.worktrees/_arch-sdd/unlaned2-different-cause.md`: 353 from the 41 directories and root files, 637 from the 12 later directories, and 47 in Tools. Each entry gives the E line, whether the node failed alone, and a cause marked EVIDENCE or GUESS. That list was made against the shuffled runs; the same-order run above is the current count. None were filed or fixed here.
 
-**Environment.** From about 00:20Z on 2026-12-12, macOS refused reads under `~/Documents` in bursts (`PermissionError: [Errno 1] Operation not permitted`). This broke several long runs: G2 pass B once, Tools pass B twice, and preflight. Some G2 reds are EPERM, and the list marks them.
+**Negative control (first pass).** I deleted the `RAG_Admin` line from `_T45911_DIRECTORIES` and ran `Tests/RAG_Admin` at `-n 4`: 21 failed and 68 passed, and all 21 had the signature (21 before). With the line restored, 89 passed.
 
-**Lane candidates.** These directories had 0 reds in both shuffled runs: Collections, Diarization, Evaluations_Interop, External_Connectors, Feedback, MCP_Governance, Media, Outputs, RAG_Admin, Server_Runtime, Study_Interop, Text2SQL_Interop, Tools_Interop, Translation, User_Governance, Web_Scraping_Interop, Web_Server, WebClipper, Writing_Interop and Event_Handlers. Research had 1 red in one run and 0 in the other.
-**Verification (continuation).**
-- `ruff check --select F` on the 20 changed .py files: 7 findings, all in `Tests/Web_Scraping/test_deep_search_pipeline.py`. Dev 9fa0329ed0 has the same 7 in that file.
-- `Tests/lint/ruff_gate.py`: RATCHET OK (1065 findings, baseline 1099).
-- `Tests/CI` at `-n 4`: 2450 passed, 2 skipped.
+**Environment.** macOS refused reads under `~/Documents` in bursts (`PermissionError: [Errno 1] Operation not permitted`) through the whole round. Runs that died at collection were repeated, and EPERM reds are left out of every count. From 03:39Z to 03:48Z on 2026-12-12, a stale bootstrap `.pending` marker in the shared system TMPDIR failed every run with `bootstrap_creation_unsettled`. The files those runs touched were re-run on both sides under the per-label TMPDIR `run.sh`, and the final counts above come from runs made entirely under it.
 
-Not completed, because of the EPERM bursts:
-- `./scripts/preflight.sh`: every try failed on files it could not read, with 8 to 11 `Operation not permitted` lines each.
-- `Tests/Backup_Recovery`: stopped at 16% on both the branch and dev after 25 minutes. The block enrolls nothing under Backup_Recovery.
-- `Tests/Architecture` on this branch: collection was refused twice.
+**Lane candidates.** These directories had 0 reds after: Chunking, Collections, Diarization, Evaluations_Interop, External_Connectors, Feedback, MCP_Governance, Media, Outputs, RAG_Admin, Research, Server_Runtime, Study_Interop, Text2SQL_Interop, Tools_Interop, Translation, User_Governance, Web_Scraping_Interop, Web_Server, WebClipper, Writing_Interop.
 
-The dev baseline for Architecture is complete. A clean worktree at 9fa0329ed0, run serially, gave 41 failed, 5 errors and 1563 passed at load 20-50.
+**Verification (review round).**
+- `./scripts/preflight.sh` (run.sh `sh` mode) at 7d25484947: all derived-artifact checks passed, no EPERM.
+- `ruff check --select F` on the 32 changed .py files: 8 findings, the same 8 dev 647f3e6484 has in the same files (`RAG/test_first_run_import.py` 1, `Web_Scraping/test_deep_search_pipeline.py` 7).
+- `Tests/lint/ruff_gate.py` (run.sh `python` mode): RATCHET OK, 1065 findings, baseline 1099.
+- `Tests/CI` at `-n 4`: 2454 passed, 2 skipped at b02b43138d, no EPERM.
+- `Tests/Architecture` serially (`-p no:xdist --timeout=2400`) at 7d25484947: 9 failed, 1600 passed, 5 skipped. 7 of the failures came with EPERM lines and passed on re-runs without EPERM (the two files that read the whole source tree took 5 and 2 tries). The 2 left are red on dev too: `test_app_string_lookup_census.py::test_app_string_lookups_match_their_pin[UI]` and `::test_no_new_private_app_attribute_lookups`. Dev 647f3e6484, same command and run.sh: 3 failed, 1606 passed, 5 skipped, no EPERM: the same 2, plus `test_console_controllers_define_their_self_attributes.py::test_no_test_sets_or_reads_the_console_controllers_app` (`only 0 test modules were scanned`), which passes on the branch. No node is red only on the branch.
+- PR smoke: `tier_policy.select_changes` over `git diff --name-status 647f3e6484 HEAD` selects 23 files. At 7d25484947, `-n 4`: 760 passed, 4 failed, no EPERM. The same selection on dev: 233 failed and 34 errors, mostly the signature, and the 4 branch reds are among them:
+  - `QA/test_console_notes_workspace_uat.py::test_console_agent_reads_then_updates_configured_workspace_note`: no local provider (`assert None is not None`).
+  - `TTS/test_stts_settings_reconfiguration.py::test_mixed_provider_save_retires_only_effectively_changed_provider`: `assert 2 == 1`.
+  - `Skills/test_skill_script_service.py::test_workflow_script_refuses_before_retained_scratch_creation`: `SimpleNamespace` has no `attempt`.
+  - `Live/test_library_media_trash_paging_closeout.py::test_live_real_database_media_trash_walkthrough`: TASK-31971.
+
+  The PR smoke stays red on these 4 until they are fixed elsewhere.
 <!-- SECTION:NOTES:END -->
