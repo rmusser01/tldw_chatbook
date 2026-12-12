@@ -39,6 +39,7 @@ import pytest
 from textual.containers import VerticalScroll
 from textual.errors import NoWidget
 from textual.widgets import Button, Input, TextArea
+from textual.worker import WorkerState
 
 from Tests.UI.library_quit_guard_support import (
     _NotesProfile,
@@ -2462,8 +2463,9 @@ class _HeldDetailService(StaticLibraryMediaScopeService):
     ``isolate_in_worker=True``, so this blocks a worker thread, never the
     event loop (``ControlledDetailMediaService``'s shape in
     ``test_library_media_reader_flow.py``). ``returned`` is set when the
-    held read has handed its result back, so the test waits for the stale
-    worker instead of counting pauses.
+    held read's THREAD returns; the result is handled later, when the
+    Reader's detail worker resumes on the event loop, so the test waits
+    for that worker to finish too -- never on a count of pauses.
     """
 
     def __init__(self, media_items, *, held_backing_id: int) -> None:
@@ -2491,16 +2493,19 @@ class _HeldDetailService(StaticLibraryMediaScopeService):
 
 
 def _marker_matches_the_reader(screen) -> bool:
-    """AC#3: a row says "loaded" only for the item the Reader is showing."""
-    loaded = _loaded_rows(screen)
+    """AC#3: a row says "loaded" only for the item the Reader is showing.
+
+    False while no Items row is mounted (a canvas mid-swap), so the check
+    never passes on an empty list. One query, so the rows and their
+    markers are read from the same tree.
+    """
+    rows = list(screen.query(".library-media-row").results(Button))
+    if not rows:
+        return False
+    loaded = [str(row.media_id) for row in rows if " · loaded" in str(row.label)]
     if screen._media_state.detail is None or not screen.query(VIEWER_TITLE):
         return loaded == []
-    shown = screen._media_state.reader_session.loaded_id
-    rows = {
-        str(row.id): str(row.media_id)
-        for row in screen.query(".library-media-row").results(Button)
-    }
-    return [rows[row_id] for row_id in loaded] == [shown]
+    return loaded == [screen._media_state.reader_session.loaded_id]
 
 
 @pytest.mark.asyncio
@@ -2529,12 +2534,30 @@ async def test_a_rail_press_while_the_next_item_loads_leaves_no_false_loaded_mar
             await _open_media_item(screen, pilot)
             assert _loaded_rows(screen) == [MEDIA_ROW.lstrip("#")]
 
+            def _running_detail_workers() -> set:
+                return {
+                    worker
+                    for worker in screen.workers
+                    if worker.group == "library_media_detail"
+                    and not worker.is_finished
+                }
+
+            # Item 1's worker may still be finishing its tail; only a worker
+            # born by THIS press is item 2's.
+            before_press = _running_detail_workers()
             # Row 0 is "Product Demo Video" (backing id 2, newest first).
             screen.query_one("#library-media-row-0", Button).press()
             assert await asyncio.to_thread(service.entered.wait, 15), (
                 "item 2's detail read never started"
             )
             assert screen._media_state.reader_session.pending_request is not None
+            # The coroutine that awaits the held read and then handles its
+            # result on the event loop (``_refresh_library_media_detail``).
+            held_workers = _running_detail_workers() - before_press
+            assert len(held_workers) == 1, (
+                f"expected one Reader detail worker for item 2, got {held_workers!r}"
+            )
+            (held_worker,) = held_workers
 
             await _rail(screen, pilot, "notes")
             await _wait_for_selector(screen, pilot, ".library-notes-tree-note-row")
@@ -2543,6 +2566,20 @@ async def test_a_rail_press_while_the_next_item_loads_leaves_no_false_loaded_mar
             service.release.set()
             assert await asyncio.to_thread(service.returned.wait, 15), (
                 "the held read never returned"
+            )
+            # ``returned`` is the thread; the result is handled when the
+            # worker resumes on the loop and runs to its end. A worker that
+            # was cancelled or raised never handled it.
+            await _wait_for_condition(
+                pilot,
+                lambda: held_worker.is_finished,
+                message=lambda: (
+                    f"item 2's detail worker never finished: {held_worker.state!r}"
+                ),
+            )
+            assert held_worker.state is WorkerState.SUCCESS, (
+                f"item 2's detail worker ended {held_worker.state!r}, so its "
+                "result was never handled on the loop"
             )
             browse = screen._library_media_browse_controller
             await _until(
@@ -2556,7 +2593,9 @@ async def test_a_rail_press_while_the_next_item_loads_leaves_no_false_loaded_mar
                 lambda: _marker_matches_the_reader(screen),
                 message=lambda: (
                     "the loaded marker does not match the Reader: loaded rows "
-                    f"{_loaded_rows(screen)}, view {screen._media_state.view!r}, "
+                    f"{_loaded_rows(screen)} of "
+                    f"{len(screen.query('.library-media-row'))} mounted, "
+                    f"view {screen._media_state.view!r}, "
                     "detail "
                     f"{'set' if screen._media_state.detail is not None else 'None'}"
                 ),

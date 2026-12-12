@@ -2229,7 +2229,7 @@ class LibraryMediaController:
             ),
             loaded_id=self._library_media_reader_session.loaded_id or "",
             # TASK-34000.32 (L-16): the marker reads the fact the Reader is
-            # built from; the highlight hold above keeps ``loaded_id``.
+            # built from; the highlight hold below keeps ``loaded_id``.
             marked_loaded_id=self._library_media_loaded_marker_id(),
             # TASK-34000.18: see ``_library_media_reader_holds_highlight``.
             hold_reader_item=self._library_media_reader_holds_highlight(),
