@@ -3229,6 +3229,8 @@ class ChatScreen(BaseAppScreen):
             suspended_draft is not None and current != committed
         ):  # TASK-36534 backstop; the owner check after discovery refuses first
             return False
+        if not self._console_may_open_dialog():  # TASK-35902: one dialog
+            return False
         try:
             await self.app.push_screen(modal, callback=apply_origin_result)
         except asyncio.CancelledError:
@@ -3401,6 +3403,12 @@ class ChatScreen(BaseAppScreen):
             return bool(stack) and stack[-1] is self
         except Exception:
             return False
+
+    def _console_may_open_dialog(self) -> bool:
+        """One-dialog rule (TASK-34720, TASK-35902): only an uncovered Console opens
+        a user-triggered dialog, so a burst of activations opens one. Check right
+        before the push, after any await; nested sub-dialogs and system prompts don't."""
+        return self._owns_console_screen_stack()
 
     async def _reopen_suspended_console_settings(
         self,
@@ -5169,6 +5177,8 @@ class ChatScreen(BaseAppScreen):
             activity_receipt_state=receipt_state,
             active_projection_loader=active_projection_snapshot,
         )
+        if not self._console_may_open_dialog():  # TASK-35902: one dialog
+            return
         self.app.push_screen(
             modal,
             callback=self._session._apply_console_switcher_choice,
@@ -9856,6 +9866,8 @@ class ChatScreen(BaseAppScreen):
 
     async def _open_console_composer_menu(self) -> None:
         """Open the composer overflow menu (task-1680)."""
+        if not self._console_may_open_dialog():  # TASK-35902: one dialog
+            return
         store = self._ensure_console_chat_store()
         visit = store.active_session_epoch()
 
@@ -10870,7 +10882,7 @@ class ChatScreen(BaseAppScreen):
                 group="console-retrieval-scope-save",
             )
 
-        if not self._owns_console_screen_stack():  # TASK-34720: one dialog
+        if not self._console_may_open_dialog():  # TASK-34720: one dialog
             return
         self.app.push_screen(
             ConsoleScopePickerModal(
@@ -11056,7 +11068,7 @@ class ChatScreen(BaseAppScreen):
         supplies them, via ``project_instruction_ui.
         project_instruction_context_kwargs``.
         """
-        if not self._owns_console_screen_stack():  # TASK-34720: one dialog
+        if not self._console_may_open_dialog():  # TASK-34720: one dialog
             return
         from ...Widgets.Console.console_conversation_inspector import (
             ConsoleConversationInspector,
@@ -11193,7 +11205,7 @@ class ChatScreen(BaseAppScreen):
                 severity="information",
             )
             return
-        if not self._owns_console_screen_stack():  # TASK-34720: one dialog
+        if not self._console_may_open_dialog():  # TASK-34720: one dialog
             return
         self.app.push_screen(
             ConsoleCharacterPickerModal(
@@ -18782,6 +18794,8 @@ class ChatScreen(BaseAppScreen):
             ConsoleStylePickerModal,
         )
 
+        if not self._console_may_open_dialog():  # TASK-35902: one dialog
+            return
         self.app.push_screen(ConsoleStylePickerModal(), callback=_apply_picker_choice)
 
     def _insert_console_style_token_into_composer(self, style_id: str) -> bool:

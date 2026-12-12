@@ -719,7 +719,7 @@ def _open_switcher(
     from ...Widgets.Console.console_model_popover import ConsoleModelPopover
 
     if parent_modal is None:
-        owns_stack = screen._owns_console_screen_stack()
+        owns_stack = screen._console_may_open_dialog()
     else:
         stack = screen.app.screen_stack
         owns_stack = screen in stack and bool(stack) and stack[-1] is parent_modal

@@ -32,6 +32,7 @@ def _host(registry):
         app=app,
         app_instance=app,
         is_mounted=True,
+        _console_may_open_dialog=lambda: True,  # uncovered (TASK-35902)
         _settings_selected_workspace_id="w",
         _settings_workspace_archive_receipt=None,
         _set_settings_workspaces_result=Mock(),
