@@ -28,7 +28,7 @@ Copies on origin/dev 87e7233194 (found with `git grep -i -E "\bprn\b|CONIN|LPT[0
 
 Copies in open PRs:
 - PR #4162 adds `Chatbooks/archive_paths.is_windows_device_name`, with the full rule. Its docstring says it is to be consolidated with PR #4160's equivalent rule once both land.
-- PR #4160's rule is reported as `Chatbooks/bundle_names.is_windows_device_name`, and the two were shown equivalent on 368,420 and 2,027,044 generated strings. #4160's pushed head 4538bc9805 does not contain that file yet.
+- PR #4160 (head 315948b228) adds `Chatbooks/bundle_names.py`, with `is_windows_device_name` (line 60) and its `WINDOWS_DEVICE_STEMS` table, plus `bounded_item_id` (line 33). Its rule and #4162's were shown equivalent on 368,420 and 2,027,044 generated strings.
 - PR #4116 adds `_WINDOWS_DEVICE_STEMS` to the chatbook creator.
 
 This waits for PRs #4160 and #4162 to land, so that their rules can be folded in rather than copied again.
