@@ -54,7 +54,11 @@ from tldw_chatbook.Library.library_shell_state import (
     LIBRARY_ROW_BROWSE_NOTES,
 )
 
-_REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
+# TASK-34000.32: the three mounted tests build the app through
+# ``_build_test_app``, which reads config (fail-closed without the profile).
+pytestmark = pytest.mark.bootstrap_profile
+
+_REPO_ROOT =pathlib.Path(__file__).resolve().parents[2]
 _SCREEN_PATH = _REPO_ROOT / "tldw_chatbook/UI/Screens/library_screen.py"
 _CANVAS_PATH = _REPO_ROOT / "tldw_chatbook/Widgets/Library/library_media_canvas.py"
 
