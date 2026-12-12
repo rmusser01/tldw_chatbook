@@ -192,19 +192,23 @@ async def test_real_console_native_dispatch_waits_for_exact_confirmation(
         provider_gateway=gateway,
         native_tools_enabled=lambda: True,
     )
+    owner = ConsoleRuntime(app)
+    owner.set_chat_store(store)
     capacity_hold = None
     if restriction == "capacity":
         from tldw_chatbook.Agents.agent_models import WorkOrigin
         from tldw_chatbook.Agents.execution_capacity import RuntimeCapacity
 
+        # The runtime's capacity, which it shares with its bridge below.
         capacity = RuntimeCapacity(max_tool_workers=1)
-        bridge.runtime_capacity = capacity
+        owner._execution_capacity = capacity
         capacity_owner = capacity.begin_execution(
             origin=WorkOrigin.MANUAL, conversation_id="occupied"
         )
         capacity_hold = capacity_owner.reserve_tool()
-    owner = ConsoleRuntime(app)
-    owner.set_chat_store(store)
+    # The runtime owns the same bridge as its controller, as the app wires it;
+    # native source storage checks that identity (064d5cb014, TASK-39147).
+    owner.set_agent_bridge(bridge)
     recovery = owner.ensure_archive_recovery()
     presented = []
     confirmation_ready = asyncio.Event()
