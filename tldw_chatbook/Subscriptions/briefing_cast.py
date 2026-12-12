@@ -313,13 +313,14 @@ async def _resolve_character_texts(
         ScriptCastError: Naming the character card id, if a speaker
             references one that does not resolve to a card.
     """
+    from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
     texts: dict[str, str] = {}
     for speaker in roster:
         card_id = speaker.get("character_card_id")
         if card_id is None:
             continue
         card = (
-            await asyncio.to_thread(load_character, card_id)
+            await asyncio.to_thread(run_finite_local_worker, load_character, card_id)
             if load_character is not None
             else None
         )

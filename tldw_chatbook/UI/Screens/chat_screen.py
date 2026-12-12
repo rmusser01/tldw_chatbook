@@ -6816,7 +6816,6 @@ class ChatScreen(BaseAppScreen):
 
     async def _copy_console_conversation_markdown(self, target, fidelity: str) -> None:
         """Copy one conversation to the clipboard as markdown."""
-        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
 
         # PR #2262 review: the paginated read + render are blocking work;
         # coroutine workers still run on the UI loop, so push them off it.
@@ -11194,7 +11193,7 @@ class ChatScreen(BaseAppScreen):
     async def _open_console_character_picker(self) -> None:
         """Load characters off-thread and open the picker modal (task-1672)."""
         options = await asyncio.to_thread(
-            self._character._console_character_picker_options
+            run_finite_local_worker, self._character._console_character_picker_options
         )
         if not options:
             self.app.notify(
@@ -22453,7 +22452,7 @@ class ChatScreen(BaseAppScreen):
                     # the connection's 15s busy timeout under contention, with
                     # the interface frozen.
                     ok = await asyncio.to_thread(
-                        _edit_blocking, annotation_id, new_comment
+                        run_finite_local_worker, _edit_blocking, annotation_id, new_comment
                     )
                 except Exception:
                     logger.warning(
@@ -22479,7 +22478,9 @@ class ChatScreen(BaseAppScreen):
                 try:
                     return bool(
                         await asyncio.to_thread(
-                            database.soft_delete_transcript_annotation, annotation_id
+                            run_finite_local_worker,
+                            database.soft_delete_transcript_annotation,
+                            annotation_id,
                         )
                     )
                 except Exception:
