@@ -378,7 +378,9 @@ selector.write_text(text);selector.chmod(0o600)
 from tldw_chatbook.Backup_Recovery import bootstrap
 from tldw_chatbook.Backup_Recovery.control_records import admission_authority,bind_profile
 control=bootstrap.default_bootstrap_root();authority=admission_authority(control)
-store.mkdir(mode=0o700);(data/'fixture').mkdir(parents=True,mode=0o700)
+# The data directory's parent is harness-owned and must be private too
+# (TASK-32560): parents=True would leave it at the process umask.
+store.mkdir(mode=0o700);data.mkdir(mode=0o700);(data/'fixture').mkdir(mode=0o700)
 authority.register('selected',(selector.parent,store,data/'fixture'))
 bind_profile(control,selector,('selected',),control/'admission')
 from tldw_chatbook.Skills_Interop.local_skills_service import LocalSkillsService
