@@ -18,7 +18,10 @@ while hidden, the hidden reply cost about what the headless engine's does
 ([the paused runs](#a-hidden-turn-with-the-console-poll-paused)). A small
 ratatui client drawing the same reply from the headless engine used 0.00 to
 0.22 CPU-seconds of its own for it
-([the client](#a-ratatui-client-drawing-the-same-reply)).
+([the client](#a-ratatui-client-drawing-the-same-reply)). The first word is
+no sooner with it: a tool-call fence gate in the engine holds back the last
+11 characters of a reply, and whatever shows the reply reads it on a timer
+([the trace](#where-the-first-word-waits)).
 
 Environment: Windows 10 19045, Python 3.12.10, Textual 8.2.8, Rust 1.100.1,
 ratatui 0.30.2, crossterm 0.29.0, driven through a pseudo-terminal
@@ -445,16 +448,18 @@ Windows counts a process's CPU time in steps of 1/64 s, so 0.00 means under
   0.05 s.
 - **The last line was on screen sooner:** 77 to 194 ms after the provider's
   last word against 413 to 629 ms.
-- **The first word was not, and the delay is the engine's.** In the six
-  runs that timed it, the host sent the reply's first words 307 to 770 ms
-  after the provider sent them (347 and 348 ms at a 0.05 s scan), and the
-  client had them on a drawn frame 0.8 to 1.8 ms later. In five of the six
-  the engine first sent the single character `w`, 220 to 265 ms after the
-  provider's first word, and the words came with a later scan. Where the
-  engine holds the first words was not looked into.
-- **The engine hands text over in steps however often it is scanned.** At a
-  0.05 s scan it sent 153 to 164 pieces for 400 words in 20 s, about 8 a
-  second, while the stand-in sent 20 words a second.
+- **The first word was not, and the client is not why.** In the six runs
+  that timed it, the host sent the reply's first words 307 to 770 ms after
+  the provider sent them (347 and 348 ms at a 0.05 s scan), and the client
+  had them on a drawn frame 0.8 to 1.8 ms later. In five of the six the
+  host first sent the single character `w`, 220 to 265 ms after the
+  provider's first word, and the words came with a later scan.
+  [The next section](#where-the-first-word-waits) follows the words through
+  the host.
+- **The words arrived in groups, and that was the stand-in.** At a 0.05 s
+  scan the host sent 153 to 164 pieces for 400 words in 20 s, about 8 a
+  second, while the stand-in wrote 20 words a second. The next section
+  shows why, and that the engine does not do this.
 - **Some single draws were slow.** A draw took 0.55 to 2.1 ms on average,
   but four of the twelve runs had one of 16 ms or more during the reply,
   the longest 87 ms. A draw here includes the write to the pseudo-terminal;
@@ -479,8 +484,104 @@ Windows counts a process's CPU time in steps of 1/64 s, so 0.00 means under
   stand-in provider. `client-try`, the first check, ran alone before the
   batches and is not counted (host 1.06, client 0.11).
 
+## Where the first word waits
+
+The client runs put the first word on screen 0.3 to 0.8 s after the provider
+sent it, nearly all of it before the host passed the words on. These runs
+follow each word through the host. `child_host.py --trace` notes when the
+HTTP library hands over a line of the reply, when the tool-call fence gate
+(`Agents/agent_stream.py`) takes that text and when it releases it, and when
+the host sends it to the client. `stub_provider.py --log-chunks` notes when
+each word was written. The trace wraps two library methods and the gate's
+`feed` and changes nothing they return. It adds work to every chunk, so its
+runs give times, not costs.
+
+Fourteen client runs (ten traced, one of which failed) and eight Textual
+runs. Other sessions' test runs had the machine at 27 to 100% CPU; each
+figure below that depends on it says so.
+
+### Times per stage
+
+Milliseconds a word spent between one stage and the next, for the 400-word
+reply at 20 words a second. "Chunked" is the stand-in streaming with chunked
+transfer encoding (`--chunked`); the other column is the stand-in as every
+earlier run used it.
+
+| Stage | Chunked stand-in (5 runs) | Stand-in as before (4 runs) |
+| --- | --- | --- |
+| Provider writes the word until the HTTP library hands its line over | mean 0.0 to 0.4 | mean 102 to 111, mostly two or three words at a time |
+| HTTP line until the fence gate takes it | mean 0.3 to 1.4 | mean 1.1 to 2.0 |
+| Held by the fence gate: the first word | 195 to 202 | 230 to 252 |
+| Held by the fence gate: every word | mean 115 to 118, median 102 to 104 | mean 115 to 117, median 139 to 148 |
+| Gate releases it until the host sends it | mean 32 and 34 at a 0.05 s scan; 108 at 0.2 s; 252 and 259 at 0.5 s | mean 34 to 51 at 0.05 s |
+| Host sends the first words until they are on a drawn frame | 1.4 to 2.6 | 1.2 to 1.9; 263 in `tp-2` (below) |
+| All of it, provider to host | mean 151 and 154 at 0.05 s; 226 at 0.2 s; 369 and 374 at 0.5 s | mean 254 to 270 at 0.05 s |
+
+### Times per action
+
+| Provider's first word until it is on screen | Chunked stand-in | Stand-in as before |
+| --- | --- | --- |
+| ratatui client, 0.05 s scan | 229, 248, 262, 278 ms | 332, 347, 354, 383, 385 ms; 553 in `tp-2` |
+| ratatui client, 0.2 s scan | 374 ms | 434 to 499 ms (the section above) |
+| ratatui client, 0.5 s scan | 291, 555 ms | 309 to 778 ms (the section above) |
+| Textual on screen, machine under 50% CPU | 350 ms (1 run) | 405 to 569 ms (the section above) |
+| Textual on screen, machine at 79 to 100% CPU | 500, 801, 902 ms | 567, 634, 679, 737 ms |
+
+### What the trace shows
+
+- **The fence gate is the engine's hold.** The gate keeps a tool-call tag
+  out of the live transcript until the whole response can be checked. To do
+  that it holds back the last 11 characters it has received, whatever they
+  are (one fewer than the length of the tag's opening), and any white space
+  after them. So nothing of a reply is shown until its 12th character has
+  arrived, and from then on the transcript is 11 characters behind until
+  the stream ends. At 20 words a second the first word waited 195 to 202 ms
+  and a word about 0.1 s. The warm-up turn, which offers no tools, was held
+  the same way (171 to 199 ms for its first word), and the gate sits below
+  any UI, so Textual pays it too.
+- **The scan is the next wait.** Whatever shows the reply reads the store on
+  a timer, and a word waits about half the interval: 252 and 259 ms at the
+  mobile pump's 0.5 s, 108 ms at 0.2 s (the Textual Console's own
+  interval), 32 and 34 ms at 0.05 s.
+- **The rest is small:** 1 to 2 ms from the HTTP line to the gate, and 1 to
+  3 ms from the host to a drawn frame when the machine had CPU to spare.
+- **The stand-in, not the engine, grouped the words in every earlier run.**
+  Its streamed reply had no chunked encoding and ended by closing the
+  connection. A turn that offers native tools is read with `requests`
+  (`iter_lines`, 512 bytes at a time), and on such a body that read waits
+  for 512 bytes. The stand-in's events are 191 bytes, so words arrived
+  mostly two or three at a time, 102 to 111 ms late on average.
+  `TCP_NODELAY` on the stand-in changed nothing (one run). With chunked
+  encoding the delay was under 1 ms and the host sent 322 to 330 pieces of
+  the reply at a 0.05 s scan instead of 147 to 173. The warm-up turn offers
+  no tools and is read with `httpx`: 0.4 to 2.5 ms with either stand-in.
+- **So the first-word figures above this section are about 0.1 s too
+  high, in every arm alike.** Comparisons between arms stand. The claim in
+  an earlier version of the section above, that the engine hands text over
+  about 8 times a second, was wrong: that was the stand-in.
+- **A real llama.cpp server was not run.** Whether it sends its stream
+  chunked was not checked here, so the 512-byte wait is shown for this
+  stand-in only.
+- **This is not a recommendation to drop the gate.** It keeps a partial
+  tool-call tag out of the transcript. Holding back only text that can be
+  the start of the tag would keep that and release other text at once.
+  That is a product change outside this spike; it was not built or tested.
+- **Under heavy load the client's draws slowed.** With the machine at 27 to
+  56% CPU a draw took 0.6 to 1.1 ms on average (3 runs). At 68 to 91% it
+  took 1.4 to 28 ms in nine runs and 219 ms in `tp-2`, and `tc-2` failed:
+  its draws took up to 1.7 s and the driver's 10 s wait for the typed
+  prompt ran out. A draw includes the write to the pseudo-terminal, and the
+  harness that reads it was short of CPU too; which part stalled was not
+  looked into. Textual in the same batch took 31 to 89 s to start and 0.7
+  to 3.9 s to show the last line.
+- The Textual runs at 79 to 100% CPU say nothing about chunking: the load
+  moved them more than the stand-in did.
+
 ## Not tested
 
+- A real provider's stream: whether it is chunked, and its token sizes
+  against the fence gate's 11 characters. A fence gate that holds back
+  less.
 - A ratatui Console view with Markdown, tool and approval cards, several
   sessions or a long transcript: the client measured here has none of them.
   Time per key in it.
@@ -515,11 +616,11 @@ Windows counts a process's CPU time in steps of 1/64 s, so 0.00 means under
 | `child_full.py` | The real application in a private profile, with the mixin added. Counts the Console poll's ticks; with `HANDOFF_PAUSE_POLL=1` it pauses that poll while hidden. |
 | `child_headless.py` | The app's own Console engine (`MobileChatService`) in a private profile, with no Textual application. Takes `send` and `quit` on stdin. |
 | `floor_turn.py` | Drives `child_headless.py` through the same two turns and measures them. No pseudo-terminal. |
-| `child_host.py` | The same engine behind the ratatui client's loopback channel, in a private profile. |
+| `child_host.py` | The same engine behind the ratatui client's loopback channel, in a private profile. `--trace` times the reply's text at each stage inside it. |
 | `client_turn.py` | Drives the ratatui client through the same two turns and measures both processes. |
 | `profile_window.py` | CPU per thread for a stretch of a run, and py-spy for the stacks. Used by `live_turn.py` and `floor_turn.py`. |
 | `stack_summary.py` | Turns a profiled run into CPU-seconds per kind of work. Wrote `results/profile-*.json`. |
-| `stub_provider.py` | Loopback stand-in for a llama.cpp server: a paced streamed reply, or one tool call. Logs every request. |
+| `stub_provider.py` | Loopback stand-in for a llama.cpp server: a paced streamed reply, or one tool call. Logs every request. `--chunked` streams with chunked transfer encoding; the runs before the trace did not use it. |
 | `live_turn.py` | Drives `child_full.py` through a streamed turn or an approval, on top of `harness_conpty.py`. |
 | `collect_live.py` | Copies a live run's summary into `results/` without local paths. |
 | `harness_conpty.py` | Drives everything under a Windows pseudo-terminal and measures. |
@@ -591,7 +692,9 @@ C:\path\to\hvenv\Scripts\python.exe qa\ratatui-terminal-handoff-2026-12-11\floor
 
 The ratatui client is the `console` binary of the same build.
 `--delta-interval` sets how often the host scans the turn (0.5 s without
-it); Ctrl+Q quits the client by hand:
+it); `--trace` adds the times per stage, and `--provider-chunked` makes the
+stand-in stream with chunked transfer encoding (`live_turn.py` takes that
+one too). Ctrl+Q quits the client by hand:
 
 ```powershell
 C:\path\to\hvenv\Scripts\python.exe qa\ratatui-terminal-handoff-2026-12-11\client_turn.py --python .venv\Scripts\python.exe --client-exe qa\ratatui-terminal-handoff-2026-12-11\shell-rs\target\release\console.exe --profile C:\path\to\private\profile --out C:\path\to\runs --label client-1 --delta-interval 0.2
