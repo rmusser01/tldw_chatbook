@@ -6113,7 +6113,12 @@ most recent session's remembered inputs (`ToolSurfaceMemory.full_inputs`). To
 check the meter against a session's own remembered inputs, make the attributed
 send a session's second. On llama.cpp, open the Context view before each
 attributed send, and pin the model's window when a later send must be planned
-against the verified one; record the pin as a config deviation.
+against the verified one; record the pin as a config deviation. The cause is
+the send path's window cache, not load (review round 2, TASK-34100.5.4): a send
+reads only a probe younger than 60 s and refreshes in the background. Opening
+the Context view probes, so send within 60 s of opening it. Sends 85 s and 79 s
+after a probe went out with no tools; one 10 s after carried the rung
+(`g22v6-vr2/18`-`20`, `64`).
 
 ## A Select constructor choice is not yet its reactive value (TASK-38542)
 
