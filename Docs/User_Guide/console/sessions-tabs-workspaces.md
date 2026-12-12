@@ -97,7 +97,10 @@ indicator. Unread labels in Ctrl+K do not change result membership or ordering.
 
 **Character section** (left rail). Shows up to four local character cards or
 unavailable-character groups, with up to five recent saved conversations in
-the one expanded group. Only global and Default-scope character
+the one expanded group. Its header names the current character and its chat
+count. With no current character (a persona or generic chat) it names none:
+"Character · none" while other characters' chats are listed, otherwise
+"Character · No chats". Only global and Default-scope character
 conversations are listed and counted here: a character chat created inside a
 named workspace stays under that workspace's node in the Tree — the same
 one-owner rule the rest of the rail follows. Search returns at most eight

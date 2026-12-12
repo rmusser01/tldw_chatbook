@@ -602,10 +602,9 @@ class ConsoleLeftRail(Vertical):
         """Build the collapsed summary from an already-loaded snapshot."""
 
         current = next((group for group in state.groups if group.is_current), None)
-        if current is None and state.groups:
-            current = state.groups[0]
         if current is None:
-            return "Character · No chats"
+            # TASK-33792: other characters' groups; naming one claimed it current.
+            return "Character · none" if state.groups else "Character · No chats"
         return f"Character · {current.character_label} · {current.total} chats"
 
     def invalidate_character_avatar_geometry(self) -> None:

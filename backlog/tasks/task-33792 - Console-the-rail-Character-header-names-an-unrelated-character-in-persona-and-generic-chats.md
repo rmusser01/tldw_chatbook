@@ -3,7 +3,7 @@ id: TASK-33792
 title: >-
   Console: the rail Character header names an unrelated character in persona and
   generic chats
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-10-02 04:57'
 labels:
@@ -40,3 +40,12 @@ Line refs below were re-checked on origin/dev @ ab4df99959. Paths are under `tld
 - [ ] #3 In a character-bound session, the header still names that character and its chat count, as today.
 - [ ] #4 A regression test opens a persona Chat-now session and a generic session and asserts the header contains no character label; it fails on the current code.
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. Confirm on origin/dev that `_character_context_title` still falls back to `state.groups[0]`, and check why it was added (96f24f0efa). The repository read always lists the current live card first with `is_current=True` when a character is current, so the fallback only ever fires with no current character.
+2. Drop the fallback: with no current group, title the section "Character · none" when other groups are listed, and keep "Character · No chats" when nothing is listed.
+3. Add a mounted regression test over a real file-backed ChaChaNotes database with one saved character chat: the generic session, a character Chat now (header still names the character and its count), and a persona Chat now, both through the production handoff consumer. Show it failing on origin/dev and passing with the fix.
+4. Update the Console User Guide's Character section paragraph.
+<!-- SECTION:PLAN:END -->
