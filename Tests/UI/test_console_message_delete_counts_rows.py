@@ -190,7 +190,9 @@ async def test_delete_confirmation_receipt_and_undo_count_every_removed_row():
         )
         # ... and the receipt counts the rows it did remove.
         assert "Deleted 5 messages" in _painted(host)
-        assert console._last_console_action.visible_copy == "Deleted 5 messages."
+        assert console._last_console_action.visible_copy == (
+            "Deleted 5 messages from transcript."
+        )
         after_delete = _row_states(db, conversation_id)
         tombstoned = {mid for mid, (flag, _version) in after_delete.items() if flag}
         assert tombstoned == {"a1", "t1", "u2", "x1", "a2"}

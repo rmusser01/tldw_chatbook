@@ -8945,8 +8945,9 @@ async def test_console_selected_message_delete_action_removes_message_from_trans
 
     assert store.messages_for_session(session.id) == []
     assert console._last_console_action.action_id == "delete"
-    # TASK-33628.3 review M2: the action copy says what the receipt says.
-    assert console._last_console_action.visible_copy == "Deleted 1 message."
+    assert (
+        console._last_console_action.visible_copy == "Deleted message from transcript."
+    )
 
 
 @pytest.mark.bootstrap_profile

@@ -229,7 +229,7 @@ _PROMPTS = [
         "a3",
         "u1",
         "Delete this message and 5 later messages (1 on other branches, 1 not shown)?",
-        "Deleted 6 messages.",
+        "Deleted 6 messages from transcript.",
         id="tool-row-mid-chain",
     ),
     pytest.param(
@@ -237,7 +237,7 @@ _PROMPTS = [
         "a2",
         "a1",
         "Delete this message and 3 later messages (1 not shown)?",
-        "Deleted 4 messages.",
+        "Deleted 4 messages from transcript.",
         id="tool-row-leaf",
     ),
     pytest.param(
@@ -245,7 +245,7 @@ _PROMPTS = [
         "a2",
         "a1",
         "Delete this message and 3 later messages (1 not shown)?",
-        "Deleted 4 messages.",
+        "Deleted 4 messages from transcript.",
         id="empty-row-mid-chain",
     ),
     pytest.param(
@@ -253,7 +253,7 @@ _PROMPTS = [
         "f3",
         "f1",
         "Delete this message and 3 later messages (1 not shown)?",
-        "Deleted 4 messages.",
+        "Deleted 4 messages from transcript.",
         id="flat-hidden-tool-root",
     ),
     pytest.param(
@@ -261,7 +261,7 @@ _PROMPTS = [
         "a2",
         "a1",
         "Delete this message and 4 later messages (2 not shown)?",
-        "Deleted 5 messages.",
+        "Deleted 5 messages from transcript.",
         id="tool-and-empty-rows",
     ),
     pytest.param(
@@ -269,7 +269,7 @@ _PROMPTS = [
         "a2",
         "u2",
         "Delete this message and 1 later message?",
-        "Deleted 2 messages.",
+        "Deleted 2 messages from transcript.",
         id="no-hidden-rows",
     ),
     pytest.param(
@@ -277,7 +277,7 @@ _PROMPTS = [
         "a2",
         "a2",
         "Delete this message?",
-        "Deleted 1 message.",
+        "Deleted message from transcript.",
         id="one-message",
     ),
 ]
@@ -289,8 +289,8 @@ def test_the_confirmation_names_rows_the_transcript_does_not_show(
 ):
     """Owner decision 2026-12-11: "(N not shown)" when, and only when, N > 0.
 
-    The receipt's action copy counts the same rows and no longer says
-    "from transcript": some of them were never in it.
+    The last-action copy counts the same rows. It keeps its "from transcript"
+    wording until TASK-33628.31 (after TASK-42242) aligns it with the receipt.
     """
     db = CharactersRAGDB(":memory:", "delete-counts")
     conversation_id = _seed(db, rows, leaf)

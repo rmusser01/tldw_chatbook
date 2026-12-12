@@ -73,11 +73,13 @@ def _messages(count: int) -> str:
 
 
 def console_delete_receipt_copy(count: int) -> str:
-    """Return the action copy for ``count`` removed messages.
+    """Return the last-action copy for ``count`` removed messages.
 
-    It says what the receipt's heading says. Some of the messages may never
-    have been in the transcript (a tool result, an empty reply), so it does
-    not say "from transcript" (TASK-33628.3).
+    ``count`` is every row the delete removed (TASK-33628.3), including saved
+    rows the transcript never shows, such as a tool result or an empty reply.
+    The wording still says "from transcript", as it did before: changing it
+    to the receipt heading's "Deleted N messages." waits for TASK-42242, which
+    makes the test that pins it runnable, and is TASK-33628.31.
 
     Args:
         count: How many messages the delete removed: its transcript
@@ -86,7 +88,9 @@ def console_delete_receipt_copy(count: int) -> str:
     Returns:
         The copy, singular for one message.
     """
-    return f"Deleted {count} {_messages(count)}."
+    if count == 1:
+        return "Deleted message from transcript."
+    return f"Deleted {count} messages from transcript."
 
 
 def _never_shown(
