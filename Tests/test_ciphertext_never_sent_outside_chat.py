@@ -577,6 +577,8 @@ def test_search_engine_never_sends_a_still_encrypted_saved_key(monkeypatch, engi
 
 
 def test_search_env_key_wins_over_a_still_encrypted_saved_key(monkeypatch):
+    # Precedence pin, not a ciphertext guard: the environment variable was read
+    # first on the pre-fix code too, so this guards only against over-screening.
     sent = _search_request_recorder(
         monkeypatch, {"serper_search_api_key": _enc("serper-real")}
     )
@@ -721,3 +723,159 @@ def test_docext_openai_client_never_holds_a_still_encrypted_key(monkeypatch):
 
 def test_docext_openai_client_still_holds_a_plain_key(monkeypatch):
     assert _docext_client_key(monkeypatch, "plain-docext-key") == "plain-docext-key"
+
+
+# --- GitHub API, Semantic Scholar, HuggingFace artifacts (TASK-34100.4.1 r1) ---
+#
+# Review round 1 (F1): three more config.toml secrets the first survey missed.
+# Each is read through `get_cli_setting`, which does no screening, and was sent
+# as `Authorization: token` (Skills install from a GitHub URL), `x-api-key`
+# (Research search) or `Authorization: Bearer` (model-artifact downloads).
+
+
+def _cli_settings(values: dict):
+    """A `get_cli_setting` stand-in serving ``{(section, key): value}``."""
+
+    def get_cli_setting(section, key=None, default=None):
+        return values.get((section, key), default)
+
+    return get_cli_setting
+
+
+def _github_client(monkeypatch, saved_token: str, env_token: str | None = None):
+    from tldw_chatbook.Utils import github_api_client
+
+    monkeypatch.delenv("GITHUB_API_TOKEN", raising=False)
+    if env_token is not None:
+        monkeypatch.setenv("GITHUB_API_TOKEN", env_token)
+    monkeypatch.setattr(
+        github_api_client,
+        "get_cli_setting",
+        _cli_settings({("github", "api_token"): saved_token}),
+    )
+    built: list[dict] = []
+
+    class _AsyncClient:
+        def __init__(self, *, headers, timeout):
+            built.append({k: _search_ciphertext_free(v) for k, v in headers.items()})
+
+    monkeypatch.setattr(github_api_client.httpx, "AsyncClient", _AsyncClient)
+    api = github_api_client.GitHubAPIClient()
+    api._build_client()
+    assert len(built) == 1
+    # `api.token` is also what the Skills installer hands `fetch_zip_bytes`.
+    return _search_ciphertext_free(api.token), built[0]
+
+
+def test_github_client_never_sends_a_still_encrypted_saved_token(monkeypatch):
+    token, headers = _github_client(monkeypatch, _enc("gh-real"))
+
+    assert not token
+    assert "Authorization" not in headers
+
+
+def test_github_client_env_token_wins_over_a_still_encrypted_saved_one(monkeypatch):
+    # Precedence pin, not a ciphertext guard: the env var is read first, so
+    # this passes on the pre-fix code too.
+    token, headers = _github_client(monkeypatch, _enc("gh-real"), env_token="gh-env")
+
+    assert token == "gh-env"
+    assert headers["Authorization"] == "token gh-env"
+
+
+def test_github_client_still_sends_a_plain_saved_token(monkeypatch):
+    token, headers = _github_client(monkeypatch, "gh-plain")
+
+    assert token == "gh-plain"
+    assert headers["Authorization"] == "token gh-plain"
+
+
+def _semantic_scholar_headers(monkeypatch, saved_key: str) -> dict:
+    from tldw_chatbook.Research_Interop import academic_providers
+    from tldw_chatbook.Research_Interop.local_research_search_service import (
+        LocalResearchSearchService,
+    )
+
+    monkeypatch.delenv("SEMANTIC_SCHOLAR_API_KEY", raising=False)
+    monkeypatch.setattr(
+        academic_providers,
+        "get_cli_setting",
+        _cli_settings({("API", "semantic_scholar_api_key"): saved_key}),
+    )
+    sent: list[dict] = []
+
+    class _Client:
+        def request(self, method, url, **kwargs):
+            sent.append(
+                {
+                    k: _search_ciphertext_free(v)
+                    for k, v in (kwargs.get("headers") or {}).items()
+                }
+            )
+            raise _RequestSent()
+
+        def close(self):
+            return None
+
+    monkeypatch.setattr(academic_providers.httpx, "Client", _Client)
+    with pytest.raises(_RequestSent):
+        # The production default runner (Research window, Console research).
+        LocalResearchSearchService._default_semantic_scholar_runner(query="q")
+    assert len(sent) == 1
+    return sent[0]
+
+
+def test_semantic_scholar_never_sends_a_still_encrypted_saved_key(monkeypatch):
+    headers = _semantic_scholar_headers(monkeypatch, _enc("s2-real"))
+
+    assert "x-api-key" not in headers
+
+
+def test_semantic_scholar_still_sends_a_plain_saved_key(monkeypatch):
+    headers = _semantic_scholar_headers(monkeypatch, "s2-plain")
+
+    assert headers["x-api-key"] == "s2-plain"
+
+
+def _huggingface_auth_headers(monkeypatch, saved_token: str):
+    from tldw_chatbook.Model_Artifacts import acquisition
+
+    for name in ("HUGGINGFACE_API_KEY", "HF_TOKEN"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(
+        acquisition,
+        "get_cli_setting",
+        _cli_settings({("API", "huggingface_api_key"): saved_token}),
+    )
+    service = acquisition.ArtifactAcquisitionService(
+        SimpleNamespace(),
+        credential_resolver=acquisition.EnvConfigCredentialResolver(),
+    )
+    # `_auth_headers` is the one seam both the gating probe and the per-file
+    # fetch take their `Authorization` header from.
+    headers = service._auth_headers(
+        "org/model",
+        url="https://huggingface.co/org/model/resolve/main/model.bin",
+        source_url="https://huggingface.co/org/model",
+    )
+    return (
+        None
+        if headers is None
+        else {k: _search_ciphertext_free(v) for k, v in headers.items()}
+    )
+
+
+def test_huggingface_downloads_never_send_a_still_encrypted_saved_token(
+    monkeypatch,
+):
+    stranded = _enc("hf-real")
+
+    headers = _huggingface_auth_headers(monkeypatch, stranded)
+
+    assert headers is None
+
+
+def test_huggingface_downloads_still_send_a_plain_saved_token(monkeypatch):
+    assert _huggingface_auth_headers(monkeypatch, "hf-plain") == {
+        "Authorization": "Bearer hf-plain"
+    }

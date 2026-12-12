@@ -25,7 +25,7 @@ from typing import (
 
 import httpx
 
-from tldw_chatbook.config import get_cli_setting
+from tldw_chatbook.config import get_cli_setting, without_ciphertext
 from tldw_chatbook.Utils.atomic_file_ops import atomic_write_json
 from tldw_chatbook.Utils.egress import (
     EgressBlockedError,
@@ -377,7 +377,10 @@ class EnvConfigCredentialResolver:
             token = os.environ.get(env_var)
             if token:
                 return token
-        config_token = get_cli_setting("API", "huggingface_api_key", None)
+        # A still-encrypted `enc:` value is never a token (TASK-34100.4.1).
+        config_token = without_ciphertext(
+            get_cli_setting("API", "huggingface_api_key", None)
+        )
         if isinstance(config_token, str) and config_token:
             return config_token
         return None

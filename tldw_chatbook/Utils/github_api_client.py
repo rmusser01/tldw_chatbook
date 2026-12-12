@@ -18,7 +18,7 @@ import httpx
 from loguru import logger
 
 # Import config utilities
-from ..config import get_cli_setting
+from ..config import get_cli_setting, without_ciphertext
 
 logger = logger.bind(module="github_api_client")
 
@@ -46,9 +46,13 @@ class GitHubAPIClient:
             env_var = get_cli_setting("github", "api_token_env_var", "GITHUB_API_TOKEN")
             self.token = os.getenv(env_var)
 
-            # If not in env, check config file
+            # If not in env, check config file. A still-encrypted `enc:` token
+            # (encryption off with a stranded value, or a session that never
+            # unlocked) is never sent (TASK-34100.4.1).
             if not self.token:
-                config_token = get_cli_setting("github", "api_token", "")
+                config_token = without_ciphertext(
+                    get_cli_setting("github", "api_token", ""), ""
+                )
                 if (
                     config_token
                     and not config_token.startswith("<")

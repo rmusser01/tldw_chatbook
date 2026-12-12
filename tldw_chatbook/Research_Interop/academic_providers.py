@@ -23,7 +23,7 @@ from typing import Any, Mapping
 import httpx
 from loguru import logger
 
-from tldw_chatbook.config import get_cli_setting
+from tldw_chatbook.config import get_cli_setting, without_ciphertext
 
 from .research_source_catalog import expand_source_selection
 
@@ -306,12 +306,16 @@ def resolve_semantic_scholar_api_key() -> str | None:
 
     Returns:
         The key from the ``SEMANTIC_SCHOLAR_API_KEY`` env var when set, else
-        the ``[API] semantic_scholar_api_key`` config slot, else ``None``.
+        the ``[API] semantic_scholar_api_key`` config slot, else ``None``. A
+        still-encrypted ``enc:`` config value reads as absent (TASK-34100.4.1).
     """
     env_key = os.getenv("SEMANTIC_SCHOLAR_API_KEY")
     if env_key:
         return env_key
-    return get_cli_setting("API", "semantic_scholar_api_key", None) or None
+    return (
+        without_ciphertext(get_cli_setting("API", "semantic_scholar_api_key", None))
+        or None
+    )
 
 
 def search_semantic_scholar(
