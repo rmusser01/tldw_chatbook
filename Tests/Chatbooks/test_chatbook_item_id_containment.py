@@ -594,40 +594,80 @@ def test_a_drive_qualified_manifest_path_is_refused_naming_no_profile_path(
         assert not any(form in reported for form in temp_root), reported
 
 
+_LONG_COMPONENT = "\u00e9" * 200 + ".json"
+
+
 @pytest.mark.parametrize(
-    ("content_type", "item_id", "reason"),
+    ("content_type", "item_id", "reason", "file_path"),
     [
         pytest.param(
-            ContentType.CHARACTER, "\u00e9" * 200, "too long", id="character_multibyte"
+            ContentType.CHARACTER,
+            "\u00e9" * 200,
+            "too long",
+            None,
+            id="character_multibyte",
         ),
         pytest.param(
-            ContentType.CHARACTER, "x" * 5000, "too long", id="character_ascii"
+            ContentType.CHARACTER, "x" * 5000, "too long", None, id="character_ascii"
         ),
         pytest.param(
-            ContentType.MEDIA, "\u00e9" * 200, "too long", id="media_multibyte"
+            ContentType.MEDIA, "\u00e9" * 200, "too long", None, id="media_multibyte"
         ),
         pytest.param(
             ContentType.CHARACTER,
             "y" * 200 + "/x",
             "path separators",
+            None,
             id="character_id_quoted_in_error",
+        ),
+        # No ``file_path``: the id-built ``conversation_<id>.json`` and
+        # ``kept_briefing_<id>.json`` fallbacks.
+        pytest.param(
+            ContentType.CONVERSATION,
+            "x" * 5000,
+            "too long",
+            None,
+            id="conversation_fallback",
+        ),
+        pytest.param(
+            ContentType.KEPT_BRIEFING,
+            "x" * 5000,
+            "too long",
+            None,
+            id="kept_briefing_fallback",
+        ),
+        # A strict manifest path whose last component is over 255 bytes.
+        pytest.param(
+            ContentType.CONVERSATION,
+            "\u00e9" * 200,
+            "too long",
+            f"content/conversations/{_LONG_COMPONENT}",
+            id="conversation_manifest_component",
+        ),
+        pytest.param(
+            ContentType.KEPT_BRIEFING,
+            "\u00e9" * 200,
+            "too long",
+            f"content/kept_briefings/{_LONG_COMPONENT}",
+            id="kept_briefing_manifest_component",
         ),
     ],
 )
 def test_a_very_long_item_id_is_refused_with_bounded_text(
-    tmp_path, content_type, item_id, reason
+    tmp_path, content_type, item_id, reason, file_path
 ):
     """A 200-character id of ``\u00e9`` builds a 415-byte name: under
     Windows' 255-character limit, over Linux's 255 bytes, where ``is_file()``
     raised ``ENAMETOOLONG`` with the full path. A 5,000-character id is over
-    both. Either is refused before the filesystem. The last row's built name
-    fits, so it fails on its separator, and the error used to quote the
-    whole 202-character id. No message quotes a whole long id or any
-    profile path."""
+    both. Either is refused before the filesystem. The fourth row's built
+    name fits, so it fails on its separator, and the error used to quote the
+    whole 202-character id. The conversation and kept-briefing rows used to
+    warn with the whole name ("Conversation file not found: ..."). No
+    message quotes a whole long id or any profile path."""
     db_paths = _db_paths(tmp_path / "dest")
     importer = ChatbookImporter(db_paths)
     item = ContentItemFactory.create(
-        content_type, item_id=item_id, title="Long", tags=[]
+        content_type, item_id=item_id, title="Long", tags=[], file_path=file_path
     )
     manifest = ManifestFactory.create(
         name="Long id", content_items=[item], version=ChatbookVersion.V1
@@ -654,17 +694,25 @@ class _FilesystemTouched(Exception):
 
 
 def _call_without_filesystem(monkeypatch, call):
-    """Run ``call`` with ``Path.resolve``/``is_file``/``exists`` failing.
+    """Run ``call`` with every filesystem probe it could reach failing:
+    ``Path.resolve``/``stat``/``lstat``/``is_file``/``exists``,
+    ``os.stat``/``lstat`` and ``os.path.realpath``/``exists``/``isfile``.
 
     The patch is undone before the result or exception leaves, so pytest's
     own reporting can use the filesystem."""
 
-    def touched(self, *args, **kwargs):
-        raise _FilesystemTouched(f"the filesystem was touched for {self.name!r}")
+    def touched(target, *args, **kwargs):
+        raise _FilesystemTouched(
+            f"the filesystem was touched for {os.fspath(target)[-80:]!r}"
+        )
 
     with monkeypatch.context() as patched:
-        for name in ("resolve", "is_file", "exists"):
+        for name in ("resolve", "stat", "lstat", "is_file", "exists"):
             patched.setattr(Path, name, touched)
+        for name in ("stat", "lstat"):
+            patched.setattr(os, name, touched)
+        for name in ("realpath", "exists", "isfile"):
+            patched.setattr(os.path, name, touched)
         try:
             call()
         except _FilesystemTouched as touched_error:
@@ -741,6 +789,52 @@ def test_a_strict_manifest_path_naming_a_device_is_refused_by_name(
             monkeypatch,
             lambda: ChatbookImporter._safe_manifest_relative_path(tmp_path, relative),
         )
+
+
+@pytest.mark.parametrize("strict_names", [True, False], ids=["strict", "note"])
+def test_a_manifest_component_over_255_bytes_is_refused_before_the_filesystem(
+    tmp_path, monkeypatch, strict_names
+):
+    """Linux allows no longer component, and there ``is_file()`` raised
+    ``ENAMETOOLONG`` quoting the full path. Note paths (not strict) get the
+    rule too: the archive preflight refuses a longer member, so no real
+    export names one."""
+    with pytest.raises(ValueError, match="too long") as refused:
+        _call_without_filesystem(
+            monkeypatch,
+            lambda: ChatbookImporter._safe_manifest_relative_path(
+                tmp_path, f"content/notes/{_LONG_COMPONENT}", strict_names=strict_names
+            ),
+        )
+
+    assert _LONG_COMPONENT[:20] not in str(refused.value)
+
+
+@pytest.mark.parametrize(
+    ("resolver", "item_dir"),
+    [
+        pytest.param("_conversation_file_path", "conversations", id="conversation"),
+        pytest.param("_kept_briefing_file_path", "kept_briefings", id="kept_briefing"),
+    ],
+)
+def test_an_id_built_fallback_over_255_bytes_is_refused_before_the_filesystem(
+    tmp_path, monkeypatch, resolver, item_dir
+):
+    """With no manifest ``file_path`` the name is built from the id, so it
+    gets the item-id rules: one component of at most 255 bytes, no device,
+    inside the bundle."""
+    extract_dir = tmp_path / "import_x"
+    manifest = ManifestFactory.create(name="No paths", content_items=[])
+    long_id = "x" * 5000
+    with pytest.raises(ValueError, match="too long") as refused:
+        _call_without_filesystem(
+            monkeypatch,
+            lambda: getattr(ChatbookImporter, resolver)(
+                extract_dir, extract_dir / "content" / item_dir, manifest, long_id
+            ),
+        )
+
+    assert long_id[:200] not in str(refused.value)
 
 
 @pytest.mark.parametrize(

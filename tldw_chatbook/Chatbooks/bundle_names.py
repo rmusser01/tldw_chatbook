@@ -14,6 +14,10 @@ import re
 # quote at most this much of it.
 MAX_REPORTED_ITEM_ID_CHARS = 120
 
+# Linux allows no longer path component: ``is_file()`` on a longer one raises
+# ``ENAMETOOLONG`` quoting the full path, which names the profile directory.
+MAX_NAME_BYTES = 255
+
 # Base names Windows maps to a device in any directory, whatever follows the
 # first dot: ``NUL.json`` and ``CONIN$ .json`` are devices too.
 WINDOWS_DEVICE_STEMS = frozenset(
@@ -39,6 +43,18 @@ def bounded_item_id(item_id: object) -> str:
     if len(value) <= MAX_REPORTED_ITEM_ID_CHARS:
         return value
     return value[: MAX_REPORTED_ITEM_ID_CHARS - 3] + "..."
+
+
+def is_name_too_long(name: str) -> bool:
+    """Return whether one path component is over ``MAX_NAME_BYTES`` in UTF-8.
+
+    Args:
+        name: One path component (untrusted bundle text).
+
+    Returns:
+        True when no Linux filesystem can hold the component.
+    """
+    return len(name.encode("utf-8", errors="surrogatepass")) > MAX_NAME_BYTES
 
 
 def is_windows_device_name(name: str) -> bool:

@@ -7,7 +7,7 @@ status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-12 02:30'
-updated_date: '2026-12-12 13:10'
+updated_date: '2026-12-12 15:20'
 labels:
   - chatbooks
   - security
@@ -16,6 +16,7 @@ dependencies: []
 priority: high
 references:
   - tldw_chatbook/Chatbooks/chatbook_importer.py
+  - tldw_chatbook/Chatbooks/bundle_names.py
   - Tests/Chatbooks/test_chatbook_item_id_containment.py
 ---
 
@@ -36,9 +37,9 @@ PR #4157's review then showed that a path inside the bundle can still be no file
 - [x] #3 No error, warning or result message from the import carries the outside file's contents
 - [x] #4 A regression test imports real crafted bundles through `ChatbookImporter.import_chatbook` into file-backed SQLite and fails on the code before the fix, for each of the three paths
 - [x] #5 The character card, media metadata and media text readers, the conversation and kept-briefing readers, and the Canvas same-identity compare (its conversation file and each attachment) treat a non-file at their path (a directory, or a Windows device name such as `CONIN$`) as missing or as a conflict, and never open it; a regression test shows each red before the fix without opening a device (the prompt reader keeps `exists()`: its id must match a numeric pattern)
-- [x] #6 Character, media and kept-briefing import errors are length-bounded, and a status message quotes at most the first 120 characters of a manifest item id
+- [x] #6 Character, media, conversation and kept-briefing import errors are length-bounded, and a status message (error or warning, including a not-found file name built from an id) quotes at most the first 120 characters of a manifest item id
 - [x] #7 A conversation or kept-briefing manifest path with an anchor (such as the drive-relative `Q:x`) is refused as not relative, with an error that names no profile path
-- [x] #8 An id-built file name over 255 bytes, and a strict manifest path component that names a Windows device (`CONIN$`, `CONOUT$`, `COM0`, the superscript ports, or a trailing-space form such as `NUL .json`), are refused by name before anything touches the filesystem
+- [x] #8 An id-built file name over 255 bytes (character, media, and the conversation and kept-briefing fallbacks), any manifest path component over 255 bytes (strict or note), and a strict manifest path component that names a Windows device (`CONIN$`, `CONOUT$`, `COM0`, the superscript ports, or a trailing-space form such as `NUL .json`), are refused by name before anything touches the filesystem
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -52,6 +53,7 @@ PR #4157's review then showed that a path inside the bundle can still be no file
 6. Record the TASK-46240 lesson (`validate_filename` cannot check title-built names) in `backlog/docs/lessons-testing-evidence.md`.
 7. After PR #4157's review: switch every bundle-path reader from `exists()` to `is_file()` and bound the character and media error text. Test with directories, which pass the same checks and `exists()`, so no test opens a device. Trace whether the Canvas same-identity attachment compare can be reached with path text. Record the device-name lesson.
 8. After PR #4160's review: rebase onto PR #4157 so the shared helper refuses anchors with fixed text; bound the kept-briefing error and every quoted item id; refuse an over-255-byte built name and a strict device-named component by name; add `is_file()` to the Canvas attachment compare; unit-test `_bundle_item_file_path` and the device-name helper with the filesystem forbidden.
+9. After PR #4160's second review: build the conversation and kept-briefing fallbacks through `_bundle_item_file_path`; move the 255-byte limit into `_safe_manifest_relative_path` for every component in both modes; bound the conversation and kept-briefing not-found names and the conversation messages that quote the id; widen the no-filesystem test guard to `os.stat`/`lstat` and `os.path.realpath`/`exists`/`isfile`.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -83,7 +85,9 @@ A refused id raises into the item's existing `except`, which records one failure
 
 **Out of scope (separate security PR).** Archive extraction through a `D:` component, and the attachment reader resolving UNC paths. This rebase did not touch those lines.
 
-**Name rules module.** The two name-level helpers live in a new stdlib-only module, `tldw_chatbook/Chatbooks/bundle_names.py`: `is_windows_device_name` (with `WINDOWS_DEVICE_STEMS`) and `bounded_item_id` (with `MAX_REPORTED_ITEM_ID_CHARS`). They need no importer state, and the importer imports them. The move keeps `chatbook_importer.py` under the 4,000-line row; behaviour is unchanged.
+**Conversation and kept-briefing fallbacks (PR #4160 second review).** With no manifest `file_path`, `conversation_<id>.json` and `kept_briefing_<id>.json` are built from the id, and they now go through `_bundle_item_file_path` like the character and media names, so they get the same rules: one component, no device, contained. The 255-byte limit moved into `_safe_manifest_relative_path` and applies to every component in both modes, so #4157's note paths get it too. The archive preflight already refuses a longer member, so no real export names one. The not-found warnings (`Conversation file not found`, `Kept briefing file not found`), the missing-character warning and the conversation error quote the name or id through `bounded_item_id`. Before this, a V1 conversation with a 5,000-character id and no `file_path` warned with the whole name, and on Linux (by reading) `is_file()` would raise `ENAMETOOLONG`, whose text names the profile path. Logger lines are unchanged.
+
+**Name rules module.** The two name-level helpers live in a new stdlib-only module, `tldw_chatbook/Chatbooks/bundle_names.py`: `is_windows_device_name` (with `WINDOWS_DEVICE_STEMS`) and `bounded_item_id` (with `MAX_REPORTED_ITEM_ID_CHARS`). They need no importer state, and the importer imports them. The second review added `is_name_too_long` (with `MAX_NAME_BYTES = 255`). The move keeps `chatbook_importer.py` under the 4,000-line row; behaviour is unchanged.
 
 Files: `tldw_chatbook/Chatbooks/chatbook_importer.py`, `tldw_chatbook/Chatbooks/bundle_names.py` (new), `Tests/Chatbooks/test_chatbook_item_id_containment.py` (new), `backlog/docs/lessons-testing-evidence.md` (two entries).
 
@@ -103,5 +107,12 @@ Verified on Windows, private-profile runner:
   - The item-id file now has 62 tests (a 5-row `bounded_item_id` table added; the device table imports from `bundle_names`). It passed 62, and the TASK-46240 file passed 9.
   - All of `Tests/Architecture/` at `-n 2`: 62 failed, 1546 passed, 6 skipped. The same 12 files at `1e280210d1` (pre-move) failed 63: the same 62 plus `test_every_module_of_the_guard_size_has_a_row`, which named `chatbook_importer.py` there and passes after the move. None of the 62 mentions Chatbooks: they are the local recovery-entrypoint, backup-inventory, cp1252 decode and source-census failures, and the pre-existing `watchlists_collections_screen.py` budget row.
   - No census needs a row for the new module. It imports only `re`, logs nothing, holds no path or timestamp, and is not a package export. The tier policy treats an added file as an ordinary change.
-- Size: `chatbook_importer.py` is 3,851 lines on dev, 3,907 with #4157, and 3,979 on this branch (4,025 before the move). With #4116 as well it is 4,111 (`git merge-tree` against `b97441e214`, the one note-check conflict resolved as #4157 describes). `test_every_module_of_the_guard_size_has_a_row` requires a `_BUDGETS` row at 4,000 lines (`_ROW_REQUIRED_AT_LINES`). This branch is under it, but #4116 plus this branch is not, so whichever lands second needs a row or a further split. The light tier (`run_light.py` / `tier_policy.py`) never selects that test for this file, so that PR's own check stays green and dev turns red. No row is added here; the owner decides.
+- Round 4 (PR #4160 second review), 70 tests in the item-id file:
+  - With the importer at `8db825013b`: 8 failed, exactly the new rows. The two fallback guard rows did not raise (the name was built and returned unchecked). The strict and note component guard rows touched the filesystem. The four import rows (conversation and kept-briefing, fallback and over-long manifest component) recorded no error at all: they failed only through a not-found warning. The other 62 passed under the wider guard.
+  - With the fix: 70 passed, and the TASK-46240 file passed 9.
+  - `Tests/Chatbooks/` with `test_module_size_ratchet.py` at `-n 2`: 974 passed, 8 skipped, 55 failed, 31 errors. The ratchet's one failure is dev's `watchlists_collections_screen.py` budget row, and `test_every_module_of_the_guard_size_has_a_row` passes. Outside `test_note_frontmatter_round_trip.py`, the 79 failing nodes are exactly round 2's, most of them the local `RecoveryRequired: raw_source_selection_changed` profile trap. The 6 frontmatter failures are the Notes vault-discovery `ImportSelectionError` (`selection_changed`) under load, and that file passes 67/67 alone. Ruff gate passes; preflight fails only "Canvas Mermaid generated assets", and the diagnostic inventory verifies.
+- Size: `chatbook_importer.py` is 3,851 lines on dev, 3,907 with #4157, and 3,986 on this branch. With #4116 as well it comes to 4,118: `git merge-tree` against `b97441e214`, with the one note-check conflict resolved by keeping #4116's casefold fallback and `is_file()` for both checks. With #4162 as well it comes to 3,995 at `baacb7b951` and 4,021 at its newer head `a4cea3674b`. There are three hunks either way, resolved like this:
+  - keep both imports;
+  - take #4162's `is_anchored_path` in the manifest helper;
+  - in the note reader, take #4157's `_safe_manifest_relative_path(..., strict_names=False)` and drop #4162's separate anchor check and raw join, but keep its `has_unsafe_component` refusal (new at `a4cea3674b`) ahead of the helper. `test_every_module_of_the_guard_size_has_a_row` requires a `_BUDGETS` row at 4,000 lines (`_ROW_REQUIRED_AT_LINES`). This branch is under it. This branch plus #4116 is not, and neither is this branch plus #4162 at `a4cea3674b`, so whichever lands second of this PR and either of those needs a row or a further split. The light tier (`run_light.py` / `tier_policy.py`) never selects that test for this file, so that PR's own check stays green and dev turns red. No row is added here; the owner decides.
 <!-- SECTION:NOTES:END -->
