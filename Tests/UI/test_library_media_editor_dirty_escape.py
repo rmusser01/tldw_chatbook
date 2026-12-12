@@ -897,3 +897,39 @@ async def test_a_form_target_no_rebuild_captured_never_outlives_the_sync():
         LibraryMediaController._library_media_form_focus_selector(busy, None) is None
     )
     assert busy._media_state.form_focus_target is None
+
+
+@pytest.mark.parametrize("form", ["analysis", "edit"])
+async def test_a_clean_escape_returns_focus_to_the_opener(monkeypatch, form):
+    """AC#2 (L-07, amended 2026-12-11 to name Escape): Escape out of a clean
+    form closes it like Cancel and returns focus to the button that opened
+    it, with no stop on an Items row and no form target left behind.
+
+    RED on a91e4f21a7: the clean Escape removed the focused field and the
+    generic restore landed the first Items row (``library-media-row-0``),
+    where a typed "i" opens Import.
+    """
+    host, _app, _service = _host()
+    async with host.run_test(size=SIZE) as pilot:
+        screen = _active_library_screen(host)
+        await _wait_for_library_shell(screen, pilot)
+        await _open_row_1(screen, pilot)
+        if form == "analysis":
+            await _show_analysis_tab(screen, pilot)
+            opener, field = "#library-media-analysis-edit", "#library-media-analysis-edit-text"
+        else:
+            await _show_more(screen, pilot)
+            opener, field = "#library-media-edit", "#library-media-edit-title"
+        await _open_form_by_key(host, screen, pilot, opener, field)
+        writes = _record_focus_writes(monkeypatch, screen)
+
+        await pilot.press("escape")
+        await _wait_for_condition(
+            pilot,
+            lambda: not screen._media_state.editing
+            and not screen._media_state.editing_analysis
+            and getattr(screen.focused, "id", None) == opener.removeprefix("#"),
+            message=lambda: f"a clean Escape left focus on {screen.focused!r}",
+        )
+        assert _row_writes(writes) == [], writes
+        assert screen._media_state.form_focus_target is None

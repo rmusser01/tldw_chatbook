@@ -5825,7 +5825,9 @@ class LibraryMediaController:
         names the unsaved work and the footer chip already read "esc save
         or discard first" (``_library_media_escape_label``). Only the form's
         own "Discard changes" press (the relabelled Cancel) drops the text.
-        A clean form closes in one step exactly as before; the delete
+        A clean form closes in one step exactly as before -- and, like its
+        Cancel, returns focus to the button that opened it (TASK-34000.32
+        L-07, AC#2 as amended 2026-12-11); the delete
         confirm has nothing typed and is never vetoed -- fix round 1 (M-5):
         it is cancelled FIRST, so an armed confirm over a dirty form steps
         back to the form rather than answering with the unsaved copy.
@@ -5842,13 +5844,13 @@ class LibraryMediaController:
         if self._media_state.editing:
             self._media_state.editing = False
             self._media_state.edit_draft = None
-            self._sync_library_media_viewer_or_recompose()
+            self._sync_library_media_viewer_focusing(self._library_media_form_opener("edit"))
             return
         if self._media_state.editing_analysis:
             self._media_state.editing_analysis = False
             self._media_state.saving_analysis = None  # see the field (N-6)
             self._media_state.analysis_draft = None
-            self._sync_library_media_viewer_or_recompose()
+            self._sync_library_media_viewer_focusing(self._library_media_form_opener("analysis"))
             return
         focused = self.focused
         # task-31271 seam (a): same seam as the footer's escape label, so

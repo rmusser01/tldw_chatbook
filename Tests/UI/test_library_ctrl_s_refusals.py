@@ -390,6 +390,9 @@ def test_a_reader_reset_never_strands_the_analysis_save_guard():
         _library_media_analysis_draft="draft",
         _library_media_saving_analysis=object(),
         _sync_library_media_viewer_or_recompose=lambda: None,
+        # TASK-34000.32 (L-07): Cancel names its focus target (the opener).
+        _library_media_form_opener=lambda _kind: "#library-media-analysis-edit",
+        _sync_library_media_viewer_focusing=lambda _selector: None,
     )
     LibraryMediaController.handle_library_media_analysis_cancel(
         discard, SimpleNamespace(stop=lambda: None)
@@ -426,6 +429,9 @@ async def test_an_older_analysis_save_never_clears_a_newer_saves_guard():
         run_worker=workers.append,
         _save_library_media_analysis=save,
         _sync_library_media_viewer_or_recompose=lambda: None,
+        # TASK-34000.32 (L-07): Cancel names its focus target (the opener).
+        _library_media_form_opener=lambda _kind: "#library-media-analysis-edit",
+        _sync_library_media_viewer_focusing=lambda _selector: None,
     )
     fake._run_library_media_analysis_form_save = MethodType(
         LibraryMediaController._run_library_media_analysis_form_save, fake

@@ -460,8 +460,8 @@ still spans the pane.
   pane. A long analysis scrolls the tab, carrying its actions to the end of
   the text rather than clipping them.
   Pressing "Add analysis" or "Edit analysis" puts the cursor in the text
-  box, so you can type straight away, and the form's Save or Cancel returns
-  focus to that button.
+  box, so you can type straight away, and the form's Save or Cancel (or
+  Escape, on a form with nothing unsaved) returns focus to that button.
   A Markdown analysis renders like the Read tab, with the same
   Rendered/Raw toggle. While a Find query is active the analysis shows its
   stored text instead — only that view can mark the matches — and the strip
@@ -728,8 +728,8 @@ row is the last stop, and the footer drops the `esc` chip there rather than
 advertise a key that does nothing. No step lands in a text box.
 
 More ▸ **Edit metadata** opens its form with the cursor in Title, and the
-form's Save or Cancel returns focus to Edit metadata (to More if the More row
-has closed meanwhile).
+form's Save or Cancel (or Escape, on a form with nothing unsaved) returns
+focus to Edit metadata (to More if the More row has closed meanwhile).
 
 **Ctrl+S** is each form's **Save**: in the Analysis form it saves the
 analysis as a new version, in the Edit metadata form it saves the fields --

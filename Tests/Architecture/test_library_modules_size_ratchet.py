@@ -636,7 +636,11 @@ _BUDGETS: dict[str, int] = {
     # handlers, both Saves and the focus capture/restore name where focus
     # lands, through six new methods beside ``_restore_library_media_focus``
     # (+179 lines, most of them docstrings): 11260 -> 11436 (measured).
-    "tldw_chatbook/UI/Library_Modules/library_media_controller.py": 11436,
+    # 2026-12-11, same task and owner decision (coordinator ruling: AC#2
+    # amended to name Escape): a clean Escape out of either form lands its
+    # opener like Cancel; two docstring lines say so: 11436 -> 11438
+    # (measured).
+    "tldw_chatbook/UI/Library_Modules/library_media_controller.py": 11438,
     # 2026-09-08, wave-8 task 2 (notes controller PR, notes series 2/N):
     # born governed. 185 moved methods carrying 3,934 source lines of body,
     # plus the module docstring, imports, the constructor's 93 keyword-only

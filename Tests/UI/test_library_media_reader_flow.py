@@ -1450,6 +1450,14 @@ def _escape_fake(
     fake._close_library_media_find = MethodType(
         LibraryMediaController._close_library_media_find, fake
     )
+    # TASK-34000.32 (L-07): a clean form's Escape names its opener as the
+    # focus target and still syncs once; the real seam is bound.
+    fake._library_media_form_opener = MethodType(
+        LibraryMediaController._library_media_form_opener, fake
+    )
+    fake._sync_library_media_viewer_focusing = MethodType(
+        LibraryMediaController._sync_library_media_viewer_focusing, fake
+    )
     # PR H2: and every "sync, then focus this control" follow-up routes
     # through ONE seam, so the fake exercises the real ordering logic. No
     # viewer is mounted in these fakes, so it takes the screen fallback --
