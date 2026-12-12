@@ -53,8 +53,42 @@ if __name__ == "__main__":
         raise SystemExit(1) from None
 
 # Imported only after the inherited-descriptor close above.
+import time
 from pathlib import Path
 from types import ModuleType
+
+#: Pauses between attempts to import the helper's own code (TASK-45990).
+_IMPORT_RETRY_PAUSES = (0.05, 0.1, 0.2, 0.4, 0.8)
+
+
+def _import_run():
+    """Import the helper's serving loop, waiting out a refused read.
+
+    On macOS a read under a protected folder such as ``~/Documents`` is now
+    and then refused for a moment (``Operation not permitted``), and the
+    import system remembers a refused directory listing as an empty one, so a
+    single refusal would fail this and every later import of the process.
+    Each failed attempt drops those cached listings and waits a little longer
+    before the next. The helper has not read its request yet, and the parent's
+    budget bounds the whole wait; the last attempt's failure propagates.
+
+    The listings go by clearing ``sys.path_importer_cache``, which imports
+    nothing. ``importlib.invalidate_caches()`` would load ``importlib.metadata``
+    and with it ``tempfile`` and about 110 other modules this helper
+    must not load, and an import failing inside this handler would end the
+    retries early.
+    """
+    for pause in _IMPORT_RETRY_PAUSES:
+        try:
+            from tldw_chatbook.DB.private_sqlite_helper import run
+        except (ImportError, OSError):
+            sys.path_importer_cache.clear()
+            time.sleep(pause)
+        else:
+            return run
+    from tldw_chatbook.DB.private_sqlite_helper import run
+
+    return run
 
 
 def main() -> int:
@@ -94,9 +128,7 @@ def main() -> int:
         namespace.__path__ = [str(directory)]
         namespace.__package__ = name
         sys.modules[name] = namespace
-    from tldw_chatbook.DB.private_sqlite_helper import run
-
-    return run(parent_pid)
+    return _import_run()(parent_pid)
 
 
 if __name__ == "__main__":
