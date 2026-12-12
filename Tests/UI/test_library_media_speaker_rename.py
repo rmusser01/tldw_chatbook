@@ -3,6 +3,13 @@
 import pytest
 from textual.widgets import Input, Static
 
+# The mounted Library cases read config through the guarded readers; under the
+# per-test TLDW_CONFIG_PATH redirect the first read fails closed with
+# RecoveryRequired("raw_source_selection_changed") (TASK-45970's cause), and
+# the legend submit swallows it, so its preview never shows the new name. The
+# databases stay tmp_path-owned and no test selects a config of its own.
+pytestmark = pytest.mark.bootstrap_profile
+
 
 def test_rename_after_rewrites_content_and_reindexes(tmp_media_db, meeting_folder_media_item):
     media_id, folder = meeting_folder_media_item(names={}, segments=[("S1", "hello")])
@@ -122,8 +129,9 @@ async def test_speaker_legend_submit_renames_and_refreshes_preview(
     tmp_media_db, meeting_folder_media_item
 ):
     """Review item 2: submitting a legend rename input calls
-    ``rename_meeting_speaker`` and the canvas's own shown preview text
-    picks up the new name (no page reload needed)."""
+    ``rename_meeting_speaker`` and the legend label picks up the new name
+    (no page reload needed). TASK-32811.4: the preview pane keeps the lines
+    compose put there; it no longer takes the rewritten transcript."""
     from tldw_chatbook.Widgets.Library.library_media_canvas import LibraryMediaCanvas
     from tldw_chatbook.Library.library_media_state import LibraryMediaCanvasState, LibraryMediaRow
     from Tests.UI.consolidated_css import ConsolidatedCSSApp
@@ -161,7 +169,7 @@ async def test_speaker_legend_submit_renames_and_refreshes_preview(
         await pilot.pause()
 
         preview = app.query_one("#library-media-preview-lines", Static)
-        assert "Alice" in str(preview.renderable)
+        assert str(preview.renderable) == "\n".join(state.preview_lines)
         label = app.query_one("#library-media-speaker-label-S1", Static)
         assert str(label.renderable) == "Alice"
 
