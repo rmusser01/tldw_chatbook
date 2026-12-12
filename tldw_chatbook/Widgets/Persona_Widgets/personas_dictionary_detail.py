@@ -326,19 +326,24 @@ class PersonasDictionaryDetailWidget(Vertical):
                 yield Static("", id="personas-dict-version-snapshot", markup=False)
             with TabPane("Attachments", id="personas-dict-tab-attachments"):
                 yield Static(
-                    "Not attached to any conversation yet.",
+                    "Edits affect linked chats. Only enabled dictionaries can change outgoing text.",
+                    id="personas-dict-link-scope",
+                    markup=False,
+                )
+                yield Static(
+                    "No linked chats yet.",
                     id="personas-dict-attachments-empty",
                     markup=False,
                 )
                 yield DataTable(id="personas-dict-attachments-table", cursor_type="row")
                 with Horizontal(classes="personas-dict-form-row"):
                     yield Button(
-                        "Attach to conversation…",
+                        "Link to chat…",
                         id="personas-dict-attach-add",
                         classes="console-action-secondary",
                     )
                     yield Button(
-                        "Detach",
+                        "Unlink",
                         id="personas-dict-attach-detach",
                         classes="console-action-secondary",
                     )
@@ -707,6 +712,23 @@ class PersonasDictionaryDetailWidget(Vertical):
         self._loaded_settings = dict(submitted_snapshot)
         self._last_dirty_sent = self.has_unsaved_settings
         return self._last_dirty_sent
+
+    def discard_settings(self) -> None:
+        """Restore settings without disturbing entries or conversation links."""
+        baseline = self._loaded_settings
+        if baseline is None:
+            return
+        self.query_one("#personas-dict-name", Input).value = baseline["name"]
+        self.query_one("#personas-dict-description", TextArea).text = baseline[
+            "description"
+        ]
+        self.query_one("#personas-dict-strategy", Select).value = baseline["strategy"]
+        self.query_one("#personas-dict-max-tokens", Input).value = baseline[
+            "max_tokens"
+        ]
+        self.query_one("#personas-dict-enabled", Switch).value = baseline["enabled"]
+        self._last_dirty_sent = False
+        self.set_status("")
 
     def settings_payload(self) -> dict:
         raw_tokens = (

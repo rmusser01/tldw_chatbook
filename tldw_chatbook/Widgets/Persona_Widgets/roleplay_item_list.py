@@ -239,6 +239,11 @@ class RoleplayItemList(OptionList):
             cursor_index=anchor.cursor_index if anchor is not None else None,
             top_index=anchor.top_index if anchor is not None else 0,
         )
+        # A mode switch clears the old options while this list already owns
+        # focus. Textual's focus handler won't run again when the new rows
+        # arrive. Give Enter / Space a target without opening or marking it.
+        if self.has_focus and self.option_count and self.highlighted is None:
+            self.highlighted = 0
         self._apply_pending_active()
         self._position_changed()
         return dropped

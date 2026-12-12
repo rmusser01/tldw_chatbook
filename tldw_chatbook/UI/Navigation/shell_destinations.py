@@ -101,9 +101,10 @@ SHELL_DESTINATION_ORDER: tuple[ShellDestination, ...] = (
         # palette); the long "Roleplay & Chat Dictionaries" form is retired.
         "Roleplay",
         "personas",
-        "Characters, user profiles, dictionaries, and behavior profiles.",
-        "Manage behavior profiles and user profile context.",
+        "Characters, AI assistant profiles, dictionaries, and lore.",
+        "Manage characters, AI personas, text replacements, and lore books.",
         ("ccp", "conversations_characters_prompts", "characters", "roleplay"),
+        palette_aliases=("assistant profiles", "AI personas"),
         full_label="Roleplay",
     ),
     ShellDestination(

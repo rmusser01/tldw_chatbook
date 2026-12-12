@@ -8676,18 +8676,22 @@ async def test_console_settings_modal_inputs_keep_visible_content_row_when_unfoc
 
 
 @pytest.mark.asyncio
-async def test_console_settings_modal_renders_context_and_single_identity_row() -> None:
+@pytest.mark.parametrize("persona", [False, True])
+async def test_console_settings_modal_renders_context_and_single_identity_row(
+    persona: bool,
+) -> None:
     app = ModalHarness()
     settings = ConsoleSessionSettings(
         provider="llama_cpp",
         model="model-a",
-        character_label="Ada",
+        character_label="" if persona else "Ada",
     )
 
     async with app.run_test(size=(120, 40)) as pilot:
         await app.push_screen(
             ConsoleSettingsModal(
                 settings=settings,
+                assistant_identity="Persona: Copy editor" if persona else "",
                 app_config=app.app_config,
                 providers_models={"llama_cpp": ["model-a"]},
                 context_estimate=ConsoleSettingsContextEstimate(
@@ -8713,11 +8717,13 @@ async def test_console_settings_modal_renders_context_and_single_identity_row() 
         assert "Estimate only; no truncation changes in this version." in str(
             app.screen.query_one("#console-settings-context-note", Static).renderable
         )
-        assert "Character: Ada" in str(
+        identity = str(
             app.screen.query_one(
                 "#console-settings-identity-current", Static
             ).renderable
         )
+        assert "Current AI" in identity
+        assert ("Persona: Copy editor" if persona else "Character: Ada") in identity
         assert not app.screen.query("#console-settings-persona-readonly")
         assert not app.screen.query("#console-settings-character-readonly")
         assert "User Profile" not in text

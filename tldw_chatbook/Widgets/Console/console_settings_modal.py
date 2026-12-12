@@ -1114,6 +1114,7 @@ class ConsoleSettingsModal(
         transfer: ConsoleSettingsTransfer | None = None,
         user_display_name_override: str | None = None,
         global_user_display_name: str = "User",
+        assistant_identity: str = "",
         app_config: Mapping[str, object],
         providers_models: Mapping[str, list[str]],
         context_estimate: ConsoleSettingsContextEstimate,
@@ -1189,6 +1190,7 @@ class ConsoleSettingsModal(
             )
         except ChatDisplayNameError:
             self._global_user_display_name = "User"
+        self._assistant_identity = assistant_identity
         self._app_config = app_config
         self._providers_models = providers_models
         self._context_estimate = context_estimate
@@ -6124,6 +6126,8 @@ class ConsoleSettingsModal(
         return "None"
 
     def _identity_current_label(self) -> str:
+        if self._assistant_identity:
+            return self._assistant_identity
         character = sanitize_character_display_label(
             self._settings.character_label,
             max_characters=180,

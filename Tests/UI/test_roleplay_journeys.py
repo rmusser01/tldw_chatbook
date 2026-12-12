@@ -108,6 +108,50 @@ async def test_editing_shows_the_unsaved_chip_and_saving_clears_it(
         db.close_connection()
 
 
+async def test_first_console_mount_receipts_the_editable_roleplay_draft(tmp_path):
+    """The setup gate acknowledges the selected card without sending its text."""
+    db = CharactersRAGDB(tmp_path / "card-draft.db", "roleplay-draft")
+    try:
+        card_id = db.add_character_card(
+            {
+                "name": "Ada Vale",
+                "description": "Cartographer of the drowned coast.",
+                "system_prompt": "Inspect the harbor.",
+            }
+        )
+        async with roleplay_full_app(
+            size=(120, 40), entry="ctrl+4", character_db=db
+        ) as pilot:
+            app = pilot.app
+            await wait_until(
+                pilot,
+                lambda: app.screen.state.selected_entity_id == str(card_id),
+                what="the open Ada Vale card",
+            )
+            await pilot.press("ctrl+enter")
+
+            def receipt_painted():
+                return any(
+                    "Ada Vale (character) added to draft." in row.text
+                    for row in app.screen._compositor.render_strips()
+                )
+
+            await wait_until(pilot, receipt_painted, what="the named setup receipt")
+            screen = app.screen
+            notice = screen.query_one("#console-setup-modal-staged-notice", Static)
+            assert notice.display and "Set up a provider" in str(notice.renderable)
+            assert "Inspect the harbor." not in str(notice.renderable)
+            store = screen._ensure_console_chat_store()
+            draft = store.session_draft(store.active_session_id)
+            assert "Name: Ada Vale" in draft
+            assert "System prompt: Inspect the harbor." in draft
+            assert screen._console_composer_or_none().draft_text() == draft
+            assert screen._pending_console_launch_context is None
+            assert not store.messages_for_session(store.active_session_id)
+    finally:
+        db.close_connection()
+
+
 # ---- J1 fast: find an existing card (frame slice B2a; spec 1.6, 5.7.3) ----
 
 

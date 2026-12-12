@@ -19,7 +19,6 @@ from tldw_chatbook.UI.Navigation.character_conversation_navigation import (
 from tldw_chatbook.UI.Persona_Modules.roleplay_frame_state import (
     roleplay_has_unsaved_work,
 )
-from tldw_chatbook.Widgets.confirmation_dialog import UnsavedChangesDialog
 from tldw_chatbook.Widgets.Persona_Widgets.persona_profile_editor_widget import (
     PersonaProfileEditorWidget,
 )
@@ -129,9 +128,9 @@ async def _stay_through_guards(pilot, screen, name):
     draft = name.value
     # Actual New action must use the incumbent unsaved-changes modal.
     await start_new(pilot, via="press")
-    await _until(lambda: isinstance(app.screen, UnsavedChangesDialog))
-    await _until(lambda: bool(app.screen.query("#cancel-button")))
-    app.screen.query_one("#cancel-button", Button).press()
+    await _until(lambda: isinstance(app.screen, RoleplayDraftNavigationDialog))
+    await _until(lambda: bool(app.screen.query("#roleplay-draft-stay")))
+    app.screen.query_one("#roleplay-draft-stay", Button).press()
     await _until(lambda: app.screen is screen and not screen._guard_active)
     assert name.value == draft
     for hook in (screen.confirm_navigation, screen.confirm_quit):

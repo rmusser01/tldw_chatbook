@@ -177,6 +177,13 @@ async def test_sync_native_console_chat_ui_refreshes_world_books_on_scope_change
         _active_native_session(screen).persisted_conversation_id = "conv-wb"
 
         await screen._sync_native_console_chat_ui()
+        # A mount sync can still own the screen. A concurrent request
+        # coalesces and returns before the queued refresh paints.
+        for _ in range(100):
+            if any("Alpha" in row.text for row in screen._retrieval._console_world_book_inspector_rows()):
+                break
+            await pilot.pause(0.05)
+
 
         rows = screen._retrieval._console_world_book_inspector_rows()
         assert any("Alpha" in row.text for row in rows)
