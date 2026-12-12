@@ -49,7 +49,8 @@ def test_config_toml_is_refused_via_the_actually_used_path(monkeypatch):
     """
     from tldw_chatbook import config as app_config
 
-    # The path already in effect via this test's isolated TLDW_CONFIG_PATH.
+    # The path already in effect via TLDW_CONFIG_PATH (Tests/Utils keeps the
+    # worker's bootstrap profile, TASK-45911, so it is that profile's config).
     assert is_sensitive_path(app_config._get_effective_config_path())
 
 
@@ -159,8 +160,9 @@ def test_this_apps_own_sqlite_dbs_are_refused():
     app's own accessors (``config.get_*_db_path``), not a hardcoded path.
 
     `Tests/conftest.py`'s autouse environment-isolation fixture already
-    redirects HOME (and hence ``get_user_data_dir()``) to a per-test tmp
-    directory, so this does not touch the real user's data.
+    redirects HOME (and hence ``get_user_data_dir()``) to a test directory
+    (Tests/Utils keeps the worker's bootstrap profile, TASK-45911), so this
+    does not touch the real user's data.
     """
     from tldw_chatbook import config as app_config
 
@@ -208,10 +210,14 @@ def test_arbitrary_direct_child_file_of_user_data_dir_is_now_refused():
     arbitrary_file = user_data_dir / "some_future_state_file.db"
 
     # Refused even before the file exists (a write_file target), and once
-    # it does.
+    # it does. The directory is the worker's bootstrap profile, shared with
+    # every later Tests/Utils test (TASK-45911), so the marker goes again.
     assert is_sensitive_path(arbitrary_file)
     arbitrary_file.write_text("marker")
-    assert is_sensitive_path(arbitrary_file)
+    try:
+        assert is_sensitive_path(arbitrary_file)
+    finally:
+        arbitrary_file.unlink()
 
 
 @pytest.mark.parametrize("suffix", ["-wal", "-shm", "-journal"])
