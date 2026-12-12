@@ -1,5 +1,11 @@
 # Lessons: what counts as evidence a change works
 
+## `validate_filename` cannot check a name built from a title: it refuses any `..`, so a note titled "Ideas... for later" would have stopped importing (TASK-46240, 2026-12-12)
+
+**Incident.** TASK-46240 fixed a chatbook note import that opened the manifest's `file_path` with no containment check. The first fix reused `ChatbookImporter._safe_manifest_relative_path`, the helper the conversation import uses, which runs every path component through `Utils/path_validation.validate_filename`. That check refuses any `..` *substring*, not only a `..` component, and the creator names a note file from its title with the dots kept (`sanitize_filename`). A round-trip test that exported a real note titled "Ideas... for later" through `ChatbookCreator` and imported it went red with that call ("Failed to import any items from chatbook"); it was green on dev. The containment tests alone passed with the over-strict call and would have shipped the regression. Conversation and kept-briefing files are named from ids, so the strict check had never met a dotted name.
+
+**What to do.** Before reusing `validate_filename`, or a helper built on it, check where the name comes from. A name built from an id behind a fixed prefix (`character_<id>.json`, TASK-46457) can take it. A name built from user text such as a title needs a `..`-component check plus a resolved containment check instead. Pair every "refuses the bad path" test with a real export of a legitimate awkward name, and show that test red against the over-strict version.
+
 ## A fake processor result with a top-level title hid that blank-title imports never read PDF metadata (TASK-34000.33, 2026-12-03)
 
 **Incident.** Every PDF imported with Title blank was filed under its file name and authored "Unknown". Two causes stacked: the stem was filled in before `process_pdf` ran, and the normaliser read `result["title"]`/`result["author"]`, while the real `process_pdf` reports them only under `result["metadata"]`. The tests stayed green because their fakes (`_make_pdf_result` in `Tests/Local_Ingestion/test_local_file_ingestion.py`, the parse-worker stub) returned a top-level `title` the real function never returns.

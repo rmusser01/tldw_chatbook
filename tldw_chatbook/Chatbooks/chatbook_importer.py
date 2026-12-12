@@ -2645,6 +2645,35 @@ class ChatbookImporter:
         return resolved_path
 
     @staticmethod
+    def _bundle_item_file_path(
+        extract_dir: Path, item_dir: Path, file_name: str
+    ) -> Path:
+        """Resolve a file named from a manifest item id inside the bundle.
+
+        The id is bundle text (TASK-46457): ``validate_filename`` refuses a
+        separator or ``..`` in the built name, as the conversation fallback
+        does, and the strict containment check resolves it inside
+        ``extract_dir``.
+
+        Args:
+            extract_dir: The bundle's extraction directory.
+            item_dir: The item type's directory under ``extract_dir``.
+            file_name: The id-built name, such as ``character_<id>.json``.
+
+        Returns:
+            The resolved path, inside ``extract_dir``.
+
+        Raises:
+            ValueError: The name is not one safe path component, or the path
+                resolves outside ``extract_dir``.
+        """
+        validate_filename(file_name)
+        relative = (item_dir / file_name).relative_to(extract_dir)
+        return ChatbookImporter._safe_manifest_relative_path(
+            extract_dir, relative.as_posix()
+        )
+
+    @staticmethod
     def _persist_imported_message_citation_context(
         conversation_service: ChatConversationService,
         conversation_id: str,
@@ -3015,8 +3044,10 @@ class ChatbookImporter:
             )
 
             try:
-                # Find character file
-                char_file = chars_dir / f"character_{char_id}.json"
+                # Find character file (the id is bundle text; TASK-46457)
+                char_file = self._bundle_item_file_path(
+                    extract_dir, chars_dir, f"character_{char_id}.json"
+                )
                 if not char_file.exists():
                     logger.warning(
                         f"ChatbookImporter._import_characters: Character file not found: {char_file.name}"
@@ -3324,8 +3355,10 @@ class ChatbookImporter:
             status.record_processed(ContentType.MEDIA)
 
             try:
-                # Find media metadata file
-                metadata_file = metadata_dir / f"media_{media_id}.json"
+                # Find media metadata file (the id is bundle text; TASK-46457)
+                metadata_file = self._bundle_item_file_path(
+                    extract_dir, metadata_dir, f"media_{media_id}.json"
+                )
                 if not metadata_file.exists():
                     status.add_warning(
                         f"Media metadata file not found: {metadata_file.name}"
@@ -3357,7 +3390,9 @@ class ChatbookImporter:
 
                 # Load content if available
                 content = ""
-                content_file = media_dir / f"media_{media_id}.txt"
+                content_file = self._bundle_item_file_path(
+                    extract_dir, media_dir, f"media_{media_id}.txt"
+                )
                 if content_file.exists():
                     with open(content_file, "r", encoding="utf-8") as f:
                         content = f.read()
