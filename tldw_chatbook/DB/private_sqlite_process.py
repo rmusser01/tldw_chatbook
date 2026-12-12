@@ -60,6 +60,10 @@ class HelperTimeoutError(RuntimeError):
         super().__init__("private_sqlite_helper_timeout")
 
 
+class _EntryNotOpened(HelperUnavailableError):
+    """The interpreter ended before it ran any of the helper's code."""
+
+
 class TTSAdmissionLatchedError(HelperUnavailableError):
     """New retained TTS ownership requires a fresh process after proof loss."""
 
@@ -313,6 +317,17 @@ class HelperReservation:
         self._admission._condition.notify_all()
 
 
+#: The interpreter's own exit status when it cannot open the script it was
+#: given. The entry ends with 0 or 1 only, so this proves no helper code ran
+#: and the request was never read: starting again repeats nothing. macOS
+#: refuses reads under a protected folder such as ``~/Documents`` for some
+#: milliseconds now and then, the read of the entry itself included, which
+#: nothing inside the entry can wait out (TASK-46140).
+_ENTRY_NOT_OPENED_STATUS = 2
+#: Pauses before such a helper is started again, inside the one phase budget.
+_LAUNCH_RETRY_PAUSES = (0.05, 0.1, 0.2, 0.4)
+
+
 class HelperLease:
     """One captured exec child and at most one outstanding bounded request."""
 
@@ -363,6 +378,22 @@ class HelperLease:
                 reservation._deadline.remaining(phase_cap),
             )
         )
+        for pause in _LAUNCH_RETRY_PAUSES:
+            try:
+                return cls._launch(operation, frame, reservation, budget)
+            except _EntryNotOpened:
+                time.sleep(budget.remaining(pause))
+        return cls._launch(operation, frame, reservation, budget)
+
+    @classmethod
+    def _launch(
+        cls,
+        operation: str,
+        frame: bytes,
+        reservation: HelperReservation,
+        budget: OperationDeadline,
+    ) -> HelperLease:
+        """Start one helper and exchange its first frame, or settle it."""
         lease = cls(reservation, operation)
         reservation._claim(lease, _LEASE_KINDS[operation])
         try:
@@ -411,6 +442,13 @@ class HelperLease:
                     cleanup_error.add_note("private_sqlite_operation_failed")
                     raise cleanup_error from None
                 error.add_note("private_sqlite_helper_cleanup_failed")
+            if (
+                isinstance(error, (HelperUnavailableError, HelperProtocolError))
+                and lease._reaped_child
+                and lease._child is not None
+                and lease._child.returncode == _ENTRY_NOT_OPENED_STATUS
+            ):
+                raise _EntryNotOpened() from None
             if isinstance(error, OSError):
                 normalized = HelperUnavailableError()
                 for note in getattr(error, "__notes__", ()):

@@ -417,3 +417,69 @@ def test_helper_that_is_refused_throughout_ends_without_a_reply_in_bounded_time(
     assert reply is None
     assert child.returncode == 1
     assert elapsed < 5.0, f"the helper took {elapsed:.1f}s to give up"
+
+
+def _launch_with_broken_starts(monkeypatch, broken: int, *command: str) -> list[int]:
+    """Give the first ``broken`` helper launches ``command`` instead (-1: all)."""
+    process = _process()
+    real_popen = subprocess.Popen
+    launches: list[int] = []
+
+    def launch(args, **kwargs):
+        launches.append(len(launches))
+        if broken < 0 or len(launches) <= broken:
+            args = [*args[:3], *command]
+        return real_popen(args, **kwargs)
+
+    monkeypatch.setattr(process.subprocess, "Popen", launch)
+    return launches
+
+
+def _prepare(path: Path) -> dict[str, object]:
+    process = _process()
+    with process.HelperAdmission().reserve(
+        transient=1, retained=0, deadline=_deadline()
+    ) as owner:
+        lease = process.HelperLease.start(
+            _request(path),
+            operation="prepare",
+            reservation=owner,
+            deadline=_deadline(),
+        )
+        try:
+            return lease.initial_response
+        finally:
+            lease.close()
+
+
+def test_a_helper_whose_script_could_not_be_opened_is_started_again(
+    tmp_path, monkeypatch
+):
+    """TASK-46140: macOS can refuse the interpreter's read of the entry itself.
+
+    Python then exits 2 before any helper code runs, so nothing in the entry
+    can wait the refusal out; a missing script gives the same exit.
+    """
+    launches = _launch_with_broken_starts(monkeypatch, 2, str(tmp_path / "gone.py"))
+    assert _prepare(tmp_path / "db")["status"] == "ok"
+    assert len(launches) == 3
+
+
+def test_a_script_that_never_opens_still_refuses_within_the_budget(
+    tmp_path, monkeypatch
+):
+    launches = _launch_with_broken_starts(monkeypatch, -1, str(tmp_path / "gone.py"))
+    started = time.monotonic()
+    with pytest.raises(_process().HelperUnavailableError):
+        _prepare(tmp_path / "db")
+    assert time.monotonic() - started < 5.0
+    assert len(launches) > 1
+    assert not (tmp_path / "db").exists()
+
+
+def test_a_helper_that_ran_and_ended_is_not_started_again(tmp_path, monkeypatch):
+    """Only the interpreter's own exit proves no helper code saw the request."""
+    launches = _launch_with_broken_starts(monkeypatch, 1, "-c", "raise SystemExit(1)")
+    with pytest.raises(_process().HelperUnavailableError):
+        _prepare(tmp_path / "db")
+    assert len(launches) == 1
