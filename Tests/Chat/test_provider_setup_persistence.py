@@ -1021,6 +1021,52 @@ def test_keep_stored_writes_only_a_key_the_loader_copied_from_legacy_api(
     assert "api_key" not in mutation.delete_keys.get("api_settings.openai", ())
 
 
+def test_keep_stored_writes_a_legacy_key_into_the_alias_table_the_loader_filled(
+    tmp_path, monkeypatch
+):
+    """TASK-2523: the loader copies a legacy ``[API]`` key into a hand-edited
+    ``[api_settings.Mistral]`` (the table readiness reads) and names that
+    table, not ``mistral``, in ``legacy_api_key_providers``. A keep-stored
+    save writes the key into the same table and adds no lowercase one. Real
+    loader on a scratch config; comparisons never print the key.
+    """
+    from Tests.Backup_Recovery.config_test_support import install_config_source
+
+    legacy_key = "sk-fake-legacy-alias-2523"
+    monkeypatch.delenv("MISTRAL_API_KEY", raising=False)
+    path = tmp_path / "keep-stored-alias-table.toml"
+    path.write_text(
+        '[api_settings.Mistral]\nmodel = "mistral-large-latest"\n\n'
+        f'[API]\nmistral_api_key = "{legacy_key}"\n',
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("TLDW_CONFIG_PATH", str(path))
+    fresh = install_config_source(monkeypatch)
+    fresh.load_cli_config_and_ensure_existence(force_reload=True)
+    settings = fresh.load_settings(force_reload=True)
+
+    mutation = build_provider_setup_mutation(
+        _draft(
+            provider="mistral",
+            model="mistral-large-latest",
+            endpoint="",
+            credential_source="stored",
+        ),
+        settings,
+        keep_stored_credential=True,
+    )
+
+    assert settings["legacy_api_key_providers"] == ("Mistral",)
+    table = mutation.section_values["api_settings.Mistral"]
+    assert table["credential_source"] == "stored"
+    wrote_the_legacy_key = table.get("api_key") == legacy_key
+    assert wrote_the_legacy_key
+    section_names = sorted(mutation.section_values)
+    assert "api_settings.mistral" not in section_names
+    key_in_repr = legacy_key in repr(mutation)
+    assert not key_in_repr
+
+
 def test_unset_environment_declaration_changes_credential_routing_identity(
     monkeypatch,
 ):
