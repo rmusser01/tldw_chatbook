@@ -864,6 +864,89 @@ async def test_status_then_search_ends_on_the_final_query_whichever_reload_runs(
 
 
 @pytest.mark.asyncio
+async def test_a_search_reload_joined_to_a_refresh_cancelled_later_still_commits():
+    """TASK-45984 review: a join that ends in a cancellation fetches after all.
+
+    Mark-all-read's refresh runs in its own worker group, so the debounced
+    search reload for the same key joins it rather than cancelling it. Then
+    `a`/`u` start an exclusive worker in that group, which cancels the
+    refresh after the join. The join used to resolve False, and nothing
+    committed the typed query's page.
+    """
+    controller = AsyncMock()
+    controller.list_reader_items_page.return_value = _page(
+        [4, 3, 2], high_water=4, snapshot_count=3
+    )
+
+    async with _open_screen(controller) as (screen, pilot):
+        assert await screen._replace_items_snapshot(reason="initial") is True
+        pane = screen.query_one("#watchlists-items-pane", ArticleListPane)
+        screen._ITEMS_SEARCH_DEBOUNCE_SECONDS = 3600.0
+        pane.set_reactive(ArticleListPane.search_query, "Item 3")
+        screen.handle_items_filter_changed(ItemsFilterChanged("all", "Item 3"))
+        final_key = screen._reader_item_query().context_key
+        parked = asyncio.Event()
+        release = asyncio.Event()
+        fetches = 0
+
+        async def list_page(**_kwargs):
+            nonlocal fetches
+            fetches += 1
+            if fetches == 1:
+                parked.set()
+                await release.wait()
+            return _page([3], high_water=4, snapshot_count=1)
+
+        real_replace = screen._replace_items_snapshot
+        search_started = asyncio.Event()
+
+        async def replace(**kwargs):
+            search_started.set()
+            return await real_replace(**kwargs)
+
+        def busy() -> bool:
+            return any(
+                worker.node is screen
+                and worker.group in {"wc_items", "wl-mark-all-read"}
+                and not worker.is_finished
+                for worker in list(screen.workers)
+            )
+
+        controller.list_reader_items_page.side_effect = list_page
+        try:
+            refresh = screen.run_worker(
+                screen._replace_items_snapshot(reason="refresh"),
+                exclusive=True,
+                group="wl-mark-all-read",
+            )
+            await _wait_until(pilot, parked.is_set)
+            refresh_entry = screen._items_inflight_replacement
+            assert refresh_entry is not None and refresh_entry[0] == final_key
+
+            screen._replace_items_snapshot = replace
+            screen._ITEMS_SEARCH_DEBOUNCE_SECONDS = 0.01
+            screen._request_items_search_reload()
+            await _wait_until(pilot, search_started.is_set)
+            assert fetches == 1, "precondition: the search reload joined the refresh"
+            assert screen._items_inflight_replacement is refresh_entry
+
+            # What `a` and `u` do to the group: an exclusive start cancels it.
+            screen.run_worker(
+                asyncio.sleep(0), exclusive=True, group="wl-mark-all-read"
+            )
+            await _wait_until(pilot, lambda: refresh.is_finished)
+        finally:
+            release.set()
+        await _wait_until(pilot, lambda: not busy() and not screen._items_page_loading)
+
+        assert screen._items_snapshot.query.context_key == final_key, (
+            "the typed query's page must commit once the joined refresh is cancelled"
+        )
+        assert [row["item_id"] for row in screen._loaded_items] == [3]
+        assert fetches == 2
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("direction", ["next", "previous"])
 async def test_paging_after_a_failed_search_reload_keeps_the_typed_term_filtering(
     direction,

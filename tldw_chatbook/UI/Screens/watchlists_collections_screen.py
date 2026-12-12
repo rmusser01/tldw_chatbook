@@ -11878,16 +11878,27 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
             return False
         query = self._reader_item_query(scope=scope)
         query_key = query.context_key
-        inflight = self._items_inflight_replacement
-        # TASK-45984: a run whose task is being cancelled -- the exclusive
-        # `wc_items` start of this very reload cancels it -- can only resolve
-        # False, so this reload fetches for itself instead of awaiting it.
-        if (
-            inflight is not None
-            and inflight[0] == query_key
-            and not (inflight[2] is not None and inflight[2].cancelling())
-        ):
-            return await asyncio.shield(inflight[1])
+
+        def cancelling(run: tuple[Any, ...]) -> bool:
+            return run[2] is not None and run[2].cancelling() > 0
+
+        # TASK-45984: join a live reload for the same key instead of fetching
+        # twice. A run whose task is being cancelled can only resolve False:
+        # the exclusive `wc_items` start of this very reload cancels the one
+        # it would join, and another group's run (mark-all-read's refresh)
+        # can be cancelled after the join by its own group's next start. In
+        # both cases this reload fetches for itself while its key is still
+        # the one pending.
+        while True:
+            inflight = self._items_inflight_replacement
+            if inflight is None or inflight[0] != query_key or cancelling(inflight):
+                break
+            if await asyncio.shield(inflight[1]):
+                return True
+            if not (
+                cancelling(inflight) and self._items_pending_query_key == query_key
+            ):
+                return False
 
         completion = asyncio.get_running_loop().create_future()
         entry = (query_key, completion, asyncio.current_task())
