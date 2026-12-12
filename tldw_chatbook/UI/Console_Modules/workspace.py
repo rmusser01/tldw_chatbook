@@ -3078,6 +3078,7 @@ class ConsoleWorkspaceController:
         )
 
     async def _write_manual_unread(self, cid, unread, service, db, authority) -> None:
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
         def write():
             if not db.get_conversation_by_id(cid):
                 raise ValueError("Conversation no longer exists")
@@ -3090,7 +3091,7 @@ class ConsoleWorkspaceController:
         ):
             return
         try:
-            await asyncio.to_thread(write)
+            await asyncio.to_thread(run_finite_local_worker, write)
         except Exception:  # noqa: BLE001 - contain local mark service failures
             if self._console_switcher_authority() == authority:
                 self.app_instance.notify(
@@ -8675,6 +8676,7 @@ class ConsoleWorkspaceController:
         label: str,
     ) -> None:
         """Read the current version, write the state, and report the outcome."""
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
 
         from ...Chat.console_conversation_actions import conversation_state_label
 
@@ -8690,7 +8692,7 @@ class ConsoleWorkspaceController:
             return state
 
         try:
-            await asyncio.to_thread(_write)
+            await asyncio.to_thread(run_finite_local_worker, _write)
         except LookupError:
             self.app_instance.notify(
                 f"Could not find {label}; it may have been deleted.",

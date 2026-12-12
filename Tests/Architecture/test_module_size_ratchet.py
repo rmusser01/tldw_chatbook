@@ -372,7 +372,10 @@ _BUDGETS: dict[str, int] = {
     # (2026-11-28) -- a consent modal that cannot load releases the held
     # notice and offer too, through one release step: 764 -> 769, exact.
     # 2026-12-07, PR #3819 review: clear consent/held-offer flags consistently: +2 -> 771.
-    "tldw_chatbook/app_feature_glue.py": 771,
+    # 2026-12-12, # owner decision 2026-10-04 (expand limits): TASK-34100.16.1.5 +1: the FTS backfill docstring names its finite
+    # worker
+    # (771 -> 772, measured).
+    "tldw_chatbook/app_feature_glue.py": 772,
     # TASK-35190: the rebaser's endpoint choice moved to
     # console_settings_apply.rebased_endpoint: 29,182 -> 29,150.
     # Rebased onto dev 0fef489ece, whose TASK-35444 Console refresh deferral is +1: 29,151.
@@ -1877,7 +1880,10 @@ _BUDGETS: dict[str, int] = {
     # 2026-11-19: re-measured after rebasing onto dev a6df4d8d48 (owner rule: exact, or dev's row + this branch's growth where dev exceeds it): 9231 -> 9230.
     # 2026-11-20: re-measured after rebasing onto dev d85e90bc9e (owner rule: exact, or dev's row + this branch's growth where dev exceeds it): 9230 -> 9233.
     # 2026-11-22: re-measured after rebasing onto dev 2f7790873a (owner rule: exact, or dev's row + this branch's growth where dev exceeds it): 8958 -> 9230.
-    "tldw_chatbook/UI/Console_Modules/workspace.py": 9230,
+    # 2026-12-12, # owner decision 2026-10-04 (expand limits): TASK-34100.16.1.5 +2: the conversation rename, state and unread
+    # writes and the browser's local list run through run_finite_local_worker
+    # (9,230 -> 9,232, measured).
+    "tldw_chatbook/UI/Console_Modules/workspace.py": 9232,
     # 2026-11-29, TASK-42655 (owner rule 2026-10-04: a fix over a size ratchet
     # raises the row): crosses 4000 at 4000 (+21: dev 3979), exact measurement.
     # The ordinary send route captures the chat's mix-ins and their revision

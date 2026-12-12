@@ -267,6 +267,7 @@ async def prepare_character_inspection(
         A display-neutral exact selection token, or None on rejected admission.
         The caller owns disposal of a returned token and its source lease.
     """
+    from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
     from ...Library.library_conversation_reader_state import (
         LIBRARY_CONVERSATION_PAGE_SIZE,
     )
@@ -311,7 +312,9 @@ async def prepare_character_inspection(
                 self, is_current=prepared.is_current
             ):
                 return None
-        authority = await asyncio.to_thread(admission.database.get_local_authority_id)
+        authority = await asyncio.to_thread(
+            run_finite_local_worker, admission.database.get_local_authority_id
+        )
         if (
             not prepared.is_current()
             or authority != admission.route.unresolved.data_authority_id
@@ -329,7 +332,9 @@ async def prepare_character_inspection(
         records, page, total, has_more = self._validate_library_conversation_locator(
             located, admission.route.unresolved.conversation_id
         )
-        authority = await asyncio.to_thread(admission.database.get_local_authority_id)
+        authority = await asyncio.to_thread(
+            run_finite_local_worker, admission.database.get_local_authority_id
+        )
         if (
             not prepared.is_current()
             or authority != admission.route.unresolved.data_authority_id
