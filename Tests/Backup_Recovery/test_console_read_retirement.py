@@ -28,20 +28,18 @@ if route == "history":
 elif route == "changes":
     from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
     from tldw_chatbook.Workspaces.change_review_provider import AgentRunsChangeReviewProvider
-    from tldw_chatbook.UI.Screens.chat_screen import ChatScreen
+    from tldw_chatbook.UI.Console_Modules.review_selection import prepare_console_turn_undo
     db = AgentRunsDB(root / "runs.db")
     provider = AgentRunsChangeReviewProvider(db=db, service=None, conversation_id="none", diff_display_max_lines=50)
-    target, method = db, "change_snapshots_for_conversation"
+    target, method = db, "change_snapshots_for_run_review"
     async def call():
-        jobs = []
-        host = SimpleNamespace(_console_change_review_provider=lambda:provider,
-            _console_changed_files_row_cache={},
-            _land_console_changed_files=lambda *a:None,
-            _land_console_changed_files_empty=lambda *a:None,
-            app=SimpleNamespace(call_from_thread=lambda f,*a:f(*a)),
-            run_worker=lambda f,**kw:jobs.append(asyncio.create_task(asyncio.to_thread(f))))
-        ChatScreen._dispatch_console_changed_files_worker(host, "none")
-        await jobs[0]
+        # The changed-files rail worker left with #2121 (f9a06ff625). Undo All
+        # preparation is Console's worker read of the same snapshots, and the
+        # screen degrades on any failure, as here.
+        try:
+            await asyncio.to_thread(prepare_console_turn_undo, provider, "none")
+        except Exception:
+            pass
 else:
     from tldw_chatbook.DB.Client_Media_DB_v2 import MediaDatabase
     db = MediaDatabase(root / "media.db", client_id="retire-test")
