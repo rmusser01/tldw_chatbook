@@ -247,8 +247,9 @@ class ResponseRuleEvaluator:
             "For literal detectors evaluate applicability only; the host evaluates the predicate."
         )
         try:
-            # TASK-42910: the judge never thinks on Anthropic, departing from
-            # ADR-311 (helpers inherit session thinking). A thinking budget at
+            # TASK-42910: the judge turns Anthropic thinking off wherever the
+            # model allows it, departing from ADR-311 (helpers inherit session
+            # thinking). A thinking budget at
             # or above the judge's output cap makes the adapter raise
             # max_tokens to budget + 1,024, breaking MAX_JUDGE_CALL_TOKENS; and
             # even where the session's setting would keep the cap (an adaptive
