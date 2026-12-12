@@ -56,10 +56,11 @@ These are intermediate snapshots of the agent walkthrough fixture. The [compact 
 
 ## Follow-up on the dev-based branch
 
-The first isolated run passed 30 checks across the screen, data layer, help and token governance. The follow-up runs overlap, so their counts should not be added. These checks used temporary profiles. No feed fetch, model request or production schedule was required.
+Across nine isolated runs, 101 distinct pytest cases passed after reruns. Counts were deduplicated by pytest node ID, including parameter values. The first run passed 30 checks across the screen, data layer, help and token governance. These checks used temporary profiles. No feed fetch, model request or production schedule was required.
 
 | Review | What ran | Observed outcome |
 |---|---|---|
+| WL01, WL09, WL11 | On a real shared source, inspect deletion counts and cancel with Escape. Change the interval to 900 seconds, pause, then resume. Independently test the scheduler gate, filtered source selection and group creation. | The initial focus was Cancel. The original row, article and both memberships survived. The paused task was disabled and resumed as waiting. Inactive and auto-paused sources produced no scheduled run. Four source checks and five scheduler checks passed. |
 | WL01, WL12, WL14 | A real scheduler handler generated a local briefing from one article using a simulated model response. The same source belonged to two groups. The test looked up the notification, matched the recorded inputs, then deleted one group. | The event identified the exact local briefing. Deleting the group removed its working copy. The link reported a missing record. The kept record was unchanged, and membership fell from two to one. |
 | WL02, WL04, WL06 | On a 51-story database, Space continued from the last row of page one to the last unread story and then directed the reader to earlier pages. A second journey performed bulk read, opened and ignored a story, left for Activity, came back, restored it and attempted undo after an ingest. | The first attempt exposed a missing cursor after batch refresh. Restoring the highlighted identity fixed Enter. The restored story was unread, the batch was retained, and undo reported one protected skip. |
 | WL05, WL08 | Cancel from Read, failed source summary followed by an in-place Retry, and timeout recovery. | Cancel returned to the original creation control. Retry removed the failure and returned to the empty-state action. |

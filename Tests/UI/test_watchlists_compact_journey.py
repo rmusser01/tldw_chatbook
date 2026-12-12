@@ -347,3 +347,80 @@ async def test_ignored_restore_after_section_return_preserves_batch_and_protecte
             "protected status receipt",
         )
         assert db.get_item_status(row) == "ingested"
+
+
+@pytest.mark.bootstrap_profile
+@pytest.mark.asyncio
+async def test_shared_source_cancel_pause_and_resume_preserve_identity():
+    from Tests.UI.app_factory import _build_test_app
+    from Tests.UI.library_quit_guard_support import _until
+    from Tests.UI.test_destination_shells import DestinationHarness
+    from tldw_chatbook.Scheduling.models import TaskStatus
+    from tldw_chatbook.Scheduling.services.watchlist_projection import (
+        WatchlistProjection,
+    )
+
+    app = _build_test_app()
+    db, row = _seed_article(app)
+    groups = app.watchlist_bundle_service
+    source_id = db.get_all_subscriptions()[0]["id"]
+    group_ids = [groups.create(label)["id"] for label in ("Dawn", "Dusk")]
+    for group in group_ids:
+        groups.add_source(group, source_id)
+    before = db.get_subscription(source_id)
+    host = DestinationHarness(app, "watchlists_collections")
+    async with host.run_test(size=(160, 45)) as pilot:
+        await _until(
+            pilot,
+            lambda: getattr(host.focused, "id", None) == "items-table",
+            "reader",
+            timeout=30,
+        )
+        screen = host.screen
+        await pilot.press("2")
+        await _until(
+            pilot,
+            lambda: bool(screen.query("#sources-table"))
+            and bool(screen._loaded_sources),
+            "sources",
+            timeout=30,
+        )
+        source = screen._loaded_sources[0]
+        screen.run_worker(screen._confirm_source_delete(source, "local"))
+        await _until(
+            pilot,
+            lambda: getattr(host.focused, "id", None) == "cancel-button",
+            "default Cancel",
+        )
+        assert "Memberships: 2" in host.screen.message
+        assert "Articles and changes (including starred): 1" in host.screen.message
+        assert "Edit row to pause" in host.screen.message
+        await pilot.press("escape")
+        await _until(pilot, lambda: host.screen is screen, "sources")
+        assert db.get_subscription(source_id) == before
+        screen.run_worker(screen._edit_source(source))
+        await _until(
+            pilot,
+            lambda: bool(host.screen.query("#source-settings-active")),
+            "source settings",
+        )
+        host.screen.query_one("#source-settings-active").value = False
+        host.screen.query_one("#source-settings-frequency").value = 900
+        host.screen.query_one("#source-settings-save").press()
+        await _until(
+            pilot,
+            lambda: not db.get_subscription(source_id)["is_active"],
+            "manual pause",
+        )
+        assert db.get_subscription(source_id)["check_frequency"] == 900
+        jobs = WatchlistProjection(db).list_jobs()
+        assert len(jobs) == 1 and jobs[0].status == TaskStatus.DISABLED
+        await screen._controller.update_source(
+            runtime_backend="local", item_id=source["id"], payload={"active": True}
+        )
+        assert WatchlistProjection(db).list_jobs()[0].status == TaskStatus.WAITING
+        assert db.get_subscription(source_id)["source"] == before["source"]
+        assert db.get_item_status(row) == "new"
+        assert all(
+            groups.list_source_rows(group)[0]["id"] == source_id for group in group_ids
+        )
