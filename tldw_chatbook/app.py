@@ -5500,6 +5500,24 @@ class TldwCli(
         passes = (self._screen_preimport_thread, self._initial_screen_preimport_thread)
         return any(thread is not None and thread.is_alive() for thread in passes)
 
+    def exit_started(self) -> bool:
+        """Whether quit has begun: ``exit()`` fenced admission or shutdown started.
+
+        The Console asks this rather than reading the flags by name (TASK-46180).
+        """
+        return bool(getattr(self, "_shutting_down", False) or getattr(self, "_exit", False))
+
+    def hold_console_tool_cost_load(self, submit: Callable[[], None]) -> bool:
+        """Hold a Console tool-cost load until boot settles; ``True`` when held.
+
+        The first Console render can precede ``_ui_ready``. A held load is run
+        or retired by ``app_startup._release_console_tool_cost_loads``.
+        """
+        if getattr(self, "_ui_ready", True) or getattr(self, "_post_mount_failed", False):
+            return False
+        vars(self).setdefault("_deferred_console_tool_cost_loads", []).append(submit)
+        return True
+
     def _start_preimport_thread(self, thread: threading.Thread) -> bool:
         """Start a pre-import thread; report whether it is running.
 
