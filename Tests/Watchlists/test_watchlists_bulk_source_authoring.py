@@ -15,6 +15,7 @@ from textual.widgets import Button, DataTable, Input, Select, Static, TextArea
 from Tests.UI.consolidated_css import APP_STYLESHEETS, ConsolidatedCSSApp
 from Tests.UI.app_factory import _build_test_app
 from Tests.UI.test_destination_shells import DestinationHarness
+from Tests.Watchlists.waits import wait_until as _wait_until
 from tldw_chatbook.UI.Screens.watchlists_collections_screen import (
     WatchlistsCollectionsScreen,
     WatchlistsSourceSelectionCommandProvider,
@@ -1457,10 +1458,7 @@ async def test_backend_switch_preserves_open_source_draft_widget_and_focus(size)
         await pilot.pause()
         screen._create_source = AsyncMock()
         pane.query_one("#sources-create-submit", Button).press()
-        for _ in range(10):
-            await pilot.pause()
-            if screen._create_source.await_count:
-                break
+        await _wait_until(pilot, lambda: screen._create_source.await_count)
 
         screen._create_source.assert_awaited_once()
         payload = screen._create_source.await_args.args[0]
@@ -1519,10 +1517,7 @@ async def test_watchlists_screen_uses_exact_batch_and_continuation_changes_no_me
         ).text = "https://one.example/feed\nhttps://two.example/feed"
         modal.query_one("#bulk-sources-create", Button).press()
 
-        for _ in range(100):
-            await pilot.pause()
-            if modal.query_one("#bulk-sources-results", DataTable).row_count == 2:
-                break
+        await _wait_until(pilot, lambda: modal.query_one("#bulk-sources-results", DataTable).row_count == 2)
         assert modal.query_one("#bulk-sources-results", DataTable).row_count == 2
         stored = app_instance.local_watchlists_service._db().get_all_subscriptions(
             include_inactive=True
@@ -1712,10 +1707,7 @@ async def test_selected_sources_create_one_atomic_watchlist_bundle():
         screen = host.screen_stack[-1]
         screen._prompt_watchlist_name = AsyncMock(return_value="Selected feeds")
         screen.post_message(CreateWatchlistFromSelectedRequested(canonical_ids))
-        for _ in range(100):
-            await pilot.pause()
-            if app_instance.watchlist_bundle_service.list_watchlists():
-                break
+        await _wait_until(pilot, lambda: app_instance.watchlist_bundle_service.list_watchlists())
 
         watchlists = app_instance.watchlist_bundle_service.list_watchlists()
         assert [row["name"] for row in watchlists] == ["Selected feeds"]

@@ -44,6 +44,7 @@ from tldw_chatbook.UI.Watchlists_Modules import kept_briefings_modal as kbm_modu
 from tldw_chatbook.UI.Watchlists_Modules.kept_briefings_modal import KeptBriefingsModal
 from tldw_chatbook.Widgets.confirmation_dialog import ConfirmationDialog
 from Tests.UI.consolidated_css import APP_STYLESHEETS
+from Tests.Watchlists.waits import wait_until as _wait_until
 
 # Marked so CI actually runs this file: the unit job selects `-m unit` and
 # the UI job runs `Tests/UI` plus `Tests -m ui --ignore=Tests/UI`, so an
@@ -129,14 +130,6 @@ class _FakeChat:
     def __call__(self, **kwargs):
         self.calls.append(kwargs)
         return self.reply
-
-
-async def _wait_until(pilot, predicate, *, ticks: int = 80) -> bool:
-    for _ in range(ticks):
-        await pilot.pause()
-        if predicate():
-            return True
-    return False
 
 
 def _render_to_console(renderable, *, width: int = 100) -> tuple[str, str]:
