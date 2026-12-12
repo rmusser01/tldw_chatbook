@@ -332,7 +332,7 @@ def test_external_workspace_metadata_remains_inert_without_target_io(
             "INSERT INTO workspace_records(workspace_id,name,description,authority,sync_status,active,archived,created_at,updated_at) VALUES ('workspace','Retained','','local','local',0,0,'now','now')"
         )
         connection.execute(
-            "INSERT INTO workspace_runtime_bindings(binding_id,workspace_id,binding_kind,label,locator,status,metadata_json,created_at,updated_at) VALUES ('binding','workspace','local_filesystem','External',?,'available','{}','now','now')",
+            "INSERT INTO workspace_runtime_bindings(binding_id,workspace_id,binding_kind,label,locator,status,metadata_json,created_at,updated_at) VALUES ('binding','workspace','local-filesystem','External',?,'available','{}','now','now')",
             (locator,),
         )
     original_stat = Path.stat
