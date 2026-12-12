@@ -183,7 +183,12 @@ def _shared_case(root, *, held):
         restored = dict(plan.restore)
         assert len({restored[item.logical_id] for item in entries}) == 1
         bootstrap = root / "bootstrap"
-        selectors = tuple(path for _, path in plan.selectors)
+        # Publication requires every restored config selector to be registered
+        # (publication_selector_mismatch), as isolated_restore passes its
+        # profiles' configs; this line never ran while study_store failed first.
+        selectors = tuple(path for _, path in plan.selectors) + (
+            restored["profile:fixture:config"],
+        )
         register_pending(
             bootstrap,
             journal.operation_id,
