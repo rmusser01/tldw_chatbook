@@ -8,6 +8,7 @@ from datetime import UTC, datetime, timedelta
 import inspect
 import json
 import os
+import sqlite3
 import threading
 from types import SimpleNamespace
 from typing import Any
@@ -685,6 +686,32 @@ class TestWorkbenchShell:
             await pilot.pause()
             assert "Personas" in str(purpose.renderable)
             assert "· 1" in str(purpose.renderable)
+
+    async def test_header_purpose_after_a_failed_character_read_claims_no_count(
+        self, mock_app_instance, stub_characters, monkeypatch, wait_for_condition
+    ):
+        """TASK-39101: a failed Characters read is not "Characters · 0".
+
+        The list already read as failed ("Characters (?)" and the load-failed
+        guidance), but the purpose line showed the failed window's total, 0,
+        as if the library were empty.
+        """
+
+        def locked(*_args, **_kwargs):
+            raise sqlite3.OperationalError("database is locked")
+
+        monkeypatch.setattr(personas_screen_module, "count_character_page", locked)
+        app = PersonasTestApp(mock_app_instance)
+        async with app.run_test() as pilot:
+            screen = await _mounted(pilot)
+            await wait_for_condition(
+                lambda: screen._character_list_failed, timeout=10.0
+            )
+            # The failed window re-titles the list and the header in one step.
+            pane = screen.query_one("#personas-library-pane")
+            assert str(pane.border_title) == "Characters (?)"
+            purpose = str(screen.query_one("#personas-purpose", Static).renderable)
+            assert purpose == "Characters — who the AI plays · (?)"
 
     async def test_library_rail_collapses_and_reopens_from_handle(
         self,
@@ -9249,8 +9276,9 @@ class TestServerCharacterSourceIsolation:
             # B2a: the newer reload failed, so the title says so (spec 1.4.2).
             pane = screen.query_one("#personas-library-pane")
             assert str(pane.border_title) == "Characters (?)"
-            assert "· 0" in str(
-                screen.query_one("#personas-purpose", Static).renderable
+            # TASK-39101: and so does the header (dev read "· 0").
+            assert str(screen.query_one("#personas-purpose", Static).renderable) == (
+                "Characters — who the AI plays · (?)"
             )
             # B2b: the button names the sort ("Name"; dev "Sort: Name") and no
             # tag is on (dev's label "Tag: All").
