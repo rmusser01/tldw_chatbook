@@ -15,7 +15,7 @@ The Textual UI is replaced one destination at a time by a Rust ratatui client. O
 
 ## Context
 
-On 2026-12-11 the owner asked to split the UI from the backend so that the UI can move from Textual to ratatui piece by piece. This record assumes the purpose is lower per-action latency and CPU cost than Textual gives. The owner has not confirmed that (Q1).
+On 2026-12-11 the owner asked to split the UI from the backend so that the UI can move from Textual to ratatui piece by piece. The purpose is lower per-action latency and CPU cost than Textual gives; the owner confirmed that on 2026-12-11 (Q1).
 
 Survey of `dev` at b29d18c84f, 2026-12-11:
 
@@ -130,7 +130,7 @@ The spike code, its run instructions and one result summary per run are in [`qa/
 - **One reader at a time.** The side that gives up the terminal stops reading input and undoes the terminal modes it set before it signals the other side.
 - **Shell side.** Take: raw mode, alternate screen, mouse capture, clear. Release: the reverse. After the key that hands over, the shell reads nothing more, so later keys stay queued for Textual.
 - **Textual side.** Hidden means the guarded hold from "Evidence", both halves. The host starts hidden, so Textual does not paint before the shell's first frame. The first show of a Textual destination then pays for its first paint (1.4 to 4.7 s for Console in the spike); whether the host should draw once while hidden to avoid that is not decided here.
-- **Late keys.** Keys that Textual reads after the user asked to return to the shell must never act on a hidden widget. Whether they are forwarded to the shell or dropped is Q3.
+- **Late keys.** Keys that Textual reads after the user asked to return to the shell must never act on a hidden widget. They are forwarded to the shell in the order typed (Q3, answered 2026-12-11). The spike proved only dropping, so forwarding is built and tested with the handoff.
 - **Mode repair.** The shell re-asserts its terminal modes whenever the host exits. The host can exit from the hidden state without resuming first.
 - **Work continues while hidden.** A turn that is streaming, an approval that is pending and a run that ends must all make progress with Textual hidden. Code on those paths must not wait for a layout pass or for a widget to be mounted.
 - **Attention reaches the visible UI.** Pending approvals, run endings and notifications raised by a hidden destination are published to the shell, which shows them. This reuses the approval and run-status relay of ADR-236.
@@ -166,14 +166,14 @@ The spike code, its run instructions and one result summary per run are in [`qa/
 - **The shell is opt-in** until the owner makes it the default. Until then the existing entry points start Textual directly, with no shell and no handoff code active.
 - **No Textual screen is deleted until three things are true:**
   - a packaging decision is accepted and the shell ships for every supported platform (amending ADR-032), because deletion makes the shell mandatory;
-  - the future of served mode for migrated destinations is decided (Q2), because served mode cannot use the shell;
+  - the future of served mode for migrated destinations is decided, because served mode cannot use the shell. The owner will decide it before the first deletion and not sooner (Q2, answered 2026-12-11);
   - a CI decision covers the Rust code in the required checks (amending ADR-366).
 - **A continue-or-stop review follows the Console slice.** Everything built before it (services without the app, the ADR-244 transport, the per-action baseline) is useful even if the migration stops there.
 
 ### 7. Toolchain
 
 - **Rust, ratatui and crossterm** are adopted for the terminal client only. No Rust enters the host.
-- **One top-level directory** holds all Rust code, with the stable toolchain pinned by a `rust-toolchain.toml` and a committed `Cargo.lock` (Q5).
+- **One top-level directory** holds all Rust code, with the stable toolchain pinned by a `rust-toolchain.toml` and a committed `Cargo.lock`. The owner agreed on 2026-12-11 that it enters the repository with the first shell PR (Q5).
 - **Crates** must have licences compatible with AGPLv3+, and their notices ship with the distribution (ADR-032).
 - **Until the CI decision in rule 6,** a path-filtered job that is not required builds, tests and lints the Rust code. Rust-only changes do not start the Python suites, and Python-only changes do not start the Rust job.
 - **Generated, not copied.** Route ids, key bindings and theme tokens the shell needs are generated from their Python sources into a file the Rust side reads.
@@ -208,7 +208,7 @@ The spike code, its run instructions and one result summary per run are in [`qa/
 
 - **Two UI toolkits for the length of the migration.** Contributors to a migrated destination need Rust. No date is given: there is no measured ratio of Rust to Python work until Logs and Console are done.
 - **Most of the work is in Python.** Each destination first needs its logic moved out of its screen. That work is already on the roadmap and is worth having on its own.
-- **Console depends on PR #3345** or on its `console_remote_*` modules landing some other way (Q4).
+- **Console depends on PR #3345.** The owner expects it to land in its present form (Q4, answered 2026-12-11), so the Console slice waits for it and builds on its `console_remote_*` modules as they are.
 - **The Console slice adds to ADR-244's projection:** an event at the moment reply text is appended, and a read of a reply's tail (rule 4, Q6). The phone can use both.
 - **The hidden hold depends on Textual internals.** A Textual upgrade can break it; rule 3's test is the tripwire.
 - **Hidden destinations do not lay out.** A Textual screen that relied on layout while not shown needs a fix before the shell can hide it.
@@ -221,18 +221,18 @@ The spike code, its run instructions and one result summary per run are in [`qa/
 
 | # | Question | Recommendation | Owner's answer |
 | --- | --- | --- | --- |
-| Q1 | Is the purpose lower latency and CPU cost, or something else such as a single binary? | Confirm latency and CPU. Another purpose changes the order and reopens the PyO3 alternative. The spike supports that purpose: with no terminal UI the same turn cost 2.0 to 2.4 CPU-seconds against 11.7 to 15.2 on screen, and the second send reached the provider in under 1 s against 1.6 to 3.0 s. Hiding Textual alone saved about a third, so the gain comes from flipping a route (rule 5), not from the handoff; with the hidden Console's poll paused as well, the reply cost about what the headless engine's does. A small plain-text ratatui client drawing that reply used 0.00 to 0.22 CPU-seconds of its own; a full Console view is not measured. | Open |
-| Q2 | When a destination's Textual screen is deleted, what does served mode show for it? Keep the Textual screen, serve the shell through a web terminal, or retire the served terminal in favour of `/m`? | Decide before the first deletion, not now. Logs and Console can be built and flipped without it. | Open |
-| Q3 | Keys typed in the about 110 ms after "return to shell": forward them to the shell, or drop them? | Forward, in order. Dropping loses keystrokes for a fast typist. The spike only proved dropping. | Open |
-| Q4 | Will PR #3345 land in its present form? | If not, say so: rule 4's Console clause then needs its remote modules extracted on their own. | Open |
-| Q5 | Does the repository take a second toolchain now, in one top-level directory with a non-required CI job? | Yes, from the first shell PR, so the Rust code is never unbuilt on `dev`. | Open |
+| Q1 | Is the purpose lower latency and CPU cost, or something else such as a single binary? | Confirm latency and CPU. Another purpose changes the order and reopens the PyO3 alternative. The spike supports that purpose: with no terminal UI the same turn cost 2.0 to 2.4 CPU-seconds against 11.7 to 15.2 on screen, and the second send reached the provider in under 1 s against 1.6 to 3.0 s. Hiding Textual alone saved about a third, so the gain comes from flipping a route (rule 5), not from the handoff; with the hidden Console's poll paused as well, the reply cost about what the headless engine's does. A small plain-text ratatui client drawing that reply used 0.00 to 0.22 CPU-seconds of its own; a full Console view is not measured. | **Latency and CPU** (2026-12-11). Confirmed. |
+| Q2 | When a destination's Textual screen is deleted, what does served mode show for it? Keep the Textual screen, serve the shell through a web terminal, or retire the served terminal in favour of `/m`? | Decide before the first deletion, not now. Logs and Console can be built and flipped without it. | **Decide later** (2026-12-11): before the first deletion, not now. Rule 6. |
+| Q3 | Keys typed in the about 110 ms after "return to shell": forward them to the shell, or drop them? | Forward, in order. Dropping loses keystrokes for a fast typist. The spike only proved dropping. | **Forward, in order** (2026-12-11). Rule 3 now says so. |
+| Q4 | Will PR #3345 land in its present form? | If not, say so: rule 4's Console clause then needs its remote modules extracted on their own. | **Yes, as it is** (2026-12-11). The Console slice builds on its modules as they are. |
+| Q5 | Does the repository take a second toolchain now, in one top-level directory with a non-required CI job? | Yes, from the first shell PR, so the Rust code is never unbuilt on `dev`. | **Yes, from the first shell PR** (2026-12-11). Rule 7. |
 | Q6 | Does reply text reach the terminal client without waiting on a timer, or does the client's feed read the store on one? | No timer. A timer costs a word about half its interval (measured: 108 ms at 0.2 s, 252 and 259 ms at 0.5 s) where the client's drawing costs 1 to 3 ms. PR #3345's projection has a 0.5 s timer and then a fetch (Evidence), so as written it would show text later than Textual does now. Its events carry no content on purpose. First choice, which keeps that: send the event when text is appended instead of on the timer, and let the client fetch the tail of the reply through a read that checks its target. Second choice: a text event scoped to a checked target. Either is an addition to ADR-244's projection, for the phone as well, not a second vocabulary, and rule 8 would then list it. Neither was built or measured. | **Event, then fetch** (2026-12-11): the first choice. Rules 4 and 8 now say so. |
 
 ## Before acceptance
 
 These are TASK-46013's open criteria.
 
-- The owner's answers to Q1 to Q5 are recorded here. Q6 was answered on 2026-12-11.
+- Done on 2026-12-11: the owner's answers to Q1 to Q6 are in the table above. Q2's answer defers its choice to before the first Textual screen is deleted (rule 6).
 - The remaining handoff checks are run and recorded: Linux; a hand-driven terminal with mouse and paste; killing each process in the middle of a switch. The full application with a streaming turn and a pending approval across a hide was run on Windows on 2026-12-11 (see "Evidence").
 - The number is re-verified against `origin/dev` and open branches at merge time. On 2026-12-11 the highest number on `dev` was 375 and open branches claimed up to 382.
 

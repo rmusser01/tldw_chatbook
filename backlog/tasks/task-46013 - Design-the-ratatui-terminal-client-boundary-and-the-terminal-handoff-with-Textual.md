@@ -5,7 +5,7 @@ status: In Progress
 assignee:
 - '@claude'
 created_date: 2026-12-11 15:43
-updated_date: 2026-12-11 22:42
+updated_date: 2026-12-11 22:53
 labels:
 - architecture
 - design
@@ -31,7 +31,7 @@ This task covers the decision and its evidence only. It builds no part of the cl
 <!-- AC:BEGIN -->
 - [x] #1 A proposed ADR records the single host process, the shell as parent, the terminal handoff rules, the reuse of the existing control framing and of ADR-244's Console commands, the conditions that block deleting a Textual screen, and the alternatives rejected.
 - [x] #2 The terminal-handoff spike's code and per-run results are in the repository with local paths removed, and the ADR links them.
-- [ ] #3 The owner's answers to the ADR's six questions are recorded in the ADR.
+- [x] #3 The owner's answers to the ADR's six questions are recorded in the ADR.
 - [x] #4 The handoff is verified with the full application across a streaming turn and a pending approval while Textual is hidden, and the result is recorded.
 - [ ] #5 The handoff is verified on Linux, and the result is recorded.
 - [ ] #6 Mouse input, paste and a kill of each process in the middle of a switch are checked in a hand-driven terminal window, and the terminal is usable afterwards.
@@ -70,6 +70,7 @@ Progress on 2026-12-11, branch `docs/ratatui-terminal-client-adr` from `dev` 647
 - **The first word traced, the same day:** `child_host.py --trace` followed each word through the host. The tool-call fence gate holds back the last 11 characters it has received (first word 195 to 202 ms at 20 words a second, a word about 0.1 s), and whatever shows the reply reads the store on a timer (a word waits about half the interval: 252 and 259 ms at 0.5 s, 32 and 34 ms at 0.05 s); host to drawn frame 1 to 3 ms. The spike's provider stand-in had made every earlier first-word figure about 0.1 s too high in every arm: its stream was not chunked and the app's `requests` read then waits for 512 bytes. With a chunked stand-in and a 0.05 s scan the first word was on screen in 229 to 278 ms. One traced run failed with the machine at about 90% CPU from other sessions' tests. README section "Where the first word waits"; ADR-385 Evidence corrected and Q6 added (push or poll for the Console slice's feed).
 - **PR 3345's projection read, the same day (head `93ef7f783b`; not run):** it hands reply text over by a 0.5 s timer in the application's process that publishes a `console.changed` event with no text, after which the client requests a snapshot whose `latest_message` is the last 2,000 characters or 8 KiB of the reply. No deltas; the engine is built only from the application object, so the spike's headless host has no counterpart there. As written a terminal client on it would show text later than Textual does now. ADR-385 Evidence has both points and Q6 now gives two ways to drop the timer without putting content in events. README section "How PR 3345's projection delivers reply text".
 - **Q6 answered by the owner, 2026-12-11:** event, then fetch. The change event is sent when reply text is appended, and the client fetches the tail of the reply through a target-checked read; events stay without content. ADR-385's question table now has an answer column (Q1 to Q5 open), and rules 4 and 8 and Consequences state the choice. Not built. Criterion 3 stays open until the other five are answered.
+- **Q1 to Q5 answered by the owner, 2026-12-11:** Q1 the purpose is latency and CPU; Q2 served mode for deleted screens is decided before the first deletion, not now; Q3 late keys are forwarded in order (to be built: the spike proved only dropping); Q4 PR 3345 lands as it is; Q5 Rust enters with the first shell PR. ADR-385's table, Context, rules 3, 6 and 7 and Consequences carry them. Criterion 3 is met; 5, 6 and 7 remain.
 - **Costs the full application showed:** the first show after the hidden start took 1.4 to 4.7 s (the Console's first paint), and the shell's first frame came 28 to 45 s after launch because the spike shell waits for the host. Both are written into ADR-385 rules 2 and 3.
 - **Fixed in passing:** `child_prod.py` put `qa/` on `sys.path` instead of the repository root after the spike moved into `qa/`.
 - **Not verified:** criteria 5 and 6.
