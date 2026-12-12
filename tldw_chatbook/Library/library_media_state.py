@@ -1119,6 +1119,7 @@ def build_library_media_browse_state(
     sort_choices_visible: bool = False,
     loading_id: str = "",
     loaded_id: str = "",
+    marked_loaded_id: str | None = None,
     hold_reader_item: bool = False,
     review_dismiss_receipt_name: str = "",
     analyze_receipt_total: int = 0,
@@ -1131,6 +1132,10 @@ def build_library_media_browse_state(
     """Project one exact Media page without filtering, sorting, or slicing it.
 
     Args:
+        marked_loaded_id: The id the row marker may call "loaded"
+            (TASK-34000.32, L-16). ``None`` means ``loaded_id``. The
+            Reader passes "" while it holds no detail; the highlight hold
+            below still reads ``loaded_id`` (TASK-34000.18).
         hold_reader_item: Whether the highlight belongs to the item the
             Reader holds. TASK-34000.18, owner Q2 (b): an ORDER fact, not a
             scope fact -- the screen passes True while the viewer is the
@@ -1190,6 +1195,7 @@ def build_library_media_browse_state(
     # scope after the open, or in the list view, the TASK-15457 contract is
     # unchanged: the fallback is row 0.
     held_id = (loading_id or loaded_id) if hold_reader_item else ""
+    marked = loaded_id if marked_loaded_id is None else marked_loaded_id
     if not resolved_selected_id and items:
         if held_id in page_ids:
             resolved_selected_id = held_id
@@ -1211,7 +1217,7 @@ def build_library_media_browse_state(
             selected=item["id"] == resolved_selected_id,
             checked=item["id"] in selected_ids,
             loading=item["id"] == loading_id,
-            loaded=item["id"] == loaded_id,
+            loaded=item["id"] == marked,
             reviewed=item["reviewed"],
         )
         for item in items

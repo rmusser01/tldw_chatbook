@@ -2228,6 +2228,9 @@ class LibraryMediaController:
                 else ""
             ),
             loaded_id=self._library_media_reader_session.loaded_id or "",
+            # TASK-34000.32 (L-16): the marker reads the fact the Reader is
+            # built from; the highlight hold above keeps ``loaded_id``.
+            marked_loaded_id=self._library_media_loaded_marker_id(),
             # TASK-34000.18: see ``_library_media_reader_holds_highlight``.
             hold_reader_item=self._library_media_reader_holds_highlight(),
             # task-32350: the rail's unfiltered Media total, for the scope
@@ -2239,6 +2242,26 @@ class LibraryMediaController:
         if self._library_media_select_mode:
             self._library_media_row_selection.reconcile(r.media_id for r in state.rows)
         return state
+
+    def _library_media_loaded_marker_id(self) -> str:
+        """The Items row that may say "loaded": only the Reader's (L-16).
+
+        TASK-34000.32: the marker read ``reader_session.loaded_id``, which
+        outlives the detail it names. A rail press while the next row was
+        still loading reset the Reader to its empty copy (``detail`` None)
+        and left that id behind, so the previous row said "loaded" beside
+        "Select a media item to read it here.". The Reader is built from
+        ``detail``; so is the marker. While another row loads, the old
+        detail is still on screen under the pending banner, so its row
+        keeps the marker. Only the marker reads this; TASK-34000.18's
+        highlight hold keeps reading ``loaded_id``.
+
+        Returns:
+            The loaded canonical id while a detail is held, else "".
+        """
+        if not isinstance(self._library_media_detail, Mapping):
+            return ""
+        return self._library_media_reader_session.loaded_id or ""
 
     def _library_media_analyze_receipt_fields(self) -> dict[str, Any]:
         """Canvas inputs for the bulk-Analyze receipt (task-28007 AC#3/AC#4).

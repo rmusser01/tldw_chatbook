@@ -647,7 +647,11 @@ _BUDGETS: dict[str, int] = {
     # Escape closes the visible analysis form first: 11438 -> 11477
     # (measured). Re-review: the predicate's docstring says what its
     # container test covers after a tab switch: 11477 -> 11478 (measured).
-    "tldw_chatbook/UI/Library_Modules/library_media_controller.py": 11478,
+    # 2026-12-11, TASK-34000.32 L-16 (owner decision: expand limits, don't
+    # contort code): the loaded marker reads the Reader's detail -- one new
+    # method beside ``_build_library_media_state`` (most of it docstring)
+    # and its one keyword there: 11478 -> 11501 (measured).
+    "tldw_chatbook/UI/Library_Modules/library_media_controller.py": 11501,
     # 2026-09-08, wave-8 task 2 (notes controller PR, notes series 2/N):
     # born governed. 185 moved methods carrying 3,934 source lines of body,
     # plus the module docstring, imports, the constructor's 93 keyword-only
