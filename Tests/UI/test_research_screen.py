@@ -367,7 +367,7 @@ def test_research_window_engine_start_skips_without_local_service():
 # readers; under the per-test TLDW_CONFIG_PATH redirect that read fails closed
 # with RecoveryRequired("raw_source_selection_changed") and the window logs
 # "Research engine params unavailable" without building the engine (the
-# cause TASK-45970 fixed for the Watchlists files).
+# cause PR #4134, TASK-45970, open, fixes for the Watchlists files).
 @pytest.mark.bootstrap_profile
 def test_research_window_engine_start_builds_engine_from_app_service(monkeypatch):
     from tldw_chatbook.Research_Interop.local_research_service import (
