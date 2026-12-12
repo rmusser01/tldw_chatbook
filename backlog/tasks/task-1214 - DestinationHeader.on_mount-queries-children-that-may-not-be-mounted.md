@@ -4,7 +4,7 @@ title: DestinationHeader.on_mount queries children that may not be mounted
 status: Done
 assignee: []
 created_date: '2026-07-28 14:45'
-updated_date: '2026-12-11 14:45'
+updated_date: '2026-12-12 02:00'
 labels:
   - bug
   - ui
@@ -24,6 +24,7 @@ DestinationHeader.on_mount calls sync_state, which query_one()s #workbench-heade
 - [x] #1 Mounting a DestinationHeader never raises NoMatches from on_mount, under repeated runs
 - [x] #2 The header still shows its title, subtitle and status once mounted
 - [x] #3 A regression test mounts the header and fails on the unguarded version
+- [x] #4 A RecoveryCallout (the header's sibling in the Console shell, same on_mount -> sync_state shape) never raises NoMatches from on_mount when it is removed before its children mount, shown by a regression test that fails on the unguarded version
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -33,6 +34,7 @@ DestinationHeader.on_mount calls sync_state, which query_one()s #workbench-heade
 2. Find the ordering that leaves `on_mount` without children on Textual 8.2.8 and force it in a test (no reliance on load).
 3. Make `sync_state` hold the state when the children are absent (compose builds them from `self.state`, `on_mount` syncs again) without changing the task-15452 / TASK-36012 gating.
 4. Put the tests in a new file (open PR #4009 edits `Tests/UI/test_destination_headers.py`).
+5. (PR #4112 review) Give `RecoveryCallout.sync_state`, the header's sibling in the Console shell, the same guard and the same forced-order tests (AC #4).
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -45,4 +47,8 @@ Fix (`tldw_chatbook/UI/Workbench/workbench_widgets.py`): `sync_state` still adop
 Test: new `Tests/UI/test_destination_header_mount_order.py` (not `test_destination_headers.py`, which open PR #4009 edits). It forces the orderings: `host.mount(header)` then `header.remove()` before `Compose` (the `on_mount` path), and `host.mount(header)` then `header.sync_state(new)` before `Compose` (title, subtitle, chip text and classes must show the new state once mounted), plus a normal mount and re-sync.
 
 Verified on base `82280a724f` (origin/dev): unfixed, 2 of 3 fail with `NoMatches: No nodes match '#workbench-header-title'`, the first raised from `DestinationHeader.on_mount` -> `sync_state`; fixed, 3 of 3 pass, and 30 of 30 with the file run 10 times at `-n 2`. `Tests/UI/test_workbench_widgets.py` (the sync_state doubles) passes. The full-app header files (`test_destination_headers.py`, `test_destination_header_compact_floor.py`, `test_lab_mode_strip.py`, `test_lab_frame.py`, `test_schedules_workbench.py`, ...) fail on this Windows machine with `RecoveryRequired: raw_source_selection_changed`; three of them were run alone on unchanged origin/dev and failed with the same counts (8, 7, 3), and the two other failing nodes (`test_warm_send_transitions_lay_out_no_same_size_rail_widget`, `test_folded_screens_box_owning_destination_in_nav`) fail on origin/dev too, so Linux CI is the evidence for those files. Ruff gate, markup check and `Tests/Architecture/test_module_size_ratchet.py` pass.
+
+Review follow-up (PR #4112, AC #4): `RecoveryCallout` had the same `on_mount` -> `sync_state` -> unguarded `query_one` shape, and in the Console it is the header's sibling under `#console-shell`, mounted in the same `mount_all` (`schedules_workbench.py` mounts one too), so fixing only the header could just rename the flake. Its `sync_state` now resolves the title, body and action children right after the equality gate and returns on `NoMatches` without recording `_synced_state`. Its `compose()` builds empty Statics, so the `on_mount` sync is what fills them. The same test file gained `test_recovery_callout_pruned_before_its_compose_mounts_without_raising[hidden|visible]` and `test_recovery_callout_state_pushed_before_compose_shows_once_mounted`. On base `647f3e6484` with only the header fixed, all three fail with `NoMatches: No nodes match '#workbench-recovery-title'`; with the guard the file passes 6 of 6, and 60 of 60 over 10 repeats at `-n 2`; `test_workbench_widgets.py` passes (24 in total with the new file). The header's pre-compose test passes on a fix that recorded the state too (its `compose()` uses `self.state`), so only its raise tells base from head; its docstring says so, and the callout twin covers that case.
+
+Same shape, left alone on purpose: `WorkbenchPane.sync_state`, `StateBlock.sync_state` and `WorkbenchFrame._sync_panes`. `WorkbenchFrame` (which composes them) is never instantiated in production, so they are test-only paths.
 <!-- SECTION:NOTES:END -->
