@@ -41,6 +41,13 @@ from tldw_chatbook.RAG_Search.ingestion_indexing import (
     media_index_entry,
 )
 
+# The chunking path reads config through the guarded readers; under the
+# per-test TLDW_CONFIG_PATH redirect the first read fails closed with
+# RecoveryRequired("raw_source_selection_changed") (TASK-45970's cause), which
+# the chunker reports as a chunking error. The databases stay tmp_path-owned
+# and no test selects a config of its own.
+pytestmark = pytest.mark.bootstrap_profile
+
 
 # ---------------------------------------------------------------------------
 # Fixtures / fakes

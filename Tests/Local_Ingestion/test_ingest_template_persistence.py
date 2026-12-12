@@ -28,6 +28,13 @@ from tldw_chatbook.Local_Ingestion.local_file_ingestion import (
     persist_parsed_media,
 )
 
+# The chunking path reads config through the guarded readers; under the
+# per-test TLDW_CONFIG_PATH redirect the first read fails closed with
+# RecoveryRequired("raw_source_selection_changed") (TASK-45970's cause), which
+# the chunker reports as a chunking error. The databases stay tmp_path-owned
+# and no test selects a config of its own.
+pytestmark = pytest.mark.bootstrap_profile
+
 TEMPLATE_TINY: Dict[str, Any] = {
     "name": "tiny-words",
     "chunking": {"method": "words", "config": {"max_size": 3, "overlap": 0}},
