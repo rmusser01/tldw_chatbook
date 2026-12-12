@@ -245,7 +245,11 @@ async def test_expr_set_row_buttons_reachable_and_functional_at_width(width):
 
             before = len(captured)
             node.press()
-            await pilot.pause()
+            await _until(
+                lambda: len(captured) >= before + 1,
+                f"{widget_id} to post {message_type.__name__}",
+            )
+            await pilot.pause()  # let a duplicate land before counting
             assert len(captured) == before + 1, (
                 f"{widget_id} did not post {message_type.__name__} at width={width}."
             )
@@ -255,19 +259,28 @@ async def test_expr_set_row_buttons_reachable_and_functional_at_width(width):
 # right message type (+ state for the per-state one). =====
 
 
-async def _until(predicate, timeout: float = 5.0) -> None:
-    """Wait for a posted message to arrive; one pilot pause lost the race
-    under CI load (TASK-46191)."""
-    async with asyncio.timeout(timeout):
-        while not predicate():
-            await asyncio.sleep(0.01)
+async def _until(predicate, what: str, timeout: float = 5.0) -> None:
+    """Wait, bounded, for state that a queued message or worker produces.
+
+    A single pilot pause lost these races under CI load (TASK-46191). A
+    timeout fails with ``what`` rather than returning silently.
+    """
+    try:
+        async with asyncio.timeout(timeout):
+            while not predicate():
+                await asyncio.sleep(0.01)
+    except TimeoutError:
+        raise AssertionError(
+            f"timed out after {timeout:g} s waiting for {what}"
+        ) from None
 
 
 async def test_avatar_generate_button_posts_avatar_generate_requested():
     app = _CaptureApp()
-    async with app.run_test():
+    async with app.run_test() as pilot:
         app.query_one("#personas-char-editor-avatar-generate", Button).press()
-        await _until(lambda: len(app.avatar_generate) >= 1)
+        await _until(lambda: len(app.avatar_generate) >= 1, "the avatar request")
+        await pilot.pause()  # let a duplicate land before counting
         assert len(app.avatar_generate) == 1
         assert isinstance(app.avatar_generate[0], CharacterAvatarGenerateRequested)
 
@@ -285,7 +298,8 @@ async def test_expression_generate_button_posts_message_with_correct_state():
             app.query_one(
                 f"#personas-char-editor-expr-{state}-generate", Button
             ).press()
-            await _until(lambda: len(app.expr_generate) >= 1)
+            await _until(lambda: len(app.expr_generate) >= 1, f"the {state} request")
+            await pilot.pause()  # let a duplicate land before counting
             assert len(app.expr_generate) == 1
             assert app.expr_generate[0].state == state
 
@@ -297,7 +311,10 @@ async def test_generate_all_button_posts_generate_all_requested():
         editor.load_character({"id": 1, "name": "A"})
         await pilot.pause()
         app.query_one("#personas-char-editor-expr-generate-all", Button).press()
-        await _until(lambda: len(app.expr_generate_all) >= 1)
+        await _until(
+            lambda: len(app.expr_generate_all) >= 1, "the generate-all request"
+        )
+        await pilot.pause()  # let a duplicate land before counting
         assert len(app.expr_generate_all) == 1
         assert isinstance(
             app.expr_generate_all[0], CharacterExpressionGenerateAllRequested
@@ -1636,9 +1653,10 @@ async def test_style_pick_button_and_readout_present_in_compose():
 
 async def test_style_pick_button_posts_style_pick_requested():
     app = _CaptureApp()
-    async with app.run_test():
+    async with app.run_test() as pilot:
         app.query_one("#personas-char-editor-style-pick", Button).press()
-        await _until(lambda: len(app.style_pick) >= 1)
+        await _until(lambda: len(app.style_pick) >= 1, "the style-pick request")
+        await pilot.pause()  # let a duplicate land before counting
         assert len(app.style_pick) == 1
         assert isinstance(app.style_pick[0], CharacterExpressionStylePickRequested)
 
@@ -1886,7 +1904,9 @@ async def test_edit_under_the_apps_eager_tasks_mounts_the_pack_and_generates(
         assert len(browsers) == 1, "the editor never left 'Loading visual identity…'"
         _set_description(screen, "silver hair, amber eyes")
         browsers.first().query_one("#personas-visual-identity-generate", Button).press()
-        await pilot.pause()
+        # The press reaches the screen one bubble hop later; wait for the
+        # provider call before joining workers (TASK-46191 review).
+        await _until(lambda: requests, "the generate request to reach the provider")
         await app.workers.wait_for_complete()
     finally:
         loop.set_task_factory(previous)
@@ -2517,8 +2537,10 @@ async def test_visual_identity_first_clear_admits_one_candidate_and_cancel_reach
     generate = asyncio.create_task(screen._generate_visual_identity_assets((asset,)))
     generate_all = asyncio.create_task(screen._generate_visual_identity_pack_all())
     await asyncio.sleep(0)
+    operation = screen._visual_identity_operation_event
+    assert operation is not None
     browser.query_one("#personas-visual-identity-cancel", Button).press()
-    await asyncio.sleep(0)
+    await _until(operation.is_set, "the Cancel press to signal the running clear")
     release.set()
 
     assert await asyncio.gather(clear, generate, generate_all) == [False, False, False]
@@ -3034,9 +3056,9 @@ async def test_idle_pack_cancel_discards_candidate_and_widget_staging(
     browser.query_one("#personas-visual-identity-cancel", Button).press()
     # The press is a queued message; a fixed 0.05 s pause lost to it under
     # CI load (nightly 48959954247), so wait for the cancel itself.
-    async with asyncio.timeout(5):
-        while not candidate._cancelled:
-            await asyncio.sleep(0.01)
+    await _until(
+        lambda: candidate._cancelled, "the Cancel press to cancel the candidate"
+    )
     await app.workers.wait_for_complete()
 
     assert candidate._cancelled
@@ -3789,9 +3811,9 @@ async def test_generate_all_restores_missing_canonical_asset_and_direction(
     browser.query_one("#personas-visual-identity-cancel", Button).press()
     # The press is a queued message; a fixed 0.05 s pause lost to it under
     # CI load (nightly 48959954247), so wait for the cancel itself.
-    async with asyncio.timeout(5):
-        while not candidate._cancelled:
-            await asyncio.sleep(0.01)
+    await _until(
+        lambda: candidate._cancelled, "the Cancel press to cancel the candidate"
+    )
     await app.workers.wait_for_complete()
 
     assert candidate._cancelled
