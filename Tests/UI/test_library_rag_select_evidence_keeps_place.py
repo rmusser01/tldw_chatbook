@@ -137,6 +137,9 @@ async def test_select_evidence_keeps_focus_label_and_scroll(monkeypatch, size, r
         assert screen.focused is target
         _assert_painted(screen, target)
         offset = panel.scroll_offset
+        # The old remount's jump up to the Sources toggle cannot show from
+        # the top: start scrolled, so the scroll comparison below has teeth.
+        assert offset.y > 0, offset
         writes = _record_focus_writes(monkeypatch, screen)
 
         if route == "button-click":
@@ -158,6 +161,8 @@ async def test_select_evidence_keeps_focus_label_and_scroll(monkeypatch, size, r
 
         toggles = [w for w in writes if w.startswith("library-rag-scope-toggle-")]
         assert not toggles, f"focus visited a Sources toggle: {writes}"
+        # Only the pressed control is ever focused, not just "no toggle".
+        assert set(writes) <= {target_id}, f"focus was written elsewhere: {writes}"
         assert screen.focused is not None and screen.focused.id == target_id, writes
         assert panel.scroll_offset == offset
         _assert_painted(screen, screen.focused)
@@ -172,6 +177,7 @@ async def test_select_evidence_keeps_focus_label_and_scroll(monkeypatch, size, r
         await _settle(screen, pilot)
         assert screen._rag_search_state.scope_deselected == set()
         assert screen.focused is not None and screen.focused.id == target_id
+        assert set(writes) <= {target_id}, f"focus was written elsewhere: {writes}"
         assert len(service.calls) == 1
 
 
@@ -234,6 +240,7 @@ async def test_moving_the_selection_down_keeps_focus_and_scroll(monkeypatch, rou
         await _settle(screen, pilot)
         _assert_painted(screen, target)
         offset = panel.scroll_offset
+        assert offset.y > 0, offset  # start scrolled: the scroll check has teeth
         writes = _record_focus_writes(monkeypatch, screen)
         if route == "button-click":
             point = (target.region.x + 2, target.region.y)
@@ -256,6 +263,9 @@ async def test_moving_the_selection_down_keeps_focus_and_scroll(monkeypatch, rou
             if w.startswith("library-rag-scope-toggle-") or w == "library-rag-mode-toggle"
         ]
         assert not stray, f"focus visited another control: {writes}"
+        assert set(writes) <= {"library-rag-select-result-3"}, (
+            f"focus was written elsewhere: {writes}"
+        )
         assert screen.focused is not None
         assert screen.focused.id == "library-rag-select-result-3", writes
         assert panel.scroll_offset == offset

@@ -1746,8 +1746,9 @@ class LibraryRagSearchController:
         path only; other panel refresh callers still run the full
         `_refresh_search_rag_panel_state_widgets` and are unaffected:
         `update_library_rag_query`, `_start_library_rag_query`,
-        `_select_library_rag_result_by_index`, `_apply_library_rag_search_outcome`,
-        and `_apply_library_rag_answer`.
+        `_apply_library_rag_search_outcome` and `_apply_library_rag_answer`.
+        `_select_library_rag_result_by_index` runs it only on its stale-card
+        fallback (TASK-34000.34 L-17), so a selection is not such a trigger.
 
         (task-2075 D5) The *scope* region's own recovery block --
         `#library-rag-source-scope`'s `has-recovery` class plus its
@@ -1986,8 +1987,9 @@ class LibraryRagSearchController:
         user left it; a `bool` applies the collapse below WITHOUT the
         watcher (task-4023 AC#6 / RC-08 -- see the inline comment). This is
         safe for full recomposes too (scope toggles, the mode toggle) -- not
-        just in-place refreshes (query edits, evidence selection) -- because
-        both writers keep the state field mirrored: a USER'S title click
+        just in-place refreshes (query edits, and the stale-card fallback of
+        `_select_library_rag_result_by_index`, TASK-34000.34 L-17) --
+        because both writers keep the state field mirrored: a USER'S title click
         takes the watcher path and `sync_library_rag_history_collapsed`
         copies it into `_library_rag_history_collapsed`, while the
         force-collapse caller already set that same field at the transition,
@@ -2056,14 +2058,15 @@ class LibraryRagSearchController:
 
         What DOES need explicit handling: this remove/remount cycle
         destroys and recreates the card widget INSTANCES, including
-        whichever one currently holds keyboard focus (e.g. the user just
-        pressed Enter on a card, which calls this via
-        `_select_library_rag_result_by_index`). Textual does not carry
-        focus across a removed widget being replaced by a same-id
-        successor, so without the save/restore below, every keyboard
-        selection would silently drop focus back to nothing -- breaking
-        the "Enter selects, then keep going" keyboard flow this task exists
-        to add.
+        whichever one currently holds keyboard focus (e.g. a refresh that
+        lands while a card has focus, or the stale-card fallback of
+        `_select_library_rag_result_by_index`; since TASK-34000.34 L-17 a
+        normal selection updates the cards in place and never reaches
+        here). Textual does not carry focus across a removed widget being
+        replaced by a same-id successor, so without the save/restore below,
+        a focused card would silently drop focus back to nothing --
+        breaking the "Enter selects, then keep going" keyboard flow Task 12
+        added.
         """
         results_container = self.query_one("#library-rag-results", Vertical)
         self.query_one("#library-rag-results-heading", Static).update(
