@@ -30,7 +30,11 @@ from Tests.UI.app_factory import _build_test_app
 from tldw_chatbook.UI.Watchlists_Modules.sources_pane import SourcesPane
 from tldw_chatbook.UI.Watchlists_Modules.watchlist_tree import TreeScope
 
-pytestmark = pytest.mark.unit
+# TASK-45970: tests here build the real app, whose config reads fail closed
+# under the per-test TLDW_CONFIG_PATH redirect (RecoveryRequired:
+# raw_source_selection_changed). None selects a config of its own, so they
+# keep the collection-time profile.
+pytestmark = [pytest.mark.unit, pytest.mark.bootstrap_profile]
 
 #: The UAT ran at 235x52; 160x42 is the small end the rest of the watchlists
 #: parity work covers and the size that actually constrains this form.
@@ -453,9 +457,12 @@ async def test_the_ignore_selectors_block_is_absent_for_feed_types():
         assert pane.query_one("#sources-create-type", Select).value == "rss", (
             "precondition: the form opens on a feed type"
         )
-        assert not pane.query("#sources-create-ignore-selectors"), (
-            "the noise field is on screen for a feed type it cannot affect"
-        )
+        # TASK-45973: 0e86631706 (2026-08-28) keeps the field mounted and
+        # hides it in place for a feed type, so a type or backend change no
+        # longer rebuilds the pane.
+        assert (
+            pane.query_one("#sources-create-ignore-selectors").display is False
+        ), "the noise field is on screen for a feed type it cannot affect"
 
 
 @pytest.mark.asyncio
@@ -470,9 +477,11 @@ async def test_the_ignore_selectors_block_returns_for_a_page_type():
 
         pane = await _choose_page_type(pilot, screen)
 
-        assert pane.query("#sources-create-ignore-selectors"), (
-            "choosing a page type did not bring the noise field back"
-        )
+        # TASK-45973: always mounted since 0e86631706, so presence alone
+        # would pass for a feed type too; the field must be shown.
+        assert (
+            pane.query_one("#sources-create-ignore-selectors").display is True
+        ), "choosing a page type did not bring the noise field back"
 
 
 @pytest.mark.asyncio

@@ -21,6 +21,7 @@ from typing import Callable
 
 import pytest
 
+from Tests.Backup_Recovery.config_test_support import select_config_source
 from tldw_chatbook.Agents.local_tool_provider import LocalToolProvider
 from tldw_chatbook.Chat.console_agent_bridge import ConsoleAgentBridge
 from tldw_chatbook.Chat.console_chat_models import ConsoleMessageRole
@@ -180,6 +181,17 @@ class _ScriptedWatchlistsGateway:
         self.check_index = 0
         self.check_receipt_polled = False
         self.briefing_receipt_polled = False
+
+    def cached_context_window(self, settings):
+        """The real gateway's offline metadata fallback.
+
+        TASK-45973: the Console screen reads this at compose since 0077b872f1
+        (2026-09-16); the mounted UAT failed with AttributeError without it.
+        Answered as `_ScriptedCharacterGateway` (TASK-32954) answers it.
+        """
+        from tldw_chatbook.Utils.token_counter import resolve_context_window
+
+        return resolve_context_window(settings.provider, settings.model or "")
 
     async def resolve_for_send(self, selection):
         """Resolve through the same typed destination contract as production."""
@@ -722,7 +734,11 @@ async def _run_skill_classification_regression(tmp_path: Path, _monkeypatch):
     }
 
 
+# TASK-45973: reads config (local tool specs, the auto-pause threshold) and
+# selects none of its own; under the per-test TLDW_CONFIG_PATH redirect the
+# first read failed closed (raw_source_selection_changed).
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile
 @pytest.mark.allow_network
 async def test_console_round_trip_uses_receipts_schedule_and_briefing_provenance(
     tmp_path, monkeypatch
@@ -749,7 +765,11 @@ async def test_console_round_trip_uses_receipts_schedule_and_briefing_provenance
     assert evidence["max_check_concurrency"] <= 4
 
 
+# TASK-45973: reads config (local tool specs, the auto-pause threshold) and
+# selects none of its own; under the per-test TLDW_CONFIG_PATH redirect the
+# first read failed closed (raw_source_selection_changed).
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile
 async def test_external_mcp_boundary_is_metadata_and_receipts_only(
     tmp_path, monkeypatch
 ):
@@ -787,12 +807,25 @@ async def test_no_preset_briefings_use_first_run_persisted_defaults_everywhere(
     tmp_path, monkeypatch
 ):
     """Manual, scheduled, and schedule receipts share persisted defaults."""
-    from tldw_chatbook import config as app_config
+    from tldw_chatbook.Chat import provider_setup_persistence
+    from tldw_chatbook.DB import Subscriptions_DB
     from tldw_chatbook.Subscriptions import briefing_service
 
     config_path = tmp_path / "profile" / "config.toml"
     config_path.parent.mkdir()
-    monkeypatch.setenv("TLDW_CONFIG_PATH", str(config_path))
+    # TASK-45973: a bare TLDW_CONFIG_PATH setenv fails the config admission
+    # (raw_source_selection_changed), so the file is selected as a config
+    # source. Two modules this node drives bound config functions from the
+    # collection-time source at import: provider_setup_persistence
+    # (apply_settings_mutation_to_cli_config; persist_provider_setup failed
+    # before replace) and Subscriptions_DB (get_cli_setting; add_subscription
+    # raised config_source_not_installed). Their namespaces are bound too.
+    app_config = select_config_source(
+        monkeypatch,
+        config_path,
+        vars(provider_setup_persistence),
+        vars(Subscriptions_DB),
+    )
     loaded = app_config.load_cli_config_and_ensure_existence(force_reload=True)
     mutation = wizard_state.build_first_run_provider_commit(
         wizard_state.FirstRunProviderDraft(
@@ -825,6 +858,14 @@ async def test_no_preset_briefings_use_first_run_persisted_defaults_everywhere(
     )
     bundles.add_source(watchlist_id, source_id)
 
+    # TASK-45973: the items were stamped 2026-08-29 (9eab6e6450, that day),
+    # and a first briefing only reads the last `FIRST_WINDOW_DAYS` (7) days
+    # (a0e50d8cc7), so from 2026-09-05 both briefings found an empty window.
+    # Stamp them relative to the clock instead.
+    from datetime import datetime, timedelta, timezone
+
+    fixture_now = datetime.now(timezone.utc) - timedelta(hours=1)
+
     def add_item(number: int) -> None:
         with database.transaction() as connection:
             persist_subscription_item(
@@ -839,7 +880,7 @@ async def test_no_preset_briefings_use_first_run_persisted_defaults_everywhere(
                     "content_format": "text",
                 },
                 run_id=None,
-                now=f"2026-08-29T0{number}:00:00+00:00",
+                now=(fixture_now + timedelta(minutes=number)).isoformat(),
             )
 
     calls: list[dict] = []

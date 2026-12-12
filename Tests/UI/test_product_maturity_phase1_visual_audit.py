@@ -19,6 +19,12 @@ from tldw_chatbook.UI.Navigation.main_navigation import (
 )
 from tldw_chatbook.UI.Navigation.shell_destinations import SHELL_DESTINATION_ORDER
 
+# TASK-45970: tests here build the real app, whose config reads fail closed
+# under the per-test TLDW_CONFIG_PATH redirect (RecoveryRequired:
+# raw_source_selection_changed). None selects a config of its own, so they
+# keep the collection-time profile.
+pytestmark = pytest.mark.bootstrap_profile
+
 if TYPE_CHECKING:
     from textual.pilot import Pilot
 
@@ -45,16 +51,23 @@ DESTINATION_BODY_SELECTORS: dict[str, tuple[str, ...]] = {
     "console": ("#console-control-bar", "#console-session-surface"),
     "library": ("#library-shell-grid",),
     "research": ("#research-workspace-shell",),
-    "artifacts": ("#artifacts-shell",),
+    # TASK-45973: the destination set moved on purpose. Artifacts left the
+    # nav in 01917fee3a (2026-09-20) and MCP folded into Settings in
+    # 42a5106c41 (task-35150); Meetings (bc99ffb68a), Plugins (177a2936c7)
+    # and Kanban (04233174e6, TASK-18934) joined it. Workflows' authoring
+    # restore (c7fe03ab08, 2026-09-14) replaced #workflows-shell with
+    # #workflow-authoring.
     "personas": ("#personas-shell",),
     "watchlists_collections": ("#watchlists-collections-shell",),
     "schedules": ("#schedules-shell",),
-    "workflows": ("#workflows-shell",),
-    "mcp": ("#mcp-shell", "#mcp-hub-workbench"),
+    "workflows": ("#workflow-authoring",),
     "acp": ("#acp-shell",),
     "lab": ("#lab-destination-header", "#llm-main-content"),
     "logs": ("#logs-destination-header",),
     "settings": ("#settings-shell",),
+    "meetings": ("#meetings-shell",),
+    "plugins": ("#plugins-shell",),
+    "kanban": ("#kanban-board-root",),
 }
 TERMINAL_SIZE_MATRIX = (
     ("compact", (100, 32)),
@@ -307,7 +320,9 @@ def test_first_run_css_defines_distinct_semantic_visual_states() -> None:
     assert ".setup-progress-item.-upcoming" in css
     assert ".setup-choice-list:focus" in css
     assert ".setup-choice-list SetupRadioButton.-on" in css
-    assert ".setup-step-error" in css and "background: $error 15%" in css
+    # TASK-45973: TASK-34100.6 (c7417cc518) raised the error band from 15%
+    # to 25% (with $text on top) to clear 4.5:1 in test_theme_contrast.py.
+    assert ".setup-step-error" in css and "background: $error 25%" in css
     assert "border: solid $ds-focus-accent" in css
 
     complete_number = re.search(
@@ -336,8 +351,13 @@ def test_first_run_css_stabilizes_provider_list_and_footer_dimensions() -> None:
     css = _text(Path("tldw_chatbook/css/features/_wizards.tcss"))
 
     assert ".setup-choice-list" in css
-    assert "min-height: 5" in css
-    assert "max-height: 7" in css
+    # TASK-45973: ADR-161's zero-literal migration (6f720199b7, 2026-09-14)
+    # moved these dimensions onto the size tokens; the tokens keep 5 and 7.
+    assert "min-height: $ds-size-5" in css
+    assert "max-height: $ds-size-7" in css
+    tokens = _text(Path("tldw_chatbook/css/core/_variables.tcss"))
+    assert "$ds-size-5: 5;" in tokens
+    assert "$ds-size-7: 7;" in tokens
     assert "FirstRunSetupWizard SetupWizardContainer .wizard-navigation" in css
     assert "FirstRunSetupWizard .setup-key-hints" in css
     assert "FirstRunSetupWizard SetupWizardContainer .wizard-steps-container" in css

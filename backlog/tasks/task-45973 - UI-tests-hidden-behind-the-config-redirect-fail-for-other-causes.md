@@ -1,7 +1,7 @@
 ---
 id: TASK-45973
 title: UI tests hidden behind the config redirect fail for other causes
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-12-12 01:45'
 labels:
@@ -79,3 +79,12 @@ One QA node, moved here from TASK-45911: `Tests/QA/test_console_watchlists_workf
 - [ ] The QA briefing-defaults node passes with its config selected through a supported seam
 - [ ] All 12 files keep the bootstrap profile (module marker, or `@private_profile_test` for writer nodes) and pass on macOS and in a Linux run with no different-cause red left
 - [ ] The files green afterwards are proposed for the UI pull-request lane
+
+## Implementation Plan
+
+1. Start from the marker-only change (8b69ae2111, staged on `arch/bl-wlui-rest` at b93081dca2) and list every red node in the 12 files, the QA file and the mounted UAT, with serial macOS re-runs to separate load and read-denial noise from real reds.
+2. For each node, find the commit that changed the behaviour it pins (`git log -S` on the selector, copy or API; product code read end to end). Drift is re-pinned to the shipped behaviour, citing the commit next to the change; nothing is skipped or xfailed, and no assertion is loosened.
+3. Product defects that need a product decision are filed as TASK-45975..45979 and their nodes are left red, each with the reason recorded here.
+4. QA briefing node: find which modules kept the collection-time config source, and select the test's config with `select_config_source`, binding those modules' namespaces; add `cached_context_window` to `_ScriptedWatchlistsGateway`.
+5. Mounted UAT: find why the Linux run stalled at stage 5 and fix it through the product's own seams.
+6. Verify: every changed file twice at -n 4 on macOS plus serial re-runs of failures, a Linux run (CI image, no network, read-only tree), one negative control per kind of fix, the PR smoke selection from `tier_policy`, preflight, and ruff.

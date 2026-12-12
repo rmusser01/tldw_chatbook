@@ -21,6 +21,12 @@ from tldw_chatbook.UI.Navigation.pending_handoff_store import PendingHandoffStor
 from tldw_chatbook.UI.Workbench.workbench_widgets import DestinationHeader
 from Tests.UI.app_factory import _build_test_app
 
+# TASK-45970: tests here build the real app, whose config reads fail closed
+# under the per-test TLDW_CONFIG_PATH redirect (RecoveryRequired:
+# raw_source_selection_changed). None selects a config of its own, so they
+# keep the collection-time profile.
+pytestmark = pytest.mark.bootstrap_profile
+
 
 # route -> (screen import path pieces resolved lazily in the test), title
 #
@@ -283,7 +289,9 @@ async def test_folded_screens_box_owning_destination_in_nav():
         "search": "nav-library",
         "media": "nav-library",
         "writing": "nav-library",
-        "research": "nav-library",
+        # TASK-45973: f9184ed33b (2026-08-24) moved the "research" route out
+        # of Library into its own Research destination (related_routes).
+        "research": "nav-research",
         "llm": "nav-lab",
         "stts": "nav-lab",
         "evals": "nav-lab",
