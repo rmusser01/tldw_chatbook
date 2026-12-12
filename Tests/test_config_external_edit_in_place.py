@@ -242,7 +242,7 @@ with open(selected, 'r+', encoding='utf-8') as handle:
     handle.write(cut)
     handle.truncate()
 time.sleep(WINDOW)
-seen = cli()  # the first read after the window re-reads the broken save
+seen = <<FIRST>>()  # the first read after the window re-reads the broken save
 # Raw-participant reads select the profile from the installed config cache.
 broken = {
     'user_dir': attempt(config.get_user_data_dir),
@@ -450,7 +450,8 @@ def test_a_mid_edit_break_keeps_the_last_good_config_until_it_is_repaired(tmp_pa
     _run(tmp_path, "throttle", "broken", script=_BROKEN_THEN_REPAIRED, timeout=60)
 
 
-def test_a_broken_save_while_running_keeps_the_running_config(tmp_path):
+@pytest.mark.parametrize("first", ["cli", "settings"])
+def test_a_broken_save_while_running_keeps_the_running_config(tmp_path, first):
     """Review r2 (g20-r2-F1): an invalid save made while the app runs, such
     as an editor's autosave half-way through an edit, must not empty the
     config cache. Raw-participant reads (``get_user_data_dir``,
@@ -460,8 +461,10 @@ def test_a_broken_save_while_running_keeps_the_running_config(tmp_path):
     the app. The re-read is refused, as Diagnostics' Reload refuses an invalid
     file: the running config stays installed, the failure is recorded once
     (one error, one aside copy), and the repair is read when the file next
-    changes."""
-    _run(tmp_path, "throttle", "broken-running", script=_BROKEN_SAVE_WHILE_RUNNING, timeout=60)
+    changes. Read first by ``load_settings``, the settings rebuild sees the
+    save before this window's throttled check, and must refuse it too."""
+    script = _BROKEN_SAVE_WHILE_RUNNING.replace("<<FIRST>>", first)
+    _run(tmp_path, "throttle", "broken-running", script=script, timeout=60)
 
 
 @pytest.mark.parametrize(
