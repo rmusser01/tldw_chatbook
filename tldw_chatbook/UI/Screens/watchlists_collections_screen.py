@@ -1669,6 +1669,10 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
             return
         if schedules:
             return
+        # TASK-45981: the read above ran on a thread. If the screen detached
+        # meanwhile (the app began exiting), `mount` raises MountError.
+        if not self.is_attached:
+            return
         # Constructor-supplied children, not `banner.mount(...)`: this
         # Textual (8.2.8) refuses `mount()` on a widget that is not yet
         # attached (`MountError: ... before ... is mounted`), and the banner
