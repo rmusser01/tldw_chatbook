@@ -15,6 +15,10 @@ from typing import Any
 import pytest
 from PIL import Image
 
+from Tests.Backup_Recovery import (
+    test_compound_chat_source_lifetimes as _source_lifetimes,
+)
+from Tests.Backup_Recovery import test_participant_lifetimes as _participant_lifetimes
 import tldw_chatbook.Persona_Visual.publication as publication_module
 from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
 from tldw_chatbook.Persona_Visual.assets import PersonaVisualAssetMetadata
@@ -27,6 +31,11 @@ from tldw_chatbook.Persona_Visual.publication import (
     publish_persona_visual,
 )
 from tldw_chatbook.Persona_Visual.repository import PersonaVisualRepository
+
+# Fixtures that bind a repository to a selected profile (configured_db needs
+# local_root).
+local_root = _participant_lifetimes.local_root
+configured_db = _source_lifetimes.configured_db
 
 
 def _png_bytes(color: tuple[int, int, int] = (1, 2, 3)) -> bytes:
@@ -140,6 +149,47 @@ def environment(tmp_path: Path):
         yield repository, source_root, profile_root
     finally:
         db.close_connection()
+
+
+@pytest.fixture
+def bound_environment(configured_db):
+    """A repository bound to the selected profile's source.
+
+    Since b5251e9a6e a source inside the profile publishes only for a
+    repository bound to that profile, and then only from the active graph or
+    an issued authoring workspace or import review
+    (``persona_visual_participants.validate_publication_sources``).
+    """
+    db, config = configured_db
+    profile_root = config.get_user_data_dir()
+    source_root = profile_root.parent / "source-pack"
+    source_root.mkdir(mode=0o700)
+    return PersonaVisualRepository(db), source_root, profile_root
+
+
+def _workspace_snapshot(
+    source_root: Path, profile_root: Path
+) -> PersonaVisualPublicationSnapshot:
+    """A snapshot of one asset staged in an issued authoring workspace."""
+    from tldw_chatbook.Persona_Visual.authoring_workspace import (
+        create_persona_visual_authoring_workspace,
+        stage_persona_visual_authoring_asset,
+    )
+
+    base = _snapshot(source_root)
+    _workspace, asset = stage_persona_visual_authoring_asset(
+        create_persona_visual_authoring_workspace(profile_root),
+        _png_bytes(),
+        state="idle",
+    )
+    return replace(
+        base,
+        assets=(
+            PersonaVisualPublicationAssetSource(
+                asset.source_storage_key, base.assets[0].metadata
+            ),
+        ),
+    )
 
 
 def _publish(environment, snapshot, *, guard=lambda: True, **kwargs):
@@ -1029,19 +1079,50 @@ def test_publication_and_cleanup_fail_closed_without_posix_descriptor_guards(
 
 
 @pytest.mark.parametrize("layout", ("profile", "import_staging"))
-def test_profile_owned_sources_publish_without_mutating_originals(environment, layout):
-    repository, _external, profile = environment
-    source = (
-        profile if layout == "profile" else profile / "persona_visual/imports/review"
-    )
-    source.mkdir(parents=True, exist_ok=True)
-    key = (
-        "persona_visual/drafts/review/idle.png"
-        if layout == "profile"
-        else "assets/idle.png"
-    )
-    snapshot = _snapshot(source, source_storage_key=key)
-    original = (source / key).read_bytes()
+def test_profile_owned_sources_publish_without_mutating_originals(
+    bound_environment, layout
+):
+    repository, external, profile = bound_environment
+    if layout == "profile":
+        # An unissued file in the profile is refused, even with the same bytes
+        # as an issued workspace asset.
+        stray = _snapshot(
+            profile, source_storage_key="persona_visual/drafts/review/idle.png"
+        )
+        snapshot = _workspace_snapshot(external, profile)
+        with pytest.raises(PersonaVisualPublicationError, match="publication_denied"):
+            publish_persona_visual(
+                repository,
+                stray,
+                source_root=profile,
+                profile_root=profile,
+                authority_guard=lambda: True,
+            )
+        source = profile
+    else:
+        from Tests.Persona_Visual.test_persona_visual_importer import _write_archive
+        from tldw_chatbook.Persona_Visual.authoring import (
+            persona_visual_draft_publication_snapshot,
+        )
+        from tldw_chatbook.Persona_Visual.importer import (
+            import_persona_visual_pack,
+            persona_visual_import_source_root,
+        )
+
+        staging = profile / "persona_visual" / "imports"
+        review = import_persona_visual_pack(
+            _write_archive(profile.parent / "visual.tldw-persona-vpack"),
+            staging_root=staging,
+            persona_id="persona-local-1",
+            persona_revision=1,
+            expected_identity=None,
+        )
+        source = persona_visual_import_source_root(review, staging_root=staging)
+        snapshot = persona_visual_draft_publication_snapshot(review.draft)
+    originals = {
+        asset.source_storage_key: (source / asset.source_storage_key).read_bytes()
+        for asset in snapshot.assets
+    }
 
     result = publish_persona_visual(
         repository,
@@ -1053,19 +1134,24 @@ def test_profile_owned_sources_publish_without_mutating_originals(environment, l
 
     active = repository.get_active_persona_pack(snapshot.persona_id)
     assert active.identity == result.new_identity
-    stored = (
-        repository.db.get_connection()
-        .execute("SELECT storage_relpath FROM persona_visual_assets")
-        .fetchone()[0]
+    stored = [
+        row[0]
+        for row in repository.db.get_connection().execute(
+            "SELECT storage_relpath FROM persona_visual_assets"
+        )
+    ]
+    assert sorted((profile / key).read_bytes() for key in stored) == sorted(
+        originals.values()
     )
-    assert (profile / stored).read_bytes() == original
-    assert (source / key).read_bytes() == original
+    assert {key: (source / key).read_bytes() for key in originals} == originals
 
 
-def test_edit_republishes_profile_owned_active_version_without_mutation(environment):
-    repository, external, profile = environment
+def test_edit_republishes_profile_owned_active_version_without_mutation(
+    bound_environment,
+):
+    repository, external, profile = bound_environment
     snapshot = _snapshot(external)
-    first = _publish(environment, snapshot)
+    first = _publish(bound_environment, snapshot)
     storage_key = (
         repository.db.get_connection()
         .execute("SELECT storage_relpath FROM persona_visual_assets")
@@ -1103,11 +1189,10 @@ def test_edit_republishes_profile_owned_active_version_without_mutation(environm
 
 
 @pytest.mark.parametrize("mutation", ("directory", "file", "symlink"))
-def test_profile_owned_source_substitution_cannot_activate(environment, mutation):
-    repository, _source_root, profile_root = environment
-    source_key = "persona_visual/drafts/review/assets/idle.png"
-    snapshot = _snapshot(profile_root, source_storage_key=source_key)
-    original = profile_root / source_key
+def test_profile_owned_source_substitution_cannot_activate(bound_environment, mutation):
+    repository, source_root, profile_root = bound_environment
+    snapshot = _workspace_snapshot(source_root, profile_root)
+    original = profile_root / snapshot.assets[0].source_storage_key
     original_data = original.read_bytes()
     changed = False
 

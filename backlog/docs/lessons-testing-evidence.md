@@ -27655,3 +27655,9 @@ selector after `build_css.py`; claim a shared token in the split exactly (the
 Roleplay split's `input--placeholder` is the precedent) and keep every such
 selector anchored to the screen, as `Tests/UI/test_css_generated_comments.py`
 now checks for the Library split.
+
+## A global stdlib patch in a test also patches storage admission, so the test can go vacuous and then red (TASK-45926, 2026-12-11)
+
+**Incident.** `test_load_detects_final_name_to_inode_swap` replaced the global `os.stat` with one that swaps the inode of the first `dir_fd`, no-follow stat, and expected `load_persona_visual_asset` to refuse on its final-name check. Since b5251e9a6e (2026-09-16) every load runs under storage admission, which makes its own `os.stat` calls. A probe showed that the one swapped stat was admission's, so the test stayed green without reaching the check it was named for. After 8359b42c75 (2026-11-05), admission resolves each path with exactly the `dir_fd`, no-follow leaf stat the test's filter matched. Admission then refused, and the test went red on dev. `test_inventory_is_deterministic_visible_strict_and_hash_free` failed the same way: its global `hashlib.sha256` rejection fired on `admission._key`, which hashes a namespace string, not a payload.
+
+**What to do.** Patch the name in the module under test (`monkeypatch.setattr(assets_module, "os", ...)`) rather than the global, or pass through for admission's own frames. Then prove that the test reaches the check: remove the product check and run it. Here the final-name comparison removed turned the re-pinned test red.

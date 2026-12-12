@@ -647,7 +647,12 @@ def test_explicit_key_file_overrides_environment_api_key(tmp_path: Path) -> None
 def test_key_file_path_uses_shared_policy_before_reading(tmp_path, source):
     """A real filename rejected by central policy must not yield credentials."""
     executable, model = _launch_files(tmp_path)
-    key_file = _write(tmp_path / "private;keys", b"secret-token\n")
+    # 94b6cf0713 (TASK-38227) made shell metacharacters such as ";" legal in
+    # names the central policy admits, so a traversal spelling of a real file
+    # is the rejected name now.
+    _write(tmp_path / "private.keys", b"secret-token\n")
+    (tmp_path / "a" / "b").mkdir(parents=True)
+    key_file = tmp_path / "a" / "b" / ".." / ".." / "private.keys"
     extra = ("--api-key-file", str(key_file)) if source == "argument" else ()
     env = {"LLAMA_ARG_API_KEY_FILE": str(key_file)} if source == "environment" else {}
     descriptor = prepare_launch(
