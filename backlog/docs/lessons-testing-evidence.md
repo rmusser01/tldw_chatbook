@@ -56,6 +56,36 @@
 
 **What to do.** Before raising a wait, check whether the thing waited for ever happened: compare the call's total time against the bound, and read the step before it. A press, a message or a worker start that was lost leaves no trace, so make the step after it check that it started (here `create_counter > 0`) and fail there with the state. Here the press now goes through `pilot.click(selector)`, which resolves its target when it lands instead of on a widget found earlier; that it fixes this failure is a hypothesis until nightlies pass.
 
+## A live Backup test run from the source checkout cannot create a whole-profile archive (TASK-43700, 2026-12-11)
+
+**Incident.** TASK-43700's end-to-end test drove the real app, Console composer
+and Backup screen from the source tree (`_run` without `installed_package`).
+Review never showed "Complete coverage". The preview reported `chat.prompts`
+`unavailable` (`Chat/prompt_templates`) and the `persona.visual_identity_builtin`
+root `tldw_chatbook/assets` `unavailable`. It also reported the 49 built-in
+expression images the database references, under `assets/characters/`, as
+`missing_required`, although they are in git. Its issues were
+`dependency_unavailable`, `missing_required`, `overlapping_owner_roots` and
+`unavailable`. Why the assets root reads as unavailable from the source tree was
+not traced. Ticking "Acknowledge Partial archive" passed review, but Create then
+failed `review_required`: capture never accepts `dependency_unavailable` or
+`overlapping_owner_roots` as partial. Three runs (about 15 minutes) went to it.
+
+**What to do.** A test that must create a whole-profile archive runs the child
+against the installed wheel: take the `native_package` fixture and pass
+`installed_package=native_package`, as `test_first_note_backup.py` does. A
+fresh uv worktree venv has no pip or setuptools, which that fixture needs
+(`VIRTUAL_ENV=.venv uv pip install pip build "setuptools>=77.0"`); building
+the wheel took about 5 minutes here, and 27 minutes on a loaded machine on
+2026-12-12, which ran past the test's 1200 s timeout during fixture setup. A
+wheel built outside the fixture and installed outside the private test root
+came back Partial again; the same installed tree copied under the test root
+passed. Separately, a live Console with no send-ready provider shows the setup
+modal, which takes the composer's key presses: configure one, as
+`_configure_native_ready_console` does. An `app.export_screenshot()` taken
+right after the screen's poll updated a `Static` showed the old layout (a
+three-line status in a one-row box): `await pilot.pause()` first.
+
 ## "Seen in 7 of 7 probes" pinned one side of a race that Linux CI took the other way, and the test's setup was undone by its own next line (TASK-45537, 2026-12-07)
 
 **Incident.** `test_console_fresh_profile_first_send_resolves_real_session_not_sentinel` pinned the refusal a no-active-chat Enter got on Windows, "the first in 7 of 7 probes". It failed the required check twice in UI Fast Lane shard 3 on 2026-12-07 (2 of 21 shard-3 runs that held it; each failing dev base also had a green run). Its call took 18.4 s against 3.1-5.7 s green, and the send stages ended `ui_submit accepted`: the send had gone out, so the wait for a notice ran out. The refusal is decided by a race. Enter's acknowledgement starts a Console sync worker that shows the store's active chat. If that lands before the send's chat check, the send is refused. If it lands after the admission, the send goes to the composer's chat, as `refuse_send_from_unbound_composer` intends. Locally the switch landed 15-169 ms after Enter, and two different copies came out. Also, the test set `store.active_session_id = None` before `_ensure_console_chat_controller()`, which re-derives the provider selection and creates and activates a blank chat, so no Enter ever had "no active chat". Starting the sync workers 1.5 s late reproduced CI 3 of 3; the forced-order test passed 3 of 3 under the same delay.
@@ -27661,23 +27691,3 @@ selector after `build_css.py`; claim a shared token in the split exactly (the
 Roleplay split's `input--placeholder` is the precedent) and keep every such
 selector anchored to the screen, as `Tests/UI/test_css_generated_comments.py`
 now checks for the Library split.
-
-## A live Backup test run from the source checkout cannot create a whole-profile archive (TASK-43700, 2026-12-11)
-
-**Incident.** TASK-43700's end-to-end test drove the real app, Console composer
-and Backup screen from the source tree (`_run` without `installed_package`).
-Review never showed "Complete coverage": the source tree has no
-`Chat/prompt_templates` and lacks packaged persona assets, so the preview is
-Partial (`unavailable`, `missing_required`). Ticking "Acknowledge Partial
-archive" passed review, but Create then failed `review_required` with
-`dependency_unavailable` and `overlapping_owner_roots`, which capture never
-accepts as partial. Three runs (about 15 minutes) went to it.
-
-**What to do.** A test that must create a whole-profile archive runs the child
-against the installed wheel: take the `native_package` fixture and pass
-`installed_package=native_package`, as `test_first_note_backup.py` does. A
-fresh uv worktree venv has no pip or setuptools, which that fixture needs
-(`VIRTUAL_ENV=.venv uv pip install pip build "setuptools>=77.0"`); building
-the wheel took about 5 minutes here. Separately, a live Console with no
-send-ready provider shows the setup modal, which takes the composer's key
-presses: configure one, as `_configure_native_ready_console` does.

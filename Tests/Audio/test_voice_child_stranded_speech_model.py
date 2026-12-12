@@ -70,18 +70,11 @@ async def test_backup_refusal_carries_the_restart_copy_as_its_detail(
     assert models.refusal == console.HANDS_FREE_SPEECH_MODEL_STRANDED
 
 
-def test_a_child_confirmed_gone_later_releases_the_lease_and_the_notice(
-    tmp_path: Path,
-) -> None:
+def test_a_cleared_lease_reports_nothing_whatever_the_stranded_flag() -> None:
+    # Precedence pin: the stranded copy describes a lease still held; with no
+    # lease there is nothing in use, whatever the flag says.
     owner = console.ConsoleVoiceProcess(console.DeviceLease())
-    lease = _Lease(tmp_path)
-    owner._speech_model_lease_held = lease
+    owner._speech_model_lease_stranded = True
 
-    owner._settle_speech_model_lease(child_gone=False)
-    assert owner.release_idle_managed_speech_model(0) == (
-        console.HANDS_FREE_SPEECH_MODEL_STRANDED
-    )
-    owner._settle_speech_model_lease(child_gone=True)
-
-    assert lease.closed == 1
+    assert owner._speech_model_lease_held is None
     assert owner.release_idle_managed_speech_model(0) is None

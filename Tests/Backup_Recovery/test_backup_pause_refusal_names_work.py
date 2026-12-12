@@ -77,14 +77,17 @@ async def backup(app,pilot,name):
  await until(ended,240)
  finished=time.monotonic()
  state=app.recovery_service.current()
- # The screen's 5 Hz poll renders the ended operation.
+ # The screen's 5 Hz poll renders the ended operation; a pause lays it out
+ # before any screenshot is taken.
  await until(lambda:screen._last_terminal==state['operation_id'],10)
+ await pilot.pause()
  print('BACKUP',name,state['state'],tuple(state['issues']),dict(state['result']),
        'after_wait=%.1fs'%(finished-waits[-1]) if waits else 'no_wait',flush=True)
  return screen,state,finished
 async def back_to(app,pilot,screen,chat):
- # A refused attempt reopens the app: no local pause is left behind.
- await until(lambda:storage._pause is None and app._backup_runtime_maintenance is None,60)
+ # A refused attempt reopens the app at once: no local pause is left behind
+ # (the old code kept producers closed until the 60 s admission ended).
+ await until(lambda:storage._pause is None and app._backup_runtime_maintenance is None,10)
  await press(pilot,screen,'#backup-back')
  await until(lambda:app.screen is chat)
 def refused_quickly(finished):
@@ -97,7 +100,8 @@ async def main():
  async def no_local_discovery(_config):return ()
  app.console_local_server_discovery=no_local_discovery
  try:
-  async with app.run_test(size=(160,50)) as pilot:
+  # The speech case runs at 80x24, where the status box clips at 5 lines.
+  async with app.run_test(size=(160,50) if case=='draft' else (80,24)) as pilot:
    await until(lambda:app._ui_ready,120)
    await until(lambda:app._boot_worker_gate is not None and app._boot_worker_gate.is_drained,120)
    await until(lambda:isinstance(app.screen,ChatScreen) and len(app.screen.query(ConsoleComposerBar))==1,120)
@@ -113,7 +117,8 @@ async def main():
     assert state['state']=='failed',dict(state)
     assert tuple(state['issues'])==('needs_user_save_discard',),dict(state)
     named=state['result']['pause_refusal']
-    assert named.startswith('Unsaved work: ') and 'Console composer' in named,dict(state)
+    # The session draft and the mounted composer both report the one draft.
+    assert named=='Unsaved work: Console drafts and attachments, Console composer.',dict(state)
     text=status(screen)
     assert named in text and 'Save or discard' in text,text
     assert TIMEOUT_COPY not in text,text
@@ -156,6 +161,8 @@ async def main():
     assert state['result']['pause_refusal']==MEETING,dict(state)
     text=status(screen)
     assert MEETING in text and TIMEOUT_COPY not in text,text
+    # The issue is the status box's last line: shown means nothing is clipped.
+    assert 'speech_model_in_use)' in app.export_screenshot(),text
     refused_quickly(finished)
     await back_to(app,pilot,screen,chat)
     speech.resident_speech_models._holders.discard(meeting)
@@ -176,6 +183,7 @@ async def main():
     text=status(screen)
     assert 'Restart Chatbook' in text,text
     assert 'Hands-free voice is running' not in text and TIMEOUT_COPY not in text,text
+    assert 'speech_model_in_use)' in app.export_screenshot(),text
     refused_quickly(finished)
     await back_to(app,pilot,screen,chat)
     speech.resident_speech_models._holders.discard(hands_free)
