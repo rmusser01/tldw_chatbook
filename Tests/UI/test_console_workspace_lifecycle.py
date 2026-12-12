@@ -33,8 +33,42 @@ pytestmark = pytest.mark.bootstrap_profile
 
 
 #: Bound on worker-driven UI landing: generous for a loaded runner, short
-#: enough that something that never lands fails in seconds.
-_SETTLE_SECONDS = 10.0
+#: enough that something that never lands fails in seconds. Each wait returns
+#: on the first poll where its condition holds, so the bound only decides how
+#: long a broken case takes to fail; it matches ``_wait_for_console_quiet``.
+_SETTLE_SECONDS = 15.0
+
+#: ``console_pending_startup_work()`` names for the Console's native sync.
+_CONSOLE_SYNC_WORK = frozenset(
+    {"sync in progress", "worker _sync_native_console_chat_ui"}
+)
+
+
+async def _wait_for_console_sync(pilot, console) -> None:
+    """Wait, bounded, until the Console's native sync has finished.
+
+    The archive receipt starts ``_sync_native_console_chat_ui`` just before
+    the receipt wait returns, so ending archive-flow there left that worker
+    running into teardown. ``_wait_for_console_quiet`` never settles while
+    the receipt covers the Console (attach reconciles on resume), and after a
+    resume it also waits for the resume work, which overran its fixed 15 s
+    bound on a loaded runner. Not used where the test ends with the Console
+    resuming (Restore as, Undo): an equal-load A/B (TASK-39072 notes) saw
+    this wait push their exit into the resume's thread work and raise more
+    teardown errors there, not fewer.
+    """
+
+    def pending() -> list[str]:
+        return [
+            name
+            for name in console.console_pending_startup_work()
+            if name in _CONSOLE_SYNC_WORK
+        ]
+
+    assert await until(lambda: not pending(), _SETTLE_SECONDS), (
+        f"the Console sync never finished: {pending()}"
+    )
+    await pilot.pause()
 
 
 async def _wait_for_modal(host, pilot, screen_type, what, *, ready=lambda _: True):
@@ -165,6 +199,7 @@ async def test_archive_flow_confirms_and_falls_back_to_default() -> None:
 
     async with host.run_test(size=(160, 44)) as pilot:
         await pilot.pause(0.2)
+        console = host.screen
         notifications: list[str] = []
         app.notify = lambda message, **kwargs: notifications.append(str(message))
 
@@ -186,6 +221,9 @@ async def test_archive_flow_confirms_and_falls_back_to_default() -> None:
         assert active is not None
         assert active.workspace_id == DEFAULT_WORKSPACE_ID
         assert any("stay saved" in message for message in notifications)
+        # The receipt starts a Console sync worker; let it finish before
+        # teardown rather than leave it running there.
+        await _wait_for_console_sync(pilot, console)
 
 
 @pytest.mark.asyncio
