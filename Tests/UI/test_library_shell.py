@@ -2841,7 +2841,7 @@ async def test_library_graduation_late_restore_does_not_steal_newer_user_focus(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("size", ((100, 30), (170, 48)))
+@pytest.mark.parametrize("size", ((79, 24), (80, 24), (81, 24), (100, 30), (170, 48)))
 async def test_library_starter_production_geometry_and_focus_order(size) -> None:
     gates = _LibraryEvidenceGates()
     app = _new_library_onboarding_app(gates)
@@ -2874,8 +2874,7 @@ async def test_library_starter_production_geometry_and_focus_order(size) -> None
                 "#library-hub-step-import",
                 "#library-hub-step-find",
                 "#library-hub-step-use",
-                "#library-hub-action-import",
-                "#library-hub-action-new-note",
+                "#library-hub-steps-hint",
             )
             # The settled lifecycle recomposes the rail afterwards
             # (``_sync_library_rail_lifecycle_presentation`` -> ``sync_state``
@@ -2889,6 +2888,9 @@ async def test_library_starter_production_geometry_and_focus_order(size) -> None
                 ),
                 message="the Starter rail never painted its controls",
             )
+            # The unknown and settled rails share IDs. Flush the queued
+            # lifecycle recompose before retaining widget identities for Tab.
+            await pilot.pause()
             visible_widgets = screen._compositor.visible_widgets
             for selector in selectors:
                 widget = screen.query_one(selector)
@@ -2907,8 +2909,6 @@ async def test_library_starter_production_geometry_and_focus_order(size) -> None
                 "library-hub-step-import",
                 "library-hub-step-find",
                 "library-hub-step-use",
-                "library-hub-action-import",
-                "library-hub-action-new-note",
             ]
             real_focus_order = [widget.id for widget in screen.focus_chain]
             library_start = real_focus_order.index("library-rail-collapse")
@@ -2951,9 +2951,15 @@ async def test_library_starter_production_geometry_and_focus_order(size) -> None
             assert "Import a file" in painted
             assert "Find it" in painted
             assert "Use it in Console" in painted
-            assert "Import…" in painted
-            assert "New note" in painted
+            assert "Find it needs something to search" in painted
+            assert painted.count("Import…") == 1
+            assert painted.count("New note") == 1
             assert "Explore all tools" in painted
+            assert screen._navigation_controller._land_route_entry()
+            assert screen.focused.id == f"library-row-{LIBRARY_ROW_INGEST_MEDIA}"
+            screen._focus_library_hub_entry()
+            await pilot.pause()
+            assert screen.focused.id == "library-hub-step-import"
 
             screen.query_one("#library-rail-explore-all", Button).press()
             await _wait_for_condition(
@@ -4336,7 +4342,7 @@ async def test_library_shell_renders_rail_sections_and_landing_canvas():
 
         visible = _visible_text(screen)
         assert "Conversations (2)" in visible
-        assert "Search everything, pick a section, or add something new." in visible
+        assert "Search notes, media, conversations and prompts, or browse other sections." in visible
         assert screen.query_one("#library-canvas-landing")
 
         assert not screen.query("#library-mode-bar")
@@ -6871,7 +6877,7 @@ async def test_jargon_rail_rows_render_a_dim_subtitle_on_the_same_line():
         plain = label.plain
         assert "\n" not in plain
         assert search_row.styles.height.value == 1
-        assert "— find all" in plain
+        assert "— 4 types" in plain
         assert "…" not in plain and "..." not in plain
         # The gloss renders DIM (not just present): a "dim" style span
         # covers exactly the em-dash subtitle, leaving title/count at
@@ -6879,7 +6885,7 @@ async def test_jargon_rail_rows_render_a_dim_subtitle_on_the_same_line():
         dim_spans = [s for s in label.spans if "dim" in str(s.style)]
         assert dim_spans, f"no dim span on the jargon gloss: {label.spans}"
         covered = plain[dim_spans[0].start : dim_spans[0].end]
-        assert covered == "— find all", f"gloss not fully rendered: {covered!r}"
+        assert covered == "— 4 types", f"gloss not fully rendered: {covered!r}"
 
         plain_row = screen.query_one("#library-row-browse-notes", Button)
         assert "—" not in plain_row.label.plain
@@ -7385,10 +7391,8 @@ async def test_media_list_arrow_keys_move_the_cursor_at_every_width(size):
 
 
 @pytest.mark.asyncio
-async def test_search_deep_link_registers_the_use_in_console_footer_hint():
-    """F-012: the `u` hint must be visible whenever `u` works. Only the
-    rail-row switch re-registered the footer, so a navigation-context deep
-    link into the Search/RAG canvas left the key working but unadvertised."""
+async def test_empty_search_deep_link_hides_unavailable_evidence_hints():
+    """A search deep link without results cannot open or stage evidence."""
     app = _build_test_app()
     _seed_conversations(app, _two_conversations())
     host = LibraryHarness(app)
@@ -7403,7 +7407,8 @@ async def test_search_deep_link_registers_the_use_in_console_footer_hint():
 
         assert screen._library_selected_row_id == LIBRARY_ROW_BROWSE_SEARCH
         footer = screen.query_one(AppFooterStatus)
-        assert "u use Library context in Console" in footer.shortcut_text
+        assert "stage evidence" not in footer.shortcut_text
+        assert "open evidence" not in footer.shortcut_text
         assert "/ focus search" in footer.shortcut_text
 
 
@@ -7653,7 +7658,7 @@ async def test_library_shell_flashcards_row_renders_handoff_canvas():
         # carries over" under them (six rows for three destinations); the
         # promise moved onto this canvas, which is the thing that keeps it.
         assert str(owner.renderable) == (
-            "This page shows what carries over; generation and review run in Study."
+            "Study opens with the listed sources. A highlighted passage is not transferred."
         )
 
         # D2: ready state is a plain line, no warning-callout classes.
@@ -16241,7 +16246,7 @@ async def test_library_shell_search_run_button_shows_searching_while_gated():
             run_buttons = list(screen.query("#library-rag-run-query"))
             if (
                 run_buttons
-                and str(run_buttons[0].label) == "Run"
+                and str(run_buttons[0].label) == "Search words"
                 and run_buttons[0].disabled is False
             ):
                 break

@@ -86,6 +86,14 @@ async def test_collections_row_carries_its_count_before_the_row_is_visited() -> 
                 f"row was visited: {_collections_row_label(screen)!r}"
             ),
         )
+        assert "saved pages" in _collections_row_label(screen).lower()
+
+        # Once viewing Collections, a failed page must not inherit the
+        # successful zero from the earlier unfiltered snapshot.
+        controller = screen._library_collections_capture_controller
+        controller.state = replace(controller.state, page=None, page_error="unavailable")
+        screen._library_selected_row_id = "browse-collections"
+        assert screen._build_library_shell_input().collections_count is None
 
 
 async def test_selecting_collections_leaves_every_other_section_disclosure_alone() -> None:
@@ -502,13 +510,23 @@ async def test_a_count_that_times_out_says_so_on_the_row() -> None:
             message="The rail count prefetch never settled.",
         )
 
+        # On Windows a short asyncio deadline can wake just before the
+        # monotonic threshold. Keep the actual cancellation and supply the
+        # elapsed deadline to the screen without changing the loop's clock.
+        elapsed = 0.0
+
         async def hanging_list_page():
-            await asyncio.sleep(60)
+            nonlocal elapsed
+            try:
+                await asyncio.sleep(60)
+            finally:
+                elapsed = library_screen.LIBRARY_SOURCE_SNAPSHOT_TIMEOUT_SECONDS
 
         scope = app.collections_capture_scope_service
         scope.read_unfiltered_first_page = hanging_list_page
-        with patch.object(
-            library_screen, "LIBRARY_SOURCE_SNAPSHOT_TIMEOUT_SECONDS", 0.05
+        with (
+            patch.object(library_screen, "LIBRARY_SOURCE_SNAPSHOT_TIMEOUT_SECONDS", 0.05),
+            patch.object(library_screen, "time", SimpleNamespace(monotonic=lambda: elapsed)),
         ):
             await screen._read_library_collections_count()
 

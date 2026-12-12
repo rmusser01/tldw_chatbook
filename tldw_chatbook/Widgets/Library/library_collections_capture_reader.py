@@ -442,7 +442,9 @@ def collections_scope_is_unnarrowed(scope: CapturePageRequest) -> bool:
     return not (_collections_scope_filters(scope) or _collections_scope_narrowed(scope))
 
 
-def collections_empty_state_copy(scope: CapturePageRequest) -> str:
+def collections_empty_state_copy(
+    scope: CapturePageRequest, *, capture_enabled: bool = True
+) -> str:
     """Name what narrowed an empty capture page, and the way back out of it.
 
     task-32352 AC#2 (critique #10): one sentence covered both an empty
@@ -462,6 +464,7 @@ def collections_empty_state_copy(scope: CapturePageRequest) -> str:
     Args:
         scope: The request that produced the empty page -- ``page.applied``,
             never the requested scope, which a retained stale page outlives.
+        capture_enabled: Whether the user can save a URL in this scope.
 
     Returns:
         One message, already in "reason · next step" form.
@@ -473,6 +476,8 @@ def collections_empty_state_copy(scope: CapturePageRequest) -> str:
             "Nothing in this scope yet · choose All Captures in the rail to see "
             "everything saved."
         )
+    if not capture_enabled:
+        return "No saved captures yet. " + COLLECTIONS_READ_LATER_POINTER
     return (
         "No saved captures yet · captures are web pages saved by URL: press "
         "Quick Capture above to save one. " + COLLECTIONS_READ_LATER_POINTER
@@ -531,7 +536,7 @@ class LibraryCollectionsItemsPane(Vertical):
         # everywhere; "Quick Capture" survives only on the button below,
         # because it is a verb (save this URL) and not a place.
         yield Static(
-            "Collections",
+            "Collections · saved pages",
             id="library-collections-header",
             classes="destination-section",
             markup=False,
@@ -548,6 +553,13 @@ class LibraryCollectionsItemsPane(Vertical):
                 "Filters",
                 id="library-collections-filters",
                 compact=True,
+            )
+        if not capture_enabled:
+            yield Static(
+                f"Quick Capture unavailable · {capture_reason}",
+                id="library-collections-capture-reason",
+                classes="destination-purpose",
+                markup=False,
             )
         with Horizontal(classes="ds-toolbar", id="library-collections-sort-toolbar"):
             sort = state.requested_scope.sort if state.requested_scope else "saved_desc"
@@ -700,7 +712,7 @@ class LibraryCollectionsItemsPane(Vertical):
             # that produced THIS page, never ``requested_scope``: a retained
             # stale page outlives the request that replaced it.
             yield Static(
-                collections_empty_state_copy(page.applied),
+                collections_empty_state_copy(page.applied, capture_enabled=capture_enabled),
                 id="library-collections-items-empty",
                 classes="destination-purpose",
                 markup=False,
@@ -741,7 +753,8 @@ class LibraryCollectionsItemsPane(Vertical):
             else 1
         )
         if state.exact_total is None:
-            range_copy = f"Page {current_page} · total unavailable"
+            total_status = "checking total…" if state.page_loading else "total unavailable"
+            range_copy = f"Page {current_page} · {total_status}"
             total_pages = 0
         else:
             start = (
