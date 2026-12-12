@@ -47,6 +47,12 @@ from tldw_chatbook.UI.Watchlists_Modules.rules_pane import RulesPane
 from tldw_chatbook.UI.Watchlists_Modules.runs_pane import RunsPane
 from tldw_chatbook.UI.Watchlists_Modules.sources_pane import SourcesPane
 
+# TASK-45970: tests here build the real app, whose config reads fail closed
+# under the per-test TLDW_CONFIG_PATH redirect (RecoveryRequired:
+# raw_source_selection_changed). None selects a config of its own, so they
+# keep the collection-time profile.
+pytestmark = pytest.mark.bootstrap_profile
+
 # TWO sources, and every click targets the SECOND row. Populating the table
 # highlights row 0, so a single-source fixture would let these assertions pass
 # even if click-to-select regressed entirely -- the default selection would
@@ -122,11 +128,20 @@ async def test_check_now_acts_on_the_clicked_source():
 
         calls: list = []
 
-        async def fake_check_now(*, runtime_backend, source_id):
-            calls.append(source_id)
+        # TASK-45973: since 7f1dca961e (2026-08-27, "coordinate durable
+        # Watchlists operations") a local Check now is accepted by the
+        # app-owned `watchlists_operation_coordinator` (started by the full
+        # app's `on_mount`) with bare local row ids, not sent through
+        # `_controller.check_now`; the fake sits on that seam now.
+        async def fake_accept_checks(source_ids):
+            calls.append(list(source_ids))
+            return [{"run_id": 77}]
+
+        async def fake_wait_for_terminal_run(run_id):
             return {"status": "completed"}
 
-        screen._controller.check_now = fake_check_now
+        app.watchlists_operation_coordinator.accept_checks = fake_accept_checks
+        app.local_watchlists_service.wait_for_terminal_run = fake_wait_for_terminal_run
 
         await pilot.click("#sources-table", offset=SECOND_ROW_OFFSET)
         await pilot.pause(0.3)
@@ -136,8 +151,8 @@ async def test_check_now_acts_on_the_clicked_source():
             if calls:
                 break
 
-        assert calls, "Check now never reached the controller after a row click"
-        assert calls[0] == SECOND["id"], (
+        assert calls, "Check now never reached the coordinator after a row click"
+        assert calls[0] == [SECOND["source_id"]], (
             "Check now must act on the source the user clicked, not on row 0"
         )
 

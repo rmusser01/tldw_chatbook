@@ -42,6 +42,12 @@ from tldw_chatbook.Widgets.Chat_Widgets.watchlists_operation_card import (
     WatchlistsOperationCard,
 )
 
+# TASK-45970: tests here build the real app, whose config reads fail closed
+# under the per-test TLDW_CONFIG_PATH redirect (RecoveryRequired:
+# raw_source_selection_changed). None selects a config of its own, so they
+# keep the collection-time profile.
+pytestmark = pytest.mark.bootstrap_profile
+
 
 def _settings_without_splash(section, key=None, default=None):
     if section == "splash_screen" and key == "enabled":
@@ -448,8 +454,24 @@ async def test_subscriptions_alias_preserves_watchlists_navigation_context(monke
     class FakeOutgoingScreen:
         screen_name = "home"
 
-    async def fake_switch_screen(screen):
+        def refresh(self, **_kwargs):
+            return self
+
+    outgoing = FakeOutgoingScreen()
+    # TASK-45973: since #2365 (939dee8dc2, 2026-09-04) navigation commits only
+    # when `switch_screen` synchronously puts the target on top of the stack
+    # (`_navigation_target_owns_stack`), as Textual does; the fake does the
+    # same, as `test_screen_navigation.py` has since that commit.
+    app._screen_stacks["_default"][:] = [object(), outgoing]
+
+    def fake_switch_screen(screen):
         switched_screens.append(screen)
+        app._screen_stacks["_default"][-1] = screen
+
+        async def mounted():
+            return None
+
+        return mounted()
 
     monkeypatch.setattr(
         app,
@@ -461,9 +483,7 @@ async def test_subscriptions_alias_preserves_watchlists_navigation_context(monke
         ),
     )
     monkeypatch.setattr(app, "switch_screen", fake_switch_screen)
-    monkeypatch.setattr(
-        type(app), "screen", property(lambda self: FakeOutgoingScreen())
-    )
+    monkeypatch.setattr(type(app), "screen", property(lambda self: outgoing))
 
     await app.handle_screen_navigation(
         NavigateToScreen("subscriptions", screen_context={"section": "rules"})
@@ -1497,6 +1517,8 @@ async def _wait_for_table_rows(
 
 @pytest.mark.asyncio
 async def test_bracket_toggle_preserves_loaded_sources_items_and_rules_tables():
+    from tldw_chatbook.Subscriptions.watchlist_item_page import WatchlistItemPage
+
     app = _build_test_app()
     host = DestinationHarness(app, "watchlists_collections")
     async with host.run_test(size=(180, 50)) as pilot:
@@ -1506,17 +1528,26 @@ async def test_bracket_toggle_preserves_loaded_sources_items_and_rules_tables():
         screen._controller.list_sources = AsyncMock(
             return_value=[{"id": "s1", "name": "Feed One", "source_type": "rss"}]
         )
-        screen._controller.list_items = AsyncMock(
-            return_value=[
-                {
-                    "id": "i1",
-                    "title": "Item One",
-                    "source_name": "Feed One",
-                    # The real backend always carries a status; without one the
-                    # reader-set filter (TASK-3072) legitimately hides the row.
-                    "status": "new",
-                }
-            ]
+        # TASK-45973: #2113 (0bde972ca8, 2026-08-26) reads the Items list
+        # through `list_reader_items_page` snapshots, not `list_items`.
+        screen._controller.list_reader_items_page = AsyncMock(
+            return_value=WatchlistItemPage(
+                items=(
+                    {
+                        "id": "i1",
+                        "title": "Item One",
+                        "source_name": "Feed One",
+                        # The real backend always carries a status; without
+                        # one the reader-set filter (TASK-3072) legitimately
+                        # hides the row.
+                        "status": "new",
+                    },
+                ),
+                has_more=False,
+                snapshot_max_item_id=1,
+                snapshot_count=1,
+                next_cursor=None,
+            )
         )
         screen._controller.list_alert_rules = AsyncMock(
             return_value=[
@@ -1843,6 +1874,24 @@ async def test_read_mode_class_is_set_before_each_section_layout_swap():
         assert screen.query_one("#wl-region-right_rail") is right
 
 
+async def _wait_for_committed_scope(screen, pilot, scope) -> None:
+    """Wait until a tree move on the Read tab is committed to the screen.
+
+    TASK-45973: #2138 (56b9cc51ad, TASK-22451, 2026-08-27) made Read
+    navigation commit the scope only after its first item page publishes
+    (`_request_tree_scope` -> `_replace_items_snapshot` worker), so one
+    pause after posting the message no longer sees it.
+    """
+    for _ in range(250):
+        if screen.selected_scope == scope and screen.tree_scope == scope:
+            return
+        await pilot.pause(0.02)
+    raise AssertionError(
+        f"the tree scope never committed: wanted {scope}, "
+        f"selected={screen.selected_scope}, tree={screen.tree_scope}"
+    )
+
+
 @pytest.mark.asyncio
 async def test_tree_selection_sets_the_screen_scope():
     from tldw_chatbook.UI.Watchlists_Modules.watchlist_tree import (
@@ -1855,10 +1904,10 @@ async def test_tree_selection_sets_the_screen_scope():
     async with host.run_test(size=(180, 50)) as pilot:
         await pilot.pause(0.1)
         screen = host.screen_stack[-1]
-        screen.post_message(
-            TreeScopeChanged(TreeScope(kind="watchlist", watchlist_id=7))
-        )
+        scope = TreeScope(kind="watchlist", watchlist_id=7)
+        screen.post_message(TreeScopeChanged(scope))
         await pilot.pause()
+        await _wait_for_committed_scope(screen, pilot, scope)
         assert screen.selected_scope.kind == "watchlist"
         assert screen.selected_scope.watchlist_id == 7
 
@@ -1925,12 +1974,13 @@ async def test_scoped_rows_follow_the_tree_scope():
 
         screen.post_message(TreeScopeChanged(TreeScope(kind="all")))
         await pilot.pause()
+        await _wait_for_committed_scope(screen, pilot, TreeScope(kind="all"))
         all_rows = screen.scoped_source_rows()
 
-        screen.post_message(
-            TreeScopeChanged(TreeScope(kind="watchlist", watchlist_id=1))
-        )
+        watchlist_scope = TreeScope(kind="watchlist", watchlist_id=1)
+        screen.post_message(TreeScopeChanged(watchlist_scope))
         await pilot.pause()
+        await _wait_for_committed_scope(screen, pilot, watchlist_scope)
         scoped_rows = screen.scoped_source_rows()
 
         assert scoped_rows != all_rows or all_rows == [], (
@@ -1969,10 +2019,10 @@ async def test_source_scope_narrows_to_exactly_one():
     async with host.run_test(size=(180, 50)) as pilot:
         await pilot.pause(0.1)
         screen = host.screen_stack[-1]
-        screen.post_message(
-            TreeScopeChanged(TreeScope(kind="source", watchlist_id=1, source_id=10))
-        )
+        source_scope = TreeScope(kind="source", watchlist_id=1, source_id=10)
+        screen.post_message(TreeScopeChanged(source_scope))
         await pilot.pause()
+        await _wait_for_committed_scope(screen, pilot, source_scope)
         rows = screen.scoped_source_rows()
         assert len(rows) <= 1
         assert all(int(r["id"]) == 10 for r in rows)
@@ -2001,6 +2051,21 @@ def _running_run_row() -> dict[str, Any]:
         "status": "running",
         "started_at": "2026-07-26T09:00:00Z",
     }
+
+
+#: TASK-45973: the stats that make a failed run retryable. Since 5ef7f5ccd5
+#: (2026-08-28, "classify Watchlists feed failures") `RunsPane` arms Re-run
+#: only for a failed run whose persisted failure category is retryable --
+#: the same fixture shape `Tests/Watchlists/test_watchlists_runs_pane.py`
+#: took in that commit.
+_RETRYABLE_FAILURE = {
+    "status": "failed",
+    "stats": {"failure_category": "connection_failure"},
+}
+
+
+def _retryable_failed_run_row() -> dict[str, Any]:
+    return {**_running_run_row(), **_RETRYABLE_FAILURE}
 
 
 @pytest.mark.asyncio
@@ -2105,7 +2170,10 @@ async def test_moving_the_tree_disarms_run_actions_selected_before_the_move():
         cancel = screen.query_one("#runs-cancel-button", Button)
         rerun = screen.query_one("#runs-rerun-button", Button)
         assert not cancel.disabled, "precondition: a running run arms Cancel"
-        assert not rerun.disabled, "precondition: a selected run arms Re-run"
+        # TASK-45973: since 5ef7f5ccd5 (2026-08-28) Re-run is armed only for a
+        # failed run whose classified failure is retryable, never for a
+        # running one, so Re-run's disarm is pinned below with such a run.
+        assert rerun.disabled, "a running run does not arm Re-run"
 
         screen.post_message(
             TreeScopeChanged(TreeScope(kind="watchlist", watchlist_id=1))
@@ -2113,11 +2181,25 @@ async def test_moving_the_tree_disarms_run_actions_selected_before_the_move():
         await pilot.pause()
 
         cancel = screen.query_one("#runs-cancel-button", Button)
-        rerun = screen.query_one("#runs-rerun-button", Button)
         assert cancel.disabled, (
             "Cancel must not stay armed on a run the tree navigated away from"
         )
-        assert rerun.disabled
+
+        runs_pane = screen.query_one("#watchlists-runs-pane", RunsPane)
+        runs_pane.runs = [_retryable_failed_run_row()]
+        await pilot.pause()
+        runs_pane.select_run_by_id("run-1")
+        await pilot.pause()
+        rerun = screen.query_one("#runs-rerun-button", Button)
+        assert not rerun.disabled, "precondition: a retryable failed run arms Re-run"
+
+        screen.post_message(TreeScopeChanged(TreeScope(kind="all")))
+        await pilot.pause()
+
+        rerun = screen.query_one("#runs-rerun-button", Button)
+        assert rerun.disabled, (
+            "Re-run must not stay armed on a run the tree navigated away from"
+        )
 
 
 @pytest.mark.asyncio
@@ -2147,7 +2229,9 @@ async def test_rerun_busy_state_survives_a_mounted_runs_pane_rebuild():
             "backend": "local",
             "source_id": 5,
             "source_title": "Feed [five]",
-            "status": "completed",
+            # TASK-45973: was "completed"; Re-run is armed only for a
+            # retryable failure since 5ef7f5ccd5.
+            **_RETRYABLE_FAILURE,
         }
         pane = screen.query_one("#watchlists-runs-pane", RunsPane)
         pane.runs = [run]
@@ -2276,8 +2360,19 @@ async def test_external_local_check_now_paints_the_selected_run_as_checking():
     host = WatchlistsContextHarness(screen)
     started = asyncio.Event()
     release = asyncio.Event()
+    accepted: list[list[int]] = []
 
-    async def check_now(**kwargs):
+    # TASK-45973: since 7f1dca961e (2026-08-27, "coordinate durable
+    # Watchlists operations") a local Check now is accepted by the app-owned
+    # `watchlists_operation_coordinator` and followed with
+    # `wait_for_terminal_run`, not sent through `_controller.check_now`; the
+    # gate sits on that seam now.
+    async def accept_checks(source_ids):
+        accepted.append(list(source_ids))
+        return [{"run_id": 55}]
+
+    async def wait_for_terminal_run(run_id):
+        assert run_id == 55
         started.set()
         await release.wait()
         return {"status": "completed"}
@@ -2295,7 +2390,9 @@ async def test_external_local_check_now_paints_the_selected_run_as_checking():
             "backend": "local",
             "source_id": 5,
             "source_title": "Feed five",
-            "status": "completed",
+            # TASK-45973: was "completed"; Re-run is armed only for a
+            # retryable failure since 5ef7f5ccd5.
+            **_RETRYABLE_FAILURE,
         }
         pane = screen.query_one("#watchlists-runs-pane", RunsPane)
         pane.runs = [run]
@@ -2306,7 +2403,12 @@ async def test_external_local_check_now_paints_the_selected_run_as_checking():
             if screen.selected_run is not None:
                 break
 
-        screen._controller.check_now = AsyncMock(side_effect=check_now)
+        app.watchlists_operation_coordinator.accept_checks = AsyncMock(
+            side_effect=accept_checks
+        )
+        app.local_watchlists_service.wait_for_terminal_run = AsyncMock(
+            side_effect=wait_for_terminal_run
+        )
         screen.post_message(
             CheckNowRequested(
                 {
@@ -2321,7 +2423,8 @@ async def test_external_local_check_now_paints_the_selected_run_as_checking():
             if started.is_set():
                 break
 
-        assert started.is_set(), "the gated Check now must reach the controller"
+        assert started.is_set(), "the gated Check now must reach the coordinator"
+        assert accepted == [[5]]
         button = pane.query_one("#runs-rerun-button", Button)
         assert str(button.label) == "Checking..."
         assert button.disabled
@@ -2591,8 +2694,13 @@ async def test_rerun_reports_a_returned_failed_status():
         name="Feed [five]",
     )
 
+    # TASK-45973: 5ef7f5ccd5 (2026-08-28, "classify Watchlists feed
+    # failures") routes a failed run through `project_watchlist_failure`, so
+    # an unclassified backend `error_msg` is never painted; the toast carries
+    # the stable legacy message and its next action instead.
     app.notify.assert_called_once_with(
-        "Re-run failed: Feed [five] — source denied",
+        "Re-run failed: Feed [five] — Watchlists source check failed. "
+        "Review the source configuration before trying again.",
         severity="error",
         markup=False,
     )
@@ -3529,12 +3637,18 @@ async def test_a_background_tree_reload_updates_the_first_run_copy_in_place():
             f"copy; it renders {body!r}"
         )
 
+        first_body = overview.query_one("#overview-first-run-body")
         app.watchlist_bundle_service.create("Morning AI Brief")
         screen._load_tree_data()
+        # TASK-45973: `watchlist_count` is `reactive(recompose=True)` (TASK-998,
+        # ae40f7f559), so the body is rebuilt AFTER the count lands; stopping
+        # at the count read the old body, or none mid-rebuild. Wait for the
+        # rebuilt one.
         for _ in range(300):
             await pilot.pause(0.01)
             overview = screen.query_one("#watchlists-overview-pane", OverviewPane)
-            if overview.watchlist_count:
+            bodies = overview.query("#overview-first-run-body")
+            if overview.watchlist_count and bodies and bodies.first() is not first_body:
                 break
 
         assert overview.watchlist_count == 1, (

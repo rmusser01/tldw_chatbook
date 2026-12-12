@@ -6,7 +6,11 @@ import pytest
 # (TASK-15450); without it the widgets under test mount unstyled.
 from Tests.UI.consolidated_css import ConsolidatedCSSApp
 
-pytestmark = pytest.mark.unit
+# TASK-45970: tests here build the real app, whose config reads fail closed
+# under the per-test TLDW_CONFIG_PATH redirect (RecoveryRequired:
+# raw_source_selection_changed). None selects a config of its own, so they
+# keep the collection-time profile.
+pytestmark = [pytest.mark.unit, pytest.mark.bootstrap_profile]
 
 
 def _render_to_console(renderable, *, width: int = 100) -> tuple[str, str]:
@@ -833,7 +837,7 @@ async def test_j_skips_items_hidden_by_a_filter_and_does_not_mark_them_read():
     from Tests.UI.app_factory import _build_test_app
     from tldw_chatbook.Subscriptions.item_persist import persist_subscription_item
     from tldw_chatbook.UI.Watchlists_Modules.content_pane import ContentPane
-    from textual.widgets import Static
+    from textual.widgets import Input, Static
 
     app = _build_test_app()
     db = app.local_watchlists_service._db()
@@ -862,7 +866,24 @@ async def test_j_skips_items_hidden_by_a_filter_and_does_not_mark_them_read():
         screen, pane = await _mount_items_screen(pilot, host)
         content_pane = screen.query_one("#watchlists-content-pane", ContentPane)
 
-        pane.search_query = "Keep"
+        # TASK-45973: since 1c095a91c6 (2026-08-13) a published page is
+        # search-authoritative, so setting `search_query` behind the box's
+        # back no longer filters it; typing does (`on_input_changed` drops
+        # the authority for the instant pre-filter) and the debounced
+        # corpus-wide reload then republishes. Type, and let that settle:
+        # the reload's commit clears `_items_page_loading` as it restores the
+        # authority. Authority alone is not a settle signal, because
+        # `_supersede_items_query_intent` re-seeds the pane with the previous
+        # page's authority while the reload is still pending.
+        pane.query_one("#items-search-input", Input).value = "Keep"
+        for _ in range(100):
+            await pilot.pause(0.05)
+            if (
+                screen._items_search_query == "Keep"
+                and not screen._items_page_loading
+                and pane.search_results_authoritative
+            ):
+                break
         await pilot.pause(0.3)
 
         displayed = pane.displayed_items()
@@ -1433,11 +1454,16 @@ async def test_mark_unread_refuses_to_overwrite_an_item_ingested_by_the_real_ges
         # sibling test at :1631 does the same for the identical reason.
         await wait_for_selector(screen, pilot, "#watchlists-content-pane", timeout=4.0)
 
-        # The staleness this fix exists for -- assert it, do not assume it.
+        # TASK-45973: the staleness this test was written against is gone on
+        # purpose. #2113 (0bde972ca8, 2026-08-26) patches every committed
+        # Reader projection in place after each status write
+        # (`_patch_committed_items_after_mutation`), Ingest included, so the
+        # reader's dict now says `ingested`. The refusal below is still the
+        # backend gate's: `handle_unread_toggle_requested` dispatches
+        # `gate=True` and never reads `event.item`.
         content_pane = screen.query_one("#watchlists-content-pane", ContentPane)
-        assert str(content_pane.item.get("status")).lower() != "ingested", (
-            "the reader's cached dict is stale after Ingest -- if this ever "
-            "stops being true, this test is no longer covering the real bug"
+        assert str(content_pane.item.get("status")).lower() == "ingested", (
+            "the reader's dict must follow the Ingest the screen just wrote"
         )
 
         # 3. Press the real button.
@@ -2114,7 +2140,10 @@ async def test_full_page_button_opens_the_newest_snapshot_in_a_modal():
         modal = None
         for _ in range(60):
             await pilot.pause(0.05)
-            if isinstance(host.screen_stack[-1], SnapshotViewModal):
+            # TASK-45973: a pushed modal is on the stack before it composes.
+            if isinstance(host.screen_stack[-1], SnapshotViewModal) and (
+                host.screen_stack[-1].query("#svm-body")
+            ):
                 modal = host.screen_stack[-1]
                 break
         assert modal is not None, "the full-page button must push the snapshot modal"
@@ -2168,7 +2197,11 @@ async def test_previous_snapshot_button_opens_the_second_newest_snapshot():
         modal = None
         for _ in range(60):
             await pilot.pause(0.05)
-            if isinstance(host.screen_stack[-1], SnapshotViewModal):
+            # TASK-45973: the pushed modal is on the stack before it has
+            # composed; under load `#svm-body` was not there yet.
+            if isinstance(host.screen_stack[-1], SnapshotViewModal) and (
+                host.screen_stack[-1].query("#svm-body")
+            ):
                 modal = host.screen_stack[-1]
                 break
         assert modal is not None, "the previous-snapshot button must push the modal"
@@ -2273,7 +2306,10 @@ async def test_snapshot_modal_renders_remote_markup_as_literal_text():
         modal = None
         for _ in range(60):
             await pilot.pause(0.05)
-            if isinstance(host.screen_stack[-1], SnapshotViewModal):
+            # TASK-45973: a pushed modal is on the stack before it composes.
+            if isinstance(host.screen_stack[-1], SnapshotViewModal) and (
+                host.screen_stack[-1].query("#svm-body")
+            ):
                 modal = host.screen_stack[-1]
                 break
         assert modal is not None
