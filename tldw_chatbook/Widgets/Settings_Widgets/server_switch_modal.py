@@ -13,6 +13,7 @@ from typing import Any, Optional
 import httpx
 from urllib.parse import urlsplit
 
+from tldw_chatbook.config import is_encrypted_config_value
 from tldw_chatbook.Utils.egress import (
     check_url_or_raise_async,
     origin_of,
@@ -27,6 +28,9 @@ from textual.screen import ModalScreen
 from textual.widgets import Button, Input, Static
 from tldw_chatbook.Widgets.state_checkbox import StateCheckbox
 from tldw_chatbook.Widgets.status_line import set_status_line
+
+#: ADR-343 / TASK-34100.4.2 wording, shared with the other settings surfaces.
+STILL_ENCRYPTED_TOKEN_NOTE = "Saved API key is still encrypted — re-enter or clear it."
 
 
 class ServerSwitchModal(ModalScreen[Optional[dict]]):
@@ -61,6 +65,7 @@ class ServerSwitchModal(ModalScreen[Optional[dict]]):
         width: 1fr;
     }
     #server-switch-current,
+    #server-switch-token-note,
     #server-switch-status {
         height: auto;
         min-height: 1;
@@ -83,13 +88,19 @@ class ServerSwitchModal(ModalScreen[Optional[dict]]):
         current_server_label: str | None = None,
         current_base_url: str = "",
         current_auth_token: str = "",
+        saved_auth_token_encrypted: bool = False,
         **kwargs: Any,
     ) -> None:
         super().__init__(**kwargs)
         self._current_source = (current_source or "local").strip().lower()
         self._current_server_label = (current_server_label or "").strip()
         self._initial_base_url = current_base_url or ""
-        self._initial_auth_token = current_auth_token or ""
+        # TASK-34100.4.1: the token field never holds `enc:` ciphertext,
+        # whoever builds the modal -- Test sends the field as X-API-KEY and
+        # Activate saves it.
+        encrypted = is_encrypted_config_value(current_auth_token)
+        self._initial_auth_token = "" if encrypted else (current_auth_token or "")
+        self._saved_auth_token_encrypted = saved_auth_token_encrypted or encrypted
 
     def compose(self) -> ComposeResult:
         if self._current_source == "server" and self._current_server_label:
@@ -119,6 +130,12 @@ class ServerSwitchModal(ModalScreen[Optional[dict]]):
                     placeholder="X-API-KEY value",
                     password=True,
                     id="server-switch-token",
+                )
+            if self._saved_auth_token_encrypted:
+                yield Static(
+                    STILL_ENCRYPTED_TOKEN_NOTE,
+                    id="server-switch-token-note",
+                    markup=False,
                 )
             yield StateCheckbox(
                 "Set up manual sync (server can read synced data)",

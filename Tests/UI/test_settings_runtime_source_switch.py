@@ -4,9 +4,10 @@ import asyncio
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
+import httpx
 import pytest
 from textual.app import App
-from textual.widgets import Button
+from textual.widgets import Button, Input, Static
 
 from tldw_chatbook.Sync_Interop.sync_state import SyncV2EnrollmentError
 from tldw_chatbook.UI.Screens import settings_screen
@@ -235,3 +236,204 @@ def test_manual_sync_action_only_offers_supported_operations(status, expected_ti
         dialog = app.push_screen.call_args.args[0]
         assert dialog.title == expected_title
         assert "adoption conflicts" in dialog.message
+
+
+# --- TASK-34100.4.1 review r2, item 1: the modal never holds `enc:` ----------
+#
+# Settings ▸ Overview ▸ Switch Source / Server prefilled the masked API-token
+# field with the raw `[tldw_api] auth_token`. With a still-encrypted saved
+# token the field looked configured, Test Connection sent the ciphertext as
+# `X-API-KEY`, and Activate saved it back. The value is read in
+# settings_screen.py and sent by server_switch_modal.py, so the AC#3 static
+# check (per module) cannot see this path; these tests pin it.
+
+_STILL_ENCRYPTED_TOKEN_COPY = "Saved API key is still encrypted — re-enter or clear it."
+_FAKE_TOKEN = "tldw-fake-token-for-tests"
+
+
+def _encrypted_fake_token() -> str:
+    from tldw_chatbook.Utils.config_encryption import ConfigEncryption
+
+    return ConfigEncryption().encrypt_value(_FAKE_TOKEN, "stranded-master-pw")
+
+
+def _switch_screen_self(auth_token: str) -> SimpleNamespace:
+    pushed: list = []
+    app = SimpleNamespace(
+        app_config={
+            "COMPREHENSIVE_CONFIG_RAW": {
+                "tldw_api": {
+                    "base_url": "http://127.0.0.1:9",
+                    "auth_token": auth_token,
+                }
+            }
+        },
+        push_screen=lambda screen, callback=None: pushed.append(screen),
+    )
+    return SimpleNamespace(
+        app_instance=app,
+        app=app,
+        pushed=pushed,
+        _runtime_source_state=lambda: SimpleNamespace(
+            active_source="local",
+            last_known_server_label="",
+            active_server_id="",
+        ),
+        _handle_runtime_source_switch_result=lambda result: None,
+    )
+
+
+def _open_switch_modal(auth_token: str) -> ServerSwitchModal:
+    fake = _switch_screen_self(auth_token)
+    SettingsScreen.handle_switch_runtime_source(fake, MagicMock())
+    (modal,) = fake.pushed
+    return modal
+
+
+def test_switch_modal_is_not_handed_a_still_encrypted_saved_token(monkeypatch):
+    from tldw_chatbook.Widgets.Settings_Widgets import server_switch_modal
+
+    handed: list[dict] = []
+
+    class _RecordingModal:
+        def __init__(self, **kwargs):
+            handed.append(kwargs)
+
+    monkeypatch.setattr(server_switch_modal, "ServerSwitchModal", _RecordingModal)
+    ciphertext = _encrypted_fake_token()
+    assert ciphertext.startswith("enc:")
+
+    SettingsScreen.handle_switch_runtime_source(
+        _switch_screen_self(ciphertext), MagicMock()
+    )
+
+    (kwargs,) = handed
+    assert not any("enc:" in str(value) for value in kwargs.values())
+    assert kwargs["current_auth_token"] == ""
+    assert kwargs["saved_auth_token_encrypted"] is True
+
+
+def test_switch_modal_is_handed_a_plain_saved_token_unchanged(monkeypatch):
+    from tldw_chatbook.Widgets.Settings_Widgets import server_switch_modal
+
+    handed: list[dict] = []
+
+    class _RecordingModal:
+        def __init__(self, **kwargs):
+            handed.append(kwargs)
+
+    monkeypatch.setattr(server_switch_modal, "ServerSwitchModal", _RecordingModal)
+
+    SettingsScreen.handle_switch_runtime_source(
+        _switch_screen_self(_FAKE_TOKEN), MagicMock()
+    )
+
+    (kwargs,) = handed
+    assert kwargs["current_auth_token"] == _FAKE_TOKEN
+    assert kwargs.get("saved_auth_token_encrypted", False) is False
+
+
+def _record_switch_modal_requests(monkeypatch) -> list[httpx.Request]:
+    """Route the modal's Test Connection through a recording transport.
+
+    The egress pre-check is bypassed so the request is captured: on this base
+    `origin_set(origin_of(url))` raises AttributeError for every URL, so the
+    real Test sends nothing at all (filed separately).
+    """
+    from tldw_chatbook.Widgets.Settings_Widgets import server_switch_modal
+
+    sent: list[httpx.Request] = []
+
+    def _handler(request: httpx.Request) -> httpx.Response:
+        sent.append(request)
+        return httpx.Response(200 if request.method == "GET" else 422)
+
+    class _RecordingClient(httpx.AsyncClient):
+        def __init__(self, *args, **kwargs):
+            kwargs["transport"] = httpx.MockTransport(_handler)
+            super().__init__(*args, **kwargs)
+
+    async def _allow(*_args, **_kwargs):
+        return None
+
+    monkeypatch.setattr(
+        server_switch_modal,
+        "httpx",
+        SimpleNamespace(AsyncClient=_RecordingClient, HTTPError=httpx.HTTPError),
+    )
+    monkeypatch.setattr(server_switch_modal, "origin_set", lambda *_a: frozenset())
+    monkeypatch.setattr(server_switch_modal, "check_url_or_raise_async", _allow)
+    return sent
+
+
+async def _press_test_and_activate(modal: ServerSwitchModal) -> tuple[str, dict]:
+    app = App()
+    decisions: list = []
+    async with app.run_test(size=(120, 40)) as pilot:
+        await app.push_screen(modal, decisions.append)
+        await pilot.pause()
+        modal.handle_test_pressed(MagicMock())
+        await app.workers.wait_for_complete()
+        await pilot.pause()
+        token_value = modal.query_one("#server-switch-token", Input).value
+        modal.handle_activate_pressed(MagicMock())
+        await pilot.pause()
+    return token_value, decisions[0]
+
+
+@pytest.mark.asyncio
+async def test_switch_modal_never_sends_or_saves_a_still_encrypted_token(monkeypatch):
+    sent = _record_switch_modal_requests(monkeypatch)
+    modal = _open_switch_modal(_encrypted_fake_token())
+
+    token_value, decision = await _press_test_and_activate(modal)
+
+    assert sent, "Test Connection made no request; the recorder saw nothing"
+    for request in sent:
+        assert not any("enc:" in value for value in request.headers.values())
+        assert "x-api-key" not in request.headers
+    assert decision["auth_token"] == ""
+    assert token_value == ""
+
+
+@pytest.mark.asyncio
+async def test_switch_modal_shows_the_still_encrypted_copy_by_the_token_field():
+    app = App()
+    modal = _open_switch_modal(_encrypted_fake_token())
+    async with app.run_test(size=(120, 40)) as pilot:
+        await app.push_screen(modal)
+        await pilot.pause()
+        note = modal.query_one("#server-switch-token-note", Static)
+        assert str(note.render()) == _STILL_ENCRYPTED_TOKEN_COPY
+        assert modal.query_one("#server-switch-token", Input).value == ""
+
+
+@pytest.mark.asyncio
+async def test_switch_modal_constructed_with_ciphertext_still_holds_none():
+    app = App()
+    modal = ServerSwitchModal(
+        current_base_url="http://127.0.0.1:9",
+        current_auth_token=_encrypted_fake_token(),
+    )
+    async with app.run_test(size=(120, 40)) as pilot:
+        await app.push_screen(modal)
+        await pilot.pause()
+        assert modal.query_one("#server-switch-token", Input).value == ""
+        assert modal.query("#server-switch-token-note")
+
+
+@pytest.mark.asyncio
+async def test_switch_modal_sends_a_plain_saved_token_as_x_api_key(monkeypatch):
+    # Control: the recorder does see the header, so the encrypted case's
+    # "no X-API-KEY" is not vacuous. No still-encrypted note for a plain token.
+    sent = _record_switch_modal_requests(monkeypatch)
+    modal = _open_switch_modal(_FAKE_TOKEN)
+
+    token_value, decision = await _press_test_and_activate(modal)
+
+    assert token_value == _FAKE_TOKEN
+    assert [r.headers.get("x-api-key") for r in sent if r.method == "POST"] == [
+        _FAKE_TOKEN
+    ]
+    assert decision["auth_token"] == _FAKE_TOKEN
+    assert not modal.query("#server-switch-token-note")

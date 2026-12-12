@@ -264,7 +264,7 @@ details. **Where changes happen** explains which destination owns each change.
 
 | Button | What it does |
 |---|---|
-| **Switch Source / Server** | Opens **Switch Runtime Source** with the server URL, masked API token, and connection and activation controls. **Set up manual sync (server can read synced data)** starts unchecked. Check it in the Default workspace to enroll with a compatible server when you choose **Activate Server**. Setup sends no Notes or Chat content. |
+| **Switch Source / Server** | Opens **Switch Runtime Source** with the server URL, masked API token, and connection and activation controls. **Set up manual sync (server can read synced data)** starts unchecked. Check it in the Default workspace to enroll with a compatible server when you choose **Activate Server**. Setup sends no Notes or Chat content. A saved token that is still encrypted is never filled in or sent: the token field starts empty with "Saved API key is still encrypted — re-enter or clear it." under it. Enter the token again, or leave the field empty and choose **Activate Server** to clear it. |
 | **Preview manual sync** | Shows the local enrollment and pending outgoing changes. It requires an active server and an enrolled sync profile. |
 | **Run manual sync** | Applies changes after confirmation on supported profiles. Profiles enrolled through this dialog support Preview. Compatible servers also offer **Prepare Notes organization** for enrollment and adoption review. |
 

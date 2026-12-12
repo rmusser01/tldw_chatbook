@@ -245,10 +245,12 @@ from ...config import (
     get_cli_setting,
     get_runtime_config_generation,
     get_runtime_config_snapshot,
+    is_encrypted_config_value,
     load_settings,
     provider_settings_for_key,
     run_if_runtime_config_generation_current,
     save_settings_to_cli_config,
+    without_ciphertext,
 )
 from tldw_chatbook.Chat.console_capture_policy import (
     apply_console_capture_settings,
@@ -26741,6 +26743,9 @@ class SettingsScreen(BaseAppScreen):
         api_config = (
             raw_config.get("tldw_api", {}) if isinstance(raw_config, dict) else {}
         )
+        # TASK-34100.4.1: never prefill a still-encrypted token; Test would
+        # send it as X-API-KEY and Activate would save it back.
+        saved_token = api_config.get("auth_token")
         modal = ServerSwitchModal(
             current_source=str(getattr(state, "active_source", "local") or "local"),
             current_server_label=str(
@@ -26749,7 +26754,8 @@ class SettingsScreen(BaseAppScreen):
                 or ""
             ),
             current_base_url=str(api_config.get("base_url") or ""),
-            current_auth_token=str(api_config.get("auth_token") or ""),
+            current_auth_token=str(without_ciphertext(saved_token, "") or ""),
+            saved_auth_token_encrypted=is_encrypted_config_value(saved_token),
         )
         self.app.push_screen(modal, self._handle_runtime_source_switch_result)
 
