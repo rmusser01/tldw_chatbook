@@ -11813,13 +11813,16 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
             with batch:
                 prior_rows = self._loaded_items
                 pane: ArticleListPane | None = None
-                prior_authority = self._items_search_results_authoritative
 
                 async def rollback(live_pane: ArticleListPane) -> None:
-                    # The old rows go back, but not authority the screen has
-                    # revoked since: a term typed during the await (TASK-45982).
+                    # The old rows go back, but not authority revoked during
+                    # the await: by the screen for a new term, or by the pane
+                    # itself on the keystroke before the screen hears of it
+                    # (TASK-45982).
                     live_pane.search_results_authoritative = (
-                        prior_authority and self._items_search_results_authoritative
+                        prior_authority
+                        and self._items_search_results_authoritative
+                        and live_pane.search_results_authoritative
                     )
                     await live_pane.apply_page_items(prior_rows, focus_first=False)
 

@@ -899,6 +899,77 @@ async def test_a_whitespace_or_case_only_search_edit_keeps_the_committed_results
 
 
 @pytest.mark.asyncio
+async def test_a_rollback_before_the_keystrokes_filter_message_keeps_the_pane_reset():
+    """TASK-45982 review: a rollback keeps the reset the pane made on a keystroke.
+
+    `ArticleListPane.on_input_changed` drops authority at once and queues
+    `ItemsFilterChanged`; the screen drops its own only when that message
+    is handled. A refresh rolled back in between used to restore authority
+    from the screen's not-yet-updated flag. The refresh is cancelled and the
+    keystroke delivered with no await between them, so its rollback runs
+    before the screen handles the message.
+    """
+    controller = AsyncMock()
+    controller.list_reader_items_page.return_value = _page(
+        [4, 3, 2], high_water=4, snapshot_count=3
+    )
+
+    async with _open_screen(controller) as (screen, pilot):
+        assert await screen._replace_items_snapshot(reason="initial") is True
+        pane = screen.query_one("#watchlists-items-pane", ArticleListPane)
+        search = pane.query_one("#items-search-input", Input)
+        real_apply = pane.apply_page_items
+        presenting = asyncio.Event()
+        release = asyncio.Event()
+        at_rollback: list[tuple[bool, bool]] = []
+
+        async def held_apply(items, *, focus_first=False):
+            if not presenting.is_set():
+                presenting.set()
+                await release.wait()
+            else:
+                at_rollback.append(
+                    (
+                        screen._items_search_results_authoritative,
+                        pane.search_results_authoritative,
+                    )
+                )
+            await real_apply(items, focus_first=focus_first)
+
+        pane.apply_page_items = held_apply
+        controller.list_reader_items_page.return_value = _page(
+            [5, 4, 3, 2], high_water=5, snapshot_count=4
+        )
+        try:
+            screen.post_message(RefreshItemsRequested())
+            await _wait_until(pilot, presenting.is_set)
+            refresh = next(
+                worker
+                for worker in list(screen.workers)
+                if worker.node is screen
+                and worker.group == "wc_items"
+                and not worker.is_finished
+            )
+            refresh.cancel()
+            with search.prevent(Input.Changed):
+                search.value = "Item 3"
+            pane.on_input_changed(Input.Changed(search, "Item 3"))
+            await _wait_until(pilot, lambda: bool(at_rollback))
+        finally:
+            release.set()
+
+        screen_authority, pane_authority = at_rollback[0]
+        assert screen_authority is True, (
+            "forced order: the rollback ran before the screen handled the keystroke"
+        )
+        assert pane_authority is False, (
+            "the rollback must keep the pane's reset for the typed term"
+        )
+        await _wait_until(pilot, lambda: screen._items_search_query == "Item 3")
+        await _wait_until(pilot, lambda: not screen._items_page_loading)
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("status_filter", "search", "reason"),
     [("unread", "", "filter"), ("all", "needle", "search")],
