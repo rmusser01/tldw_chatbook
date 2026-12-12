@@ -180,8 +180,9 @@ class _NoteFileNamer:
             translation); the caller closes it.
 
         Raises:
-            FileExistsError: ``_MAX_NOTE_FILE_NAME_ATTEMPTS`` names in a row
-                already existed on disk. The message carries no path, since
+            FileExistsError: ``_MAX_NOTE_FILE_NAME_ATTEMPTS`` of the names
+                this call tried already existed on disk (counted over the
+                whole call, never reset). The message carries no path, since
                 a path holds the note's title.
         """
         stem = sanitize_filename(title)
