@@ -3055,8 +3055,9 @@ raising the run's wall limit does not extend theirs.
 
 **Response-rule checks are not charged to the run.** After a run, a
 response rule that needs the judge model is checked only when the run
-still has 30 seconds and, unless the token budget is 0, 73,728 tokens left.
-The judge's own tokens are not counted against the budget. See
+still has 30 seconds and, unless the token budget is 0, 73,728 tokens left,
+and no other limit has run out. The judge's own tokens are not counted
+against the budget. See
 [Response rules](../../../backlog/docs/console-response-rules.md).
 
 **The token budget counts what a turn cost, not what it sent.** When your

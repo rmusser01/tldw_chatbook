@@ -60,11 +60,12 @@ MAX_JUDGE_FRAMING_TOKENS = 4096
 #: TASK-42910: the most tokens one judge request can ask for, so a run with a
 #: finite token balance can admit one before it starts. A token covers at
 #: least one byte of text, so the input's bytes bound its tokens. The output
-#: cap sent to the provider is at most MAX_HELPER_OUTPUT_TOKENS: the judge
-#: request goes out with no thinking settings (ResponseRuleEvaluator._batch),
-#: because an Anthropic thinking budget at or above the cap makes the adapter
-#: raise max_tokens to the budget plus 1,024 (33,792 at "max"). This bounds the
-#: request, not a provider that bills hidden reasoning outside its output cap.
+#: cap sent to the provider is at most MAX_HELPER_OUTPUT_TOKENS: on Anthropic
+#: the judge sends thinking "off" (ResponseRuleEvaluator._batch), because a
+#: thinking budget at or above the cap makes the adapter raise max_tokens to
+#: the budget plus 1,024 (33,792 at "max"); no other adapter raises the cap.
+#: This bounds the request, not a provider that bills hidden reasoning
+#: outside its output cap.
 MAX_JUDGE_CALL_TOKENS = (
     MAX_JUDGE_INPUT_BYTES + MAX_JUDGE_FRAMING_TOKENS + MAX_HELPER_OUTPUT_TOKENS
 )

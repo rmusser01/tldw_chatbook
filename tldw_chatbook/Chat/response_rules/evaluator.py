@@ -247,11 +247,17 @@ class ResponseRuleEvaluator:
             "For literal detectors evaluate applicability only; the host evaluates the predicate."
         )
         try:
-            # TASK-42910: no thinking settings, so no adapter raises the output
-            # cap above MAX_HELPER_OUTPUT_TOKENS and MAX_JUDGE_CALL_TOKENS holds.
-            resolution = replace(
-                resolution, thinking_effort=None, thinking_budget_tokens=None
-            )
+            # TASK-42910: an Anthropic thinking budget at or above the judge's
+            # output cap makes the adapter raise max_tokens to budget + 1,024,
+            # which breaks MAX_JUDGE_CALL_TOKENS. Thinking "off" keeps the cap:
+            # the adapter disables thinking, or omits it on the families that
+            # cannot turn it off. This departs from ADR-311 (helpers inherit
+            # session thinking) for the judge only. Other providers keep the
+            # session's settings; none of their adapters raises the cap.
+            if resolution.execution_key == "anthropic":
+                resolution = replace(
+                    resolution, thinking_effort="off", thinking_budget_tokens=None
+                )
             request = AuxiliaryCompletionRequest(
                 resolution,
                 (
