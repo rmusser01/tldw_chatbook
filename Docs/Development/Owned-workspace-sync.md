@@ -64,6 +64,12 @@ On a home advertising `research_workspace_studio_files_v2`, enable **Research St
 
 Each saved output carries one original up to 128 MiB. Studio deck JSON allows 4 MiB for structure and text. The complete encoded file including media must fit the same 128 MiB limit. Chatbook copies the original into WorkspaceDB and can save a copy to an existing local folder even while offline. Open received files only if you trust their source. The server resolves its stored audio and generated video and image outputs under the owner account. Native structured presentations export the referenced version as JSON with slide text, speaker notes, images and narration. The saved Studio rendering travels alongside it. Generator jobs, specialist IDs and external asset references stay with their owner.
 
+### Editable projects
+
+A Studio JSON presentation is [editable in both products](../User_Guide/research_workspace.md#editable-presentation-projects) under the existing file selection. The first workspace edit of a generated card takes its pinned slide version as the starting point. The project keeps the same card identity, source links and any separate card text. The server retains the original Slides record, its history and output library. The server allows changes to drafts only. Reopen a stale project before saving. Concurrent changes across devices go to review as whole presentations, including their media.
+
+[Decision](../../backlog/decisions/386-editable-studio-presentations.md) · [Paired project verification](../../Tests/Sync_Interop/test_research_studio_project_live.py)
+
 [Link media in Chatbook](../User_Guide/research_workspace.md#images-and-narration-on-individual-slides) or save a version with linked media in server Slides. Each slide can have up to ten PNG, JPEG, WebP or GIF images of up to 5 MiB each and one narration of up to 50 MiB in any audio overview format. The deck stores shared bytes once. A change transfers a complete new revision. Ensure both products support [linked decks](../../backlog/decisions/385-studio-linked-presentations.md) before syncing them.
 
 Missing originals, inconsistent media links, unsupported formats and unresolved source links can prevent transfer of the affected item. Check the original and sync Media and workspace sources first. After a connection failure, run Studio sync again. A stale or incomplete file cannot replace a saved revision.
