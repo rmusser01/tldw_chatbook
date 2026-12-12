@@ -694,6 +694,9 @@ from tldw_chatbook.Backup_Recovery.control_records import admission_authority
 plane=plane();plane.approve_recovery_review(plane.capture_recovery_review())
 local=plane.local_service;local_store=local.store;client=local.client;delegate=local.runtime_delegate
 root=bootstrap.default_bootstrap_root();authority=admission_authority(root)
+# 3a6f692a46: every MCP dispatch imports Agents.mcp_tool_provider, whose
+# RAG_Search import admits startup again; import it before closing the lease.
+import tldw_chatbook.Agents.mcp_tool_provider
 startup=storage._startups.pop((os.getpid(),str(root)),None)
 if startup is not None:startup.close()
 route=sys.argv[1]
