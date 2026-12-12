@@ -843,6 +843,8 @@ async def test_j_skips_items_hidden_by_a_filter_and_does_not_mark_them_read():
     bucket) and the user would have no way to know it happened for an item
     they never saw.
     """
+    import asyncio
+
     from Tests.UI.test_destination_shells import DestinationHarness
     from Tests.UI.app_factory import _build_test_app
     from tldw_chatbook.Subscriptions.item_persist import persist_subscription_item
@@ -876,77 +878,105 @@ async def test_j_skips_items_hidden_by_a_filter_and_does_not_mark_them_read():
         screen, pane = await _mount_items_screen(pilot, host)
         content_pane = screen.query_one("#watchlists-content-pane", ContentPane)
 
-        # TASK-45973: since 1c095a91c6 (2026-08-13) a published page is
-        # search-authoritative, so setting `search_query` behind the box's
-        # back no longer filters it; typing does (`on_input_changed` drops
-        # the authority for the instant pre-filter) and the debounced
-        # corpus-wide reload then republishes. Type, and let that settle:
-        # the reload's commit clears `_items_page_loading` as it restores the
-        # authority. Authority alone is not a settle signal, because
-        # `_supersede_items_query_intent` re-seeds the pane with the previous
-        # page's authority while the reload is still pending.
-        pane.query_one("#items-search-input", Input).value = "Keep"
-        for _ in range(100):
-            await pilot.pause(0.05)
-            if (
-                screen._items_search_query == "Keep"
-                and not screen._items_page_loading
-                and pane.search_results_authoritative
-            ):
-                break
-        await pilot.pause(0.3)
+        # TASK-45973: `j` must be pressed while the debounced search reload
+        # is still pending, so the reload is held back here. That window
+        # (typed, reload not yet committed) is the only one in which what the
+        # pane renders and the screen's `_loaded_items` differ. Once the
+        # reload commits, the backend search has dropped 'Hide me' from both,
+        # and a `j` that walked `_loaded_items` would pass as well.
+        reload_gate = asyncio.Event()
+        reload_requested = asyncio.Event()
+        real_list_page = screen._controller.list_reader_items_page
 
-        displayed = pane.displayed_items()
-        assert {item["title"] for item in displayed} == {"Keep alpha", "Keep beta"}, (
-            "the search filter must hide 'Hide me' from the displayed sequence"
-        )
-        assert len(displayed) == 2
+        async def held_list_page(**kwargs):
+            reload_requested.set()
+            await reload_gate.wait()
+            return await real_list_page(**kwargs)
 
-        pane.select_and_reveal(displayed[0])
-        await pilot.pause(0.3)
-        assert screen._selected_content_item["id"] == displayed[0]["id"]
+        screen._controller.list_reader_items_page = held_list_page
+        try:
+            # Since 1c095a91c6 (2026-08-13) a published page is
+            # search-authoritative, so setting `search_query` behind the
+            # box's back no longer filters it. Typing does:
+            # `on_input_changed` drops the authority for the instant
+            # pre-filter, and the screen arms the debounced reload.
+            pane.query_one("#items-search-input", Input).value = "Keep"
+            for _ in range(100):
+                await pilot.pause(0.05)
+                if screen._items_search_query == "Keep" and reload_requested.is_set():
+                    break
+            assert reload_requested.is_set(), "typing must request the search reload"
+            assert "Hide me" in {row["title"] for row in screen._loaded_items}, (
+                "the precondition: with the reload held, the screen still holds "
+                "the unfiltered page, so `_loaded_items` and the rendered rows "
+                "differ"
+            )
 
-        await pilot.press("j")
-        await pilot.pause(0.3)
+            # TASK-45982: red here until it is fixed. The screen re-seeds the
+            # pane with the previous page's search authority while the reload
+            # is pending (`_supersede_items_query_intent`), so the pane shows
+            # the unfiltered page, 'Hide me' included, as the search result.
+            displayed = pane.displayed_items()
+            assert {item["title"] for item in displayed} == {"Keep alpha", "Keep beta"}, (
+                "the search filter must hide 'Hide me' from the displayed sequence"
+            )
+            assert len(displayed) == 2
 
-        assert screen._selected_content_item["id"] == displayed[1]["id"], (
-            "j must move to the next VISIBLE item, skipping the one the "
-            "filter hides entirely"
-        )
-        body = content_pane.query_one("#content-body", Static)
-        assert displayed[1]["title"] in str(body.renderable)
+            pane.select_and_reveal(displayed[0])
+            await pilot.pause(0.3)
+            assert screen._selected_content_item["id"] == displayed[0]["id"]
 
-        # The filtered-out item must never have been opened, and therefore
-        # never marked read.
-        #
-        # The id comes from the seed, not from `screen._loaded_items`
-        # (task-15463). A non-blank search is part of the QUERY, not a
-        # client-side filter -- `_load_items` re-reads with `search="Keep"`
-        # and rewrites `_loaded_items` with just the matches -- so reading
-        # the hidden item's id out of screen state only ever worked while
-        # that reload had not landed within the pause above. Caching the
-        # `SubscriptionsDB` instance made the reload land in time and the
-        # lookup raised `StopIteration`. The seeded id is the same row, with
-        # no dependence on when a background load finishes, and it keeps the
-        # assertion honest in the failure case too: an id read back from the
-        # `new` bucket would vanish exactly when the bug being guarded
-        # against occurred.
-        hidden_raw_id = seeded_ids["Hide me"]
-        reviewed_raw_ids = {
-            row["id"] for row in db.get_new_items(status="reviewed", limit=10)
-        }
-        assert hidden_raw_id not in reviewed_raw_ids, (
-            "j must never open -- and therefore never mark read -- an item "
-            "hidden by the active filter"
-        )
-        # Positive half, so a wrong/absent id cannot make the check above
-        # pass vacuously: the row is real and still sitting unread.
-        unread_raw_ids = {row["id"] for row in db.get_new_items(status="new", limit=10)}
-        assert hidden_raw_id in unread_raw_ids, (
-            "the hidden item must still be in the unread bucket -- if this "
-            "id does not name a real, still-new row, the assertion above "
-            "proves nothing"
-        )
+            await pilot.press("j")
+            await pilot.pause(0.3)
+
+            assert screen._selected_content_item["id"] == displayed[1]["id"], (
+                "j must move to the next VISIBLE item, skipping the one the "
+                "filter hides entirely"
+            )
+            body = content_pane.query_one("#content-body", Static)
+            assert displayed[1]["title"] in str(body.renderable)
+
+            # The filtered-out item must never have been opened, and therefore
+            # never marked read.
+            #
+            # The id comes from the seed, not from `screen._loaded_items`
+            # (task-15463). A non-blank search is part of the QUERY, not a
+            # client-side filter -- `_load_items` re-reads with `search="Keep"`
+            # and rewrites `_loaded_items` with just the matches -- so reading
+            # the hidden item's id out of screen state only ever worked while
+            # that reload had not landed within the pause above. Caching the
+            # `SubscriptionsDB` instance made the reload land in time and the
+            # lookup raised `StopIteration`. The seeded id is the same row, with
+            # no dependence on when a background load finishes, and it keeps the
+            # assertion honest in the failure case too: an id read back from the
+            # `new` bucket would vanish exactly when the bug being guarded
+            # against occurred.
+            hidden_raw_id = seeded_ids["Hide me"]
+            reviewed_raw_ids = {
+                row["id"] for row in db.get_new_items(status="reviewed", limit=10)
+            }
+            assert hidden_raw_id not in reviewed_raw_ids, (
+                "j must never open -- and therefore never mark read -- an item "
+                "hidden by the active filter"
+            )
+            # Positive half, so a wrong/absent id cannot make the check above
+            # pass vacuously: the row is real and still sitting unread.
+            unread_raw_ids = {
+                row["id"] for row in db.get_new_items(status="new", limit=10)
+            }
+            assert hidden_raw_id in unread_raw_ids, (
+                "the hidden item must still be in the unread bucket -- if this "
+                "id does not name a real, still-new row, the assertion above "
+                "proves nothing"
+            )
+        finally:
+            # Let the held reload finish before teardown, so no load is left
+            # in flight when the app's owners retire.
+            reload_gate.set()
+            for _ in range(100):
+                if not screen._items_page_loading:
+                    break
+                await pilot.pause(0.05)
 
 
 @pytest.mark.asyncio
