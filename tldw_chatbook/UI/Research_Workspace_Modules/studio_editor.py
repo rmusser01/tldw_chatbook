@@ -7,7 +7,7 @@ from collections.abc import Callable
 from functools import partial
 import json
 import sqlite3
-from typing import Any
+from typing import Any, Literal
 
 from loguru import logger
 from textual import on, work
@@ -35,6 +35,7 @@ from ...Utils.input_validation import strict_json_loads
 from ...Widgets.confirmation_dialog import ConfirmationDialog
 from ...Widgets.modal_dismissal import SafeModalDismissMixin
 from ...Workspaces.research_studio import ResearchStudioStore, StudioArtifact
+from .studio_history import PresentationHistory
 from .studio_slide_media import MediaChoice, SlideFields, SlideMedia
 
 
@@ -67,6 +68,7 @@ class StudioEditor(SafeModalDismissMixin, ModalScreen[str | None]):
             else None
         )
         self._slide_fields = SlideFields() if self._media else None
+        self._history = PresentationHistory() if self._media else None
         self._project_result: str | None = None
         self._source_ids = saved.source_ids if saved else ()
         self._metadata = saved.metadata if saved else {}
@@ -93,8 +95,10 @@ class StudioEditor(SafeModalDismissMixin, ModalScreen[str | None]):
             )
             if self._slide_fields:
                 yield self._slide_fields
+            if self._history:
+                yield self._history
             with VerticalScroll(id="research-studio-fields"):
-                with Horizontal(classes="h-1"):
+                with Horizontal(classes="research-studio-toolbar h-1"):
                     yield Select(
                         [(label, kind) for kind, label in OUTPUT_LABELS.items()],
                         value=saved.artifact_type if saved else "summary",
@@ -109,6 +113,10 @@ class StudioEditor(SafeModalDismissMixin, ModalScreen[str | None]):
                             "Generate draft",
                             id="research-studio-generate",
                             compact=True,
+                        )
+                    elif self._history:
+                        yield Button(
+                            "Versions", id="research-studio-versions", compact=True
                         )
                 yield Static(
                     self._sources(), id="research-studio-sources", markup=False
@@ -185,6 +193,12 @@ class StudioEditor(SafeModalDismissMixin, ModalScreen[str | None]):
                     )
                 yield Button("Cancel", id="research-studio-cancel")
                 yield Button("Save", id="research-studio-save", variant="primary")
+                if self._history:
+                    restore = Button(
+                        "Restore…", id="research-studio-restore", variant="primary"
+                    )
+                    restore.display = False
+                    yield restore
 
     def on_mount(self) -> None:
         self.query_one("#research-studio-study").display = bool(self._initial[2])
@@ -258,6 +272,7 @@ class StudioEditor(SafeModalDismissMixin, ModalScreen[str | None]):
                     workspace_id,
                     saved.id,
                     expected_version=saved.version,
+                    current_only=True,
                 )
             if not self._current():
                 return
@@ -289,6 +304,7 @@ class StudioEditor(SafeModalDismissMixin, ModalScreen[str | None]):
             self._media.show_project(project, index)
             self._set_busy(False, "Presentation saved." if self._project_result else "")
 
+    @on(Button.Pressed, "#research-studio-versions")
     @on(Button.Pressed, "#research-studio-slide-edit")
     @on(Button.Pressed, "#research-studio-slide-add")
     @on(Button.Pressed, "#research-studio-slide-up")
@@ -298,8 +314,7 @@ class StudioEditor(SafeModalDismissMixin, ModalScreen[str | None]):
         """Capture the current slide and version before any confirmation or write."""
         if self._busy or not self._media or not self._saved or not self._current():
             return
-        index = self._media.slide
-        if index is None or not self._slide_fields or self._slide_fields.display:
+        if not self._slide_fields or self._slide_fields.display:
             return
         if self.query_one("#research-studio-import", Input).value:
             self._set_busy(
@@ -313,9 +328,16 @@ class StudioEditor(SafeModalDismissMixin, ModalScreen[str | None]):
             return
         project = DeckProject(self._store, self._capture.ref.workspace_id, self._saved)
         action = event.button.id
+        if action == "research-studio-versions":
+            self._set_busy(True, "Reading presentation versions…")
+            self._load_history(project)
+            return
+        index = self._media.slide
+        if index is None:
+            return
         if action == "research-studio-slide-edit":
             self._slide_fields.begin(self._media, index)
-            self._show_slide_fields(True)
+            self._show_project_view("slide")
         elif action == "research-studio-slide-add":
             self._change_slide(partial(project.insert, index + 1), index + 1)
         elif action == "research-studio-slide-remove":
@@ -337,26 +359,123 @@ class StudioEditor(SafeModalDismissMixin, ModalScreen[str | None]):
             target = index + (1 if action == "research-studio-slide-down" else -1)
             self._change_slide(partial(project.move, index, target), target)
 
-    def _show_slide_fields(self, editing: bool) -> None:
-        if not self._slide_fields:
+    @on(Select.Changed, "#research-studio-version")
+    def preview_version(self, event: Select.Changed) -> None:
+        """Invalidate the previous restore target before reading a different save."""
+        history = self._history
+        if (
+            self._busy
+            or not history
+            or not history.display
+            or not self._saved
+            or not isinstance(event.value, int)
+            or event.value != history.picker.value
+            or not self._current()
+        ):
             return
-        self._slide_fields.display = editing
-        self.query_one("#research-studio-fields").display = not editing
-        self.query_one("#research-studio-remove").display = not editing
-        self.query_one("#research-studio-heading", Static).update(
-            f"Edit slide {self._slide_fields.index + 1}"
-            if editing
-            else "Edit Studio output"
+        history.clear_preview()
+        self.query_one("#research-studio-restore").disabled = True
+        self._set_busy(True, "Reading presentation…")
+        project = DeckProject(self._store, self._capture.ref.workspace_id, self._saved)
+        self._load_history(project, event.value)
+
+    @work(group="studio-history", exclusive=True)
+    async def _load_history(
+        self, project: DeckProject, number: int | None = None
+    ) -> None:
+        history = self._history
+        if not history or not self._media or not self._current():
+            return
+        restore = self.query_one("#research-studio-restore", Button)
+        try:
+            if number is None:
+                versions = await asyncio.to_thread(project.versions)
+                if not restore.is_attached or not self._current():
+                    return
+                history.begin(versions, self._media.project_title, self._media.slides)
+                self._show_project_view("history")
+            else:
+                preview = await asyncio.to_thread(project.read, number)
+                if not restore.is_attached or not self._current():
+                    return
+                history.show_version(number, preview["title"], preview["slides"])
+        except (ValueError, OSError, sqlite3.Error, RuntimeError):
+            if restore.is_attached and self._current():
+                self._set_busy(
+                    False, "Could not read history. Reopen the latest version."
+                )
+            return
+        restore.disabled = history.restore_target is None
+        self._set_busy(False, "")
+        history.picker.focus()
+
+    @on(Button.Pressed, "#research-studio-restore")
+    def restore_version(self) -> None:
+        """Pin the card revision and previewed version before asking to restore."""
+        history = self._history
+        if (
+            self._busy
+            or not history
+            or not history.display
+            or not self._saved
+            or not self._current()
+        ):
+            return
+        number = history.restore_target
+        if number is None:
+            return
+        project = DeckProject(self._store, self._capture.ref.workspace_id, self._saved)
+
+        def confirmed(accepted: bool | None) -> None:
+            if (
+                accepted
+                and not self._busy
+                and self._current()
+                and history.restore_target == number
+            ):
+                self._change_slide(partial(project.restore, number), 0)
+
+        self.app.push_screen(
+            ConfirmationDialog(
+                f"Restore version {number}?",
+                "Save these slides, notes, images and narration as the current presentation? "
+                "All saved versions and your unsaved card edits will remain.",
+                confirm_label="Restore",
+            ),
+            callback=confirmed,
         )
+
+    def _show_project_view(self, view: Literal["card", "slide", "history"]) -> None:
+        if not self._slide_fields or not self._history:
+            return
+        editing = view == "slide"
+        browsing = view == "history"
+        leaving_history = self._history.display and not browsing
+        if leaving_history:
+            self._history.clear_preview()
+        self._slide_fields.display = editing
+        self._history.display = browsing
+        self.query_one("#research-studio-fields").display = view == "card"
+        self.query_one("#research-studio-remove").display = view == "card"
+        self.query_one("#research-studio-restore").display = browsing
+        self.query_one("#research-studio-save").display = not browsing
+        heading, cancel = {
+            "card": (
+                "Edit Studio output",
+                "Close" if self._project_result else "Cancel",
+            ),
+            "slide": (f"Edit slide {self._slide_fields.index + 1}", "Cancel"),
+            "history": ("Presentation versions", "Back"),
+        }[view]
+        self.query_one("#research-studio-heading", Static).update(heading)
         self.query_one("#research-studio-save", Button).label = (
             "Save slide" if editing else "Save"
         )
-        self.query_one("#research-studio-cancel", Button).label = (
-            "Cancel" if editing or not self._project_result else "Close"
-        )
+        self.query_one("#research-studio-cancel", Button).label = cancel
         self.query_one("#research-studio-status", Static).update("")
-        if not editing and not self._busy:
-            self.query_one("#research-studio-slide-edit").focus()
+        if view == "card" and not self._busy:
+            target = "versions" if leaving_history else "slide-edit"
+            self.query_one(f"#research-studio-{target}").focus()
 
     def _change_slide(
         self, operation: Callable[[], StudioArtifact], index: int
@@ -376,12 +495,13 @@ class StudioEditor(SafeModalDismissMixin, ModalScreen[str | None]):
             if self._current():
                 self._set_busy(
                     False,
-                    "Check the project title and slide text, or copy your edits and reopen the latest version.",
+                    "Could not restore this version. Check the size limit or reopen the latest version."
+                    if self._history and self._history.display
+                    else "Check the project title and slide text, or copy your edits and reopen the latest version.",
                 )
             return
         if self._current():
-            if self._slide_fields and self._slide_fields.display:
-                self._show_slide_fields(False)
+            self._show_project_view("card")
             self._project_committed(updated, index)
 
     @on(Button.Pressed, "#research-studio-media-link")
@@ -497,6 +617,8 @@ class StudioEditor(SafeModalDismissMixin, ModalScreen[str | None]):
         self._busy = busy
         if self._slide_fields:
             self._slide_fields.disabled = busy
+        if self._history:
+            self._history.disabled = busy
         self.query_one("#research-studio-fields").disabled = busy
         self.query_one("#research-studio-actions").disabled = busy
         self.query_one("#research-studio-status", Static).update(status)
@@ -567,7 +689,7 @@ class StudioEditor(SafeModalDismissMixin, ModalScreen[str | None]):
         if self._slide_fields and self._slide_fields.display and self._saved:
             fields = self._slide_fields
             if not fields.dirty:
-                self._show_slide_fields(False)
+                self._show_project_view("card")
                 return
             project = DeckProject(
                 self._store, self._capture.ref.workspace_id, self._saved
@@ -735,9 +857,12 @@ class StudioEditor(SafeModalDismissMixin, ModalScreen[str | None]):
     async def _perform_safe_cancel(self, *, source: str) -> None:
         if self._busy:
             return
+        if self._history and self._history.display:
+            self._show_project_view("card")
+            return
         if self._slide_fields and self._slide_fields.display:
             if not self._slide_fields.dirty:
-                self._show_slide_fields(False)
+                self._show_project_view("card")
                 return
             self.app.push_screen(
                 ConfirmationDialog(
@@ -747,7 +872,7 @@ class StudioEditor(SafeModalDismissMixin, ModalScreen[str | None]):
                     cancel_label="Keep editing",
                 ),
                 callback=lambda accepted: (
-                    self._show_slide_fields(False) if accepted else None
+                    self._show_project_view("card") if accepted else None
                 ),
             )
             return

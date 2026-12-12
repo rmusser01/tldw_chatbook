@@ -140,3 +140,18 @@ Reason: Define workspace project ownership and atomic creation across editors. E
 A stale API write failed with HTTP 409. A subsequent independent edit on each replica retained both versions until the test made a review choice. Another sync confirmed convergence. Creation rollback tests checked that failed file installation leaves no card or first version on SQLite and PostgreSQL.
 
 The mounted Chatbook tests exercised the 80×24 editor and draft protection. A separate service check ran the web editor’s store, codec and read/write functions with a test account and an HTTP adapter against another disposable authenticated home. It created a presentation, edited and reopened it, then edited a generated card. A final native read showed exactly two cards at revision two. The independent Slides original and history were unchanged. Mounted React tests exercised the controls with test transports.
+
+## TASK-1602.16.9 — [Presentation history](../../../backlog/decisions/389-studio-presentation-history.md)
+
+ADR required: yes
+ADR path: backlog/decisions/389-studio-presentation-history.md
+Reason: Retaining earlier workspace slides and media changes the portable project format and restore semantics.
+1. Test and implement bounded whole-project history, validating all versions and retaining each media digest once. Preserve the separate Slides original.
+2. Let the workspace owner browse versions and restore a selected deck as a conditional save from the Textual editor.
+3. Verify multiple saves and restores between authenticated owners in both directions, review, repeat sync and offline access. Update guides and check touched code. See Docs/superpowers/plans/2026-12-11-workspace-sync.md.
+
+### Presentation history verification
+
+The [paired Studio test](../../../Tests/Sync_Interop/test_research_studio_project_live.py) saved multiple revisions between transfers. Chatbook restored the original presentation and narration from the generated card. An authenticated home write recovered the later workspace revision from that history. The test compared the entire file after each direction, checked stale writes, required review for competing edits, reopened the library offline and compared the separate Slides database and version rows before and after. The linked deck and file tests also exchanged replacements and checked the retained originals.
+
+Two additional disposable-home checks exercised the web store, presentation codec and save service through a test HTTP adapter. Chatbook saved a two-slide project, linked an image and narration, then removed their slide. The web client restored version 3, edited speaker notes and removed the slide again before syncing. Chatbook restored version 6. The web client saw all eight versions, restored version 3 again and synced version 9 to Chatbook. Both originals matched and repeat sync left the version unchanged. The second run used a multilingual project title. Mounted React and Textual tests separately exercised the controls.

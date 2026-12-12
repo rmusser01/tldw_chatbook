@@ -202,8 +202,8 @@ async def test_saved_originals_transfer_in_both_directions(
                 store.read_file(wid, received.id, expected_version=received.version)
                 == remote[kind][1]
             )
-            put(uploaded, replacement[kind])
-            store.update(
+            replacement_row = put(uploaded, replacement[kind])
+            updated = store.update(
                 wid,
                 received.id,
                 expected_version=received.version,
@@ -212,6 +212,22 @@ async def test_saved_originals_transfer_in_both_directions(
             )
             expected[received.title] = data
             expected[uploaded["title"]] = replacement[kind][1]
+            if kind == "slides":
+                for title, actual, previous in (
+                    (
+                        received.title,
+                        store.read_file(
+                            wid, updated.id, expected_version=updated.version
+                        ),
+                        remote[kind][1],
+                    ),
+                    (uploaded["title"], read(replacement_row), data),
+                ):
+                    assert json.loads(actual) == {
+                        **json.loads(expected[title]),
+                        "history": {"versions": [json.loads(previous)]},
+                    }
+                    expected[title] = actual
 
         result = await studio.exchange(device)
         after = rows()

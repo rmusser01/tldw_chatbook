@@ -77,7 +77,11 @@ def test_link_remove_replace_and_reopen_slide_originals(tmp_path):
         saved = view().remove(1, 1)
         saved = view().remove(1, 0)
         assert (
-            json.loads(store.read_file(wid, saved.id, expected_version=saved.version))
+            json.loads(
+                store.read_file(
+                    wid, saved.id, expected_version=saved.version, current_only=True
+                )
+            )
             == DECK
         )
 

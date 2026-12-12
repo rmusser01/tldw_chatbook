@@ -256,7 +256,37 @@ project offline in Chatbook. Run Studio sync when you reconnect.
 
 If both sides edit before syncing, use **Review Studio file changes…**
 in Settings. The choice applies to the whole presentation, including its
-media. Save copies of both versions before choosing if you need parts of each.
+media and history. Save copies of the slides you need from each side before
+choosing which project to keep.
+
+### Presentation version history
+
+Open a saved JSON presentation. In Chatbook choose **Versions** next to the
+presentation type. In the server workspace choose **Edit presentation** on
+a draft, then **Version history**. Select a version to check its slides,
+speaker notes and linked media. The newest version appears first.
+
+In Chatbook choose **Restore…** and confirm. In the web editor choose
+**Restore version** for the selected number. The project returns to the
+earlier title, slide order, text, notes, images, narration and timing. The
+card label, accompanying text and source links stay as they are. To undo a
+restore, select the version you were on and restore it again.
+
+Each distinct save adds a version. Run Studio sync to share the history and
+current version, including edits made offline between syncs. If the card
+changed while you were viewing it, reopen it before restoring. History starts
+with the first available workspace deck. It cannot reconstruct edits that
+were already lost before this feature was enabled.
+
+**Earlier versions retain removed text, images and recordings.** They travel
+with the project, including in workspaces you own and share. **Save deck
+copy** in Chatbook and the web download contain only the current slides
+and their media. Use a new card for a PDF, PPTX or an independent copy.
+
+The whole history shares the 4 MiB text and structure limit and 128 MiB file
+limit. Repeated media counts once. If a save would exceed either limit,
+your previous project stays intact. Save a copy and open it on a new card
+to start a fresh history.
 
 ### Images and narration on individual slides
 
@@ -270,7 +300,7 @@ separately. If you entered a replacement deck path, save or clear it first.
 Select an image or recording to **Unlink** it from that slide. Other slides
 keep their copies. To listen or view outside Chatbook, enter an existing
 folder and choose **Save media copy**. Chatbook won't overwrite an existing
-file. **Save deck copy** exports the complete presentation with its media.
+file. **Save deck copy** exports the current slides and their media.
 
 Run Studio sync again after editing. The server’s Studio viewer displays
 the images and plays narration on request. Changing slides stops playback.
