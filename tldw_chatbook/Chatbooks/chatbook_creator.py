@@ -115,12 +115,19 @@ def _content_sources(values):
 #: and Linux and APFS refuse to create such a file.
 _MAX_NOTE_FILE_NAME_BYTES = 255
 
-#: Windows device names. ``CON.md``, ``nul.md`` or ``COM1.old.md`` opens the
-#: device rather than a file: the part before the first dot counts, trailing
-#: spaces ignored, any case.
+#: Names one note may try that exist on disk before its export gives up on
+#: it. The bundle directory is new, so only a filesystem that reports every
+#: name as existing gets near this; the cap keeps that from spinning the
+#: export worker forever.
+_MAX_NOTE_FILE_NAME_ATTEMPTS = 10_000
+
+#: Windows device names (Microsoft's "Naming Files, Paths, and Namespaces"
+#: list, ``COM0``/``LPT0`` and the superscript digits included). ``CON.md``,
+#: ``nul.md`` or ``COM1.old.md`` opens the device rather than a file: the
+#: part before the first dot counts, trailing spaces ignored, any case.
 _WINDOWS_DEVICE_STEMS = frozenset(
     {"CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"}
-    | {f"{port}{digit}" for port in ("COM", "LPT") for digit in "123456789¹²³"}
+    | {f"{port}{digit}" for port in ("COM", "LPT") for digit in "0123456789¹²³"}
 )
 
 
@@ -152,7 +159,9 @@ class _NoteFileNamer:
       of ``COM1.old`` (``COM1.old (2).md``...) is still the device.
 
     The next number per stem is kept, so many identical titles cost linear
-    rather than quadratic time.
+    rather than quadratic time. After ``_MAX_NOTE_FILE_NAME_ATTEMPTS`` names
+    that already exist on disk, ``create`` raises ``FileExistsError`` and
+    that one note is skipped and logged.
     """
 
     def __init__(self) -> None:
@@ -169,12 +178,18 @@ class _NoteFileNamer:
         Returns:
             The created path and its open text handle (UTF-8, no newline
             translation); the caller closes it.
+
+        Raises:
+            FileExistsError: ``_MAX_NOTE_FILE_NAME_ATTEMPTS`` names in a row
+                already existed on disk. The message carries no path, since
+                a path holds the note's title.
         """
         stem = sanitize_filename(title)
         if stem.partition(".")[0].rstrip(" ").upper() in _WINDOWS_DEVICE_STEMS:
             stem = f"_{stem}"
         stem_key = _bundle_name_key(stem)
         number = self._next_number.get(stem_key, 1 if stem else 2)
+        attempts_on_disk = 0
         while True:
             name = self._name(stem, number)
             number += 1
@@ -186,6 +201,12 @@ class _NoteFileNamer:
             try:
                 handle = open(path, "x", encoding="utf-8", newline="")
             except FileExistsError:
+                attempts_on_disk += 1
+                if attempts_on_disk >= _MAX_NOTE_FILE_NAME_ATTEMPTS:
+                    self._next_number[stem_key] = number
+                    raise FileExistsError(
+                        f"no free note file name after {attempts_on_disk} tries"
+                    ) from None
                 continue
             self._next_number[stem_key] = number
             return path, handle

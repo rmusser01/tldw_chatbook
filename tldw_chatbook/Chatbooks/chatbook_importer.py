@@ -96,6 +96,9 @@ _MAX_ARCHIVE_CONTAINER_BYTES = _MAX_ARCHIVE_TOTAL_COMPRESSED_BYTES + 16 * 1024 *
 _MAX_ARCHIVE_PATH_BYTES = 1_024
 _MAX_ARCHIVE_PATH_DEPTH = 32
 _MAX_ARCHIVE_PATH_COMPONENT_BYTES = 255
+#: Plain scalars YAML 1.1 reads as null; a legacy note file's ``id:`` line
+#: holding one names no note (TASK-34000.81).
+_YAML_NULL_SCALARS = frozenset({"null", "Null", "NULL", "~"})
 _ARCHIVE_COPY_CHUNK_BYTES = 64 * 1024
 _ARCHIVE_LIMIT_ERROR = "Chatbook archive exceeds safety limits."
 _ARCHIVE_SOURCE_PATH_ERROR = "Invalid chatbook source path."
@@ -2772,6 +2775,21 @@ class ChatbookImporter:
                 # body, so the item is refused. A file without an ``id`` (old
                 # and hand-made bundles) is taken as before.
                 if file_note_id is not None and file_note_id != str(note_item.id):
+                    # The warning names the member actually read: after the
+                    # fallback, or a case-insensitive filesystem's match, the
+                    # item's own path is not in the bundle.
+                    if casefolded_note_files is None:
+                        casefolded_note_files = self._casefolded_note_files(
+                            extract_dir, notes_dir
+                        )
+                    read_member = casefolded_note_files.get(
+                        self._casefolded_member_path(note_item.file_path)
+                    )
+                    read_member_path = (
+                        note_item.file_path
+                        if read_member is None
+                        else read_member.relative_to(extract_dir).as_posix()
+                    )
                     # Ids only in the log (the file path carries a note title),
                     # repr'd: the file's id is bundle text, not a trusted UUID.
                     logger.warning(
@@ -2782,7 +2800,7 @@ class ChatbookImporter:
                     )
                     status.add_warning(
                         f"Note {note_item.id} not imported: its file "
-                        f"{note_item.file_path} holds note {file_note_id}"
+                        f"{read_member_path} holds note {file_note_id}"
                     )
                     status.record_failure(ContentType.NOTE)
                     continue
@@ -2885,9 +2903,10 @@ class ChatbookImporter:
 
         Returns:
             ``(tags, body, note_id)``; ``tags`` is ``[]`` and ``note_id`` is
-            ``None`` when the file carries none (``id: ""`` and ``id: null``
-            included). ``note_id`` is the text as written, never a YAML-typed
-            value: see ``_frontmatter_note_id``.
+            ``None`` when the file carries none (``id: ""``, ``id: null`` and
+            ``id: ~`` included, on the YAML and the legacy path alike).
+            ``note_id`` is the text as written, never a YAML-typed value: see
+            ``_frontmatter_note_id``.
         """
         metadata, body = split_frontmatter(content)
         if metadata is not None:
@@ -2910,6 +2929,10 @@ class ChatbookImporter:
                         raw = line[len("id:") :].strip()
                         if len(raw) >= 2 and raw[0] == raw[-1] and raw[0] in "'\"":
                             raw = raw[1:-1]
+                        elif raw in _YAML_NULL_SCALARS:
+                            # What YAML reads as null, on a block it cannot
+                            # parse: no id, as on the YAML path.
+                            raw = ""
                         legacy_id = raw or None
                 return legacy_tags or [], parts[2].strip(), legacy_id
         return [], content, None

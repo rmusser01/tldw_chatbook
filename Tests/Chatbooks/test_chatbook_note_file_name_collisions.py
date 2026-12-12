@@ -42,7 +42,10 @@ from Tests.Chatbooks.test_chatbook_keywords_round_trip import (
     _import,
     _manifest_items,
 )
-from tldw_chatbook.Chatbooks.chatbook_creator import _NoteFileNamer
+from tldw_chatbook.Chatbooks.chatbook_creator import (
+    _MAX_NOTE_FILE_NAME_ATTEMPTS,
+    _NoteFileNamer,
+)
 from tldw_chatbook.Chatbooks.chatbook_importer import ChatbookImporter, ImportStatus
 from tldw_chatbook.Chatbooks.chatbook_models import ChatbookVersion, ContentType
 from tldw_chatbook.Chatbooks.conflict_resolver import ConflictResolution
@@ -182,6 +185,56 @@ def test_many_identical_titles_are_named_in_linear_time(tmp_path, monkeypatch):
     assert time.perf_counter() - start < 5.0
 
 
+@pytest.mark.parametrize(
+    "titles, expected",
+    [
+        (("CON", "nul", "COM1.old", "lpt9", "con .txt"),
+         ["_CON.md", "_nul.md", "_COM1.old.md", "_lpt9.md", "_con .txt.md"]),
+        (("COM0", "LPT0", "COM\u00b9", "CONIN$"),
+         ["_COM0.md", "_LPT0.md", "_COM\u00b9.md", "_CONIN$.md"]),
+        # Look-alikes that are not devices keep their names.
+        (("CONSOLE", "COM10", "Nullable", "AUX-notes"),
+         ["CONSOLE.md", "COM10.md", "Nullable.md", "AUX-notes.md"]),
+        # Nothing left after sanitizing: no bare ``.md`` (a hidden file on
+        # Linux and macOS), and a later empty stem goes on numbering.
+        (("???", "///", ""), ["(2).md", "(3).md", "(4).md"]),
+        (("CON", "con"), ["_CON.md", "_con (2).md"]),
+    ],
+    ids=["devices", "devices-0-and-superscript", "not-devices", "empty-stems", "device-collision"],
+)
+def test_the_namer_names_device_and_empty_titles_safely_on_every_os(tmp_path, titles, expected):
+    """Review round 2, N5: on Linux the export round trip passes with or
+    without the ``_`` prefix and the ``(2).md`` start, so the names are
+    pinned here directly, on every OS."""
+    namer = _NoteFileNamer()
+    names = []
+    for title in titles:
+        path, handle = namer.create(tmp_path, title)
+        handle.close()
+        names.append(path.name)
+    assert names == expected
+
+
+def test_the_namer_gives_up_on_one_note_after_a_bounded_number_of_tries(tmp_path, monkeypatch):
+    """Review round 2, N3: a filesystem that reports every name as existing
+    used to spin the export worker forever. ``create`` now raises after
+    ``_MAX_NOTE_FILE_NAME_ATTEMPTS`` tries, with no title in the message,
+    and the export's per-note handler skips that note."""
+    from tldw_chatbook.Chatbooks import chatbook_creator
+
+    calls = []
+
+    def always_exists(path, *args, **kwargs):
+        calls.append(path)
+        raise FileExistsError(17, "File exists", str(path))
+
+    monkeypatch.setattr(chatbook_creator, "open", always_exists, raising=False)
+    with pytest.raises(FileExistsError) as raised:
+        _NoteFileNamer().create(tmp_path, "Secret title")
+    assert len(calls) == _MAX_NOTE_FILE_NAME_ATTEMPTS
+    assert "Secret" not in str(raised.value)
+
+
 # --- AC#3: the importer checks the front matter id ----------------------------
 
 STAMP = datetime(2026, 10, 24, 8, 30, tzinfo=timezone.utc)
@@ -291,18 +344,29 @@ OLD_BUNDLE_SHAPES = {
 
 
 @pytest.mark.parametrize("legacy", [False, True], ids=["yaml", "legacy-fence"])
+@pytest.mark.parametrize("kept", ["second", "first"], ids=["kept-B", "kept-A"])
 @pytest.mark.parametrize("shape", OLD_BUNDLE_SHAPES.values(), ids=OLD_BUNDLE_SHAPES.keys())
 def test_an_old_collided_bundle_restores_the_body_it_kept_to_its_own_note(
-    tmp_path, shape, legacy
+    tmp_path, shape, kept, legacy
 ):
     """Review round 1: on a case-sensitive filesystem B's path is missing, so
     refusing A alone lost B's body too ("2 failed", where base at least kept
-    it under A's title). B now takes the member whose path matches its own
-    NFC-normalized and casefolded, whose id is B's: B comes back with its own
-    title and body, A fails with both ids named, C imports."""
+    it under A's title). Each item now takes the member whose path matches
+    its own NFC-normalized and casefolded, and the id decides: the note the
+    member belongs to comes back with its own title and body, the other
+    fails with both ids named, C imports. Which note the one member holds
+    depends on the old export's write order, so both are run.
+
+    Review round 2, N4: the refusal names the member actually read (A's
+    path), not the refused item's own path, which the zip does not hold.
+    """
     a_title, b_title, a_path, b_path = shape
     a_id, b_id, c_id = "note-a-1111", "note-b-2222", "note-c-3333"
-    b_file = _note_file(b_id, b_title, "Body of B", legacy=legacy)
+    if kept == "second":
+        kept_id, kept_title, lost_id = b_id, b_title, a_id
+    else:
+        kept_id, kept_title, lost_id = a_id, a_title, b_id
+    kept_file = _note_file(kept_id, kept_title, "Kept body", legacy=legacy)
     c_file = _note_file(c_id, "Unrelated", "Body of C", legacy=legacy)
     bundle = _bundle(
         tmp_path / "old.zip",
@@ -311,7 +375,7 @@ def test_an_old_collided_bundle_restores_the_body_it_kept_to_its_own_note(
             (b_id, b_title, b_path, ""),
             (c_id, "Unrelated", "content/notes/Unrelated.md", ""),
         ],
-        members={a_path: b_file, "content/notes/Unrelated.md": c_file},
+        members={a_path: kept_file, "content/notes/Unrelated.md": c_file},
     )
     dest = _db_trio(tmp_path / "dest", "collide-dest")
     success, status = _import_raw(dest, bundle)
@@ -319,10 +383,11 @@ def test_an_old_collided_bundle_restores_the_body_it_kept_to_its_own_note(
     assert success is True
     result = status.result_snapshot(ContentType.NOTE)
     assert (result.successful, result.failed) == (2, 1), status.warnings
-    [reason] = [w for w in status.warnings if a_id in w]
-    assert b_id in reason, reason
+    [reason] = [w for w in status.warnings if lost_id in w]
+    assert kept_id in reason, reason
+    assert f"its file {a_path} holds" in reason, reason
     contents = {n["title"]: n["content"] for n in dest["chachanotes_db"].list_notes(limit=10)}
-    assert contents == {b_title: "Body of B", "Unrelated": "Body of C"}
+    assert contents == {kept_title: "Kept body", "Unrelated": "Body of C"}
 
 
 @pytest.mark.parametrize(
@@ -368,12 +433,20 @@ def test_an_id_yaml_would_type_is_compared_as_written(tmp_path, raw_id):
 
 @pytest.mark.parametrize(
     "block",
-    ['id: ""', "id:", "id: null", "id: ''\ntitle: Empty: legacy"],
-    ids=["empty-string", "bare", "null", "legacy-empty"],
+    [
+        'id: ""',
+        "id:",
+        "id: null",
+        "id: ''\ntitle: Empty: legacy",
+        "id: null\ntitle: X: y",
+        "id: ~\ntitle: X: y",
+    ],
+    ids=["empty-string", "bare", "null", "legacy-empty", "legacy-null", "legacy-tilde"],
 )
 def test_an_empty_or_null_id_is_no_id(tmp_path, block):
     """An empty or null ``id`` names no note, on the YAML path and the legacy
-    fence path alike, so the file imports as one without an id would."""
+    fence path alike (an unquoted ``title: X: y`` sends a block to the
+    legacy path), so the file imports as one without an id would."""
     text = f"---\n{block}\n---\n\nEmpty-id body\n"
     bundle = _bundle(tmp_path / "e.zip", [("real-id", "Empty", "content/notes/e.md", text)])
     dest = _db_trio(tmp_path / "dest", "collide-dest")
