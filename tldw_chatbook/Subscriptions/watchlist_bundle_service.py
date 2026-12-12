@@ -39,6 +39,36 @@ class WatchlistBundleService:
         """
         return self._db
 
+    def deletion_impact(
+        self, *, kind: Literal["watchlist", "source"], row_id: int
+    ) -> str:
+        """Describe current dependent records without loading any article bodies."""
+        with self._db.transaction() as conn:
+            if kind == "source":
+                items, runs, groups = conn.execute(
+                    """SELECT
+                       (SELECT COUNT(*) FROM subscription_items WHERE subscription_id=?),
+                       (SELECT COUNT(*) FROM local_watchlist_runs WHERE source_id=?),
+                       (SELECT COUNT(*) FROM watchlist_sources WHERE subscription_id=?)""",
+                    (row_id, row_id, row_id),
+                ).fetchone()
+                return (
+                    f"Articles and changes (including starred): {items}. "
+                    f"Runs: {runs}. Memberships: {groups}."
+                )
+            briefings, scripts, audio = conn.execute(
+                """SELECT COUNT(DISTINCT b.id), COUNT(DISTINCT s.id), COUNT(a.id)
+                   FROM briefings b
+                   LEFT JOIN briefing_scripts s ON s.briefing_id=b.id
+                   LEFT JOIN briefing_audio a ON a.script_id=s.id
+                   WHERE b.watchlist_id=?""",
+                (row_id,),
+            ).fetchone()
+            return (
+                f"Working briefings: {briefings}. Scripts: {scripts}. "
+                f"Audio records: {audio}."
+            )
+
     # --- Helpers ---
 
     @staticmethod

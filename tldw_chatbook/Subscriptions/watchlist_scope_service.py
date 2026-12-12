@@ -321,6 +321,7 @@ class WatchlistScopeService:
         is_flagged: bool | None = None,
         search: str | None = None,
         since: str | None = None,
+        arrived_since: str | None = None,
         snapshot_max_item_id: int | None = None,
         after: WatchlistItemCursor | None = None,
     ) -> WatchlistItemPage:
@@ -338,6 +339,7 @@ class WatchlistScopeService:
             is_flagged: Optional starred-state scope.
             search: Optional full-text terms.
             since: Optional effective-date floor.
+            arrived_since: Optional UTC floor on receipt, independent of publication.
             snapshot_max_item_id: Existing snapshot high-water.
             after: Optional continuation cursor.
 
@@ -366,6 +368,7 @@ class WatchlistScopeService:
                 is_flagged=is_flagged,
                 search=search,
                 since=since,
+                **({"arrived_since": arrived_since} if arrived_since else {}),
                 snapshot_max_item_id=snapshot_max_item_id,
                 after=after,
             )
@@ -385,6 +388,7 @@ class WatchlistScopeService:
         is_flagged: bool | None = None,
         search: str | None = None,
         since: str | None = None,
+        arrived_since: str | None = None,
     ) -> int:
         """Count local Reader arrivals without replacing its snapshot.
 
@@ -400,6 +404,7 @@ class WatchlistScopeService:
             is_flagged: Optional starred-state scope.
             search: Optional full-text terms.
             since: Optional effective-date floor.
+            arrived_since: Optional UTC floor on receipt, independent of publication.
 
         Returns:
             Number of matching rows created after the high-water.
@@ -427,6 +432,7 @@ class WatchlistScopeService:
                     is_flagged=is_flagged,
                     search=search,
                     since=since,
+                    **({"arrived_since": arrived_since} if arrived_since else {}),
                 )
             )
         )
@@ -566,6 +572,11 @@ class WatchlistScopeService:
         source_id: Any = None,
         watchlist_id: Any = None,
         unassigned_only: bool = False,
+        snapshot_max_item_id: int | None = None,
+        is_flagged: bool | None = None,
+        search: str | None = None,
+        since: str | None = None,
+        arrived_since: str | None = None,
     ) -> list[int]:
         """Mark every ``new`` item in scope ``reviewed``; return the affected ids.
 
@@ -579,6 +590,12 @@ class WatchlistScopeService:
                 bare, exactly as `list_items` forwards its `source_id`.
             watchlist_id: Restrict to items of the sources in one watchlist.
             unassigned_only: Restrict to items of sources in no watchlist.
+
+            snapshot_max_item_id: Inclusive high-water of the committed results.
+            is_flagged: Optional starred-state predicate.
+            search: Terms from the committed search.
+            since: Effective date floor.
+            arrived_since: Receipt date floor.
 
         Returns:
             The local row ids moved to ``reviewed``.
@@ -601,9 +618,33 @@ class WatchlistScopeService:
                 source_id=source_id,
                 watchlist_id=watchlist_id,
                 unassigned_only=unassigned_only,
+                **{
+                    key: value
+                    for key, value in {
+                        "snapshot_max_item_id": snapshot_max_item_id,
+                        "is_flagged": is_flagged,
+                        "search": search,
+                        "since": since,
+                        "arrived_since": arrived_since,
+                    }.items()
+                    if value is not None
+                },
             )
         )
         return [int(item_id) for item_id in list(result or [])]
+
+    async def restore_ignored_item(
+        self, *, runtime_backend: Any, item_id: Any
+    ) -> bool:
+        """Authorize and restore an ignored article on the local backend."""
+        backend = self._normalize_backend(runtime_backend)
+        self._enforce_policy(backend, "items.update")
+        if backend != WatchlistBackend.LOCAL:
+            raise ValueError("Only local articles can be restored.")
+        service = self._service_for_backend(backend)
+        return await self._maybe_await(
+            service.restore_ignored_item(item_id=self._source_id_from_item_id(item_id))
+        )
 
     async def restore_items_new(
         self,

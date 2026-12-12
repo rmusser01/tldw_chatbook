@@ -16808,10 +16808,23 @@ CodingWindow {
     outline: none;
 }
 
+SourceSettingsDialog,
 WatchlistNameDialog,
 WatchlistSourcePickerDialog,
 WatchlistPickerDialog {
     align: center middle;
+}
+
+#source-settings-dialog,
+#watchlist-name-dialog,
+#watchlist-add-source-dialog,
+#watchlist-pick-dialog {
+    width: $ds-size-60;
+    height: auto;
+    max-height: $ds-percent-80;
+    padding: $ds-space-1 $ds-space-2;
+    background: $surface;
+    border: round $ds-grid-line;
 }
 
 BriefingPresetModal {
@@ -16824,6 +16837,11 @@ KeptBriefingsModal {
 
 SnapshotViewModal {
     align: center middle;
+}
+.wl-no-sources .watchlists-read-mode #items-empty-state,
+.wl-no-sources .watchlists-read-mode #items-snapshot-count,
+.wl-no-sources .watchlists-read-mode #content-empty {
+    display: none !important;
 }
 
 /* ===== MODULE: features/_lab.tcss ===== */

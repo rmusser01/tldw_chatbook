@@ -10,6 +10,7 @@ from textual import events
 from textual.containers import Horizontal, Vertical
 from textual.message import Message
 from textual.reactive import reactive
+from textual.screen import ModalScreen
 from textual.css.query import NoMatches
 from textual.widgets import Button, DataTable, Input, Select, Static, Switch, TextArea
 from textual.widgets._data_table import CellDoesNotExist
@@ -61,12 +62,27 @@ class CreateWatchlistFromSelectedRequested(Message):
         super().__init__()
 
 
+class SourceCreationCancelled(Message):
+    """Return to a caller outside Sources after discarding the draft."""
+
+
 class CreateSourceRequested(Message):
     """Posted when the user submits the new-source form."""
 
-    def __init__(self, runtime_backend: str, payload: dict[str, Any]) -> None:
+    def __init__(
+        self, runtime_backend: str, payload: dict[str, Any], *, check: bool = False
+    ) -> None:
+        self.check = check
         self.runtime_backend = runtime_backend
         self.payload = payload
+        super().__init__()
+
+
+class EditSourceRequested(Message):
+    """Edit the focused row, independent of the checked set."""
+
+    def __init__(self, source: dict[str, Any]) -> None:
+        self.source = source
         super().__init__()
 
 
@@ -256,6 +272,7 @@ class SourcesPane(RecomposeCaptureGuard, Vertical):
         "sources-create-tags",
         "sources-create-frequency",
         "sources-create-ignore-selectors",
+        "sources-create-check",
         "sources-create-submit",
         "sources-create-cancel",
     )
@@ -321,6 +338,7 @@ class SourcesPane(RecomposeCaptureGuard, Vertical):
     #: remounted this pane's children. See `recompose` for why focus has to
     #: be re-homed by hand.
     _pending_create_focus: str | None = None
+    _focus_new_after_cancel = False
 
     #: Ceiling on `_confirm_create_focus`'s self-reschedule (Qodo, TASK-1345
     #: follow-up). See that method's docstring for why a bound is safe here.
@@ -520,6 +538,7 @@ class SourcesPane(RecomposeCaptureGuard, Vertical):
             pass
         try:
             self.query_one("#sources-create-frequency").display = local_backend
+            self.query_one("#sources-create-check").display = local_backend
         except NoMatches:
             pass
         try:
@@ -664,17 +683,27 @@ class SourcesPane(RecomposeCaptureGuard, Vertical):
                 # cannot repaint a widget that does not exist yet.
                 check_now_busy = self._is_check_now_busy(self.selected_source)
                 yield Button(
-                    "Checking..." if check_now_busy else "Check now",
+                    self._check_label(check_now_busy),
                     id="sources-check-now-button",
                     disabled=self.selected_source is None or check_now_busy,
                 )
-                yield Button("Import OPML", id="sources-import-opml-button")
-                yield Button("Export OPML", id="sources-export-opml-button")
+                yield Button(
+                    "Edit row",
+                    id="sources-edit-button",
+                    compact=True,
+                    disabled=self.selected_source is None,
+                )
+                yield Button(
+                    "Import OPML", id="sources-import-opml-button", compact=True
+                )
+                yield Button(
+                    "Export OPML", id="sources-export-opml-button", compact=True
+                )
 
             if not self.show_create_form:
                 with Horizontal(id="sources-selection-actions"):
                     yield Static(
-                        self._selection_status_text(),
+                        Text(self._selection_status_text()),
                         id="sources-selection-status",
                     )
                     yield Button(
@@ -832,6 +861,14 @@ class SourcesPane(RecomposeCaptureGuard, Vertical):
                 # alignment is overridden for this inline form -- see
                 # `features/_watchlists.tcss`.
                 with Horizontal(classes="dialog-buttons sources-create-buttons"):
+                    check = Button(
+                        "Add and check",
+                        id="sources-create-check",
+                        variant="primary",
+                        tooltip="Save, then contact this source to fetch items.",
+                    )
+                    check.display = self.create_runtime_backend == "local"
+                    yield check
                     yield Button(
                         "Create", id="sources-create-submit", variant="success"
                     )
@@ -907,7 +944,7 @@ class SourcesPane(RecomposeCaptureGuard, Vertical):
         self._populate_table(table)
         try:
             self.query_one("#sources-selection-status", Static).update(
-                self._selection_status_text()
+                Text(self._selection_status_text())
             )
         except NoMatches:
             pass
@@ -1453,6 +1490,10 @@ class SourcesPane(RecomposeCaptureGuard, Vertical):
             # BEFORE the search branch so a closed form's stale intent is
             # cleared even when the search box keeps focus (Qodo, PR #1418).
             self._pending_create_focus = None
+            if self._focus_new_after_cancel:
+                self._focus_new_after_cancel = False
+                self.query_one("#sources-new-button", Button).focus()
+                return
             if search_had_focus:
                 self.call_after_refresh(self._restore_search_focus)
             return
@@ -1645,8 +1686,12 @@ class SourcesPane(RecomposeCaptureGuard, Vertical):
         elif button_id == "sources-create-cancel":
             self.show_create_form = False
             self._clear_create_draft()
-        elif button_id == "sources-create-submit":
-            self._submit_create_form()
+            self._focus_new_after_cancel = True
+            self.post_message(SourceCreationCancelled())
+        elif button_id in ("sources-create-submit", "sources-create-check"):
+            self._submit_create_form(check=button_id == "sources-create-check")
+        elif button_id == "sources-edit-button" and self.selected_source is not None:
+            self.post_message(EditSourceRequested(self.selected_source))
         elif button_id == "sources-preview-button" and self.selected_source is not None:
             self.post_message(PreviewRequested(self.selected_source))
         elif (
@@ -1659,7 +1704,7 @@ class SourcesPane(RecomposeCaptureGuard, Vertical):
             self.post_message(ExportOpmlRequested())
         event.stop()
 
-    def _submit_create_form(self) -> None:
+    def _submit_create_form(self, *, check: bool = False) -> None:
         name = sanitize_string(
             self.query_one("#sources-create-name", Input).value.strip(), max_length=255
         )
@@ -1667,6 +1712,7 @@ class SourcesPane(RecomposeCaptureGuard, Vertical):
             self.query_one("#sources-create-url", Input).value.strip(), max_length=2000
         )
         if not name:
+            self.query_one("#sources-create-name", Input).focus()
             self.app.notify("Source name is required.", severity="error")
             return
         if not validate_text_input(name, max_length=255):
@@ -1676,9 +1722,11 @@ class SourcesPane(RecomposeCaptureGuard, Vertical):
             )
             return
         if not url:
+            self.query_one("#sources-create-url", Input).focus()
             self.app.notify("Source URL is required.", severity="error")
             return
         if not validate_url(url):
+            self.query_one("#sources-create-url", Input).focus()
             self.app.notify("Source URL must be a valid http(s) URL.", severity="error")
             return
         submitted_type = self.query_one("#sources-create-type", Select).value
@@ -1785,6 +1833,7 @@ class SourcesPane(RecomposeCaptureGuard, Vertical):
             CreateSourceRequested(
                 self.create_runtime_backend,
                 payload,
+                check=check,
             )
         )
         # ``show_create_form`` is ``recompose=True``. Closing it immediately
@@ -1922,7 +1971,7 @@ class SourcesPane(RecomposeCaptureGuard, Vertical):
                 highlighted,
                 row_key in self._multi_selection.selected_ids,
             )
-            for column_key, value in zip(column_keys, cells):
+            for column_key, value in zip(column_keys, cells, strict=False):
                 try:
                     table.update_cell(row_key, column_key, value, update_width=False)
                 except Exception:
@@ -1988,9 +2037,18 @@ class SourcesPane(RecomposeCaptureGuard, Vertical):
                 )[0]
                 table.update_cell(source_id, name_column, name, update_width=False)
             self.query_one("#sources-selection-status", Static).update(
-                self._selection_status_text()
+                Text(self._selection_status_text())
             )
-            self.query_one("#sources-create-watchlist-selected", Button).disabled = (
+            self._update_action_buttons()
+            group_button = self.query_one("#sources-create-watchlist-selected", Button)
+            count = len(self._multi_selection.selected_ids)
+            if self.create_runtime_backend == "local":
+                group_button.label = (
+                    f"Group {count} selected…"
+                    if count
+                    else "Create Watchlist from selected…"
+                )
+            group_button.disabled = (
                 self.create_runtime_backend != "local"
                 or not 1 <= len(self._multi_selection.selected_ids) <= 100
             )
@@ -2005,6 +2063,11 @@ class SourcesPane(RecomposeCaptureGuard, Vertical):
         count = len(self._multi_selection.selected_ids)
         if count > 100:
             return f"{self._multi_selection.status_text} · choose at most 100"
+        if self.selected_source:
+            title = self.selected_source.get("title") or self.selected_source.get(
+                "name"
+            )
+            return f"{self._multi_selection.status_text} · Row: {title}"
         return self._multi_selection.status_text
 
     def _update_action_buttons(self) -> None:
@@ -2026,6 +2089,9 @@ class SourcesPane(RecomposeCaptureGuard, Vertical):
             return
         disabled = self.selected_source is None
         preview_button.disabled = disabled
+        self.query_one("#sources-edit-button", Button).disabled = disabled
+        if status := self.query("#sources-selection-status"):
+            status.first(Static).update(Text(self._selection_status_text()))
         # TASK-2309: Check now additionally disables, and relabels, while the
         # selected source has a check in flight -- the busy state a second,
         # confused click must see rather than silently queuing a duplicate
@@ -2033,4 +2099,88 @@ class SourcesPane(RecomposeCaptureGuard, Vertical):
         # is no reason to block reading the same feed.
         check_now_busy = self._is_check_now_busy(self.selected_source)
         check_now_button.disabled = disabled or check_now_busy
-        check_now_button.label = "Checking..." if check_now_busy else "Check now"
+        check_now_button.label = self._check_label(check_now_busy)
+
+    def _check_label(self, busy: bool) -> str:
+        if busy:
+            return "Checking..."
+        return "Check row" if self._multi_selection.selected_ids else "Check now"
+
+
+class SourceSettingsDialog(ModalScreen[dict[str, Any] | None]):
+    """Edit the local source without migrating history or URL authority."""
+
+    BINDINGS = [("escape", "cancel", "Cancel")]
+    AUTO_FOCUS = "#source-settings-name"
+
+    def __init__(self, source: dict[str, Any]) -> None:
+        super().__init__()
+        self.source_name = str(source.get("title") or source.get("name") or "")
+        self.frequency = int(
+            (source.get("settings") or {}).get("check_frequency")
+            or DEFAULT_SOURCE_FREQUENCY_SECONDS
+        )
+        self.active = bool(source.get("active"))
+        self.auto_paused = bool(source.get("paused"))
+
+    def compose(self):
+        options = list(SourcesPane._FREQUENCY_OPTIONS)
+        if self.frequency not in dict(options).values():
+            options.append((f"Every {self.frequency}s", self.frequency))
+        with Vertical(id="source-settings-dialog", classes="opml-dialog"):
+            yield Static("Edit local source", classes="dialog-title")
+            yield Static("Name and check interval")
+            yield Input(self.source_name, id="source-settings-name", compact=True)
+            yield PruneSafeSelect(
+                options,
+                value=self.frequency,
+                id="source-settings-frequency",
+                allow_blank=False,
+                compact=True,
+            )
+            if self.auto_paused:
+                yield Static(
+                    "Auto-paused. Use Resume in the inspector after fixing the failure."
+                )
+            else:
+                yield PruneSafeSelect(
+                    [("Active", True), ("Pause checks", False)],
+                    value=self.active,
+                    id="source-settings-active",
+                    allow_blank=False,
+                    compact=True,
+                )
+            yield Static(
+                "History and groups stay linked. For a different URL, add a new source and pause this one."
+            )
+            with Horizontal(classes="dialog-buttons"):
+                yield Button("Save", id="source-settings-save", variant="success")
+                yield Button("Cancel", id="source-settings-cancel")
+
+    def action_cancel(self) -> None:
+        self.dismiss(None)
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        event.stop()
+        if event.button.id != "source-settings-save":
+            self.action_cancel()
+            return
+        name_input = self.query_one("#source-settings-name", Input)
+        name = name_input.value.strip()
+        if not name or not validate_text_input(name, max_length=255):
+            self.notify(
+                "Enter a valid source name up to 255 characters.", severity="error"
+            )
+            name_input.focus()
+            return
+        changes: dict[str, Any] = {}
+        if name != self.source_name:
+            changes["name"] = name
+        seconds = self.query_one("#source-settings-frequency", Select).value
+        if seconds != self.frequency:
+            changes["check_frequency"] = seconds
+        if not self.auto_paused:
+            active = self.query_one("#source-settings-active", Select).value
+            if active != self.active:
+                changes["active"] = active
+        self.dismiss(changes)

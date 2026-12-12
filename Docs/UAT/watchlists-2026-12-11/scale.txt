@@ -1,0 +1,46 @@
+sources 1000
+loaded _ArticleListView(id='items-table') items 20000 None 0
+                                                ╭───────────────╮
+ ⌃1 Home  ⌃2 Console    ⌃3 Library  ⌃4 Roleplay │ ⌃5 Watchlists │ ⌃7 Schedules  ⌃8 Workflows  ⌃0 ACP  F2 Lab    More ▾
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Watchlists | Monitored sources, runs, alerts, recovery
+ Backend Local     ▼ Read: local  Scope    Details    ? Help
+
+
+   Read     Sources    Activity    Briefings
+Local Watchlists snapshot: All sources (1000 sources)
+│    ╭────────────────────────────────────────────────╮│    ╭─────────────────────────────────────────────────────╮│
+│    │                                                ││    │Content                                              ││
+│    │  Read                                          ││    │Choose an article to read. Opening it marks it read. ││
+│    │                                                ││    │                                                     ││
+│    │  Search items...                               ││    │                                                     ││
+│    │   Refresh Filter All         ▼                 ││    │                                                     ││
+│    │                                                ││    │                                                     ││
+│    │ 20000 items · 20000 unread at load             ││    │                                                     ││
+│    │                                                ││    │                                                     ││
+│    │  December 09, 2026                             ││    │                                                     ││
+│    │  ● Unread · Climate desk 999 · Dec 09       ▄  ││    │                                                     ││
+│    │  Field report 19999 Arctic ice                 ││    │                                                     ││
+│    │  Rainfall and river levels.…                   ││    │                                                     ││
+│    │  ● Unread · Climate desk 998 · Dec 09          ││    │                                                     ││
+│--->│  Field report 19998 東京 🌎 coastal floo…      ││<---│                                                     ││<---
+│    │  Rainfall and river levels.…                   ││    │                                                     ││
+│    │  ● Unread · Climate desk 997 · Dec 09          ││    │                                                     ││
+│    │  Field report 19997 Arctic ice                 ││    │                                                     ││
+│    │  Rainfall and river levels.…                   ││    │                                                     ││
+│    │  ● Unread · Climate desk 996 · Dec 09          ││    │                                                     ││
+│    │  Field report 19996 Arctic ice                 ││    │                                                     ││
+│    │  Rainfall and river levels.…                   ││    │                                                     ││
+│    │  ● Unread · Climate desk 995 · Dec 09          ││    │                                                     ││
+│    │  Field report 19995 東京 🌎 coastal floo…      ││    │                                                     ││
+│    │                                                ││    │                                                     ││
+│    │ ● unread · ★ starred · ◆ queued for briefing   ││    │                                                     ││
+│    │                                                ││    │                                                     ││
+│    │      Previous      Page 1         Next         ││    │                                                     ││
+│    │                                                ││    │                                                     ││
+│    ╰────────────────────────────────────────────────╯│    ╰─────────────────────────────────────────────────────╯│
+  F1 help · F6 next pane · Ctrl+P palette · Ctrl+Q quit
+matches Button(id='items-refresh-button', classes='-primary -style-default -textual-compact', variant='primary') items 13333 None 0
+sent Button(id='items-refresh-button', classes='-primary -style-default -textual-compact', variant='primary') items 13333 mark 0 Undo queued for this read update.
+done Button(id='items-refresh-button', classes='-primary -style-default -textual-compact', variant='primary') items 13333 None 0 Restored 13333 unread · 0 skipped
+total unread 20000

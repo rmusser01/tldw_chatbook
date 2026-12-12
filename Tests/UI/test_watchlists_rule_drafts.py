@@ -127,6 +127,8 @@ async def test_section_return_restores_rule_draft_without_saving(request, mode):
     async with host.run_test(size=(180, 50)) as pilot:
         screen = host.context_screen
         await _settle_screen(host, pilot)
+        screen.query_one("#wl-tab-activity", Button).press()
+        await _settle_screen(host, pilot)
         screen.query_one("#wl-tab-rules", Button).focus()
         await pilot.pause()
         await pilot.press("enter")

@@ -97,14 +97,14 @@ class RulesPane(RecomposeCaptureGuard, Vertical):
     _THRESHOLD_GUIDANCE: dict[str, tuple[str, str]] = {
         "no_items": (
             "Not used",
-            "Not used for this condition -- it fires whenever a run yields zero items.",
+            "Not used for this condition -- it fires when zero items are retained, even after filtering.",
         ),
         "error_rate_above": (
             "0.5 = 50%",
-            "Fraction of failed items, 0-1 (e.g. 0.5 for a 50% error rate).",
+            "Fraction not retained, 0-1 (0.5 = 50%). Includes filtered items. Zero found gives 0.",
         ),
-        "items_below": ("e.g. 5", "Item count for the run (whole number)."),
-        "items_above": ("e.g. 1000", "Item count for the run (whole number)."),
+        "items_below": ("e.g. 5", "Retained item count for the run (whole number)."),
+        "items_above": ("e.g. 1000", "Retained item count for the run (whole number)."),
         "run_failed": (
             "Not used",
             "Not used for this condition -- it fires whenever a run's "

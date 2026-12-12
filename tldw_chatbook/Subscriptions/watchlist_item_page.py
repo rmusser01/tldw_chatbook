@@ -35,6 +35,7 @@ class WatchlistItemPage:
     snapshot_max_item_id: int
     snapshot_count: int | None
     next_cursor: WatchlistItemCursor | None
+    snapshot_unread: int | None = None
 
     def __post_init__(self) -> None:
         """Detach row dictionaries from the service response owner."""

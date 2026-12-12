@@ -695,17 +695,6 @@ $ds-approval-compact-body-height: 6;
     color: $ds-text-muted;
 }
 
-#watchlist-name-dialog,
-#watchlist-add-source-dialog,
-#watchlist-pick-dialog {
-    width: $ds-size-60;
-    height: auto;
-    max-height: $ds-percent-80;
-    padding: $ds-space-1 $ds-space-2;
-    background: $surface;
-    border: round $ds-grid-line;
-}
-
 /* TASK-2303 AC#3: the line that says what pressing a row does. `height:
  * auto` for the same reason `#watchlist-name-error` has it -- this sentence
  * is the whole point of the row, so it wraps rather than being clipped.
@@ -1204,7 +1193,7 @@ $ds-approval-compact-body-height: 6;
 }
 
 #items-status-select {
-    width: $ds-size-9;
+    width: $ds-size-14;
     min-width: $ds-size-0;
 }
 
@@ -1891,4 +1880,45 @@ $ds-approval-compact-body-height: 6;
     min-width: $ds-size-12;
     height: $ds-size-3;
     border: none;
+}
+
+/* ADR-402: compact Read keeps the list and article mounted, with only
+ * the task in use taking space. Named header buttons replace arrow grips. */
+#watchlists-header-bar Button {
+    width: auto;
+    min-width: $ds-size-6;
+    height: $ds-size-1;
+    padding: $ds-space-0 $ds-space-1;
+    border: none;
+}
+#wl-back,
+#watchlists-daily-report-banner,
+.wl-single .watchlists-pane-grip,
+.wl-single .watchlists-region-content,
+.wl-single .watchlists-region-items,
+.wl-single #watchlists-backend-label {
+    display: none;
+}
+.wl-briefings #watchlists-daily-report-banner,
+.wl-show-content #wl-back,
+.wl-show-left_rail #wl-back,
+.wl-show-right_rail #wl-back,
+.wl-show-content .watchlists-region-content,
+.wl-show-items .watchlists-region-items {
+    display: block;
+}
+.wl-single .watchlists-read-mode .watchlists-region-items,
+.wl-single .watchlists-region-left_rail,
+.wl-single .watchlists-region-right_rail {
+    width: $ds-width-full;
+    max-width: $ds-width-full;
+    min-width: $ds-size-0;
+}
+.wl-single #watchlists-detail-pane,
+.wl-single #watchlists-items-pane {
+    padding: $ds-space-0;
+}
+.wl-single #watchlists-detail-title,
+.wl-single #items-queued-legend {
+    display: none;
 }

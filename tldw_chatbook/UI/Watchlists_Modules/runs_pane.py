@@ -355,6 +355,17 @@ class RunsPane(RecomposeCaptureGuard, Vertical):
             skipped = dispositions.get("skipped", 0)
             if skipped:
                 base += f" | {skipped} skipped (check already running)"
+        if run.get("backend") == "local" and run.get("status") not in {
+            "queued",
+            "running",
+        }:
+            found = run.get("found_count") or 0
+            kept = run.get("processed_count") or 0
+            ratio = 1 - kept / found if found else 0
+            base += (
+                f"\nRule inputs: {kept} retained of {found} found · "
+                f"error rate {ratio:.2%} (includes filtered items)"
+            )
         recovery = project_watchlist_failure(
             run,
             failed=str(run.get("status") or "").lower()
@@ -530,7 +541,7 @@ class RunsPane(RecomposeCaptureGuard, Vertical):
             if candidate is None:
                 continue
             cells = self._run_row_cells(candidate, highlighted)
-            for column_key, value in zip(column_keys, cells):
+            for column_key, value in zip(column_keys, cells, strict=False):
                 try:
                     table.update_cell(row_key, column_key, value, update_width=False)
                 except Exception:
@@ -715,7 +726,7 @@ class RunsPane(RecomposeCaptureGuard, Vertical):
         except Exception:
             return
         cells = self._run_row_cells(run, key == self._highlighted_run_key)
-        for column_key, value in zip(column_keys, cells):
+        for column_key, value in zip(column_keys, cells, strict=False):
             try:
                 table.update_cell(key, column_key, value, update_width=False)
             except Exception:
