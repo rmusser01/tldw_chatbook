@@ -25,7 +25,7 @@ Each node needs its own cause. This task tracks the burn-down batch by batch.
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Every Backup_Recovery node red on dev 87e7233194 is either green, or points to a filed task that names its product defect or owner decision
+- [x] #1 Every Backup_Recovery node red on dev 87e7233194 is either green, or points to a filed task that names its product defect or owner decision
 - [ ] #2 Each test-side change re-pins to a deliberate product change and cites the commit; no assertion is weakened
 - [x] #3 Each product fix has a regression test that fails without it
 <!-- AC:END -->
@@ -80,6 +80,7 @@ Status 2026-12-12 (branch arch/bl-br-reds, rebased onto dev 02768d14b8; the earl
 - runtime_complete_capture [actual_app] (1): TASK-46507.
 - projection_enhanced_recovery [fresh] (1): TASK-46508.
 - console_guidance_readiness (2): TASK-42241.
+- Final measure at HEAD (-n 4, no EPERM): 18 of the 61 ids still red, each listed above with its task; changed test files 343 passed; dev smoke selection 416 passed. AC #2 stays open because the stub/harness repairs (installed_validation, skills umask parent) fix test defects rather than follow a product change.
 
 **Other findings:**
 - skills_chatbooks_lifetimes::test_actual_content_native_lifetimes[chatbooks] failed in 1 of 3 runs at -n 4 under load, at `finished.is_set()` right after a successful drain; it passes serially.
