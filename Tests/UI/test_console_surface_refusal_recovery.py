@@ -95,14 +95,32 @@ async def test_surface_refusal_recovers_the_existing_accepted_user(
             await console._sync_native_console_chat_ui()
             await pilot.pause()
             card = console.query_one(TraceCallRecoveryCallout)
-            async with asyncio.timeout(4):
-                while not card.display:
-                    await pilot.pause(0.01)
+
+            def painted() -> str:
+                svg = ElementTree.fromstring(host.export_screenshot())
+                return " ".join(" ".join(svg.itertext()).split())
+
+            # TASK-36301: `display` turns True inside a sync that can hold
+            # `App.batch_update` (the transcript reconcile), so the card can be
+            # displayed before it is laid out (region 0x0), and a frame
+            # exported on the flag alone lacks it. Wait, within the same 4 s
+            # bound, for the card's own region and a frame that paints it.
+            frame = ""
+            try:
+                async with asyncio.timeout(4):
+                    while not (
+                        card.display
+                        and card.region.area
+                        and "Trace capture blocked" in (frame := painted())
+                    ):
+                        await pilot.pause(0.01)
+            except TimeoutError:
+                raise AssertionError(
+                    "the recovery card was not painted within 4 s: "
+                    f"display={card.display} region={card.region} "
+                    f"title painted={'Trace capture blocked' in frame}"
+                ) from None
             assert card.display and not adapter_calls and refusals == [True]
-            frame = " ".join(
-                ElementTree.fromstring(host.export_screenshot()).itertext()
-            )
-            frame = " ".join(frame.split())
             assert (
                 "Trace capture blocked" in frame
                 and "provider was not contacted" in frame
