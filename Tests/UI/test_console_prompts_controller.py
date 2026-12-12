@@ -404,6 +404,13 @@ class _CountingResolutionGateway:
             )
         )
 
+    def cached_context_window(self, settings):
+        """The real gateway's offline fallback: the Console reads it at compose
+        (task-33081), and without it these cases never mounted the Console."""
+        from tldw_chatbook.Utils.token_counter import resolve_context_window
+
+        return resolve_context_window(settings.provider, settings.model or "")
+
 
 async def _open_prompts_modal(host, pilot, console) -> ConsolePromptsModal:
     console._open_console_prompts_modal()

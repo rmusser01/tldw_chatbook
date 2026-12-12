@@ -885,6 +885,8 @@ class ConsoleWorkspaceController:
             resolve_resumed_persona_name: Optionally resolve a resumed persona's
                 display name from its live profile (bare-controller/test
                 construction leaves the session unlabeled).
+            begin_manual_read_visit: Capture a conversation open's read intent.
+            complete_manual_read_visit: Arm its acknowledgement once it opened.
         """
         self._screen = screen
         self._begin_manual_read_visit = begin_manual_read_visit
