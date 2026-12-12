@@ -2,8 +2,10 @@
 id: TASK-45546
 title: Nine Tests/Watchlists tests fail on dev once RecoveryRequired no longer hides
   them
-status: To Do
+status: Done
+assignee: []
 created_date: 2026-12-07 22:24
+updated_date: '2026-12-11 22:20'
 labels:
 - tests
 - follow-up
@@ -25,9 +27,9 @@ With Tests/Watchlists on a profile marker (TASK-45544), nine tests fail in every
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Each of the nine is attributed from evidence to a product regression, a stale test, or a test race
-- [ ] #2 Product regressions are fixed at their root with a negative control, and stale tests are updated to the current behaviour with the change that moved it named
-- [ ] #3 All nine pass in repeated whole-directory runs
+- [x] #1 Each of the nine is attributed from evidence to a product regression, a stale test, or a test race
+- [x] #2 Product regressions are fixed at their root with a negative control, and stale tests are updated to the current behaviour with the change that moved it named
+- [x] #3 All nine pass in repeated whole-directory runs
 <!-- AC:END -->
 
 ## Implementation Notes
@@ -50,6 +52,24 @@ fixes were in the product:
   pane's empty state is now hidden beside the banner.
 
 Still failing in every run: runs_pane x2 and pane_filter_in_place.
+
+The last three are stale tests too, re-pinned in commit "re-pin the last three
+TASK-45546 reds to the shipped panes":
+- runs_pane x2: 5ef7f5ccd5 offers Re-run only for a failed run whose failure
+  is retryable (`project_watchlist_failure(...)["retry_capable"]`). Both
+  busy-state tests now start from a failed run with
+  `failure_category: connection_failure`, not a plain completed one.
+- pane_filter_in_place: 3c1b55f3ca prefixes each Sources name cell with its
+  selection marker, so the expected rows read `"[ ] AI News RSS"`.
+
+Whole-directory runs of Tests/Watchlists at -n 6 under load (15-46), four
+times after these fixes: none of the nine failed, apart from one
+`test_the_sweep_still_fails_a_run_the_previous_process_stranded` timeout. Its
+cause is new and outside Watchlists: a connection open raised
+`HelperUnavailableError` (private SQLite helper closed without a reply), so
+the check never reached its fetch. A 64-run probe reproduced it 6 times, all
+from that error, and passed the rest. It is filed as TASK-45990. The
+unique-index failure this task fixed did not recur.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 
 ## Final Summary

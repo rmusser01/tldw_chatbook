@@ -2,8 +2,11 @@
 id: TASK-45545
 title: Make the intermittent Tests/Watchlists failures deterministic and give the directory
   a CI lane
-status: To Do
+status: Done
+assignee:
+  - '@claude'
 created_date: 2026-12-07 21:47
+updated_date: '2026-12-12 03:50'
 labels:
 - tests
 - follow-up
@@ -20,10 +23,19 @@ Once Tests/Watchlists stopped raising RecoveryRequired (TASK-45544), two whole-d
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Each intermittent failure is attributed from captured state as a test race or a product race, and fixed at its cause
-- [ ] #2 Tests/Watchlists passes in repeated whole-directory runs under load, apart from tests another task owns
-- [ ] #3 A CI lane runs Tests/Watchlists
+- [x] #1 Each intermittent failure is attributed from captured state as a test race or a product race, and fixed at its cause
+- [x] #2 Tests/Watchlists passes in repeated whole-directory runs under load, apart from tests another task owns
+- [x] #3 A CI lane runs Tests/Watchlists
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. Run Tests/Watchlists whole at -n 6 under load, repeatedly; attribute each failure from its captured state (probe where the log does not settle it).
+2. Fix test races by waiting, bounded, on the state each assertion reads; fix product races in the product with a test that fails without the fix.
+3. Give the directory a CI lane the owner picks (owner decision 2026-12-11: a nightly-only job).
+4. Local review, then repeated whole-directory runs.
+<!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
 
@@ -84,12 +96,65 @@ Review fixes on top:
   cast, generate, and on-screen layout. They pass alone, so they stay here with the
   CI lane.
 
+Round of 2026-12-11 (branch fu/watchlists-reds, with TASK-45540 and TASK-45546):
+- Test races, each from a failing run's captured state, fixed by waiting on the
+  state the assertion reads: about twenty across artifacts_pane (stop, export,
+  cadence, refusal toasts, painted tables via `_painted_once`, layout width),
+  collections_screen (tree moves, undo retry, header summary mid-swap, local
+  switch, rename) and the Synthesize/Play/Serve presses. The scope-reload pair
+  is the test's own race: a mount-time tree snapshot landing after the test
+  seeded reverted the scope to All (a probe slowing the mount read reproduced
+  2 of 44; loading the tree first held 48 of 48).
+- Product race (sweep ceiling): every UI zombie sweep snapshots the claims on
+  the event loop and UPDATEs later on a thread, so a generation claiming and
+  inserting in between was failed as interrupted. Each sweep now reads
+  `startup_reconcile.latest_row_id` first and passes it as `max_row_id`.
+  `Tests/Watchlists/test_watchlists_sweep_ceiling.py`: all six race tests fail
+  with the screen change reverted. Reach: in the shipped app the coordinator
+  turns the briefing sweep off, so the briefing half only mattered under the
+  test harness where it was caught; Cast and Synthesize are the halves a user
+  can hit (review found the audio half, fixed in the same branch).
+- CI lane (owner decision 2026-12-11, "Nightly-only job"): `watchlists-dev` in
+  derived-artifacts.yml runs the directory at -n 4 on the nightly dispatch
+  (each push to dev when tiered CI is off), never on a PR and outside the
+  aggregate; it ignores the two rider files. Pinned by
+  `test_watchlists_run_nightly_only_and_once_per_file`.
+- Not fixed here: the scheduler-race test's remaining intermittent failure
+  is `HelperUnavailableError` from the private SQLite helper (TASK-45990).
+  A second section-tab press during a section swap can still be lost
+  (TASK-46020).
+
+Final rounds (2026-12-12):
+- Whole-directory runs kept finding the same shape: a test acted after one
+  pause or a fixed sleep, before the screen had. Each was fixed by waiting,
+  bounded, on what the test then reads: Keep/Synthesize/Play/Export/Generate
+  outcomes, Select-change writes, committed tree moves, mounted forms (rules
+  and sources panes), opened items. Tests that hand-seed tree or arrivals
+  state first let the mount-time loads land; scoped_rebuilds' `_open` waits
+  for its load workers and pending recomposes, so count windows no longer
+  count the open's own rebuilds.
+- Every failure was sorted from its own traceback (permission error, private
+  SQLite helper fault, or real) with a small classifier, because this machine
+  had macOS "Operation not permitted" read bursts throughout.
+- Two whole-directory runs at -n 6 on f736883679: 32 and 12 failures, all
+  permission errors (8, 7) or helper faults (24, 5; TASK-45990); 0 real.
+- Three local reviews; every finding fixed, including waits that could pass
+  before the action had any effect (double presses, refused replays, the
+  failed-cast detail). The review's "0 sources" header frame is a product
+  glitch, filed as TASK-46050.
+
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 
 ## Final Summary
 
 <!-- SECTION:FINAL_SUMMARY:BEGIN -->
-
+Tests/Watchlists no longer fails intermittently for its own reasons: every
+race found under parallel load was attributed from captured state and fixed
+where it lives. One product race (the zombie sweeps' missing row ceiling,
+now `startup_reconcile.latest_row_id`) and the rest test races, each now
+waiting on the state its assertion reads. The directory has a nightly-only
+CI lane (`watchlists-dev`). Remaining intermittent failures belong to
+TASK-45990 (private SQLite helper); follow-ups TASK-46020 and TASK-46050.
 <!-- SECTION:FINAL_SUMMARY:END -->
 
 ## Definition of Done
