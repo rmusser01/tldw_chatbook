@@ -1413,10 +1413,28 @@ async def test_a_workbench_rebuild_keeps_the_items_filter_search_and_selection()
 
         pane.status_filter = "unread"
         pane.search_query = "Nav item"
-        await pilot.pause(0.4)
+        # TASK-45973: since #2113 (0bde972ca8) the filter re-pages from the
+        # backend, and a selection made before that page commits is dropped
+        # (its hydrate worker is no longer current). Fixed pauses (0.4 s,
+        # then 0.5 s) lost to that once at -n 4, so wait, bounded, for the
+        # filtered page to commit and then for the reader to take the item.
+        for _ in range(100):
+            await pilot.pause(0.05)
+            if (
+                screen._items_status_filter == "unread"
+                and screen._items_search_query == "Nav item"
+                and not screen._items_page_loading
+                and [row["id"] for row in pane.items]
+                == [row["id"] for row in screen._loaded_items]
+            ):
+                break
         open_item = pane.displayed_items()[0]
         pane.select_and_reveal(open_item)
-        await pilot.pause(0.5)
+        for _ in range(100):
+            await pilot.pause(0.05)
+            selected = screen._selected_content_item
+            if selected is not None and selected.get("id") == open_item["id"]:
+                break
 
         screen.query_one("#wl-grip-items", Button).press()
         await pilot.pause(0.5)
