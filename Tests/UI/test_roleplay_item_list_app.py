@@ -54,9 +54,9 @@ from tldw_chatbook.Character_Chat import Character_Chat_Lib
 from tldw_chatbook.Character_Chat.character_events import CharacterCardChanged
 from tldw_chatbook.UI.Screens.personas_screen import PersonasScreen
 from tldw_chatbook.Widgets.AppFooterStatus import AppFooterStatus
+from tldw_chatbook.UI.Navigation.character_conversation_navigation import RoleplayDraftNavigationDialog
 from tldw_chatbook.Widgets.confirmation_dialog import (
     ConfirmationDialog,
-    UnsavedChangesDialog,
 )
 from tldw_chatbook.Widgets.Persona_Widgets.personas_library_pane import (
     PersonasLibraryPane,
@@ -1141,17 +1141,17 @@ async def test_lore_book_from_characters_goes_through_the_guard(
         await wait_until(
             pilot, lambda: screen.state.has_unsaved_changes, what="the dirty draft"
         )
-        for answer in ("#cancel-button", "#confirm-button"):
+        for answer in ("#roleplay-draft-stay", "#roleplay-draft-discard-continue"):
             await start_new(pilot, "lore")
             await wait_until(
                 pilot,
-                lambda: (
-                    isinstance(pilot.app.screen, UnsavedChangesDialog)
+                lambda answer=answer: (
+                    isinstance(pilot.app.screen, RoleplayDraftNavigationDialog)
                     and bool(pilot.app.screen.query(answer))
                 ),
                 what="the unsaved guard",
             )
-            if answer == "#cancel-button":
+            if answer == "#roleplay-draft-stay":
                 # Stay: no book, still Characters, the draft as typed.
                 await pilot.click(answer)
                 await settle(pilot)
@@ -1459,6 +1459,60 @@ async def test_space_turns_a_lore_book_off_with_the_undo_toast_and_on_again(
         assert notices == ["Codex Arcana turned off · space to undo"]
 
 
+async def test_narrow_switch_focus_returns_to_the_filtered_list(
+    mock_app_instance, volume_348
+):
+    """The first Escape from an open card must preserve the user's search."""
+    async with open_styled_roleplay(
+        "mock", mock_app_instance, size=(68, 22), character_db=volume_348
+    ) as pilot:
+        screen = pilot.app.screen
+        footer = screen.query_one(AppFooterStatus)
+        await pilot.press("ctrl+f", *"isolde", "enter", "enter")
+        await settle(pilot)
+        assert screen.query_one("#personas-work-area").display
+        assert "esc list" in footer.shortcut_text
+        await pilot.press("escape")
+        await settle(pilot)
+        assert screen.query_one(PersonasLibraryPane).display
+        assert screen.focused is screen.query_one(RoleplayItemList)
+        assert screen.state.search_query == "isolde"
+        assert "esc list" not in footer.shortcut_text
+        assert "enter open" in footer.shortcut_text
+
+
+async def test_typing_hints_follow_name_and_results(mock_app_instance, volume_348):
+    """Reproduce the audit's Lore Name > d trap and return to keyboard browsing."""
+    async with open_styled_roleplay(
+        "mock", mock_app_instance, size=SIZE, character_db=volume_348
+    ) as pilot:
+        screen = pilot.app.screen
+        footer = screen.query_one(AppFooterStatus)
+        await pilot.press("l")
+        await settle(pilot)
+        assert screen.focused is screen.query_one(RoleplayItemList)
+        assert "space toggle" not in footer.shortcut_text
+        await start_new(pilot, via="ctrl+n")
+        await settle(pilot)
+        name = screen.query_one("#personas-lore-name", Input)
+        assert screen.focused is name
+        await pilot.press(
+            "d", "c", "p", "l", "left_square_bracket", "right_square_bracket", "space"
+        )
+        await settle(pilot)
+        assert screen.state.active_mode == "lore"
+        assert "dcpl[] " in name.value
+        assert "Typing" in footer.shortcut_text
+        for hint in ("c/p/d/l", "[ ]", "space toggle", "s sort", "enter open"):
+            assert hint not in footer.shortcut_text
+        await pilot.press("ctrl+f", "enter")
+        await settle(pilot)
+        assert screen.focused is screen.query_one(RoleplayItemList)
+        assert "Typing" not in footer.shortcut_text
+        assert "c/p/d/l mode" in footer.shortcut_text
+        assert "space toggle" in footer.shortcut_text
+
+
 async def test_the_footer_advertises_space_where_it_toggles(
     mock_app_instance, volume_348
 ):
@@ -1468,6 +1522,9 @@ async def test_the_footer_advertises_space_where_it_toggles(
     the one mode where Space acted. Lore books toggle too since this slice, so
     the hint follows them; characters never advertise it.
     """
+    from tldw_chatbook.Character_Chat.world_book_manager import WorldBookManager
+
+    WorldBookManager(volume_348).create_world_book("Harbor")
     async with open_styled_roleplay(
         "mock", mock_app_instance, size=SIZE, character_db=volume_348
     ) as pilot:
@@ -2270,8 +2327,10 @@ async def test_delete_stays_whole_and_clickable_when_the_count_cannot_fit(
         assert delete.display
         region = delete.region
         assert inside.x <= region.x and region.right <= inside.right, (region, inside)
-        assert painted_rows(screen)[inside.y][region.x : region.right] == "Delete"
-        assert _bar(screen) == "Delete"
+        assert (
+            painted_rows(screen)[inside.y][region.x : region.right] == f"Delete {marks}"
+        )
+        assert _bar(screen) == f"Delete {marks}"
         assert str(delete.tooltip) == f"{marks} marked"
         assert await pilot.click("#personas-library-marks-delete")
         await wait_until(
@@ -5433,12 +5492,12 @@ async def test_also_in_goes_through_the_guard_and_stay_owes_nothing(
         await wait_until(
             pilot,
             lambda: (
-                isinstance(pilot.app.screen, UnsavedChangesDialog)
-                and bool(pilot.app.screen.query("#cancel-button"))
+                isinstance(pilot.app.screen, RoleplayDraftNavigationDialog)
+                and bool(pilot.app.screen.query("#roleplay-draft-stay"))
             ),
             what="the unsaved guard",
         )
-        await pilot.click("#cancel-button")
+        await pilot.click("#roleplay-draft-stay")
         await settle(pilot)
         assert screen.state.active_mode == "characters"
         assert screen.state.search_query == "kepler"

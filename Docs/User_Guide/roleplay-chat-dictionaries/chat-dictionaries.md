@@ -1,11 +1,16 @@
 # Chat dictionaries — find/replace rules applied to your message before it reaches the model
 
+At 40 rows or fewer, choose **Try a sample** to open the preview and
+**Back to editor** to return. On taller terminals the preview stays
+below the editor. Save settings and entries before testing changes.
+
+
 ## What this screen is for
 
-A chat dictionary is a named list of find/replace rules. Attach one to a
-conversation (or a character) and every message you send is rewritten on its way
-out — "Meridian" becomes "Meridian, the sunken clock-tower city"; a shorthand
-becomes a full instruction. It keeps terminology consistent without retyping.
+A chat dictionary is a named list of find/replace rules. Link it to a saved
+conversation to expand shorthand in outgoing messages. For example, "Meridian"
+can become "Meridian, the sunken clock-tower city". Only eligible matches
+change the text. Copying a dictionary to a card saves a snapshot separately.
 
 The mental model in one line: **your text goes in, the rewritten text goes to
 the model, and your saved transcript keeps what you actually typed.** Only the
@@ -16,11 +21,11 @@ For lore that is *injected* rather than substituted, see the parent
 
 ## Getting there
 
-Press **Ctrl+4** to open **Roleplay & Chat Dictionaries**, then click
+Press **Ctrl+4** to open **Roleplay**, then click
 **Dictionaries** in the "Modes:" strip — or press **d**, which picks that
 mode while this screen is open (the mode keys are the single letters
 **c / p / d / l**; a focused text box types the letter instead, so press
-**Escape** first if a field has focus). The descriptor above the rail reads
+**Ctrl+F**, then **Enter** to return to the list). The descriptor above the rail reads
 "Dictionaries — text find/replace rules."
 
 The Library rail lists your dictionaries; before you have any it reads "No
@@ -40,7 +45,7 @@ turned off · space to undo".
 - **The detail pane** (centre) — five tabs: **Entries**, **Settings**,
   **Stats**, **Versions**, **Attachments**, over a status line reporting the
   outcome of whatever you just did.
-- **"Try it — substitution preview"** (below the tabs, this mode only) — a
+- **Substitution preview** (below the tabs, this mode only) — a
   sample-text box, a **Run preview** button, the before/after result.
 - **Inspector** (right) — for a dictionary it offers **Duplicate**, **Delete**
   and the Buddy controls, and its readiness line reads "Console chat is for
@@ -113,6 +118,12 @@ message may pull in; an **Enabled** switch for the whole dictionary; **Save
 settings**, which answers "Saved." or "A name is required."; and **Export JSON**
 / **Export Markdown** under the note "Exports read the last saved state."
 
+If you change settings and then open another item, switch modes, leave
+Roleplay or quit, choose **Stay** to keep editing, **Save and continue**
+to apply changes first, or **Discard and continue** to return to the last
+saved settings. A failed save keeps the draft open for retry. These choices
+cover the settings form. They do not undo entry edits already saved.
+
 ### Stats, Versions and Attachments
 
 **Stats** summarises the loaded dictionary: "Entries: N", "Types — literal: N ·
@@ -124,10 +135,15 @@ and **created** — a revision per settings save and per entry change. **View**
 prints that revision's summary below the table; **Revert…** asks "Revert to
 revision {n}? Current settings and entries are replaced." first, and is itself
 recorded as a revision. **Attachments** lists the conversations this dictionary
-is live in ("Not attached to any conversation yet." until it is), with
-**Attach to conversation…** and **Detach**.
+is live in ("No linked chats yet." until it is), with
+**Link to chat…** and **Unlink**.
 
-### "Try it — substitution preview"
+### Substitution preview
+
+**Sample only** uses the selected dictionary's settings. Native Console
+uses a 500-token budget and sorts entries evenly across the active set.
+Check the fired and skipped entries and compare the sample budget before
+relying on a result. A sample does not prove that a chat is linked.
 
 Type a sample message into the box and press **Run preview** (or **Ctrl+Enter**
 from that box): the pane shows your text before and after with the changed spans
@@ -168,23 +184,18 @@ enabled, case-sensitivity, priority. Use JSON for a full backup." with
 
 ### Attaching a dictionary so it actually does something
 
-A dictionary does nothing until it is attached *and* enabled:
+For native Console, open **Attachments → Link to chat…** and choose a
+saved conversation. **Unlink** removes that chat's link. Check the list
+before you edit or revert the dictionary. All linked chats can pick up
+the change on later turns. A disabled dictionary remains linked but cannot
+rewrite messages.
 
-- **To a conversation** — the **Attachments** tab here, or Console's own attach
-  action. A live link: edit the dictionary later and the conversation gets it.
-- **To a character** — the **Dictionaries (copied into this character)** panel
-  on the character card (see [Characters & personas](characters-and-personas.md)).
-  That copy is a **snapshot**: editing the source dictionary afterwards does
-  *not* change what the character carries — re-attach to refresh it.
-
-When both apply, an **enabled conversation dictionary shadows a character
-dictionary of the same name** — the conversation's version wins and the
-character's copy is skipped; a *disabled* conversation dictionary does not claim
-the name, so the character's copy applies. How that shows up at send time — the
-Inspector's **Chat Dictionaries** block, the "from conversation" / "from
-character" rows, the " (shadowed)" / " (disabled)" markers (Console shows the
-marker, not the rule above), and Console's **Attach dictionary…** /
-**Detach dictionary…** — is in
+On a character, **Dictionaries → Copy to card…** stores a snapshot.
+**Remove copy** removes it from the card. Editing the original leaves
+the snapshot unchanged. To refresh it, remove the copy and copy again.
+Native Console collects dictionaries linked to the conversation. A same-name
+card copy does not take over when you disable a linked dictionary.
+For Console's own attachment controls, see
 [Console ▸ Context & RAG](../console/context-and-rag.md).
 
 ## Common tasks
@@ -195,15 +206,14 @@ marker, not the rule above), and Console's **Attach dictionary…** /
    settings**. On **Entries**, type the text to find into **Pattern**, the
    replacement into the large box, press **Add**.
 2. **Check what it will do.** Type a sentence containing the pattern into the
-   "Try it — substitution preview" box, press **Run preview**; the after-text
+   sample box, press **Run preview**; the after-text
    shows the change and the summary confirms "1 fired".
 3. **Make a rule fire only sometimes.** Highlight it, set **Probability %** to
    e.g. `25`, press **Update**. Re-run the preview a few times — when it does
    not fire you will see "skipped: probability roll — re-running may differ".
 4. **Turn one rule off without deleting it.** Highlight it, switch **Entry
    enabled** off, press **Update**; its row dims and ends in "off".
-5. **Attach it to a conversation.** Open **Attachments**, press **Attach to
-   conversation…**, search, select the row, press **Attach**.
+5. **Attach it to a conversation.** Open **Attachments**, press **Link to chat…**, search, select the row, press **Attach**.
 6. **Back it up.** On **Settings** press **Save settings**, then **Export
    JSON**; the status line reports where the file went.
 

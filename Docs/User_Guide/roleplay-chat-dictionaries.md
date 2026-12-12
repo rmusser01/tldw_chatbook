@@ -56,7 +56,7 @@ Top to bottom:
 | Chip | Its tooltip (and the purpose line) |
 |---|---|
 | **Characters** | "Characters — who the AI plays." |
-| **Personas** | "Personas — assistant profiles for roleplay and chat" |
+| **Personas** | "Personas — reusable instructions for the AI." |
 | **Dictionaries** | "Dictionaries — text find/replace rules." |
 | **Lore** | "Lore — world facts injected on keywords." |
 
@@ -70,17 +70,20 @@ Below the chips sit three panes:
   slim **Library** handle; click the handle to bring it back.
 - The **centre pane** — the detail view or editor for whatever you
   selected. On a fresh visit it opens on the first item in the list. In Characters and Personas
-  modes it starts with a **Try a test chat (nothing saved)** toggle for
+  modes the open card has Console actions followed by a **Test chat (not saved)** toggle for
   trying the selection out without saving anything; in Dictionaries and
   Lore modes the equivalent is a **Try it** preview.
 - **Inspector** (right rail) — what's selected, whether it validates, its
-  saved conversations, and the actions that send it to Console. Its
+  saved conversations, export and management actions. Its
   header's **>** button collapses it to an **Inspector** handle.
 
-Both rails start open. **F6** and **Shift+F6** cycle focus through the
+On a short terminal (30 rows or fewer and under 120 columns), the
+Inspector starts collapsed. Open the Inspector handle for details and
+management actions. At 40 rows or fewer, **Try a sample** switches between
+the editor and the preview. Choose **Back to editor** to return. **F6** and **Shift+F6** cycle focus through the
 panes (handle → Library → centre → Inspector → handle).
 
-From 74 to 97 columns the rails narrow and the centre keeps most of the
+Below 80 columns use one pane at a time. Ctrl+F returns to search, Enter moves to results, and Enter again opens the highlighted item. Escape from an open card returns to the list. From 80 to 97 columns the rails narrow and the centre keeps most of the
 width, so all three panes still fit the screen; long names in the list
 shorten in the middle to fit the narrow Library rail.
 
@@ -281,7 +284,7 @@ whatever is marked.
 
 Every delete asks once, in the same dialog:
 
-- The Inspector's **Delete** asks "Delete {name}? This cannot be undone
+- The Inspector's **Delete open card** or **Delete open item** asks "Delete {name}? This cannot be undone
   here." (**Delete** / **Cancel**).
 - The marks bar's **Delete…** is titled "Delete 3 marked" and asks "Delete
   these 3 characters? This cannot be undone here.", then lists up to five
@@ -290,7 +293,7 @@ Every delete asks once, in the same dialog:
 **Cancel** has the focus, and **Escape** cancels. Focus then returns to the
 button you pressed.
 
-### The Inspector
+### The Inspector and card actions
 
 | Row | Shows |
 |---|---|
@@ -302,7 +305,7 @@ button you pressed.
 
 Which action buttons appear depends on what you selected:
 
-| Selection | Send to Console draft | Chat now | Include assigned voice profile | Export JSON | Export PNG | Delete |
+| Selection | Add to draft | New chat | Include assigned voice profile | Export JSON | Export PNG | Delete |
 |---|---|---|---|---|---|---|
 | Character | shown | shown | shown | shown | shown | shown |
 | Persona | shown | shown | hidden | shown | hidden | shown |
@@ -315,51 +318,54 @@ it to carry a character's voice along with **Export JSON**. It only takes
 effect once that character has a voice assigned — see
 [Characters & personas](roleplay-chat-dictionaries/characters-and-personas.md).
 
-The **Readiness** line is the single source of truth for why a Console
-action won't fire:
+Check **Readiness** in the Inspector for details when a Console action is unavailable.
 
 - "Ready to chat in Console." — both actions will work.
 - "Pick a character or persona to start chatting." — nothing is selected yet.
 - "Console chat is for characters and personas." — a dictionary or lore
   book is selected; only characters and personas go to Console.
 - "Save or discard your edits to chat in Console." — save (or discard) first.
-- "Chat now and Send to Console draft blocked: \<reason\>" — something else
+- "New chat and Add to draft blocked: \<reason\>" — something else
   closes both actions.
-- "Chat now blocked: \<reason\>" — the selection is fine, but the chat
-  provider the handoff would use isn't ready. **Send to Console draft**
-  still works; **Chat now** doesn't. The header shows **No chat provider ·
+- "New chat blocked: \<reason\>" — the selection is fine, but the chat
+  provider the handoff would use isn't ready. **Add to draft**
+  still works; **New chat** doesn't. The header shows **No chat provider ·
   Settings ›** whenever that provider isn't ready, whatever is selected.
 
 ### Sending to Console
 
-Both actions stage a card built from the item's full record (its name,
-description, personality, scenario, and system prompt) — they don't send
-anything by themselves.
+The action row belongs to the open character or persona. Look for its name
+on the card before using either action. Moving the list cursor alone does
+not change the open item. Save edits first.
 
-- **Send to Console draft** stages it as context for your next message, with
-  the suggested prompt "Use \<name\> to guide the next response." Console
-  confirms with "Staged in Console." This stays available even when the
-  provider isn't ready — you're only staging.
-- **Chat now** opens Console on a fresh chat with the suggested prompt
-  "Respond as \<name\>." and confirms with "Chat staged in Console." It
-  refuses to run while the provider is unready.
+- **New chat** starts a separate conversation with this character or persona
+  as the AI. A character can provide an opening message. A persona supplies
+  its system prompt. Your own chat display name is separate. To resume a
+  story, use its existing conversation instead.
+- **Add to draft** (Ctrl+Enter) keeps the current AI. Review the editable
+  summary before sending. It includes the name, description and system prompt
+  when present, plus personality and scenario for a character. Remove text
+  you do not want to share. Long summaries can be shortened. Existing
+  draft text stays above the new summary. Finish or clear a command draft
+  beginning with `/` or `!` before adding a card. Neither action automatically sends a message.
+- **Set up model** takes the place of New chat if a provider is unavailable.
+  It opens the provider settings used by Console. You can still prepare a draft.
+- A temporary test chat is separate. Its draft action stages that exchange.
 
-A third route sits outside the Inspector: the centre pane's **Preview
-conversation** has its own **Open in Console** button, which carries the
-test exchange you just ran into a real session. See
-[Characters & personas](roleplay-chat-dictionaries/characters-and-personas.md).
+**Copy to card** stores a snapshot. To use a dictionary or world book in
+native Console, link it to a saved chat through **Attachments** and enable
+it. A copy alone does not activate it. Check the link, rule or keyword and
+budget if a sample differs from a conversation.
 
 ### Leaving with unsaved edits
 
-Switching modes, changing selection, or pressing Escape in an editor with
-unsaved work first raises the **Unsaved Changes** dialog, naming the item
-and asking whether to close it. **Keep Open** returns you to the editor;
-**Close Without Saving** discards the edits and continues (Escape is the
-same as Keep Open). Deleting an item with unsaved edits shows two dialogs
-in a row — discard first, then the delete confirmation.
+Before changing the open item, mode or editor, choose **Save and continue**,
+**Discard and continue** or **Stay**. Escape keeps your work open.
+Deletion has a separate confirmation. Check whether you are deleting the
+open item or the marked set before confirming.
 
 Leaving Roleplay for another screen with unsaved work (a character or
-Persona form, a staged avatar, or unsaved visuals) asks **Finish Roleplay
+persona form, dictionary or lore settings, a staged avatar, or unsaved visuals) asks **Finish Roleplay
 drafts before leaving**, naming what is unsaved: **Save and continue**,
 **Discard and continue**, or **Stay** (Escape is Stay). **Ctrl+Q** asks
 the same question before quitting. If a Roleplay save or reaction
@@ -372,10 +378,10 @@ answer it, Chatbook stays open and says "Quit cancelled."
 
 ## Common tasks
 
-1. **Switch modes.** Click a chip in the **Modes:** strip, or press
-   **Ctrl+1** (Characters), **Ctrl+2** (Personas), **Ctrl+3**
-   (Dictionaries), or **Ctrl+4** (Lore). With focus outside any text box,
-   **[** and **]** step to the previous/next mode.
+1. **Switch modes.** Click the mode or, outside a text field, press
+   **c** for Characters, **p** for Personas, **d** for Dictionaries or **l**
+   for Lore. **[** and **]** move between modes. In an input these keys type
+   text. Ctrl+F followed by Enter moves from search to the list.
 2. **Create something in the current mode.** Press **Ctrl+N** (or click
    **+ New** in the Library rail), then **Enter** on the highlighted Blank.
    The new item appears in the list and its editor opens in the centre
@@ -384,10 +390,8 @@ answer it, Chatbook stays open and says "Quit cancelled."
 3. **Find an item.** Press **Ctrl+F** to jump into the search box and
    type. Press Enter to drop into the results list, then Enter again
    (or click) on a row to open it.
-4. **Send a character to Console.** Select the character, check the
-   Inspector reads "Ready to chat in Console.", then press **Send to Console
-   draft** (or **Ctrl+Enter**) to stage it as context, or **Chat now** to open
-   Console on a new chat as that character.
+4. **Use a character in Console.** Open the card. Choose **New chat** for a
+   separate conversation or **Add to draft** to keep your current assistant.
 5. **Give the centre pane more room.** Click **<** in the Library header
    and **>** in the Inspector header. Click the **Library** or
    **Inspector** handle to bring either rail back.
@@ -397,8 +401,7 @@ answer it, Chatbook stays open and says "Quit cancelled."
 > **Mode keys are the single letters c / p / d / l, not Ctrl+digits.**
 > Ctrl+1 … Ctrl+0 always change *screens* now (they belong to the global
 > nav layer), so on this screen the four modes use plain letters — which a
-> focused text box will type instead, so press **Escape** first if a field
-> has focus. The nav bar and **Ctrl+P** work here as everywhere.
+> focused text box will type instead, so use **Ctrl+F**, then **Enter**, to reach the results list. The nav bar and **Ctrl+P** work here as everywhere.
 
 Screen-level keys only — global keys live in the [guide index](index.md).
 
@@ -408,7 +411,7 @@ Screen-level keys only — global keys live in the [guide index](index.md).
 | [ / ] | Previous / next mode — **only when focus is not in a text box** (in a text box they type the bracket) |
 | Ctrl+N | Open the **New** chooser (the current kind's Blank is highlighted) |
 | Ctrl+F | Focus the search box; Enter there moves into the list and puts the cursor on the first match once the results appear |
-| Ctrl+Enter | Send to Console draft — only with a saved character or persona selected |
+| Ctrl+Enter | Add to draft — only with a saved character or persona selected |
 | Ctrl+S | Save — character and persona editors only |
 | Escape | Back: cancels the open editor, returns from a conversation transcript to the card, or moves focus from the search box to the list (while a search matches nothing, Escape in the box clears it instead). On the list or its marks bar it clears an active search and tag first, then the current kind's marks. It never leaves the screen. |
 | Enter | Open the highlighted item (Library list) |
@@ -436,7 +439,7 @@ Screen-level keys only — global keys live in the [guide index](index.md).
 - **Pressing c / p / d / l (or [ / ]) typed a character instead of changing
   mode.** Those are plain characters, so any focused text box takes them
   first — including the name field of an item you just created. Press
-  **Escape** to move focus out of the field, or click a mode chip.
+  **Ctrl+F**, then **Enter** to move to the list, or click a mode chip.
 - **Ctrl+2 takes me to Console now, not Personas mode.** Intended — the
   Ctrl+digit row is the global screen navigator everywhere (Roleplay's
   modes moved to **c / p / d / l**).

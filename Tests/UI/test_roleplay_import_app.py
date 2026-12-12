@@ -1781,14 +1781,11 @@ async def test_an_import_never_replaces_a_lore_settings_draft(
         assert screen.query_one(PersonasLoreDetailWidget).has_unsaved_settings
 
 
-async def test_a_lore_settings_draft_left_by_a_kind_switch_holds_no_later_import(
-    import_env, mock_app_instance, monkeypatch
+@pytest.mark.parametrize("decision", ["save", "discard"])
+async def test_lore_settings_guard_then_clean_kind_switch_allows_import(
+    import_env, mock_app_instance, monkeypatch, decision
 ):
-    """A kind switch drops the lore selection and leaves its Settings form
-    unreachable (on dev and here; B9a, TASK-33910.14, owns asking about
-    it), so that form holds no later landing: the import selects as before.
-    Mutation M48-E (the interim ignores which kind is selected) turns this
-    red: the hidden form would hold every later import."""
+    """Stay preserves settings. Saving or discarding releases the import guard."""
     kepler = WorldBookManager(import_env.db).create_world_book("Kepler Atlas")
     fake_file_picker(monkeypatch, import_env.files["card_v2.json"])
     async with open_styled_roleplay(
@@ -1796,14 +1793,40 @@ async def test_a_lore_settings_draft_left_by_a_kind_switch_holds_no_later_import
     ) as pilot:
         screen = pilot.app.screen
         await _open_lore_book(pilot, screen, kepler, "Kepler Atlas")
-        await _dirty_lore_settings(pilot, screen)
+        depth = await _dirty_lore_settings(pilot, screen)
+        assert screen._aggregate_roleplay_draft_snapshot().form_dirty
+        assert screen.query_one("#personas-header-unsaved").display
         assert await pilot.click("#personas-mode-characters")
+        await wait_until(
+            pilot,
+            lambda: bool(pilot.app.screen.query("#roleplay-draft-stay")),
+            what="lore settings guard",
+        )
+        assert "lore settings" in str(
+            pilot.app.screen.query_one(
+                "#roleplay-draft-navigation-domains", Static
+            ).render()
+        )
+        await pilot.press("escape")
+        await settle(pilot)
+        assert screen.state.active_mode == "lore"
+        assert depth.value == "7"
+        assert await pilot.click("#personas-mode-characters")
+        await wait_until(
+            pilot,
+            lambda: bool(pilot.app.screen.query("#roleplay-draft-stay")),
+            what="lore settings guard again",
+        )
+        assert await pilot.click(f"#roleplay-draft-{decision}-continue")
         await wait_until(
             pilot,
             lambda: screen.state.active_mode == "characters",
             what="Characters",
         )
         await settle(pilot)
+        assert screen._aggregate_roleplay_draft_snapshot().is_clean
+        saved = WorldBookManager(import_env.db).get_world_book(kepler)
+        assert saved["scan_depth"] == (7 if decision == "save" else 3)
         notices = _record_notices(monkeypatch, screen)
         await _press_import(pilot)
         await wait_until(
@@ -1872,6 +1895,10 @@ async def test_a_saved_lore_draft_lets_an_import_land_and_a_save_in_flight_holds
             held.set()
             detail.query_one("#personas-lore-settings-save", Button).press()
             await wait_until(pilot, entered.is_set, what="the held save")
+            assert (
+                "lore settings"
+                in screen._aggregate_roleplay_draft_snapshot().inflight_save_domains
+            )
             assert not detail.has_unsaved_settings
             await _press_import(pilot)
             await wait_until(

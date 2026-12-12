@@ -233,19 +233,24 @@ class PersonasLoreDetailWidget(Vertical):
                 )
             with TabPane("Attachments", id="personas-lore-tab-attachments"):
                 yield Static(
-                    "Not attached to any conversation yet.",
+                    "Edits affect linked chats. Enabled books still need a keyword match.",
+                    id="personas-lore-link-scope",
+                    markup=False,
+                )
+                yield Static(
+                    "No linked chats yet.",
                     id="personas-lore-attachments-empty",
                     markup=False,
                 )
                 yield DataTable(id="personas-lore-attachments-table", cursor_type="row")
                 with Horizontal(classes="personas-lore-form-row"):
                     yield Button(
-                        "Attach to conversation…",
+                        "Link to chat…",
                         id="personas-lore-attach-add",
                         classes="console-action-secondary",
                     )
                     yield Button(
-                        "Detach",
+                        "Unlink",
                         id="personas-lore-attach-detach",
                         classes="console-action-secondary",
                     )
@@ -515,10 +520,7 @@ class PersonasLoreDetailWidget(Vertical):
     def has_unsaved_settings(self) -> bool:
         """Whether the Settings tab differs from the book as loaded or saved.
 
-        TASK-33910.48 interim (owner ruling 2026-11-05): only the import
-        landing reads this; B9a (TASK-33910.14) replaces it with a lore
-        settings domain in the unsaved-changes aggregate. Enabled is not part
-        of the draft: each toggle saves at once (``LoreBookEnableToggled``).
+        Enabled is saved by each toggle, independently of this form.
         """
         return (
             self._loaded_settings is not None
@@ -532,6 +534,18 @@ class PersonasLoreDetailWidget(Vertical):
             submitted_snapshot: ``settings_snapshot()`` when Save was pressed.
         """
         self._loaded_settings = tuple(submitted_snapshot)
+
+    def discard_settings(self) -> None:
+        """Restore acknowledged settings while keeping immediate enable toggles."""
+        if self._loaded_settings is None:
+            return
+        name, description, depth, budget, recursive, _ = self._loaded_settings
+        self.query_one("#personas-lore-name", Input).value = name
+        self.query_one("#personas-lore-description", TextArea).text = description
+        self.query_one("#personas-lore-scan-depth", Input).value = depth
+        self.query_one("#personas-lore-token-budget", Input).value = budget
+        self.query_one("#personas-lore-recursive", Switch).value = recursive
+        self.set_status("")
 
     def settings_payload(self) -> dict:
         raw_scan_depth = (

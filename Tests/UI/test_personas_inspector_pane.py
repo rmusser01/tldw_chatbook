@@ -565,7 +565,7 @@ async def test_blocked_console_tooltip_uses_intent_copy():
         attach = pilot.app.query_one("#personas-attach-to-console", Button)
         assert attach.disabled is True
         assert attach.tooltip == (
-            "Chat now and Send to Console draft blocked: prompts are not attachable"
+            "New chat and Add to draft blocked: prompts are not attachable"
         )
 
 
@@ -587,7 +587,7 @@ async def test_readiness_copy_is_compact_for_narrow_inspector():
 
         blocked_copy = str(readiness.renderable)
         assert blocked_copy == (
-            "Chat now and Send to Console draft blocked: prompts are not attachable"
+            "New chat and Add to draft blocked: prompts are not attachable"
         )
         assert " - " not in blocked_copy
 
@@ -619,7 +619,7 @@ async def test_console_ctas_speak_in_intent():
     async with app.run_test() as pilot:
         actions = pilot.app.query_one("#personas-inspector-actions")
         labels = [str(button.label) for button in actions.query(Button)]
-        assert labels[:2] == ["Chat now", "Send to Console draft"]
+        assert labels[:2] == ["New chat", "Add to draft"]
 
 
 async def test_conversations_list_is_height_capped():
@@ -729,7 +729,7 @@ async def test_show_selection_enables_export_actions():
         assert pilot.app.query_one("#personas-start-chat", Button).disabled is True
         assert pilot.app.query_one("#personas-export-json", Button).disabled is False
         assert pilot.app.query_one("#personas-export-png", Button).disabled is False
-        assert "Chat now and Send to Console draft blocked: select an item" in str(
+        assert "New chat and Add to draft blocked: select an item" in str(
             pilot.app.query_one("#personas-readiness-console", Static).renderable
         )
 
@@ -866,7 +866,7 @@ async def test_console_action_enablement_is_explicitly_screen_owned():
             pilot.app.query_one("#personas-attach-to-console", Button).disabled is True
         )
         assert pilot.app.query_one("#personas-start-chat", Button).disabled is True
-        assert "Chat now and Send to Console draft blocked: select an item" in str(
+        assert "New chat and Add to draft blocked: select an item" in str(
             pilot.app.query_one("#personas-readiness-console", Static).renderable
         )
 
@@ -891,7 +891,7 @@ async def test_console_action_enablement_is_explicitly_screen_owned():
         )
         assert pilot.app.query_one("#personas-start-chat", Button).disabled is True
         assert (
-            "Chat now and Send to Console draft blocked: prompts are not attachable"
+            "New chat and Add to draft blocked: prompts are not attachable"
             in str(
                 pilot.app.query_one("#personas-readiness-console", Static).renderable
             )
@@ -1553,7 +1553,12 @@ async def test_state_pushed_before_children_mount_defers_then_replays():
 
     app = LateStateApp()
     async with app.run_test() as pilot:
-        await pilot.pause()
+        for _ in range(100):
+            if "task-2727-probe" in str(
+                pane.query_one("#personas-readiness-console", Static).renderable
+            ):
+                break
+            await pilot.pause(0.02)
         readiness = str(
             pilot.app.query_one("#personas-readiness-console", Static).renderable
         )
@@ -1622,7 +1627,8 @@ async def test_avatar_thumbnail_falls_back_to_box_dims_for_non_text_renderable()
         AVATAR_THUMB_LINES,
     )
 
-    app = InspectorApp()
+    # Fallback dimensions come from the bundled w-24 and h-10 utilities.
+    app = StyledInspectorApp()
     async with app.run_test() as pilot:
         pane = pilot.app.query_one(PersonasInspectorPane)
         pane.set_avatar_thumbnail(Panel("portrait"))

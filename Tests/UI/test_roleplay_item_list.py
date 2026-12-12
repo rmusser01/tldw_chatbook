@@ -425,13 +425,18 @@ def test_hidden_marks_count_only_while_a_filter_narrows_the_list():
 @pytest.mark.parametrize(
     ("width", "expected_text", "expected_labels", "expected_separator"),
     [
-        (60, "✓ 3 marked (2 hidden)", ("Export…", "Delete…", "Clear esc"), " · "),
+        (
+            61,
+            "✓ 3 marked (2 hidden)",
+            ("Export…", "Delete 3 marked", "Clear esc"),
+            " · ",
+        ),
         (41, "✓ 3 marked (2 hidden)", ("Export", "Delete", "Clear"), " "),
         (35, "✓ 3 (2 hidden)", ("Export", "Delete", "Clear"), " "),
         (24, "✓ 3", ("Export", "Delete", "Clear"), " "),
         (22, "✓ 3", ("Export", "Delete"), " "),
         (12, "✓ 3", ("Delete",), " "),
-        (9, "", ("Delete",), ""),
+        (9, "", ("Delete 3",), ""),
     ],
 )
 def test_marks_bar_degrades_in_a_fixed_order(
@@ -484,7 +489,7 @@ def test_the_count_yields_before_delete_at_ten_cells(count):
     view = frame_state.marks_bar_view(count, 0, 10, can_export=True)
     assert (view.count_text, view.labels, view.separator, view.actions) == (
         "",
-        ("Delete",),
+        (f"Delete {count}",),
         "",
         ("delete",),
     )
@@ -502,7 +507,7 @@ def test_the_count_yields_before_delete_in_ascii_mode(ascii_mode):
     view = frame_state.marks_bar_view(2, 1, 10, can_export=True)
     assert (view.count_text, view.labels, view.actions) == (
         "",
-        ("Delete",),
+        ("Delete 2",),
         ("delete",),
     )
     assert view.count_tooltip == "2 marked, 1 hidden by the search or tag"
@@ -519,7 +524,7 @@ def test_marks_bar_is_absent_without_marks_and_drops_export_for_books():
     assert frame_state.marks_bar_view(0, 0, 60, can_export=True) is None
     view = frame_state.marks_bar_view(2, 0, 60, can_export=False)
     assert view.count_text == "✓ 2 marked"
-    assert view.labels == ("Delete…", "Clear esc")
+    assert view.labels == ("Delete 2 marked", "Clear esc")
     assert view.actions == ("delete", "clear")
 
 
@@ -529,7 +534,11 @@ def test_marks_hint_obeys_filter_precedence_even_when_no_marks_are_hidden(
     hidden, filtered
 ):
     view = frame_state.marks_bar_view(3, hidden, 80, can_export=True, filtered=filtered)
-    assert view.labels == ("Export…", "Delete…", "Clear" if filtered else "Clear esc")
+    assert view.labels == (
+        "Export…",
+        "Delete 3 marked",
+        "Clear" if filtered else "Clear esc",
+    )
     assert view.actions == ("export", "delete", "clear")
 
 
@@ -1551,7 +1560,7 @@ async def test_the_marks_bar_shows_only_while_marks_exist():
         assert _bar_text(pilot) == ""
         item_list.focus()
         await _mark(pilot, "character:2")
-        assert _bar_text(pilot) == "✓ 1 marked · Export… · Delete… · Clear esc"
+        assert _bar_text(pilot) == "✓ 1 marked · Export… · Delete 1 marked · Clear esc"
         await _mark(pilot, "character:2")
         assert _bar_text(pilot) == ""
 
@@ -1616,7 +1625,7 @@ async def test_books_offer_no_bulk_export():
         _pane, item_list = await _host(pilot, _rows(1, 3, kind="lore"))
         item_list.focus()
         await _mark(pilot, "lore:2")
-        assert _bar_text(pilot) == "✓ 1 marked · Delete… · Clear esc"
+        assert _bar_text(pilot) == "✓ 1 marked · Delete 1 marked · Clear esc"
 
 
 async def test_export_and_delete_post_their_intents():

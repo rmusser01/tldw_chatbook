@@ -472,6 +472,13 @@ async def test_sync_native_console_chat_ui_does_not_resummarize_when_scope_is_un
         _active_native_session(console).persisted_conversation_id = "conv-steady"
 
         await console._sync_native_console_chat_ui()
+        # A mount sync can still own the screen. A concurrent request
+        # coalesces and returns before the queued refresh paints.
+        for _ in range(100):
+            if service.calls:
+                break
+            await pilot.pause(0.05)
+
         calls_after_first = len(service.calls)
         assert calls_after_first >= 1
 

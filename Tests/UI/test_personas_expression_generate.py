@@ -3311,7 +3311,7 @@ async def test_character_save_success_emits_one_information_toast(
         screen, {"name": "Packed"}, str(char_id), "edit"
     )
 
-    assert notifications == [("Character saved.", "information")]
+    assert notifications == [(f"Saved {screen.state.selected_entity_name}.", "information")]
     assert not screen._character_save_inflight
 
 

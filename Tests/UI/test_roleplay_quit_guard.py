@@ -114,6 +114,10 @@ async def _roleplay_editor(app, pilot):
             type(app.screen).__name__ == "PersonasScreen"
             and app.screen.is_mounted
             and "character:1" in _loaded_ids(app.screen)
+            # The list arrives before the editable card on a cold mount.
+            and app.screen.state.selected_entity_id == "1"
+            and app.screen._full_character_record("1") is not None
+            and app.screen.query_one("#ccp-character-card-view").display
         ),
         "the Roleplay screen and its character library",
     )
@@ -295,7 +299,9 @@ async def test_ctrl_q_failed_save_offers_retry_and_never_quits_silently(
         assert "character form" in _domains(first)
 
         # Retry runs the save again; it fails again, so it asks again.
-        await pilot.click("#roleplay-draft-retry")
+        # An error toast and the modal may be mounted before layout.
+        await pilot.pause()
+        assert await pilot.click("#roleplay-draft-retry")
         await _until(
             pilot,
             lambda: (
@@ -309,7 +315,8 @@ async def test_ctrl_q_failed_save_offers_retry_and_never_quits_silently(
         )
         assert events == [("save failed", "1"), ("save failed", "1")]
 
-        await pilot.click("#roleplay-draft-recovery-stay")
+        await pilot.pause()
+        assert await pilot.click("#roleplay-draft-recovery-stay")
         await _assert_stayed(pilot, app, screen, name, events)
 
         # Once the store recovers, the same Ctrl+Q saves and then quits.
@@ -461,7 +468,9 @@ async def test_ctrl_q_during_roleplay_work_says_it_is_waiting_then_asks(
             assert "quit" not in events
             assert "character visuals" not in _domains(app.screen)
             assert "character form" in _domains(app.screen)
-            await pilot.click("#roleplay-draft-stay")
+            # The wait notice clears before the dialog's first layout.
+            await pilot.pause()
+            assert await pilot.click("#roleplay-draft-stay")
             await _assert_stayed(pilot, app, screen, name, events)
             assert events == []
         finally:

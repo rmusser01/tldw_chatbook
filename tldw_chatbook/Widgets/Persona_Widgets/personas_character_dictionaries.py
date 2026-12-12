@@ -84,9 +84,6 @@ class PersonasCharacterDictionariesWidget(Container):
         self._collapsed: bool = True
 
     def compose(self) -> ComposeResult:
-        # The toggle doubles as the section header (count included), so the
-        # old standalone "Dictionaries (copied into this character)" descriptor
-        # line is folded into its tooltip.
         yield Button(
             self._toggle_label(),
             id="personas-char-dicts-toggle",
@@ -95,6 +92,12 @@ class PersonasCharacterDictionariesWidget(Container):
         )
         with Vertical(id="personas-char-dicts-body"):
             yield Static(
+                "Card copies stay unchanged when the original changes. "
+                "For Console, open Dictionaries > Attachments > Link to chat.",
+                id="personas-char-dicts-scope",
+                markup=False,
+            )
+            yield Static(
                 "No dictionaries attached to this character yet.",
                 id="personas-char-dicts-empty",
                 markup=False,
@@ -102,12 +105,12 @@ class PersonasCharacterDictionariesWidget(Container):
             yield DataTable(id="personas-char-dicts-table", cursor_type="row")
             with Horizontal(classes="personas-dict-form-row"):
                 yield Button(
-                    "Attach dictionary…",
+                    "Copy to card…",
                     id="personas-char-dicts-add",
                     classes="console-action-secondary",
                 )
                 yield Button(
-                    "Detach",
+                    "Remove copy",
                     id="personas-char-dicts-detach",
                     classes="console-action-secondary",
                 )

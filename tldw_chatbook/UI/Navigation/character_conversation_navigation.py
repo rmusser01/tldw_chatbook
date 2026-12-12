@@ -244,6 +244,9 @@ class RoleplayDraftNavigationDialog(ModalScreen[str | None]):
     RoleplayDraftNavigationDialog Button.roleplay-draft-navigation-dialog-button { width: 100%; margin-top: 1; }
     """
 
+    AUTO_FOCUS = "#roleplay-draft-stay"
+    item_name: str = ""
+
     def __init__(self, domains: tuple[str, ...]) -> None:
         super().__init__()
         self.domains = domains
@@ -251,6 +254,8 @@ class RoleplayDraftNavigationDialog(ModalScreen[str | None]):
     def compose(self) -> ComposeResult:
         with Container(id="roleplay-draft-navigation-dialog"):
             yield Static("Finish Roleplay drafts before leaving")
+            if self.item_name:
+                yield Static(self.item_name, markup=False, id="roleplay-draft-item", classes="h-1")
             yield Static(
                 "Affected: " + ", ".join(self.domains),
                 id="roleplay-draft-navigation-domains",

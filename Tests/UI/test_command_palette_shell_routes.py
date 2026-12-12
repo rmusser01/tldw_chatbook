@@ -111,6 +111,8 @@ def test_legacy_routes_are_searchable_alias_terms_on_their_destination(request):
         "conversations_characters_prompts",
         "characters",
         "roleplay",
+        "assistant profiles",
+        "AI personas",
     } <= alias_terms["personas"]
     assert (
         "Roleplay" in alias_terms["personas"]

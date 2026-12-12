@@ -161,8 +161,11 @@ class PersonasInspectorPane(VerticalScroll):
     }
     """
 
-    def __init__(self, **kwargs) -> None:
+    def __init__(self, *, work_actions: Horizontal | None = None, **kwargs) -> None:
         super().__init__(**kwargs)
+        # The work area owns presentation. Keep one gating path for the
+        # embedded and standalone pane, including its disabled explanations.
+        self._work_actions = work_actions
         self._has_selection = False
         self._card_actions_visible = True
         self._is_unsaved = False
@@ -201,6 +204,18 @@ class PersonasInspectorPane(VerticalScroll):
         """
         self._card_actions_visible = bool(visible)
         self._apply_action_state()
+
+    @staticmethod
+    def console_buttons() -> ComposeResult:
+        """Build the guarded card actions once, wherever the pane is mounted."""
+        yield Button(
+            "New chat", id="personas-start-chat", disabled=True,
+            classes="roleplay-items-action console-action-primary", tooltip=_NO_SELECTION_GUIDANCE,
+        )
+        yield Button(
+            "Add to draft", id="personas-attach-to-console", disabled=True,
+            classes="roleplay-items-action console-action-secondary", tooltip=_NO_SELECTION_GUIDANCE,
+        )
 
     def compose(self) -> ComposeResult:
         """Compose the Inspector pane summary, readiness, and actions.
@@ -274,28 +289,12 @@ class PersonasInspectorPane(VerticalScroll):
         yield Static(
             _NO_SELECTION_GUIDANCE, id="personas-readiness-console", markup=False
         )
+        yield Static("", id="personas-chat-scope", classes="h-auto", markup=False)
         actions = Vertical(id="personas-inspector-actions")
         actions.display = False
         with actions:
-            # F-032: one primary Console CTA named by intent (Chat now =
-            # begin immediately) plus one secondary (Send to Console draft =
-            # stage the card for the next Console draft). Ids, handlers, and
-            # the per-intent gating (task-523: Chat now also needs a ready
-            # provider) are unchanged - only labels, order, and emphasis.
-            yield Button(
-                "Chat now",
-                id="personas-start-chat",
-                disabled=True,
-                classes="console-action-primary",
-                tooltip=_NO_SELECTION_GUIDANCE,
-            )
-            yield Button(
-                "Send to Console draft",
-                id="personas-attach-to-console",
-                disabled=True,
-                classes="console-action-secondary",
-                tooltip=_NO_SELECTION_GUIDANCE,
-            )
+            if self._work_actions is None:
+                yield from self.console_buttons()
             tts_checkbox = Checkbox(
                 "Include assigned voice profile",
                 id="personas-export-include-tts",
@@ -337,7 +336,7 @@ class PersonasInspectorPane(VerticalScroll):
                 tooltip=_NO_SELECTION_DUPLICATE_TOOLTIP,
             )
             yield Button(
-                "Delete",
+                "Delete open item",
                 id="personas-delete",
                 disabled=True,
                 classes="console-action-subdued personas-destructive",
@@ -520,7 +519,7 @@ class PersonasInspectorPane(VerticalScroll):
                 Chat now/Send to Console draft handoff session would resolve
                 is not ready (task-440). Per-intent gating (task-523): when
                 set (and ``enabled`` is True) it replaces the "Ready to chat
-                in Console." copy with "Chat now blocked: ..." and DISABLES
+                in Console." copy with "New chat blocked: ..." and DISABLES
                 Chat now - which needs an immediate provider reply - while
                 Send to Console draft stays enabled: it only stages context,
                 so its send is deferred and the user can fix the provider
@@ -1022,15 +1021,26 @@ class PersonasInspectorPane(VerticalScroll):
                 # task-2232: the gate closed blocks BOTH CTAs, so the copy
                 # names the pair (one vocabulary everywhere).
                 readiness.update(
-                    f"Chat now and Send to Console draft blocked: {reason}"
+                    f"New chat and Add to draft blocked: {reason}"
                 )
         elif self._provider_block_reason:
             # Per-intent (task-523): Send to Console draft stays available;
             # only Chat now is blocked because it needs an immediate reply
             # from the provider.
-            readiness.update(f"Chat now blocked: {self._provider_block_reason}")
+            readiness.update(f"New chat blocked: {self._provider_block_reason}")
         else:
             readiness.update("Ready to chat in Console.")
+        scope = self.query_one("#personas-chat-scope", Static)
+        scope.display = bool(selected and kind in ("character", "persona") and self._card_actions_visible)
+        if scope.display:
+            fields = (
+                "name, description, personality, scenario and system prompt"
+                if kind == "character" else "name, description and system prompt"
+            )
+            scope.update(
+                f"Draft adds {fields} when set. Review the text before sending. "
+                "Edits do not refresh existing chats."
+            )
         export_enabled = selected and not unsaved
         # F-037: every disabled action carries a reason - unsaved edits when
         # that is the blocker, the select-first reason pre-selection.
@@ -1051,7 +1061,7 @@ class PersonasInspectorPane(VerticalScroll):
             else:
                 # TASK-34400: a tooltip str parses as markup; the reason is not ours.
                 attach_tooltip = Content(
-                    "Chat now and Send to Console draft blocked: "
+                    "New chat and Add to draft blocked: "
                     f"{self._console_action_block_reason}"
                 )
         # Kind gates rendering (task-443); readiness/unsaved/provider-readiness
@@ -1083,14 +1093,15 @@ class PersonasInspectorPane(VerticalScroll):
         )
         # Send to Console draft: the selection gate only (staging context
         # defers the reply).
-        attach_btn = self.query_one("#personas-attach-to-console", Button)
+        actions = self._work_actions if self._work_actions is not None else self
+        attach_btn = actions.query_one("#personas-attach-to-console", Button)
         attach_btn.display = console_applies
         attach_btn.disabled = not self._console_actions_enabled
         attach_btn.tooltip = attach_tooltip
         # Chat now: selection AND a ready handoff provider (task-523) -- it
         # needs an immediate reply, so an unready provider disables it while
         # Send to Console draft stays available.
-        start_btn = self.query_one("#personas-start-chat", Button)
+        start_btn = actions.query_one("#personas-start-chat", Button)
         start_btn.display = console_applies
         start_btn.disabled = (not self._console_actions_enabled) or bool(
             self._provider_block_reason
@@ -1099,10 +1110,17 @@ class PersonasInspectorPane(VerticalScroll):
             start_btn.tooltip = attach_tooltip
         elif self._provider_block_reason:
             start_btn.tooltip = Content(
-                f"Chat now blocked: {self._provider_block_reason}"
+                f"New chat blocked: {self._provider_block_reason}"
             )
         else:
             start_btn.tooltip = None
+        if self._work_actions is not None:
+            self._work_actions.display = bool(
+                selected and console_applies and self._card_actions_visible and not unsaved
+            )
+            setup = actions.query_one("#personas-setup-provider", Button)
+            setup.display = bool(self._provider_block_reason and self._console_actions_enabled)
+            start_btn.display = console_applies and not setup.display
         # Frame slice B2a (spec 3.6, 3.7): these act on the open item only;
         # bulk Export and Delete moved to the list's marks bar.
         json_button = self.query_one("#personas-export-json", Button)
@@ -1143,6 +1161,9 @@ class PersonasInspectorPane(VerticalScroll):
         duplicate_button.disabled = not selected
         duplicate_button.tooltip = None if selected else _NO_SELECTION_DUPLICATE_TOOLTIP
         delete_button = self.query_one("#personas-delete", Button)
+        delete_button.label = (
+            "Delete open card" if kind == "character" else "Delete open item"
+        )
         delete_button.disabled = not selected
         delete_button.tooltip = None if selected else _NO_SELECTION_DELETE_TOOLTIP
 
