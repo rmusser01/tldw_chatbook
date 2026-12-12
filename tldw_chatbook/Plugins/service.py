@@ -98,16 +98,21 @@ class _CapturedRequirementCeiling:
         return self
 
 
-def _settled_loop(ready):
-    """Block until the worker's start settles: its loop, or None if it failed.
+def _retrieve_outcome(done):
+    """Read a wrapped start's outcome so a late failure is never "unretrieved".
 
-    TASK-45977: close waits on a thread, so no asyncio future is ever bound to
-    a start that fails after the closing loop has stopped.
+    TASK-45977: a waiter cancelled before the worker's start settles leaves its
+    shielded ``wrap_future`` to finish alone; ``asyncio.shield`` stops reading
+    it once the outer await is cancelled.
     """
-    try:
-        return ready.result()
-    except BaseException:  # noqa: BLE001 -- a failed start still needs joining.
-        return None
+    return done.cancelled() or done.exception()
+
+
+def _stop_started_loop(ready):
+    """Stop the worker loop of a start that settled after its close gave up."""
+    if not ready.cancelled() and ready.exception() is None:
+        loop = ready.result()
+        loop.call_soon_threadsafe(loop.stop)
 
 
 class PluginService:
@@ -291,7 +296,7 @@ class PluginService:
         # abandoned at app teardown never sees a later start failure, so the
         # wrapped future retrieves its own outcome.
         waiting = asyncio.wrap_future(self._start(terminal=terminal))
-        waiting.add_done_callback(lambda done: done.cancelled() or done.exception())
+        waiting.add_done_callback(_retrieve_outcome)
         loop = await asyncio.shield(waiting)
         if preparation is not None:
             preparation.check(self)
@@ -2721,7 +2726,26 @@ class PluginService:
             self._closed = True
             self._catalog = {}
         if thread is not None:
-            loop = await asyncio.to_thread(_settled_loop, ready)
+            # TASK-45977: wait without touching the shared start. A close
+            # cancelled meanwhile re-raises; the service is already closed, so
+            # the loop of a start that lands later is stopped when it does.
+            waiting = asyncio.wrap_future(ready)
+            waiting.add_done_callback(_retrieve_outcome)
+            try:
+                await asyncio.shield(waiting)
+            except asyncio.CancelledError:
+                if asyncio.current_task().cancelling():
+                    ready.add_done_callback(_stop_started_loop)
+                    raise
+            except BaseException:  # noqa: BLE001 -- a failed start still needs joining.
+                pass
+            loop = (
+                waiting.result()
+                if waiting.done()
+                and not waiting.cancelled()
+                and waiting.exception() is None
+                else None
+            )
             if loop is not None:
                 loop.call_soon_threadsafe(loop.stop)
             await asyncio.to_thread(thread.join)

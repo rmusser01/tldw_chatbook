@@ -18,6 +18,7 @@ references:
 
 ## Description
 
+<!-- SECTION:DESCRIPTION:BEGIN -->
 Found by TASK-45973 (2026-12-12, base dev 2ea33145bc). Full-app size-matrix nodes fail in app teardown, not in their assertions:
 
 - `Tests/UI/test_product_maturity_phase1_visual_audit.py::test_clean_run_top_level_visual_snapshots_survive_terminal_size` (compact, laptop, large)
@@ -37,10 +38,14 @@ So the defect decides these nodes on both platforms; whether a run escapes it de
 
 By reading (not yet reproduced in isolation): `_call` awaits `asyncio.wrap_future(self._start(...))`. If that awaiting task is cancelled while the storage worker is still starting, asyncio cancels the shared `concurrent.futures.Future` `self._ready`. The worker's `ready.set_result(loop)` then fails and the worker exits, and `aclose` calls `.exception()` on a cancelled future, which raises. A later `await asyncio.wrap_future(ready)` in `aclose` would raise too (an `asyncio.CancelledError`, which `except Exception` does not catch). So one cancelled caller during startup makes the whole app shutdown raise.
 
+<!-- SECTION:DESCRIPTION:END -->
+
 ## Acceptance Criteria
-- [x] Cancelling a caller that is waiting for the plugin worker to start does not cancel the shared readiness future, or `aclose` handles a cancelled readiness future without raising
-- [x] A regression test cancels a waiter during worker startup and shows `aclose` completes
-- [x] The 6 size-matrix nodes above pass on macOS and in a Linux run
+<!-- AC:BEGIN -->
+- [x] #1 Cancelling a caller that is waiting for the plugin worker to start does not cancel the shared readiness future, or `aclose` handles a cancelled readiness future without raising
+- [x] #2 A regression test cancels a waiter during worker startup and shows `aclose` completes
+- [x] #3 The 6 size-matrix nodes above pass on macOS and in a Linux run
+<!-- AC:END -->
 
 ## Implementation Plan
 
@@ -56,15 +61,23 @@ By reading (not yet reproduced in isolation): `_call` awaits `asyncio.wrap_futur
 **Cause:** confirmed in isolation. `_call` awaited `asyncio.wrap_future(self._start(...))`. Cancelling that waiter cancels the shared `concurrent.futures.Future` `self._ready`, so the worker's `set_result` fails, the worker exits before its loop runs, and `aclose`'s `ready.exception()` raises `CancelledError`.
 
 **Fix (`tldw_chatbook/Plugins/service.py`):**
-- `_call` awaits the readiness future through `asyncio.shield`, so one waiter's cancellation never reaches the future every caller shares. The wrapped future retrieves its own outcome, so a waiter abandoned at app teardown doesn't leave a later start failure "never retrieved".
-- `aclose` waits for the start on a thread (`_settled_loop`, a blocking `ready.result()` that returns None on failure). No asyncio future is bound to a start that fails after the closing loop has stopped.
-- `_start` and `aclose` check `cancelled()` before calling `.exception()`.
+- `_call` awaits the start through `asyncio.shield`, so one waiter's cancellation never reaches the readiness future every caller shares. `_retrieve_outcome` reads the wrapped future's outcome. `asyncio.shield` stops reading it once the waiter is cancelled, so without this a later start failure is logged as "never retrieved".
+- `aclose` waits the same way, so a cancelled close never cancels the start either. Its own cancellation is re-raised. Because the service is already marked closed by then, `_stop_started_loop` stops the worker loop of a start that lands later, so the worker never runs on behind a closed service. A first round of review fixes waited on a thread instead (`_settled_loop`, at 3f120ad5a3). The review then found that a cancelled close left that executor thread blocked forever on a wedged start, which would hang interpreter exit.
+- `_start` and `aclose` check `cancelled()` before `.exception()`.
 
 **Tests (`Tests/Plugins/test_service_startup_cancellation.py`):**
 - `test_a_cancelled_startup_waiter_leaves_readiness_and_close_intact` holds the worker at `PluginRuntimeOwner.try_acquire`, cancels a waiting `_call`, asserts the shared readiness future is not cancelled, and checks that `aclose` completes once the start settles. It runs on every platform.
-- `test_after_a_cancelled_startup_waiter_the_next_call_runs` (`@managed_runtime`) checks that the next `_call` runs after the cancellation. The real runtime owner refuses every platform but 64-bit macOS (`runtime_owner._qualify_root`), so this half is marked. The other platform's run found that.
-- `test_a_failed_start_after_a_cancelled_waiter_still_closes` lets the start fail (`plugin_owner_busy`) after the waiter is cancelled. `aclose` completes and no "never retrieved" is reported.
-- With dev's `service.py`, all three fail; with the fix, all three pass.
+- `test_after_a_cancelled_startup_waiter_the_next_call_runs` (`@managed_runtime`) checks that the next `_call` runs. The real runtime owner refuses every platform but 64-bit macOS.
+- `test_a_failed_start_after_a_cancelled_waiter_still_closes` lets the start fail, closes, drops the service and collects garbage, then asserts nothing was reported "never retrieved". The check comes after the drop because the readiness future and a held failure traceback keep the waiter's wrapper alive until then.
+- `test_a_cancelled_close_leaves_the_start_alone_and_stops_it_later` cancels `aclose` while the start is held. The start is not cancelled, and the worker thread ends after release.
+
+**Controls (each run with only one change):**
+- Dev's `service.py`: all 4 fail.
+- No shield in `_call`: the first three fail.
+- `_call` without `_retrieve_outcome`: only the never-retrieved test fails.
+- The threaded close at 3f120ad5a3: only the cancelled-close test fails (the worker thread stays alive).
+- With the fix: 4 passed.
+- The `cancelled()` guards cannot be reached once the shield is in, so no test pins them.
 
 **Runs (macOS, scratch-profile runner):**
 - `Tests/Plugins` at -n 4: 1297 passed, 4 failed. Three of the four are dev reds that #4109 fixes. The fourth, `test_mcp_initialization.py::test_owned_result_currentness_after_required_post_join[definition]`, passed 4 of 4 serially with the new tests, and flakes on dev's service too under EPERM.
@@ -75,5 +88,5 @@ By reading (not yet reproduced in isolation): `_call` awaits `asyncio.wrap_futur
 - With the fix: 18 of 18 at load 1 to 2, and 6 of 6 in two more runs at load 26 to 28, with no `aclose` frame in any log.
 - Plain dev 02768d14b8: 1 of 18; all 17 failures were `CancelledError`.
 
-That run also found the platform refusal behind the test split above. The commit after it changes only the test file.
+That run also found the platform refusal behind the test split above. It covered 3bf4521fd2's `service.py`; the later close rework was re-run on Linux (see below).
 <!-- SECTION:NOTES:END -->

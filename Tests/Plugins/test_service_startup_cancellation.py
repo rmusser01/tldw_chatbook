@@ -99,18 +99,24 @@ async def test_a_failed_start_after_a_cancelled_waiter_still_closes(
     previous = loop.get_exception_handler()
     loop.set_exception_handler(lambda _loop, context: seen.append(context))
     try:
-        waiter = asyncio.create_task(service._call(lambda: None))
-        assert await asyncio.to_thread(entered.wait, 5), "the worker never started"
-        waiter.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await waiter
-        release.set()
-        failure = await asyncio.to_thread(service._ready.exception, 5)
-        assert str(failure) == "plugin_owner_busy"
-        for _ in range(5):
+        try:
+            await _cancel_a_startup_waiter(service, entered)
+        finally:
+            release.set()
+        # No local keeps the failure: its traceback holds the worker frame, the
+        # readiness future and the cancelled waiter's wrapper alive.
+        assert (
+            str(await asyncio.to_thread(service._ready.exception, 5))
+            == "plugin_owner_busy"
+        )
+        await asyncio.wait_for(service.aclose(), 10)
+        # The cancelled waiter's wrapper is only collectable once the service
+        # (whose readiness future holds it) is gone; only then could an
+        # unretrieved failure be reported.
+        del service
+        for _ in range(3):
+            gc.collect()
             await asyncio.sleep(0)
-        gc.collect()
-        await asyncio.sleep(0)
     finally:
         release.set()
         loop.set_exception_handler(previous)
@@ -119,4 +125,29 @@ async def test_a_failed_start_after_a_cancelled_waiter_still_closes(
         for context in seen
         if "never retrieved" in str(context.get("message", ""))
     ], seen
-    await asyncio.wait_for(service.aclose(), 10)
+
+
+@pytest.mark.asyncio
+async def test_a_cancelled_close_leaves_the_start_alone_and_stops_it_later(
+    tmp_path, monkeypatch
+):
+    """A close cancelled during the start neither cancels it nor strands its worker."""
+    entered, release = threading.Event(), threading.Event()
+    service = _held_service(tmp_path, monkeypatch, entered, release)
+    try:
+        await _cancel_a_startup_waiter(service, entered)
+        thread = service._thread
+        closing = asyncio.create_task(service.aclose())
+        async with asyncio.timeout(5):
+            while not service._closed:  # set just before close waits for the start
+                await asyncio.sleep(0.01)
+        closing.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await closing
+        assert not service._ready.cancelled()
+    finally:
+        release.set()
+    # Whether the start then succeeds (its loop is stopped) or is refused, the
+    # worker thread must end rather than run on behind a closed service.
+    await asyncio.to_thread(thread.join, 10)
+    assert not thread.is_alive()
