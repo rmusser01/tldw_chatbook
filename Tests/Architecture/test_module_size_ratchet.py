@@ -610,7 +610,9 @@ _BUDGETS: dict[str, int] = {
     # placement. 22,309 -> 22,323, exact measurement.
     # 2026-12-10, owner decision 2026-10-04 (expand limits): TASK-34100.3.1 rebased onto
     # dev 2fc70869d4 -- dev measures 22404, this branch adds 14: 22418, exact.
-    "tldw_chatbook/Chat/console_chat_store.py": 22418,
+    # 2026-12-11, TASK-21311 (owner rule 2026-10-04: raise by the change's own
+    # lines): +1, restore_state also clears the TOOL-marker registry. 22,419, exact.
+    "tldw_chatbook/Chat/console_chat_store.py": 22419,
     # TASK-33622.14: the aggregate Roleplay draft guard moved to
     # UI/Persona_Modules/roleplay_draft_guard.py (dev had grown to 16,533,
     # over this row; the move brings it to 16,397).

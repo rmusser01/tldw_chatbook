@@ -379,6 +379,52 @@ def test_restore_state_rebuilds_tree_dicts():
     ]
 
 
+def test_restore_state_drops_replaced_tool_markers_for_a_reused_session_id():
+    """TASK-21311: restore must not bring back the replaced state's TOOL markers.
+
+    ``_tool_markers_by_session`` is keyed by session id, so a restored session
+    that reuses an id used to inherit the old markers: ``_with_tool_markers``
+    led the rebuilt view with every anchor-None marker, and spliced an anchored
+    one back in whenever the restored transcript reused its anchor's id.
+    """
+    from tldw_chatbook.Chat.console_chat_store import ConsoleChatSession
+
+    store, sid = _store_with_session()
+    # Appended before the session had an active leaf: anchor None.
+    leading = store.append_message(
+        sid, role=ConsoleMessageRole.TOOL, content="stale leading marker"
+    )
+    question = store.append_message(sid, role=ConsoleMessageRole.USER, content="q")
+    anchored = store.append_message(
+        sid, role=ConsoleMessageRole.TOOL, content="stale anchored marker"
+    )
+    assert [anchor for anchor, _ in store._tool_markers_by_session[sid]] == [
+        None,
+        question.id,
+    ], "precondition: one anchor-None and one anchored marker"
+
+    # A snapshot of the same session id whose transcript carries no markers.
+    store.restore_state(
+        sessions=[ConsoleChatSession(id=sid, title="Restored")],
+        messages_by_session={
+            sid: [
+                ConsoleChatMessage(
+                    id=question.id, role=ConsoleMessageRole.USER, content="q"
+                )
+            ]
+        },
+        active_session_id=sid,
+    )
+
+    assert [m.content for m in store.messages_for_session(sid)] == ["q"]
+    assert not store._tool_markers_by_session.get(sid)
+    assert leading.id not in store._message_session_index
+    assert anchored.id not in store._message_session_index
+    # The next recompute must not splice them back either.
+    store.append_message(sid, role=ConsoleMessageRole.ASSISTANT, content="a")
+    assert [m.content for m in store.messages_for_session(sid)] == ["q", "a"]
+
+
 def test_close_session_purges_all_tree_structures():
     store, sid = _store_with_session()
     u = store.append_message(sid, role=ConsoleMessageRole.USER, content="hi")
