@@ -30,16 +30,16 @@ from tldw_chatbook.Chat.console_chat_models import (
     ConsoleChatMessage,
     ConsoleMessageRole,
 )
-from tldw_chatbook.Widgets.Console import console_assistant_turn
-from tldw_chatbook.Widgets.Console.console_assistant_turn import (
-    TranscriptSettledSizeMixin,
-    textual_size_hook_is_compatible,
-)
+from tldw_chatbook.Widgets.Console import transcript_layout
 from tldw_chatbook.Widgets.Console.console_transcript import (
     ConsoleRoleplayMarkdown,
-    ConsoleStreamedParagraphMixin,
     ConsoleTranscript,
     _console_roleplay_blocks,
+)
+from tldw_chatbook.Widgets.Console.transcript_layout import (
+    ConsoleStreamedParagraphMixin,
+    TranscriptSettledSizeMixin,
+    textual_size_hook_is_compatible,
 )
 
 _WORDS = [f"word{index:03d}" for index in range(400)]
@@ -369,14 +369,23 @@ def test_another_hook_shape_leaves_textuals_own_behaviour(monkeypatch) -> None:
 
     monkeypatch.setattr(Widget, "_size_updated", other_shape)
     spec = importlib.util.spec_from_file_location(
-        "console_assistant_turn_other_textual", console_assistant_turn.__file__
+        "transcript_layout_other_textual", transcript_layout.__file__
     )
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
 
     assert not module._SIZE_HOOK_COMPATIBLE
-    assert "_size_updated" not in vars(module.TranscriptSettledSizeMixin)
-    assert module.ConsoleAssistantTurnWidget._size_updated is other_shape
+    for mixin in (
+        module.TranscriptSettledSizeMixin,
+        module.SettledScrollSizeMixin,
+        module.ConsoleStreamedParagraphMixin,
+    ):
+        assert "_size_updated" not in vars(mixin)
+
+        class Probe(mixin, Static):
+            pass
+
+        assert Probe._size_updated is other_shape
 
 
 class _PlainHost(App):

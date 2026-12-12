@@ -115,9 +115,9 @@ from tldw_chatbook.Widgets.Console.console_assistant_turn import (
     ConsoleActivityDisclosure,
     ConsoleAssistantTurnWidget,
     TranscriptCompositionMixin,
-    TranscriptSettledSizeMixin,
     raw_cli_status_copy,
 )
+from tldw_chatbook.Widgets.Console import transcript_layout
 from tldw_chatbook.Widgets.Console.console_canvas_card import (
     ConsoleCanvasCard,
     ConsoleCanvasCardPresentation,
@@ -767,69 +767,13 @@ def _resolve_textual_roleplay_blocks() -> dict[str, type[Widget]] | None:
     return blocks
 
 
-class ConsoleStreamedParagraphMixin(TranscriptSettledSizeMixin):
-    """Repaint a streamed paragraph in place while its height is unchanged.
-
-    TASK-46537. ``Markdown.append`` re-writes the last paragraph on every
-    streamed update through ``Static.update``, whose default asks for a
-    layout, and one layout request lays out the whole screen. Measured at 20
-    words a second: 100 requests per reply for 47 changes of height.
-    """
-
-    def update(self, content: VisualType = "", *, layout: bool = True) -> None:
-        """Update the paragraph, laying out only when its height changes.
-
-        Args:
-            content: New content, as for ``Static.update``.
-            layout: Whether the caller wants a layout; ``False`` is kept.
-        """
-        if layout and self._wraps_to_laid_out_height(content):
-            layout = False
-        super().update(content, layout=layout)
-
-    def _wraps_to_laid_out_height(self, content: object) -> bool:
-        """Whether ``content`` fills exactly the lines this block already has.
-
-        It asks what the layout would ask, ``Visual.get_height`` with this
-        block's styles at the content width of the last layout, and compares
-        the answer with the content height of the last layout. Anything it
-        cannot establish (not attached, never laid out, an auto width that
-        the text itself sets, content that is not a Visual) answers False,
-        which is Textual's ordinary path. A resize or a style change in
-        flight lays out on its own, with the new content.
-
-        Args:
-            content: The content about to be shown.
-
-        Returns:
-            True when showing ``content`` cannot change this block's size.
-        """
-        get_height = getattr(content, "get_height", None)
-        if not callable(get_height) or not self.is_attached:
-            return False
-        styles = self.styles
-        if styles.is_auto_width:
-            return False
-        # ``outer_size`` is the size the last layout recorded; unlike
-        # ``content_size`` it does not read the compositor's map.
-        outer_width, outer_height = self.outer_size
-        gutter = styles.gutter
-        width = outer_width - gutter.width
-        height = outer_height - gutter.height
-        if width <= 0 or height <= 0:
-            return False
-        return get_height(styles, width) == height
-
-
 def _make_roleplay_block_type(
-    class_name: str,
-    block_type: type[Widget],
-    extra_bases: tuple[type, ...] = (),
+    class_name: str, block_type: type[Widget]
 ) -> type[Widget]:
     """Build one PascalCase Textual block subtype with RP components."""
     return type(
         class_name,
-        (ConsoleRoleplayFlavorBlockMixin, *extra_bases, block_type),
+        transcript_layout.block_bases(ConsoleRoleplayFlavorBlockMixin, block_type),
         {
             "__doc__": "Markdown block with Console roleplay inline components.",
             "__module__": __name__,
@@ -861,21 +805,13 @@ else:
     }
     _console_roleplay_blocks.update(
         {
-            key: _make_roleplay_block_type(
-                _block_class_names[key],
-                block_type,
-                # Only a paragraph is re-written in place while it streams;
-                # Textual replaces every other block on an append.
-                (ConsoleStreamedParagraphMixin,)
-                if key == "paragraph_open" and issubclass(block_type, Static)
-                else (),
-            )
+            key: _make_roleplay_block_type(_block_class_names[key], block_type)
             for key, block_type in _resolved_roleplay_blocks.items()
         }
     )
 
 
-class ConsoleRoleplayMarkdown(TranscriptSettledSizeMixin, Markdown):
+class ConsoleRoleplayMarkdown(transcript_layout.TranscriptSettledSizeMixin, Markdown):
     """Render full Markdown with source-preserving roleplay flavor spans.
 
     Compatible Textual block APIs receive semantic speech, action, and strong
@@ -2852,17 +2788,10 @@ def console_transcripts_on_screen(
     return transcripts
 
 
-class ConsoleTranscript(TranscriptSettledSizeMixin, VerticalScroll):
+class ConsoleTranscript(transcript_layout.SettledScrollSizeMixin, VerticalScroll):
     """Focusable native Console transcript with compact rule-separated messages."""
 
     can_focus = True
-    #: TASK-46537: the transcript scrolls, so the hidden-overflow rule of
-    #: ``TranscriptSettledSizeMixin`` does not cover it. Its new virtual size
-    #: still needs no layout of its own: Textual updates the scrollbar in the
-    #: same call, and a scrollbar that appears or goes asks for a layout
-    #: itself (``show_vertical_scrollbar`` and the scrollbar's ``display``).
-    #: Nothing may watch this widget's ``virtual_size``; see the mixin.
-    settles_size_when_scrolling = True
     _turn_file_cards_shown: bool = True  # TASK-35645: last rendered switch (the default)
 
     class TranscriptTextSelected(Message):
