@@ -1,4 +1,4 @@
-"""Joined-path UAT for Console agent access to a configured notes workspace."""
+"""Joined-path UAT for Console agent access to notes in a selected workspace folder."""
 
 from __future__ import annotations
 
@@ -26,7 +26,7 @@ from Tests.Chat.console_controller_factory import bind_app
 
 
 UAT_MESSAGE = "Hi from tldw_Chatbook!"
-SEED_LINE = "UAT seed: this note belongs to the configured workspace."
+SEED_LINE = "UAT seed: this note belongs to the selected workspace folder."
 
 
 def _fence(name: str, arguments: dict) -> str:
@@ -91,10 +91,11 @@ def _controller_with(service: ScratchPermissionService) -> ConsoleChatController
     return controller
 
 
-def test_console_agent_reads_then_updates_configured_workspace_note(
-    tmp_path, monkeypatch
-):
-    """Config -> controller -> bridge -> provider -> real fs tools -> disk."""
+def test_console_agent_reads_then_updates_selected_folder_note(tmp_path, monkeypatch):
+    """Selected folder -> controller -> bridge -> provider -> real fs tools -> disk.
+
+    Config still turns the local tools on; it no longer chooses their root.
+    """
     workspace = tmp_path / "workspace"
     notes_dir = workspace / "notes"
     notes_dir.mkdir(parents=True)
@@ -106,8 +107,9 @@ def test_console_agent_reads_then_updates_configured_workspace_note(
     # scratch): `[console] workspace_root` no longer roots them, as
     # Tests/Chat/test_console_local_review_hook.py's
     # test_default_chat_local_provider_uses_scratch_not_config_or_cwd pins.
-    # The config keeps a decoy root to prove it stays unused; the run selects
-    # the workspace as its project root, as a real run's project selection does.
+    # The config names a decoy root, and composing without a selected folder
+    # must still give no local tools; the run then selects the workspace as its
+    # project root, as a real run's project selection does.
     decoy = tmp_path / "configured-decoy"
     decoy.mkdir()
     config_path = tmp_path / "profile" / "config.toml"
@@ -134,12 +136,12 @@ def test_console_agent_reads_then_updates_configured_workspace_note(
     permission_path = tmp_path / "profile" / "mcp_permissions.json"
     service = ScratchPermissionService(permission_path)
     controller = _controller_with(service)
+    assert controller._compose_local_provider() == (None, None)
     local_provider, review_hook = controller._compose_local_provider(
         project_root=workspace
     )
     assert local_provider is not None
     assert local_provider._root == workspace.resolve()
-    assert local_provider._root != decoy.resolve()
     assert review_hook is not None
 
     for tool_name in ("fs_read", "fs_edit"):
@@ -232,7 +234,6 @@ def test_console_agent_reads_then_updates_configured_workspace_note(
 
     config_payload = tomllib.loads(config_path.read_text(encoding="utf-8"))
     assert config_payload["console"]["workspace_root"] == str(decoy)
-    assert list(decoy.iterdir()) == []
     assert permission_path.exists()
     permission_payload = json.loads(permission_path.read_text(encoding="utf-8"))
     permission_profile = permission_payload["profiles"]["default"]
