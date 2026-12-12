@@ -146,6 +146,9 @@ class ConsoleResolvedDestination:
     continuation_provider: str | None = field(default=None, repr=False)
     continuation_protocol: str | None = field(default=None, repr=False)
     continuation_base_url: str | None = field(default=None, repr=False)
+    # Live proof for side-question history. Checkpoint JSON retains the origin
+    # and its existing continuation fields; it cannot restore this proof.
+    history_disclosure_fingerprint: str = field(default="", repr=False, compare=False)
 
     @property
     def identity_key(self) -> tuple[str, str | None, str, ConsoleEgressClass]:

@@ -1,0 +1,59 @@
+/* TASK-38932 / ADR-097: Side Chat loads this split when the modal opens. */
+.console-side-chat-screen {
+    align: center middle;
+}
+
+#console-side-chat-modal {
+    width: $ds-size-92;
+    max-width: $ds-width-full;
+    height: $ds-size-30;
+    max-height: $ds-height-full;
+    border: tall $ds-control-edge;
+    background: $ds-surface-panel;
+    color: $ds-text-primary;
+    padding: $ds-space-1 $ds-space-2;
+}
+
+App.-wide-viewport #console-side-chat-modal {
+    width: $ds-percent-85;
+    max-width: $ds-size-170;
+}
+
+#console-side-chat-identity, #console-side-chat-context,
+#console-side-chat-answer-label, #console-side-chat-status {
+    height: $ds-height-auto;
+    color: $ds-text-muted;
+}
+
+#console-side-chat-quote {
+    height: $ds-size-5;
+    border: round $ds-control-edge;
+    padding: $ds-space-0 $ds-space-inline;
+    margin: $ds-space-stack $ds-space-0;
+    color: $ds-text-muted;
+}
+
+#console-side-chat-prompt {
+    height: $ds-control-height;
+    margin-bottom: $ds-space-stack;
+}
+
+#console-side-chat-reply-scroll {
+    height: $ds-height-fill;
+}
+
+#console-side-chat-actions, #console-side-chat-retain-actions {
+    height: $ds-control-height;
+}
+
+#console-side-chat-actions {
+    align-horizontal: right;
+}
+
+#console-side-chat-send, #console-side-chat-stop, #console-side-chat-retry,
+#console-side-chat-close, #console-side-chat-create-note,
+#console-side-chat-create-note-go, #console-side-chat-add-to-draft {
+    width: $ds-width-auto;
+    min-width: $ds-size-10;
+    height: $ds-control-height;
+}

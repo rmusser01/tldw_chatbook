@@ -734,6 +734,7 @@ def _detached_destination(
         continuation_provider=destination.continuation_provider,
         continuation_protocol=destination.continuation_protocol,
         continuation_base_url=destination.continuation_base_url,
+        history_disclosure_fingerprint=destination.history_disclosure_fingerprint,
     )
 
 

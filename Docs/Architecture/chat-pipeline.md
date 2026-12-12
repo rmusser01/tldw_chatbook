@@ -18,6 +18,26 @@ This document describes the Console's chat mechanics below the send lifecycle: p
 | Trace copying | `Chat/console_response_trace.py` | `find_response_turn()`, `render_response_trace_markdown()`, `render_chat_trace_markdown()` |
 | Selection orchestration | `UI/Console_Modules/review_selection.py` | `request_trace_copy()`, `request_selection_note()` |
 
+## Contextual side questions
+
+The composer menu and transcript selection actions open the same
+`ConsoleSideChatModal`. At opening, `ConsoleChatStore.iter_read_only_messages_newest_first`
+supplies active-branch snapshots without folding buffered chunks into the
+primary run. `Chat/console_side_chat_context.py` freezes bounded conversation
+text and the observed parent provider's exact endpoint identity. The gateway
+uses a credential-free fingerprint in live state so two tenant paths on the
+same host remain distinct. `ConsoleSideChatService` prepares the request for
+the resolved side model and checks that the parent still owns it before
+dispatch, including a fallback from streaming to a complete response.
+The side exchange runs independently of the primary turn.
+
+`UI/Console_Modules/side_chat_retention.py` binds explicit transfers to the
+originating session, workspace and draft. Side-answer notes use the selection
+note writer and record their side-chat origin. Queued note navigation
+rechecks the originating chat and Notes destination before Library takes
+over the screen. Adding an answer to the draft leaves submission to the user.
+Dismissing a side question performs no transfer.
+
 ## Trace copying and selection notes
 
 The selection menu and assistant **More… ▸ Copy all** capture session/message

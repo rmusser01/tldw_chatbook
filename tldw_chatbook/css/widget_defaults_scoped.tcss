@@ -2692,65 +2692,6 @@ ConsoleSaveMarkdownModal #console-save-markdown-actions {
     margin-top: 1;
 }
 
-/* ===== WIDGET: ConsoleSideChatModal (Widgets/Console/console_side_chat_modal.py) ===== */
-
-
-ConsoleSideChatModal #console-side-chat-modal {
-    width: 92;
-    height: 30;
-    border: tall $tldw-boundary;
-    background: $panel;
-    color: $text;
-    padding: 1 2;
-}
-
-ConsoleSideChatModal #console-side-chat-identity {
-    height: auto;
-    color: $text-muted;
-}
-
-ConsoleSideChatModal #console-side-chat-quote {
-    height: 5;
-    border: round $tldw-boundary;
-    padding: 0 1;
-    margin: 1 0;
-    color: $text-muted;
-}
-
-ConsoleSideChatModal #console-side-chat-prompt {
-    height: 3;
-    margin: 0 0 1 0;
-}
-
-ConsoleSideChatModal #console-side-chat-reply-scroll {
-    height: 1fr;
-    min-height: 3;
-    margin: 0 0 1 0;
-}
-
-ConsoleSideChatModal #console-side-chat-status {
-    height: auto;
-    min-height: 1;
-    color: $text-muted;
-}
-
-ConsoleSideChatModal #console-side-chat-actions {
-    height: 3;
-    min-height: 3;
-    margin: 1 0 0 0;
-    align-horizontal: right;
-}
-
-ConsoleSideChatModal #console-side-chat-close,
-ConsoleSideChatModal #console-side-chat-retry,
-ConsoleSideChatModal #console-side-chat-send,
-ConsoleSideChatModal #console-side-chat-stop {
-    width: 10;
-    min-width: 10;
-    height: 3;
-    min-height: 3;
-}
-
 /* ===== WIDGET: ConsoleSummarizePreviewModal (Widgets/Console/console_summarize_preview_modal.py) ===== */
 
 

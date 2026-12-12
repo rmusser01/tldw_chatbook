@@ -272,6 +272,7 @@ CSS_MODULES = [
     # and _settings.tcss are the split SOURCES for the lazily-loaded
     # screen_agentic_{library,settings}.tcss sheets.
     "features/_console.tcss",
+    "features/_console_side_chat.tcss",
     "features/_console_panels.tcss",
     "features/_console_prompts.tcss",
     "features/_console_response_rules.tcss",
@@ -377,9 +378,8 @@ CSS_MODULES = [
 #: deliberately NOT split: its generated sheet always rode the boot parse
 #: (TldwCli.CSS_PATH loads it eagerly because the Console is the initial
 #: tab), so the split indirection was dropped and the bytes ride the
-#: bundle directly (the one exception, the message-Delete receipt modal's
-#: ids, is a modal-owned split -- TASK-33628.2, below). The monolith
-#: remainder is shared agentic-shell chrome.
+#: bundle directly. The Delete receipt and Side Chat modals load their
+#: own splits below. The monolith remainder is shared agentic-shell chrome.
 
 #: Owner -> (token prefix, generated sheet). A rule block moves to a sheet
 #: only when EVERY ``#id``/``.class`` token in its selector belongs to that
@@ -404,6 +404,10 @@ MODAL_OWNED_SPLIT_SHEETS: dict[str, tuple[str, str]] = {
     "screen_modal_console_delete_receipt.tcss": (
         "tldw_chatbook.Widgets.Console.console_message_delete_receipt",
         "ConsoleMessageDeleteReceiptModal",
+    ),
+    "screen_modal_console_side_chat.tcss": (
+        "tldw_chatbook.Widgets.Console.console_side_chat_modal",
+        "ConsoleSideChatModal",
     ),
     "screen_modal_file_notes_history.tcss": (
         "tldw_chatbook.Widgets.Library.library_file_notes_workspace",
@@ -524,12 +528,21 @@ SCREEN_OWNED_SPLITS: tuple[ScreenOwnedSplit, ...] = (
     # composed by Widgets/Persona_Widgets/personas_policy_rules_editor.py,
     # so its rule must ride the boot bundle, not the lazy settings sheet.
     ScreenOwnedSplit(
-        modules=("components/_settings_personal_context.tcss", "features/_settings.tcss"),
+        modules=(
+            "components/_settings_personal_context.tcss",
+            "features/_settings.tcss",
+        ),
         sheets={"settings": "screen_agentic_settings.tcss"},
         # Hook review shares this existing lazy source with canonical Settings;
         # its own modal CSS_PATH loads it when opened from Console first.
         prefixes={
-            "settings": ("settings", "personal-context", "console-hooks", "hook-review", "-wide-viewport")
+            "settings": (
+                "settings",
+                "personal-context",
+                "console-hooks",
+                "hook-review",
+                "-wide-viewport",
+            )
         },
         pinned=SETTINGS_SPLIT_PINNED_TOKENS,
     ),
@@ -645,14 +658,19 @@ SCREEN_OWNED_SPLITS: tuple[ScreenOwnedSplit, ...] = (
     # TASK-33628.2 / ADR-097: the message-Delete receipt is a rarely opened
     # Console modal, so its `console-delete-receipt*` ids leave the boot
     # bundle (which had 2 B of headroom when it landed) for a sheet its own
-    # CSS_PATH loads on first open -- see MODAL_OWNED_SPLIT_SHEETS. Every
-    # other features/_console.tcss rule still rides the bundle (ADR-161 task
-    # 10). Owner audit 2026-10-01, repo-relative paths: the moved ids are
-    # composed only in Widgets/Console/console_message_delete_receipt.py.
+    # CSS_PATH loads on first open.
     ScreenOwnedSplit(
         modules=("features/_console.tcss",),
         sheets={"console_delete_receipt": "screen_modal_console_delete_receipt.tcss"},
         prefixes={"console_delete_receipt": ("console-delete-receipt",)},
+        pinned=frozenset(),
+    ),
+    # TASK-38932: only the Side Question modal composes these IDs. Its
+    # wide-tier rule also matches the App's viewport class.
+    ScreenOwnedSplit(
+        modules=("features/_console_side_chat.tcss",),
+        sheets={"console_side_chat": "screen_modal_console_side_chat.tcss"},
+        prefixes={"console_side_chat": ("console-side-chat", "-wide-viewport")},
         pinned=frozenset(),
     ),
     # TASK-36386 / ADR-097: the File Notes revision-history dialog is a

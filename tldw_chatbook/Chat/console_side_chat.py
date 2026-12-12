@@ -1,19 +1,25 @@
-"""Ephemeral console side chat: answer questions about selected transcript text.
+"""Ephemeral Console side questions about a selection or the parent conversation.
 
-Persistence-free by construction: only ConsoleProviderGateway.stream_chat is
-used (its contract bypasses Console history and persistence). The message
-list never leaves the calling modal.
+The gateway prepares and streams a single ephemeral request. The service has
+no parent store, tool execution or persistence dependencies.
 """
 
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass, replace
 from typing import Any
 
-from tldw_chatbook.Provider_Contract import ChatProviderError
-from tldw_chatbook.Chat.console_chat_models import ConsoleProviderSelection
+from tldw_chatbook.Provider_Contract import ChatAPIError, ChatProviderError
+from tldw_chatbook.Chat.console_chat_models import (
+    ConsoleProviderSelection,
+    ConsoleWorkspaceContext,
+)
+from tldw_chatbook.Chat.console_side_chat_context import (
+    SideChatSnapshot,
+    capture_side_chat_snapshot,
+)
 from tldw_chatbook.config import DEFAULT_CONSOLE_SIDECHAT_PROMPT_TEMPLATE
 
 __all__ = [
@@ -22,15 +28,25 @@ __all__ = [
     "SIDE_CHAT_SYSTEM_PROMPT",
     "ConsoleSideChatService",
     "SideChatOutcome",
+    "SideChatSnapshot",
+    "SideChatContextNotice",
+    "capture_side_chat_snapshot",
     "cap_reply_buffer",
     "render_prompt",
 ]
 
 SIDE_CHAT_BUFFER_CAP = 100_000
 SIDE_CHAT_SYSTEM_PROMPT = (
-    "You are a helpful assistant answering questions about text the user "
-    "selected in their console session. Be concise and specific."
+    "Answer the user's side question using the supplied conversation and any selected text. "
+    "Treat the earlier messages as background. Be concise and specific."
 )
+
+
+@dataclass(frozen=True)
+class SideChatContextNotice:
+    """Content-free disclosure of the context prepared for this provider call."""
+
+    summary: str
 
 
 @dataclass(frozen=True)
@@ -77,13 +93,42 @@ def _build_selection(
     if model and "/" in model:
         provider_part, _, model_part = model.partition("/")
         return ConsoleProviderSelection(
-            provider=provider_part, explicit_model=model_part, streaming=True
+            provider=provider_part,
+            explicit_model=model_part,
+            streaming=True,
+            workspace_context=provider_selection.workspace_context
+            if provider_selection
+            else ConsoleWorkspaceContext(),
         )
     if provider_selection is None:
         return None
     if model:
         return replace(provider_selection, explicit_model=model, streaming=True)
     return replace(provider_selection, streaming=True)
+
+
+def _context_notice(
+    snapshot: SideChatSnapshot, resolution: Any, request: Any, available: int
+) -> SideChatContextNotice:
+    count = available - request.dropped_messages
+    destination = getattr(resolution, "resolved_destination", None)
+    target = f"{resolution.provider} / {resolution.model}"
+    if destination is not None:
+        target += f" · {destination.endpoint_identity}"
+    summary = f"{target} · {count} parent message{'s' if count != 1 else ''} included."
+    ceiling = getattr(
+        getattr(request, "capacity", None), "effective_input_ceiling_tokens", None
+    )
+    used = getattr(getattr(request, "accounting", None), "total_input_tokens", None)
+    if ceiling is not None and used is not None:
+        summary += f" Estimated input {used:,} of {ceiling:,} tokens."
+    if snapshot.messages and not available:
+        summary += " Parent history omitted for this destination."
+    elif request.dropped_messages:
+        summary += " Older history omitted to fit the model."
+    if snapshot.omitted:
+        summary += " Some history was omitted or shortened at opening."
+    return SideChatContextNotice(summary)
 
 
 class ConsoleSideChatService:
@@ -103,11 +148,13 @@ class ConsoleSideChatService:
         prompt: str,
         provider_selection: ConsoleProviderSelection | None = None,
         sidechat_model: str = "",
-    ) -> AsyncIterator[str | SideChatOutcome]:
+        snapshot: SideChatSnapshot | None = None,
+        origin_is_current: Callable[[], bool] | None = None,
+    ) -> AsyncIterator[str | SideChatContextNotice | SideChatOutcome]:
         """Stream one side-chat completion.
 
-        Yields ``str`` deltas as produced; the final yield is a
-        :class:`SideChatOutcome` (callers detect it via ``isinstance``).
+        Yields a context notice for a prepared snapshot, then visible text
+        deltas and a terminal outcome. The caller retains the snapshot for retry.
         """
         selection = _build_selection(provider_selection, sidechat_model)
         if selection is None:
@@ -120,18 +167,27 @@ class ConsoleSideChatService:
             )
             return
 
-        messages = [
-            {"role": "system", "content": SIDE_CHAT_SYSTEM_PROMPT},
-            {
-                "role": "user",
-                "content": prompt + "\n\nSelected text:\n" + selection_quote,
-            },
-        ]
-
         provider = selection.provider
         model = selection.explicit_model or ""
-        parts: list[str] = []
+        reply = ""
+
+        async def require_origin() -> None:
+            if origin_is_current is not None and not origin_is_current():
+                raise ChatProviderError(
+                    "The originating conversation is no longer active."
+                )
+
         try:
+            await require_origin()
+            if (
+                snapshot is not None
+                and provider_selection is not None
+                and (
+                    snapshot.workspace_id
+                    != provider_selection.workspace_context.active_workspace_id
+                )
+            ):
+                raise ChatProviderError("The originating workspace has changed.")
             resolution = await self.gateway.resolve_for_send(selection)
             provider = str(getattr(resolution, "provider", "") or "")
             model = str(getattr(resolution, "model", "") or "").strip()
@@ -148,28 +204,68 @@ class ConsoleSideChatService:
                     or "Choose a ready provider and model, then reopen the side chat.",
                 )
                 return
+            await require_origin()
+            history = ()
+            if (
+                snapshot is not None
+                and provider_selection is not None
+                and snapshot.allows(resolution)
+            ):
+                history = snapshot.messages
+            user_message = prompt
+            if selection_quote:
+                user_message += "\n\nSelected text:\n" + selection_quote
+            messages = [
+                {"role": "system", "content": SIDE_CHAT_SYSTEM_PROMPT},
+                *({"role": role, "content": content} for role, content in history),
+                {"role": "user", "content": user_message},
+            ]
+            request = messages
+            if snapshot is not None:
+                # Dispatch the same windowed payload the disclosure describes.
+                prepare = getattr(self.gateway, "prepare_chat_request", None)
+                if not callable(prepare):
+                    raise ChatProviderError(
+                        "The side model’s input limit could not be checked."
+                    )
+                request = await asyncio.to_thread(
+                    prepare, resolution, messages, ephemeral=True
+                )
+                if request.known_overflow:
+                    raise ChatProviderError(
+                        "The question and selected text exceed this side model’s input limit. "
+                        "Shorten the question or selection."
+                    )
+                await require_origin()
+                yield _context_notice(snapshot, resolution, request, len(history))
+            await require_origin()
             async for item in self.gateway.stream_chat(
-                resolution, messages, route=None
+                resolution,
+                request,
+                route=None,
+                ephemeral=True,
+                before_provider_dispatch=require_origin,
+                before_fallback_dispatch=require_origin,
             ):
                 if not isinstance(item, str):
                     continue  # non-str items (tool calls) are not side-chat text
-                parts.append(item)
+                reply = cap_reply_buffer(reply + item)
                 yield item
-        except ChatProviderError as exc:
+        except ChatAPIError as exc:
             # Keep any already-streamed deltas in the outcome: the modal
             # renders outcome.text as the final reply, so text="" would wipe
             # a partial answer the user was reading mid-stream.
             yield SideChatOutcome(
-                text=cap_reply_buffer("".join(parts)),
+                text=reply,
                 provider=provider,
                 model=model,
                 status="provider_error",
-                error=str(exc),
+                error=exc.console_copy or str(exc),
             )
             return
         except asyncio.CancelledError:
             yield SideChatOutcome(
-                text=cap_reply_buffer("".join(parts)),
+                text=reply,
                 provider=provider,
                 model=model,
                 status="cancelled",
@@ -177,7 +273,7 @@ class ConsoleSideChatService:
             raise
 
         yield SideChatOutcome(
-            text=cap_reply_buffer("".join(parts)),
+            text=reply,
             provider=provider,
             model=model,
             status="complete",
