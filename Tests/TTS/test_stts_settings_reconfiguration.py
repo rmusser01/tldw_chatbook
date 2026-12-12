@@ -939,7 +939,13 @@ async def test_mixed_provider_save_retires_only_effectively_changed_provider(
     await handler.handle_settings_save(STTSSettingsSaveEvent(event_settings))
 
     assert registry.configuration_revision("openai") == 1
-    assert registry.configuration_revision("elevenlabs") == 1
+    # 742d7aff31 (stored TTS keys outrank the env var, ADR-012): the saved
+    # ElevenLabs key is the effective one, so changing it retires ElevenLabs
+    # even though ELEVENLABS_API_KEY is set and unchanged.
+    assert registry.configuration_revision("elevenlabs") == 2
+    assert legacy_provider_config("elevenlabs", normalized(effective_raw))[
+        "app_config"
+    ]["elevenlabs_api"] == {"api_key": "stored-elevenlabs-key-after"}
     assert registry.configuration_revision("kokoro") == 2
     assert registry.configuration_revision("higgs") == 1
     assert (
@@ -950,7 +956,7 @@ async def test_mixed_provider_save_retires_only_effectively_changed_provider(
         == "mps"
     )
     assert registry._slots["openai"].active is None
-    assert materialized["elevenlabs"].host._closed is False
+    assert materialized["elevenlabs"].host._closed is True
     assert materialized["kokoro"].host._closed is True
     assert materialized["higgs"].host._closed is False
 
