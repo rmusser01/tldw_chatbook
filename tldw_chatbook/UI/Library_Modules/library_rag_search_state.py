@@ -239,3 +239,12 @@ class LibraryRagSearchState:
     # Weak identity invalidates compose/recompose without retaining an old tree;
     # visibility still coalesces repeated snapshots before the mirror starts.
     scope_recovery_key: tuple[ReferenceType[Vertical], bool] | None = None
+    # TASK-34000.34 L-13 fix round 3: the last POINTER landing on Run or the
+    # query box ("Ask as RAG Answer", a Recent searches row), as
+    # `(landed_at, target_id)`. That landing scrolls the panel, and at
+    # 100x30 it can put a Sources toggle under the pointer; one Sources press
+    # within `App.CLICK_CHAIN_TIME_THRESHOLD` of it is the double-click's
+    # stray second click, absorbed with focus handed back to the target.
+    # Cleared once used or expired; a keyboard landing leaves `None`. Never
+    # persisted.
+    pointer_landing: tuple[float, str] | None = None

@@ -338,6 +338,7 @@ redefined as a second, independently-drifting literal copy.
 from __future__ import annotations
 
 import dataclasses
+import time
 from typing import Any, TYPE_CHECKING
 from weakref import ref
 
@@ -387,6 +388,7 @@ from ...Widgets.Library import (
 )
 from ...Widgets.Library.library_search_rag_panel import (
     LIBRARY_RAG_ASK_AS_ANSWER_ID,
+    LibraryRagLandingButton,
     library_rag_select_evidence_label,
     library_rag_use_in_console_button,
 )
@@ -402,37 +404,15 @@ if TYPE_CHECKING:
     from ..Screens.library_screen import LibraryScreen
 
 
-def press_is_a_chained_click(app: Any, button: Any, pressed_at: float) -> bool:
-    """Whether a Button press came from the 2nd+ click of a multi-click.
+#: TASK-34000.34 L-13 fix round 3: the clock a pointer landing's stamp and
+#: the Sources press that reads it share. A module attribute, so tests drive
+#: it by hand instead of sleeping across `App.CLICK_CHAIN_TIME_THRESHOLD`.
+_landing_clock = time.monotonic
 
-    TASK-34000.34 L-13 fix round 2 (re-review N1): the landing on Run can
-    scroll a Sources toggle under the pointer, so a double-click on "Ask as
-    RAG Answer" sent its second click to that toggle and flipped a source.
-    `Button.Pressed` carries no click chain; only `events.Click.chain` does,
-    and `Button._on_click` stops that event at the button. So the chain is
-    read from the App (Textual 8 counts it per screen offset, within
-    `CLICK_CHAIN_TIME_THRESHOLD`). It counts only when that chained click
-    landed on this button and the press followed it within the same
-    interval, so a later Enter on the toggle is never mistaken for one. If
-    Textual renames its private state, this fails open: every press counts.
 
-    Args:
-        app: The running App.
-        button: The pressed Button.
-        pressed_at: The `Button.Pressed` message's own time.
-
-    Returns:
-        True when the press should be ignored as a chained click.
-    """
-    if getattr(app, "_chained_clicks", 1) <= 1:
-        return False
-    offset = getattr(app, "_click_chain_last_offset", None)
-    clicked_at = getattr(app, "_click_chain_last_time", None)
-    if offset is None or clicked_at is None:
-        return False
-    if not button.region.contains_point(offset):
-        return False
-    return pressed_at - clicked_at <= app.CLICK_CHAIN_TIME_THRESHOLD
+def _pressed_by_pointer(button: Any) -> bool:
+    """Whether a landing button's press came from a Click (fix round 3)."""
+    return isinstance(button, LibraryRagLandingButton) and button.take_pointer_press()
 
 
 class LibraryRagSearchController:
@@ -1058,17 +1038,19 @@ class LibraryRagSearchController:
         the control focused at the press (the offer). The recompose removes
         the offer and the panel blurs it, so focus `None` is the expected
         state; focus anywhere else means the user moved on in between, and
-        the landing leaves it alone (`_focus_library_rag_run_or_query`).
+        the landing leaves it alone (`_focus_library_rag_run_or_query`). A
+        click-pressed offer makes it a pointer landing (fix round 3).
         """
         event.stop()
         origin = self.focused
+        pointer = _pressed_by_pointer(event.button)
         self._library_rag_mode = "rag"
         self._reset_library_rag_retrieval_state()
         _sync_library_canvas(
             self,
             "search",
             then=lambda: self.call_after_refresh(
-                self._focus_library_rag_run_or_query, origin
+                self._focus_library_rag_run_or_query, origin, pointer
             ),
         )
 
@@ -1087,11 +1069,12 @@ class LibraryRagSearchController:
         toggle labels, run-gate state, the now-filtered evidence list, and
         (if the scope is now empty) the A1 quiet line.
 
-        A double-click's second click flips nothing (TASK-34000.34 L-13 fix
-        round 2, `press_is_a_chained_click`).
+        A press just after a pointer landing is absorbed instead
+        (`_absorb_press_after_pointer_landing`, TASK-34000.34 L-13 fix
+        round 3).
         """
         event.stop()
-        if press_is_a_chained_click(self.app, event.button, event.time):
+        if self._absorb_press_after_pointer_landing(event.button):
             return
         button_id = event.button.id or ""
         source_type = button_id.removeprefix("library-rag-scope-toggle-")
@@ -1102,6 +1085,41 @@ class LibraryRagSearchController:
         else:
             self._library_rag_scope_deselected.add(source_type)
         _sync_library_canvas(self, "search")
+
+    def _absorb_press_after_pointer_landing(self, button: Any) -> bool:
+        """Absorb a Sources press that is a double-click's stray second click.
+
+        TASK-34000.34 L-13 fix round 3. A pointer landing on Run or the query
+        box scrolls the panel, and at 100x30 it can put a Sources toggle under
+        the pointer: the second click of a double-click on "Ask as RAG Answer"
+        or a Recent searches row then flipped that source, and its MouseDown
+        took focus from Run. Within `App.CLICK_CHAIN_TIME_THRESHOLD` of the
+        landing (`LibraryRagSearchState.pointer_landing`), the press is
+        ignored and focus goes back to the landing target. The stamp is
+        cleared whether it is used or expired, so a later click toggles as
+        usual; a keyboard landing never stamps.
+
+        Args:
+            button: The pressed Sources toggle.
+
+        Returns:
+            True when the press was absorbed.
+        """
+        stamp = self._library_rag_pointer_landing
+        if stamp is None:
+            return False
+        self._library_rag_pointer_landing = None
+        landed_at, target_id = stamp
+        if _landing_clock() - landed_at > self.app.CLICK_CHAIN_TIME_THRESHOLD:
+            return False
+        # Guarded: only while the stray click's own MouseDown holds focus (or
+        # nothing does), and only onto a target that can still take it.
+        focused = self.focused
+        if target_id and (focused is None or focused is button):
+            for target in self.query(f"#{target_id}"):
+                if target.focusable:
+                    self._screen.set_focus(target, scroll_visible=False)
+        return True
 
     @on(Collapsible.Toggled, "#library-rag-history")
     def sync_library_rag_history_collapsed(self, event: Collapsible.Toggled) -> None:
@@ -1133,6 +1151,7 @@ class LibraryRagSearchController:
         """Re-run (Search) or fill the query box with (RAG Answer) a Recent
         searches entry (TASK-34000.34 L-27)."""
         event.stop()
+        pointer = _pressed_by_pointer(event.button)
         index = self._trailing_index(event.button.id)
         if index is None or index >= len(self._library_search_history):
             return
@@ -1159,12 +1178,14 @@ class LibraryRagSearchController:
             # so the row only fills the query. Reverses TASK-32716's
             # replay-answers rule on purpose (the spec wins); Search still
             # re-runs at once (AC#8). The row copy asks the same predicate.
-            await self._fill_library_rag_query_from_history(text_changed=text_changed)
+            await self._fill_library_rag_query_from_history(
+                text_changed=text_changed, pointer=pointer
+            )
             return
         await self._start_library_rag_query()
 
     async def _fill_library_rag_query_from_history(
-        self, *, text_changed: bool = True
+        self, *, text_changed: bool = True, pointer: bool = False
     ) -> None:
         """Put a Recent searches entry back in the query; ask nothing.
 
@@ -1184,6 +1205,8 @@ class LibraryRagSearchController:
                 the question being answered (Run puts it first), and a reset
                 there re-opened Run while the provider call went on, so one
                 more Enter billed again (fix round 1, I1).
+            pointer: Whether a Click pressed the row, which makes the
+                landing a pointer landing (L-13 fix round 3).
         """
         origin = self.focused
         if text_changed:
@@ -1191,7 +1214,7 @@ class LibraryRagSearchController:
         await self._refresh_search_rag_panel_state_widgets(
             include_results_and_history=False
         )
-        self.call_after_refresh(self._focus_library_rag_run_or_query, origin)
+        self.call_after_refresh(self._focus_library_rag_run_or_query, origin, pointer)
         run_action = self._library_rag_panel_state().query_state.run_action
         if run_action.enabled:
             return
@@ -1199,7 +1222,9 @@ class LibraryRagSearchController:
         if callable(notify):
             notify(run_action.disabled_reason, severity="warning")
 
-    def _focus_library_rag_run_or_query(self, origin: Any = None) -> None:
+    def _focus_library_rag_run_or_query(
+        self, origin: Any = None, pointer: bool = False
+    ) -> None:
         """Land on Run with the mode, the query and its paid-mode line in view.
 
         TASK-34000.34 L-27/L-13. When the span from the mode toggle to Run
@@ -1220,6 +1245,10 @@ class LibraryRagSearchController:
                 choice wins; `None` focus means `origin` was removed or
                 blurred by the panel's recompose. Pass `None` to skip this
                 check.
+            pointer: Whether a Click asked for the landing. A pointer landing
+                stamps itself (`LibraryRagSearchState.pointer_landing`), so
+                the Sources toggle its scroll may put under the pointer
+                absorbs a double-click's second click (L-13 fix round 3).
         """
         try:
             panel = self.query_one("#library-search-rag-panel", LibrarySearchRagPanel)
@@ -1247,6 +1276,10 @@ class LibraryRagSearchController:
         # and the write (`Widget.focus` defers through `call_later`).
         self._screen.set_focus(target, scroll_visible=False)
         target.call_after_refresh(target.scroll_visible, animate=False)
+        # The newest landing decides: a keyboard one clears an older stamp.
+        self._library_rag_pointer_landing = (
+            (_landing_clock(), target.id or "") if pointer else None
+        )
 
     async def _start_library_rag_query(self) -> None:
         panel_state = self._library_rag_panel_state()

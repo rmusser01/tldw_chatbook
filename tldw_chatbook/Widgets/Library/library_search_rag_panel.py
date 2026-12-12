@@ -7,7 +7,7 @@ from decimal import Decimal
 from loguru import logger
 from tldw_chatbook.Utils.input_validation import escape_markup
 
-from textual import on
+from textual import events, on
 from textual.app import ComposeResult
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.css.query import NoMatches
@@ -68,6 +68,43 @@ LIBRARY_RAG_ASK_AS_ANSWER_NO_PROVIDER_TOOLTIP = (
     "Switches to RAG Answer and keeps your question. "
     "RAG Answer needs a provider first."
 )
+class LibraryRagLandingButton(Button):
+    """A Button whose press may land focus on Run, and which knows how it
+    was pressed (TASK-34000.34 L-13 fix round 3).
+
+    "Ask as RAG Answer" and the Recent searches rows land on Run (or the
+    query box), and that landing scrolls the panel. After a POINTER press it
+    can put a Sources toggle under the pointer, so the controller stamps
+    pointer landings (`LibraryRagSearchState.pointer_landing`). Pointer vs
+    keyboard comes from the press's own event, never from timing: a Click
+    reaches `on_click` before `Button._on_click` presses (Textual walks the
+    MRO), and Enter reaches `action_press`.
+    """
+
+    #: Whether the last press came from a Click. The controller reads it
+    #: through `take_pointer_press`, which also resets it.
+    pressed_by_pointer: bool = False
+
+    def on_click(self, event: events.Click) -> None:
+        """Mark the press `Button._on_click` is about to make as a pointer one."""
+        self.pressed_by_pointer = True
+
+    def action_press(self) -> None:
+        """Press from the keyboard binding: not a pointer press."""
+        self.pressed_by_pointer = False
+        super().action_press()
+
+    def take_pointer_press(self) -> bool:
+        """Return whether the press being handled came from the pointer, and reset.
+
+        Returns:
+            True for a Click, False for Enter or a programmatic `press()`.
+        """
+        pointer = self.pressed_by_pointer
+        self.pressed_by_pointer = False
+        return pointer
+
+
 #: TASK-34000.34 L-13 (AC#2): the query box says what the current mode does.
 LIBRARY_RAG_SEARCH_PLACEHOLDER = "Words to find in Library sources"
 LIBRARY_RAG_ANSWER_PLACEHOLDER = "Ask a question about Library sources"
@@ -1338,7 +1375,7 @@ def library_rag_results_body_children(state: LibraryRagPanelState) -> list[Widge
                 # as_answer`); an Answer is a paid call, so Run stays the
                 # user's own.
                 children.append(
-                    Button(
+                    LibraryRagLandingButton(
                         "Ask as RAG Answer",
                         id=LIBRARY_RAG_ASK_AS_ANSWER_ID,
                         classes="library-canvas-action",
@@ -1443,7 +1480,9 @@ def library_rag_history_children(state: LibraryRagPanelState) -> list[Widget]:
         )
     ]
     children.extend(
-        Button(
+        # TASK-34000.34 L-13 fix round 3: a RAG Answer row lands on Run, so
+        # it records whether a pointer pressed it (`LibraryRagLandingButton`).
+        LibraryRagLandingButton(
             # Textual parses a plain string Button label as markup: an
             # unescaped stored entry like "docs [/archive] cleanup" raises
             # MarkupError at construction time -- and because history is

@@ -211,8 +211,7 @@ already on screen — it does not wait for the next run. That source's rows
 disappear, any selection sitting on one of them is cleared, and staging
 it (`u` or **Use in Console**) is refused with the disabled reason as a
 toast. Toggling it back on restores those rows in place, with no re-run
-and no "Searching…". A double-click on a source button toggles it once:
-the second click of a double-click is ignored. One honest caveat: while source counts are still
+and no "Searching…". One honest caveat: while source counts are still
 loading (right after landing on this canvas, or after a count lookup
 fails) filtering is suspended, so rows are never wrongly hidden before
 real counts arrive — the toggle strip and the run gate read the same
@@ -457,8 +456,11 @@ your question and the model Run will ask all in view; nothing is sent until
 you press Run. When RAG Answer cannot ask yet, focus goes to the query box
 instead and the reason shows above **Run**. The button's tooltip checks the
 provider only: with no ready provider it says RAG Answer needs one first.
-A double-click on the button counts once: its second click never flips a
-source that the landing moved under the pointer. A genuine retrieval failure — missing
+A double-click on the button counts once: the landing can scroll a source
+button under the pointer, and a click on a source button within the same
+double-click interval is ignored, with focus handed back to **Run** (or the
+query box). A later click toggles the source as usual, and pressing the
+button from the keyboard never sets this up. A genuine retrieval failure — missing
 dependencies, an empty index, no provider, a policy block — is louder: the
 one-line reason callout described above.
 
@@ -503,7 +505,9 @@ does depends on the current mode:
   list and the line above Run name the model Run will ask, for example "To
   openai · gpt-4.1-mini: question + evidence". Nothing is sent until you
   press Enter on Run. If that question is still being answered, Run stays
-  **Answering…** and focus moves to the query box instead.
+  **Answering…** and focus moves to the query box instead. As with **Ask as
+  RAG Answer**, a double-click on an entry counts once: a source button the
+  landing scrolled under the pointer ignores the second click.
 - **RAG Answer that cannot ask yet** (no provider ready, or no source
   selected): the entry still goes into the query box, focus moves to the
   query box, and a notice says why Run cannot ask.

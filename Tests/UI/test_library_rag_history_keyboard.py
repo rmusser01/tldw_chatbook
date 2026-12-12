@@ -146,6 +146,32 @@ def _assert_landing_shows_mode_toggle_through_run(screen) -> None:
         _assert_painted(screen, widget)
 
 
+def _terminal_click(host, screen, point) -> None:
+    """Post one press and release as the terminal driver sends them (lesson
+    TASK-33003.12): the App hit-tests each and makes the Click."""
+    arguments = _get_mouse_message_arguments(screen, point, button=1)
+    host.post_message(events.MouseDown(**arguments))
+    host.post_message(events.MouseUp(**arguments))
+
+
+def _freeze_landing_clock(monkeypatch) -> list[float]:
+    """Drive the controller's landing clock by hand (TASK-34000.34 L-13 fix
+    round 3): ``clock[0]`` is "now" for a pointer landing's stamp and for
+    every Sources press that reads it, so no test sleeps to cross the
+    interval. ``raising=False`` lets the RED run reach its behavioural
+    assertion on a build with no clock."""
+    from tldw_chatbook.UI.Library_Modules import library_rag_search_controller
+
+    clock = [1000.0]
+    monkeypatch.setattr(
+        library_rag_search_controller,
+        "_landing_clock",
+        lambda: clock[0],
+        raising=False,
+    )
+    return clock
+
+
 PAID_LINE = "To openai · gpt-4.1-mini: question + evidence"
 
 
@@ -699,3 +725,63 @@ async def test_rag_replay_landing_keeps_the_mode_toggle_in_view(monkeypatch, siz
             "enter",
             "ask gpt-4.1-mini",
         ) in screen._library_footer_shortcuts_for_current_state()
+
+
+@pytest.mark.asyncio
+async def test_double_click_on_a_history_row_never_flips_a_source(monkeypatch):
+    """TASK-34000.34 L-13 fix round 3. A pointer fill lands on Run, and at
+    100x30 that scroll puts the Notes toggle under the pointer, so a
+    double-click's second click flipped Notes. The landing now stamps itself
+    as a pointer landing; one Sources press within the click interval is
+    absorbed and focus goes back to Run. The clock is driven by hand."""
+    _freeze_landing_clock(monkeypatch)
+    host, _app, service, answers = _host("textual-dark")
+    async with host.run_test(size=(100, 30)) as pilot:
+        screen = _active_library_screen(host)
+        await _open(screen, pilot)
+        await _submit(screen, pilot, "alpha")
+        await _submit(screen, pilot, "beta")
+        screen.query_one("#library-rag-mode-toggle", Button).focus()
+        await pilot.press("enter")
+        await _settle(screen, pilot)
+        await _open_history(screen, pilot)
+        row = screen.query_one("#library-rag-history-0", Button)
+        row.scroll_visible(animate=False)
+        await pilot.wait_for_scheduled_animations()
+        await pilot.pause()
+        _assert_painted(screen, row)
+        point = (row.region.x + 2, row.region.y)
+        scope_before = set(screen._rag_search_state.scope_deselected)
+        counts_before = (len(service.calls), len(answers))
+        writes = _record_focus_writes(monkeypatch, screen)
+        _terminal_click(host, screen, point)
+        run = screen.query_one("#library-rag-run-query", Button)
+        await _wait_until(
+            pilot, lambda: screen.focused is run, "the pointer fill never landed on Run"
+        )
+        await _settle(screen, pilot)
+        # The hazard is real: the landing put an enabled Sources toggle
+        # under the pointer.
+        under, _ = screen.get_widget_at(*point)
+        assert under.has_class("library-rag-scope-toggle"), under
+        assert not under.disabled, under
+        toggle_id = under.id
+        _terminal_click(host, screen, point)  # the double-click's second click
+        await _wait_until(
+            pilot, lambda: toggle_id in writes, "the second click never reached it"
+        )
+        await _settle(screen, pilot)
+        assert set(screen._rag_search_state.scope_deselected) == scope_before
+        await _wait_until(
+            pilot,
+            lambda: screen.focused is run,
+            f"the stray press never handed focus back to Run: {writes}",
+        )
+        assert (len(service.calls), len(answers)) == counts_before
+        assert [w for w in writes if w] == [
+            "library-rag-history-0",
+            "library-rag-run-query",
+            toggle_id,
+            "library-rag-run-query",
+        ], writes
+        assert screen._rag_search_state.pointer_landing is None  # used: cleared

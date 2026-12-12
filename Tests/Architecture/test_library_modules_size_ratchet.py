@@ -1257,7 +1257,12 @@ _BUDGETS: dict[str, int] = {
     # click of a double-click (press_is_a_chained_click), so a double-click on
     # "Ask as RAG Answer" can no longer flip the source the landing scrolled
     # under the pointer.
-    "tldw_chatbook/UI/Library_Modules/library_rag_search_controller.py": 2332,
+    # 2026-12-11, TASK-34000.34 L-13 fix round 3 (owner decision 2026-10-04,
+    # same rule): 2332 -> 2365 (+33). The private click-chain read is gone; a
+    # pointer landing stamps itself and the next Sources press within the
+    # click interval is absorbed, with focus handed back to the landing
+    # target (_absorb_press_after_pointer_landing).
+    "tldw_chatbook/UI/Library_Modules/library_rag_search_controller.py": 2365,
     "tldw_chatbook/UI/Library_Modules/library_skill_import_controller.py": 805,
     # 2026-09-25, TASK-32954 (built-in skills): +3 lines threading the
     # Library-only `include_disabled_builtins` flag through the browse read so

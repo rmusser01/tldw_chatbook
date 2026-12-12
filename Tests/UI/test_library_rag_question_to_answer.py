@@ -25,6 +25,8 @@ from textual.widgets import Button, Input, Static
 from Tests.UI.app_factory import _build_test_app
 from Tests.UI.test_library_rag_history_keyboard import (
     _assert_landing_shows_mode_toggle_through_run,
+    _freeze_landing_clock,
+    _terminal_click,
 )
 from Tests.UI.test_library_rag_result_focus import _assert_painted
 from Tests.UI.test_library_shell import (
@@ -365,28 +367,41 @@ async def test_ask_as_rag_answer_without_a_provider_lands_on_the_query_and_says_
         assert ("enter", "ask") in screen._library_footer_shortcuts_for_current_state()
 
 
-def _terminal_click(host, screen, point) -> None:
-    """Post one press and release as the terminal driver sends them (lesson
-    TASK-33003.12): the App hit-tests each, makes the Click and counts its
-    chain."""
-    arguments = _get_mouse_message_arguments(screen, point, button=1)
-    host.post_message(events.MouseDown(**arguments))
-    host.post_message(events.MouseUp(**arguments))
+async def _click_ask_and_land(host, screen, pilot, landing):
+    """Click "Ask as RAG Answer" as the terminal does and wait for the
+    landing; return the click point and the enabled Sources toggle the
+    landing put under it (the hazard, asserted rather than assumed)."""
+    ask = screen.query_one("#library-rag-ask-as-answer", Button)
+    point = (ask.region.x + 2, ask.region.y)
+    _terminal_click(host, screen, point)
+    await _until(
+        pilot,
+        lambda: screen._rag_search_state.mode == "rag"
+        and getattr(screen.focused, "id", None) == landing,
+        f"the click never landed on {landing}",
+    )
+    await _settle(screen, pilot)
+    under, _ = screen.get_widget_at(*point)
+    assert under.has_class("library-rag-scope-toggle"), under
+    assert not under.disabled, under
+    return point, under.id
 
 
 @pytest.mark.parametrize("provider", ["ready", "none"])
 async def test_double_click_on_ask_never_flips_a_source(monkeypatch, provider):
-    """Fix round 2 (re-review N1). At 100x30 the landing scrolls a Sources
-    toggle under the pointer, so a double-click's second click (a Click with
-    `chain` 2) landed on it and flipped that source: Prompts with a provider,
-    Media without. A chained click now never flips a source. A deliberate
-    single click after the double-click interval still does, and a second
-    one flips it back."""
+    """Fix rounds 2-3 (re-review N1). At 100x30 the landing scrolls a Sources
+    toggle under the pointer, so a double-click's second click flipped that
+    source: Prompts with a provider, Media without. A pointer landing now
+    stamps itself; one Sources press within the click interval is absorbed
+    and focus goes back to the landing target. Once the stamp is used, a
+    single click toggles and a second toggles back. The clock is driven by
+    hand."""
     from tldw_chatbook.Library.library_rag_answer_service import (
         LibraryRagProviderGate,
     )
     from tldw_chatbook.UI.Screens import library_screen as library_screen_module
 
+    _freeze_landing_clock(monkeypatch)
     host, service, answers = _host(every_source=True)
     if provider == "none":
         monkeypatch.setattr(
@@ -399,54 +414,41 @@ async def test_double_click_on_ask_never_flips_a_source(monkeypatch, provider):
     )
     async with host.run_test(size=(100, 30)) as pilot:
         screen, _ = await _search_the_question(host, pilot, focus_ask=False)
-        # Textual chains a click at the same offset within
-        # CLICK_CHAIN_TIME_THRESHOLD (0.5 s). A terminal's landing takes 1-3
-        # frames, well inside it; a loaded test machine's may not, so the
-        # interval is widened here. The chain rule itself is Textual's.
-        host.CLICK_CHAIN_TIME_THRESHOLD = 30.0
-        ask = screen.query_one("#library-rag-ask-as-answer", Button)
-        point = (ask.region.x + 2, ask.region.y)
         scope_before = set(screen._rag_search_state.scope_deselected)
         counts_before = (len(service.calls), len(answers))
         writes = _record_focus_writes(monkeypatch, screen)
-        _terminal_click(host, screen, point)
-        await _until(
-            pilot,
-            lambda: screen._rag_search_state.mode == "rag"
-            and getattr(screen.focused, "id", None) == landing,
-            f"the first click never landed on {landing}",
-        )
-        await _settle(screen, pilot)
-        # The hazard is real: the landing put an enabled Sources toggle
-        # under the pointer.
-        under, _ = screen.get_widget_at(*point)
-        assert under.has_class("library-rag-scope-toggle"), under
-        assert not under.disabled, under
-        toggle_id = under.id
+        point, toggle_id = await _click_ask_and_land(host, screen, pilot, landing)
         _terminal_click(host, screen, point)  # the double-click's second click
         await _until(
-            pilot,
-            lambda: getattr(screen.focused, "id", None) == toggle_id,
-            "the second click never reached the toggle",
+            pilot, lambda: toggle_id in writes, "the second click never reached it"
         )
         await _settle(screen, pilot)
         assert set(screen._rag_search_state.scope_deselected) == scope_before
+        await _until(
+            pilot,
+            lambda: getattr(screen.focused, "id", None) == landing,
+            f"the stray press never handed focus back to {landing}: {writes}",
+        )
         assert (len(service.calls), len(answers)) == counts_before  # nothing new
-        # The second click focuses what it lands on (Textual's MouseDown);
-        # it flips nothing.
+        # The second click's MouseDown focuses the toggle (Textual); the
+        # absorbed press writes focus back to the landing target.
         assert [w for w in writes if w] == [
             "library-rag-ask-as-answer",
             landing,
             toggle_id,
+            landing,
         ], writes
+        assert screen._rag_search_state.pointer_landing is None  # used: cleared
 
-        # A deliberate single click after the interval (narrowed to 0.2 s to
-        # keep the test short) still flips the source; a second flips it back.
-        host.CLICK_CHAIN_TIME_THRESHOLD = 0.2
+        # The stamp is used: a deliberate single click flips the source, and
+        # a second flips it back.
         source = toggle_id.removeprefix("library-rag-scope-toggle-")
         for expected in (scope_before | {source}, scope_before):
-            await asyncio.sleep(0.3)
             toggle = screen.query_one(f"#{toggle_id}", Button)
+            # Button ignores a click while its 0.2 s press flash is on.
+            await _until(
+                pilot, lambda: not toggle.has_class("-active"), "the flash never ended"
+            )
             _assert_painted(screen, toggle)
             _terminal_click(host, screen, (toggle.region.x + 2, toggle.region.y))
             await _until(
@@ -455,4 +457,84 @@ async def test_double_click_on_ask_never_flips_a_source(monkeypatch, provider):
                 f"a single click never set the deselected sources to {expected}",
             )
             await _settle(screen, pilot)
+        assert (len(service.calls), len(answers)) == counts_before
+
+
+async def test_a_click_after_the_landing_interval_toggles(monkeypatch):
+    """Fix round 3: the stamp lasts `App.CLICK_CHAIN_TIME_THRESHOLD`. A click
+    on the same toggle once the (hand-driven) clock has passed it is a
+    deliberate one: it flips the source, writes no focus back, and clears the
+    expired stamp."""
+    clock = _freeze_landing_clock(monkeypatch)
+    host, service, answers = _host(every_source=True)
+    async with host.run_test(size=(100, 30)) as pilot:
+        screen, _ = await _search_the_question(host, pilot, focus_ask=False)
+        scope_before = set(screen._rag_search_state.scope_deselected)
+        counts_before = (len(service.calls), len(answers))
+        point, toggle_id = await _click_ask_and_land(
+            host, screen, pilot, "library-rag-run-query"
+        )
+        # A pointer landing stamps itself with the clock and its target.
+        assert screen._rag_search_state.pointer_landing == (
+            1000.0,
+            "library-rag-run-query",
+        )
+        clock[0] += host.CLICK_CHAIN_TIME_THRESHOLD + 0.01
+        writes = _record_focus_writes(monkeypatch, screen)
+        _terminal_click(host, screen, point)
+        source = toggle_id.removeprefix("library-rag-scope-toggle-")
+        await _until(
+            pilot,
+            lambda: set(screen._rag_search_state.scope_deselected)
+            == scope_before | {source},
+            "a click after the interval never flipped the source",
+        )
+        await _settle(screen, pilot)
+        assert "library-rag-run-query" not in writes, writes
+        assert getattr(screen.focused, "id", None) == toggle_id
+        assert screen._rag_search_state.pointer_landing is None  # expired: cleared
+        assert (len(service.calls), len(answers)) == counts_before
+
+
+async def test_enter_on_a_source_right_after_a_keyboard_landing_toggles(monkeypatch):
+    """Fix round 3: only a POINTER landing stamps itself, and pointer vs
+    keyboard is read from the press's own event (a Click or the Enter
+    binding), not from timing. After a keyboard "Ask as RAG Answer", Enter on
+    a Sources toggle at once (the clock has not moved) still flips it."""
+    _freeze_landing_clock(monkeypatch)
+    host, service, answers = _host(every_source=True)
+    async with host.run_test(size=(100, 30)) as pilot:
+        screen, _ = await _search_the_question(host, pilot)  # focuses the offer
+        scope_before = set(screen._rag_search_state.scope_deselected)
+        counts_before = (len(service.calls), len(answers))
+        await pilot.press("enter")  # Ask as RAG Answer, by keyboard
+        await _until(
+            pilot,
+            lambda: screen._rag_search_state.mode == "rag"
+            and getattr(screen.focused, "id", None) == "library-rag-run-query",
+            "the keyboard Ask never landed on Run",
+        )
+        await _settle(screen, pilot)
+        assert screen._rag_search_state.pointer_landing is None
+        for _ in range(8):
+            await pilot.press("tab")
+            await pilot.pause()
+            focused = screen.focused
+            if (
+                focused is not None
+                and focused.has_class("library-rag-scope-toggle")
+                and not focused.disabled
+            ):
+                break
+        else:
+            raise AssertionError(f"Tab never reached a source: {screen.focused}")
+        source = focused.id.removeprefix("library-rag-scope-toggle-")
+        await pilot.press("enter")
+        await _until(
+            pilot,
+            lambda: set(screen._rag_search_state.scope_deselected)
+            == scope_before | {source},
+            "Enter on a source right after a keyboard landing never flipped it",
+        )
+        await _settle(screen, pilot)
         assert (len(service.calls), len(answers)) == counts_before
