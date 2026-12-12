@@ -239,10 +239,15 @@ Each note travels as its own Markdown file named after its title. Notes
 whose titles would make the same file name — titles that differ only in
 letter case, or only in characters a file name cannot hold (`a/b` and
 `a:b`) — get separate files (`ab.md`, `ab (2).md`), so one note's text
-never overwrites another's (TASK-34000.81). On import, a note whose file
-belongs to a different note — what a bundle written before that fix can
-hold — is counted as failed rather than given the other note's text; the
-rest of the bundle still imports.
+never overwrites another's (TASK-34000.81). A very long title is shortened
+to fit a file name, and a title that is a Windows device name (`CON`,
+`nul`) gets a leading `_`. A bundle written before that fix on Windows or
+macOS kept only one of two such notes' text: importing it restores that
+text to the note it belongs to and counts the other note as failed, rather
+than giving it the wrong text; the rest of the bundle still imports. A
+bundle written before the fix on Linux whose note titles differ only in
+case is refused whole ("Unsafe or duplicate archive member path."). A
+failed note's reason is in the log, not in the import wizard.
 
 ## Features & controls
 

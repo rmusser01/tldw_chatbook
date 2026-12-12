@@ -24,8 +24,9 @@ from tldw_chatbook.DB.Prompts_DB import PromptsDatabase
 
 # The creator and importer read config through the guarded readers; under the
 # per-test TLDW_CONFIG_PATH redirect the first read fails closed with
-# RecoveryRequired("raw_source_selection_changed") (TASK-45970's cause). The
-# databases stay tmp_path-owned and no test selects a config of its own.
+# RecoveryRequired("raw_source_selection_changed"), the cause PR #4134
+# (TASK-45970, open) addresses. The databases stay tmp_path-owned and no test
+# selects a config of its own.
 pytestmark = pytest.mark.bootstrap_profile
 
 
