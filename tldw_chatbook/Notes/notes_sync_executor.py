@@ -1063,14 +1063,29 @@ class NotesSyncExecutor:
         was planned from. A write that failed before it landed is settled by
         Recovery at the reviewed baseline, so the next pass observes the same
         state, derives the same id, and used to get the completed entry back:
-        "up to date" over a stale file. Every write that lands moves the
-        binding, so a completed entry whose binding still holds the baseline
-        this request was planned from never landed; the plan then runs as a
-        new attempt under a derived id. Admission re-checks both sides as for
-        any new operation: a side changed since is refused, never written.
+        "up to date" over a stale file. A completed entry whose binding still
+        holds this request's baseline now runs again as a new attempt under a
+        derived id. That is safe even though a settle that cannot prove a
+        landed write also leaves the binding unchanged: the same id means the
+        same observation token (content digests, file identity, note
+        version), which a landed write changes, so a fresh plan never repeats
+        it; and an old request run again is refused by ``_validate_initial``'s
+        exact re-observe and the guarded replace before anything is written.
         """
 
-        if not self._closed_unlanded(request):
+        try:
+            closed = self._closed_unlanded(request)
+        except Exception as exc:
+            # Never the completed entry's answer on a failed look. Nothing
+            # was admitted, so there is nothing to recover: the caller holds
+            # the folder for review, as for any failure before admission.
+            return NotesSyncExecutionResult(
+                operation_id=request.operation_id,
+                state=NotesSyncOperationState.NEEDS_ATTENTION,
+                recovery_required=False,
+                reason_code=self._bounded_reason(exc),
+            )
+        if not closed:
             return await self._run(request, allow_attention=False)
         operation_id = hashlib.sha256(
             f"retry\0{request.operation_id}".encode("ascii")
@@ -1083,7 +1098,14 @@ class NotesSyncExecutor:
         return await self._serialized(operation_id, lambda: self._execute(attempt))
 
     def _closed_unlanded(self, request: NotesSyncExecutionRequest) -> bool:
-        """Whether ``request``'s completed entry left the binding where it was."""
+        """Whether ``request``'s completed entry left the binding where it was.
+
+        A validator's refusal (a plain ``RuntimeError``) or an absent root or
+        binding (``NotesDeviceStateError``) is not such an entry; ``_run``
+        answers it as before. Any other error, such as a failed database
+        read, propagates, so the caller never falls back to the completed
+        answer.
+        """
 
         if (
             type(request) is not NotesSyncExecutionRequest
@@ -1091,18 +1113,20 @@ class NotesSyncExecutor:
             or request.action_kind.value not in NOTES_SYNC_SETTLEABLE_ATTENTION_KINDS
         ):
             return False
+        operation = self._store.find_operation(request.operation_id)
+        if (
+            operation is None
+            or operation.state is not NotesSyncOperationState.COMPLETED
+        ):
+            return False
         try:
-            operation = self._store.find_operation(request.operation_id)
-            if (
-                operation is None
-                or operation.state is not NotesSyncOperationState.COMPLETED
-            ):
-                return False
             self._validate_operation(request, operation)
             binding = self._require_owner_identity(request)
-            return self._holds_request_baseline(request, binding)
-        except Exception:  # noqa: BLE001 - ``_run`` classifies it as before
+        except RuntimeError as refusal:
+            if type(refusal) not in {RuntimeError, NotesDeviceStateError}:
+                raise
             return False
+        return self._holds_request_baseline(request, binding)
 
     async def resume(
         self,

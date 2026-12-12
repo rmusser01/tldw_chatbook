@@ -11,9 +11,11 @@ edited again.
 The first half drives the production stack: the production runtime owner, the
 real executor and POSIX filesystem, a real ChaChaNotes database and a real
 ``.md`` in a temp vault. Faults are injected at the guarded rename's own test
-seam (``PinnedSyncRoot._before_commit``) and at the notes service; nothing of
-the sync engine is replaced. It needs guarded POSIX replacement and skips
-elsewhere. The second half pins the executor's decision on a real device-state
+seam (``PinnedSyncRoot._before_commit``) and at the notes service. The AC#3
+test also fails the executor's post-write check
+(``NotesSyncExecutor._require_desired``) once, after the write landed, to leave
+a landed write open for Recovery. Nothing else of the sync engine is replaced.
+It needs guarded POSIX replacement and skips elsewhere. The second half pins the executor's decision on a real device-state
 store with two small recorded authorities, and runs everywhere.
 
 A genuine two-sided change is still a review: the negative controls pin that a
@@ -26,6 +28,7 @@ import asyncio
 import errno
 import hashlib
 import os
+import sqlite3
 import time
 from pathlib import Path
 
@@ -33,6 +36,7 @@ import pytest
 
 from Tests.Notes.notes_sync_tail_edit_support import VAULT_TEXT, Vault, build_owner
 from tldw_chatbook.Notes.notes_device_state_store import (
+    NotesDeviceStateError,
     NotesDeviceStateStore,
     NotesSyncBindingRecord,
     NotesSyncRootRecord,
@@ -306,6 +310,53 @@ async def test_a_retry_that_fails_again_is_recovered_the_same_way(
         await owner.shutdown()
 
 
+@posix_writes
+async def test_a_retry_left_open_across_a_restart_is_written_once_after_recovery(
+    vault: Vault, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The retry's own entry survives a restart and Recovery still finishes it."""
+
+    failed = _fail_commits(monkeypatch, 2)
+    owner = build_owner(vault)
+    await owner.start()
+    try:
+        await _save_and_pass(vault, owner)
+        first = _root(owner).action_id
+        await _recover(owner, first)
+        assert failed == ["quotes.md", "quotes.md"]
+        retry = _root(owner).action_id
+        assert retry not in (None, first)
+    finally:
+        await owner.shutdown()
+
+    replaces = _count_replaces(monkeypatch)
+    relaunched = build_owner(vault)
+    up_to_date = _file_at_each_up_to_date(relaunched, vault)
+    await relaunched.start()
+    try:
+        await asyncio.wait_for(relaunched.settle(), 30)
+        assert vault.incomplete() == [
+            ("update_file", "needs_attention", "operation_failed")
+        ]
+        root = _root(relaunched)
+        assert (root.status, root.next_action, root.action_id) == (
+            "needs_attention",
+            "resolve_cleanup",
+            retry,
+        ), "Recovery was not offered on the open retry"
+        assert vault.file.read_bytes() == VAULT_TEXT.encode("utf-8")
+        assert replaces == []
+
+        await _recover(relaunched, retry)
+
+        _healthy_at(vault, relaunched, FIRST_SAVE)
+        assert replaces == ["quotes.md"], "the note was not written exactly once"
+        assert failed == ["quotes.md", "quotes.md"]
+        assert set(up_to_date) == {_file_bytes(FIRST_SAVE)}
+    finally:
+        await relaunched.shutdown()
+
+
 # --- AC#3: a write that landed is not written again ----------------------------
 
 
@@ -503,7 +554,8 @@ class _Rig:
             _EDITED if update_file else _BASELINE, 5 if update_file else 4
         )
         self.files = _Files(_BASELINE if update_file else _EDITED)
-        self.store = NotesDeviceStateStore(tmp_path / "sync.sqlite3")
+        self.state_path = tmp_path / "sync.sqlite3"
+        self.store = NotesDeviceStateStore(self.state_path)
         self.store.initialize()
         self.store.create_root(
             NotesSyncRootRecord(
@@ -530,13 +582,27 @@ class _Rig:
             note_version=4,
         )
         self.store.create_binding(self.baseline)
-        self.executor = NotesSyncExecutor(
+        self.executor = self._executor()
+        self.target = self.files if update_file else self.notes
+
+    def _executor(self) -> NotesSyncExecutor:
+        return NotesSyncExecutor(
             self.store,
             self.notes,
             self.files,
             recovery_capacity_bytes=1024 * 1024,
         )
-        self.target = self.files if update_file else self.notes
+
+    def restart(self) -> None:
+        """A new process: the state database reopened, no executor memory."""
+
+        self.store.close()
+        self.store = NotesDeviceStateStore(self.state_path)
+        self.store.initialize()
+        self.executor = self._executor()
+
+    def open_ids(self) -> list[str]:
+        return [op.operation_id for op in self.store.list_incomplete_operations()]
 
     def request(self) -> NotesSyncExecutionRequest:
         """What a pass plans for the observed pair (the runtime's id rule)."""
@@ -677,3 +743,93 @@ async def test_a_target_changed_after_the_failed_write_is_never_written(
     assert rig.target.writes == 0
     assert rig.target.snapshot is target_before
     assert rig.binding() == rig.baseline
+
+
+async def test_a_retry_left_open_across_a_restart_is_written_once(rig: _Rig) -> None:
+    request = rig.request()
+    first = await _fail_then_settle(rig, request)
+    rig.target.fail += 1
+    retry = await rig.executor.execute(request)
+    assert (retry.state, retry.recovery_required) == (
+        NotesSyncOperationState.NEEDS_ATTENTION,
+        True,
+    )
+    assert retry.operation_id != first
+
+    rig.restart()
+
+    assert rig.open_ids() == [retry.operation_id], "Recovery is not offered"
+    settled = await rig.executor.settle_attention(retry.operation_id)
+    assert settled.state is NotesSyncOperationState.COMPLETED
+    assert rig.binding() == rig.baseline
+    final = await rig.executor.execute(request)
+    assert final.state is NotesSyncOperationState.COMPLETED
+    assert final.operation_id not in {first, retry.operation_id}
+    assert rig.target.writes == 1
+    assert rig.both_sides_hold_the_edit()
+    assert rig.open_ids() == []
+
+
+@pytest.mark.parametrize("lookup", ["find_operation", "get_binding"])
+async def test_a_failed_look_at_a_closed_entry_is_never_reported_completed(
+    rig: _Rig, monkeypatch: pytest.MonkeyPatch, lookup: str
+) -> None:
+    """A database error while deciding holds the folder; it is never the
+    closed entry's "completed" (which would publish up to date over a stale
+    target) and nothing is admitted or written."""
+
+    request = rig.request()
+    closed = await _fail_then_settle(rig, request)
+    real = getattr(rig.store, lookup)
+    failed: list[str] = []
+
+    def failing_once(*args, **kwargs):
+        if not failed:
+            failed.append(lookup)
+            raise sqlite3.OperationalError("database is locked")
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(rig.store, lookup, failing_once)
+
+    held = await rig.executor.execute(request)
+
+    assert failed == [lookup]
+    assert (held.operation_id, held.state, held.recovery_required) == (
+        closed,
+        NotesSyncOperationState.NEEDS_ATTENTION,
+        False,
+    )
+    assert held.reason_code == "executor_failed"
+    assert rig.target.writes == 0
+    assert rig.open_ids() == []
+    assert rig.binding() == rig.baseline
+
+    again = await rig.executor.execute(request)
+
+    assert again.state is NotesSyncOperationState.COMPLETED
+    assert again.operation_id != closed
+    assert rig.target.writes == 1
+    assert rig.both_sides_hold_the_edit()
+
+
+async def test_a_closed_entry_whose_binding_is_gone_keeps_its_answer(
+    rig: _Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An absent binding is not a failed look: the completed answer stands,
+    as before, and nothing is written."""
+
+    request = rig.request()
+    closed = await _fail_then_settle(rig, request)
+
+    def absent(binding_id: str):
+        raise NotesDeviceStateError("The requested sync binding does not exist.")
+
+    monkeypatch.setattr(rig.store, "get_binding", absent)
+
+    result = await rig.executor.execute(request)
+
+    assert (result.operation_id, result.state) == (
+        closed,
+        NotesSyncOperationState.COMPLETED,
+    )
+    assert rig.target.writes == 0

@@ -1,7 +1,7 @@
 ---
 id: TASK-34794
 title: Recovery never re-runs a notes sync write that failed before it landed
-status: In Progress
+status: Done
 created_date: 2026-10-11 17:52
 labels:
 - notes-sync
@@ -34,26 +34,57 @@ When an automatic notes sync write fails after it was admitted but before its by
 ## Implementation Notes
 
 <!-- SECTION:IMPLEMENTATION_NOTES:BEGIN -->
-**Summary.** A completed entry is no longer taken as proof that its write landed. `NotesSyncExecutor.execute` now checks first: if the request's operation is completed but the binding still holds the exact baseline the request was planned from, nothing landed (every landed write moves the binding, and the note version in the observation token only grows). The plan then runs as a new attempt under a derived id, `sha256("retry\0" + id)`. If that attempt is also closed unlanded, the next id chains from it. A completed operation whose binding moved keeps today's answer, so AC#3 holds. The attempt goes through normal admission, which re-checks the binding and re-observes both sides. A side changed since the plan is refused with `stale_observation`, or the planner sees a new token and raises `both_sides_changed`; neither path writes.
+**Summary.** A completed entry is no longer taken as proof that its write landed. `NotesSyncExecutor.execute` checks first. If the request's operation is completed but the binding still holds the exact baseline the request was planned from, the plan runs as a new attempt under a derived id, `sha256("retry\0" + id)`. If that attempt is also closed unlanded, the next id chains from it. A completed operation whose binding moved keeps today's answer, so a landed write is never written twice (AC#3).
 
-**Why the executor.** The completed short-circuit lives there. PR #3610 moves code in `notes_sync_runtime.py` and `notes_sync_models.py`, and this change touches neither. The runtime already keys the attention action id, the settle and the receipts off `result.operation_id`, and the derived attempt is a real stored operation. `_validate_initial`'s baseline check was factored into `_holds_request_baseline` so both callers share it; behaviour is unchanged.
+**Why this is safe.** The binding staying put does not prove that nothing landed: `_settle_attention` also completes an entry with the binding unchanged whenever it cannot prove the post-write state. Two things carry the safety instead:
+- **The same id means the same observation.** The id is a hash of the observation token, which carries the content digests, the file identity and the note version. A landed write changes that token, so a fresh plan never repeats a landed write under the same id.
+- **An old request is re-checked before any write.** If a request is run again, `_validate_initial` re-observes both sides exactly, and the guarded replace checks the file against the request. Either refuses before anything is written: a side changed since the plan ends as `stale_observation`, or a fresh pass sees a new token and plans `both_sides_changed`.
+
+**Errors while deciding.**
+- A validator's refusal (a plain `RuntimeError`) or an absent root or binding (`NotesDeviceStateError`) falls through to `_run`, which answers as before.
+- Any other error, such as a failed database read, returns NEEDS_ATTENTION (`executor_failed`, no recovery, nothing admitted). The folder is held for review and never reported up to date on the closed entry's answer.
+
+**Why the executor.** The completed short-circuit lives there. PR #3610 moves code in `notes_sync_runtime.py` and `notes_sync_models.py`, and this change touches neither. The runtime already keys the attention action id, the settle and the receipts off `result.operation_id`, and the derived attempt is a real stored operation. `_validate_initial`'s baseline check moved into `_holds_request_baseline` so both callers share it; behaviour is unchanged.
 
 **Files.**
 - `tldw_chatbook/Notes/notes_sync_executor.py`: `_execute`, `_closed_unlanded`, `_holds_request_baseline`.
 - `Tests/Notes/test_notes_sync_unlanded_write_recovery.py` (new).
-- `Tests/Architecture/test_module_size_ratchet.py`: executor row 6007 -> 6066 (+59), with a dated comment.
+- `Tests/Architecture/test_module_size_ratchet.py`: executor row 6007 -> 6066 (+59), then 6090 (+24) for review r1, with dated comments.
 
 **Tests.**
-- Five real-stack tests: production owner, real executor and POSIX filesystem, ChaChaNotes DB, a real `.md` in a temp vault. Faults go in at `PinnedSyncRoot._before_commit` and `NotesScopeService.replace_note_for_sync`. They cover update_file (AC#1, and AC#2 through a status listener that reads the file at every `up_to_date`), update_note, a retry that fails again, a write that landed (AC#3: one replace, same inode and mtime), and the negative control: a file edited after the failed write ends as `both_sides_changed` and is never written.
-- Ten executor-level tests on a real `NotesDeviceStateStore`, both kinds: rerun after an unlanded close, a chain of two, no second write after a landed close (own run, or a settle after it landed), and a changed target refused before admission.
+- Six real-stack tests: production owner, real executor and POSIX filesystem, ChaChaNotes DB, a real `.md` in a temp vault.
+  - Fault seams: `PinnedSyncRoot._before_commit`, `NotesScopeService.replace_note_for_sync`, and in the AC#3 test the executor's post-write check `NotesSyncExecutor._require_desired`, failed once after the write landed.
+  - They cover:
+    - update_file: AC#1, and AC#2 through a status listener that reads the file at every `up_to_date`;
+    - update_note;
+    - a retry that fails again;
+    - a retry left open across an owner restart: Recovery is offered on it, and the note is written exactly once;
+    - a landed write (AC#3: one replace, same inode and mtime);
+    - the negative control: a file edited after the failed write ends as `both_sides_changed` and is never written.
+- Eighteen executor-level tests on a real `NotesDeviceStateStore`, for both update kinds:
+  - rerun after an unlanded close, and a chain of two;
+  - no second write after a landed close (its own run, or a settle after it landed);
+  - a changed target refused before admission;
+  - a retry left open across a reopened store;
+  - a failed database read (`find_operation` or `get_binding`) held rather than answered completed;
+  - an absent binding keeping the completed answer.
 
-**Verification (Windows, base origin/dev 82280a724f, 2026-12-11).** Lasting sync writes are POSIX-only (`supports_writes()` is False on Windows), so the real-stack tests skip here; Linux CI runs them unmodified.
-- `run_private.py ... Tests/Notes/test_notes_sync_unlanded_write_recovery.py`: dev code 6 failed, 4 passed, 5 skipped. Fixed: 10 passed, 5 skipped.
-- Local-only harness (not committed). A pytest plugin swaps in a portable `PinnedSyncRoot` (real files, temp file plus `os.replace`, real `_before_commit` seam), an always-owner coordinator, and euid 0. With it, the new file is 9 failed, 6 passed on dev. On dev the real-stack runs end with no open entry, the folder `up_to_date`/`sync_now`, and the old bytes in the file: the reported defect exactly. Fixed: 15 passed.
-- Harness run of `Tests/Notes -k sync`: 1376 passed, 270 failed, 120 skipped. Those 270 run again with dev's executor: 268 failed there too (POSIX-only paths the harness does not replace, e.g. the coordinator, FIFOs, symlinks, git). The other two, `test_stage_nonzero_result_claims_no_ownership` (git) and the refused-files `large` case, pass with the fix alone (3/3) and under `-n 2` (5/5): load flakes in the harness, not this change.
-- `Tests/Architecture/test_module_size_ratchet.py`: 215 passed. Ruff gate: RATCHET OK. Ruff on the executor shows the 9 B023 findings it already has on dev. `scripts/preflight.sh`: only the known-local "Canvas Mermaid generated assets" failure.
+**What runs these tests in CI.** Checked with `scripts/ci/tier_policy.py` (`select_changes`) and the workflows:
+- A dev PR that edits this test file (Dev smoke and affected contracts).
+- Release qualification's whole-suite run (`pytest Tests --ignore=Tests/UI`): PRs into main, release dispatches and PyPI publishes.
+- Not importer sampling. Above `IMPORTER_CAP` (8) dependents, only laned files are sampled, and this file is on no lane. The selector confirms it: a dev PR that changes only `notes_sync_executor.py` selects, among notes-sync tests, only `test_notes_sync_models.py`.
+- Not the derived-artifacts full or nightly lanes, which run fixed lists. `pr-fast-lane-admission`, where the other real-stack notes-sync files are pinned, needs the full run, which a dev PR never gets under the tier policy.
 
-Status stays In Progress until Linux CI has run the five real-stack tests unmodified.
+So nothing re-runs these pins on a later dev PR that changes the executor. Per-PR protection for the lasting-sync real-stack files is a tier-policy question for the owner.
+
+**Verification (2026-12-11).** Lasting sync writes are POSIX-only (`supports_writes()` is False on Windows), so the real-stack tests skip natively here.
+- **Linux CI.** Run 48898586053, "Dev smoke and affected contracts", head dfbee47e09: the file ran 15 passed in 6.33 s, no skips, so the first five real-stack tests ran unmodified. The nine tests added in review r1 have not run on Linux yet; they run at the next push because the PR edits the file.
+- **Native Windows run of the new file (base 82280a724f).** Dev code: 6 failed, 4 passed, 5 skipped. First fix: 10 passed, 5 skipped. Review r1, on 647f3e6484: 18 passed, 6 skipped. The four failed-read tests fail on the first fix's broad catch and pass now.
+- **Local-only harness (not committed).** A pytest plugin swaps in a portable `PinnedSyncRoot` (real files, temp file plus `os.replace`, real `_before_commit` seam), an always-owner coordinator, and euid 0.
+  - On dev: 9 failed, 6 passed. The real-stack runs end with no open entry, the folder `up_to_date`/`sync_now`, and the old bytes in the file: the reported defect.
+  - With the fix: 15 passed; after review r1, 24 passed.
+- **Harness run of `Tests/Notes -k sync` (first fix).** 1376 passed, 270 failed, 120 skipped. The same 270 run with dev's executor: 268 fail there too (POSIX-only paths the harness does not replace, such as the coordinator, FIFOs, symlinks and git). The other two pass alone (3/3) and under `-n 2` (5/5), so they are load flakes.
+- **Static checks.** `Tests/Architecture/test_module_size_ratchet.py`: 215 passed. Ruff gate: RATCHET OK. Ruff shows the 9 B023 findings the executor already has on dev. `scripts/preflight.sh`: only the known-local "Canvas Mermaid generated assets" failure.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 
 ## Final Summary
