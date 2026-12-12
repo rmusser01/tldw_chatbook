@@ -4850,11 +4850,11 @@ class PersonasScreen(BaseAppScreen):
         first render lands, same as the old strip's pre-load "0").
         """
         mode = self.state.active_mode
-        count: int | None = None
+        count: int | str | None = None
         if mode == "characters":
-            # ``_characters`` is now one page; the full-library count lives in
-            # ``_character_total``.
-            count = self._character_total
+            # One page is loaded; ``_character_total`` counts the library. A failed
+            # read has no count: "(?)" as in the list title, never 0 (TASK-39101).
+            count = "(?)" if self._character_list_failed else self._character_total
         elif mode == "personas":
             count = len(self._profiles)
         elif mode == "dictionaries":
