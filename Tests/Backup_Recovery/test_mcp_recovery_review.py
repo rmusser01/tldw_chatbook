@@ -304,12 +304,20 @@ assert acquired.manifest_bytes==sealed.manifest_bytes
 assert json.loads(acquired.manifest_bytes)==archive_reader._manifest(result.manifest_bytes,ArchiveLimits(),False).model_dump(mode='json')
 doc=json.loads(result.manifest_bytes)
 saved={row['logical_id']:row for row in doc['files'] if row['owner_id'].startswith('mcp.')}
+# fb57802acd: local MCP profiles serialize credential_reference; a capture
+# without credentials strips every reference field (credentials._sanitize_connections).
+def unbound(data):
+ doc=json.loads(data)
+ for profile in doc['profiles']:assert profile.pop('credential_reference',None) is None
+ return doc
 for item in review.items:
  if item.path in fresh or item.path is not None and item.path.parent==user and item.path.name in history:
   row=saved[item.logical_id]
   expected=fresh.get(item.path,history.get(item.path.name))
-  assert (result.root/row['payload']).read_bytes()==expected
-  with zipfile.ZipFile(acquired.path) as zipped:assert zipped.read(row['payload'])==expected
+  captured=(result.root/row['payload']).read_bytes()
+  if item.path==local_store.path:assert captured==json.dumps(unbound(expected)).encode()
+  else:assert captured==expected
+  with zipfile.ZipFile(acquired.path) as zipped:assert zipped.read(row['payload'])==captured
 assert all(path.read_bytes()==value for path,value in fresh.items())
 assert all((user/name).read_bytes()==value for name,value in history.items())
 assert not blocked_attempts()
@@ -387,8 +395,8 @@ print('NEXT_MCP_DEFINITIONS_REVIEWED',flush=True)
             "plane.permission_store.set_global_default('deny')\nlocal_store.save_profile(LocalExternalMCPProfile(profile_id='post-review',command='edited-sentinel',args=[]))",
         )
         .replace(
-            "assert (result.root/row['payload']).read_bytes()==expected\n  with zipfile.ZipFile(acquired.path) as zipped:assert zipped.read(row['payload'])==expected",
-            "captured=(result.root/row['payload']).read_bytes()\n  if item.path==local_store.path:assert json.loads(captured)==json.loads(expected)\n  else:assert captured==expected\n  with zipfile.ZipFile(acquired.path) as zipped:assert zipped.read(row['payload'])==captured",
+            "if item.path==local_store.path:assert captured==json.dumps(unbound(expected)).encode()",
+            "if item.path==local_store.path:assert json.loads(captured)==unbound(expected)",
         )
         + "\nNEXT="
         + repr(child)
