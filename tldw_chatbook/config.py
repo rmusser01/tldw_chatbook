@@ -1885,11 +1885,14 @@ def _normalize_legacy_provider_api_key(
 def _config_file_posture(config_path: Path) -> tuple:
     """``lstat`` identity of every component from ``/`` down to the config file.
 
-    Each entry is (dev, ino, type, mode, uid), plus nlink for the file itself,
-    or ``None`` for a missing component. A replaced file, a new hard link, a
-    symlink swap of the file, or a parent renamed and replaced by a symlink to
-    itself all change it (Qodo, #2903). ``lstat`` only: nothing is opened or
-    followed.
+    Each entry is (dev, ino, type, mode, uid), plus nlink, mtime_ns and size
+    for the file itself, or ``None`` for a missing component. A replaced file,
+    a new hard link, a symlink swap of the file, or a parent renamed and
+    replaced by a symlink to itself all change it (Qodo, #2903), and so does
+    an edit that keeps the file's identity (TASK-34943: an editor saving in
+    place, or a file renamed back over the config). ``lstat`` only: nothing
+    is opened or followed, and the leaf's ``lstat`` already returns mtime and
+    size, so no call is added.
     """
     import stat as _stat
 
@@ -1910,7 +1913,11 @@ def _config_file_posture(config_path: Path) -> tuple:
             _stat.S_IMODE(info.st_mode),
             info.st_uid,
         )
-        posture.append(entry + (info.st_nlink,) if component == config_path else entry)
+        posture.append(
+            entry + (info.st_nlink, info.st_mtime_ns, info.st_size)
+            if component == config_path
+            else entry
+        )
     return tuple(posture)
 
 
@@ -1936,7 +1943,7 @@ def _is_plain_owned_file(posture: tuple) -> bool:
     geteuid = getattr(os, "geteuid", None)
     return (
         leaf is not None
-        and len(leaf) == 6
+        and len(leaf) == 8
         and leaf[2] == _stat.S_IFREG
         and (geteuid is None or leaf[4] == geteuid())
         and leaf[5] == 1
@@ -2183,9 +2190,15 @@ def _load_settings_uncached(
     # the packaged app (no installer/build step writes it, and pyproject.toml
     # only packages *.json/*.md from that directory) so merging it was always
     # a no-op; dropping the probe changes nothing observable.
-    bootstrap = _load_cli_config_bootstrap(
-        force_reload=(force_reload if reload_bootstrap is None else reload_bootstrap)
-    )
+    reload = force_reload if reload_bootstrap is None else reload_bootstrap
+    if reload_bootstrap is None and not reload and _is_plain_owned_file(posture):
+        # TASK-34943: a rebuild because the file's content changed must not
+        # take the bootstrap's cache while its stamp describes the old file;
+        # that cache's own throttled check may not have run yet. Anything but
+        # a plain file is left to the guarded checks, as before.
+        stamp = _CONFIG_FILE_STAMP
+        reload = stamp is not None and posture[-1][6:] != stamp
+    bootstrap = _load_cli_config_bootstrap(force_reload=reload)
     toml_config_data = copy.deepcopy(bootstrap.config)
     # Idempotent no-op when already decrypted (or encryption disabled) --
     # kept so a session password entered *after* the CLI cache above was
@@ -4011,6 +4024,10 @@ _CONFIG_CACHE_SOURCE: Optional[Path] = None
 #: near-zero hot path (one stat per throttle window, not per read).
 _CONFIG_FILE_STAMP: Optional[tuple[int, int]] = None
 _CONFIG_STAT_CHECKED_MONOTONIC: float = 0.0
+#: TASK-34700: (the stamp compared, whether the file differed from it) from
+#: the window's one stat, so every caller inside the window gets the same
+#: answer. A re-read installs a new stamp object, which retires it.
+_CONFIG_EDIT_VERDICT: Optional[tuple[tuple[int, int], bool]] = None
 #: How often (seconds) the read path may re-stat the file. An external edit
 #: is picked up on the next read after this window. Small enough to feel
 #: immediate, large enough that a burst of ~400 get_cli_setting calls in one
@@ -4426,6 +4443,10 @@ class ConfigLoadFailure(NamedTuple):
 #: successful bootstrap. See ``ConfigLoadFailure`` and ``get_config_load_
 #: failure()``.
 _LAST_CONFIG_LOAD_FAILURE: Optional[ConfigLoadFailure] = None
+#: TASK-34700: (path, config) of the last good load or install. A read after
+#: a failed parse finds no cache to retain, so it serves this rather than
+#: built-in defaults while the file stays broken.
+_CONFIG_LAST_GOOD: Optional[tuple[Path, Dict[str, Any]]] = None
 
 
 def get_config_load_failure() -> Optional[ConfigLoadFailure]:
@@ -4449,7 +4470,7 @@ class _ConfigBootstrapResult(NamedTuple):
 def _load_cli_config_bootstrap_unlocked(
     force_reload: bool = False,
 ) -> _ConfigBootstrapResult:
-    global _CONFIG_CACHE, _CONFIG_CACHE_SOURCE, _LAST_CONFIG_LOAD_FAILURE
+    global _CONFIG_CACHE, _CONFIG_CACHE_SOURCE, _LAST_CONFIG_LOAD_FAILURE, _CONFIG_LAST_GOOD
     global _FIRST_PROFILE_CREATED_THIS_SESSION
     global _CONFIG_FILE_STAMP, _CONFIG_STAT_CHECKED_MONOTONIC
     global _CONFIG_SCHEMA_CONFLICT, _CONFIG_CACHE_INSTALLS
@@ -4560,6 +4581,12 @@ def _load_cli_config_bootstrap_unlocked(
         # encryption/database/provider settings.
         aside = _preserve_corrupt_config_aside(config_path)
         in_effect = "built-in defaults"
+        if retained_good is None and _CONFIG_LAST_GOOD is not None:
+            # TASK-34700: an external edit is re-read now, and the read
+            # after a failed one finds no cache to retain; it served
+            # built-in defaults from the second read of a broken file on.
+            last_path, last_good = _CONFIG_LAST_GOOD
+            retained_good = last_good if last_path == config_path else None
         if retained_good is not None:
             loaded_config = copy.deepcopy(retained_good)
             in_effect = "the last successfully loaded configuration"
@@ -4588,6 +4615,7 @@ def _load_cli_config_bootstrap_unlocked(
         # A later successful load (e.g. the user or the app repaired the
         # file) retires any previously recorded parse failure.
         _LAST_CONFIG_LOAD_FAILURE = None
+        _CONFIG_LAST_GOOD = (config_path, loaded_config)
     # Log the keys of the configuration being returned to verify its structure
     logger.debug(
         f"load_cli_config_and_ensure_existence returning config with top-level keys: {[k for k in loaded_config if not str(k).startswith('legacy_')]}"
@@ -4924,19 +4952,31 @@ def _current_config_file_stamp(config_path: Path) -> Optional[tuple[int, int]]:
 def _external_edit_detected(config_path: Path) -> bool:
     """TASK-26038: THROTTLED check for an external edit since the last load.
 
-    Returns True (invalidating the cache) at most once per external change,
-    and stats at most once per ``_CONFIG_STAT_THROTTLE_SECONDS`` so the read
-    hot path keeps its near-zero cost. No thread, no watcher.
+    Stats at most once per ``_CONFIG_STAT_THROTTLE_SECONDS`` so the read hot
+    path keeps its near-zero cost. No thread, no watcher.
+
+    TASK-34700: every call inside one window gets that window's answer. It
+    used to answer True once and False after that, so whichever caller asked
+    first (the warm hit, ``config_read_would_wait``, a Console probe) used the
+    True up, and the guarded bootstrap's own check in the same window served
+    the stale cache. The verdict names the stamp it compared against, so the
+    re-read that installs a new stamp retires it.
     """
-    global _CONFIG_STAT_CHECKED_MONOTONIC
-    if _CONFIG_FILE_STAMP is None:
+    global _CONFIG_STAT_CHECKED_MONOTONIC, _CONFIG_EDIT_VERDICT
+    stamp = _CONFIG_FILE_STAMP
+    if stamp is None:
         return False
     now = time.monotonic()
     if now - _CONFIG_STAT_CHECKED_MONOTONIC < _CONFIG_STAT_THROTTLE_SECONDS:
-        return False
-    _CONFIG_STAT_CHECKED_MONOTONIC = now
+        verdict = _CONFIG_EDIT_VERDICT
+        return verdict is not None and verdict[0] is stamp and verdict[1]
     current = _current_config_file_stamp(config_path)
-    return current is not None and current != _CONFIG_FILE_STAMP
+    seen = current is not None and current != stamp
+    # The verdict before the window: a caller that sees the new window must
+    # also see its answer.
+    _CONFIG_EDIT_VERDICT = (stamp, seen)
+    _CONFIG_STAT_CHECKED_MONOTONIC = now
+    return seen
 
 
 @_config_participants.guarded
@@ -5206,7 +5246,7 @@ def _install_bootstrap_cache_from_raw(
         (cache left empty, in-memory defaults returned).
     """
 
-    global _CONFIG_CACHE, _CONFIG_CACHE_SOURCE, _LAST_CONFIG_LOAD_FAILURE
+    global _CONFIG_CACHE, _CONFIG_CACHE_SOURCE, _LAST_CONFIG_LOAD_FAILURE, _CONFIG_LAST_GOOD
     global _CONFIG_FILE_STAMP, _CONFIG_STAT_CHECKED_MONOTONIC, _CONFIG_CACHE_INSTALLS
 
     if config_path is None:
@@ -5229,6 +5269,7 @@ def _install_bootstrap_cache_from_raw(
     _CONFIG_CACHE_SOURCE = config_path
     _CONFIG_CACHE_INSTALLS = next(_CONFIG_CACHE_INSTALL_NUMBERS)
     _LAST_CONFIG_LOAD_FAILURE = None
+    _CONFIG_LAST_GOOD = (config_path, loaded_config)
     # TASK-26038 (lane-7 review Important #1): stamp the file WE just wrote so a
     # read after the stat-throttle window does not mistake our own write for an
     # external edit and force a redundant locked re-read. This is the write-path

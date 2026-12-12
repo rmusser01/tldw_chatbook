@@ -1545,7 +1545,11 @@ _BUDGETS: dict[str, int] = {
     # +183, exact: 9,115.
     # Round-24 stack: over #3519's +145 and #3430's +3 (9,080), plus this
     # branch's +183, exact: 9,263.
-    "tldw_chatbook/config.py": 9263,
+    # owner decision 2026-10-04 (expand limits): TASK-34100.43/TASK-34700/
+    # TASK-34943 +48 on dev 647f3e6484's measured 9,253 (no-key read warning,
+    # the edit check's per-window verdict, mtime/size in the settings posture,
+    # last good config across failed reads), exact: 9,301.
+    "tldw_chatbook/config.py": 9301,
     # PR3295, 2026-10-31: user size waiver; exact integrated measurement.
     # PR3304, 2026-11-01: user size waiver; exact integration measurement.
     # 2026-11-07, TASK-36947.6 (owner rule 2026-10-04: raise by the change's own lines):

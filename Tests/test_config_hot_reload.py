@@ -12,7 +12,6 @@ import copy
 from functools import reduce
 from operator import getitem
 
-import pytest
 import toml
 
 from Tests.Backup_Recovery.test_bound_config_companions import _SCRIPT
@@ -209,30 +208,17 @@ print('retired and reopened')
 )
 
 
-class ExternalEditSwallowed(AssertionError):
-    """The TASK-34700 failure, as distinct from any other harness failure."""
-
-
-@pytest.mark.xfail(
-    raises=ExternalEditSwallowed,
-    strict=True,
-    reason="TASK-34700: the warm read's throttled stat consumes the window",
-)
 def test_external_edit_is_picked_up_at_the_shipped_throttle(tmp_path):
     """An external edit read through ``get_cli_setting`` at the real 1 s throttle.
 
     The tests above zero the throttle. At the shipped value the warm read's
-    own throttled stat sees the edit and consumes the window, so the guarded
-    bootstrap's check inside it finds nothing and serves the stale cache
-    (observed: ``seen=['fixture', 'fixture'] stamp_updated=False``). Remove
-    the xfail when TASK-34700 lands.
+    own throttled stat used to see the edit and consume the window, so the
+    guarded bootstrap's check inside it found nothing and served the stale
+    cache (``seen=['fixture', 'fixture'] stamp_updated=False``). TASK-34700
+    keeps the window's verdict for every caller in it;
+    Tests/test_config_external_edit_in_place.py has the other cases.
     """
-    try:
-        _run(tmp_path, "throttle", "hot-reload", script=_SHIPPED_THROTTLE, timeout=60)
-    except AssertionError as failure:
-        if "external_edit_swallowed" not in str(failure):
-            raise RuntimeError("the isolated profile run failed otherwise") from failure
-        raise ExternalEditSwallowed(str(failure)[-300:]) from None
+    _run(tmp_path, "throttle", "hot-reload", script=_SHIPPED_THROTTLE, timeout=60)
 
 
 def test_import_time_settings_are_read_when_used_after_reload(tmp_path, monkeypatch):

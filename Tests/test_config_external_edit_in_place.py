@@ -1,0 +1,305 @@
+"""An external config edit is read while the app runs (TASK-34700, TASK-34943).
+
+Two caches stood between an edit made outside the app and the next read:
+
+* The CLI bootstrap cache (``get_cli_setting``) compares the file's
+  (mtime_ns, size) at most once per ``_CONFIG_STAT_THROTTLE_SECONDS``. The
+  check answered True once and restarted the window, so the warm hit (or any
+  probe that called it) used the True up, and the guarded bootstrap's own
+  check inside the same window answered False and served the stale cache. The
+  stamp never moved, so every later window repeated this (TASK-34700).
+* The settings cache (``load_settings``) compared only the file's identity
+  (device, inode, type, mode, owner, links), never its mtime or size, so an
+  edit that kept the same inode was never seen, and a rebuild could still
+  take the stale bootstrap (TASK-34943).
+
+Every case runs in a fresh process with the shipped 1.0 s throttle, through
+the isolated-profile harness, and edits the file the way another process
+does: straight to disk, never through the app's save path.
+"""
+
+from __future__ import annotations
+
+import pytest
+
+from Tests.Backup_Recovery.config_test_support import select_config_source
+from Tests.Backup_Recovery.test_bound_config_companions import _SCRIPT
+from Tests.Backup_Recovery.test_home_citation_retirement import _run
+
+_PROFILE = _SCRIPT.split("assert config.get_cli_setting")[0] + r"""
+import time
+assert config._CONFIG_STAT_THROTTLE_SECONDS == 1.0
+WINDOW = 1.1
+
+def edit_in_place(new):
+    # Rewrite the same inode, as an editor saving in place does.
+    before = os.stat(selected).st_ino
+    with open(selected, 'r+', encoding='utf-8') as handle:
+        text = handle.read()
+        handle.seek(0)
+        handle.write(text.replace('"fixture"', '"' + new + '"'))
+        handle.truncate()
+    assert os.stat(selected).st_ino == before
+
+def cli():
+    return config.get_cli_setting('general', 'users_name')
+
+def settings():
+    return config.load_settings()['general']['users_name']
+
+assert cli() == 'fixture' and settings() == 'fixture'
+time.sleep(WINDOW)
+assert cli() == 'fixture'  # one stat window passes with nothing changed
+"""
+
+_DONE = "\nprint('retired and reopened')\n"
+
+_GET_CLI_SETTING = _PROFILE + r"""
+edit_in_place('edited-in-place')
+time.sleep(WINDOW)
+first = cli()
+installed = config._CONFIG_CACHE
+stamp_matches = config._CONFIG_FILE_STAMP == config._current_config_file_stamp(selected)
+again = cli()  # same window: the re-read retired the verdict
+same_window_kept = config._CONFIG_CACHE is installed
+time.sleep(WINDOW)
+later = cli()
+report = (
+    f'first={first!r} again={again!r} later={later!r} '
+    f'stamp_matches={stamp_matches} same_window_kept={same_window_kept}'
+)
+print(report)
+assert first == 'edited-in-place', 'edit_swallowed: ' + report
+assert stamp_matches, 'stamp_not_refreshed: ' + report
+assert again == 'edited-in-place' and same_window_kept, 're_read_inside_the_window: ' + report
+assert later == 'edited-in-place' and config._CONFIG_CACHE is installed, 're_read_every_window: ' + report
+""" + _DONE
+
+_ONE_ANSWER_PER_WINDOW = _PROFILE + r"""
+edit_in_place('edited-in-place')
+time.sleep(WINDOW)
+verdicts = [config._external_edit_detected(selected) for _ in range(3)]
+report = f'verdicts={verdicts}'
+print(report)
+assert verdicts == [True, True, True], 'verdict_used_up: ' + report
+""" + _DONE
+
+_PROBE = _PROFILE + r"""
+edit_in_place('edited-in-place')
+time.sleep(WINDOW)
+# Callers outside the read path that ask the warm-hit question first.
+PROBE
+seen = cli()
+report = f'seen={seen!r}'
+print(report)
+assert seen == 'edited-in-place', 'probe_swallowed_the_edit: ' + report
+""" + _DONE
+
+_PROBES = {
+    "config_read_would_wait": "assert config.config_read_would_wait() is False",
+    "warm_hit_probe": "assert config._warm_config_cache_hit() is None",
+}
+
+_SETTINGS = _PROFILE + r"""
+edit_in_place('edited-in-place')
+WAIT
+seen = [READS]
+time.sleep(WINDOW)
+later = [settings(), cli()]
+report = f'seen={seen} later={later}'
+print(report)
+assert seen == ['edited-in-place', 'edited-in-place'], 'settings_stale: ' + report
+assert later == seen, 'settings_stale_later: ' + report
+""" + _DONE
+
+_ORDERS = {
+    "settings_first": ("time.sleep(WINDOW)", "settings(), cli()"),
+    "cli_first": ("time.sleep(WINDOW)", "cli(), settings()"),
+    # Inside the window the profile's last read opened: the bootstrap's own
+    # check is not due, so only the rebuild can see that its stamp is stale.
+    "settings_inside_the_window": ("pass", "settings(), settings()"),
+}
+
+_RENAMED_BACK = _PROFILE + r"""
+original = os.stat(selected).st_ino
+aside = selected.with_name('config.toml.aside')
+os.rename(selected, aside)
+selected.write_text(aside.read_text(encoding='utf-8'), encoding='utf-8')
+selected.chmod(0o600)
+assert os.stat(selected).st_ino != original
+with open(aside, 'r+', encoding='utf-8') as handle:
+    text = handle.read()
+    handle.seek(0)
+    handle.write(text.replace('"fixture"', '"renamed-back-in"'))
+    handle.truncate()
+os.rename(aside, selected)
+assert os.stat(selected).st_ino == original  # the config's old identity, new content
+time.sleep(WINDOW)
+seen = [settings(), cli()]
+report = f'seen={seen}'
+print(report)
+assert seen == ['renamed-back-in', 'renamed-back-in'], 'renamed_back_stale: ' + report
+""" + _DONE
+
+_BROKEN_THEN_REPAIRED = _PROFILE + r"""
+opens = {'n': 0}
+real_open = config.open_private_binary
+
+def counted_open(*args, **kwargs):
+    opens['n'] += 1
+    return real_open(*args, **kwargs)
+
+config.open_private_binary = counted_open
+with open(selected, 'r+', encoding='utf-8') as handle:
+    text = handle.read()
+    handle.seek(0)
+    handle.write(text.replace('[general]', '[general'))  # a mid-edit break
+    handle.truncate()
+time.sleep(WINDOW)
+broken = {cli() for _ in range(50)} | {settings() for _ in range(5)}
+broken_opens = opens['n']
+failure_recorded = config.get_config_load_failure() is not None
+edit_in_place('repaired')
+with open(selected, 'r+', encoding='utf-8') as handle:
+    text = handle.read()
+    handle.seek(0)
+    handle.write(text.replace('[general', '[general]', 1))
+    handle.truncate()
+time.sleep(WINDOW)
+repaired = [cli(), settings()]
+report = (
+    f'broken={sorted(broken)} broken_opens={broken_opens} '
+    f'failure_recorded={failure_recorded} repaired={repaired} '
+    f'failure_after_repair={config.get_config_load_failure()}'
+)
+print(report)
+assert broken == {'fixture'}, 'last_good_not_served: ' + report
+assert failure_recorded, 'failure_not_recorded: ' + report
+assert repaired == ['repaired', 'repaired'], 'repair_not_read: ' + report
+assert config.get_config_load_failure() is None, 'failure_kept: ' + report
+""" + _DONE
+
+_NO_NEW_STATS = _PROFILE + r"""
+settings()
+counts = {'stat': 0}
+real_stat, real_lstat = os.stat, os.lstat
+
+def counted_stat(*args, **kwargs):
+    counts['stat'] += 1
+    return real_stat(*args, **kwargs)
+
+def counted_lstat(*args, **kwargs):
+    counts['stat'] += 1
+    return real_lstat(*args, **kwargs)
+
+def measure(read):
+    counts['stat'] = 0
+    os.stat, os.lstat = counted_stat, counted_lstat
+    try:
+        read()
+    finally:
+        os.stat, os.lstat = real_stat, real_lstat
+    return counts['stat']
+
+in_window = measure(lambda: [cli() for _ in range(20)])
+time.sleep(WINDOW)
+first_after_window = measure(cli)
+warm_settings = measure(settings)
+components = len(selected.parents) + 1
+report = (
+    f'stat_counts in_window={in_window} first_after_window={first_after_window} '
+    f'warm_settings={warm_settings} components={components}'
+)
+print(report)
+# Measured on 647f3e6484 (before TASK-34700/34943): 0, 1 and one lstat per
+# path component. The fix reads mtime and size from those same calls.
+assert (in_window, first_after_window, warm_settings) == (0, 1, components), 'more_io: ' + report
+""" + _DONE
+
+
+def test_get_cli_setting_reads_an_in_place_edit_after_one_window(tmp_path):
+    """TASK-34700 AC#1/#2 and TASK-34943 AC#4: the first read after the window
+    returns the edit, the stamp then matches the file, and the next window
+    serves the same installed config instead of reading the file again."""
+    _run(tmp_path, "throttle", "in-place", script=_GET_CLI_SETTING, timeout=60)
+
+
+def test_the_edit_check_answers_the_same_for_a_whole_window(tmp_path):
+    """TASK-34943 AC#3: every check inside one window gets the same answer."""
+    _run(tmp_path, "throttle", "one-answer", script=_ONE_ANSWER_PER_WINDOW, timeout=60)
+
+
+@pytest.mark.parametrize("probe", sorted(_PROBES))
+def test_a_probe_inside_the_window_does_not_swallow_the_edit(tmp_path, probe):
+    """TASK-34700: ``config_read_would_wait`` and the Console's warm-hit probes
+    (``console_context_policy``, ``console_spend_projection``) ask the same
+    question as a read; asking it first used the window's only True up."""
+    script = _PROBE.replace("PROBE", _PROBES[probe])
+    _run(tmp_path, "throttle", probe, script=script, timeout=60)
+
+
+@pytest.mark.parametrize("order", sorted(_ORDERS))
+def test_load_settings_reads_an_in_place_edit(tmp_path, order):
+    """TASK-34943 AC#1: an in-place edit keeps the file's identity, which was
+    all the settings cache compared. Read first, a rebuild must also re-read
+    the bootstrap rather than take its stale cache."""
+    wait, reads = _ORDERS[order]
+    script = _SETTINGS.replace("WAIT", wait).replace("READS", reads)
+    _run(tmp_path, "settings", order, script=script, timeout=60)
+
+
+def test_a_file_renamed_back_with_its_old_identity_is_read_again(tmp_path):
+    """TASK-34943 AC#2: rename the config aside (inode X0), write a new one
+    (X1), edit the aside in place, and rename it back: X0 again, new content."""
+    _run(tmp_path, "settings", "renamed-back", script=_RENAMED_BACK, timeout=60)
+
+
+def test_a_mid_edit_break_keeps_the_last_good_config_until_it_is_repaired(tmp_path):
+    """TASK-26036's promise, now that an external edit is re-read: every read
+    of a file saved broken serves the last good config, never built-in
+    defaults, the failure is recorded, and the repair is read after the
+    window. The first failed read emptied the cache, so the second found
+    nothing to retain and served defaults (``users_name`` became
+    ``default_user``). A broken file still leaves config cold and is parsed
+    on each read, as TASK-36511 designs for."""
+    _run(tmp_path, "throttle", "broken", script=_BROKEN_THEN_REPAIRED, timeout=60)
+
+
+def test_an_in_app_save_is_not_read_back_as_an_external_edit(tmp_path, monkeypatch):
+    """The settings posture now includes mtime and size, and the app's own
+    write changes both: the write must leave a posture and a bootstrap stamp
+    that describe the written file, so no read after it rebuilds again."""
+    target = tmp_path / "config.toml"
+    target.write_text('[general]\nusers_name = "fixture"\n', encoding="utf-8")
+    config = select_config_source(monkeypatch, target)
+    config.load_settings(force_reload=True)
+
+    assert config.save_setting_to_cli_config("general", "users_name", "saved-in-app")
+    after_save = config.load_settings()
+    assert after_save["general"]["users_name"] == "saved-in-app"
+    installed = config._CONFIG_CACHE
+
+    rebuilds = []
+    real_rebuild = config._load_settings_uncached
+
+    def counted_rebuild(*args, **kwargs):
+        rebuilds.append(kwargs)
+        return real_rebuild(*args, **kwargs)
+
+    monkeypatch.setattr(config, "_load_settings_uncached", counted_rebuild)
+    config._CONFIG_STAT_CHECKED_MONOTONIC = 0.0  # the throttle window has passed
+    for _ in range(3):
+        assert config.load_settings() is after_save
+        assert config.get_cli_setting("general", "users_name") == "saved-in-app"
+
+    assert rebuilds == []
+    assert config._CONFIG_CACHE is installed
+
+
+def test_reads_that_find_nothing_changed_do_no_more_file_io(tmp_path):
+    """TASK-34943 AC#5 and TASK-34700 AC#3: per warm ``get_cli_setting`` (inside
+    a window and the first after it) and per warm ``load_settings``, the same
+    number of ``os.stat``/``os.lstat`` calls as before the fix."""
+    _run(tmp_path, "throttle", "stat-count", script=_NO_NEW_STATS, timeout=60)
+    log = (tmp_path / "restart-output.log").read_text(encoding="utf-8")
+    print(next(line for line in log.splitlines() if line.startswith("stat_counts")))
