@@ -127,4 +127,155 @@ In the 13 sweep chunks that had finished, 38 unlaned files failed on dev with th
 
 **Verification.** Preflight passed. `ruff --select F` is clean on every changed .py. `Tests/lint/ruff_gate.py`: RATCHET OK (1065 findings, baseline 1099). Tests/CI at -n 4 on the final head: 2449 passed, 2 skipped. Directory runs at -n 4, load 6 to 19, with every red listed above: Tests/Agents 29 failed, 5856 passed; Tests/App 3 failed, 411 passed; Tests/Audio 33 failed and 23 errors, 1662 passed (native duplex environment, plus one `test_duplex_transport.py::test_dropped_route_awaitable_still_owns_native_teardown` red at load 18.9 that passes 68/68 alone); Tests/Auth_Account 31 passed; Tests/Canvas 16 failed, 1214 passed; Tests/Character_Chat 6 failed, 1266 passed; Tests/Chat_Grammars 14 passed; Tests/Backup_Recovery 179 failed and 15 errors, 7385 passed (sweep: 181 and 15). Tests/Architecture serially (`-p no:xdist --timeout=2400`): base 2bb0e6277d + 7c8d531053 1609 passed, 5 skipped; head 8871c118f7 1609 passed, 5 skipped. No failures either side, so no size-ratchet row was re-pinned.
 **Filed (coordinator, 2026-12-11).** The different-cause reds from the 13 finished chunks are filed by area: TASK-45915 (Agents), TASK-45916 (App), TASK-45917 (Canvas browser), TASK-45918 (Character_Chat), TASK-45919 (ChaChaNotesDB), TASK-45920 (Benchmarks trace growth). Audio native duplex stays unfiled: the native component is built only by the voice release workflow. The Backup_Recovery directory-run interference is TASK-45910. AC #1 and #4 stay open for the chunks after Chat_Grammars, which the sweep has not finished.
+
+### Continuation (2026-12-11/12, branch `arch/unlaned-config-reds-2`, base dev 9fa0329ed0)
+
+Scope: the 55 directories left by the first half. Done: 41 directories plus the 81 files directly under `Tests/` (commit 65f79f0ee7) and 12 more directories (commit f33ba9ea24). **Not done: `Tests/Chat`.** Its before-run was stopped at 36% (load near 50, over two hours to go) and nothing in it was edited.
+
+**Method.** I used the first half's probe, which only logs, plus a seeded shuffle of module, then class, then function. pytest-randomly is not installed in the venv, so the probe does the shuffling. "Before" is an unshuffled `-n 4` run on the unedited tree at 9fa0329ed0. "After" is two shuffled `-n 4` runs with the block, seeds 11 and 4242. "Alone" means each red file run by itself with `-p no:xdist`.
+
+**Enrollment.** One self-contained block sits above `isolate_test_environment` in `Tests/conftest.py`, and `keep_bootstrap_profile` gains one predicate line.
+- 44 directories enroll whole, matched on the first path component under `Tests/`.
+- 73 files enroll one by one. Three of them sit directly under `Tests/`. The other 70 are in TTS, Notes, RAG, Subscriptions and Local_Ingestion. Enrolling those five directories whole broke files that never had the signature. In one shuffled run, `TTS/test_profile_reference_repository.py` went from 1 red to 78. In-file teardown errors and database errors appeared in the other four directories.
+- 12 files stay out (`_T45911_NOT_ENROLLED`), each with its reason on its line.
+
+**Writers (deviation from the brief).** Some enrolled tests do write the shared config:
+- ProductionApp app start-up (`_stamp_new_profile_library_lifecycle`)
+- settings saves
+- `RuntimePolicy/test_runtime_policy_full_app.py`
+- `Skills/test_skills_library_flow.py`
+- `RAG/test_first_run_import.py`
+- `Web_Scraping/test_search_backend_settings.py`
+- `Tools/test_file_tool_sandbox.py`
+
+The probe saw `_restore_bootstrap_profile_config` (TASK-36478) write the bytes back at teardown after every such write: 102 of 107 writer nodes in G3 and 10 of 10 in G2. The other 5 (Widgets settings panels) restore through their own `isolated_config` fixture, and they wrote the bootstrap config before enrollment as well. So no write is shared across tests, and these files stay enrolled. Taking them out brings the signature back. `select_config_source` does not work for full-app tests: the Live trash test shows modules that bound a config function at import fail with `config_source_not_installed`. If you want them out anyway, add one `_T45911_NOT_ENROLLED` line per file.
+
+**Test-side fixes.** Every bare `TLDW_CONFIG_PATH` setenv in these files now calls `select_config_source`, passing the namespaces of any modules that bind config at import:
+- Utils: `test_config_api_key_resolution`, `test_config_import_hygiene` (three sites), `test_config_nested_settings`
+- Library: `test_library_collections_config`
+- Live: `test_library_media_trash_paging_closeout`
+- QA: `test_console_notes_workspace_uat`, `test_console_watchlists_workflow_uat`
+- RuntimePolicy: `test_server_context_provider`
+- Skills: `test_skill_script_service`
+- Widgets: `test_console_endpoint_template_params`
+- integration: `test_first_run_pocket_tts_flow`
+- Tests root: `test_user_data_dir_isolation`
+- Local_Ingestion: `test_transcription_config_reaches_backend`
+- RAG: `test_active_config_resolution`
+- TTS: `test_stts_settings_reconfiguration`, `test_studio_preferences`
+- Tools: `test_shared_search_backend`, `test_web_deep_search`
+- Web_Scraping: `test_deep_search_pipeline`
+
+Separately, `Skills/test_skill_script_service.py::test_plan_for_script_does_not_read_the_whole_file_into_memory` now unpatches `Path.read_bytes` and `Path.open` before teardown. The bootstrap restore reads through those methods, so the patch would otherwise fail the restore.
+
+**Per-directory counts.** Each cell is distinct red nodes, with the signature count in brackets. "Before" is the unshuffled `-n 4` run. A is seed 11 and B is seed 4242.
+- G3: ROOT is the 81 files directly under `Tests/`. Audio, Auth_Account, Chat_Grammars and Live are not enrolled.
+- G2: Tools A and B are reruns of `Tests/Tools` alone after it went back to directory level.
+- G2 TTS: A still had the nine backend files below enrolled; B is the final state, with them out.
+
+| Directory | Before (sig) | After A | After B | Nodes |
+|---|---|---|---|---|
+| Audio | 55(0) | 55(0) | 57(0) | 1725 |
+| Auth_Account | 0(0) | 0(0) | 0(0) | 31 |
+| Chat_Grammars | 0(0) | 0(0) | 0(0) | 14 |
+| Collections | 1(1) | 0(0) | 0(0) | 15 |
+| Diarization | 2(2) | 0(0) | 0(0) | 26 |
+| Evals | 64(56) | 2(0) | 6(0) | 937 |
+| Evaluations_Interop | 1(1) | 0(0) | 0(0) | 46 |
+| External_Connectors | 1(1) | 0(0) | 0(0) | 10 |
+| Feedback | 1(1) | 0(0) | 0(0) | 15 |
+| integration | 40(33) | 19(0) | 19(0) | 164 |
+| Internal_Prompts | 15(1) | 13(0) | 13(0) | 88 |
+| Library | 47(42) | 9(0) | 8(0) | 4189 |
+| Live | 8(1) | 8(0) | 8(0) | 591 |
+| LLM_Calls | 7(3) | 4(0) | 4(0) | 2560 |
+| MCP | 45(10) | 20(0) | 21(0) | 2081 |
+| MCP_Governance | 1(1) | 0(0) | 0(0) | 14 |
+| Media | 5(5) | 0(0) | 0(0) | 358 |
+| Outputs | 1(1) | 0(0) | 0(0) | 12 |
+| ProductionApp | 35(31) | 19(0) | 17(0) | 106 |
+| QA | 8(4) | 7(0) | 7(0) | 90 |
+| RAG_Admin | 21(21) | 0(0) | 0(0) | 89 |
+| RAG_Eval | 4(1) | 3(0) | 3(0) | 372 |
+| Research | 8(8) | 1(0) | 0(0) | 268 |
+| ROOT | 49(33) | 43(0) | 45(0) | 1164 |
+| RuntimePolicy | 33(32) | 1(0) | 1(0) | 445 |
+| Scheduling | 54(46) | 9(0) | 11(0) | 1130 |
+| Server_Runtime | 2(2) | 0(0) | 0(0) | 13 |
+| Skills | 52(49) | 6(0) | 5(0) | 602 |
+| STT | 36(35) | 1(0) | 1(0) | 946 |
+| Study_Interop | 2(2) | 0(0) | 0(0) | 146 |
+| Sync_Interop | 3(2) | 1(0) | 1(0) | 680 |
+| Text2SQL_Interop | 1(1) | 0(0) | 0(0) | 12 |
+| Tools_Interop | 1(1) | 0(0) | 0(0) | 10 |
+| Translation | 1(1) | 0(0) | 0(0) | 11 |
+| User_Governance | 1(1) | 0(0) | 0(0) | 10 |
+| Utils | 40(36) | 76(2) | 12(0) | 2616 |
+| Web_Scraping_Interop | 1(1) | 0(0) | 0(0) | 11 |
+| Web_Server | 1(1) | 0(0) | 0(0) | 335 |
+| WebClipper | 1(1) | 0(0) | 0(0) | 11 |
+| Widgets | 15(9) | 9(0) | 8(0) | 884 |
+| Workspaces | 11(7) | 9(0) | 28(0) | 1118 |
+| Writing_Interop | 1(1) | 0(0) | 0(0) | 58 |
+
+| Directory | Before (sig) | After A | After B | Nodes |
+|---|---|---|---|---|
+| Chatbooks | 76(76) | 15(0) | 19(0) | 774 |
+| Chunking | 300(298) | 2(0) | 3(0) | 885 |
+| Event_Handlers | 17(17) | 0(0) | 0(0) | 57 |
+| Local_Ingestion | 158(158) | 5(0) | 10(0) | 487 |
+| Notes | 169(162) | 52(0) | 56(0) | 4247 |
+| RAG | 189(186) | 9(0) | 15(0) | 1023 |
+| RAG_Search | 99(98) | 4(0) | 6(0) | 528 |
+| Subscriptions | 221(206) | 37(0) | 47(0) | 1094 |
+| Tools | 218(213) | 33(7) | 36(6) | 2535 |
+| Transcription | 69(44) | 43(0) | 43(0) | 237 |
+| TTS | 357(224) | 307(0) | 328(144) | 5772 |
+| Web_Scraping | 125(125) | 22(0) | 20(0) | 387 |
+
+**Isolation.** No shuffled run shows a bootstrap write that outlives its test. Results by group:
+- **G3.** Seed 11 had 2 signature reds, both in `test_config_import_hygiene.py`, fixed afterwards. Seed 4242 had 0. All 101 red or edited files were then run alone, and none showed the signature. Three enrollment-induced reds came up and were handled:
+  - `MCP/test_permission_store.py` patches `Path.read_bytes` past the restore, so it is unenrolled.
+  - `Utils/test_optional_deps.py` asserts that the redirect raises, so it is unenrolled.
+  - The `test_skill_script_service.py` teardown, fixed as described above.
+
+  Reds that pass alone are order effects of the shuffle:
+  - `Utils/test_startup_polish_regressions.py` (65): the process-global splash `EFFECTS_REGISTRY` is emptied.
+  - `test_effective_config_path_memo.py`
+  - `Research/test_local_research_engine.py` (module-global counter)
+- **G2.** Not checked alone; see Environment. The shuffled runs show no signature except in the files left out on purpose.
+
+**Negative control.** I deleted the `RAG_Admin` line from `_T45911_DIRECTORIES` and ran `Tests/RAG_Admin` at `-n 4`: 21 failed and 68 passed, and all 21 had the signature (21 before). With the line restored, 89 passed.
+
+**Signature reds still red (AC #1 still open):**
+- `Tests/Chat`: not done.
+- Nine TTS backend files, 144 nodes, left unenrolled: `chatterbox_initialization_lifecycle`, `chatterbox_validation`, `higgs_validation`, `kokoro_download_hardening`, `kokoro_encoded_audio_limits`, `kokoro_encoded_audio`, `kokoro_onnx_lifecycle`, `kokoro_pytorch_runtime` and `kokoro_validation`. Under the shared profile they fail `raw_resources_not_retired` instead. The cause is that `kokoro.py:337` reads config inside a `loose_voice_lifetime` scope (`config_participants.py:541`).
+- `Tools/test_local_tool_sensitive_paths.py`, 6 nodes, left unenrolled: its credential-path tests collide in the shared HOME.
+- Enrolled, but now failing at the directory guard (`config_directory_selection_unavailable` / `_changed`) because the tests mock `get_cli_setting` / `get_user_data_dir`:
+  - `test_database_path_privacy.py` (23)
+  - `test_prompt_dump_storage.py` (4)
+  - `Utils/test_embedding_cache_path.py` (1)
+  - `Skills/test_skill_script_service.py::test_scratch_root_inside_skill_directory_is_rejected`
+- Left with a different cause after `select_config_source`:
+  - `QA/test_console_notes_workspace_uat.py`: no local provider is composed.
+  - `Live/test_library_media_trash_paging_closeout.py`: `TTS/adapter_bootstrap.py:118` still holds the old config source.
+  - `integration/test_first_run_pocket_tts_flow.py`: `_VoiceFlowApp` has no `audio_output`.
+- Order-dependent signature in files not enrolled, under shuffling only: `Tools/test_workspace_tool_executor.py::test_parent_exclusions_survive_root_replacement_and_worker_env_stripping`, raised in its worker child.
+
+**Different cause (AC #4 still open).** 1037 node entries are listed in `.worktrees/_arch-sdd/unlaned2-different-cause.md`: 353 in G3, 637 in G2 and 47 in Tools. Each entry gives the E line, whether the node failed alone, and a cause marked EVIDENCE or GUESS. None were filed or fixed here. The three #4092 WindowsPath nodes are listed as fixed by #4092 and are not enrolled.
+
+**Environment.** From about 00:20Z on 2026-12-12, macOS refused reads under `~/Documents` in bursts (`PermissionError: [Errno 1] Operation not permitted`). This broke several long runs: G2 pass B once, Tools pass B twice, and preflight. Some G2 reds are EPERM, and the list marks them.
+
+**Lane candidates.** These directories had 0 reds in both shuffled runs: Collections, Diarization, Evaluations_Interop, External_Connectors, Feedback, MCP_Governance, Media, Outputs, RAG_Admin, Server_Runtime, Study_Interop, Text2SQL_Interop, Tools_Interop, Translation, User_Governance, Web_Scraping_Interop, Web_Server, WebClipper, Writing_Interop and Event_Handlers. Research had 1 red in one run and 0 in the other.
+**Verification (continuation).**
+- `ruff check --select F` on the 20 changed .py files: 7 findings, all in `Tests/Web_Scraping/test_deep_search_pipeline.py`. Dev 9fa0329ed0 has the same 7 in that file.
+- `Tests/lint/ruff_gate.py`: RATCHET OK (1065 findings, baseline 1099).
+- `Tests/CI` at `-n 4`: 2450 passed, 2 skipped.
+
+Not completed, because of the EPERM bursts:
+- `./scripts/preflight.sh`: every try failed on files it could not read, with 8 to 11 `Operation not permitted` lines each.
+- `Tests/Backup_Recovery`: stopped at 16% on both the branch and dev after 25 minutes. The block enrolls nothing under Backup_Recovery.
+- `Tests/Architecture` on this branch: collection was refused twice.
+
+The dev baseline for Architecture is complete. A clean worktree at 9fa0329ed0, run serially, gave 41 failed, 5 errors and 1563 passed at load 20-50.
 <!-- SECTION:NOTES:END -->
