@@ -960,6 +960,152 @@ async def test_a_search_reload_joined_to_a_refresh_cancelled_later_still_commits
 
 
 @pytest.mark.asyncio
+async def test_a_cancelled_scope_reload_with_a_joiner_still_clears_its_pending_scope():
+    """TASK-45984 re-review: a joiner takes over loading, not the pending scope.
+
+    A scope reload for the current scope is parked in its fetch, and
+    mark-all-read's refresh joins it. The debounced search reload, a
+    `wc_items` start that does not supersede, then cancels it. The joiner
+    has no scope to apply and the new reload commits without one, so only
+    the cancelled run can clear the pending scope; it used to skip that
+    whenever a joiner was waiting.
+    """
+    controller = AsyncMock()
+    controller.list_reader_items_page.return_value = _page(
+        [4, 3, 2], high_water=4, snapshot_count=3
+    )
+
+    async with _open_screen(controller) as (screen, pilot):
+        assert await screen._replace_items_snapshot(reason="initial") is True
+        scope = screen.tree_scope
+        parked = asyncio.Event()
+        release = asyncio.Event()
+        fetches = 0
+
+        async def list_page(**_kwargs):
+            nonlocal fetches
+            fetches += 1
+            if fetches == 1:
+                parked.set()
+                await release.wait()
+            return _page([4, 3], high_water=4, snapshot_count=2)
+
+        real_replace = screen._replace_items_snapshot
+        refresh_started = asyncio.Event()
+
+        async def replace(**kwargs):
+            refresh_started.set()
+            return await real_replace(**kwargs)
+
+        def busy() -> bool:
+            return any(
+                worker.node is screen
+                and worker.group in {"wc_items", "wl-mark-all-read"}
+                and not worker.is_finished
+                for worker in list(screen.workers)
+            )
+
+        controller.list_reader_items_page.side_effect = list_page
+        try:
+            screen._request_tree_scope(scope)
+            await _wait_until(pilot, parked.is_set)
+            assert screen._pending_tree_scope == scope, "precondition"
+            scope_reload = screen._items_inflight_replacement
+            assert scope_reload is not None
+
+            screen._replace_items_snapshot = replace
+            screen.run_worker(
+                screen._replace_items_snapshot(reason="refresh"),
+                exclusive=True,
+                group="wl-mark-all-read",
+            )
+            screen._replace_items_snapshot = real_replace
+            await _wait_until(pilot, refresh_started.is_set)
+            assert scope_reload[1] in screen._items_inflight_joined, (
+                "precondition: the refresh joined the scope reload"
+            )
+
+            screen._ITEMS_SEARCH_DEBOUNCE_SECONDS = 0.01
+            screen._request_items_search_reload()
+            await _wait_until(pilot, lambda: fetches >= 2)
+        finally:
+            release.set()
+        await _wait_until(pilot, lambda: not busy() and not screen._items_page_loading)
+
+        assert screen._pending_tree_scope is None, (
+            "the cancelled scope reload must clear its pending scope"
+        )
+        assert [row["item_id"] for row in screen._loaded_items] == [4, 3]
+
+
+@pytest.mark.asyncio
+async def test_a_joined_reload_ended_by_a_stray_cancelled_error_still_ends_loading():
+    """TASK-45984 re-review: only a cancelled task hands loading to a joiner.
+
+    The joiner fetches for itself only when the run it waited on had its
+    task cancelled. A `CancelledError` that reaches the run some other way
+    (here its fetch raises one) leaves the joiner returning False, so the
+    run must end loading itself; it used to skip that whenever a joiner
+    was waiting, and loading stayed shown with no reload left.
+    """
+    controller = AsyncMock()
+    controller.list_reader_items_page.return_value = _page(
+        [4, 3, 2], high_water=4, snapshot_count=3
+    )
+
+    async with _open_screen(controller) as (screen, pilot):
+        assert await screen._replace_items_snapshot(reason="initial") is True
+        parked = asyncio.Event()
+        release = asyncio.Event()
+
+        async def list_page(**_kwargs):
+            parked.set()
+            await release.wait()
+            raise asyncio.CancelledError()
+
+        real_replace = screen._replace_items_snapshot
+        joiner_started = asyncio.Event()
+
+        async def replace(**kwargs):
+            joiner_started.set()
+            return await real_replace(**kwargs)
+
+        def busy() -> bool:
+            return any(
+                worker.node is screen
+                and worker.group in {"wc_items", "wl-mark-all-read"}
+                and not worker.is_finished
+                for worker in list(screen.workers)
+            )
+
+        controller.list_reader_items_page.side_effect = list_page
+        try:
+            screen.post_message(RefreshItemsRequested())
+            await _wait_until(pilot, parked.is_set)
+            reload = screen._items_inflight_replacement
+            assert reload is not None
+
+            screen._replace_items_snapshot = replace
+            screen.run_worker(
+                screen._replace_items_snapshot(reason="refresh"),
+                exclusive=True,
+                group="wl-mark-all-read",
+            )
+            screen._replace_items_snapshot = real_replace
+            await _wait_until(pilot, joiner_started.is_set)
+            assert reload[1] in screen._items_inflight_joined, (
+                "precondition: the second refresh joined the first"
+            )
+        finally:
+            release.set()
+        await _wait_until(pilot, lambda: not busy())
+
+        assert screen._items_page_loading is False, (
+            "no reload is left, so loading must not stay shown"
+        )
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("direction", ["next", "previous"])
 async def test_paging_after_a_failed_search_reload_keeps_the_typed_term_filtering(
     direction,
