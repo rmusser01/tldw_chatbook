@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@codex'
 created_date: '2026-09-17 16:11'
-updated_date: '2026-09-17 16:57'
+updated_date: '2026-12-11 18:05'
 labels:
   - llamacpp
   - lab
@@ -44,5 +44,5 @@ The Backlog CLI assigned 32712 below the live all-ref/all-worktree maximum 32720
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Implemented exact-generation health/model verification, safe model IDs, reserved launch alias and absent-value port 8080, occupied-listener admission, and session-only Console / explicit Settings draft handoffs. Reused existing compensation and process-lease ownership; preserved manual snapshots. Added mounted navigation and live llama-server launch/verify/chat/Stop qualification. ADR: backlog/decisions/165-llamacpp-tuning-profiles-and-startup-diagnostics.md (extends ADR-114/119). Files: llama connection/handoff modules, pending store, launcher/lifecycle, Models, Console and Settings integration. Evidence and known unrelated failures: Docs/superpowers/reviews/2026-09-17-llamacpp-milestone-verification.md. User guide: Docs/User_Guide/lab.md. No full sweep or commit; unrelated work preserved.
+Implemented exact-generation health/model verification, safe model IDs, reserved launch alias and absent-value port 8080, occupied-listener admission, and session-only Console / explicit Settings draft handoffs. Reused existing compensation and process-lease ownership; preserved manual snapshots. Added mounted navigation and live llama-server launch/verify/chat/Stop qualification. ADR: backlog/decisions/165-llamacpp-tuning-profiles-and-startup-diagnostics.md (extends ADR-114/119). Files: llama connection/handoff modules, pending store, launcher/lifecycle, Models, Console and Settings integration. Evidence and known unrelated failures: Docs/superpowers/reviews/2026-09-17-llamacpp-milestone-verification.md. User guide: Docs/User_Guide/lab.md. No full sweep or commit; unrelated work preserved. 2026-12-11: that report is in no git ref; the two pre-existing failures filed from this verification are explained in TASK-32743 and TASK-32744 (cause, command and outcome).
 <!-- SECTION:NOTES:END -->
