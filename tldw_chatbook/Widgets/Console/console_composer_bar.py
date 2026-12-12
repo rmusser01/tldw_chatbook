@@ -6784,7 +6784,7 @@ class ConsoleComposerBar(Horizontal):
         # rest and burying it would hide the way to undo a visible thing.
         # TASK-33620.15.7: every 0.2 s run tick re-applies this label; an
         # unchanged one must not request a whole-screen reflow.
-        text = escape(resolve_glyph_text(f"📎 {normalized}")) if normalized else ""
+        text = escape(f"{resolve_glyph('📎')} {normalized}") if normalized else ""  # TASK-34675: name stays literal
         if type(indicator.content) is not str or indicator.content != text:
             indicator.update(text)
         visible = bool(normalized) and not self._voice_full_width_preparing

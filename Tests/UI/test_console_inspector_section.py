@@ -1112,10 +1112,13 @@ _ASCII_BOUNDARY_SECONDARY = "4m"
 
 
 def _boundary_row() -> InspectorSectionRow:
+    # The "✓" is the app's status marker, declared as the fleet builder
+    # declares it: only declared markers resolve (TASK-34675).
     return InspectorSectionRow(
         row_id="fleet-boundary",
         primary_text=_ASCII_BOUNDARY_PRIMARY,
         secondary_text=_ASCII_BOUNDARY_SECONDARY,
+        leading_marker="✓",
     )
 
 
