@@ -278,6 +278,36 @@ async def test_detach_does_not_cancel_submitted_save(snapshot_ui):
 
 
 @pytest.mark.asyncio
+async def test_a_paint_during_removal_does_nothing(snapshot_ui, monkeypatch):
+    """TASK-45983: removal marks the manager as pruning at once and drops its
+    tables later. A service or timer paint in between used to query a table
+    that was already gone and raise NoMatches."""
+    from textual.css.query import NoMatches
+
+    from tldw_chatbook.Widgets.llamacpp_snapshot_manager import LlamaCppSnapshotManager
+
+    h = snapshot_ui
+    async with h.app.run_test(size=(80, 24)) as pilot:
+        await h.app.push_screen(LLMScreen(h.app))
+        await pilot.pause()
+        manager = h.app.screen.query_one(LlamaCppSnapshotManager)
+        await settle_ui(pilot, h.service)
+        removal = manager.remove()
+        assert manager.is_mounted
+
+        def pruned(*_args, **_kwargs):
+            raise NoMatches("the tables were pruned before this paint")
+
+        with monkeypatch.context() as patch:
+            patch.setattr(manager, "query_one", pruned)
+            manager._last_operation_status = None
+            manager._paint()
+            manager._paint_elapsed()
+        await removal
+        assert not manager.is_attached
+
+
+@pytest.mark.asyncio
 async def test_delete_confirmation_removes_only_selected_record(snapshot_ui):
     from tldw_chatbook.Widgets.llamacpp_snapshot_manager import LlamaCppSnapshotManager
 

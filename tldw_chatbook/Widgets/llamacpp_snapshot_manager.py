@@ -175,7 +175,7 @@ class LlamaCppSnapshotManager(Vertical):
             loaded = await asyncio.to_thread(preferences.load_snapshot_preferences)
         except (ValueError, OSError):
             loaded = None
-        if attachment is self._attachment and self.is_mounted:
+        if attachment is self._attachment and self._paintable():
             if loaded is None or self._preferences is None:
                 self._set_loaded_preferences(loaded)
             else:
@@ -199,8 +199,14 @@ class LlamaCppSnapshotManager(Vertical):
             else PREFERENCES_UNAVAILABLE
         )
 
+    def _paintable(self) -> bool:
+        # TASK-45983: removal marks this widget `_pruning` at once and drops
+        # its tables later; a service, timer or refresh paint in between
+        # would find no tables.
+        return self.is_mounted and self._attachment is not None and not self._pruning
+
     def _paint_elapsed(self) -> None:
-        if not self.is_mounted or self._attachment is None:
+        if not self._paintable():
             return
         view = self.service.view()
         elapsed = (
@@ -224,7 +230,7 @@ class LlamaCppSnapshotManager(Vertical):
         self.query_one("#snapshot-operation-status", Static).update(text)
 
     def _paint(self) -> None:
-        if not self.is_mounted or self._attachment is None:
+        if not self._paintable():
             return
         view = self.service.view()
         slots = self.query_one("#snapshot-slots", DataTable)
