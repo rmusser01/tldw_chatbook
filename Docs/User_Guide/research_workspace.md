@@ -232,6 +232,32 @@ pending transfers and backups. You can read or save a copy offline after sync.
 
 [Supported formats and transfer limits](../Development/Owned-workspace-sync.md#research-studio-files)
 
+### Editable presentation projects
+
+In **Local → Studio → New output**, choose **Presentation**, enter a title
+and leave the file path blank. Choose **Save** and open the new card. You
+can also open a synced presentation or import a Studio JSON deck.
+
+* **Edit slide** opens the project title, slide title, slide text and speaker
+  notes. Choose **Save slide** to commit your changes. The card label and
+  its accompanying text are separate fields in the outer editor.
+* **Add slide** inserts a blank slide after the current one. **Move up**
+  and **Move down** take the slide’s images, narration and timing with it.
+  **Remove slide** asks you to confirm. A presentation needs at least one
+  slide. These actions save immediately, even if you later cancel a card edit.
+* In the server workspace, open **Studio → Saved outputs** and choose
+  **New presentation** or **Edit presentation** on a draft. Make your
+  changes, including image and narration links, then choose **Save presentation**.
+
+A generated card opens the version it originally referenced. Editing that
+card makes it an independent project in this workspace. The original in
+Slides, its history and other cards stay unchanged. You can edit a synced
+project offline in Chatbook. Run Studio sync when you reconnect.
+
+If both sides edit before syncing, use **Review Studio file changes…**
+in Settings. The choice applies to the whole presentation, including its
+media. Save copies of both versions before choosing if you need parts of each.
+
 ### Images and narration on individual slides
 
 Open a saved **Studio deck JSON** presentation in **Local → Studio**. Choose
@@ -244,7 +270,7 @@ separately. If you entered a replacement deck path, save or clear it first.
 Select an image or recording to **Unlink** it from that slide. Other slides
 keep their copies. To listen or view outside Chatbook, enter an existing
 folder and choose **Save media copy**. Chatbook won't overwrite an existing
-file. **Save a copy** exports the complete presentation with its media.
+file. **Save deck copy** exports the complete presentation with its media.
 
 Run Studio sync again after editing. The server’s Studio viewer displays
 the images and plays narration on request. Changing slides stops playback.
@@ -254,7 +280,7 @@ files after successfully saving. PDF and PPTX files transfer as whole files.
 ## Current limitations
 
 - The Workspace Chat pane previews saved messages, filenames, recorded tool activity and cited passages. Use Chat for original attachments and new messages.
-- Generator jobs and the live Slides project stay in the originating product. Editing a synced copy changes the saved Studio output.
+- Generator jobs, HTML presentations and separate Slides projects stay in the originating product. Studio file sync carries the saved workspace project.
 - Cross-authority Move/Copy is not implemented in this phase.
 - Server web search availability appears beside the control.
 
