@@ -68,8 +68,11 @@ def test_artwork_shows_captured_action_target_scope_and_immediate_choices(monkey
         "\xa0", " "
     )
     for fact in (
-        "Read file",
-        "notes/release.md",
+        "~~ Approval Required ~~",
+        "Edit file",
+        "src/settings.py",
+        "timeout = 15",
+        "timeout = 30",
         "Writer",
         "Chat scratch",
         "Allow once",

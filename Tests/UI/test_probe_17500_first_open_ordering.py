@@ -1,7 +1,7 @@
 """PROBE (task-17500): measure the harness's natural first-open ordering.
 
 The live pass observed a headless approval card mount VISIBLE AND EMPTY
-("Approval required" and nothing else) on first Console open. By state
+("~~ Approval Required ~~" and nothing else) on first Console open. By state
 reachability, the only writer sequence that produces (card.display=True,
 #approval-batch-body.display=False) is `set_batch(calls)` followed by
 `_hide_batch_body` -- i.e. the card's mount-deferred initial hide landing
@@ -116,6 +116,6 @@ async def test_probe_first_open_natural_ordering(tmp_path):
     for entry in samples:
         print("  ", entry)
     print("PROBE painted-frame markers:")
-    print("   'Approval required' painted:", "Approval required" in painted)
+    print("   '~~ Approval Required ~~' painted:", "~~ Approval Required ~~" in painted)
     print("   'write_file' painted:", "write_file" in painted)
     print("   'Approve' painted:", "Approve" in painted)

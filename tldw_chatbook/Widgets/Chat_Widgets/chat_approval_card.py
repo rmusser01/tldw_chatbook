@@ -48,7 +48,9 @@ from textual.widgets._select import SelectOverlay
 if TYPE_CHECKING:
     from tldw_chatbook.UI.Console_Modules.approval_controls import ApprovalDraft
     from tldw_chatbook.UI.Console_Modules.approval_details import (
-        ApprovalDetailsController, ApprovalDetailsPage, DetailsIdentity,
+        ApprovalDetailsController,
+        ApprovalDetailsPage,
+        DetailsIdentity,
     )
     from tldw_chatbook.Chat.approval_presentation import (
         ApprovalBatchView,
@@ -83,6 +85,7 @@ from tldw_chatbook.Chat.approval_formatting import (  # noqa: F401
     summarize_row_arguments,
 )
 
+_APPROVAL_TITLE = "~~ Approval Required ~~"
 _APPROVE_ONCE_LABEL = "Allow once"
 _DENY_LABEL = "Deny"
 _RAW_APPROVE_ONCE_LABEL = "Allow once"
@@ -104,13 +107,13 @@ _FAST_DENY_TOOLTIP = "Deny this call and resume the run."
 #: see `DECISION_SCOPE_COPY`. Budget: `.approval-row-decision`'s width
 #: minus 8 cells of Textual chrome (see the stylesheet rule).
 _DECISION_OPTIONS: list[tuple[str, str]] = [
-    ("Once", "approve_once"),
+    ("Allow once", "approve_once"),
     ("Until Chatbook exits", "approve_session"),
     # TASK-26012: persists an allow scoped to EXACTLY the arguments shown
     # on this card (AC#3: the rule is created from what the user read);
     # the same tool with different arguments still asks.
-    ("Always · these args", "allow_matching"),
-    ("Always", "always_allow"),
+    ("Remember inputs", "allow_matching"),
+    ("Always allow tool", "always_allow"),
     (_DENY_LABEL, "deny"),
 ]
 
@@ -246,7 +249,10 @@ def _captured_row_header(row: ApprovalRowView, entry: Mapping[str, Any]) -> str:
             )
             target = f"{target} · {continuation}" if target else continuation
     warning = _PATH_PRECHECK_SUFFIX if entry.get("path_precheck_failed") else ""
-    return f"{row.action_label} · {target}\nProfile: {owner.profile_label} · {owner.location_label}{warning}"
+    header = f"{row.action_label} · {target}\nProfile: {owner.profile_label} · {owner.location_label}{warning}"
+    if owner.has_saved_inputs:
+        header += "\nSaved input rules did not authorize this request. Review inputs in Details."
+    return f"{header}\n{row.proposal}" if row.proposal else header
 
 
 def _raw_shell_metadata(entry: Mapping[str, Any]) -> str:
@@ -306,6 +312,7 @@ def format_approval_reason(entry: Mapping[str, Any]) -> str:
 #: the user can still approve it (it will then fail with the same
 #: recovery-route error `validate_path_multi` raises at dispatch).
 _PATH_PRECHECK_SUFFIX = " -- path outside allowed folders; will fail even if approved"
+
 
 def _coerce_timeout_total(timeout_seconds: float | None) -> int:
     """Return `timeout_seconds` as a whole-second count, or 0 when unarmed.
@@ -451,9 +458,43 @@ class ApprovalChoice(PruneSafeSelect):
             self.generation = generation
             super().__init__()
 
-    def __init__(self, *args: Any, generation: int = 0, **kwargs: Any) -> None:
+    def __init__(
+        self,
+        *args: Any,
+        generation: int = 0,
+        row: ApprovalRowView | None = None,
+        **kwargs: Any,
+    ) -> None:
+        self.explanations = {}
+        if row:
+            temporary = (
+                "All commands in this chat until Disarm or exit"
+                if row.authority.grant_domain == "console_chat"
+                else f"All chats using {row.authority.profile_label} until exit"
+            )
+            self.explanations = {
+                "approve_once": f"Allow once · {row.call_count} calls"
+                if row.call_count > 1
+                else "Allow once · this request only",
+                "approve_session": "Allow until exit · " + temporary,
+                "allow_matching": "Remember these inputs · exact matches only",
+                "always_allow": "Always allow this tool · any inputs",
+                "deny": "Deny this request · tell the agent to skip it",
+            }
         self.batch_generation = generation
         super().__init__(*args, **kwargs)
+
+    def _setup_options_renderables(self) -> None:
+        """Explain expanded choices while keeping the closed label compact."""
+        if self._retired():
+            return
+        super()._setup_options_renderables()
+        overlay = self.query_one(SelectOverlay)
+        for index, (_, choice) in enumerate(self._options):
+            if choice in self.explanations:
+                overlay.replace_option_prompt_at_index(
+                    index, Text(self.explanations[choice])
+                )
 
     @on(SelectOverlay.UpdateSelection)
     def _update_selection(self, event: SelectOverlay.UpdateSelection) -> None:
@@ -584,6 +625,8 @@ class ChatApprovalCard(Container):
         # Batch approval state (initialized here, not in on_mount, so pre-mount
         # calls like set_batch() or on_button_pressed() don't AttributeError).
         self._details_identity: DetailsIdentity | None = None
+        self._review_keys: list[ApprovalActionButton] = []
+        self._active_keys: ApprovalActionButton | None = None
         self._details_buttons: dict[ApprovalActionButton, ApprovalRowView] = {}
         self._details_page_index = 0
         self._details_area: TextArea | None = None
@@ -661,7 +704,7 @@ class ChatApprovalCard(Container):
         self.display = False
 
     def compose(self) -> ComposeResult:
-        yield Static("Approval required", id="approval-title")
+        yield Static(_APPROVAL_TITLE, id="approval-title", markup=False)
         yield ApprovalSummary("", id="approval-request-summary", markup=False)
         yield Static(
             "Choices apply when you press Apply",
@@ -735,7 +778,7 @@ class ChatApprovalCard(Container):
 
     def _new_details_opener(
         self, key: str, generation: int, index: int
-    ) -> list[ApprovalActionButton]:
+    ) -> list[Horizontal]:
         if self._batch_view is None or self._batch_phase == "finishing":
             return []
         row = next(
@@ -751,7 +794,26 @@ class ChatApprovalCard(Container):
             classes="approval-details-open",
         )
         self._details_buttons[opener] = row
-        return [opener]
+        keys = ApprovalActionButton(
+            "Keys",
+            id=f"approval-keys-{generation}-{index}",
+            generation=generation,
+            compact=True,
+            tooltip="Enter keyboard review mode",
+        )
+        self._review_keys.append(keys)
+        controls = [opener, keys]
+        if row.authority.grant_domain == "profile":
+            controls.append(
+                ApprovalActionButton(
+                    "Grants",
+                    id=f"approval-grants-{generation}-{index}",
+                    generation=generation,
+                    compact=True,
+                    tooltip="Review or revoke in Settings → Tools & MCP",
+                )
+            )
+        return [Horizontal(*controls, classes="approval-review-tools")]
 
     def _current_details_identity(self) -> DetailsIdentity | None:
         identity = self._details_identity
@@ -777,7 +839,9 @@ class ChatApprovalCard(Container):
         if self._batch_view is None or self._batch_round_id is None:
             return
         if self._details is None:
-            from tldw_chatbook.UI.Console_Modules.approval_details import ApprovalDetailsController
+            from tldw_chatbook.UI.Console_Modules.approval_details import (
+                ApprovalDetailsController,
+            )
 
             self._details = ApprovalDetailsController(
                 current_identity=lambda: self._current_details_identity(),
@@ -1031,6 +1095,8 @@ class ChatApprovalCard(Container):
         self._details_identity = None
         self._details_opener = None
         self._details_buttons.clear()
+        self._review_keys.clear()
+        self._active_keys = None
         self._details_area = None
         self._rows_area = None
         self._batch_view = None
@@ -1069,7 +1135,9 @@ class ChatApprovalCard(Container):
                 f"Allow all {self._bulk_count} once"
                 if self._bulk_once_available
                 else "Review individually",
-                "Allow all once" if self._bulk_once_available else "Review individually",
+                "Allow all once"
+                if self._bulk_once_available
+                else "Review individually",
             ),
             ("approval-deny-all", f"Deny all {self._bulk_count}", "Deny all"),
         ):
@@ -1122,7 +1190,9 @@ class ChatApprovalCard(Container):
                         for select in self._batch_selects
                     )
                 )
-                decisions = f"Allow {allowed} · Deny {self._bulk_count - allowed}. {scopes}"
+                decisions = (
+                    f"Allow {allowed} · Deny {self._bulk_count - allowed}. {scopes}"
+                )
             text = f"{text}\n{decisions}" if text else decisions
         count_summary.update(text)
         count_summary.display = bool(text)
@@ -1177,6 +1247,8 @@ class ChatApprovalCard(Container):
                     if any(self._batch_is_raw_shell)
                     else "Review required. Select the remaining decisions."
                 )
+            if self._draft and (pending := self._draft.pending_reviews()):
+                hint += f" {len(pending)} pending · row {pending[0] + 1}."
             self.query_one("#approval-choices-hint", Static).update(hint)
 
     # -- batch-approval API (task-5) -----------------------------------------
@@ -1254,6 +1326,8 @@ class ChatApprovalCard(Container):
         self._presentation_state = presentation_state
         self._information_ready = False
         self._close_details()
+        self._review_keys = []
+        self._active_keys = None
         self._details_buttons = {}
         self._batch_view = view if normalized_phase != "finishing" else None
         self._draft = None
@@ -1278,7 +1352,9 @@ class ChatApprovalCard(Container):
         # card container as its keyboard inspection target while every
         # decision control is disabled.
         self.can_focus = finishing
-        title_text = "Finishing — Stop will not cancel" if finishing else "Approval required"
+        title_text = (
+            "Finishing — Stop will not cancel" if finishing else _APPROVAL_TITLE
+        )
         if title.content != title_text:
             title.update(title_text)
         # ADR-332 (task 5): stash the payload-carried summary so any remount
@@ -1360,12 +1436,15 @@ class ChatApprovalCard(Container):
         self.query_one("#approval-choices-hint").display = False
         count = view.call_count if self._batch_view else len(calls)
         self._bulk_count = count
-        self.query_one("#approval-request-summary", Static).update(
-            f"Review {count} captured call{'s' if count != 1 else ''}"
+        self._request_text = f"Review {count} captured call{'s' if count != 1 else ''}"
+        if self._batch_view and count > 1:
+            from tldw_chatbook.Chat.approval_presentation import batch_actions
+
+            self._request_text = f"{count} requests · {batch_actions(self._batch_view)}"
+        self.query_one("#approval-request-summary", Static).update(self._request_text)
+        self.query_one("#approval-approve-all", Button).label = Text(
+            f"Allow all {count} once"
         )
-        self.query_one(
-            "#approval-approve-all", Button
-        ).label = Text(f"Allow all {count} once")
         self.query_one("#approval-deny-all", Button).label = Text(f"Deny all {count}")
         self._bulk_once_available = (
             view.bulk_once
@@ -1422,6 +1501,7 @@ class ChatApprovalCard(Container):
             select = ApprovalChoice(
                 row_options or [("No available decision", "unavailable")],
                 generation=generation,
+                row=captured.get(names[-1]),
                 value=default_value,
                 allow_blank=False,
                 id=f"approval-row-decision-{generation}-{index}",
@@ -1614,12 +1694,7 @@ class ChatApprovalCard(Container):
                         classes="approval-row-controls",
                     ),
                     withheld_scope,
-                    Collapsible(
-                        reason_input,
-                        title="Reason if denied (optional)",
-                        collapsed=True,
-                        classes="deny-reason",
-                    ),
+                    self._instructions_panel(reason_input, generation, index),
                     id=f"approval-row-{generation}-{index}",
                     classes="approval-row",
                 )
@@ -1632,7 +1707,9 @@ class ChatApprovalCard(Container):
         if not single_call:
             fast_buttons.extend(
                 (
-                    self.query_one("#approval-more-options-batch", ApprovalActionButton),
+                    self.query_one(
+                        "#approval-more-options-batch", ApprovalActionButton
+                    ),
                     self.query_one("#approval-approve-all", ApprovalActionButton),
                 )
             )
@@ -1648,9 +1725,27 @@ class ChatApprovalCard(Container):
         self._defer_decisions(mounts)
 
     @staticmethod
+    def _instructions_panel(field: Input, generation: int, index: int) -> Collapsible:
+        discard = ApprovalActionButton(
+            "Discard instructions",
+            compact=True,
+            generation=generation,
+            id=f"approval-discard-{generation}-{index}",
+            disabled=field.disabled,
+        )
+        discard.display = False
+        return Collapsible(
+            field,
+            discard,
+            title="Add instructions if denied",
+            collapsed=True,
+            classes="deny-reason",
+        )
+
+    @staticmethod
     def _new_reason_input(*, finishing: bool) -> Input:
         field = Input(
-            placeholder="Up to 1,000 characters; sent only if denied",
+            placeholder="Sent to the agent only on denial",
             max_length=MAX_APPROVAL_DENIAL_REASON_CHARS,
             classes="form-input approval-row-denial-reason",
             tooltip="Optional user-authored reason sent to the model for this denied call.",
@@ -1658,10 +1753,40 @@ class ChatApprovalCard(Container):
         field.disabled = finishing
         return field
 
+    @on(Collapsible.Toggled, ".deny-reason")
+    def _show_discard_instructions(self, event: Collapsible.Toggled) -> None:
+        """Reserve the same controls before and after the first typed character."""
+        event.control.query_one(
+            ApprovalActionButton
+        ).display = not event.control.collapsed
+
+    @on(Input.Changed, ".approval-row-denial-reason")
+    def _show_denial_effect(self, event: Input.Changed) -> None:
+        """Keep the destination visible after typing hides the placeholder."""
+        if event.input not in self._batch_reason_inputs or self._batch_submitted:
+            return
+        panel = next(
+            parent
+            for parent in event.input.ancestors
+            if isinstance(parent, Collapsible)
+        )
+        sending = bool(event.value.strip())
+        panel.title = (
+            "Send to agent if denied" if sending else "Add instructions if denied"
+        )
+        if self.has_class("approval-single"):
+            for button in self._batch_fast_buttons:
+                if button.has_class(_FAST_DENY_CLASS):
+                    button.label = "Deny and send" if sending else _DENY_LABEL
+                    self._sync_control_layout()
+                    break
+
     def _denial_reasons(self) -> dict[str, str]:
         return {
             name: field.value
-            for name, field in zip(self._batch_names, self._batch_reason_inputs)
+            for name, field in zip(
+                self._batch_names, self._batch_reason_inputs, strict=True
+            )
         }
 
     def _render_deadline(self, label: Static) -> None:
@@ -1776,6 +1901,7 @@ class ChatApprovalCard(Container):
         select = ApprovalChoice(
             row_options or [("No available decision", "unavailable")],
             generation=generation,
+            row=self._batch_view.rows[0] if self._batch_view else None,
             value=_default_decision_for_row(entry, row_values)
             if row_values
             else "unavailable",
@@ -1811,7 +1937,7 @@ class ChatApprovalCard(Container):
             context_widgets[0].update(
                 f"[dim italic]{CONTEXT_LABEL} {escape(context)}[/dim italic]"
             )
-        for old_opener in row.query(".approval-details-open"):
+        for old_opener in row.query(".approval-review-tools"):
             old_opener.remove()
         openers = self._new_details_opener(
             str(entry.get("call_id", "") or entry.get("llm_name", "")), generation, 0
@@ -1868,16 +1994,7 @@ class ChatApprovalCard(Container):
         for old_details in row.query(".deny-reason"):
             old_details.remove()
         reason_input = self._new_reason_input(finishing=finishing)
-        mounts.append(
-            row.mount(
-                Collapsible(
-                    reason_input,
-                    title="Reason if denied (optional)",
-                    collapsed=True,
-                    classes="deny-reason",
-                )
-            )
-        )
+        mounts.append(row.mount(self._instructions_panel(reason_input, generation, 0)))
         self._batch_reason_inputs = [reason_input]
         self._batch_legal_values = [row_values]
         self._batch_scope_statics = [scope_static]
@@ -1899,7 +2016,9 @@ class ChatApprovalCard(Container):
         except NoMatches:
             return
         text = self._batch_summary or ""
-        copy = f"[dim italic]{SUMMARY_LABEL} {escape(text)}[/dim italic]" if text else ""
+        copy = (
+            f"[dim italic]{SUMMARY_LABEL} {escape(text)}[/dim italic]" if text else ""
+        )
         if summary.content != copy:
             summary.update(copy)
         summary.display = bool(text)
@@ -1936,7 +2055,33 @@ class ChatApprovalCard(Container):
             or not self._batch_names
         ):
             return
-        if button_id.startswith("approval-details-open-"):
+        if button_id.startswith("approval-discard-"):
+            panel = next(
+                parent
+                for parent in event.button.ancestors
+                if isinstance(parent, Collapsible)
+            )
+            field = panel.query_one(Input)
+            if field in self._batch_reason_inputs:
+                field.value = ""
+                panel.collapsed = True
+                panel.children[0].focus()
+        elif button_id.startswith("approval-keys-"):
+            if event.button in self._review_keys and self._information_ready:
+                self._enter_review(self._review_keys.index(event.button))
+        elif button_id.startswith("approval-grants-"):
+            from tldw_chatbook.Constants import TAB_SETTINGS
+            from tldw_chatbook.UI.Navigation.main_navigation import NavigateToScreen
+
+            if self._view_retired or not self._information_ready:
+                return
+            self._save_presentation()
+            self.post_message(
+                NavigateToScreen(
+                    TAB_SETTINGS, {"category": "tools", "mode": "permissions"}
+                )
+            )
+        elif button_id.startswith("approval-details-open-"):
             if event.button in self._details_buttons:
                 self._open_details(event.button)
         elif button_id.startswith("approval-details-"):
@@ -1958,8 +2103,21 @@ class ChatApprovalCard(Container):
                 self._commit_bulk("approve_once")
             else:
                 self._set_options_open(True, event.button)
+                pending = self._draft.pending_reviews() if self._draft else []
                 choice = next(
-                    (select for select in self._batch_selects if not select.disabled), None
+                    (
+                        self._batch_selects[i]
+                        for i in pending
+                        if not self._batch_selects[i].disabled
+                    ),
+                    next(
+                        (
+                            select
+                            for select in self._batch_selects
+                            if not select.disabled
+                        ),
+                        None,
+                    ),
                 )
                 if choice is not None:
                     choice.focus()
@@ -1986,7 +2144,100 @@ class ChatApprovalCard(Container):
             if event.button in self._batch_fast_buttons:
                 self._submit_fast_decision("deny")
 
+    def _enter_review(self, index: int) -> None:
+        """Arm printable commands only on an explicitly selected Keys button."""
+        button = self._review_keys[index]
+        self._active_keys = button
+        button.focus()
+        single = self.has_class("approval-single")
+        choices = self._batch_legal_values[index]
+        hints = []
+        if single and "approve_once" in choices:
+            hints.append("a Allow once")
+        if single and "deny" in choices:
+            hints.append("d Deny")
+        if not single:
+            hints.append(f"↑↓ {index + 1}/{len(self._review_keys)}")
+            if self._draft and self._draft.pending_reviews():
+                hints.append("n Next pending")
+        hints.extend(["i Details", "m Options", "e Instructions", "Esc Back"])
+        self.query_one("#approval-request-summary", Static).update(" · ".join(hints))
+
+    def _leave_review(self) -> None:
+        self._active_keys = None
+        self.query_one("#approval-request-summary", Static).update(self._request_text)
+
+    def on_descendant_blur(self, event: events.DescendantBlur) -> None:
+        if event.widget is self._active_keys:
+            self._leave_review()
+
+    def _review_command(self, key: str) -> bool:
+        button = self._active_keys
+        if (
+            button is None
+            or self.screen is not self.app.screen
+            or not button.has_focus
+            or button not in self._review_keys
+            or button.batch_generation != self._batch_generation
+            or self._batch_submitted
+            or self._view_retired
+            or not self._information_ready
+        ):
+            return False
+        index = self._review_keys.index(button)
+        if key in ("up", "down"):
+            step = 1 if key == "down" else -1
+            self._enter_review((index + step) % len(self._review_keys))
+        elif key == "n" and self._draft and (pending := self._draft.pending_reviews()):
+            self._enter_review(next((i for i in pending if i > index), pending[0]))
+        elif key in ("a", "d") and self.has_class("approval-single"):
+            self._leave_review()
+            self._submit_fast_decision("approve_once" if key == "a" else "deny")
+        elif key == "m":
+            self._leave_review()
+            self._set_options_open(True, button)
+            self._batch_selects[index].focus()
+        elif key == "i":
+            self._leave_review()
+            self._open_details(list(self._details_buttons)[index])
+        elif key == "e":
+            self._leave_review()
+            field = self._batch_reason_inputs[index]
+            panel = next(
+                parent for parent in field.ancestors if isinstance(parent, Collapsible)
+            )
+            panel.collapsed = False
+
+            def focus_instructions() -> None:
+                if (
+                    field in self._batch_reason_inputs
+                    and field.is_mounted
+                    and not self._batch_submitted
+                ):
+                    field.focus()
+
+            self.call_after_refresh(focus_instructions)
+        elif key == "escape":
+            self._leave_review()
+        else:
+            return False
+        return True
+
     def on_key(self, event: Key) -> None:
+        if event.key == "escape" and self.app.focused in self._batch_reason_inputs:
+            field = self.app.focused
+            panel = next(
+                parent for parent in field.ancestors if isinstance(parent, Collapsible)
+            )
+            panel.collapsed = True
+            panel.children[0].focus()
+            event.stop()
+            event.prevent_default()
+            return
+        if self._review_command(event.key):
+            event.stop()
+            event.prevent_default()
+            return
         if event.key == "escape" and self._details_identity is not None:
             event.stop()
             event.prevent_default()
@@ -2063,7 +2314,7 @@ class ChatApprovalCard(Container):
                 self._batch_names[index], str(event.select.value), deliberate=True
             )
         if self._options_open and not self.has_class("approval-single"):
-            self._sync_batch_apply(self.query_one("#approval-submit", Button))
+            self._sync_control_layout()
 
     @on(Select.Changed)
     def _on_batch_row_select_changed(self, event: Select.Changed) -> None:
@@ -2152,7 +2403,9 @@ class ChatApprovalCard(Container):
             return
         decisions = {
             name: select.value
-            for name, select in zip(self._batch_names, self._batch_selects)
+            for name, select in zip(
+                self._batch_names, self._batch_selects, strict=False
+            )
         }
         if self._draft:
             for name, decision in decisions.items():
