@@ -3,7 +3,7 @@ id: TASK-31881
 title: >-
   Library screen-navigation media route round-trip lands on the wrong screen
   intermittently
-status: Done
+status: To Do
 assignee: []
 created_date: '2026-09-06 18:13'
 labels:
@@ -52,7 +52,7 @@ Probe of that mechanism. A temporary test file, deleted before this commit, repl
 - Without the splash, 3 of 3 runs passed. The flag was already True when the route was posted (first wait 6.0-6.4 s).
 - So the failure is a route posted while the splash is still up, which the app drops. Here the 150 pauses took 6 to 22 s, so whether they outlast the 7 s splash and the push depends on the host's timing. The 15 s `_settle` and the splash-free boot each remove it.
 
-Left over, not seen in any run here: this test's first wait still keys on the screen type, not on `_initial_screen_pushed` the way `_wait_for_initial_screen` does. `push_screen` puts the initial screen on the stack before it finishes mounting and before the flag is set. A route posted in that window would still be dropped, and the failure would name the initial screen, not `Screen`. Reported to the coordinator as a possible follow-up; nothing is filed or changed here.
+**Remaining work, owned by this task.** The test's first wait (`Tests/UI/test_screen_navigation.py:5576` at 647f3e6484) still keys on `type(app.screen)`, not on `_initial_screen_pushed`. That is the race the same file's `_wait_for_initial_screen` docstring (:6433) describes. `push_screen` puts the initial screen on the stack before it finishes mounting and before the flag is set. A route posted in that window is still dropped, which is the same failure; the assert would then name the initial screen, not `Screen`. No run here showed it. The fix is to make this first wait, and the same first wait in the siblings listed under AC#3, wait for `_initial_screen_pushed` (for example through `_wait_for_initial_screen`). It is not made here, because this change is notes-only.
 
 **AC#2.** 10 of 10 single-node runs passed, each in its own process: `run_private.py <worktree> Tests/UI/test_screen_navigation.py::test_media_route_round_trips_to_the_library_media_row -q -p no:xdist`. They ran from 15:48 to 16:02, pytest time 51-63 s each. Windows 10, private-profile runner (`run_private.py` -> `Tests.windows_private_fixture_runner`). Machine load, from `typeperf "\Processor(_Total)\% Processor Time"` every 10 s on 20 logical CPUs: min 70, median 90, max 98 %. Other sessions' test runs made most of it; this work added two pytest processes at most.
 
@@ -70,9 +70,15 @@ Left over, not seen in any run here: this test's first wait still keys on the sc
 
 The two Prompts nodes still boot with the 7 s splash (`_build_test_app`), so they also show that the 15 s `_settle` alone covers the splash on this host.
 
-The CPU minimum across these runs was 49 % and the maximum 94 %. Status: fixed by the same cause. 942ee7fe52 replaced the same fixed pause loops in each of these tests (the two `generic_*` tests wait through `_wait_for_initial_screen`, whose 150-pause loop the same commit replaced with `_settle`). No sibling showed a different failure. The recipe's other name for this file, `test_files_back_navigation_workspace_contract_matches_real_workspace`, is an AST contract check, not a route landing, so it was not re-run.
+The CPU minimum across these runs was 49 % and the maximum 94 %. Status: the observed failure is fixed by the same cause. 942ee7fe52 replaced the same fixed pause loops in each of these tests (the two `generic_*` tests wait through `_wait_for_initial_screen`, whose 150-pause loop the same commit replaced with `_settle`). No sibling showed a different failure. Six of them (the two search-route nodes, the library round trip, Skills, the search-all palette command and the Prompts route) share the first-wait race above. The two `generic_*` nodes already wait for the flag, and the two `boot_with_*` nodes post no route. The recipe's other name for this file, `test_files_back_navigation_workspace_contract_matches_real_workspace`, is an AST contract check, not a route landing, so it was not re-run.
 
-**AC#4.** The recipe's section 7 entry for this test is removed (`backlog/docs/library-decomposition-recipe.md`, Wave-7 Task 3). The heading above it now names the one remaining name and says the media round trip was closed here.
+**AC#4.** The recipe's section 7 entry for this test is removed (`backlog/docs/library-decomposition-recipe.md`, Wave-7 Task 3). The heading above it now names the one remaining name. It says the media round trip stopped failing with 942ee7fe52 and that this task stays open for the first-wait race.
+**Status after review (2026-12-11): left open, To Do.** Its history has only ever been To Do. All four criteria are met as worded, so they stay ticked:
+- the mechanism is stated (#1);
+- 10/10 isolated runs passed (#2);
+- the siblings are re-measured with their status recorded (#3);
+- the recipe entry is removed to match the outcome (#4).
+The task still stays open because the first wait at :5576 is a live path to the same dropped-route failure. The remaining work above closes it.
 <!-- SECTION:NOTES:END -->
 
 **More evidence — task-32461 fix round (2026-09-14), same file, same assertion.**
