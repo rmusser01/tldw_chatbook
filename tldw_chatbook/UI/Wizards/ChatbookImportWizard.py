@@ -62,6 +62,7 @@ from ..server_chatbook_service_lease import (
     close_server_chatbook_service_lease,
     server_chatbook_service_lease,
 )
+from ...Utils.input_validation import escape_markup
 from ...Widgets.enhanced_file_picker import EnhancedFileOpen
 from tldw_chatbook.Widgets.pausable_progress import PausableProgressBar
 
@@ -367,6 +368,7 @@ class PreviewValidationStep(WizardStep):
     def __init__(self, wizard: WizardContainer, config: WizardStepConfig, **kwargs):
         super().__init__(wizard, config, **kwargs)
         self.manifest: Optional[ChatbookManifest] = None
+        self.preview_warnings: List[str] = []
         self.validation_passed = False
 
     def compose(self) -> ComposeResult:
@@ -430,8 +432,9 @@ class PreviewValidationStep(WizardStep):
             # Preview the chatbook. The preview is synchronous work (ZIP
             # preflight, manifest parse) and must run off the event loop or
             # the whole TUI freezes until it returns (TASK-38595).
+            self.preview_warnings = []
             self.manifest, error = await asyncio.to_thread(
-                importer.preview_chatbook, Path(file_path)
+                importer.preview_chatbook, Path(file_path), self.preview_warnings
             )
 
             if error:
@@ -560,6 +563,10 @@ class PreviewValidationStep(WizardStep):
             )
         else:
             warnings.append("⚠️ No content items found in chatbook")
+
+        # Files the import will leave out (TASK-46458); the text names
+        # bundle members, so it must not parse as markup.
+        warnings.extend(f"⚠️ {escape_markup(text)}" for text in self.preview_warnings)
 
         # Check statistics match
         expected_total = self._expected_content_total(self.manifest)

@@ -26,6 +26,14 @@ _WINDOWS_DEVICE_STEMS = frozenset(
 #: (``D:dir``) or names a stream.
 _REFUSED_NAME_CHARACTERS = frozenset('<>:"|?*')
 _CONTROL_CHARACTERS = frozenset(map(chr, range(32)))
+#: Shown as ``?`` when a warning echoes bundle text: C0 and C1 controls,
+#: DEL, and the bidi marks and overrides, which can make a path read as a
+#: different one.
+_WARNING_UNSAFE_CHARACTERS = dict.fromkeys(
+    [*range(32), *range(0x7F, 0xA0), 0x200E, 0x200F]
+    + [*range(0x202A, 0x202F), *range(0x2066, 0x206A)],
+    "?",
+)
 
 
 def is_anchored_path(text: str) -> bool:
@@ -102,9 +110,33 @@ def has_unsafe_component(text: str) -> bool:
     )
 
 
+def is_past_member_limits(
+    text: str, max_bytes: int, max_depth: int, max_component_bytes: int
+) -> bool:
+    """Return whether a bundle path is longer or deeper than a member may be.
+
+    In UTF-8 (``surrogatepass``), as PR #4160 counts. Checked by name: on
+    Linux ``is_file()`` raises ENAMETOOLONG past these, naming the profile.
+    """
+    parts = PureWindowsPath(text).parts
+    return (
+        len(text.encode("utf-8", "surrogatepass")) > max_bytes
+        or len(parts) > max_depth
+        or any(
+            len(part.encode("utf-8", "surrogatepass")) > max_component_bytes
+            for part in parts
+        )
+    )
+
+
+def bundle_text_for_warning(text: str, limit: int = 200) -> str:
+    """Return bundle text fit to echo in a warning: neutralized and bounded."""
+    shown = text.translate(_WARNING_UNSAFE_CHARACTERS)
+    return shown if len(shown) <= limit else f"{shown[: limit - 3]}..."
+
+
 def skipped_members_warning(names: list[str]) -> str:
-    """Return the bounded import warning naming the members left out."""
-    shown = ", ".join(names[:3]).translate(dict.fromkeys(range(32), "?"))
-    shown = shown if len(shown) <= 300 else f"{shown[:297]}..."
+    """Return the bounded warning naming the members extraction left out."""
+    shown = bundle_text_for_warning(", ".join(names[:3]), limit=300)
     more = f" and {len(names) - 3} more" if len(names) > 3 else ""
     return f"Skipped bundle file(s) with a reserved Windows name: {shown}{more}"

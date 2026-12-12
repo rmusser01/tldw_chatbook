@@ -348,13 +348,15 @@ class LocalChatbookService:
 
     @content_call(_content_sources)
     async def preview_chatbook(self, chatbook_file_path: str | Path) -> dict[str, Any]:
+        warnings: list[str] = []
         manifest, error = ChatbookImporter(self.db_paths).preview_chatbook(
-            Path(chatbook_file_path)
+            Path(chatbook_file_path), warnings
         )
         return {
             "success": error is None,
             "message": error,
             "manifest": manifest.to_dict() if manifest is not None else None,
+            "warnings": warnings,
         }
 
     @content_call(_content_sources)

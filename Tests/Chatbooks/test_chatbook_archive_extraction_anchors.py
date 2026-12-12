@@ -245,8 +245,10 @@ def _dest_db_paths(tmp_path: Path) -> dict[str, str]:
     }
 
 
-def _bundle_with_member(path: Path, member: str, *, raw: bool = False) -> None:
-    """A valid empty-manifest bundle plus one extra member.
+def _bundle_with_member(
+    path: Path, member: str, *, raw: bool = False, also: tuple[str, ...] = ()
+) -> None:
+    """A valid empty-manifest bundle plus one extra member (and ``also``).
 
     ``raw`` stores the name byte for byte: ``ZipInfo(name)`` would cut it at
     NUL and, on Windows, turn ``\\`` into ``/`` before writing.
@@ -260,6 +262,8 @@ def _bundle_with_member(path: Path, member: str, *, raw: bool = False) -> None:
     with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as archive:
         archive.writestr("manifest.json", json.dumps(manifest))
         archive.writestr(info, b"payload written by a crafted member")
+        for extra in also:
+            archive.writestr(extra, b"another member")
 
 
 # --- P1: member names ---------------------------------------------------------
@@ -303,7 +307,9 @@ def _member_for(template: str, importer: ChatbookImporter) -> str:
     return template.replace("{L}", _unused_drive_letter(Path(importer.temp_dir).drive))
 
 
-def _assert_refused_before_any_write(importer, bundle, monkeypatch) -> None:
+def _assert_refused_before_any_write(
+    importer, bundle, monkeypatch, refusal: str = "Unsafe archive member path"
+) -> None:
     temp_root = Path(importer.temp_dir)
     before = sorted(os.listdir(temp_root))
     attempts = _guard_writes(monkeypatch, temp_root)
@@ -316,10 +322,10 @@ def _assert_refused_before_any_write(importer, bundle, monkeypatch) -> None:
     # the other drive (``Q:dir``).
     assert attempts == []
     assert manifest is None
-    assert preview_error is not None and "Unsafe archive member path" in preview_error
+    assert preview_error is not None and refusal in preview_error
     assert ok is False
-    assert "Unsafe archive member path" in message, message
-    with pytest.raises(ValueError, match="Unsafe archive member path"):
+    assert refusal in message, message
+    with pytest.raises(ValueError, match=refusal):
         importer._preflight_archive(bundle)
     assert sorted(os.listdir(temp_root)) == before
 
@@ -340,16 +346,17 @@ def test_a_crafted_member_name_is_refused_by_preview_and_import_before_any_write
 @pytest.mark.parametrize(
     "raw_name",
     [
-        pytest.param("content/a\\b", id="backslash"),
         pytest.param("content/a\x00evil", id="nul-byte"),
+        pytest.param("..\\x", id="backslash-parent"),
+        pytest.param("a\\..\\..\\x", id="backslash-parent-mid-path"),
     ],
 )
-def test_a_raw_member_name_is_judged_before_zipfile_normalizes_it(
+def test_a_raw_member_name_is_judged_by_its_stored_name(
     tmp_path, monkeypatch, raw_name
 ):
-    """``ZipInfo`` cuts a name at NUL everywhere and turns ``\\`` into ``/``
-    on Windows, so ``filename`` alone let ``a\\b`` import on Windows while
-    Linux refused it. The stored name decides on every platform."""
+    """``ZipInfo`` cuts a name at NUL, and reads ``\\`` as ``/`` only on
+    Windows. The stored name decides, with ``\\`` a separator everywhere, so
+    ``..\\x`` is ``../x`` on every platform."""
     importer = ChatbookImporter(_dest_db_paths(tmp_path))
     bundle = tmp_path / "raw.zip"
     _bundle_with_member(bundle, raw_name, raw=True)
@@ -358,12 +365,95 @@ def test_a_raw_member_name_is_judged_before_zipfile_normalizes_it(
     _assert_refused_before_any_write(importer, bundle, monkeypatch)
 
 
+def test_backslash_and_slash_names_of_one_path_are_refused_as_duplicates(
+    tmp_path, monkeypatch
+):
+    """``a\\b`` and ``a/b`` are one path on Windows, so they must collide
+    everywhere rather than extract as two files on Linux."""
+    importer = ChatbookImporter(_dest_db_paths(tmp_path))
+    bundle = tmp_path / "duplicate.zip"
+    # One write session: appending rewrites the central directory from
+    # ``ZipInfo.filename``, which Windows has already turned into ``a/b``.
+    _bundle_with_member(bundle, "content/a\\b", raw=True, also=("content/a/b",))
+    with zipfile.ZipFile(bundle) as archive:
+        stored = [member.orig_filename for member in archive.infolist()]
+    assert {"content/a\\b", "content/a/b"} <= set(stored), stored
+    _assert_refused_before_any_write(
+        importer, bundle, monkeypatch, "Unsafe or duplicate archive member path"
+    )
+
+
+def _rezip_with_backslashes(source: Path, target: Path) -> None:
+    """Re-zip every member with ``\\`` separators, as Windows PowerShell's
+    ``Compress-Archive`` stores them."""
+    with zipfile.ZipFile(source) as original:
+        with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as rezipped:
+            for member in original.infolist():
+                info = zipfile.ZipInfo(member.filename.replace("/", "\\"))
+                info.filename = member.filename.replace("/", "\\")
+                info.external_attr = member.external_attr
+                rezipped.writestr(info, original.read(member))
+
+
+def test_a_real_export_rezipped_with_backslashes_previews_and_imports(tmp_path):
+    """A chatbook unzipped, edited and re-zipped with Windows' own tool stores
+    ``content\\notes\\x.md``. It opens on every platform."""
+    source = _db_trio(tmp_path / "source", "anchors-backslash")
+    title = "Backslash zipped"
+    note_id = _add_note(source["chachanotes_db"], title, [])
+    export = _export(source, {ContentType.NOTE: [note_id]}, tmp_path / "real.zip")
+    bundle = tmp_path / "rezipped.zip"
+    _rezip_with_backslashes(export, bundle)
+    with zipfile.ZipFile(bundle) as archive:
+        stored = [member.orig_filename for member in archive.infolist()]
+    assert any(name.startswith("content\\notes\\") for name in stored), stored
+
+    db_paths = _dest_db_paths(tmp_path)
+    importer = ChatbookImporter(db_paths)
+    manifest, error = importer.preview_chatbook(bundle)
+    assert error is None and manifest is not None
+    status = ImportStatus()
+    ok, message = importer.import_chatbook(bundle, import_status=status)
+    assert ok is True, message
+    assert (status.errors, status.warnings) == ([], [])
+    assert _note_titles(db_paths) == [title]
+
+
+def test_the_conflict_scan_reads_a_backslash_named_member(tmp_path):
+    """The scan reads a conversation's name from its member by the manifest
+    path: a member stored as ``content\\conversations\\...`` must be found."""
+    stamp = datetime(2026, 12, 12, 12, 0, tzinfo=timezone.utc)
+    item = ContentItemFactory.create(
+        ContentType.CONVERSATION,
+        item_id="c1",
+        title="Conv A",
+        created_at=stamp,
+        updated_at=stamp,
+        file_path="content/conversations/conversation_c1.json",
+    )
+    manifest = ManifestFactory.create(
+        name="Scan", content_items=[item], version=ChatbookVersion.V1
+    )
+    bundle = tmp_path / "scan.zip"
+    stored = "content\\conversations\\conversation_c1.json"
+    with zipfile.ZipFile(bundle, "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("manifest.json", json.dumps(manifest.to_dict()))
+        info = zipfile.ZipInfo(stored)
+        info.filename = stored
+        archive.writestr(info, json.dumps({"name": "Conv A"}))
+    importer = ChatbookImporter(_dest_db_paths(tmp_path))
+    with zipfile.ZipFile(bundle) as archive:
+        parsed, _data = importer._preflight_archive(archive)
+        keys = importer._scan_conflict_keys(archive, parsed)
+    assert keys[ContentType.CONVERSATION] == [("Conv A", "Conv A")]
+
+
 @pytest.mark.parametrize("member", _LEFT_OUT_MEMBERS)
 def test_an_unwritable_member_is_left_out_and_the_bundle_still_opens(
     tmp_path, monkeypatch, member
 ):
     """Preview and import open the bundle, never write or touch the device
-    name, and the import says which file it left out."""
+    name, and both say which file is left out."""
     importer = ChatbookImporter(_dest_db_paths(tmp_path))
     bundle = tmp_path / "device.zip"
     _bundle_with_member(bundle, member)
@@ -372,16 +462,17 @@ def test_an_unwritable_member_is_left_out_and_the_bundle_still_opens(
     attempts = _guard_writes(monkeypatch, temp_root)
     device_calls = _record_device_calls(monkeypatch)
 
-    manifest, preview_error = importer.preview_chatbook(bundle)
+    preview_warnings: list[str] = []
+    manifest, preview_error = importer.preview_chatbook(bundle, preview_warnings)
     status = ImportStatus()
     importer.import_chatbook(bundle, import_status=status)
 
     assert (attempts, device_calls) == ([], [])
     assert preview_error is None and manifest is not None
     shown = member.replace("\x07", "?")
-    assert status.warnings[:1] == [
-        f"Skipped bundle file(s) with a reserved Windows name: {shown}"
-    ]
+    expected = f"Skipped bundle file(s) with a reserved Windows name: {shown}"
+    assert preview_warnings == [expected]
+    assert status.warnings[:1] == [expected]
     assert sorted(os.listdir(temp_root)) == before
 
 
@@ -540,6 +631,58 @@ def test_a_unc_attachment_is_refused_without_any_path_call(tmp_path, monkeypatch
     assert any(
         "Skipped attachment outside chatbook archive" in w for w in status.warnings
     )
+    dest = CharactersRAGDB(db_paths["ChaChaNotes"], "anchors-check")
+    conversation = dest.get_conversation_by_name("Anchored Attachments")[0]
+    imported = dest.get_messages_for_conversation(conversation["id"])[0]
+    assert imported["image_data"] == PNG_LEGACY
+    rows = dest.get_attachments_for_messages([str(imported["id"])]).get(
+        str(imported["id"]), []
+    )
+    assert [(row["position"], row["data"]) for row in rows] == [(2, PNG_POS2)]
+
+
+_LIMIT = "zz-limit"
+
+
+@pytest.mark.parametrize(
+    "file_value",
+    [
+        pytest.param(
+            f"content/conversations/attachments/{_LIMIT}{'a' * 250}.png",
+            id="component-over-255-bytes",
+        ),
+        pytest.param(
+            "content/" + "/".join([f"{_LIMIT}{'b' * 92}"] * 11) + "/x.png",
+            id="path-over-1024-bytes",
+        ),
+        pytest.param(
+            "content/" + "/".join([_LIMIT] * 32) + "/x.png", id="deeper-than-32"
+        ),
+    ],
+)
+def test_an_attachment_path_past_the_member_limits_is_skipped_by_name(
+    tmp_path, monkeypatch, file_value
+):
+    """No archive member is that long or deep, so no such file was
+    extracted. On Linux ``is_file()`` raised ENAMETOOLONG, which failed the
+    conversation with an error naming the profile path; here the attachment
+    is skipped before any path call (on Windows it used to read as missing)
+    and the rest of the conversation imports."""
+    tampered = _tamper_attachment(
+        _image_bundle(tmp_path), tmp_path / "t.zip", 1, file_value
+    )
+    db_paths = _dest_db_paths(tmp_path)
+    calls = _record_path_calls(monkeypatch, lambda text: _LIMIT in text)
+
+    status = ImportStatus()
+    ok, message = ChatbookImporter(db_paths).import_chatbook(
+        tampered, import_status=status
+    )
+
+    assert calls == []
+    assert ok is True, message
+    shown = file_value if len(file_value) <= 200 else f"{file_value[:197]}..."
+    assert f"Skipped attachment outside chatbook archive: {shown}" in status.warnings
     dest = CharactersRAGDB(db_paths["ChaChaNotes"], "anchors-check")
     conversation = dest.get_conversation_by_name("Anchored Attachments")[0]
     imported = dest.get_messages_for_conversation(conversation["id"])[0]
@@ -746,7 +889,7 @@ def test_a_device_named_manifest_path_is_refused_before_any_path_call(
     base.mkdir()
     with monkeypatch.context() as patch:
         calls = _record_device_calls(patch)
-        with pytest.raises(ValueError, match="names a reserved file"):
+        with pytest.raises(ValueError, match="cannot name a device"):
             ChatbookImporter._safe_manifest_relative_path(base, relative)
     assert calls == []
 
@@ -838,3 +981,95 @@ def test_a_note_titled_with_a_device_name_exports_under_its_id_and_round_trips(
     assert ok is True, message
     assert (status.errors, status.warnings) == ([], [])
     assert _note_titles(db_paths) == sorted(titles)
+
+
+# --- Echoed bundle text (TASK-46458 review pass 2) ----------------------------
+
+
+@pytest.mark.parametrize(
+    ("relative", "warning"),
+    [
+        pytest.param(
+            "content/conversations/attachments/bell\x07.png",
+            "Skipped attachment outside chatbook archive: "
+            "content/conversations/attachments/bell?.png",
+            id="control-character",
+        ),
+        pytest.param(
+            "content/conversations/attachments/x\u202egnp.exe",
+            "Attachment file missing from chatbook: "
+            "content/conversations/attachments/x?gnp.exe",
+            id="bidi-override",
+        ),
+    ],
+)
+def test_an_echoed_attachment_path_shows_controls_and_bidi_marks_as_question_marks(
+    tmp_path, relative, warning
+):
+    extract_dir = tmp_path / "extract"
+    extract_dir.mkdir()
+    status = ImportStatus()
+    ChatbookImporter._load_message_attachments(
+        extract_dir, {"attachments": [{"file": relative, "position": 1}]}, status
+    )
+    assert status.warnings == [warning]
+
+
+def test_a_missing_note_path_is_echoed_with_bidi_marks_neutralized(tmp_path):
+    """A missing note is reported by its bundle path, never the profile
+    path it was joined to, and a bidi override shows as ``?``."""
+    db_paths = _dest_db_paths(tmp_path)
+    bundle = tmp_path / "notes.zip"
+    _note_bundle(bundle, "content/notes/\u202edm.txt\u2066.md")
+    status = ImportStatus()
+    ok, message = ChatbookImporter(db_paths).import_chatbook(
+        bundle, import_status=status
+    )
+    assert ok is True, message
+    assert "Note file not found: content/notes/?dm.txt?.md" in status.warnings
+    assert not any("\u202e" in text or "\u2066" in text for text in status.warnings)
+
+
+@pytest.mark.asyncio
+async def test_the_import_wizard_lists_the_preview_warnings_as_plain_text(
+    monkeypatch,
+):
+    """The preview step shows the files an import will leave out, before the
+    import; a member name holding markup is shown, not parsed."""
+    from Tests.Chatbooks.test_chatbook_wizard_blocking_work_off_event_loop import (
+        _FakeWizard,
+        _StepHost,
+    )
+    from tldw_chatbook.Chatbooks.chatbook_models import ChatbookManifest
+    from tldw_chatbook.UI.Wizards import ChatbookImportWizard as wizard_module
+    from tldw_chatbook.UI.Wizards.BaseWizard import WizardStepConfig
+    from textual.widgets import Static
+
+    warning = "Skipped bundle file(s) with a reserved Windows name: content/[/]NUL"
+
+    class _Importer:
+        def __init__(self, db_paths):
+            pass
+
+        def preview_chatbook(self, path, warnings=None):
+            warnings.append(warning)
+            manifest = ChatbookManifest(
+                version=ChatbookVersion.V1, name="Bundle", description="d"
+            )
+            return manifest, None
+
+    monkeypatch.setattr(wizard_module, "ChatbookImporter", _Importer)
+    monkeypatch.setattr(wizard_module, "get_chatbook_database_paths", lambda: {})
+    step = wizard_module.PreviewValidationStep(
+        wizard=_FakeWizard(**{"file-selection": {"file_path": "b.zip"}}),
+        config=WizardStepConfig(id="preview-validation", title="P", step_number=2),
+    )
+    step.run_worker = lambda work, **kwargs: None  # type: ignore[method-assign]
+    async with _StepHost(step).run_test(size=(120, 60)) as pilot:
+        await step._load_and_validate_chatbook()
+        await pilot.pause()
+        shown = [
+            str(item.render())
+            for item in step.query("#validation-list Static").results(Static)
+        ]
+    assert f"⚠️ {warning}" in shown, shown

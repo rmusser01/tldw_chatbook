@@ -189,7 +189,7 @@ async def test_preview_runs_off_the_event_loop(monkeypatch, to_thread_calls):
         def __init__(self, db_paths):
             pass
 
-        def preview_chatbook(self, path):
+        def preview_chatbook(self, path, warnings=None):
             threads["preview"] = threading.get_ident()
             return _empty_manifest(), None
 
