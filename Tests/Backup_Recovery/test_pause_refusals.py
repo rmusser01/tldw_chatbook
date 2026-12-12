@@ -184,7 +184,7 @@ def test_the_timeout_copy_is_unchanged():
         (
             "speech_model_in_use",
             "A meeting is still transcribing; run Backup after it ends.",
-            "speech model that is still in use",
+            "could not pause a speech model in use",
         ),
     ],
 )
@@ -206,16 +206,29 @@ def test_the_service_keeps_the_refusal_and_its_detail(tmp_path, code, detail, co
     assert "could not pause background work in time" not in issue_message(code)
 
 
-def test_unsaved_work_detail_names_each_label_once() -> None:
+def test_unsaved_work_detail_names_only_save_or_discard_work_as_unsaved() -> None:
     from tldw_chatbook.Backup_Recovery.runtime_maintenance import unsaved_work_detail
     from tldw_chatbook.Backup_Recovery.unsaved_editors import UnsavedEditor
 
     issues = (
-        UnsavedEditor("Console composer", "draft"),
-        UnsavedEditor("Notes", "edit"),
-        UnsavedEditor("Console composer", "attachment"),
+        UnsavedEditor("Console drafts and attachments", "needs-user-save-discard"),
+        UnsavedEditor("Console composer", "needs-user-save-discard"),
+        # The RAG participant spells the same reason with underscores.
+        UnsavedEditor("RAG definitions", "needs_user_save_discard"),
+        UnsavedEditor("Console composer", "needs-user-save-discard"),
+        # A probe that raised, or an unqualified source: maybe nothing to save.
+        UnsavedEditor("Editor", "unknown-editor-state"),
+        UnsavedEditor("Library prompts", "unknown"),
+        UnsavedEditor("RAG definitions", "alternate_source_unqualified"),
         "unlabelled",
     )
-    assert unsaved_work_detail(issues) == "Unsaved work: Console composer, Notes."
+    assert unsaved_work_detail(issues) == (
+        "Unsaved work: Console drafts and attachments, Console composer, "
+        "RAG definitions. Could not check for unsaved work in: Editor, "
+        "Library prompts."
+    )
+    assert unsaved_work_detail((UnsavedEditor("Console", "unknown-editor-state"),)) == (
+        "Could not check for unsaved work in: Console."
+    )
     # Nothing to name: no detail, so the issue copy stands alone.
     assert unsaved_work_detail(("unlabelled",)) == ""

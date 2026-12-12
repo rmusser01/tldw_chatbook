@@ -105,12 +105,31 @@ def _app_hook(app, prefix):
     return _bind(app, "app", "TldwCli", prefix)
 
 
+#: Probe reasons that mean the user can save or discard something; both
+#: spellings are in use (unsaved_editors, rag_definition_participant).
+_SAVE_DISCARD_REASONS = frozenset({"needs-user-save-discard", "needs_user_save_discard"})
+
+
 def unsaved_work_detail(issues) -> str:
-    """Name the unsaved work for the user (TASK-43700); labels are app-owned."""
-    labels = dict.fromkeys(
-        label for i in issues if isinstance(label := getattr(i, "label", None), str)
-    )
-    return "Unsaved work: " + ", ".join(labels) + "." if labels else ""
+    """Name what kept the app from pausing (TASK-43700); labels are app-owned.
+
+    Only a save-or-discard reason is unsaved work. Any other reason (an owner
+    whose state is unknown, an unqualified RAG source) may hold nothing to
+    save, so it is named as not checked instead.
+    """
+    unsaved, unchecked = {}, {}
+    for issue in issues:
+        label = getattr(issue, "label", None)
+        if isinstance(label, str):
+            reason = getattr(issue, "reason", None)
+            (unsaved if reason in _SAVE_DISCARD_REASONS else unchecked)[label] = None
+    unchecked = [label for label in unchecked if label not in unsaved]
+    parts = []
+    if unsaved:
+        parts.append("Unsaved work: " + ", ".join(unsaved) + ".")
+    if unchecked:
+        parts.append("Could not check for unsaved work in: " + ", ".join(unchecked) + ".")
+    return " ".join(parts)
 
 
 def _unsaved_refusal(issues):

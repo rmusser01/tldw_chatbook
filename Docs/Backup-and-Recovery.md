@@ -42,11 +42,14 @@ establish that a particular selection can be captured or restored.
 
 A backup fails, as **Failed: capturing**, while a screen holds unsaved work or
 work whose state cannot be told yet, such as a save still running or an open
-dialog with fields. The status names it ("Unsaved work: Console composer.") and
-asks you to save or discard it; text dictation just put into the Console
-composer counts too. It does not wait for the pause deadline, and the backup is
-not tried again: save or discard the work, or close the dialog, and start a new
-backup. Settings counts an unsaved edit in any of its categories, shown or not.
+dialog with fields. The status names the unsaved work and asks you to save or
+discard it. A Console draft, including text dictation just put into the
+composer, reads "Unsaved work: Console drafts and attachments, Console
+composer." A screen whose state Chatbook could not check is named on its own
+("Could not check for unsaved work in: Console."). It does not wait for the
+pause deadline, and the backup is not tried again: save or discard the work, or
+close the dialog, and start a new backup. Settings counts an unsaved edit in any
+of its categories, shown or not.
 
 A backup also fails when a speech model is still in use, and the status says
 what holds it and when to run Backup ("A meeting is still transcribing; run

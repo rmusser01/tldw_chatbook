@@ -40,9 +40,8 @@ HANDS_FREE_SPEECH_MODEL_IN_USE = "Hands-free voice is running; run Backup after 
 #: TASK-43700: hands-free ended, but its child was never confirmed gone, so the
 #: model lease stays held for the life of the process; only a restart frees it.
 HANDS_FREE_SPEECH_MODEL_STRANDED = (
-    "Hands-free voice has ended, but Chatbook could not confirm its voice "
-    "process stopped, so the speech model stays in use. Restart Chatbook, "
-    "then run Backup."
+    "Hands-free voice ended, but its voice process was not confirmed stopped. "
+    "Restart Chatbook, then run Backup."
 )
 
 
