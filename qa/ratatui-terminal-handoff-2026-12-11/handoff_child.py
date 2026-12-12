@@ -158,6 +158,8 @@ class HandoffMixin:
             "after_refresh_while_hidden": self._after_refresh_while_hidden,
             "max_gap_ms": round(self._max_gap_ms, 1),
             "rss_mb": _rss_mb(),
+            # Which widget has the keyboard: lets a driver find a control by Tab.
+            "focus": getattr(getattr(self, "focused", None), "id", None),
         }
 
     def _watchdog(self) -> None:

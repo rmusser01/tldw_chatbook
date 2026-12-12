@@ -1,0 +1,111 @@
+{
+  "label": "idle-2",
+  "scenario": "idle",
+  "guard": "both",
+  "quit_mode": "resume",
+  "child": "full-app",
+  "boot_to_shell_ms": 35178.7,
+  "hello": {
+    "boot_ms": 35093.5038,
+    "guard": "both",
+    "quit_mode": "resume",
+    "textual": "8.2.8",
+    "driver": "WindowsResizeDriver/WindowsDriver",
+    "app": "HandoffTldwCli",
+    "pid": 29636
+  },
+  "shell": "ratatui",
+  "console_modes": {
+    "orig_in": 503,
+    "orig_out": 7,
+    "raw_in": 152,
+    "raw_out": 7
+  },
+  "machine_cpu_percent_at_boot": 78.2,
+  "first_show": {
+    "internal_ms": 1983.2027,
+    "resume_ms": 1628.5731,
+    "observed_ms": 2245.2,
+    "size": [
+      120,
+      40
+    ]
+  },
+  "warmup_send": {
+    "enter_to_request_ms": 4163.2,
+    "stream": true,
+    "tools": [],
+    "messages": 2
+  },
+  "warmup_done_to_last_line_ms": 4597.0,
+  "idle": {
+    "visible": {
+      "seconds": 20.0,
+      "app_cpu_seconds": 3.67,
+      "machine_cpu_percent": 74.0,
+      "app": {
+        "records": 76,
+        "seconds": 19.65,
+        "ticks": 375,
+        "max_report_gap_ms": 700.3,
+        "writes_held_back": 0,
+        "after_refresh_callbacks": 0,
+        "rss_mb": 465.7
+      }
+    },
+    "hidden": {
+      "seconds": 20.0,
+      "app_cpu_seconds": 0.89,
+      "machine_cpu_percent": 74.3,
+      "app": {
+        "records": 80,
+        "seconds": 19.75,
+        "ticks": 395,
+        "max_report_gap_ms": 267.2,
+        "writes_held_back": 0,
+        "after_refresh_callbacks": 395,
+        "rss_mb": 465.8
+      }
+    },
+    "visible_again": {
+      "seconds": 20.0,
+      "app_cpu_seconds": 0.92,
+      "machine_cpu_percent": 68.9,
+      "app": {
+        "records": 80,
+        "seconds": 19.85,
+        "ticks": 395,
+        "max_report_gap_ms": 349.3,
+        "writes_held_back": 0,
+        "after_refresh_callbacks": 0,
+        "rss_mb": 465.8
+      }
+    }
+  },
+  "hide_before_quit": {
+    "internal_ms": 106.2693,
+    "suspend_ms": 102.3476,
+    "observed_ms": 111.4804
+  },
+  "exit": {
+    "shell_alive_after": false,
+    "shell_exit_status": 0,
+    "shell_code_logged": 0,
+    "child_code": 0,
+    "modes_after_child_exit": [
+      152,
+      7
+    ],
+    "final_modes": [
+      503,
+      7
+    ],
+    "final_modes_equal_original": true,
+    "child_exit_logged": true,
+    "child_process_left_running": false
+  },
+  "bytes_out": 235841,
+  "pyte_feed_errors": 0,
+  "shell_ticks_stopped_records": 2,
+  "shell_max_tick_gap_ms": 2332.6868
+}

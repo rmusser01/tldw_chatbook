@@ -21,7 +21,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 SPIKE = Path(__file__).resolve().parent
-sys.path.insert(0, str(SPIKE.parent))
+sys.path.insert(0, str(SPIKE.parents[1]))  # the repository root
 sys.path.insert(0, str(SPIKE))
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--profile", type=Path, required=True)

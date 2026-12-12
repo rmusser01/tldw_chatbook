@@ -7,11 +7,14 @@ it back and forth, with the Textual process still running while hidden?
 
 Answer on Windows: yes, if the held `App.suspend()` is guarded (see
 `handoff_child.py::_hold_hidden`). Without the guard the Textual app freezes.
+The real application kept a streamed reply and a pending approval going while
+hidden ([below](#the-full-application-with-a-live-turn)).
 
 Environment: Windows 10 19045, Python 3.12.10, Textual 8.2.8, Rust 1.100.1,
 ratatui 0.30.2, crossterm 0.29.0, driven through a pseudo-terminal
 (pywinpty 3.1.2, pyte 0.8.2). Other work kept the machine at 48 to 99% CPU.
-The Chatbook application itself was never started.
+The runs in the next two sections never started the Chatbook application; the
+[section after them](#the-full-application-with-a-live-turn) does.
 
 ## Times per action
 
@@ -59,9 +62,82 @@ Two things to know when reading `results/`:
   ratatui runs examined, and one of two stand-in A/B runs had a 0.95 s return
   at another point. The cause was not found.
 
+## The full application with a live turn
+
+The real `TldwCli`, started through the app's own `python -m tldw_chatbook.app`
+entry with the handoff mixin on top (`child_full.py`), under the ratatui shell,
+in a pseudo-terminal of 120 by 40. Each run used a new private profile. The
+provider was a loopback stand-in for a llama.cpp server (`stub_provider.py`)
+that streams 400 words at 20 a second. `dev` at 647f3e6484, both guards on.
+Other work kept the machine at 51 to 84% CPU.
+
+### Times per action
+
+| Action | Time | Runs |
+| --- | --- | --- |
+| Shell to app visible, while a reply streams | median 102 ms (71 to 204) | 8 switches in `stream-1`, `stream-2` |
+| App to shell visible, while a reply streams | median 126 ms (43 to 388) | 9 switches, same runs |
+| App to shell visible, no reply streaming | median 133 ms (64 to 350) | 16 switches, all runs |
+| Shell to app visible after the reply ended hidden | 62 to 103 ms; the reply's last line was on screen 154 to 529 ms after the key | `hidden-1`, `hidden-2`, `stream-2` |
+| Shell to app visible with an approval waiting | 95 to 356 ms; the card was on screen 162 to 471 ms after the key | `card-1`, `approve-1`, `approve-2` |
+| First show after the hidden start | 1.4 to 4.2 s (median 2.3 s) | 14 runs |
+| Launch until the shell draws, new profile | 30 to 45 s (median 37 s); 79 s the first time in a new environment | 11 runs |
+| Launch until the shell draws, existing profile | 28.4 s, 28.6 s | `boot2-1`, `boot2-2` |
+
+The launch time is the application's own start, before the handoff does
+anything: 11 to 17 s to import it and load configuration, then 14 to 28 s
+until it is mounted (22 s and 52 s in the first run). The plain application
+was not timed under the same load,
+so these runs do not say whether the shell adds to it. The first show is slow
+because the Console is drawn for the first time then.
+
+### What the runs show
+
+| Run | What happened |
+| --- | --- |
+| `visible-1`, `visible-2` | Control: the app stayed on screen for the whole reply. It used 13.0 and 11.7 CPU-seconds, and its 250 ms report was up to 723 ms late. |
+| `hidden-1`, `hidden-2` | The app was hidden for the whole reply and for 2.7 s after it. It used 7.6 and 8.3 CPU-seconds; its report was at most 307 ms apart. On return the whole reply was there. |
+| `stream-1`, `stream-2` | The app came and went while the reply streamed (5 and 3 round trips). In `stream-2` the reply then ended while hidden. 12.9 and 12.7 CPU-seconds. |
+| `approve-2` | The user left for the shell before the tool call arrived. The approval waited 30 s with the app hidden and the run did not move on. After the return the card was on screen; Alt+A, Tab, Tab, Enter allowed the call, the provider received the tool result 1.4 s later, and the note was in the profile's database. |
+| `approve-1` | Same, up to the card (30 s waiting, card on screen 471 ms after the key). The driver then looked for the wrong button id and stopped; that is a fault in `live_turn.py`, fixed before `approve-2`. |
+| `card-1` | The card was raised with the app on screen, the app was hidden for 5 s, and the session was then quit from the shell with the approval still waiting. Both programs exited with code 0. |
+| `idle-1`, `idle-2` | No turn running, 20 s each: 0.7 to 1.2 CPU-seconds on screen and 0.9 to 1.1 hidden, plus one 3.7 on screen right after the warm-up turn. |
+| `look-1`, `boot2-1`, `boot2-2` | One short turn with no handoff during it; the last two on a profile an earlier run had made. |
+
+In every streamed run the provider's whole reply (1,909 characters, last line
+included) was saved in the profile's database, the final screen showed its
+last line and no "Streaming" status, and both programs exited with code 0
+with the console modes restored.
+
+What this adds to the findings above:
+
+- **A turn does not need the Textual UI on screen.** The reply was read to
+  its end and saved while hidden, and an approval raised while hidden was
+  still waiting 30 s later.
+- **Hiding the UI removed about a third of the turn's CPU cost, not most of
+  it.** About 12 to 13 CPU-seconds on screen against about 8 hidden, for the
+  same 20 s reply; idle is about 1. The hidden runs had less other load (51
+  to 54% against 61 to 64%), and two runs a side is a small sample.
+- **Nothing was drawn while hidden.** With both guards no write was even
+  attempted in any hidden stretch.
+- **The shell knows nothing about a waiting approval.** The spike shell shows
+  no sign of one; the user finds the card only on return.
+
+The stand-in paces the reply itself, so these runs cannot show whether a
+hidden app reads a provider faster or slower. The CPU figures cover the time
+from typing the prompt to the provider's last word, so they include the send
+(1.6 to 6.0 s from Enter to the provider's request, on screen in every run).
+
 ## Not tested
 
-- The full application with a live streaming turn across a hide.
+- A real provider, more than one tool call in a turn, several chats or agents
+  at once, voice, and a hide longer than 30 s during a turn.
+- A finite approval timeout. The default (`[mcp] approval_timeout_seconds = 0`)
+  waits for ever, and the runs used it. The User Guide says a finite timeout
+  counts only while its card can be answered; whether a hidden app counts as
+  that was not run.
+- A user who is on another Textual screen than Console when leaving for the
+  shell.
 - Linux and macOS. `shell-rs` reads console modes through `kernel32` for its log.
 - Mouse. The pseudo-terminal on this Windows build delivered typed mouse
   reports as key presses, so the `mouse_while_*` fields say nothing about real
@@ -78,9 +154,13 @@ Two things to know when reading `results/`:
 | `handoff_child.py` | The Textual side: suspend, hold, resume, guards, counters. A mixin. |
 | `child_min.py` | Minimal Textual app using the mixin. |
 | `child_prod.py` | Production `TextualAppGuards`, full app CSS and `LogsScreen` in a private profile, isolated as `qa/windows-terminal-resize-2026-10-28/native_probe.py` is. |
+| `child_full.py` | The real application in a private profile, with the mixin added. Refuses to start if any profile path resolves outside that profile. |
+| `stub_provider.py` | Loopback stand-in for a llama.cpp server: a paced streamed reply, or one tool call. Logs every request. |
+| `live_turn.py` | Drives `child_full.py` through a streamed turn or an approval, on top of `harness_conpty.py`. |
+| `collect_live.py` | Copies a live run's summary into `results/` without local paths. |
 | `harness_conpty.py` | Drives everything under a Windows pseudo-terminal and measures. |
 | `summarize.py` | Prints one result file compactly. |
-| `results/*.json` | One summary per run. Local paths are replaced by `<repo>`, `<spike>`, `<scratch>` and `<private-profiles>`. Raw per-run logs were not kept. |
+| `results/*.json` | One summary per run; the full-application runs are `live-*.json`. Local paths are replaced. Raw per-run logs and screens were not kept. |
 
 ## Run it
 
@@ -117,3 +197,17 @@ C:\path\to\hvenv\Scripts\python.exe qa\ratatui-terminal-handoff-2026-12-11\harne
 - For `child_prod.py` add `--child prod-parts --child-args "<abs path>\child_prod.py|--profile|<private profile dir>" --real-marker "Application logs" --boot-timeout 180`.
   The profile directory must sit under an owned private parent, not `%TEMP%`.
   Delete it afterwards.
+
+The full application needs the project environment of this checkout (an
+editable install of another checkout would run that checkout's code in the
+app's worker processes), and `psutil` beside `pywinpty` and `pyte`:
+
+```powershell
+C:\path\to\hvenv\Scripts\python.exe qa\ratatui-terminal-handoff-2026-12-11\live_turn.py --python .venv\Scripts\python.exe --shell-exe qa\ratatui-terminal-handoff-2026-12-11\shell-rs\target\release\shell-rs.exe --profile C:\path\to\private\profile --out C:\path\to\runs --label stream-1 --scenario stream
+```
+
+- `--scenario visible` is the control; `--scenario stream --max-cycles 0` hides
+  the app for the whole reply; `--scenario idle` runs no turn.
+- The approval run: `--scenario approval --tool-name create_note --tool-args "{\"title\":\"handoff spike\",\"content\":\"written after approval\"}" --set tools:create_note_enabled=true --tool-delay 6 --hide-first --approve`.
+- Use a new profile directory for each run, and delete it afterwards. Nothing
+  leaves the machine: the provider stand-in listens on 127.0.0.1 only.

@@ -1,0 +1,87 @@
+{
+  "label": "approve-1",
+  "scenario": "approval",
+  "guard": "both",
+  "quit_mode": "resume",
+  "child": "full-app",
+  "boot_to_shell_ms": 43758.3,
+  "hello": {
+    "boot_ms": 43395.1098,
+    "guard": "both",
+    "quit_mode": "resume",
+    "textual": "8.2.8",
+    "driver": "WindowsResizeDriver/WindowsDriver",
+    "app": "HandoffTldwCli",
+    "pid": 23852
+  },
+  "shell": "ratatui",
+  "console_modes": {
+    "orig_in": 503,
+    "orig_out": 7,
+    "raw_in": 152,
+    "raw_out": 7
+  },
+  "machine_cpu_percent_at_boot": 75.3,
+  "first_show": {
+    "internal_ms": 1908.6007,
+    "resume_ms": 1686.3594,
+    "observed_ms": 2203.3,
+    "size": [
+      120,
+      40
+    ]
+  },
+  "warmup_send": {
+    "enter_to_request_ms": 5740.2,
+    "stream": true,
+    "tools": [],
+    "messages": 2
+  },
+  "warmup_done_to_last_line_ms": 225.8,
+  "send": {
+    "enter_to_request_ms": 2166.2,
+    "stream": true,
+    "tools": [
+      "calculator",
+      "get_current_datetime",
+      "create_note",
+      "ask_user"
+    ],
+    "messages": 4
+  },
+  "tool_offered": true,
+  "hide": {
+    "internal_ms": 124.3377,
+    "suspend_ms": 115.5922,
+    "observed_ms": 130.9261
+  },
+  "pending_while_hidden": {
+    "seconds_since_call": 30.0,
+    "provider_requests": 2,
+    "run_still_waiting": true,
+    "app": {
+      "records": 119,
+      "seconds": 29.48,
+      "ticks": 590,
+      "max_report_gap_ms": 267.8,
+      "writes_held_back": 0,
+      "after_refresh_callbacks": 590,
+      "rss_mb": 439.6
+    }
+  },
+  "show": {
+    "internal_ms": 137.0232,
+    "resume_ms": 135.6008,
+    "observed_ms": 356.4,
+    "size": [
+      120,
+      40
+    ]
+  },
+  "return_to_card_ms": 471.3,
+  "failed": "could not reach approval-approve-all by Tab; focus went ['approval-details-open-6-0', None, 'approval-fast-approve-6-0', 'approval-fast-deny-6-0', 'approval-more-options-6', 'console-transcript-surface', 'console-native-transcript', 'console-activity-header-713bd0ff-de37-44c5-b712-467917f3720f', 'console-tool-approval-713bd0ff-de37-44c5-b712-467917f3720f', 'console-status-text', 'console-native-tab-strip', 'console-session-tab-61fd249a-b7a6-4d19-831b-24114bcbd865', 'console-close-session-tab-61fd249a-b7a6-4d19-831b-24114bcbd865', 'console-new-chat-tab', 'console-new-temporary-tab']",
+  "bytes_out": 689365,
+  "pyte_feed_errors": 0,
+  "shell_ticks_stopped_records": 1,
+  "shell_max_tick_gap_ms": 2058.048
+}

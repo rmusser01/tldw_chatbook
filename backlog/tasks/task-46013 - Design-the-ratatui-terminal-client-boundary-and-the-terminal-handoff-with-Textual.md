@@ -5,7 +5,7 @@ status: In Progress
 assignee:
 - '@claude'
 created_date: 2026-12-11 15:43
-updated_date: 2026-12-11 15:43
+updated_date: 2026-12-11 17:10
 labels:
 - architecture
 - design
@@ -32,7 +32,7 @@ This task covers the decision and its evidence only. It builds no part of the cl
 - [x] #1 A proposed ADR records the single host process, the shell as parent, the terminal handoff rules, the reuse of the existing control framing and of ADR-244's Console commands, the conditions that block deleting a Textual screen, and the alternatives rejected.
 - [x] #2 The terminal-handoff spike's code and per-run results are in the repository with local paths removed, and the ADR links them.
 - [ ] #3 The owner's answers to the ADR's five questions are recorded in the ADR.
-- [ ] #4 The handoff is verified with the full application across a streaming turn and a pending approval while Textual is hidden, and the result is recorded.
+- [x] #4 The handoff is verified with the full application across a streaming turn and a pending approval while Textual is hidden, and the result is recorded.
 - [ ] #5 The handoff is verified on Linux, and the result is recorded.
 - [ ] #6 Mouse input, paste and a kill of each process in the middle of a switch are checked in a hand-driven terminal window, and the terminal is usable afterwards.
 - [ ] #7 The owner has accepted or rejected the ADR, and its status line and README index row say which.
@@ -62,6 +62,9 @@ Progress on 2026-12-11, branch `docs/ratatui-terminal-client-adr` from `dev` 647
 - **ADR-385 drafted, status Proposed.** Its number is provisional: `dev`'s highest was 375 and open branches claimed up to 382 that day.
 - **Spike committed under `qa/ratatui-terminal-handoff-2026-12-11/`:** the ratatui shell (`shell-rs/`), the Python stand-in, the Textual mixin, both children, the pseudo-terminal harness and 18 result summaries. Local paths in the results are replaced by placeholders. The built binary and raw per-run logs are not committed.
 - **Verified, Windows 10 19045, Python 3.12.10, Textual 8.2.8, ratatui 0.30.2, under a pseudo-terminal:** no lost keys (600 of 600 per full run), console modes restored on every cycle, resize followed in both states, clean exits from either side, and a 180 s hidden hold. Shell to Textual took 17 to 25 ms and the return 120 to 121 ms (medians, production parts, 54 to 89% CPU). An unguarded held `App.suspend()` froze the event loop after 0.5 s.
-- **Not verified:** criteria 4 to 6. The spike child was a minimal app or production parts (driver adapter, CSS, `LogsScreen`), never the full application.
+- **Criterion 4, the same day:** the real `TldwCli` ran under the ratatui shell in a new private profile per run, against a loopback stand-in for a llama.cpp server (`child_full.py`, `stub_provider.py`, `live_turn.py`; 14 result summaries, `results/live-*.json`). A 20 s streamed reply survived 8 round trips to the shell (median 102 ms to the app, 126 ms to the shell) and ended while hidden; the whole reply was saved and on screen after the return. An approval raised while hidden waited 30 s, was allowed from the keyboard after the return, and its note was saved. Hidden for a whole reply, the app used about 8 CPU-seconds against about 12 on screen. Limits: Windows, a pseudo-terminal, one stand-in provider, the default approval timeout (none), 51 to 84% CPU from other work.
+- **Costs the full application showed:** the first show after the hidden start took 1.4 to 4.2 s (the Console's first paint), and the shell's first frame came 28 to 45 s after launch because the spike shell waits for the host. Both are written into ADR-385 rules 2 and 3.
+- **Fixed in passing:** `child_prod.py` put `qa/` on `sys.path` instead of the repository root after the spike moved into `qa/`.
+- **Not verified:** criteria 5 and 6.
 - **Found while drafting:** ADR-244's implementation is PR #3345, open and in conflict with `dev` that day. Its `console_remote_*` modules are the Console protocol ADR-385 reuses, so the Console slice depends on it (ADR-385, Q4).
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
