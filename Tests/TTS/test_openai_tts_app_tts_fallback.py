@@ -78,12 +78,17 @@ def test_no_placeholder_becomes_the_api_key(tmp_path, monkeypatch, placeholder):
     assert openai_backend.OpenAITTSBackend({}).api_key is None
 
 
-def test_the_shipped_default_fallback_is_a_screened_placeholder():
-    """The value the app itself ships for this key never counts as a key."""
+def test_the_shipped_default_fallback_never_becomes_the_api_key(tmp_path, monkeypatch):
+    """Whatever value the app ships for this key, saved in a real ``[app_tts]``
+    table, never becomes the key. A no-regression guard backed by mutation,
+    not a RED test: on dev the fallback was dead, so every value gave None;
+    removing the placeholder screen turns it red (review r1 replaced a check
+    of the screen set against the value it is built from)."""
     from tldw_chatbook.config import DEFAULT_APP_TTS_CONFIG
 
-    shipped = DEFAULT_APP_TTS_CONFIG["OPENAI_API_KEY_fallback"]
-    assert shipped in openai_backend.APP_TTS_FALLBACK_PLACEHOLDERS
+    _select(tmp_path, monkeypatch, _app_tts(DEFAULT_APP_TTS_CONFIG["OPENAI_API_KEY_fallback"]))
+
+    assert openai_backend.OpenAITTSBackend({}).api_key is None
 
 
 def test_the_fallback_value_is_never_logged(tmp_path, monkeypatch):

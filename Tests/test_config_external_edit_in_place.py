@@ -110,30 +110,38 @@ _PROBES = {
 }
 
 _SETTINGS = _PROFILE + r"""
-EDIT
-WAIT
-seen = [READS]
+<<EDIT>>
+<<WAIT>>
+# Every throttled stat writes a new verdict object, so the same object after
+# the reads proves none of them left the window (review r1: a stall over
+# 1.0 s at high load would otherwise let the bootstrap's own check pass
+# these cases without the rebuild's forced re-read).
+verdict = config._CONFIG_EDIT_VERDICT
+seen = [<<READS>>]
+inside = config._CONFIG_EDIT_VERDICT is verdict
 time.sleep(WINDOW)
 later = [settings(), cli()]
-report = f'seen={seen} later={later}'
+report = f'seen={seen} later={later} inside={inside}'
 print(report)
+assert inside or not <<INSIDE>>, 'not_inside_the_window (inconclusive): ' + report
 assert seen == ['edited-in-place', 'edited-in-place'], 'settings_stale: ' + report
 assert later == seen, 'settings_stale_later: ' + report
 """ + _DONE
 
 _IN_PLACE = "edit_in_place('edited-in-place')"
 _ORDERS = {
-    "settings_first": (_IN_PLACE, "time.sleep(WINDOW)", "settings(), cli()"),
-    "cli_first": (_IN_PLACE, "time.sleep(WINDOW)", "cli(), settings()"),
+    "settings_first": (_IN_PLACE, "time.sleep(WINDOW)", "settings(), cli()", False),
+    "cli_first": (_IN_PLACE, "time.sleep(WINDOW)", "cli(), settings()", False),
     # Inside the window the profile's last read opened: the bootstrap's own
     # check is not due, so only the rebuild can see that its stamp is stale.
-    "settings_inside_the_window": (_IN_PLACE, "pass", "settings(), settings()"),
+    "settings_inside_the_window": (_IN_PLACE, "pass", "settings(), settings()", True),
     # TASK-34100.5.3.2.7's other route: a new inode rebuilt settings, but
     # from the stale bootstrap, and stamped them with the new identity.
     "atomic_replace_inside_the_window": (
         "replace_atomically('edited-in-place')",
         "pass",
         "settings(), settings()",
+        True,
     ),
 }
 
@@ -231,7 +239,17 @@ def measure(read):
         os.stat, os.lstat = real_stat, real_lstat
     return counts['stat']
 
-in_window = measure(lambda: [cli() for _ in range(20)])
+for attempt in range(5):
+    cli()  # re-opens a window that lapsed, outside the measurement
+    verdict = config._CONFIG_EDIT_VERDICT
+    in_window = measure(lambda: [cli() for _ in range(20)])
+    # Every throttled stat writes a new verdict: the same object means all
+    # 20 reads stayed inside one window (review r1: a stall over 1.0 s at
+    # high load made this 1 instead of 0). A stalled attempt is retried.
+    if config._CONFIG_EDIT_VERDICT is verdict:
+        break
+else:
+    raise AssertionError('not_inside_the_window (inconclusive) after 5 attempts')
 time.sleep(WINDOW)
 first_after_window = measure(cli)
 warm_settings = measure(settings)
@@ -274,8 +292,13 @@ def test_load_settings_reads_an_in_place_edit(tmp_path, order):
     all the settings cache compared. Read first, a rebuild must also re-read
     the bootstrap rather than take its stale cache; an atomic replace, which
     did change the identity, rebuilt from that stale cache."""
-    edit, wait, reads = _ORDERS[order]
-    script = _SETTINGS.replace("EDIT", edit).replace("WAIT", wait).replace("READS", reads)
+    edit, wait, reads, inside = _ORDERS[order]
+    script = (
+        _SETTINGS.replace("<<EDIT>>", edit)
+        .replace("<<WAIT>>", wait)
+        .replace("<<READS>>", reads)
+        .replace("<<INSIDE>>", str(inside))
+    )
     _run(tmp_path, "settings", order, script=script, timeout=60)
 
 

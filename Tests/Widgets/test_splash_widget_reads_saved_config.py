@@ -86,9 +86,20 @@ def test_a_random_pick_comes_from_the_saved_active_cards(tmp_path, monkeypatch):
 
 
 def test_a_saved_card_selection_names_the_card(tmp_path, monkeypatch):
-    _profile(tmp_path, monkeypatch, SAVED.replace('card_selection = "random"', 'card_selection = "glitch"'))
+    """``neural_network`` is a registered card outside the built-in random
+    pool, so the old section read (which kept ``card_selection = "random"``)
+    could never pick it: the RED is certain, not 61 in 62 as with ``glitch``
+    (review r1)."""
+    _profile(
+        tmp_path,
+        monkeypatch,
+        SAVED.replace('card_selection = "random"', 'card_selection = "neural_network"'),
+    )
 
-    assert splash_screen.SplashScreen().card_name == "glitch"
+    assert splash_screen.SplashScreen._load_splash_config(object())["card_selection"] == (
+        "neural_network"
+    )
+    assert splash_screen.SplashScreen().card_name == "neural_network"
 
 
 @pytest.mark.parametrize("selection", ["random", "g20card"])
