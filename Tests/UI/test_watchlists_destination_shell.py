@@ -187,8 +187,15 @@ async def test_console_briefing_inspect_navigates_shell_to_exact_loaded_row():
             assert isinstance(screen, WatchlistsCollectionsScreen)
             for _ in range(200):
                 await pilot.pause(0.01)
-                pane = screen.query_one("#watchlists-artifacts-pane", ArtifactsPane)
-                table = pane.query_one("#artifacts-table", DataTable)
+                # TASK-45973: `briefings`, `scope_label` and `can_generate`
+                # are `recompose=True` on ArtifactsPane, so a poll can land
+                # while the table is being rebuilt; keep polling then.
+                panes = screen.query("#watchlists-artifacts-pane")
+                tables = panes.first().query("#artifacts-table") if panes else ()
+                if not tables:
+                    continue
+                pane = panes.first(ArtifactsPane)
+                table = tables.first(DataTable)
                 if (
                     (screen._selected_briefing or {}).get("id") == target["id"]
                     and (pane.selected_briefing or {}).get("id") == target["id"]
@@ -1892,6 +1899,26 @@ async def _wait_for_committed_scope(screen, pilot, scope) -> None:
     )
 
 
+async def _wait_for_runs_load(screen, pilot) -> None:
+    """Wait for the Runs section's own load to publish its list.
+
+    TASK-45973: switching to Runs starts `_load_runs` synchronously
+    (`_begin_runs_refresh` sets `_pending_runs_refresh_generation`). Under
+    load it can publish the database's (empty) list after a test hand-sets
+    rows, wiping the row before `select_run_by_id` finds it, so nothing is
+    selected. Reproduced by gating `list_runs` until just after the rows
+    were set.
+    """
+    for _ in range(250):
+        if (
+            screen.query("#watchlists-runs-pane")
+            and screen._pending_runs_refresh_generation is None
+        ):
+            return
+        await pilot.pause(0.02)
+    raise AssertionError("the Runs section's own load never published")
+
+
 @pytest.mark.asyncio
 async def test_tree_selection_sets_the_screen_scope():
     from tldw_chatbook.UI.Watchlists_Modules.watchlist_tree import (
@@ -1920,17 +1947,23 @@ async def test_scope_survives_a_region_toggle():
     )
 
     app = _build_test_app()
+    # TASK-45973: since #2138 (56b9cc51ad) a Read scope commits only after
+    # its first page publishes, and `_reconcile_tree_navigation` sends a
+    # scope naming a watchlist the tree does not hold back to All. The old
+    # watchlist 7 never existed, so the node passed only when the tree
+    # snapshot landed before the scope message. Scope to a real watchlist
+    # and wait for the commit before the toggle.
+    watchlist = app.watchlist_bundle_service.create("Morning AI Brief")
     host = DestinationHarness(app, "watchlists_collections")
     async with host.run_test(size=(180, 50)) as pilot:
         await pilot.pause(0.1)
         screen = host.screen_stack[-1]
-        screen.post_message(
-            TreeScopeChanged(TreeScope(kind="watchlist", watchlist_id=7))
-        )
-        await pilot.pause()
+        scope = TreeScope(kind="watchlist", watchlist_id=watchlist["id"])
+        screen.post_message(TreeScopeChanged(scope))
+        await _wait_for_committed_scope(screen, pilot, scope)
         await pilot.press("[")
         await pilot.pause()
-        assert screen.selected_scope.watchlist_id == 7, (
+        assert screen.selected_scope.watchlist_id == watchlist["id"], (
             "scope lives on the screen, so a workbench recompose must not lose it"
         )
 
@@ -2099,6 +2132,7 @@ async def test_a_running_run_poll_cannot_resurrect_a_cleared_tree_scope():
         screen = host.screen_stack[-1]
         screen.active_section = "runs"
         await pilot.pause(0.2)
+        await _wait_for_runs_load(screen, pilot)
 
         runs_pane = screen.query_one("#watchlists-runs-pane", RunsPane)
         runs_pane.runs = [_running_run_row()]
@@ -2160,6 +2194,7 @@ async def test_moving_the_tree_disarms_run_actions_selected_before_the_move():
         screen = host.screen_stack[-1]
         screen.active_section = "runs"
         await pilot.pause(0.2)
+        await _wait_for_runs_load(screen, pilot)
 
         runs_pane = screen.query_one("#watchlists-runs-pane", RunsPane)
         runs_pane.runs = [_running_run_row()]
@@ -2218,10 +2253,7 @@ async def test_rerun_busy_state_survives_a_mounted_runs_pane_rebuild():
 
     async with host.run_test(size=(180, 50)) as pilot:
         screen.active_section = "runs"
-        for _ in range(40):
-            await pilot.pause()
-            if screen.query("#watchlists-runs-pane"):
-                break
+        await _wait_for_runs_load(screen, pilot)
 
         run = {
             "id": "local:watchlist_run:5",
@@ -2241,6 +2273,9 @@ async def test_rerun_busy_state_survives_a_mounted_runs_pane_rebuild():
             await pilot.pause()
             if screen.selected_run is not None:
                 break
+        assert screen.selected_run is not None, (
+            "precondition: the run selection must reach the screen"
+        )
 
         screen._controller.launch_run = AsyncMock(side_effect=launch)
         screen._request_runs_refresh = Mock()
@@ -2379,10 +2414,7 @@ async def test_external_local_check_now_paints_the_selected_run_as_checking():
 
     async with host.run_test(size=(180, 50)) as pilot:
         screen.active_section = "runs"
-        for _ in range(40):
-            await pilot.pause()
-            if screen.query("#watchlists-runs-pane"):
-                break
+        await _wait_for_runs_load(screen, pilot)
 
         run = {
             "id": "local:watchlist_run:5",
@@ -2402,6 +2434,9 @@ async def test_external_local_check_now_paints_the_selected_run_as_checking():
             await pilot.pause()
             if screen.selected_run is not None:
                 break
+        assert screen.selected_run is not None, (
+            "precondition: the run selection must reach the screen"
+        )
 
         app.watchlists_operation_coordinator.accept_checks = AsyncMock(
             side_effect=accept_checks
