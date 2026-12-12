@@ -410,3 +410,100 @@ def test_enter_chip_names_what_enter_does_in_each_mode(values, label):
 
     values.setdefault("query", "why")
     assert LibraryRagQueryState.from_values(**values).enter_label == label
+
+
+# --- L-13 fix round 3: the hand-back's guard and the pointer flag ----------
+
+
+class _Focusable:
+    def __init__(self, widget_id, *, focusable=True):
+        self.id = widget_id
+        self.focusable = focusable
+
+
+class _RecordingScreen:
+    def __init__(self):
+        self.writes = []
+
+    def set_focus(self, widget, *, scroll_visible=True):
+        self.writes.append(widget.id)
+
+
+_RUN = "library-rag-run-query"
+_QUERY_BOX = "library-rag-query-input"
+
+
+@pytest.mark.parametrize(
+    ("focused", "targets", "writes"),
+    [
+        ("toggle", ((_RUN, True),), [_RUN]),
+        ("nothing", ((_RUN, True),), [_RUN]),
+        ("library-search-input", ((_RUN, True),), []),
+        ("toggle", ((_QUERY_BOX, True),), []),
+        ("toggle", ((_RUN, False),), []),
+    ],
+    ids=[
+        "stray-toggle-holds-focus",
+        "nothing-focused",
+        "focus-moved-elsewhere",
+        "target-gone",
+        "target-disabled",
+    ],
+)
+def test_absorbed_press_hands_focus_back_only_when_guarded(
+    monkeypatch, focused, targets, writes
+):
+    """Re-review 2 of round 3: a press inside the window is always absorbed
+    and the stamp cleared, but focus is written back only while the stray
+    toggle (or nothing) holds it, and only onto a target that is still there
+    and focusable -- never onto a newer choice, a stand-in, or a disabled Run."""
+    from types import SimpleNamespace
+
+    from tldw_chatbook.UI.Library_Modules import library_rag_search_controller as ctl
+
+    monkeypatch.setattr(ctl, "_landing_clock", lambda: 1000.1)
+    toggle = _Focusable("library-rag-scope-toggle-notes")
+    screen = _RecordingScreen()
+    widgets = [_Focusable(widget_id, focusable=ok) for widget_id, ok in targets]
+    controller = SimpleNamespace(
+        _library_rag_pointer_landing=(1000.0, _RUN),
+        app=SimpleNamespace(CLICK_CHAIN_TIME_THRESHOLD=0.5),
+        focused=(
+            toggle
+            if focused == "toggle"
+            else None if focused == "nothing" else _Focusable(focused)
+        ),
+        query=lambda selector: [w for w in widgets if selector == f"#{w.id}"],
+        _screen=screen,
+    )
+    absorbed = ctl.LibraryRagSearchController._absorb_press_after_pointer_landing(
+        controller, toggle
+    )
+    assert absorbed is True
+    assert controller._library_rag_pointer_landing is None
+    assert screen.writes == writes
+
+
+def test_enter_clears_a_click_the_press_flash_swallowed(monkeypatch):
+    """Re-review 2 of round 3: a Click during Button's 0.2 s `-active` flash
+    sets the pointer flag but presses nothing. The next Enter
+    (`action_press`) clears it, so that press reads as a keyboard one and
+    its landing stamps nothing."""
+    from textual.widgets import Button
+
+    from tldw_chatbook.Widgets.Library.library_search_rag_panel import (
+        LibraryRagLandingButton,
+    )
+
+    presses = []
+    monkeypatch.setattr(Button, "press", lambda self: presses.append(self) or self)
+    button = LibraryRagLandingButton("Ask as RAG Answer")
+    button.on_click(None)  # the swallowed Click: no press follows
+    assert button.pressed_by_pointer is True
+    button.action_press()  # the user's next Enter
+    assert presses == [button]
+    assert button.take_pointer_press() is False
+    # Non-vacuity: a Click that does press reads True, and only once.
+    button.on_click(None)
+    assert button.take_pointer_press() is True
+    assert button.take_pointer_press() is False

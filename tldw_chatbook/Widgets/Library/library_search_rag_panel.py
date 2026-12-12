@@ -68,6 +68,8 @@ LIBRARY_RAG_ASK_AS_ANSWER_NO_PROVIDER_TOOLTIP = (
     "Switches to RAG Answer and keeps your question. "
     "RAG Answer needs a provider first."
 )
+
+
 class LibraryRagLandingButton(Button):
     """A Button whose press may land focus on Run, and which knows how it
     was pressed (TASK-34000.34 L-13 fix round 3).
@@ -97,8 +99,14 @@ class LibraryRagLandingButton(Button):
     def take_pointer_press(self) -> bool:
         """Return whether the press being handled came from the pointer, and reset.
 
+        A Click sets the flag (`on_click`); the Enter binding (`action_press`)
+        and this read clear it. A programmatic `press()` changes nothing, so
+        it reads True only when an unread Click came before it: one that
+        Button's 0.2 s `-active` flash swallowed without pressing.
+
         Returns:
-            True for a Click, False for Enter or a programmatic `press()`.
+            True for a Click; False for Enter, and for a programmatic
+            `press()` with no unread Click before it.
         """
         pointer = self.pressed_by_pointer
         self.pressed_by_pointer = False
