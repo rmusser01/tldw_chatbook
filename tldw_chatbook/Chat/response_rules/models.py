@@ -57,10 +57,14 @@ EVALUATOR_PROTOCOL_VERSION = 1
 MAX_JUDGE_INPUT_BYTES = 64 * 1024
 #: Room for the judge's fixed instruction (under 2 KiB) and chat framing.
 MAX_JUDGE_FRAMING_TOKENS = 4096
-#: TASK-42910: the most tokens one judge call can spend, so a run with a
+#: TASK-42910: the most tokens one judge request can ask for, so a run with a
 #: finite token balance can admit one before it starts. A token covers at
-#: least one byte of text, so the input's bytes bound its tokens; the output
-#: is capped at MAX_HELPER_OUTPUT_TOKENS.
+#: least one byte of text, so the input's bytes bound its tokens. The output
+#: cap sent to the provider is at most MAX_HELPER_OUTPUT_TOKENS: the judge
+#: request goes out with no thinking settings (ResponseRuleEvaluator._batch),
+#: because an Anthropic thinking budget at or above the cap makes the adapter
+#: raise max_tokens to the budget plus 1,024 (33,792 at "max"). This bounds the
+#: request, not a provider that bills hidden reasoning outside its output cap.
 MAX_JUDGE_CALL_TOKENS = (
     MAX_JUDGE_INPUT_BYTES + MAX_JUDGE_FRAMING_TOKENS + MAX_HELPER_OUTPUT_TOKENS
 )
@@ -74,17 +78,20 @@ def judge_deadline_in_run(
     TASK-42910. ``remaining`` is what a settled run had left when
     ``recorded_at`` was taken (``remaining_root_budget``; False when a limit
     ran out). A finite token balance admits the judge only when it holds one
-    whole judge call; 0 means unlimited.
+    whole judge call; 0 means unlimited. The wall-clock time left must hold
+    the judge's whole time limit (``MAX_HELPER_SECONDS``), so an admitted
+    judge can only time out on its own limit, never on the run's deadline.
 
     Returns:
         The run's own deadline, or None when its limits leave no room for one
         judge call: a limit ran out, the token balance is below
-        ``MAX_JUDGE_CALL_TOKENS``, or the wall-clock time is spent by ``now``.
+        ``MAX_JUDGE_CALL_TOKENS``, or less than ``MAX_HELPER_SECONDS`` of
+        wall-clock time is left at ``now``.
     """
     if remaining is False or 0 < remaining.max_total_tokens < MAX_JUDGE_CALL_TOKENS:
         return None
     deadline = recorded_at + remaining.max_wall_seconds
-    return deadline if deadline > now else None
+    return deadline if deadline - now >= MAX_HELPER_SECONDS else None
 
 
 def canonical_json(value: object) -> str:

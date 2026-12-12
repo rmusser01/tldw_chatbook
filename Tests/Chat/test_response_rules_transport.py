@@ -300,3 +300,71 @@ async def test_anthropic_cache_degradation_is_ordinary_only(native):
             pool.close_admission()
             await pool.wait_for_cleanup()
             await gateway.aclose()
+
+
+@pytest.mark.asyncio
+@pytest.mark.loopback_network
+@pytest.mark.parametrize(
+    ("thinking_effort", "thinking_budget_tokens"),
+    [("medium", None), ("max", None), (None, 60_000)],
+)
+async def test_the_judge_reaches_anthropic_with_its_own_output_cap(
+    thinking_effort, thinking_budget_tokens
+):
+    """TASK-42910: MAX_JUDGE_CALL_TOKENS bounds a judge call only if the
+    output cap the provider receives is the judge's own. A session's
+    Anthropic thinking budget at or above that cap makes the adapter raise
+    max_tokens to the budget plus 1,024 (5,120 at medium, 33,792 at max), so
+    the judge request goes out with no thinking settings. The same settings
+    on a plain helper request still raise it: the control shows this test
+    sees the raise when it happens."""
+    from Tests.Chat.response_rules_fixtures import inputs
+    from Tests.Chat.test_response_rules_semantic import semantic
+    from tldw_chatbook.Chat.response_rules.evaluator import ResponseRuleEvaluator
+    from tldw_chatbook.Chat.response_rules.models import MAX_HELPER_OUTPUT_TOKENS
+
+    pool = RuleHelperPool(
+        usage_sink=lambda *_: None, current=lambda _: True, clock=time.monotonic
+    )
+    gateway = ConsoleProviderGateway(environ={})
+    with _endpoint() as (base, seen):
+        plain = _request("anthropic", base)
+        resolution = replace(
+            plain.resolution,
+            model="claude-sonnet-4-20250514",  # a fixed-budget thinking model
+            max_tokens=MAX_HELPER_OUTPUT_TOKENS,
+            thinking_effort=thinking_effort,
+            thinking_budget_tokens=thinking_budget_tokens,
+        )
+        try:
+            lease = pool.try_acquire(
+                source(), purpose="checking", deadline=time.monotonic() + 30
+            )
+            await ResponseRuleEvaluator(gateway).assess(
+                source(), inputs(), (semantic(),), resolution=resolution, lease=lease
+            )
+            await pool.wait_for_cleanup(abandon_after=5)
+            assert pool.unsettled_count == 0  # one helper per Chat at a time
+            control = pool.try_acquire(
+                source(), purpose="checking", deadline=time.monotonic() + 30
+            )
+            try:
+                await gateway.complete_auxiliary(
+                    replace(
+                        plain,
+                        resolution=resolution,
+                        max_output_tokens=MAX_HELPER_OUTPUT_TOKENS,
+                    ),
+                    rule_lease=control,
+                )
+            except (ChatAPIError, ValueError, TypeError, KeyError):
+                pass  # The loopback answer is not an Anthropic message.
+        finally:
+            pool.close_admission()
+            await pool.wait_for_cleanup()
+            await gateway.aclose()
+    (_, judged), (_, controlled) = seen
+    assert "thinking" not in judged
+    assert judged["max_tokens"] <= MAX_HELPER_OUTPUT_TOKENS
+    assert controlled["thinking"]["type"] == "enabled"
+    assert controlled["max_tokens"] == controlled["thinking"]["budget_tokens"] + 1024
