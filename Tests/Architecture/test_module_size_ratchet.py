@@ -242,7 +242,12 @@ _BUDGETS: dict[str, int] = {
     # exact measurement; the hold also covers first paint to _ui_ready.
     # 2026-12-04, TASK-43755 review round 4 (growth only): 5757 -> 5761 (+4),
     # exact measurement; a failed no-splash setup ends the pre-ready hold.
-    "tldw_chatbook/app.py": 5761,
+    # 2026-12-11, TASK-46180 (owner rule: raise by the change's own lines):
+    # dev's 5,751 plus 18, exact measurement 5,769 -- TldwCli.exit_started and
+    # hold_console_tool_cost_load, the public accessors the Console's tool-cost
+    # load asks instead of reading four app flags by name (app string-lookup
+    # census, which freezes private names).
+    "tldw_chatbook/app.py": 5769,
     # TASK-34406.5: unchanged startup/footer wiring, born governed.
     "tldw_chatbook/app_startup.py": 176,
     # TASK-34406.7: app-owned served control and relay bodies, born governed.
