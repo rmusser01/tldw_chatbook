@@ -120,6 +120,21 @@ _NOTES_REVIEW_REASONS = {
 }
 
 
+def _automatic_target(
+    profile: Mapping[str, Any] | None, product: Literal["database_notes", "chat"]
+) -> tuple[bytes] | None:
+    """Accept only an explicit grant bound to the opaque native owner target."""
+    metadata = (profile or {}).get("dry_run_metadata") or {}
+    token = metadata.get(f"automatic_{product}")
+    if not isinstance(token, str) or len(token) != 64:
+        return None
+    try:
+        digest = bytes.fromhex(token)
+    except ValueError:
+        return None
+    return (digest,) if digest.hex() == token else None
+
+
 def _notes_reason(value: object) -> str:
     """Keep untrusted server details, object IDs and exception text out of Settings."""
     return (
@@ -144,6 +159,10 @@ class ManualSyncPreview:
     can_prepare_notes_organization: bool = False
     notes_target: tuple | None = field(default=None, repr=False)
     notes_reason: str | None = None
+    automatic_notes_target: tuple[bytes] | None = field(default=None, repr=False)
+    automatic_notes_result: str | None = None
+    automatic_chat_target: tuple[bytes] | None = field(default=None, repr=False)
+    automatic_chat_result: str | None = None
     can_enable_chat: bool = False
     chat_enabled: bool = False
     chat_target: tuple | None = field(default=None, repr=False)
@@ -181,7 +200,7 @@ class ManualSyncRunResult:
 
 
 class ManualSyncControlService:
-    """Build manual Sync v2 previews and execute sync only on explicit request."""
+    """Manage explicit Sync v2 actions and approved recurring Notes and Chat runs."""
 
     def _maintenance_close_admission(self):
         """Fence new calls before lower storage admission closes."""
@@ -237,6 +256,10 @@ class ManualSyncControlService:
         self.notes_database_getter = notes_database_getter
         self.media_database_getter = media_database_getter
         self.notes_scope_getter = notes_scope_getter
+        self._chat_run_lock = asyncio.Lock()
+        self._automatic_chat_last: tuple[tuple, str] | None = None
+        self._notes_run_lock = asyncio.Lock()
+        self._automatic_notes_last: tuple[tuple, str] | None = None
 
     @producer_call
     async def list_enrolled_notes_trash(
@@ -360,6 +383,16 @@ class ManualSyncControlService:
             except Exception:
                 can_prepare = False
             preview = self._notes_preview(info, profile, bool(can_prepare))
+            target = _automatic_target(profile, "database_notes")
+            if target is not None:
+                last = self._automatic_notes_last
+                preview = replace(
+                    preview,
+                    automatic_notes_target=target,
+                    automatic_notes_result=last[1]
+                    if last and last[0] == target == preview.notes_target
+                    else None,
+                )
             if domains is None and self.media_database_getter:
                 from . import manual_media
 
@@ -387,7 +420,16 @@ class ManualSyncControlService:
                 chat = manual_chat.preview(owner, db, scope)
                 if chat.get("chat_reason") and "manual_chat" in enrollment:
                     chat["chat_enabled"] = True
-                return replace(preview, **chat)
+                target = _automatic_target(profile, "chat")
+                last = self._automatic_chat_last
+                return replace(
+                    preview,
+                    **chat,
+                    automatic_chat_target=target,
+                    automatic_chat_result=last[1]
+                    if last and last[0] == target == chat.get("chat_target")
+                    else None,
+                )
             if domains is None and {"chat.conversation", "chat.message"}.issubset(
                 enrollment.get("domains", ())
             ):
@@ -591,13 +633,14 @@ class ManualSyncControlService:
         """Record the user's Chat selection for the account shown in Settings."""
         from . import manual_chat
 
-        reason = await manual_chat.enable(
-            self.local_first_sync_service.server_service,
-            self.notes_database_getter(),
-            scope,
-            expected_chat_target,
-            **({"include_attachments": True} if include_attachments else {}),
-        )
+        async with self._chat_run_lock:
+            reason = await manual_chat.enable(
+                self.local_first_sync_service.server_service,
+                self.notes_database_getter(),
+                scope,
+                expected_chat_target,
+                **({"include_attachments": True} if include_attachments else {}),
+            )
         preview = await asyncio.to_thread(self.preview, **scope)
         if reason:
             return replace(
@@ -619,6 +662,16 @@ class ManualSyncControlService:
         self, *, expected_chat_target: tuple, **scope
     ) -> ManualSyncRunResult:
         """Send and receive only the confirmed native Chat library."""
+        async with self._chat_run_lock:
+            status, message, progress = await self._exchange_chat(
+                scope, expected_chat_target, automatic=False
+            )
+            preview = await asyncio.to_thread(self.preview, **scope)
+            return ManualSyncRunResult(status, message, progress, preview)
+
+    async def _exchange_chat(
+        self, scope: dict, expected_chat_target: tuple, *, automatic: bool
+    ) -> tuple[ManualSyncStatus, str, dict]:
         from . import manual_chat
 
         progress = await manual_chat.run(
@@ -627,7 +680,6 @@ class ManualSyncControlService:
             scope,
             expected_chat_target,
         )
-        preview = await asyncio.to_thread(self.preview, **scope)
         reason = progress.get("reason")
         status = "blocked" if reason else "success" if progress["complete"] else "ready"
         message = (
@@ -636,11 +688,13 @@ class ManualSyncControlService:
             else (
                 "Chat is up to date."
                 if progress["complete"]
+                else "More Chat history remains. Sync will continue automatically."
+                if automatic
                 else "Run Sync Chat now to continue."
             )
         )
         counts = f"Sent {progress['sent']}. Received {progress['received']}."
-        return ManualSyncRunResult(status, f"{message} {counts}", progress, preview)
+        return status, f"{message} {counts}", progress
 
     @producer_call
     async def enable_media(self, *, expected_media_target: tuple, **scope) -> ManualSyncPreview:
@@ -678,8 +732,168 @@ class ManualSyncControlService:
             message += f" Awaiting review {held}. Missing managed originals {incomplete}."
         return ManualSyncRunResult(status, message, progress, preview)
 
+    @producer_call
+    async def configure_automatic_notes(
+        self, *, enabled: bool, expected_notes_target: tuple, **scope
+    ) -> ManualSyncPreview:
+        """Change recurring Notes consent for the reviewed home."""
+        return await asyncio.to_thread(
+            self._configure_automatic,
+            "database_notes",
+            enabled,
+            expected_notes_target,
+            scope,
+        )
+
+    @producer_call
+    async def configure_automatic_chat(
+        self, *, enabled: bool, expected_chat_target: tuple, **scope
+    ) -> ManualSyncPreview:
+        """Change recurring Chat consent for the reviewed home and attachment scope."""
+        return await asyncio.to_thread(
+            self._configure_automatic, "chat", enabled, expected_chat_target, scope
+        )
+
+    def _configure_automatic(
+        self,
+        product: Literal["database_notes", "chat"],
+        enabled: bool,
+        expected: tuple,
+        scope: dict,
+    ) -> ManualSyncPreview:
+        preview = self.preview(**scope)
+        if product == "chat":
+            active = preview.automatic_chat_target
+            current = (
+                preview.chat_target
+                if preview.chat_enabled and not preview.chat_reason
+                else None
+            )
+        else:
+            active = preview.automatic_notes_target
+            current = (
+                preview.notes_target
+                if preview.notes_enabled and preview.can_run
+                else None
+            )
+        # Withdrawal still works while access to the product owner is paused.
+        target = current if enabled else active
+        if (
+            (enabled and active is not None)
+            or target is None
+            or target != expected
+            or self.notes_scope_getter is None
+            or self.notes_scope_getter() != scope
+            or not self.state_repository.set_automatic_product(
+                preview.profile,
+                product=product,
+                target=target[0].hex(),
+                enabled=enabled,
+            )
+        ):
+            raise ValueError("The selected library changed")
+        if product == "chat":
+            self._automatic_chat_last = None
+        else:
+            self._automatic_notes_last = None
+        return self.preview(**scope)
+
+    def _approved_automatic_preview(
+        self, product: Literal["database_notes", "chat"]
+    ) -> tuple[dict, tuple, ManualSyncPreview | None] | None:
+        """Check local approval before resolving credentials or opening either owner."""
+        if (
+            self.notes_scope_getter is None
+            or not self.state_repository.has_automatic_product(product)
+        ):
+            return None
+        scope = self.notes_scope_getter()
+        if not scope or not scope.get("authenticated_principal_id"):
+            return None
+        profile = self.state_repository.get_sync_v2_profile_state(**scope)
+        target = _automatic_target(profile, product)
+        if target is None:
+            return None
+        preview = None
+        if product == "chat":
+            from . import manual_chat
+
+            chat = manual_chat.preview(
+                self.local_first_sync_service.server_service,
+                self.notes_database_getter(),
+                scope,
+            )
+            if (
+                not chat.get("chat_enabled")
+                or chat.get("chat_reason")
+                or chat.get("chat_target") != target
+            ):
+                return None
+        else:
+            preview = self.preview(
+                **scope, domains=("notes.note",), require_database_notes=True
+            )
+            if (
+                not preview.notes_enabled
+                or not preview.can_run
+                or preview.notes_target != target
+                or preview.automatic_notes_target != target
+            ):
+                return None
+        # A foreground action may have stopped sync during the owner preview.
+        if (
+            self.notes_scope_getter() != scope
+            or _automatic_target(
+                self.state_repository.get_sync_v2_profile_state(**scope), product
+            )
+            != target
+        ):
+            return None
+        return scope, target, preview
+
+    @producer_call
+    async def poll_automatic_chat(self) -> str | None:
+        """Exchange saved personal history even when there is no outbound work."""
+        if self._chat_run_lock.locked():
+            return None
+        async with self._chat_run_lock:
+            selected = await asyncio.to_thread(self._approved_automatic_preview, "chat")
+            if selected is None:
+                return None
+            scope, target, _ = selected
+            _, message, _ = await self._exchange_chat(scope, target, automatic=True)
+            self._automatic_chat_last = (target, message)
+            return message
+
+    @producer_call
+    async def poll_automatic_notes(self) -> ManualSyncRunResult | None:
+        """Run at most one bounded native pass, including pulls with zero local edits."""
+        if self._notes_run_lock.locked():
+            return None
+        async with self._notes_run_lock:
+            selected = await asyncio.to_thread(
+                self._approved_automatic_preview, "database_notes"
+            )
+            if selected is None:
+                return None
+            scope, target, preview = selected
+            result = await self._run_database_notes(
+                scope, preview, target, automatic=True
+            )
+            if result.preview.automatic_notes_target == target:
+                message = result.user_message
+                if result.status == "ready":
+                    message = "More Notes remain. Sync will continue automatically."
+                self._automatic_notes_last = (target, message)
+            return result
+
     async def _run_database_notes(
-        self, scope: dict, preview: ManualSyncPreview, expected_target: tuple | None
+        self,
+        scope: dict,
+        preview: ManualSyncPreview,
+        expected_target: tuple | None,
+        *,
+        automatic: bool = False,
     ) -> ManualSyncRunResult:
         if (
             not preview.notes_reason
@@ -708,7 +922,10 @@ class ManualSyncControlService:
         except Exception:
             reason = "source_unavailable"
         after = await asyncio.to_thread(
-            self.preview, **scope, require_database_notes=True
+            self.preview,
+            **scope,
+            require_database_notes=True,
+            domains=("notes.note",) if automatic else None,
         )
         if after.notes_target != preview.notes_target:
             after = self._notes_blocked(after.notes_reason or "storage_changed")
@@ -847,7 +1064,10 @@ class ManualSyncControlService:
         if notes_only or (native_profile and not prepare_notes_organization_only):
             if prepare_notes_organization_only:
                 preview = self._notes_blocked("domain_ineligible", preview=preview)
-            return await self._run_database_notes(scope, preview, expected_notes_target)
+            async with self._notes_run_lock:
+                return await self._run_database_notes(
+                    scope, preview, expected_notes_target
+                )
         if preview.notes_reason and not preview.can_prepare_notes_organization:
             return ManualSyncRunResult("blocked", preview.user_message, {}, preview)
         selected_domains = self._domains(domains)

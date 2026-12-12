@@ -20,17 +20,19 @@ from tldw_chatbook.Sync_Interop import (
 
 
 def poll_enrolled_notes_deletions(app: Any) -> None:
-    """Retry a returning replica, keeping at most one deletion pass active."""
+    """Poll confirmed deletions, then exchange each independently approved library."""
     if getattr(app, "_notes_deletion_poll_active", False):
         return
     service = getattr(app, "server_sync_service", None)
     receive = getattr(service, "reconcile_library_note_purges", None)
     db = getattr(app, "chachanotes_db", None)
-    if db is None or not callable(receive):
+    if db is None or service is None:
         return
     app._notes_deletion_poll_active = True
 
     async def receive_deletions() -> None:
+        if not callable(receive):
+            return
         try:
             removed = await receive(db)
             for screen in app.screen_stack:
@@ -44,10 +46,35 @@ def poll_enrolled_notes_deletions(app: Any) -> None:
             # Durable receipts and confirmed requests survive network and keyring outages.
             # The Library shows progress and actionable errors when the user opens Trash.
             return
+
+    async def poll_libraries() -> None:
+        try:
+            await receive_deletions()
+            control = getattr(app, "manual_sync_control_service", None)
+            if control is None:
+                return
+            changed = False
+            for poll in (control.poll_automatic_notes, control.poll_automatic_chat):
+                if (
+                    app.chachanotes_db is not db
+                    or app.server_sync_service is not service
+                    or app.manual_sync_control_service is not control
+                ):
+                    return
+                try:
+                    if await poll() is not None:
+                        changed = True
+                except Exception:
+                    # A failed owner must not suppress the other product or future ticks.
+                    logger.warning("Background library sync unavailable. Will retry.")
+            if changed and app.manual_sync_control_service is control:
+                for screen in app.screen_stack:
+                    if not getattr(screen, "_manual_sync_run_in_flight", True):
+                        screen._refresh_manual_sync_rows()
         finally:
             app._notes_deletion_poll_active = False
 
-    app.run_worker(receive_deletions(), group="notes_deletion_feed", exclusive=True)
+    app.run_worker(poll_libraries(), group="notes_deletion_feed", exclusive=True)
 
 
 class ManualSyncWiringMixin:

@@ -2386,6 +2386,73 @@ class SyncStateRepository(BaseDB):
                 )
             return row[0]
 
+    def has_automatic_product(self, product: Literal["database_notes", "chat"]) -> bool:
+        """Avoid credential lookups and creating state on an unselected installation."""
+        if product not in ("database_notes", "chat"):
+            raise ValueError("Unknown automatic sync product")
+        if not self.is_durable or not Path(self.db_path).is_file():
+            return False
+        with self.transaction() as conn:
+            return (
+                conn.execute(
+                    """SELECT 1 FROM sync_profile_state
+                   WHERE source_authority='server' AND profile_mode='local_first_sync'
+                     AND json_type(dry_run_metadata, ?)='text'
+                   LIMIT 1""",
+                    (f"$.automatic_{product}",),
+                ).fetchone()
+                is not None
+            )
+
+    def set_automatic_product(
+        self,
+        profile: Mapping[str, Any],
+        *,
+        product: Literal["database_notes", "chat"],
+        target: str,
+        enabled: bool,
+    ) -> bool:
+        """Toggle only the scheduling grant on the selected native enrollment."""
+        if product not in ("database_notes", "chat"):
+            raise ValueError("Unknown automatic sync product")
+        key = f"manual_{product}"
+        grant = f"$.automatic_{product}"
+        selection = profile["dry_run_metadata"].get(key)
+        if not isinstance(selection, dict) or not self.is_durable:
+            return False
+        with self.transaction() as conn:
+            result = conn.execute(
+                """
+                UPDATE sync_profile_state
+                   SET dry_run_metadata = CASE WHEN ?
+                       THEN json_set(dry_run_metadata, ?, ?)
+                       ELSE json_remove(dry_run_metadata, ?) END
+                 WHERE source_authority='server' AND server_profile_id=?
+                   AND authenticated_principal_id=? AND workspace_scope=?
+                   AND device_id=? AND dataset_id=? AND updated_at=?
+                   AND profile_mode='local_first_sync'
+                   AND json_extract(dry_run_metadata,?)=json(?)
+                   AND json_extract(dry_run_metadata,?) IS ?
+                """,
+                (
+                    enabled,
+                    grant,
+                    target,
+                    grant,
+                    _scope_value(profile["server_profile_id"]),
+                    _scope_value(profile["authenticated_principal_id"]),
+                    _scope_value(profile["workspace_scope"]),
+                    profile["device_id"],
+                    profile["dataset_id"],
+                    profile["updated_at"],
+                    f"$.{key}",
+                    _json_dumps(selection),
+                    grant,
+                    None if enabled else target,
+                ),
+            )
+            return result.rowcount == 1
+
     def select_manual_database_notes(self, **selection) -> bool:
         """Record native Database Notes consent on its observed enrollment."""
         return self.select_manual_product(product="manual_database_notes", **selection)
@@ -2418,7 +2485,9 @@ class SyncStateRepository(BaseDB):
             selected = conn.execute(
                 """
                 UPDATE sync_profile_state AS p
-                SET dry_run_metadata=json_set(dry_run_metadata,?,json(?))
+                SET dry_run_metadata=json_set(
+                    CASE WHEN ? THEN json_remove(dry_run_metadata,'$.automatic_chat')
+                         ELSE dry_run_metadata END,?,json(?))
                 WHERE source_authority='server' AND server_profile_id=? AND authenticated_principal_id=?
                   AND workspace_scope=? AND device_id=? AND dataset_id=? AND updated_at=?
                   AND profile_mode='local_first_sync' AND json_extract(dry_run_metadata,'$.enrollment_only')=1
@@ -2429,6 +2498,7 @@ class SyncStateRepository(BaseDB):
                   )
                 """,
                 (
+                    product == "manual_chat",
                     path,
                     _json_dumps(dict(selection)),
                     _scope_value(server_profile_id),
@@ -2438,7 +2508,9 @@ class SyncStateRepository(BaseDB):
                     dataset_id,
                     enrollment_revision,
                     path,
-                    _json_dumps(dict(previous_selection)) if previous_selection is not None else None,
+                    _json_dumps(dict(previous_selection))
+                    if previous_selection is not None
+                    else None,
                     path + ".source_identity",
                     _json_dumps(selection["source_identity"]),
                 ),

@@ -6,11 +6,19 @@ This page covers Database Notes, Notes organization, personal Chat and managed L
 
 1. In the Default workspace, use **Switch Source / Server** to select the home, authenticate and enroll the device for personal sync.
 2. In Settings, **Preview manual sync** shows the local Notes, Trash and pending counts. **Enable Notes sync** confirms the selected home and checks that it supports the Notes adapter, first-link inventory and the independent deletion service. The first transfer requires a separate action.
-3. Use **Sync Notes now**. On a large first link, run it again when Settings reports more work. Each device resumes its own checkpoint. Open or edit Database Notes under **Local → Library → Notes**. Repeat enrollment and activation on another device using the same account and home.
+3. Choose **Start automatic Notes sync** on each participating device or use **Sync Notes now** for one run. On a large first link, automatic sync continues at the next check. For manual sync, run again when Settings reports more work. Each device resumes its own checkpoint. Open or edit Database Notes under **Local → Library → Notes**. Repeat enrollment and activation on another device using the same account and home.
+
+Automatic sync is off by default. While Chatbook is open it checks after startup and once per minute in Server mode, including when the local queue is empty. It uses the enrolled Default workspace, Notes owner and account. Time spent in Local mode leaves edits pending. An overlapping tick is skipped. **Stop automatic Notes sync** leaves manual sync available. [Decision](../../backlog/decisions/387-background-database-notes.md) · [Timed paired verification](../../Tests/Sync_Interop/test_automatic_database_notes_live.py)
 
 Ordinary Trash and restore are captured in Local. For an enrolled Note, select the Server and open **Library → Notes → Recently deleted** for the cross-device permanent-deletion confirmation. The connected view shows verified Notes belonging to the selected home. A local edit can queue while the home is unreachable when the installation still holds its enrolled identity. Returning to Server and running sync publishes that change. [Settings and both native products](../../Tests/Sync_Interop/test_settings_database_notes_companion.py)
 
 Inventory and capture request the optional `retired_through_server_cursor` with `include_retired_cursor=true`. The normal cursor still names an envelope that can be pulled. When deletion removes that envelope, Chatbook checks the home’s retired sequence, its own deletion acknowledgment and every surviving local receipt before resuming. It preserves the position already delivered. A new device reads the surviving history. A home missing evidence for an older deletion reports an older checkpoint to any device that previously saw more. [First-link checks](../../tldw_chatbook/Sync_Interop/notes_first_link.py)
+
+## Enable personal Chat
+
+In the Default workspace, activate the enrolled server and choose **Enable Chat sync**. Use **Sync Chat now** for one run or **Start automatic Chat sync** on each participating installation. Chatbook exchanges saved conversations and messages after startup and every minute in Server mode while open. It checks even when only the server has changed. Each run advances bounded work. A busy tick is skipped. Console deletions wait for the Undo decision and in-progress replies wait for completion. Review holds retain both histories.
+
+**Stop automatic Chat sync** leaves the manual selection intact. The [recurring approval](../../backlog/decisions/388-background-personal-chat.md) covers only the current personal Chat selection. Including attachments later stops automatic Chat sync until you explicitly start it again. [Timed verification](../../Tests/Sync_Interop/test_automatic_chat_live.py)
 
 ## Enable Chat and Library files
 
