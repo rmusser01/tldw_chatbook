@@ -1,11 +1,11 @@
 ---
 id: TASK-44671
 title: Apply the stdio MCP deadline to both request write and response
-status: In Progress
+status: Done
 assignee:
   - '@codex'
 created_date: '2026-12-02 23:01'
-updated_date: '2026-12-03 05:23'
+updated_date: '2026-12-12 23:52'
 labels:
   - code-audit
   - mcp
@@ -40,9 +40,9 @@ TASK-38582 covers response deadlines and TASK-38611 covers settlement. Searched 
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 One request deadline bounds both the outgoing write and response phases including a blocked write lock or drain.
-- [ ] #2 Recovery handles a definitely unsent request and an uncertain partial or completed send according to the transport's existing ownership rules.
-- [ ] #3 Deterministic direct transport tests cover stalled write phases and a healthy response.
+- [x] #1 One request deadline bounds both the outgoing write and response phases including a blocked write lock or drain.
+- [x] #2 Recovery handles a definitely unsent request and an uncertain partial or completed send according to the transport's existing ownership rules.
+- [x] #3 Deterministic direct transport tests cover stalled write phases and a healthy response.
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -62,4 +62,6 @@ Reason: Restore the existing public behavior and ownership contract identified i
 
 <!-- SECTION:NOTES:BEGIN -->
 35 targeted transport and control-plane deadline tests passed. A follow-up check corrected an old cleanup assertion: a failed kill leaves the child owned and a later observed exit permits completion. All 147 catalog pagination and stdio-settlement tests passed. [Implementation PR #3951](https://github.com/rmusser01/tldw_chatbook/pull/3951).
+
+On December 12, 2026, verified the fix delivered by [#4001](https://github.com/rmusser01/tldw_chatbook/pull/4001) on [dev at abf3c256bf](https://github.com/rmusser01/tldw_chatbook/commit/abf3c256bf6d59cde568090daac2b0a7768e85e0). Focused regression checks passed in `Tests/MCP/test_stdio_request_timeout.py`. No new ADR is needed for this status update. The implementation plan retains the original ADR reference.
 <!-- SECTION:NOTES:END -->

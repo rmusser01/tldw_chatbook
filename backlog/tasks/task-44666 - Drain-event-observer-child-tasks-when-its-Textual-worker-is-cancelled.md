@@ -1,11 +1,11 @@
 ---
 id: TASK-44666
 title: Drain event observer child tasks when its Textual worker is cancelled
-status: In Progress
+status: Done
 assignee:
   - '@codex'
 created_date: '2026-12-02 23:01'
-updated_date: '2026-12-03 06:17'
+updated_date: '2026-12-12 23:52'
 labels:
   - code-audit
   - notifications
@@ -40,10 +40,10 @@ Searched EventObserver task cancellation, async generator close and stream teard
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Cancelling an observer while a read, handler or backoff is blocked cancels and awaits its child tasks before closing the iterator.
-- [ ] #2 Screen unmount, cooperative cancellation and normal completion leave no pending reader or watcher.
-- [ ] #3 A regression test forces parent cancellation during a blocked read and asserts closure and no orphan tasks.
-- [ ] #4 A cancellation event that is already set leaves no unawaited stream-read coroutine.
+- [x] #1 Cancelling an observer while a read, handler or backoff is blocked cancels and awaits its child tasks before closing the iterator.
+- [x] #2 Screen unmount, cooperative cancellation and normal completion leave no pending reader or watcher.
+- [x] #3 A regression test forces parent cancellation during a blocked read and asserts closure and no orphan tasks.
+- [x] #4 A cancellation event that is already set leaves no unawaited stream-read coroutine.
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -65,4 +65,6 @@ Reason: Restore the existing public behavior and ownership contract identified i
 Ten observer lifecycle regressions failed on dev and passed after the fix. All 134 Notifications and mounted Schedules checks passed, including cooperative and parent cancellation, real screen unmount, eager task creation and cancellation during stream finalization. [Implementation PR #3963](https://github.com/rmusser01/tldw_chatbook/pull/3963).
 
 Hosted Scheduling smoke exposed a mount/debounce race in two assertions. The corrected tests passed all 37 Scheduling and observer cases on Python 3.12, both delayed-mount controls passed, and removing timer cancellation or dropping a live event still failed the owning assertion. [CI fix](https://github.com/rmusser01/tldw_chatbook/commit/24581561fd).
+
+On December 12, 2026, verified the fix delivered by [#4001](https://github.com/rmusser01/tldw_chatbook/pull/4001) on [dev at abf3c256bf](https://github.com/rmusser01/tldw_chatbook/commit/abf3c256bf6d59cde568090daac2b0a7768e85e0). Focused regression checks passed in `Tests/Notifications/test_event_observer.py`, `Tests/UI/test_schedules_notification_observer.py`. The existing plan applies. Closing this record changes no architecture.
 <!-- SECTION:NOTES:END -->
