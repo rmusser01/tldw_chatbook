@@ -4,6 +4,11 @@ import os
 import stat
 from pathlib import Path
 
+from ..Sync_Interop.research_studio_deck import (
+    MAX_AUDIO_BYTES,
+    MAX_IMAGE_BYTES,
+    media_mime,
+)
 from ..Sync_Interop.research_studio_files import MAX_FILE_BYTES
 from ..Utils.path_validation import validate_browsing_path, validate_filename
 
@@ -22,10 +27,17 @@ FORMATS = {
 }
 
 
-def read_import(value: str) -> dict:
-    """Read only a user-named local regular file. Preserve its basename."""
+def read_import(value: str, *, slide_media: bool = False) -> dict:
+    """Bound the read of a user-named regular file by its destination."""
     path = validate_browsing_path(Path(value).expanduser())
     name = validate_filename(path.name)
+    limit = MAX_FILE_BYTES
+    if slide_media:
+        limit = (
+            MAX_IMAGE_BYTES
+            if media_mime(name).startswith("image/")
+            else MAX_AUDIO_BYTES
+        )
     if not stat.S_ISREG(path.lstat().st_mode):
         raise ValueError("Choose a regular file")
     flags = (
@@ -36,9 +48,9 @@ def read_import(value: str) -> dict:
     )
     with os.fdopen(os.open(path, flags), "rb") as stream:
         info = os.fstat(stream.fileno())
-        if not stat.S_ISREG(info.st_mode) or not 0 < info.st_size <= MAX_FILE_BYTES:
+        if not stat.S_ISREG(info.st_mode) or not 0 < info.st_size <= limit:
             raise ValueError("Invalid Studio file size")
-        data = stream.read(MAX_FILE_BYTES + 1)
+        data = stream.read(info.st_size + 1)
         if len(data) != info.st_size:
             raise ValueError("File changed during import")
     return {"file_name": name, "file_bytes": data}
