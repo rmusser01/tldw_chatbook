@@ -8,7 +8,9 @@ from typing import TYPE_CHECKING
 
 from .reading_contract import ReadingBookmarkHold
 from .research_studio_contract import (
+    file_manifest,
     fingerprint as fingerprint,
+    originals,
     validate_record as validate_snapshot,
 )
 from .research_studio_files import CHUNK_BYTES, FEATURE as FEATURE, ROUTE, verify_file
@@ -35,27 +37,39 @@ async def upload_files(
     if record["deleted"] or record["v"] == 1:
         return
     artifact = record["artifact"]
-    data = owner.outgoing_files(request)
-    verify_file(artifact["artifact_type"], artifact["file"], data)
     slot = dict(
         scope,
         workspace_id=record["workspace_id"],
         id=request["id"],
         mutation_id=request["mutation_id"],
         expected_head=request["expected_head"],
-        descriptor=artifact["file"],
+        descriptor=file_manifest(record),
     )
-    for index, offset in enumerate(range(0, len(data), CHUNK_BYTES)):
+    index = 0
+    for position, descriptor in enumerate(
+        originals(artifact, record.get("history", []))
+    ):
         check()
-        encoded = b64encode(data[offset : offset + CHUNK_BYTES]).decode("ascii")
-        reply = await transport.request(
-            "POST", ROUTE + "/upload", json=dict(slot, index=index, data_base64=encoded)
+        data = (
+            owner.outgoing_files(request, digest=descriptor["sha256"])
+            if position
+            else owner.outgoing_files(request)
         )
-        check()
-        if not isinstance(reply, dict) or reply.get("ok") is not True:
-            raise ReadingBookmarkHold(
-                "Studio upload declined", portable_id=request["id"]
+        verify_file(artifact["artifact_type"], descriptor, data)
+        for offset in range(0, len(data), CHUNK_BYTES):
+            check()
+            encoded = b64encode(data[offset : offset + CHUNK_BYTES]).decode("ascii")
+            reply = await transport.request(
+                "POST",
+                ROUTE + "/upload",
+                json=dict(slot, index=index, data_base64=encoded),
             )
+            check()
+            if not isinstance(reply, dict) or reply.get("ok") is not True:
+                raise ReadingBookmarkHold(
+                    "Studio upload declined", portable_id=request["id"]
+                )
+            index += 1
 
 
 async def download_files(
@@ -65,20 +79,32 @@ async def download_files(
     head: str,
     record: dict,
     check: Callable[[], None],
-) -> bytes | None:
+) -> bytes | dict[str, bytes] | None:
     """Bind every chunk to one home revision and verify before local apply."""
     validate_record(record)
     if record["deleted"] or record["v"] == 1:
         return None
     artifact = record["artifact"]
-    descriptor = artifact["file"]
     slot = dict(scope, workspace_id=record["workspace_id"], id=obj, head=head)
+    start = 0
+    result = {}
+    for descriptor in originals(artifact, record.get("history", [])):
+        original = await _download_original(
+            transport, slot, artifact["artifact_type"], descriptor, start, check
+        )
+        result[descriptor["sha256"]] = original
+        start += (len(original) + CHUNK_BYTES - 1) // CHUNK_BYTES
+    return next(iter(result.values())) if len(result) == 1 else result
+
+
+async def _download_original(transport, slot, kind, descriptor, start, check):
+    obj = slot["id"]
     size = descriptor["size_bytes"]
     data = bytearray()
     for index, offset in enumerate(range(0, size, CHUNK_BYTES)):
         check()
         reply = await transport.request(
-            "POST", ROUTE + "/download", json=dict(slot, index=index)
+            "POST", ROUTE + "/download", json=dict(slot, index=start + index)
         )
         check()
         chunk = reply.get("data_base64") if isinstance(reply, dict) else None
@@ -96,7 +122,7 @@ async def download_files(
         data.extend(part)
     original = bytes(data)
     try:
-        verify_file(artifact["artifact_type"], descriptor, original)
+        verify_file(kind, descriptor, original)
     except ValueError:
         raise ReadingBookmarkHold(
             "Studio file failed verification", portable_id=obj

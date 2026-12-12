@@ -105,7 +105,7 @@ def test_invalid_output_cannot_travel(changes):
             validate_record(bad)
 
 
-def test_local_source_requires_accepted_membership_and_media(tmp_path):
+def test_local_source_requires_accepted_membership_and_media(tmp_path, monkeypatch):
     from Tests.Workspaces.test_research_source_sync import (
         admit_media,
         device,
@@ -132,3 +132,23 @@ def test_local_source_requires_accepted_membership_and_media(tmp_path):
             wire = to_wire(conn, workspace, snapshot)
             assert wire["source_ids"] == outgoing["record"]["sources"]
             assert from_wire(conn, workspace, wire) == snapshot
+
+            # A long history uses one acknowledged workspace read per direction,
+            # even when only a prior version still has references.
+            from unittest.mock import Mock
+            from tldw_chatbook.Workspaces import research_studio_sources as sources
+
+            lookup = Mock(wraps=sources._links)
+            monkeypatch.setattr(sources, "_links", lookup)
+            current = sample(source_ids=[], data={})
+            versions = [current, snapshot, dict(snapshot, title="Edited")]
+            portable = sources.translate_versions(
+                conn, workspace, versions, to_wire=True
+            )
+            assert portable[1] == wire
+            assert lookup.call_count == 1
+            assert (
+                sources.translate_versions(conn, workspace, portable, to_wire=False)
+                == versions
+            )
+            assert lookup.call_count == 2

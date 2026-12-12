@@ -187,16 +187,17 @@ async def open_reading_dialog(screen, purpose="bookmarks"):
     if files or (studio and getattr(action, "base", None) is not None):
         message = (
             f"Include saved audio overviews, video, presentations and images in Studio sync with {home}? "
-            "This includes workspaces you own and share. Files up to 128 MiB each transfer on the next Studio sync."
-            if enable else f"Exchange Studio text and files with {home}, including edits and removals? "
+            "The next sync includes earlier versions and replaced files in workspaces you own and share. Each file can be up to 128 MiB."
+            if enable
+            else f"Exchange Studio text, files, earlier versions and removals with {home}? "
             "This includes shared workspaces you own. Sync Media and workspace sources first for linked outputs."
         )
     elif studio:
         message = (
-            f"Share saved summaries, reports, source comparisons, flashcards and quizzes with {home}? "
-            "This includes workspaces you own and share. Study progress stays separate. Transfer starts on the next sync."
+            f"Share saved summaries, reports, source comparisons, mind maps, timelines, data tables, flashcards and quizzes with {home}? "
+            "The next sync includes earlier versions in workspaces you own and share. Study progress stays separate."
             if enable
-            else f"Exchange saved Studio outputs, edits and removals with {home}? "
+            else f"Exchange saved Studio outputs, earlier versions and removals with {home}? "
             "Sync Media files and workspace sources first for outputs that cite them."
         )
     elif details or (chat and getattr(action, "base", None) is not None):
@@ -333,6 +334,13 @@ async def _review_dialog(screen, action, rows, *, subject="Reading List"):
         if subject == "Studio artifact" and isinstance(value, dict):
             if value.get("deleted"):
                 return "Removed from Studio"
+            if value.get("history"):
+                versions = [*value["history"], value["artifact"]]
+                return "\n\n".join(
+                    f"Version {number}{' (current)' if number == len(versions) else ''}\n"
+                    + json.dumps(item, ensure_ascii=False, sort_keys=True, indent=2)
+                    for number, item in reversed(list(enumerate(versions, 1)))
+                )
             value = value.get("artifact", value)
         if subject == "workspace Quick Notes" and isinstance(value, dict) and "notes" in value:
             return _describe_quick_notes(value, row.get("note_titles", {}))
@@ -348,6 +356,8 @@ async def _review_dialog(screen, action, rows, *, subject="Reading List"):
         else shown(row.get("record"))
     )
     detail = f"Chatbook\n{shown(row.get('local'))}\n\nHome\n{home_detail}"
+    if actionable and subject == "Studio artifact":
+        detail = "Your choice applies to the entire history, including earlier files.\n\n" + detail
     if not actionable and subject == "Studio artifact":
         detail += "\n\nCheck the workspace, sync its sources, then retry Studio sync before choosing a version."
     if not actionable and subject == "prompt":

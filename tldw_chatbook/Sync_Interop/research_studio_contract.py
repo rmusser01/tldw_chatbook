@@ -1,6 +1,7 @@
 """Bounded, passive snapshots of saved Research Studio outputs."""
 
 from copy import deepcopy
+from typing import cast
 from uuid import UUID
 
 from ..Utils.sync_record_digest import encoded, fingerprint as fingerprint
@@ -9,7 +10,16 @@ FEATURE = "research_workspace_studio_v1"
 ROUTE = "/api/v1/sync/research-workspace-studio"
 MAX_BYTES = 4 * 1024 * 1024
 MAX_ENTRIES = 4096
-ARTIFACT_TYPES = ("summary", "report", "compare_sources", "flashcards", "quiz")
+ARTIFACT_TYPES = (
+    "summary",
+    "report",
+    "compare_sources",
+    "flashcards",
+    "quiz",
+    "mindmap",
+    "timeline",
+    "data_table",
+)
 _FIELDS = {
     "artifact_type",
     "title",
@@ -43,7 +53,7 @@ def _uuid(value: str) -> None:
 
 def _rows(value: object) -> list:
     _check(isinstance(value, list) and len(value) <= MAX_ENTRIES)
-    return value
+    return cast(list, value)
 
 
 def _source_details(row: dict) -> None:
@@ -109,7 +119,26 @@ def _data(kind: str, data: dict, refs: dict, portable: bool) -> None:
     allowed = {"sourceMediaIds"}
     if kind in ("quiz", "flashcards"):
         allowed.add("questions" if kind == "quiz" else "flashcards")
+    if kind == "mindmap":
+        allowed.add("mermaid")
+    if kind == "data_table":
+        allowed.add("table")
     _check(isinstance(data, dict) and data.keys() <= allowed)
+    if "mermaid" in data:
+        _text(data["mermaid"])
+    if "table" in data:
+        table = data["table"]
+        _check(isinstance(table, dict) and table.keys() == {"headers", "rows"})
+        headers = _rows(table["headers"])
+        _check(headers)
+        for name in headers:
+            _text(name)
+        rows = _rows(table["rows"])
+        _check(rows)
+        for cells in rows:
+            _check(len(_rows(cells)) == len(headers))
+            for cell in cells:
+                _text(cell, empty=True)
     targets = set(refs.values())
 
     def media(value):
@@ -155,10 +184,10 @@ def validate_artifact(artifact: dict, *, portable: bool = False) -> dict:
     from .research_studio_files import FILE_TYPES, validate_file
 
     _check(isinstance(artifact, dict))
-    kind = artifact.get("artifact_type")
+    kind = cast(str, artifact.get("artifact_type"))
     extended = kind in FILE_TYPES
     _check(artifact.keys() == (_FIELDS | {"file"} if extended else _FIELDS))
-    content_types = ("text/markdown", "text/plain", "application/json")
+    content_types: tuple[str, ...] = ("text/markdown", "text/plain", "application/json")
     if extended:
         content_types += (validate_file(kind, artifact["file"])["mime_type"],)
     else:
@@ -199,11 +228,77 @@ def validate_artifact(artifact: dict, *, portable: bool = False) -> dict:
     return artifact
 
 
+def supports_history(artifact: dict) -> bool:
+    """Keep editable JSON presentations on their embedded project timeline."""
+    kind = artifact.get("artifact_type")
+    if kind in ARTIFACT_TYPES:
+        return True
+    from .research_studio_files import FILE_TYPES
+
+    if kind not in FILE_TYPES or not artifact.get("file"):
+        return False
+    return kind != "slides" or artifact["file"]["mime_type"] != "application/json"
+
+
+def originals(artifact: dict, history: list[dict]) -> list[dict]:
+    """Order unique originals current-first, then by first use among prior snapshots."""
+    from .research_studio_files import MAX_FILE_BYTES
+
+    seen: dict[str, dict] = {}
+    for item in (artifact, *history):
+        descriptor = item["file"]
+        previous = seen.setdefault(descriptor["sha256"], descriptor)
+        _check(
+            previous["size_bytes"] == descriptor["size_bytes"]
+            and previous["mime_type"] == descriptor["mime_type"]
+        )
+    _check(sum(d["size_bytes"] for d in seen.values()) <= 2 * MAX_FILE_BYTES)
+    return list(seen.values())
+
+
+def file_manifest(record: dict) -> dict:
+    """Bind staged chunks to every descriptor while retaining single-file compatibility."""
+    descriptors = originals(record["artifact"], record.get("history", []))
+    return descriptors[0] if len(descriptors) == 1 else {"originals": descriptors}
+
+
+def validate_history(
+    artifact: dict, history: list[dict], *, portable: bool = False
+) -> None:
+    """Apply current artifact rules to every saved state and bound the entire timeline."""
+    validate_artifact(artifact, portable=portable)
+    _rows(history)
+    if not history:
+        return
+    _check(supports_history(artifact))
+    previous = None
+    for prior in history:
+        validate_artifact(prior, portable=portable)
+        _check(
+            prior["artifact_type"] == artifact["artifact_type"]
+            and supports_history(prior)
+        )
+        _check(prior != previous)
+        previous = prior
+    _check(previous != artifact)
+    # Reserve the fixed-size workspace envelope before committing a local save.
+    record = {
+        "v": 2 if "file" in artifact else 1,
+        "workspace_id": "0" * 36,
+        "deleted": False,
+        "artifact": artifact,
+        "history": history,
+    }
+    _check(len(encoded(record)) <= MAX_BYTES)
+    if "file" in artifact:
+        originals(artifact, history)
+
+
 def validate_record(record: dict, *, files: bool = False) -> dict:
-    """Redact a removed item. A live snapshot must be complete and workspace-qualified."""
+    """Redact a removed item. Keep prior states on the same live output only."""
+    required = {"v", "workspace_id", "deleted", "artifact"}
     _check(
-        isinstance(record, dict)
-        and record.keys() == {"v", "workspace_id", "deleted", "artifact"}
+        isinstance(record, dict) and required <= record.keys() <= required | {"history"}
     )
     _check(
         type(record["v"]) is int
@@ -212,9 +307,10 @@ def validate_record(record: dict, *, files: bool = False) -> dict:
     )
     _uuid(record["workspace_id"])
     if record["deleted"]:
-        _check(record["artifact"] is None)
+        _check(record["artifact"] is None and "history" not in record)
     else:
-        validate_artifact(record["artifact"], portable=True)
+        _check("history" not in record or record["history"])
+        validate_history(record["artifact"], record.get("history", []), portable=True)
         _check(("file" in record["artifact"]) == (record["v"] == 2))
     _check(len(encoded(record)) <= MAX_BYTES)
     return record
@@ -227,7 +323,9 @@ def translate(
     result = deepcopy(validate_artifact(artifact, portable=not to_wire))
     pairs = {(a, m): (key, media) for key, (media, a, m) in links.items()}
     _check(len(pairs) == len(links))
-    sources, media_ids, targets = {}, {}, []
+    sources: dict[str, tuple[str, int | str]] = {}
+    media_ids: dict[int | str, int | str] = {}
+    targets: list[str | dict[str, str]] = []
     try:
         for ref in result["source_ids"]:
             if to_wire:

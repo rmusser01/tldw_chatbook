@@ -36,6 +36,10 @@
 
 **What to do.** Build a ZIP whose raw names matter (backslash, NUL, case) in one `"w"` session, and assert the stored names (`[i.orig_filename for i in ZipFile(path).infolist()]`) before the behaviour under test. A fixture that the library normalized on the way to disk tests the normalized name, and only on the platform that normalizes.
 
+## Retire WorkspaceDB readers in mounted Studio tests (TASK-1602.16.10, 2026-12-11)
+
+A passing 35-test Studio run left 204 extra file descriptors. Nine mounted cases still retained 47 SQLite, WAL and SHM handles after garbage collection. `WorkspaceDB.close()` releases the calling thread’s connection. The Studio workers held other cached connections. After the workers finished, adding `close_idle_connections()` to the fixture teardown let the same module pass with a growth limit of 20.
+
 ## Test restore limits against the final UTF-8 file (TASK-1602.16.9, 2026-12-11)
 
 An imported presentation with 120 tree emoji fit the Studio structure budget in UTF-8. During restore, an intermediate ASCII serialization expanded each emoji from four bytes to twelve and rejected the slide before combining it with its history. The first small test limit also excluded a legitimate second copy of the slide in history. The [regression test](../../Tests/Workspaces/test_research_studio_history.py) now sets the limit to the measured size of the final UTF-8 project, including all versions, and checks that the ASCII-escaped slide alone would exceed it.
