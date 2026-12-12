@@ -13,6 +13,7 @@ from Tests.DB.test_chachanotes_v77_agent_chat_starts_migration import (
     _v2_subscriptions,
 )
 from Tests.ChaChaNotesDB.historical_bootstrap import chachanotes_db_at_version
+from Tests.ChaChaNotesDB.historical_notes import seed_historical_note
 from tldw_chatbook.Backup_Recovery import sqlite_validation as validation
 from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
 from tldw_chatbook.DB.recovery_core import core_adapters
@@ -68,7 +69,7 @@ def _shipped76(path, *, dictionary=False, version=76):
             )
         _seed_legacy_queue_owner(db, "queued", None)
         _seed_legacy_queue_owner(db, "manual", "legacy-queue")
-        db.add_note(title="lossless", content="preserved historical note")
+        seed_historical_note(db, title="lossless", content="preserved historical note")
         if dictionary:
             from tldw_chatbook.DB.recovery_core_schema import (
                 _CHAT_DICTIONARIES_UPDATED_TRIGGER,

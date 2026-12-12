@@ -749,7 +749,7 @@ class CharactersRAGDB:
         db_path_str (str): String representation of the database path for SQLite connection.
     """
 
-    _CURRENT_SCHEMA_VERSION = 92  # ADR-375: local-only Console session tool override preferences.
+    _CURRENT_SCHEMA_VERSION = 93  # ADR-194: canonical nullable note source language.
     _SCHEMA_NAME = "rag_char_chat_schema"  # Used for the db_schema_version table
     _ALLOWED_CONVERSATION_STATES = ("in-progress", "resolved", "backlog", "non-viable")
     _DEFAULT_CONVERSATION_STATE = "in-progress"
@@ -8149,6 +8149,10 @@ DELETE FROM keywords
         from tldw_chatbook.DB.chachanotes_sql_steps import run_sql_version_step  # migration-only; off the boot import path
         run_sql_version_step(self, conn, start, path)
 
+    def _migrate_from_v92_to_v93(self, conn: sqlite3.Connection) -> None:
+        """Persist the note source language without changing existing text."""
+        self._run_sql_step(conn, 92, Path(__file__).parent / "migrations" / "chachanotes_v92_to_v93_note_content_language.sql")
+
     def _migrate_from_v91_to_v92(self, conn: sqlite3.Connection) -> None:
         """Install local-only Console session tool override preferences (ADR-375)."""
         self._run_sql_step(conn, 91, Path(__file__).parent / "migrations" / "chachanotes_v91_to_v92_tool_overrides.sql")
@@ -8614,6 +8618,9 @@ DELETE FROM keywords
             CharactersRAGDBError: For unexpected errors during schema initialization.
         """
         conn = self.get_connection()
+        if self._get_db_version(conn) == 81:
+            from .note_language import reject_legacy_schema
+            reject_legacy_schema(conn)
         current_initial_version = 0
         try:
             with TransactionContextManager(
@@ -8741,6 +8748,7 @@ DELETE FROM keywords
                     89: self._migrate_from_v89_to_v90,
                     90: self._migrate_from_v90_to_v91,
                     91: self._migrate_from_v91_to_v92,
+                    92: self._migrate_from_v92_to_v93,
                 }
 
                 if current_db_version == 0:
@@ -18621,42 +18629,25 @@ DELETE FROM keywords
         title: str,
         content: str,
         note_id: Optional[str] = None,
+        content_language: str | None = None,
     ) -> str:
         """Insert one note through a caller-owned Notes transaction."""
 
-        if not title or not title.strip():
-            raise InputError("Note title cannot be empty.")
-        if content is None:  # Allow empty string for content
-            raise InputError("Note content cannot be None.")
+        from .note_language import add_note_with_cursor
 
-        final_note_id = note_id or self._generate_uuid()
-        now = self._get_current_utc_timestamp_iso()
-        client_id_to_use = self.client_id  # Notes use the instance's client_id directly
-
-        query = """
-            INSERT INTO notes (id, title, content, last_modified, client_id, version, deleted, created_at)
-            VALUES (?, ?, ?, ?, ?, 1, 0, ?)
-        """
-        params = (
-            final_note_id,
-            title.strip(),
-            content,
-            now,
-            client_id_to_use,
-            now,
-        )  # created_at is also now
-
-        cursor.execute(query, params)
-        self.replace_note_links(cursor, final_note_id, content)
+        final_note_id = add_note_with_cursor(
+            self, cursor, title=title, content=content,
+            note_id=note_id, content_language=content_language,
+        )
         logger.debug(f"Added note ID: {final_note_id}.")
         return final_note_id
-
     def add_note(
         self,
         title: str,
         content: str,
         note_id: Optional[str] = None,
         *,
+        content_language: str | None = None,
         cursor: sqlite3.Cursor | None = None,
     ) -> Optional[str]:
         try:
@@ -18671,6 +18662,7 @@ DELETE FROM keywords
                     title=title,
                     content=content,
                     note_id=note_id,
+                    content_language=content_language,
                 )
         except sqlite3.IntegrityError as e:
             if "unique constraint failed: notes.id" in str(e).lower():
@@ -18758,11 +18750,11 @@ DELETE FROM keywords
             )
         return result.rowcount == 1
 
-    def get_note_by_id(self, note_id: str) -> Optional[Dict[str, Any]]:
-        query = "SELECT * FROM notes WHERE id = ? AND deleted = 0"
-        cursor = self.execute_query(query, (note_id,))
-        row = cursor.fetchone()
-        return dict(row) if row else None
+    def get_note_by_id(
+        self, note_id: str, *, include_deleted: bool = False
+    ) -> Optional[Dict[str, Any]]:
+        from .note_language import get_note
+        return get_note(self, note_id, include_deleted)
 
     def research_note_rows(self, note_ids: Sequence[str]) -> dict[str, dict[str, Any]]:
         """Read active note content and owner keywords for one bounded membership batch."""
@@ -20291,16 +20283,13 @@ DELETE FROM keywords
         fields_to_update_sql = []
         params_for_set_clause = []
 
-        allowed_to_update = ["title", "content"]
+        from .note_language import validate_update
+        validate_update(update_data)
+        allowed_to_update = ["title", "content", "content_language"]
         for key, value in update_data.items():
             if key in allowed_to_update:
                 fields_to_update_sql.append(f"{key} = ?")
-                # Title might need stripping, content is as-is
-                params_for_set_clause.append(
-                    value.strip()
-                    if key == "title" and isinstance(value, str)
-                    else value
-                )
+                params_for_set_clause.append(value)
             elif key not in [
                 "id",
                 "created_at",

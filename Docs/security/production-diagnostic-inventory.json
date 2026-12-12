@@ -3571,8 +3571,15 @@
       "reason": "remaining Chatbook production diagnostic owner"
     },
     {
-      "call_count": 19,
-      "diagnostic_digest": "9aa6231e474848679f4b",
+      "call_count": 2,
+      "diagnostic_digest": "365db640b3d743a7428d",
+      "owner": "TASK-494",
+      "path": "tldw_chatbook/UI/Library_Modules/library_note_source_editor.py",
+      "reason": "remaining Chatbook production diagnostic owner"
+    },
+    {
+      "call_count": 18,
+      "diagnostic_digest": "c6e42a79c80f1ec1d03a",
       "owner": "TASK-494",
       "path": "tldw_chatbook/UI/Library_Modules/library_notes_controller.py",
       "reason": "remaining Chatbook production diagnostic owner"
@@ -3886,8 +3893,8 @@
       "reason": "remaining Chatbook production diagnostic owner"
     },
     {
-      "call_count": 70,
-      "diagnostic_digest": "4fc7d35e4c1635e98106",
+      "call_count": 69,
+      "diagnostic_digest": "5014250d945d63156bf3",
       "owner": "TASK-494",
       "path": "tldw_chatbook/UI/Screens/library_screen.py",
       "reason": "remaining Chatbook production diagnostic owner"
@@ -5732,6 +5739,15 @@
             "partial_path"
           ],
           "scope": "ChatbookCreator._create_zip_archive",
+          "status": "legacy_unreviewed"
+        },
+        {
+          "call_digest": "19ae6dd20a0316d9",
+          "method": "info",
+          "path_expressions": [
+            "manifest.version"
+          ],
+          "scope": "ChatbookCreator.create_chatbook",
           "status": "legacy_unreviewed"
         },
         {
@@ -10541,6 +10557,20 @@
     {
       "candidates": [
         {
+          "call_digest": "f4f2a9b961968af7",
+          "method": "warning",
+          "path_expressions": [
+            "selected_path"
+          ],
+          "scope": "write_library_note_export_file",
+          "status": "legacy_unreviewed"
+        }
+      ],
+      "path": "tldw_chatbook/UI/Library_Modules/library_note_source_editor.py"
+    },
+    {
+      "candidates": [
+        {
           "call_digest": "1654c8f3ddd90aa4",
           "method": "error",
           "path_expressions": [
@@ -10579,15 +10609,6 @@
             "path"
           ],
           "scope": "LibraryScreen._run_library_ingest_preflight",
-          "status": "legacy_unreviewed"
-        },
-        {
-          "call_digest": "97b2f316890bb41e",
-          "method": "warning",
-          "path_expressions": [
-            "selected_path"
-          ],
-          "scope": "LibraryScreen._write_library_note_export_file",
           "status": "legacy_unreviewed"
         },
         {

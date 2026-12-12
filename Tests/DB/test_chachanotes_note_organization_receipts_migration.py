@@ -10,6 +10,7 @@ import pytest
 
 from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB, SchemaError
 from Tests.ChaChaNotesDB.historical_bootstrap import chachanotes_db_at_version
+from Tests.ChaChaNotesDB.historical_notes import seed_historical_note
 
 
 RECEIPT_TABLE = "note_organization_receipts"
@@ -147,7 +148,7 @@ def _null_organization_sync_ids(connection: sqlite3.Connection) -> dict[str, int
 def _seed_real_v58(path: Path) -> tuple[str, dict[str, int]]:
     with chachanotes_db_at_version(path, 58, client_id="receipt-v58-seed") as db:
         connection = db.get_connection()
-        note_id = str(db.add_note("Existing note", "Existing body"))
+        note_id = str(seed_historical_note(db, "Existing note", "Existing body"))
         connection.execute(
             "INSERT INTO keywords(keyword, deleted) VALUES ('existing-keyword', 0)"
         )
@@ -180,7 +181,7 @@ def _seed_real_v58(path: Path) -> tuple[str, dict[str, int]]:
 def _seed_real_v59(path: Path) -> tuple[str, tuple[object, ...]]:
     with chachanotes_db_at_version(path, 59, client_id="publication-v59-seed") as db:
         connection = db.get_connection()
-        note_id = str(db.add_note("Existing v59 note", "Existing v59 body"))
+        note_id = str(seed_historical_note(db, "Existing v59 note", "Existing v59 body"))
         _insert_receipt(
             connection,
             receipt_id="existing-v59-receipt",

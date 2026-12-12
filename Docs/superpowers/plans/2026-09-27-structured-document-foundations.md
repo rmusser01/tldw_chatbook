@@ -13,7 +13,8 @@
 - "Syntax errors never add a save veto."
 - "Run targeted checks only unless the user explicitly authorizes a full suite."
 - ADR required: yes. ADR path: `C/backlog/decisions/194-structured-note-language-and-local-editor-validation.md`; server ADR-031 governs existing Notes sync and requires a repository-local extension before new-version implementation.
-- Status: Not Started. Units affecting both repositories use separate repo-local Backlog tasks and commits; they are not one cross-repository transaction.
+- Server extension allocated during F2: `S/Docs/ADR/153-portable-note-language-and-negotiated-structured-editing.md` extends locked ADR-031 and governs the additive field and negotiated clear/private snapshots.
+- Status: In Progress. Units affecting both repositories use separate repo-local Backlog tasks and commits; they are not one cross-repository transaction.
 
 ## F1: Repair exact-source transport and structured file admission
 
@@ -170,7 +171,7 @@ default null language. Assert a single revision increment as well as body equali
 **Dependencies:** F2/F4. Separate C archive and S web export changes.
 **Files C:** modify `tldw_chatbook/Chatbooks/chatbook_models.py`, `chatbook_creator.py`, `chatbook_importer.py`; `tldw_chatbook/Notes/note_import_parsers.py`, `note_import_plan_models.py`, `note_import_executor.py`; add `Tests/Chatbooks/test_chatbook_note_language_round_trip.py`, `Tests/Notes/test_structured_note_import.py`.
 **Files U:** modify `src/components/Notes/export-utils.ts`, `hooks/useNotesImport.tsx`, `hooks/useNotesExport.tsx`; add `src/components/Notes/__tests__/structured-note-export.test.ts`.
-**Interfaces:** raw source output is `(filename, exact text)`; a portable note envelope includes `format_version`, `title`, `content`, `content_language`, and existing metadata. Keep existing v1–v3 Chatbook readers; choose the next verified archive version for language-bearing notes (v4 in the inspected tree).
+**Interfaces:** raw source output is `(filename, exact text)`; a portable note envelope includes `format_version`, `title`, `content`, `content_language`, and existing metadata. Keep existing v1–v3 Chatbook readers; choose the next verified archive version for language-bearing notes (v4 in the original design, reallocated to v5 during current-dev integration).
 
 - [ ] Add red envelope/source tests:
 

@@ -58,3 +58,17 @@ class FileNotesSaveStateChanged(FileNotesWorkspaceMessage):
     def __init__(self, state: str) -> None:
         super().__init__()
         self.state = state
+
+
+class DocumentAction(Message):
+    """Source-editor intent; checking, formatting and saving remain host-owned."""
+
+    def __init__(self, control, action: str, value: str | int | None = None) -> None:
+        super().__init__()
+        self._control = control
+        self.action = action
+        self.value = value
+
+    @property
+    def control(self):
+        return self._control

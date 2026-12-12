@@ -306,6 +306,8 @@ $ds-approval-decision-width: 28;
 
 $ds-approval-compact-body-height: 6;
 
+$ds-opacity-full: 100%;
+
 
 .tldw-agentic-split-preamble-end { }
 
@@ -1376,7 +1378,7 @@ with stray left-edge border fragments), and padding 0 1 so the full
     min-height: $ds-size-0;
     margin: $ds-space-0;
     overflow-x: hidden;
-    overflow-y: hidden;
+    overflow-y: auto;
 }
 
 #library-shell-grid.library-notes-compact #library-note-title-row,
@@ -1415,12 +1417,19 @@ with stray left-edge border fragments), and padding 0 1 so the full
     padding: $ds-space-0 $ds-space-1;
 }
 
+/* Preserve a text row in the compact editor. */
 #library-shell-grid.library-notes-compact #library-note-body {
     height: $ds-height-fill;
     min-height: $ds-size-0;
     max-height: $ds-height-full;
     margin: $ds-space-0;
     overflow-x: hidden;
+    border: none;
+    padding: $ds-space-0 $ds-space-inline;
+}
+#library-shell-grid.library-notes-compact #library-note-body:focus {
+    outline: none;
+    background: $ds-input-focus-bg;
 }
 
 #library-shell-grid.library-notes-compact #library-note-preview-region {
@@ -4624,6 +4633,44 @@ LibraryIngestCanvas #library-ingest-latest-batch {
     text-wrap: nowrap;
     text-overflow: ellipsis;
 }
+
+/* Structured source controls retain editor focus and independent save status. */
+DocumentDiagnostics.document-diagnostics {
+    height: auto;
+    color: $ds-text-primary;
+}
+DocumentDiagnostics .document-actions {
+    height: $ds-control-height-compact;
+    width: $ds-width-fill;
+}
+DocumentDiagnostics .document-language {
+    width: $ds-size-14;
+    height: $ds-control-height-compact;
+}
+DocumentDiagnostics Button.document-action {
+    width: auto;
+    min-width: $ds-size-5;
+    height: $ds-control-height-compact;
+    margin: $ds-space-0 $ds-space-inline;
+    background: $ds-surface-raised;
+    color: $ds-text-primary;
+    border: none;
+}
+DocumentDiagnostics Button.document-action:hover { background: $ds-hover-bg; color: $ds-hover-fg; }
+DocumentDiagnostics Button.document-action:focus { background: $ds-focus-bg; color: $ds-focus-fg; text-style: bold underline; }
+DocumentDiagnostics Button.document-action:disabled { background: $ds-disabled-bg; color: $ds-text-disabled-readable; opacity: $ds-opacity-full; }
+DocumentDiagnostics .document-language-scope { height: $ds-control-height-compact; color: $ds-text-muted; }
+DocumentDiagnostics .document-check-status { height: auto; color: $ds-status-info; }
+DocumentDiagnostics .document-problems { height: auto; padding: $ds-space-0; margin: $ds-space-0; margin-bottom: $ds-space-0; border: none; }
+DocumentDiagnostics.document-diagnostics CollapsibleTitle { padding: $ds-space-0; }
+DocumentDiagnostics.document-diagnostics Contents { padding: $ds-space-0; }
+DocumentDiagnostics .document-problem-list { height: auto; max-height: $ds-size-5; }
+DocumentDiagnostics .document-truncation { height: auto; color: $ds-status-warning; }
+#library-note-source-preview { height: auto; }
+
+DocumentDiagnostics .document-problems.-collapsed { height: $ds-control-height-compact; min-height: $ds-control-height-compact; margin-bottom: $ds-space-0; }
+
+#library-note-exact-source-region { height: $ds-height-fill; border: solid $ds-grid-line; padding: $ds-space-1; }
 /* Artifacts compose the shared reader and standard interactive control states. */
 #library-artifacts-reader-shell {
     height: $ds-height-fill;

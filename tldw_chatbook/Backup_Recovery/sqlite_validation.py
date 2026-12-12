@@ -119,6 +119,7 @@ class _Restrictions:
         # TASK-42130 v90->v91: trigger name -> table it drops and recreates.
         self.recreated_triggers = {}
         self.tool_overrides_migration = False
+        self.note_language_migration = False
         self.canvas_sibling_migration = False
         self.portrait_migration = None
         self.archive_chronology_migration = False
@@ -463,6 +464,36 @@ class _Restrictions:
                     and second == "version"
                     and database == "main"
                     and source is None
+                )
+                # ADR-194: only the installed note column/trigger migration.
+                allowed |= (
+                    self.note_language_migration
+                    and source is None
+                    and (
+                        action == sqlite3.SQLITE_ALTER_TABLE
+                        and (first, second, database) == ("main", "notes", None)
+                        or database == "main"
+                        and (
+                            action
+                            in {
+                                sqlite3.SQLITE_CREATE_TRIGGER,
+                                sqlite3.SQLITE_DROP_TRIGGER,
+                            }
+                            and first
+                            in {
+                                "notes_sync_create",
+                                "notes_sync_update",
+                                "notes_sync_undelete",
+                            }
+                            and second == "notes"
+                            or action in {sqlite3.SQLITE_INSERT, sqlite3.SQLITE_DELETE}
+                            and first == "sqlite_master"
+                            or action == sqlite3.SQLITE_UPDATE
+                            and first == "sqlite_master"
+                            and second
+                            in {"type", "name", "tbl_name", "rootpage", "sql"}
+                        )
+                    )
                 )
                 if self.tool_overrides_migration and source is None:
                     allowed |= (
@@ -1395,6 +1426,7 @@ def _canvas_schema_access(connection, schema, restrictions=None):
         CHACHANOTES_V90_SCHEMAS,
         CHACHANOTES_V91_SCHEMAS,
         CHACHANOTES_V92_SCHEMAS,
+        CHACHANOTES_V93_SCHEMAS,
         CORE_SCHEMAS,
     )
 
@@ -1428,6 +1460,7 @@ def _canvas_schema_access(connection, schema, restrictions=None):
         *CHACHANOTES_V90_SCHEMAS,
         *CHACHANOTES_V91_SCHEMAS,
         *CHACHANOTES_V92_SCHEMAS,
+        *CHACHANOTES_V93_SCHEMAS,
         *(sql for _, sql in _SUBSCRIPTIONS_SCHEMA),
     )
     if schema not in frozen:
@@ -1711,6 +1744,7 @@ def _validate_candidate(
                         CHACHANOTES_V90_SCHEMAS,
                         CHACHANOTES_V91_RECREATED_TRIGGERS,
                         CHACHANOTES_V91_SCHEMAS,
+                        CHACHANOTES_V92_SCHEMAS,
                     )
 
                     actual_sql = tuple(
@@ -1753,6 +1787,8 @@ def _validate_candidate(
                         and actual_sql in CHACHANOTES_V90_SCHEMAS
                         or version == 91
                         and actual_sql in CHACHANOTES_V91_SCHEMAS
+                        or version == 92
+                        and actual_sql in CHACHANOTES_V92_SCHEMAS
                     ):
                         return (("unsupported_schema_migration",), None)
                     shipped_checkpoint = actual_sql in CHACHANOTES_V76_SHIPPED_SCHEMAS
@@ -1795,14 +1831,16 @@ def _validate_candidate(
                                 shipped_checkpoint
                                 and version == 76
                                 or installed.owner_id == "db.chachanotes.primary"
-                                and version in (77, 78, 79, 80, 81, 84, 85, 86, 87, 88, 89, 90, 91)
+                                and version in (77, 78, 79, 80, 81, 84, 85, 86, 87, 88, 89, 90, 91, 92)
                             ):
                                 migration = (
                                     Path(__file__).resolve().parents[1]
                                     / "DB"
                                     / "migrations"
                                     / (
-                                        "chachanotes_v91_to_v92_tool_overrides.sql"
+                                        "chachanotes_v92_to_v93_note_content_language.sql"
+                                        if version == 92
+                                        else "chachanotes_v91_to_v92_tool_overrides.sql"
                                         if version == 91
                                         else "chachanotes_v90_to_v91_replacement_lineage_by_sequence.sql"
                                         if version == 90
@@ -1858,6 +1896,7 @@ def _validate_candidate(
                                     else {}
                                 )
                                 restrictions.tool_overrides_migration = version == 91
+                                restrictions.note_language_migration = version == 92
                                 try:
                                     pending = ""
                                     for line in migration.read_text(
@@ -1899,6 +1938,7 @@ def _validate_candidate(
                                     restrictions.dropped_indexes = {}
                                     restrictions.recreated_triggers = {}
                                     restrictions.tool_overrides_migration = False
+                                    restrictions.note_language_migration = False
                             restrictions.portrait_migration = (
                                 version
                                 if installed.owner_id == "db.chachanotes.primary"

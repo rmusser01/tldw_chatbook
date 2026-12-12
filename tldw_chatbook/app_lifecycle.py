@@ -456,21 +456,8 @@ class LifecycleMixin:
         await asyncio.shield(task)
 
     async def _shutdown_notes_sync_runtime(self) -> None:
-        """Settle the application-owned lasting-sync runtime exactly once."""
-
-        # TASK-21108: a runtime that was never built was never started, so
-        # there is nothing to settle -- and reading the lazy property here
-        # would construct one purely to shut it down.
-        if getattr(self, "_notes_sync_runtime_owner", None) is None:
-            return
-        task = getattr(self, "_notes_sync_runtime_shutdown_task", None)
-        if task is None:
-            task = asyncio.create_task(
-                self.notes_sync_runtime_owner.shutdown(),
-                name="shutdown_notes_sync_runtime",
-            )
-            self._notes_sync_runtime_shutdown_task = task
-        await asyncio.shield(task)
+        from .app_notes_lifecycle import shutdown_notes_sync_runtime
+        await shutdown_notes_sync_runtime(self)
 
     async def _shutdown_console_image_edits(self) -> None:
         """Cancel and settle app-owned H3 edits exactly once before teardown."""
@@ -724,6 +711,10 @@ class LifecycleMixin:
 
         await close_project_index_service(self)
         actor_recovery_cancellation = await self._shutdown_actor_pack_recovery()
+        self._document_worker_closed = True
+        document_worker = getattr(self, "_document_worker", None)
+        if document_worker is not None:
+            await document_worker.close()
         await self._shutdown_workflow_session()
         self._mcp_local_config_saves_closed = True
         self._tool_profile_operations_closed = True

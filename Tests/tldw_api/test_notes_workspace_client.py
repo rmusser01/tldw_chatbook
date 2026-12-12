@@ -881,3 +881,19 @@ class TestNotesWorkspaceClient:
         assert model.nodes[0].id == "note:123"
         assert model.edges[0].type == "manual"
         assert model.limits.max_nodes == 300
+
+
+@pytest.mark.asyncio
+async def test_notes_language_null_and_omission_are_distinct_on_wire():
+    """An explicit mode clear must survive both create and optimistic update."""
+    client = TLDWAPIClient("https://notes.example.invalid", token="test-token")
+    client._request = AsyncMock(return_value={"ok": True})
+    try:
+        for fields, expected in [({}, {"content": "raw  \r\n"}), ({"content_language": None}, {"content": "raw  \r\n", "content_language": None})]:
+            await client.create_server_note(NoteCreateRequest(content="raw  \r\n", **fields))
+            assert client._request.await_args.kwargs["json_data"] == expected
+            await client.update_server_note("note", NoteUpdateRequest(content="raw  \r\n", **fields), 7)
+            assert client._request.await_args.kwargs["json_data"] == expected
+            assert client._request.await_args.kwargs["headers"] == {"expected-version": "7"}
+    finally:
+        await client.close()

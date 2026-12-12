@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-import difflib
+import difflib as difflib
 import inspect
 import threading
 from collections.abc import Callable
@@ -47,7 +47,7 @@ from tldw_chatbook.Notes.note_import_plan_models import (
     ImportBounds,
     ImportClassification,
     RootCollisionChoice,
-    wikilink_only,
+    wikilink_only as wikilink_only,
 )
 
 #: task-32641: the vault-owned folders a reader sees named on the
@@ -275,6 +275,18 @@ class LibraryNoteImportController:
             already_synced=already_synced,
         )
 
+    def set_source_mode(self, enabled: bool) -> None:
+        """Choose exact source before building the read-only import plan."""
+        if type(enabled) is not bool:
+            raise TypeError("enabled must be a boolean.")
+        if self._state.phase not in {
+            NoteImportPhase.SELECT,
+            NoteImportPhase.DESTINATION,
+        }:
+            raise ValueError("Choose the import mode before checking sources.")
+        self._state = replace(self._state, source_mode=enabled)
+        self.publish()
+
     def set_obsidian_mode(self, enabled: bool) -> None:
         """Retain the vault-reading choice; the caller re-runs the read-only check.
 
@@ -387,6 +399,7 @@ class LibraryNoteImportController:
             discovery,
             self._bounds,
             destination_folder_segments=destination,
+            source_mode=selected.source_mode,
             obsidian_mode=selected.obsidian_mode,
         )
         preliminary = self._classify(batch, self._bounds)
@@ -456,52 +469,8 @@ class LibraryNoteImportController:
 
     @staticmethod
     def _bounded_note_diff(note: Any, item: Any) -> str:
-        if not item.payloads:
-            return ""
-        payload = item.payloads[0]
-        max_input_chars = 16_000
-        max_output_chars = 1_600
-        marker = "\n… Diff preview truncated."
-
-        def bounded_document(title: str, content: str) -> tuple[str, bool]:
-            # task-32262 AC#2: one comparison basis. The stored note carries
-            # links this importer rewrote; the file on disk does not. Reduce
-            # both to the bare `[[target]]` spelling before diffing, or every
-            # line with a link reads as changed and drowns the real change.
-            content = wikilink_only(content)
-            prefix = "Title: "
-            total = len(prefix) + len(title) + 2 + len(content)
-            bounded = f"{prefix}{title[: max_input_chars - len(prefix)]}"
-            if len(bounded) < max_input_chars:
-                separator = "\n\n"[: max_input_chars - len(bounded)]
-                bounded += separator
-                bounded += content[: max_input_chars - len(bounded)]
-            return bounded, total > max_input_chars
-
-        before_text, before_truncated = bounded_document(note.title, note.content)
-        after_text, after_truncated = bounded_document(payload.title, payload.content)
-        truncated = before_truncated or after_truncated
-        before = before_text.splitlines()
-        after = after_text.splitlines()
-        chunks: list[str] = []
-        size = 0
-        budget = max_output_chars - len(marker)
-        for line in difflib.unified_diff(
-            before,
-            after,
-            fromfile="Existing note",
-            tofile="Imported source",
-            n=2,
-            lineterm="",
-        ):
-            chunk = line if not chunks else f"\n{line}"
-            if size + len(chunk) > budget:
-                truncated = True
-                break
-            chunks.append(chunk)
-            size += len(chunk)
-        preview = "".join(chunks)
-        return f"{preview}{marker}" if truncated else preview
+        from .library_note_import_diff import bounded_note_diff
+        return bounded_note_diff(note, item)
 
     def _top_level_folder_names(self) -> tuple[str, ...]:
         repository = self._folder_repository()

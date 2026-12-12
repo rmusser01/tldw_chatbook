@@ -74,7 +74,12 @@ from ..Prompt_Management.prompt_chatbook_record import (
 from ..Utils.path_validation import validate_filename, validate_path_simple
 from ..Utils.paths import get_user_data_dir
 from ..Utils.private_paths import secure_private_directory
-from .chatbook_models import ChatbookManifest, ChatbookVersion, ContentType
+from .chatbook_models import (
+    ChatbookManifest,
+    ChatbookVersion,
+    ContentType,
+    validate_portable_note_record,
+)
 from .conflict_resolver import ConflictResolution, ConflictResolver
 from tldw_chatbook.Utils.timestamps import utc_now_iso
 
@@ -577,6 +582,12 @@ class ChatbookImporter:
                     manifest_data = self._strict_archive_json(manifest_bytes)
                 except (UnicodeDecodeError, json.JSONDecodeError):
                     raise ValueError("Invalid chatbook manifest.") from None
+                if not isinstance(manifest_data, dict):
+                    raise TypeError("Invalid chatbook manifest.")
+                try:
+                    ChatbookVersion(manifest_data.get("version"))
+                except (TypeError, ValueError):
+                    raise ValueError("Unsupported Chatbook format version.") from None
                 try:
                     manifest = ChatbookManifest.from_dict(manifest_data)
                 except CanvasArchiveValidationError:
@@ -653,6 +664,22 @@ class ChatbookImporter:
                                 "source_identity_mismatch"
                             )
 
+                if manifest.version is ChatbookVersion.V5:
+                    for item in manifest.content_items:
+                        if item.type is not ContentType.NOTE:
+                            continue
+                        member = by_name.get(item.file_path or "")
+                        if member is None or member.is_dir():
+                            raise ValueError("Portable note source is missing.")
+                        record = validate_portable_note_record(
+                            self._strict_archive_json(
+                                self._stream_member_bytes(
+                                    archive, member, maximum=_MAX_ARCHIVE_MEMBER_BYTES
+                                )
+                            )
+                        )
+                        if record.get("id") != item.id or record["title"] != item.title:
+                            raise ValueError("Portable note identity mismatch.")
                 self._preflight_canvas_origins(archive, by_name, manifest)
                 return manifest, manifest_data
         except (zipfile.BadZipFile, RuntimeError, OSError):
@@ -1188,6 +1215,7 @@ class ChatbookImporter:
                 ChatbookVersion.V2,
                 ChatbookVersion.V3,
                 ChatbookVersion.V4,
+                ChatbookVersion.V5,
             }:
                 status.add_warning(
                     f"Chatbook version {manifest.version.value} may not be fully compatible"
@@ -1496,6 +1524,7 @@ class ChatbookImporter:
                         ChatbookVersion.V2,
                         ChatbookVersion.V3,
                         ChatbookVersion.V4,
+                        ChatbookVersion.V5,
                     }:
                         if (
                             not isinstance(conv_data, dict)
@@ -2740,17 +2769,18 @@ class ChatbookImporter:
                     status.record_failure(ContentType.NOTE)
                     continue
 
-                # Parse markdown with frontmatter
-                with open(note_file, "r", encoding="utf-8") as f:
-                    content = f.read()
-
-                # Extract frontmatter if present
-                frontmatter_tags, note_content = self._split_note_frontmatter(content)
-                # TASK-34000.19: the manifest item's ``tags`` is the record
-                # (ADR-057's canonical membership); the frontmatter ``tags:``
-                # line is the fallback for a hand-edited bundle whose
-                # manifest gives none.
-                note_keywords = list(note_item.tags or []) or frontmatter_tags
+                portable = None
+                if manifest.version is ChatbookVersion.V5:
+                    with open(note_file, "r", encoding="utf-8", newline="") as handle:
+                        portable = validate_portable_note_record(json.load(handle))
+                    note_content = portable["content"]
+                    note_keywords = portable.get("keywords", [])
+                else:
+                    with open(note_file, "r", encoding="utf-8") as handle:
+                        content = handle.read()
+                    frontmatter_tags, note_content = self._split_note_frontmatter(content)
+                    # Historical containers retain manifest membership with frontmatter fallback.
+                    note_keywords = list(note_item.tags or []) or frontmatter_tags
 
                 # Check for existing note with same title
                 note_title = note_item.title
@@ -2781,7 +2811,15 @@ class ChatbookImporter:
                         # so the old fall-through duplicated the note).
                         db.update_note(
                             str(existing["id"]),
-                            {"title": note_title, "content": note_content},
+                            {
+                                "title": note_title,
+                                "content": note_content,
+                                **(
+                                    {"content_language": portable["content_language"]}
+                                    if portable is not None
+                                    else {}
+                                ),
+                            },
                             expected_version=int(existing["version"]),
                         )
                         self._restore_chachanotes_keywords(
@@ -2796,10 +2834,16 @@ class ChatbookImporter:
                         logger.debug("Replaced note {} in place", existing["id"])
                         continue
 
-                # Create note. Keywords are not a notes-table column: they
-                # are re-linked through the ordinary note keyword write path
-                # once the row exists (TASK-34000.19).
-                new_note_id = db.add_note(title=note_title, content=note_content)
+                # The ordinary keyword writer below retains the current transaction owner.
+                new_note_id = db.add_note(
+                    title=note_title,
+                    content=note_content,
+                    **(
+                        {"content_language": portable["content_language"]}
+                        if portable is not None
+                        else {}
+                    ),
+                )
 
                 if new_note_id:
                     self._restore_chachanotes_keywords(

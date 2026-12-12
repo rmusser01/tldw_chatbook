@@ -13,7 +13,7 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Protocol, cast
+from typing import TYPE_CHECKING, Any, Protocol, cast
 from uuid import uuid4
 
 from loguru import logger
@@ -111,6 +111,7 @@ from tldw_chatbook.Notes.notes_sync_reconciler import (
 from tldw_chatbook.Notes.notes_sync_watcher import PollingNotesSyncWatcher
 
 if TYPE_CHECKING:  # ADR-097: annotation-only, never on the boot path.
+    from tldw_chatbook.Notes.note_draft_recovery import NoteDraftRecovery
     from tldw_chatbook.Notes.note_import_planner import PriorImportObservation
 
 
@@ -2079,6 +2080,17 @@ class NotesSyncRuntimeOwner:
         self._maintenance_closed = False
         if not self._closing:
             self._start_watcher()
+
+    @property
+    def draft_recovery(self) -> NoteDraftRecovery:
+        """Expose draft operations without starting filesystem synchronization."""
+        from .note_draft_recovery import NoteDraftRecovery
+        return NoteDraftRecovery(self._store, self._run_draft_recovery)
+
+    @producer_call
+    async def _run_draft_recovery(self, operation: Callable[..., Any], *args: object) -> Any:
+        from .notes_runtime_tasks import run_draft_recovery
+        return await run_draft_recovery(self, operation, *args)
 
     def _mutation_lock(self, root_id: str) -> asyncio.Lock:
         """Return the one live in-process mutation lock for a root."""
@@ -4907,29 +4919,12 @@ class NotesSyncRuntimeOwner:
         return self._register_task(root_id)
 
     def _register_task(self, root_id: str) -> asyncio.Task[object]:
-        """Make this coroutine's store work visible to settle()/shutdown.
-
-        task-21101 review round: pause_root, resume_root, and review_setup
-        touch the held-connection store but were invisible to settle(), so
-        _shutdown_once could close the store while their pool thread held a
-        checked-out connection. Unlike _admit_task, registration does not
-        gate on _closed_roots -- resume_root must run on a closed root, and
-        pause_root closes its own root as it starts.
-        """
-
-        task = asyncio.current_task()
-        if task is None:
-            raise RuntimeError("runtime_task_required")
-        self._active_tasks.setdefault(root_id, set()).add(task)
-        return task
+        from .notes_runtime_tasks import register_task
+        return register_task(self, root_id)
 
     def _finish_task(self, root_id: str, task: asyncio.Task[object]) -> None:
-        tasks = self._active_tasks.get(root_id)
-        if tasks is None:
-            return
-        tasks.discard(task)
-        if not tasks:
-            self._active_tasks.pop(root_id, None)
+        from .notes_runtime_tasks import finish_task
+        finish_task(self, root_id, task)
 
     async def _settle_root(self, root_id: str) -> None:
         current = asyncio.current_task()

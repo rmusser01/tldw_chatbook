@@ -1132,7 +1132,7 @@ with stray left-edge border fragments), and padding 0 1 so the full
     min-height: $ds-size-0;
     margin: $ds-space-0;
     overflow-x: hidden;
-    overflow-y: hidden;
+    overflow-y: auto;
 }
 
 #library-shell-grid.library-notes-compact #library-note-title-row,
@@ -1171,12 +1171,19 @@ with stray left-edge border fragments), and padding 0 1 so the full
     padding: $ds-space-0 $ds-space-1;
 }
 
+/* Preserve a text row in the compact editor. */
 #library-shell-grid.library-notes-compact #library-note-body {
     height: $ds-height-fill;
     min-height: $ds-size-0;
     max-height: $ds-height-full;
     margin: $ds-space-0;
     overflow-x: hidden;
+    border: none;
+    padding: $ds-space-0 $ds-space-inline;
+}
+#library-shell-grid.library-notes-compact #library-note-body:focus {
+    outline: none;
+    background: $ds-input-focus-bg;
 }
 
 #library-shell-grid.library-notes-compact #library-note-preview-region {

@@ -512,6 +512,9 @@ SCREEN_OWNED_SPLITS: tuple[ScreenOwnedSplit, ...] = (
         prefixes={
             "library": (
                 "library",
+                # DocumentDiagnostics is mounted only by Library note and file editors.
+                "document",
+                "-collapsed",
                 "input--placeholder",
                 "input--selection",
                 "input--cursor",

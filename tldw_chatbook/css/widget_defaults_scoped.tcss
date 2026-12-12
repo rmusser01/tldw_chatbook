@@ -1227,7 +1227,7 @@ LibraryScreen #library-shell-grid.library-notes-compact #library-note-editor-reg
     min-height: 0;
     margin: 0;
     overflow-x: hidden;
-    overflow-y: hidden;
+    overflow-y: auto;
 }
 
 LibraryScreen #library-shell-grid.library-notes-compact #library-note-title-row,

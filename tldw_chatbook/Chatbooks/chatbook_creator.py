@@ -49,7 +49,6 @@ from ..config import load_console_library_migration_seed
 from ..DB.ChaChaNotes_DB import CharactersRAGDB
 from ..DB.Client_Media_DB_v2 import MediaDatabase, fetch_keywords_for_media_batch
 from ..DB.Prompts_DB import PromptsDatabase
-from ..Notes.note_frontmatter import render_note_frontmatter
 from ..Prompt_Management.prompt_chatbook_record import encode_chatbook_prompt_record
 from ..STT.persistence import load_transcription_provenance_document
 from ..Utils.input_validation import sanitize_string
@@ -58,12 +57,15 @@ from ..Utils.paths import get_user_data_dir
 from ..Utils.private_paths import secure_private_directory
 from ..Utils.text import sanitize_filename
 from .chatbook_models import (
+    PORTABLE_NOTE_FORMAT_VERSION,
     ChatbookContent,
     ChatbookManifest,
     ChatbookVersion,
     ContentItem,
     ContentType,
     Relationship,
+    select_chatbook_version,
+    validate_portable_note_record,
 )
 from tldw_chatbook.Utils.timestamps import utc_now_iso
 
@@ -493,7 +495,10 @@ class ChatbookCreator:
                     canvas_db.close_connection()
                 if canvas_archive is not None:
                     manifest.canvas_archive = canvas_archive
-                    manifest.version = ChatbookVersion.V4
+            manifest.version = select_chatbook_version(
+                has_canvas_records=manifest.canvas_archive is not None,
+                has_note_records=bool(content.notes),
+            )
 
             # Write manifest
             manifest_path = work_dir / "manifest.json"
@@ -519,7 +524,8 @@ class ChatbookCreator:
                     work_dir,
                     output_path,
                     partial_path,
-                    deterministic=manifest.version is ChatbookVersion.V4,
+                    deterministic=manifest.version
+                    in {ChatbookVersion.V3, ChatbookVersion.V4, ChatbookVersion.V5},
                 )
             except OSError as error:
                 # task-32251 AC#4, narrowed by review F6: ONLY the packaging
@@ -1458,7 +1464,7 @@ class ChatbookCreator:
         manifest: ChatbookManifest,
         content: ChatbookContent,
     ) -> None:
-        """Collect notes and export as markdown."""
+        """Collect exact source and metadata in portable note records."""
         db_path = self.db_paths.get("ChaChaNotes")
         if not db_path:
             return
@@ -1504,45 +1510,26 @@ class ChatbookCreator:
                     last_modified = last_modified.isoformat()
 
                 note_data = {
+                    "format_version": PORTABLE_NOTE_FORMAT_VERSION,
                     "id": note["id"],
                     "title": note["title"],
                     "content": note["content"],
+                    "content_language": note["content_language"],
                     "created_at": created_at,
                     "updated_at": last_modified,
                     "tags": list(keywords_by_note.get(str(note["id"]), [])),
                 }
-
-                # Write markdown file
-                note_file = notes_dir / f"{sanitize_filename(note['title'])}.md"
-                with open(note_file, "w", encoding="utf-8", newline="") as f:
-                    # Frontmatter through the one YAML renderer (TASK-34000.31):
-                    # a title with a colon or a leading ``*``/``#`` is quoted,
-                    # tags are a list, and the importer reads it back with the
-                    # same ``split_frontmatter`` Add from files… uses.
-                    fields: dict[str, object] = {
-                        "id": note["id"],
-                        "title": note["title"],
-                        "created_at": note_data["created_at"],
-                        "updated_at": note_data["updated_at"],
-                    }
-                    # ``_frontmatter_safe_keyword`` stays: the dumper would
-                    # quote a keyword holding ``---`` or a line break into
-                    # valid YAML, but a reader that still splits on the first
-                    # fence -- the pre-fix importer, a foreign tool -- would
-                    # cut the body there. The manifest is the record, so the
-                    # keyword loses nothing by staying off this block.
-                    frontmatter_tags = [
-                        tag
-                        for tag in note_data["tags"]
-                        if self._frontmatter_safe_keyword(tag)
-                    ]
-                    if frontmatter_tags:
-                        fields["tags"] = list(frontmatter_tags)
-                    f.write(render_note_frontmatter(fields))
-                    f.write("\n")
-
-                    # Write content
-                    f.write(note["content"])
+                note_data["keywords"] = note_data["tags"]
+                validate_portable_note_record(note_data)
+                # Canonical IDs are opaque, not filesystem path components.
+                # Keep their full value in the envelope and manifest while the
+                # identity digest gives each carrier a bounded, safe filename.
+                carrier_id = hashlib.sha256(str(note["id"]).encode("utf-8")).hexdigest()
+                filename = f"note_{carrier_id}.json"
+                validate_filename(filename)
+                note_file = notes_dir / filename
+                with open(note_file, "w", encoding="utf-8", newline="") as handle:
+                    json.dump(note_data, handle, ensure_ascii=False, indent=2)
 
                 # Add to content
                 content.notes.append(note_data)

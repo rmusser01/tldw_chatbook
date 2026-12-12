@@ -1,0 +1,67 @@
+{
+  "incident": "040 exposed a source-only greedy DOTALL marker-header matcher.035/037 sources and all full merge inputs remain.041/042 rebuilt every affected preparation with explicit line boundaries; this receipt verifies every preserved prefix/tail and every current function not changed by the original approved feature.",
+  "files": [
+    {
+      "path": "tldw_chatbook/Library/library_notes_state.py",
+      "source_sha256": "4a17b62e0fc231d4d86372629f083af32a6411109808773d4bcdbdf6cc01ef94",
+      "current_input_sha256": "b31a98468a8893cb29e0a140777700bd436abdf2f361c7d34ee6233bc8783c7d",
+      "merge_artifact_sha256": "53fc7406fcc764dd61f9e2acf3e98900e51a5f7d20832fc795d8369ed26ea6f6",
+      "preserved_tail_bytes": 8381,
+      "preserved_tail_sha256": "10100b283ea68a8015fe63a463f49758ba6c148aaf97ed4ffb22b6a95c010a73",
+      "all_current_functions_retained": 33,
+      "unchanged_current_functions_verified": 31,
+      "feature_touched_functions": [
+        "build_note_export_content",
+        "validate_database_note_draft"
+      ],
+      "result": "preserved"
+    },
+    {
+      "path": "tldw_chatbook/Notes/notes_scope_service.py",
+      "source_sha256": "27f1138fe9fd872e317a338d1fa8757a11cd9c25aa04dee8554b7be43184b0a9",
+      "current_input_sha256": "68d2ee537c0264bfcd327759aee1a70c47b90db8f302f66af117d28b81053ab4",
+      "merge_artifact_sha256": "1d009e8e015aa320592cc5e3692baa4327663263891bd34df531832deff963c6",
+      "preserved_tail_bytes": 32233,
+      "preserved_tail_sha256": "4f35919201f1b573d960e56d1fedf13577045bee037e12287f27cb8811a76232",
+      "all_current_functions_retained": 107,
+      "unchanged_current_functions_verified": 104,
+      "feature_touched_functions": [
+        "NotesScopeService._capture_local_note_intent",
+        "NotesScopeService._enqueue_local_note_upsert",
+        "NotesScopeService.restore_note",
+        "NotesScopeService.save_note"
+      ],
+      "result": "preserved"
+    },
+    {
+      "path": "tldw_chatbook/Sync_Interop/local_first_sync_service.py",
+      "source_sha256": "2311945f90bd9a9ba4031dd1784c879df43e01f020e4e9b990641db88bbd9d41",
+      "current_input_sha256": "b293f70a777a8b55644edde7e8b81da0593479408fa890089a6949a49750c5a8",
+      "merge_artifact_sha256": "a64e85c187425d81b9d536f3b53b596d3568bbe4a16fe9054133ca42e94ac1ff",
+      "preserved_tail_bytes": 55677,
+      "preserved_tail_sha256": "2a03d5dae5e53c901ed6dc2914e691f1bc1d45544c3aa0f32007607c2f38b9a8",
+      "all_current_functions_retained": 31,
+      "unchanged_current_functions_verified": 28,
+      "feature_touched_functions": [
+        "LocalFirstSyncService.__init__",
+        "LocalFirstSyncService._persist_profile_state",
+        "LocalFirstSyncService.sync_once"
+      ],
+      "result": "preserved"
+    },
+    {
+      "path": "Tests/Notes/test_notes_sync_runtime.py",
+      "source_sha256": "8c55b799c4cfd78ad6a75f833a3781b5873462353f583d46a9dc54e60ab840cc",
+      "current_input_sha256": "3e10450b5043bead52e7fd67f68e5eee658062affc2e14183accfc4a420a59a6",
+      "merge_artifact_sha256": "ce7986bc8aead306fde243ab7e93c8b828b5451d70d050e75661e5d9f56d7c2e",
+      "preserved_tail_bytes": 0,
+      "preserved_tail_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "all_current_functions_retained": 207,
+      "unchanged_current_functions_verified": 207,
+      "feature_touched_functions": [
+        "test_draft_recovery_is_inert_and_participates_in_shutdown"
+      ],
+      "result": "preserved"
+    }
+  ]
+}

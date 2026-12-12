@@ -1,0 +1,29 @@
+# Structured Notes current-owner foundation stage
+
+This is a staged continuation of draft PR3096 on pinned dev `dd2ef076d9492add70a9334fe8eefc19985dda39`, carrying approved source from `5afd95ddf931b4a0c5a856f7ca9edb6018c7fd0a`. Accepted storage/archive commits `f12422` and correction `0c7f10309f` remain unchanged. No publication or full-feature qualification is claimed.
+
+Notes services, explicit source/portable import models and parsers, device-private draft storage, session metadata and negotiated transport source are merged through the current owners. The three foundation conflicts retain dev's Trash/purge queued-sync privacy behavior, `note_exists` filtering, and current Markdown YAML-list tags behavior alongside approved language and transactional intent additions. The final source-port ledger names each original hunk and its owner.
+
+The shared client retains public create/update signatures and delegates their exact approved wire serialization to `tldw_api/notes_api.py`; authenticated capability checks preserve current-owner exception types and uncached results. `Notes/notes_runtime_tasks.py` carries the exact existing task registration/finish bodies, plus approved cancellation-settled draft work. Owner wrappers retain the producer lifetime gate and shutdown visibility. Imports are method-local; the draft facade neither starts filesystem synchronization nor changes store authority. The runtime is 5248 lines under the existing 5253 ceiling and client is 16682 under 16686; those source measurements are not a passing governance-suite claim. No size pin or census/backup allowlist changes were made.
+
+## Targeted seam evidence
+
+- `040-foundation-seams-red`: three intended product failures (missing draft runner/capability and dropped explicit-null payload), plus one source-preparation syntax failure before the inert-draft assertion. It is not four meaningful RED controls.
+- `041`/`042`: rebuilt every affected preparation from full preserved current/base/feature merge inputs with explicit physical marker-line bounds. No source reset or upstream overwrite occurred.
+- `043-inert-draft-red`: the repaired control reaches the intended missing `draft_recovery` property.
+- `044`: ports the missing owner seams after meaningful RED, with original hunk provenance and final source hashes.
+- `045-foundation-seams-green`: **4 passed in 2.86s**, the same four behavior controls. They exercise inert private drafts/shutdown, accepted-write producer draining and fencing, authenticated capability absence/failure/refresh, and distinct omitted versus explicit-null language on real client create/update calls.
+- `046-verify-preparation-preservation`: verifies every current function remains in all four preparations and every function untouched by the approved feature is AST-exact against current dev (Library state31, Notes scope104, local-first28, runtime tests207). Full merged prefixes/tails are exact; retained tail byte counts are8381/32233/55677/0. The committed preservation JSON pins inputs/final hashes and the feature-touched function names. Original greedy scripts, merge inputs, failed outputs and corrected scripts remain separate temporary evidence. The incident lesson is recorded in `backlog/docs/lessons-testing-evidence.md`.
+
+Exact argv, HEAD, source/diff/output hashes and runtimes are in the corresponding `c-integration` receipts, with fresh task-owned basetemp for every pytest command. Other foundation tests and native UI checks are still pending; these four controls do not certify every transported variant.
+
+## Pending work
+
+The mounted Database/File Notes owners, native bridge integration, source-export off-loop owner, app service composition/lifecycle, ratchet/census/inventory/static/design gates, generated CSS, UI/live checks and full-feature independent review remain incomplete. Pending UI test bodies and docs remain explicit in the original hunk ledger. Current task acceptance criteria remain open; physical platform, Windows and deferred durable-sync qualifications remain open. ADR required: no new standalone ADR; this directly implements ADR194/126/097 and current Notes/application owner decisions without changing durable policy.
+
+
+## Adjacent foundation follow-up
+
+Root granted the bounded source-import/private-draft/transport/shutdown selection after `464213053667fb0b07a040d2b5c2436c051e2625`. Receipt `051-adjacent-foundation` records **23 passed, 2 setup errors in 13.28s** (25 actual cases because the current shutdown control is parametrized). The two errors occur before source-import assertions when real `NotesInteropService` opens through current `open_chachanotes_db` and its collection-bound private config reader. Both tests now opt into the repository's existing `bootstrap_profile` marker individually; production config admission and shared fixtures are unchanged. Receipt `053-source-import-owner-controls` records **2 passed in 2.33s**, rerunning exactly those errors. No production source changed between051 and053. These are distinct runs; the original setup failures remain recorded and are not recast as behavior RED or one aggregate green run.
+
+The bounded follow-up covers exact source representation across current file extensions; legacy and portable container behavior; language-bound approval/effect identity and omitted/null updates through the real local transaction target; private draft v2→v3, exact empty revision recovery and scoped acknowledgement; real SQLite negotiated receivers, legacy omission and complete-peer refusal; and existing shutdown/cancellation bookkeeping. It does not certify all transport authority/backlink/privacy variants or UI behavior. C released the verification slot after053. The native editor source preparation visible in the receipt diff remains separate and unqualified; accepted storage production source is unchanged.

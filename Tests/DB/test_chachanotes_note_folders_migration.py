@@ -11,6 +11,7 @@ from Tests.ChaChaNotesDB.historical_bootstrap import (
     chachanotes_db_at_version,
     open_current_chachanotes_from_legacy,
 )
+from Tests.ChaChaNotesDB.historical_notes import seed_historical_note
 
 EXPECTED_FOLDER_TABLES = {"note_folders", "note_folder_memberships"}
 MANAGED_OWNER_INDEX = "idx_note_folder_memberships_managed_owner"
@@ -43,7 +44,7 @@ def _seed_v35(path: Path) -> str:
     # in task-16840 (Tests/ChaChaNotesDB/historical_bootstrap.py); seed
     # through it so there is exactly one implementation.
     with chachanotes_db_at_version(path, 35, client_id="v35-seed") as db:
-        note_id = db.add_note("Existing", "Body")
+        note_id = seed_historical_note(db, "Existing", "Body")
         assert _schema_version(db) == 35
     return str(note_id)
 

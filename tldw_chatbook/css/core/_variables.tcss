@@ -544,3 +544,5 @@ $ds-portrait-review-lines: 13;
 $ds-approval-decision-width: 28;
 
 $ds-approval-compact-body-height: 6;
+
+$ds-opacity-full: 100%;

@@ -14,6 +14,7 @@ import sqlite3
 from pathlib import Path
 
 from Tests.ChaChaNotesDB.historical_bootstrap import chachanotes_db_at_version
+from Tests.ChaChaNotesDB.historical_notes import seed_historical_note, update_historical_note
 from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
 
 
@@ -68,14 +69,14 @@ def test_v72_database_backfills_its_existing_bodies(tmp_path: Path) -> None:
     with chachanotes_db_at_version(path, 72, client_id="v72-fixture") as historical:
         connection = historical.get_connection()
         assert _version(connection) == 72
-        target = historical.add_note("Zettelkasten", "hub")
-        linker = historical.add_note(
+        target = seed_historical_note(historical, "Zettelkasten", "hub")
+        linker = seed_historical_note(historical,
             "Library review", f"See [[Zettelkasten|hub]](note://{target}) for it."
         )
-        plain = historical.add_note("Unrelated", "no links here")
+        plain = seed_historical_note(historical, "Unrelated", "no links here")
         # A soft-deleted body is still a real link; the Trash view can restore
         # the note, and its backlink must come back with it.
-        doomed = historical.add_note("Doomed", f"[t](note://{target})")
+        doomed = seed_historical_note(historical, "Doomed", f"[t](note://{target})")
         detail = historical.get_note_by_id(doomed)
         assert historical.soft_delete_note(doomed, detail["version"]) is True
         _drop_the_bootstrap_scaffold(historical)
@@ -109,8 +110,8 @@ def test_backfill_skips_a_self_link_and_keeps_an_unresolved_target(
     """
     path = tmp_path / "edge-v72.sqlite"
     with chachanotes_db_at_version(path, 72, client_id="v72-edge") as historical:
-        looper = historical.add_note("Self", "placeholder")
-        historical.update_note(
+        looper = seed_historical_note(historical, "Self", "placeholder")
+        update_historical_note(historical,
             looper,
             {"content": f"I link to [me](note://{looper}) and [gone](note://ghost-id)"},
             expected_version=1,
@@ -139,9 +140,9 @@ def test_backfill_streams_a_vault_larger_than_one_batch(tmp_path: Path) -> None:
     """
     path = tmp_path / "big-v72.sqlite"
     with chachanotes_db_at_version(path, 72, client_id="v72-big") as historical:
-        target = historical.add_note("Hub", "hub")
+        target = seed_historical_note(historical, "Hub", "hub")
         linkers = {
-            historical.add_note(f"Linker {index:03d}", f"[h](note://{target})")
+            seed_historical_note(historical, f"Linker {index:03d}", f"[h](note://{target})")
             for index in range(501)
         }
         _drop_the_bootstrap_scaffold(historical)

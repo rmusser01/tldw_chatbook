@@ -291,3 +291,18 @@ the typed Library/Chatbook export preserves their canonical definition and place
 Sealed citation row-set comparison lives in
 `Chat/citation_artifact_ownership.py` and uses the repository's already acquired
 connection; transaction and seal ownership remain on the repository.
+
+## Structured Notes schema integration (ADR194/126)
+
+Canonical note source language appends native schema92→93, preserving every
+current upstream migration. Exact93 successors extend the frozen ADR126 catalog;
+installed92→93 statements run through the restricted validator, while unknown
+catalogs remain refused. Shared Subscriptions2/3 catalogs admit exact embedded
+ChaChaNotes92/93 shapes and stamps; the Subscriptions URL-provenance migration
+retains its own unchanged DDL. The divergent unreleased feature81 lineage is
+refused on the normal admitted connection before logical migration, repair,
+seeding or index changes. Ordinary journal/permission setup is allowed. The
+fixed notice points to the matching feature build for Notes export; no cross-lineage
+conversion is attempted. The device-private draft database remains excluded
+from portability. This supersedes the original feature's80→81 allocation only;
+approved preservation and refusal rationale remains in ADR194's dated amendment.
