@@ -77,7 +77,12 @@ def postcheck(fixture, route):
         "rag.definitions": fixture.owner,
         "rag.projections": _Projections("rag.projections"),
     }
-    plan = SimpleNamespace(restore=tuple(fixture.mapping.items()), local_snapshot=None)
+    # A real RestorePlan carries retained_configs; publication reads it (TASK-32628).
+    plan = SimpleNamespace(
+        restore=tuple(fixture.mapping.items()),
+        local_snapshot=None,
+        retained_configs=(),
+    )
     if route == "stage":
         from tldw_chatbook.Backup_Recovery.staging import _validate_dependencies
 

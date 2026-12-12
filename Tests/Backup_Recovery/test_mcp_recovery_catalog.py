@@ -24,6 +24,10 @@ async def catalog():
  if route=='failure':raise OSError('private catalog path must not be exposed')
  return records
 service.local_external_catalog=catalog
+# Permissions mode's Always-allow suggestions (TASK-18928, 2cc89bb843) read the
+# same catalog, refused until approval and fail-soft; this test counts only
+# the review's own read.
+service.permission_prompt_recommendations=None
 
 def forbidden(*args,**kwargs):
  effects.append('unexpected effect');raise AssertionError('review performed an active operation')

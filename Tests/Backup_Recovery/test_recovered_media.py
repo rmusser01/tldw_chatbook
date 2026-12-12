@@ -378,8 +378,18 @@ async def test_actual_console_image_specs_override_stale_cache(
     stale = BytesIO()
     Image.new("RGB", (2, 2), "blue").save(stale, format="PNG")
     cache.prepare(message.id, stale.getvalue())
+    import asyncio
+
     workers = []
-    screen.run_worker = lambda coroutine, **kwargs: workers.append(coroutine)
+
+    def run_worker(coroutine, **kwargs):
+        # The recovered-image loader is a screen worker whose task the
+        # controller tracks (077e5bfa09); other workers stay parked.
+        if kwargs.get("group") == "console-recovered-images":
+            return SimpleNamespace(_task=asyncio.ensure_future(coroutine))
+        workers.append(coroutine)
+
+    screen.run_worker = run_worker
 
     async def synced():
         pass
@@ -402,7 +412,6 @@ async def test_actual_console_image_specs_override_stale_cache(
 
     monkeypatch.setattr(recovered_media, "_read", worker_read)
     specs = screen._image._build_console_image_specs([message])
-    import asyncio
 
     if state in {"ready", "missing", "failed"}:
         async with asyncio.timeout(2):
