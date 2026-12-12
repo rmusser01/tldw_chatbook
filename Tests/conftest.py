@@ -1615,58 +1615,58 @@ def refuse_real_profile_writes():
 # test, _t45911_restore_profile_state does the same for the state files in
 # _T45911_PROFILE_STATE, and a test that writes elsewhere in the profile
 # (HOME, the tool sandbox, a data directory) points that write at its own
-# tmp_path, or stays in _T45911_NOT_ENROLLED. A scratch probe that snapshots the profile around
-# every test checked this. A test that re-selects config calls
-# select_config_source, never a bare TLDW_CONFIG_PATH setenv. Counts: red
+# tmp_path, or stays in _T45911_NOT_ENROLLED. A scratch probe that snapshots
+# the profile around every test checked this. A test that re-selects config
+# calls select_config_source, never a bare TLDW_CONFIG_PATH setenv. Counts: red
 # nodes in one unshuffled -n 4 run over the same paths, dev 647f3e6484
 # without this block -> with it (EPERM reds left out), of the entry's total.
-# "pass alone": red only in that full run; the task notes trace most of them
-# to their xdist worker running out of file descriptors, and group every red
-# left by cause.
+# "pass alone": red only on the branch side of that run, and green when their
+# files ran again on their own; the task notes give their causes and group
+# every red left by cause.
 _T45911_DIRECTORIES = frozenset(
     {
-        "Chatbooks",  # 76 -> 8 of 774
-        "Chunking",  # 297 -> 0 of 878
+        "Chatbooks",  # 76 -> 9 of 774
+        "Chunking",  # 298 -> 0 of 878
         "Collections",  # 1 -> 0 of 15
         "Diarization",  # 2 -> 0 of 26
-        "Evals",  # 65 -> 8 of 937
+        "Evals",  # 64 -> 2 of 937
         "Evaluations_Interop",  # 1 -> 0 of 46
-        "Event_Handlers",  # 17 -> 0 of 57
+        "Event_Handlers",  # 17 -> 1 of 57
         "External_Connectors",  # 1 -> 0 of 10
         "Feedback",  # 1 -> 0 of 15
-        "integration",  # 39 -> 18 of 162
+        "integration",  # 39 -> 19 of 162
         "Internal_Prompts",  # 15 -> 14 of 88
-        "Library",  # 45 -> 8 of 4186
-        "LLM_Calls",  # 7 -> 5 of 2560 (1 passes alone)
-        "MCP",  # 23 -> 156 of 1989 (149 pass alone)
+        "Library",  # 46 -> 8 of 4186
+        "LLM_Calls",  # 8 -> 5 of 2560 (1 passes alone)
+        "MCP",  # 20 -> 10 of 1989 (1 passes alone)
         "MCP_Governance",  # 1 -> 0 of 14
         "Media",  # 5 -> 0 of 358
         "Outputs",  # 1 -> 0 of 12
-        "ProductionApp",  # 35 -> 19 of 106 (1 passes alone)
+        "ProductionApp",  # 35 -> 18 of 106 (1 passes alone)
         "RAG_Admin",  # 21 -> 0 of 89
         "RAG_Eval",  # 4 -> 3 of 372
-        "RAG_Search",  # 101 -> 51 of 528 (48 pass alone)
+        "RAG_Search",  # 100 -> 2 of 528
         "Research",  # 8 -> 0 of 268
-        "RuntimePolicy",  # 33 -> 2 of 445 (1 fixed since)
-        "Scheduling",  # 59 -> 11 of 1130 (2 pass alone)
+        "RuntimePolicy",  # 33 -> 1 of 445
+        "Scheduling",  # 55 -> 11 of 1130 (1 passes alone)
         "Server_Runtime",  # 2 -> 0 of 13
-        "Skills",  # 51 -> 3 of 581
-        "STT",  # 37 -> 1 of 946
+        "Skills",  # 51 -> 4 of 581
+        "STT",  # 36 -> 1 of 946
         "Study_Interop",  # 2 -> 0 of 146
-        "Sync_Interop",  # 6 -> 1 of 680
+        "Sync_Interop",  # 3 -> 1 of 680
         "Text2SQL_Interop",  # 1 -> 0 of 12
-        "Tools",  # 198 -> 48 of 2449 (41 pass alone)
+        "Tools",  # 194 -> 10 of 2449 (3 pass alone)
         "Tools_Interop",  # 1 -> 0 of 10
         "Transcription",  # 69 -> 43 of 237
         "Translation",  # 1 -> 0 of 11
         "User_Governance",  # 1 -> 0 of 10
-        "Utils",  # 10 -> 7 of 2542 (1 passes alone)
+        "Utils",  # 10 -> 5 of 2541
         "Web_Scraping",  # 125 -> 17 of 387
         "Web_Scraping_Interop",  # 1 -> 0 of 11
-        "Web_Server",  # 2 -> 0 of 333
+        "Web_Server",  # 1 -> 0 of 333
         "WebClipper",  # 1 -> 0 of 11
-        "Widgets",  # 13 -> 6 of 881
-        "Workspaces",  # 38 -> 8 of 1118
+        "Widgets",  # 13 -> 7 of 881 (1 passes alone)
+        "Workspaces",  # 20 -> 35 of 1118 (22 pass alone)
         "Writing_Interop",  # 1 -> 0 of 58
     }
 )
@@ -1693,17 +1693,17 @@ _T45911_FILES = frozenset(
         "Notes/test_notes_scope_service_library_canvas.py",  # 14 -> 0 of 16
         "Notes/test_notes_sync_legacy_migration.py",  # 2 -> 0 of 33
         "Notes/test_notes_sync_version_states.py",  # 1 -> 0 of 9
-        "RAG/simplified/test_chroma_persist_directory.py",  # 3 -> 1 of 9
+        "RAG/simplified/test_chroma_persist_directory.py",  # 2 -> 1 of 9
         "RAG/simplified/test_chunking_algorithms.py",  # 16 -> 0 of 17
         "RAG/simplified/test_collection_fingerprint.py",  # 1 -> 0 of 13
-        "RAG/simplified/test_collection_indexes.py",  # 6 -> 0 of 10
+        "RAG/simplified/test_collection_indexes.py",  # 1 -> 0 of 10
         "RAG/simplified/test_compatibility.py",  # 10 -> 0 of 10
-        "RAG/simplified/test_index_isolation_integration.py",  # 8 -> 0 of 8
+        "RAG/simplified/test_index_isolation_integration.py",  # 1 -> 0 of 8
         "RAG/simplified/test_rag_service_basic.py",  # 23 -> 1 of 26
         "RAG/simplified/test_search_service.py",  # 1 -> 0 of 27
-        "RAG/simplified/test_search_signature_contract.py",  # 3 -> 0 of 5
-        "RAG/simplified/test_store_error_degradation.py",  # 7 -> 0 of 7
-        "RAG/simplified/test_vector_store_selection.py",  # 7 -> 0 of 32
+        "RAG/simplified/test_search_signature_contract.py",  # 2 -> 0 of 5
+        "RAG/simplified/test_store_error_degradation.py",  # 5 -> 0 of 7
+        "RAG/simplified/test_vector_store_selection.py",  # 6 -> 0 of 32
         "RAG/test_active_config_resolution.py",  # 22 -> 0 of 37
         "RAG/test_chunking_service.py",  # 10 -> 0 of 17
         "RAG/test_config_profiles.py",  # 42 -> 0 of 46
@@ -1711,7 +1711,7 @@ _T45911_FILES = frozenset(
         "RAG/test_first_run_import.py",  # 25 -> 0 of 27
         "RAG/test_lazy_embeddings_rag_dependency_check.py",  # 1 -> 0 of 6
         "RAG/test_parent_child_adapter.py",  # 7 -> 0 of 7
-        "RAG/test_scope_store_filtering.py",  # 24 -> 2 of 25
+        "RAG/test_scope_store_filtering.py",  # 11 -> 2 of 25
         "Subscriptions/test_app_watchlists_db_wiring.py",  # 2 -> 0 of 2
         "Subscriptions/test_briefing_cast.py",  # 21 -> 2 of 67
         "Subscriptions/test_briefing_presets_db.py",  # 3 -> 1 of 25
@@ -1757,8 +1757,10 @@ _T45911_NOT_ENROLLED = frozenset(
         # teardown's receipt cleanup builds a WindowsPath and errors; still
         # red enrolled at 647f3e6484, after #4092.
         "Skills/test_skill_script_runner.py",
-        "Tools/test_file_tool_sandbox.py",  # writes its own profile; selects its own config
-        "Tools/test_local_tool_sensitive_paths.py",  # plants credentials; selects its own config
+        # Writes its own profile; selects its own config.
+        "Tools/test_file_tool_sandbox.py",
+        # Plants credentials; selects its own config.
+        "Tools/test_local_tool_sensitive_paths.py",
         "Tools/test_shared_search_backend.py",  # selects its own config
         "Utils/test_config_api_key_resolution.py",  # selects its own config
         "Utils/test_config_import_hygiene.py",  # selects its own config
