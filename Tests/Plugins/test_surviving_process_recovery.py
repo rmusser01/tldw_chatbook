@@ -10,6 +10,7 @@ from Tests.hooks_v2_process_support import child_argv
 
 pytestmark = [pytest.mark.bootstrap_profile, pytest.mark.requires_cleanup]
 
+from Tests.Plugins.platform_support import managed_runtime
 from Tests.Plugins.test_data_cleanup import create_root, reserve
 from Tests.Plugins.test_data_cleanup import data_cleanup_case as _data_cleanup_case
 
@@ -370,6 +371,8 @@ async def test_failed_clean_write_keeps_service_owned_and_root_admission_closed(
     assert not case.service._thread.is_alive()
 
 
+# boot_identity() refuses root_platform_unqualified before probing off 64-bit Darwin.
+@managed_runtime
 @pytest.mark.parametrize("payload", [None, b"not-a-uuid", b"0" * 65])
 def test_unavailable_or_malformed_native_boot_value_refuses(monkeypatch, payload):
     import ctypes
