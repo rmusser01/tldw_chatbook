@@ -2,9 +2,19 @@
 
 ## Using bookmark sync
 
-With your home server active and personal Manual Sync enrolled in the Default workspace, open **Settings → Overview → Reading List bookmarks…**. Confirm **Enable Reading List bookmarks**. Open the control again and confirm **Sync Reading List bookmarks** to exchange new bookmarks and edits. Run it again after making changes or reconnecting an offline device.
+With your home server active and personal Manual Sync enrolled in the Default workspace, open **Settings → Overview → Reading List bookmarks…**. Confirm **Enable Reading List bookmarks**. Open the control again and confirm **Sync Reading List bookmarks** to exchange new bookmarks and edits. For manual sync, run it again after making changes or reconnecting an offline device.
 
 The local collection is Chatbook’s **Library → Collections** with the local source selected. On the home, use the ordinary Reading List reader or `/api/v1/reading/items`. Selecting the server source in Library opens the home reader. A successful send or receive is committed to the corresponding product database and is visible on reopening the reader. The result reports sent, received and held bookmarks, plus counts of content that stays with its existing owner.
+
+## Automatic sync
+
+On each device, enable bookmarks first. To include highlights and annotations, Note and Media links, saved searches and explicitly kept copies, enable **Reading List content…** as well. Open **Settings → Overview → Automatic Reading List sync…**, check the home and the list of data it can read, then choose **Start**. A bookmark-only approval stays limited to bookmarks if you enable content later. Choose **Stop** and start again to approve the larger selection.
+
+Chatbook checks both directions after startup and once a minute while it is open in Server mode in the Default workspace. It checks for server changes even when this device has no edits. If a library is busy or offline, the next check can retry. Reopen the control to see the latest result this session or to stop future checks on this device. A transfer already in progress may finish. Manual sync stays available.
+
+Enable automatic Database Notes sync separately to exchange the Notes themselves. A link waits until its target is verified in the same personal dataset. The same rule applies to Media references. Kept copies use the existing size limits and integrity checks. Receiving a bookmark never fetches the page. Use **Review Reading List changes…** for conflicts.
+
+[Scheduling decision](../../backlog/decisions/394-background-reading-list.md) · [Two-way timer test](../../Tests/Sync_Interop/test_automatic_reading_live.py)
 
 ## Bookmark contract v1
 

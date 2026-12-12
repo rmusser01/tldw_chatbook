@@ -19104,6 +19104,10 @@ class SettingsScreen(BaseAppScreen):
                             yield Button("Reading List content…", id="settings-reading-content")
                         with Horizontal(classes="settings-action-row"):
                             yield Button("Review Reading List changes…", id="settings-reading-review")
+                            yield Button(
+                                "Automatic Reading List sync…",
+                                id="settings-reading-automatic",
+                            )
                         with Horizontal(classes="settings-action-row"):
                             yield Button("Personal collections…", id="settings-personal-collections")
                             yield Button("Review personal collection changes…", id="settings-personal-collections-review")
@@ -26927,6 +26931,7 @@ class SettingsScreen(BaseAppScreen):
     @on(Button.Pressed, "#settings-reading-bookmarks")
     @on(Button.Pressed, "#settings-reading-content")
     @on(Button.Pressed, "#settings-reading-review")
+    @on(Button.Pressed, "#settings-reading-automatic")
     @on(Button.Pressed, "#settings-personal-collections")
     @on(Button.Pressed, "#settings-personal-collections-review")
     @on(Button.Pressed, "#settings-prompts")
