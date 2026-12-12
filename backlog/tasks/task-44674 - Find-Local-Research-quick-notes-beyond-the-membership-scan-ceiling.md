@@ -1,11 +1,11 @@
 ---
 id: TASK-44674
 title: Find Local Research quick notes beyond the membership scan ceiling
-status: In Progress
+status: Done
 assignee:
   - '@codex'
 created_date: '2026-12-02 23:01'
-updated_date: '2026-12-03 05:44'
+updated_date: '2026-12-12 23:52'
 labels:
   - code-audit
   - research
@@ -37,9 +37,9 @@ TASK-21508 shipped Quick Notes. Searched workspace note search scan, offset and 
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Rare matches beyond the former ceiling remain reachable and an exhausted search terminates accurately.
-- [ ] #2 The user-visible order and case-insensitive title, body and tag matching behavior are preserved.
-- [ ] #3 A high-cardinality test verifies a rare result, no-match termination and bounded backing work per page.
+- [x] #1 Rare matches beyond the former ceiling remain reachable and an exhausted search terminates accurately.
+- [x] #2 The user-visible order and case-insensitive title, body and tag matching behavior are preserved.
+- [x] #3 A high-cardinality test verifies a rare result, no-match termination and bounded backing work per page.
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -59,4 +59,6 @@ Reason: Restore the existing public behavior and ownership contract identified i
 
 <!-- SECTION:NOTES:BEGIN -->
 A real 10,103-membership SQLite regression reached late title, body and tag matches with bounded reads and correct final-page exhaustion. All 60 Quick Notes cases passed under ordinary pytest selection, including real owner transactions and lease recovery. The clean-dev round-trip control failed during raw-source registration before its assertions. [Implementation PR #3958](https://github.com/rmusser01/tldw_chatbook/pull/3958).
+
+On December 12, 2026, verified the fix delivered by [#4000](https://github.com/rmusser01/tldw_chatbook/pull/4000) on [dev at abf3c256bf](https://github.com/rmusser01/tldw_chatbook/commit/abf3c256bf6d59cde568090daac2b0a7768e85e0). Focused regression checks passed in `Tests/Research_Workspace/test_quick_notes.py`. No new ADR is needed for this status update. The implementation plan retains the original ADR reference.
 <!-- SECTION:NOTES:END -->

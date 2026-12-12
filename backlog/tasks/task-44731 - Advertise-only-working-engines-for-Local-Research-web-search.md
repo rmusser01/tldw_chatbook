@@ -1,11 +1,11 @@
 ---
 id: TASK-44731
 title: Advertise only working engines for Local Research web search
-status: In Progress
+status: Done
 assignee:
   - '@codex'
 created_date: '2026-12-03 01:48'
-updated_date: '2026-12-03 04:51'
+updated_date: '2026-12-12 23:52'
 labels:
   - code-audit
 dependencies: []
@@ -44,8 +44,8 @@ Evidence locations
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 A placeholder engine cannot be selected as a working local provider or return an ordinary empty-result response as if a search ran.
-- [ ] #2 A capability/dispatch contract test distinguishes unsupported engines, genuine zero results and operational provider failures. Server-provided capabilities retain their own owner.
+- [x] #1 A placeholder engine cannot be selected as a working local provider or return an ordinary empty-result response as if a search ran.
+- [x] #2 A capability/dispatch contract test distinguishes unsupported engines, genuine zero results and operational provider failures. Server-provided capabilities retain their own owner.
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -65,4 +65,6 @@ Reason: Restore the existing public behavior and ownership contract identified i
 
 <!-- SECTION:NOTES:BEGIN -->
 Ten Local Research and scope cases passed, including the scoped catalog and Brave dispatcher/parser. The larger Research/Web selection passed 86 tests with three skips using the admitted profile fixture. [Implementation PR #3957](https://github.com/rmusser01/tldw_chatbook/pull/3957).
+
+On December 12, 2026, verified the fix delivered by [#4000](https://github.com/rmusser01/tldw_chatbook/pull/4000) on [dev at abf3c256bf](https://github.com/rmusser01/tldw_chatbook/commit/abf3c256bf6d59cde568090daac2b0a7768e85e0). Focused regression checks passed in `Tests/Research/test_local_research_search_service.py`. No new ADR is needed for this status update. The implementation plan retains the original ADR reference.
 <!-- SECTION:NOTES:END -->
