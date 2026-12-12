@@ -302,8 +302,13 @@ async def test_anthropic_cache_degradation_is_ordinary_only(native):
             await gateway.aclose()
 
 
-async def _judge_then_plain_helper(resolution, plain):
-    """Send one judge request, then the same settings as a plain helper."""
+async def _judge_then_plain_helper(resolution, plain, judge_warnings=None):
+    """Send one judge request, then the same settings as a plain helper.
+
+    ``judge_warnings`` collects the warnings logged during the judge call.
+    """
+    from loguru import logger
+
     from Tests.Chat.response_rules_fixtures import inputs
     from Tests.Chat.test_response_rules_semantic import semantic
     from tldw_chatbook.Chat.response_rules.evaluator import ResponseRuleEvaluator
@@ -317,9 +322,21 @@ async def _judge_then_plain_helper(resolution, plain):
         lease = pool.try_acquire(
             source(), purpose="checking", deadline=time.monotonic() + 30
         )
-        await ResponseRuleEvaluator(gateway).assess(
-            source(), inputs(), (semantic(),), resolution=resolution, lease=lease
+        sink = (
+            logger.add(
+                lambda message: judge_warnings.append(message.record["message"]),
+                level="WARNING",
+            )
+            if judge_warnings is not None
+            else None
         )
+        try:
+            await ResponseRuleEvaluator(gateway).assess(
+                source(), inputs(), (semantic(),), resolution=resolution, lease=lease
+            )
+        finally:
+            if sink is not None:
+                logger.remove(sink)
         await pool.wait_for_cleanup(abandon_after=5)
         assert pool.unsettled_count == 0  # one helper per Chat at a time
         control = pool.try_acquire(
@@ -401,6 +418,33 @@ async def test_the_judge_reaches_anthropic_with_thinking_off(
     else:
         assert "thinking" not in controlled
         assert controlled["output_config"] == {"effort": thinking_effort}
+
+
+@pytest.mark.asyncio
+@pytest.mark.loopback_network
+@pytest.mark.parametrize("thinking_effort", ["off", "medium"])
+async def test_the_judge_omits_thinking_quietly_on_always_on_models(thinking_effort):
+    """TASK-42910: Fable 5 cannot turn thinking off, so the judge leaves the
+    setting unset there: no thinking key, the judge's own output cap, and
+    none of the adapter's "cannot be turned off" warnings that sending "off"
+    would log on every judge call."""
+    from tldw_chatbook.Chat.response_rules.models import MAX_HELPER_OUTPUT_TOKENS
+
+    warnings = []
+    with _endpoint() as (base, seen):
+        plain = _request("anthropic", base)
+        resolution = replace(
+            plain.resolution,
+            model="claude-fable-5",
+            max_tokens=MAX_HELPER_OUTPUT_TOKENS,
+            thinking_effort=thinking_effort,
+        )
+        await _judge_then_plain_helper(resolution, plain, judge_warnings=warnings)
+    (_, judged), _control = seen
+    assert "thinking" not in judged
+    assert "output_config" not in judged
+    assert judged["max_tokens"] <= MAX_HELPER_OUTPUT_TOKENS
+    assert [w for w in warnings if "cannot be turned off" in w] == []
 
 
 @pytest.mark.asyncio

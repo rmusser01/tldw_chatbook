@@ -247,16 +247,27 @@ class ResponseRuleEvaluator:
             "For literal detectors evaluate applicability only; the host evaluates the predicate."
         )
         try:
-            # TASK-42910: an Anthropic thinking budget at or above the judge's
-            # output cap makes the adapter raise max_tokens to budget + 1,024,
-            # which breaks MAX_JUDGE_CALL_TOKENS. Thinking "off" keeps the cap:
-            # the adapter disables thinking, or omits it on the families that
-            # cannot turn it off. This departs from ADR-311 (helpers inherit
-            # session thinking) for the judge only. Other providers keep the
-            # session's settings; none of their adapters raises the cap.
+            # TASK-42910: the judge never thinks on Anthropic, departing from
+            # ADR-311 (helpers inherit session thinking). A thinking budget at
+            # or above the judge's output cap makes the adapter raise
+            # max_tokens to budget + 1,024, breaking MAX_JUDGE_CALL_TOKENS; and
+            # even where the session's setting would keep the cap (an adaptive
+            # effort, a small budget), thinking would share the 4,096 tokens
+            # with the verdict. "Off" sends thinking disabled. The always-on
+            # families cannot disable it, so there the setting is left unset:
+            # the same request (no thinking key) without the adapter's
+            # per-call warning. Other providers keep the session's settings;
+            # none of their adapters raises the cap.
             if resolution.execution_key == "anthropic":
+                from tldw_chatbook.model_capabilities import (
+                    anthropic_model_rejects_disabled_thinking,
+                )
+
+                always_on = anthropic_model_rejects_disabled_thinking(resolution.model)
                 resolution = replace(
-                    resolution, thinking_effort="off", thinking_budget_tokens=None
+                    resolution,
+                    thinking_effort=None if always_on else "off",
+                    thinking_budget_tokens=None,
                 )
             request = AuxiliaryCompletionRequest(
                 resolution,
