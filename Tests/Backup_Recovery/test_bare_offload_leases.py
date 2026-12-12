@@ -189,6 +189,36 @@ async def test_console_character_pick_read_retires(stores):
 
 
 @pytest.mark.asyncio
+async def test_console_character_picker_listing_retires(stores):
+    """Console character picker: the card list it opens with.
+
+    Found live (g24 base run): the residue named this read on ``asyncio_*``
+    after one picker open (``_console_character_picker_options``).
+    """
+    from tldw_chatbook.UI.Console_Modules.character import ConsoleCharacterController
+    from tldw_chatbook.UI.Screens.chat_screen import ChatScreen
+
+    db, media = stores
+    db.add_character_card({"name": "Ada"})
+    _idle(db, media)
+    controller = SimpleNamespace(_character_db_accessor=lambda: db)
+    screen = SimpleNamespace(
+        _character=SimpleNamespace(
+            _console_character_picker_options=partial(
+                ConsoleCharacterController._console_character_picker_options,
+                controller,
+            )
+        ),
+        app=SimpleNamespace(notify=lambda *args, **kwargs: None),
+        _owns_console_screen_stack=lambda: False,
+    )
+
+    await ChatScreen._open_console_character_picker(screen)
+
+    _assert_drained("opening the Console character picker", db)
+
+
+@pytest.mark.asyncio
 async def test_console_save_image_persisted_read_retires(stores):
     """Console Save Image on a reopened chat reads the attachment from the DB."""
     from tldw_chatbook.Chat.console_chat_models import MessageAttachment

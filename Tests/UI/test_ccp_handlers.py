@@ -14,6 +14,7 @@ from tldw_chatbook.UI.CCP_Modules import (
     CCPPersonaHandler,
     PersonaMessage,
 )
+from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
 from tldw_chatbook.UI.CCP_Modules.ccp_character_handler import fetch_all_characters
 from tldw_chatbook.tldw_api.character_persona_schemas import (
     LocalPersonaProfileCreate,
@@ -163,12 +164,16 @@ class TestCCPCharacterHandler:
         call_args = mock_window.run_worker.call_args
         # The handler dispatches a functools.partial so worker args travel
         # with the callable instead of as positional run_worker arguments.
+        # TASK-34100.16.1.5: the thread worker runs its body through
+        # run_finite_local_worker so its ChaChaNotes read keeps no lease.
         worker_callable = call_args[0][0]
         assert isinstance(worker_callable, partial)
-        assert worker_callable.func == handler._load_character_sync
+        assert worker_callable.func is run_finite_local_worker
         # TASK-19563: the dispatch generation rides along with the id, so the
         # arrival callback can reject a superseded load.
-        assert worker_callable.args == ("char.local.alice", 1)
+        assert worker_callable.args == (
+            handler._load_character_sync, "char.local.alice", 1
+        )
 
     @pytest.mark.asyncio
     async def test_list_chat_greetings_routes_via_scope_service(self, mock_window):
@@ -412,7 +417,7 @@ async def test_ccp_character_load_discards_out_of_order_stale_results(mock_windo
     assert mock_window.run_worker.call_count == 2
 
     first_generation, second_generation = (
-        call[0][0].args[1] for call in mock_window.run_worker.call_args_list
+        call[0][0].args[2] for call in mock_window.run_worker.call_args_list
     )
     assert second_generation > first_generation
 

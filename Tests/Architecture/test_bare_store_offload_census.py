@@ -54,6 +54,12 @@ STORE_MARKERS: tuple[str, ...] = (
     "notes_service",
 )
 
+# The store classes. A method defined on one of them (or a package base of
+# one) and on no other class names that store wherever it is called, however
+# the receiver was reached (``admission.database.get_local_authority_id``).
+STORE_CLASSES: tuple[str, ...] = ("CharactersRAGDB", "MediaDatabase")
+STORE_METHOD = "store method"
+
 # Receivers that name a different store. An offload through one of them is
 # not a ChaChaNotes or Media offload, whatever else its enclosing function names.
 OTHER_STORE_RECEIVERS: tuple[str, ...] = (
@@ -72,12 +78,14 @@ _IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _NOT_A_HANDLE = ("Error", "Exception", "Warning")
 
 
-def _markers_in(text: str) -> set[str]:
+def _markers_in(text: str, store_methods: frozenset[str] = frozenset()) -> set[str]:
     found: set[str] = set()
     for token in set(_IDENTIFIER.findall(text)):
         if token.endswith(_NOT_A_HANDLE):
             continue
         found.update(marker for marker in STORE_MARKERS if marker in token)
+        if token in store_methods:
+            found.add(STORE_METHOD)
     return found
 
 
@@ -199,10 +207,18 @@ def _bound_names(target: ast.AST):
 class _Module:
     """One parsed module: scopes, bindings and the store markers a node reaches."""
 
-    def __init__(self, source: str, path: str) -> None:
+    def __init__(
+        self,
+        source: str,
+        path: str,
+        tree: ast.Module | None = None,
+        package: "_Package | None" = None,
+    ) -> None:
         self.path = path
+        self.package = package
+        self.store_methods = package.store_methods if package else frozenset()
         self.source = source.encode("utf-8")
-        self.tree = ast.parse(source, filename=path)
+        self.tree = tree if tree is not None else ast.parse(source, filename=path)
         self.line_starts = [0]
         for line in self.source.splitlines(keepends=True):
             self.line_starts.append(self.line_starts[-1] + len(line))
@@ -409,9 +425,11 @@ class _Module:
             # A parameter: its annotation's own text (``db: CharactersRAGDB``),
             # never the annotated class's body.
             annotation = node.annotation
-            return frozenset(_markers_in(self.text(annotation)) if annotation else ())
+            return frozenset(
+                _markers_in(self.text(annotation), self.store_methods) if annotation else ()
+            )
         self._reached[key] = frozenset()  # a cycle contributes nothing
-        markers = _markers_in(self.text(node))
+        markers = _markers_in(self.text(node), self.store_methods)
         if depth > 0:
             for child in ast.walk(node):
                 if isinstance(child, ast.Name) and isinstance(child.ctx, ast.Load):
@@ -424,6 +442,14 @@ class _Module:
                     and child.value.id in {"self", "cls"}
                 ):
                     targets = self.members(child).get(child.attr, [])
+                    if not targets and self.package is not None:
+                        markers |= self.package.reached_unique(child.attr, depth - 1)
+                    targets = targets or []
+                elif isinstance(child, ast.Attribute) and self.package is not None:
+                    # ``self._character.picker_options``, ``service.load``: a
+                    # method defined exactly once in the package, wherever.
+                    markers |= self.package.reached_unique(child.attr, depth - 1)
+                    continue
                 else:
                     continue
                 for target in targets:
@@ -434,7 +460,84 @@ class _Module:
         return result
 
 
-def scan_source(source: str, path: str) -> list[OffloadSite]:
+class _Package:
+    """Every parsed module, its classes and defs, and the store methods."""
+
+    def __init__(self, sources: dict[str, str], trees: dict[str, ast.Module]) -> None:
+        self.sources = sources
+        self.trees = trees
+        self._modules: dict[str, _Module] = {}
+        self.defs: dict[str, list[tuple[str, ast.AST]]] = {}
+        classes: dict[str, list[ast.ClassDef]] = {}
+        for path, tree in trees.items():
+            for node in ast.walk(tree):
+                if isinstance(node, _FUNCTIONS):
+                    self.defs.setdefault(node.name, []).append((path, node))
+                elif isinstance(node, ast.ClassDef):
+                    classes.setdefault(node.name, []).append(node)
+        store_family: set[str] = set()
+        pending = list(STORE_CLASSES)
+        while pending:
+            name = pending.pop()
+            if name in store_family:
+                continue
+            store_family.add(name)
+            for cls in classes.get(name, ()):
+                pending.extend(_name_of(base) for base in cls.bases if _name_of(base))
+        def methods(names):
+            return {
+                item.name
+                for name in names
+                for cls in classes.get(name, ())
+                for item in cls.body
+                if isinstance(item, _FUNCTIONS)
+            }
+        store = methods(store_family)
+        elsewhere = methods(set(classes) - store_family)
+        # A compound name only: a one-word method (``learning``) reads as an
+        # ordinary variable wherever it appears.
+        self.store_methods = frozenset(
+            name
+            for name in store - elsewhere
+            if not name.startswith("__") and "_" in name.strip("_")
+        )
+        self._unique: dict[tuple[str, int], frozenset[str]] = {}
+
+    def module(self, path: str) -> "_Module":
+        module = self._modules.get(path)
+        if module is None:
+            module = _Module(self.sources[path], path, self.trees[path], self)
+            self._modules[path] = module
+        return module
+
+    def reached_unique(self, name: str, depth: int) -> frozenset[str]:
+        """Markers of the one def named ``name`` in the package, if exactly one.
+
+        Only a private name (``_picker_options``): a public one may as well be a
+        standard-library method (``path.read_text``) as the package's one def.
+        """
+        if depth < 0 or not name.startswith("_") or name.startswith("__"):
+            return frozenset()
+        key = (name, depth)
+        cached = self._unique.get(key)
+        if cached is not None:
+            return cached
+        self._unique[key] = frozenset()
+        found = self.defs.get(name, ())
+        result = frozenset()
+        if len(found) == 1:
+            path, node = found[0]
+            result = self.module(path).reached(node, depth)
+        self._unique[key] = result
+        return result
+
+
+_REPORTED = (*STORE_MARKERS, STORE_METHOD)
+
+
+def scan_source(
+    source: str, path: str, package: _Package | None = None
+) -> list[OffloadSite]:
     """Every offload site in one module, with its wrap state and store markers.
 
     Raises SyntaxError when this interpreter cannot parse the module.
@@ -442,7 +545,7 @@ def scan_source(source: str, path: str) -> list[OffloadSite]:
     if not any(text in source for text in _OFFLOAD_TEXT):
         ast.parse(source, filename=path)  # never skip a module this cannot parse
         return []
-    module = _Module(source, path)
+    module = package.module(path) if package is not None else _Module(source, path)
     sites: list[OffloadSite] = []
     for node in ast.walk(module.tree):
         if isinstance(node, ast.Call):
@@ -469,7 +572,7 @@ def scan_source(source: str, path: str) -> list[OffloadSite]:
                     callable=ast.unparse(target),
                     lineno=node.lineno,
                     wrapped=is_finite_wrapped(target),
-                    markers=tuple(m for m in STORE_MARKERS if m in markers),
+                    markers=tuple(m for m in _REPORTED if m in markers),
                 )
             )
         elif isinstance(node, _FUNCTIONS):
@@ -484,7 +587,7 @@ def scan_source(source: str, path: str) -> list[OffloadSite]:
                     callable="@" + ast.unparse(decorator),
                     lineno=node.lineno,
                     wrapped=_body_runs_through_finite_wrapper(node),
-                    markers=tuple(m for m in STORE_MARKERS if m in markers),
+                    markers=tuple(m for m in _REPORTED if m in markers),
                 )
             )
     return sites
@@ -494,12 +597,19 @@ def scan_package(root: Path = PACKAGE) -> list[OffloadSite]:
     """Scan every module under ``root``; a module that does not parse raises."""
     import warnings
 
-    sites: list[OffloadSite] = []
+    sources: dict[str, str] = {}
+    trees: dict[str, ast.Module] = {}
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", SyntaxWarning)
         for path in sorted(root.rglob("*.py")):
             relative = path.relative_to(root.parent).as_posix()
-            sites.extend(scan_source(path.read_text(encoding="utf-8"), relative))
+            sources[relative] = path.read_text(encoding="utf-8")
+            trees[relative] = ast.parse(sources[relative], filename=relative)
+    package = _Package(sources, trees)
+    sites: list[OffloadSite] = []
+    for relative, source in sources.items():
+        if any(text in source for text in _OFFLOAD_TEXT):
+            sites.extend(scan_source(source, relative, package))
     return sites
 
 
@@ -612,6 +722,8 @@ ALLOWLIST: dict[tuple[str, str, str], tuple[str, str]] = {
         NO_STORE_HANDLE, "renames the export file (UI/Screens/personas_screen.py _export_expression_set)"),
     ("UI/Screens/personas_screen.py", "PersonasScreen._export_expression_set", "temp.write_bytes"): (
         NO_STORE_HANDLE, "writes the export file (UI/Screens/personas_screen.py _export_expression_set)"),
+    ("UI/Screens/personas_screen.py", "PersonasScreen._render_inspector_avatar", "cache.prepare"): (
+        NO_STORE_HANDLE, "image render cache over bytes already read (UI/Screens/personas_screen.py _render_inspector_avatar)"),
     ("UI/Screens/personas_screen.py", "PersonasScreen._render_character_expression_slot", "cache.prepare"): (
         NO_STORE_HANDLE, "image render cache over bytes already read (UI/Screens/personas_screen.py _render_character_expression_slot)"),
     ("UI/Screens/personas_screen.py", "PersonasScreen._stage_persona_shared_visual_identity_clear", "state.candidate.stage_clear"): (
@@ -821,3 +933,42 @@ def test_census_drops_offloads_that_reach_no_store():
     sites = scan_source(_PLANTED_NOT_STORE, "tldw_chatbook/planted.py")
     assert len(sites) == 3
     assert [s for s in sites if s.markers] == []
+
+
+def test_census_reads_store_methods_and_private_methods_across_modules(tmp_path):
+    """Found live (g24 base run): both offloads kept a ChaChaNotes lease.
+
+    ``admission.database.get_local_authority_id`` reaches the store only
+    through a parameter, and ``self._character._console_character_picker_options``
+    is a method of another module's class. A method defined only on a store
+    class names the store; a private method defined once in the package
+    resolves across modules. A one-word store method reads as a variable.
+    """
+    package = tmp_path / "tldw_chatbook"
+    (package / "DB").mkdir(parents=True)
+    (package / "DB" / "store.py").write_text(
+        "class CharactersRAGDB:\n"
+        "    def get_local_authority_id(self):\n        return 'a'\n"
+        "    def learning(self):\n        return 1\n"
+    )
+    (package / "controller.py").write_text(
+        "class Controller:\n"
+        "    def _picker_options(self):\n"
+        "        return self._character_db_accessor().get_local_authority_id()\n"
+    )
+    (package / "screen.py").write_text(
+        "import asyncio\n"
+        "async def admit(admission):\n"
+        "    return await asyncio.to_thread(admission.database.get_local_authority_id)\n"
+        "class Screen:\n"
+        "    async def pick(self):\n"
+        "        return await asyncio.to_thread(self._controller._picker_options)\n"
+        "    async def learn(self, store):\n"
+        "        return await asyncio.to_thread(store.learning)\n"
+    )
+
+    sites = {site.qualname: site for site in scan_package(package)}
+
+    assert STORE_METHOD in sites["admit"].markers
+    assert sites["Screen.pick"].markers
+    assert sites["Screen.learn"].markers == ()
