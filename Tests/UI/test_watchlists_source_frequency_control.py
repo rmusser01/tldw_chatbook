@@ -27,6 +27,12 @@ from Tests.UI.full_app_destination_context import (
 from Tests.UI.app_factory import _build_test_app
 from tldw_chatbook.UI.Watchlists_Modules.sources_pane import SourcesPane
 
+# TASK-45970: tests here build the real app, whose config reads fail closed
+# under the per-test TLDW_CONFIG_PATH redirect (RecoveryRequired:
+# raw_source_selection_changed). None selects a config of its own, so they
+# keep the collection-time profile.
+pytestmark = pytest.mark.bootstrap_profile
+
 # The small end the Watchlists parity suite covers, and the size the UAT ran at.
 SIZES = [(160, 42), (235, 52)]
 
