@@ -81,7 +81,10 @@ if route in ('skills','chatbooks'):
    else:raise AssertionError('new work admitted')
    release.set()
    assert await participant._maintenance_drain(time.monotonic()+5)
-   assert finished.is_set()
+   # The drain ends with the admitted write; the worker's own asyncio.run()
+   # teardown may still be running, so wait for it boundedly (TASK-46190).
+   assert 'accepted' in (owner.index_path if route=='skills' else owner.registry_path).read_text()
+   assert await asyncio.to_thread(finished.wait,5)
   finally:release.set();participant._maintenance_resume()
   setattr(owner,method,original)
   await invoke('resumed')
