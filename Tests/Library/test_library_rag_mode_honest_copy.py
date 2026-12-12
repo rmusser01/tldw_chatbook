@@ -124,3 +124,32 @@ def test_paid_mode_notice_is_unchanged():
     assert library_rag_paid_mode_notice("openai") == (
         "To openai · its default model: question + evidence"
     )
+
+
+def test_history_copy_follows_the_gate_the_fill_leaves_behind():
+    """Coordinator ruling 3 (TASK-34000.34 L-27): the row copy names the
+    model exactly when the fill leaves Run open. A history row replaces the
+    box, so an unsafe query in it must not keep the run-again copy; a
+    blocker the fill cannot clear (scope, dependencies, index) must not be
+    hidden behind the empty-query reason that the gate reports first."""
+    from tldw_chatbook.Library.library_rag_state import LibraryRagQueryState
+
+    ready = dict(mode="rag", provider_name="openai", provider_model="gpt-4.1-mini")
+    unsafe = "<script>alert('x')</script>"
+    state = LibraryRagQueryState.from_values(query=unsafe, **ready)
+    assert state.run_action.disabled_reason == "Enter a safe question or search query."
+    assert state.answer_target == "openai · gpt-4.1-mini"
+    rows = _rows(_state(query=unsafe, **ready))
+    assert rows["library-rag-history-0"].tooltip.endswith(
+        "Press Run to ask openai · gpt-4.1-mini."
+    )
+    assert (
+        LibraryRagQueryState.from_values(
+            query=unsafe, has_source_scope=False, **ready
+        ).answer_target
+        == ""
+    )
+    for blocker in (dict(dependencies_ready=False), dict(index_ready=False)):
+        masked = LibraryRagQueryState.from_values(query="", **ready, **blocker)
+        assert masked.run_action.disabled_reason == "Enter a question or search query."
+        assert masked.answer_target == "", blocker

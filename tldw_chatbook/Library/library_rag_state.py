@@ -1294,14 +1294,13 @@ class LibraryRagQueryState:
     #: that cannot be billed; `""` when no model is named anywhere (the
     #: quiet line then says `its default model`).
     ready_answer_model: str = ""
-    #: TASK-34000.34 L-27: "<provider> · <model>" whenever RAG Answer mode has
-    #: a ready provider and the only thing that can hold Run back is an empty
-    #: query box. The Recent searches copy reads it: in that state a row
-    #: fills the query and Run asks this target, so the copy names it before
-    #: the box holds anything. `""` in Search mode, with no ready provider,
-    #: and whenever something a row cannot fix (no source in scope) would
-    #: keep Run disabled after the fill (pre-flight D7) -- there a row keeps
-    #: its run-again copy (R1).
+    #: TASK-34000.34 L-27: "<provider> · <model>" whenever RAG Answer mode's
+    #: run gate opens once a Recent searches row replaces the query text --
+    #: a ready provider, a source in scope, dependencies and index ready; only
+    #: the box (empty or unsafe) may hold Run back. The row copy reads it: a
+    #: row then lands on Run, which asks this target. `""` in Search mode and
+    #: whenever a blocker the fill cannot clear keeps Run disabled (pre-flight
+    #: D7; coordinator ruling 3) -- there a row keeps its run-again copy (R1).
     answer_target: str = ""
 
     @property
@@ -1526,7 +1525,9 @@ class LibraryRagQueryState:
                 )
                 if normalized_mode == "rag"
                 and provider_ready
-                and disabled_reason in ("", _EMPTY_QUERY_DISABLED_REASON)
+                and has_source_scope
+                and dependencies_ready
+                and index_ready
                 else ""
             ),
         )
