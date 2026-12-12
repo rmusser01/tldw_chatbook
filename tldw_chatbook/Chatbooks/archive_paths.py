@@ -3,8 +3,8 @@
 A chatbook is a ZIP someone else made, so its member names and the paths its
 manifest and conversation files name are untrusted text. These predicates
 decide by name alone, so a caller can refuse a path before any filesystem
-call touches it (TASK-46458). Both use Windows rules on every platform: a
-bundle is refused for the same names wherever it is opened.
+call touches it (TASK-46458). All of them use Windows rules on every
+platform, so a bundle is judged by the same names wherever it is opened.
 """
 
 from __future__ import annotations
@@ -19,6 +19,13 @@ _WINDOWS_DEVICE_STEMS = frozenset(
     {"CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"}
     | {f"{port}{digit}" for port in ("COM", "LPT") for digit in "0123456789¹²³"}
 )
+
+#: Characters Windows refuses in a file name, as CPython 3.13's
+#: ``ntpath.isreserved`` lists them, less the separators (a component never
+#: holds one) and the control characters. ``:`` also joins as a drive
+#: (``D:dir``) or names a stream.
+_REFUSED_NAME_CHARACTERS = frozenset('<>:"|?*')
+_CONTROL_CHARACTERS = frozenset(map(chr, range(32)))
 
 
 def is_anchored_path(text: str) -> bool:
@@ -44,8 +51,8 @@ def is_windows_device_name(name: str) -> bool:
     The rule: strip trailing dots and spaces, take the part before the first
     ``.`` or ``:``, strip trailing spaces again, and match in any case.
     ``NUL``, ``con.json``, ``COM1 .txt`` and ``aux:x`` all name a device, in
-    any directory. PR #4160 adds the same function under the same name; the
-    two are to be merged once both land.
+    any directory. PR #4160 carries an equivalent rule; the two are to be
+    consolidated once both land.
     """
     stem = name.rstrip(". ")
     for separator in ".:":
@@ -53,12 +60,51 @@ def is_windows_device_name(name: str) -> bool:
     return stem.rstrip(" ").upper() in _WINDOWS_DEVICE_STEMS
 
 
-def is_unsafe_member_component(part: str) -> bool:
-    """Return whether one path component is not a plain Windows file name.
+def is_refused_member_component(part: str) -> bool:
+    """Return whether a member component makes the whole bundle unsafe.
 
-    Refused: any colon (``D:dir`` joins as a drive and leaves the extraction
-    directory; ``a:b`` names a drive or an alternate data stream), a trailing
-    dot or space (Windows drops them, so two member names can open one file),
-    and a device name.
+    A reserved character (``D:dir`` leaves the extraction directory; ``a:b``
+    names a drive or a stream; ``<>"|?*`` fail part way through extraction)
+    or a trailing dot or space (Windows drops it, so two member names open
+    one file). No exporter writes one: the chatbook creator strips
+    ``<>:"/\\|?*`` and ends every file name with its extension.
     """
-    return ":" in part or part.endswith((".", " ")) or is_windows_device_name(part)
+    return part.endswith((".", " ")) or not _REFUSED_NAME_CHARACTERS.isdisjoint(part)
+
+
+def is_unwritable_member_component(part: str) -> bool:
+    """Return whether Windows cannot write a member component as a file.
+
+    A device name (writing ``Aux.md`` writes to the AUX device) or a control
+    character. The chatbook creator wrote both from note titles before
+    TASK-46458, so the importer leaves such a member out rather than refusing
+    the bundle.
+    """
+    return is_windows_device_name(part) or not _CONTROL_CHARACTERS.isdisjoint(part)
+
+
+def is_unsafe_member_component(part: str) -> bool:
+    """Return whether one path component is not a plain Windows file name."""
+    return is_refused_member_component(part) or is_unwritable_member_component(part)
+
+
+def has_unsafe_component(text: str) -> bool:
+    """Return whether a bundle-relative path has an unsafe component.
+
+    Checked before a reader resolves or opens the path: ``resolve()`` and
+    ``stat`` open a device-named path such as ``content/notes/CONIN$``.
+    Extraction never writes such a member, so this refuses no file the bundle
+    delivered. ``.`` and ``..`` are left to the caller's own checks.
+    """
+    return any(
+        part not in {".", ".."} and is_unsafe_member_component(part)
+        for part in PureWindowsPath(text).parts
+    )
+
+
+def skipped_members_warning(names: list[str]) -> str:
+    """Return the bounded import warning naming the members left out."""
+    shown = ", ".join(names[:3]).translate(dict.fromkeys(range(32), "?"))
+    shown = shown if len(shown) <= 300 else f"{shown[:297]}..."
+    more = f" and {len(names) - 3} more" if len(names) > 3 else ""
+    return f"Skipped bundle file(s) with a reserved Windows name: {shown}{more}"

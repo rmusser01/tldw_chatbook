@@ -74,7 +74,10 @@ from ..Prompt_Management.prompt_chatbook_record import (
 from ..Utils.path_validation import validate_filename, validate_path_simple
 from ..Utils.paths import get_user_data_dir
 from ..Utils.private_paths import secure_private_directory
-from .archive_paths import is_anchored_path, is_unsafe_member_component
+from .archive_paths import has_unsafe_component, is_anchored_path
+from .archive_paths import is_refused_member_component
+from .archive_paths import is_unwritable_member_component
+from .archive_paths import skipped_members_warning
 from .bundle_names import (
     bounded_item_id,
     is_name_too_long,
@@ -482,7 +485,10 @@ class ChatbookImporter:
         """Return safe relative path components for one archive member."""
 
         filename = member.filename
-        if not filename or "\x00" in filename or "\\" in filename:
+        # ``orig_filename`` too: on Windows ZipInfo turns ``\`` into ``/`` and
+        # cuts at NUL, so ``filename`` alone let ``a\b`` through there only.
+        raw_name = f"{filename}{member.orig_filename}"
+        if not filename or "\x00" in raw_name or "\\" in raw_name:
             raise ValueError("Unsafe archive member path.")
         try:
             filename_bytes = filename.encode("utf-8", "strict")
@@ -502,7 +508,7 @@ class ChatbookImporter:
             or any(part in {"", ".", ".."} for part in parts)
             # Any component, not only the first: ``x/D:dir/f`` joined as a
             # drive and left the extraction directory (TASK-46458).
-            or any(is_unsafe_member_component(part) for part in parts)
+            or any(is_refused_member_component(part) for part in parts)
         ):
             raise ValueError("Unsafe archive member path.")
 
@@ -764,8 +770,13 @@ class ChatbookImporter:
         self,
         chatbook_source: Path | BinaryIO,
         extract_dir: Path,
-    ) -> None:
-        """Extract regular ZIP members with owner-only permissions."""
+    ) -> list[str]:
+        """Extract regular ZIP members with owner-only permissions.
+
+        Returns the members left unwritten, a device name or a control
+        character (``Aux.md`` from an older export); every bundle-path reader
+        refuses them by name (TASK-46458).
+        """
 
         archive_context = (
             nullcontext(chatbook_source)
@@ -778,6 +789,7 @@ class ChatbookImporter:
                 raise ValueError(_ARCHIVE_LIMIT_ERROR)
             total_bytes = 0
             validated: list[tuple[zipfile.ZipInfo, Path]] = []
+            skipped: list[str] = []
             for member in members:
                 parts = self._validated_archive_parts(member)
                 target = extract_dir.joinpath(*parts)
@@ -793,6 +805,9 @@ class ChatbookImporter:
                     > max(member.compress_size, 1) * _MAX_ARCHIVE_COMPRESSION_RATIO
                 ):
                     raise ValueError(_ARCHIVE_LIMIT_ERROR)
+                if any(is_unwritable_member_component(part) for part in parts):
+                    skipped.append(member.filename)
+                    continue
                 validated.append((member, target))
 
             for member, target in validated:
@@ -834,6 +849,7 @@ class ChatbookImporter:
                 finally:
                     if file_fd >= 0:
                         os.close(file_fd)
+            return skipped
 
     @content_call(_content_sources)
     def preview_chatbook(
@@ -1171,7 +1187,9 @@ class ChatbookImporter:
                 with zipfile.ZipFile(archive_source, "r") as archive:
                     manifest, manifest_data = self._preflight_archive(archive)
                     extract_dir = self._create_extract_dir("import_")
-                    self._extract_private_archive(archive, extract_dir)
+                    skipped = self._extract_private_archive(archive, extract_dir)
+            if skipped:
+                status.add_warning(skipped_members_warning(skipped))
 
             # Load manifest
             manifest_path = extract_dir / "manifest.json"
@@ -2595,22 +2613,21 @@ class ChatbookImporter:
             except (TypeError, ValueError):
                 continue
             if position < 0:
-                status.add_warning(
-                    f"Skipped attachment with invalid position {position}: {shown}"
-                )
+                status.add_warning(f"Skipped attachment with invalid position: {shown}")
                 continue
             if not relative:
                 continue
             # NOTE: path_validation.validate_path cannot bound this read — it
             # rejects ANY resolved path containing a dot component, and the
             # importer's own extraction root lives under ~/.local/share/….
-            # Same posture, expressed locally: no anchor (by name: resolve()
-            # opens the path, and a Windows UNC open sends the user's
-            # credentials to the host, TASK-46458) and no dot components (covers
-            # ../ and hidden files), plus a resolve()-based containment check
-            # as the symlink backstop.
-            if is_anchored_path(relative) or any(
-                part.startswith(".") for part in Path(relative).parts
+            # Same posture, expressed locally: no anchor, device name or
+            # reserved character (by name, as resolve() opens a UNC host or a
+            # device, TASK-46458), no dot components (covers ../ and hidden
+            # files), plus a resolve()-based containment check as backstop.
+            if (
+                is_anchored_path(relative)
+                or has_unsafe_component(relative)
+                or any(part.startswith(".") for part in Path(relative).parts)
             ):
                 status.add_warning(
                     f"Skipped attachment outside chatbook archive: {shown}"
@@ -2707,6 +2724,9 @@ class ChatbookImporter:
         size = len(relative_path.encode("utf-8", "surrogatepass"))
         if size > _MAX_ARCHIVE_PATH_BYTES or len(path.parts) > _MAX_ARCHIVE_PATH_DEPTH:
             raise ValueError("Chatbook manifest file path is too long")
+        # ``validate_filename`` misses ``CONIN$``, ``COM1 .json`` and ``COM¹``.
+        if has_unsafe_component(relative_path):
+            raise ValueError("Chatbook manifest file path names a reserved file")
         for part in path.parts:
             # Linux: ``is_file()`` raised ``ENAMETOOLONG`` with the full path.
             if is_name_too_long(part):
@@ -2850,12 +2870,17 @@ class ChatbookImporter:
                     status.record_failure(ContentType.NOTE)
                     continue
 
-                # Load note file. The manifest path is bundle text: contain it
-                # in the extracted bundle as the conversation path does; an
-                # escaping or anchored path raises into this item's except
-                # (TASK-46240 / TASK-46458). The read below checks ``is_file()``,
-                # not ``exists()``: a Windows device name (``NUL``, ``CON``,
-                # ``COM1``) resolves inside the bundle and exists, but it is no file.
+                # By name, before resolve() or is_file() opens a UNC host or a
+                # device (TASK-46240 / TASK-46458); a device-named note was
+                # never extracted, so report it as missing rather than failing
+                # the import. Otherwise contain the path inside extract_dir.
+                if is_anchored_path(note_item.file_path):
+                    raise ValueError("Chatbook manifest file paths must be relative")
+                if has_unsafe_component(note_item.file_path):
+                    shown_path = note_item.file_path[:200]
+                    status.add_warning(f"Note file not found: {shown_path}")
+                    status.record_failure(ContentType.NOTE)
+                    continue
                 note_file = self._safe_manifest_relative_path(
                     extract_dir, note_item.file_path, strict_names=False
                 )

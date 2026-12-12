@@ -57,6 +57,7 @@ from ..Utils.path_validation import validate_filename
 from ..Utils.paths import get_user_data_dir
 from ..Utils.private_paths import secure_private_directory
 from ..Utils.text import sanitize_filename
+from .archive_paths import is_unsafe_member_component
 from .chatbook_models import (
     ChatbookContent,
     ChatbookManifest,
@@ -1512,8 +1513,15 @@ class ChatbookCreator:
                     "tags": list(keywords_by_note.get(str(note["id"]), [])),
                 }
 
-                # Write markdown file
-                note_file = notes_dir / f"{sanitize_filename(note['title'])}.md"
+                # Write markdown file. On Windows a title naming a device
+                # (``Aux``, ``nul``) writes to the device, and one keeping a
+                # control character cannot be created; the importer leaves both
+                # out, so such a note is named from its id (TASK-46458).
+                note_name = f"{sanitize_filename(note['title'])}.md"
+                if is_unsafe_member_component(note_name):
+                    digest = hashlib.sha256(str(note["id"]).encode("utf-8"))
+                    note_name = f"note-{digest.hexdigest()[:12]}.md"
+                note_file = notes_dir / note_name
                 with open(note_file, "w", encoding="utf-8", newline="") as f:
                     # Frontmatter through the one YAML renderer (TASK-34000.31):
                     # a title with a colon or a leading ``*``/``#`` is quoted,

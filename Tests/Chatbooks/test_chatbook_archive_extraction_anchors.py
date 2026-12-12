@@ -14,23 +14,35 @@ manifest or conversation files name is untrusted text.
   The note reader and the conversation/kept-briefing path helper made the
   same kind of call on an anchored path before refusing it.
 
+* Review pass 1: a manifest or attachment path naming a device
+  (``content/notes/CONIN$``) still reached ``resolve()``/``stat`` in all three
+  readers, which opens the device on Windows. And refusing a device-named
+  member refused bundles the app made itself: a note titled "Aux" was
+  exported as ``content/notes/Aux.md``. Now a member with a device name or
+  a control character (the creator kept both from titles) is left out with
+  a warning, the readers refuse such a path by name, and the creator names
+  that note from its id.
+
 Every test drives real ZIPs through the real entry points. None opens a
 Windows device or contacts a host: the extraction's two write seams are
 guarded so a device-named or outside target is recorded and refused without
 the real call, and the path probes record and refuse any call on a path that
-names ``host.invalid`` (a reserved name) or leaves the bundle.
+names ``host.invalid`` (a reserved name), leaves the bundle, or maps to a
+device.
 
 Platforms: the drive-letter rows and the lexical-containment row are
-Windows-only, since POSIX has no drives. The colon, device-name and
-trailing-dot rows run on Linux too and pin the name rule there; on Linux
-those names are plain file names, so the rows guard portability, not an
-escape. The attachment and note rows run everywhere: ``//host...`` is an
+Windows-only, since POSIX has no drives. The colon, device-name, reserved
+character, raw-name and trailing-dot rows run on Linux too and pin the name
+rule there; on Linux those names are plain file names, so the rows guard
+portability, not an escape (the backslash raw-name row was already refused
+there). The attachment and note rows run everywhere: ``//host...`` is an
 absolute POSIX path, and the backslash forms are refused by the Windows rule
 on every platform.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import pathlib
@@ -163,6 +175,58 @@ def _names_host(text: str) -> bool:
     return UNC_HOST in text
 
 
+def _device_mapped(text: str) -> bool:
+    """Whether ``text`` may name a Windows device.
+
+    By name on every platform, and on Windows also by GetFullPathNameW
+    (``nt._getfullpathname``), which is lexical and opens nothing: it maps a
+    device name to ``\\\\.\\NAME`` (``aux:x`` included).
+    """
+    if any(_device_like(part) for part in Path(text).parts):
+        return True
+    if os.name != "nt":
+        return False
+    import nt
+
+    try:
+        return nt._getfullpathname(text).startswith("\\\\.\\")
+    except (OSError, ValueError):
+        return False
+
+
+def _record_device_calls(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Record and refuse any path call on a device-mapped path.
+
+    ``resolve``, ``stat`` and ``lstat``, plus ``ntpath._getfinalpathname``
+    (the ``CreateFileW`` inside Windows ``resolve()``): the call is refused
+    before the real one, so no device is opened.
+    """
+    calls: list[str] = []
+
+    def guard(name: str, real):
+        def guarded(path, *args, **kwargs):
+            text = _path_text(path)
+            if text and _device_mapped(text):
+                calls.append(f"{name} {text}")
+                raise _GuardRefused(f"{name} reached {text!r}")
+            return real(path, *args, **kwargs)
+
+        return guarded
+
+    monkeypatch.setattr(pathlib.Path, "resolve", guard("resolve", pathlib.Path.resolve))
+    monkeypatch.setattr(os, "stat", guard("stat", os.stat))
+    monkeypatch.setattr(os, "lstat", guard("lstat", os.lstat))
+    if os.name == "nt":
+        import ntpath
+
+        monkeypatch.setattr(
+            ntpath,
+            "_getfinalpathname",
+            guard("_getfinalpathname", ntpath._getfinalpathname),
+        )
+    return calls
+
+
 def _unused_drive_letter(*taken: str) -> str:
     """A drive letter that is neither ``taken`` nor mounted (a stat only)."""
     for letter in "QRSTUVWXYZ":
@@ -181,14 +245,21 @@ def _dest_db_paths(tmp_path: Path) -> dict[str, str]:
     }
 
 
-def _bundle_with_member(path: Path, member: str) -> None:
-    """A valid empty-manifest bundle plus one extra member."""
+def _bundle_with_member(path: Path, member: str, *, raw: bool = False) -> None:
+    """A valid empty-manifest bundle plus one extra member.
+
+    ``raw`` stores the name byte for byte: ``ZipInfo(name)`` would cut it at
+    NUL and, on Windows, turn ``\\`` into ``/`` before writing.
+    """
     manifest = ManifestFactory.create(
         name="Member names", version=ChatbookVersion.V1
     ).to_dict()
+    info = zipfile.ZipInfo(member)
+    if raw:
+        info.filename = member
     with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as archive:
         archive.writestr("manifest.json", json.dumps(manifest))
-        archive.writestr(member, b"payload written by a crafted member")
+        archive.writestr(info, b"payload written by a crafted member")
 
 
 # --- P1: member names ---------------------------------------------------------
@@ -197,17 +268,30 @@ _DRIVE_MEMBERS = [
     pytest.param("x/{L}:dir/evil.txt", id="mid-path-drive"),
     pytest.param("{L}:x/evil.txt", id="drive-relative-first-part"),
 ]
-_NAME_MEMBERS = [
+_REFUSED_NAME_MEMBERS = [
     pytest.param("x/a:b", id="stream-or-drive-a"),
     pytest.param("x/ab:stream", id="alternate-data-stream"),
-    pytest.param("content/NUL", id="device-nul"),
-    pytest.param("content/conin$.json", id="device-conin-extension-lowercase"),
-    pytest.param("content/COM¹.txt", id="device-superscript-com"),
-    pytest.param("content/lpt0", id="device-lpt0"),
-    pytest.param("content/aux .md", id="device-trailing-space-before-dot"),
-    pytest.param("NUL/x.txt", id="device-directory-component"),
     pytest.param("content/trailing.", id="trailing-dot"),
     pytest.param("content/trailing ", id="trailing-space"),
+    pytest.param("content/a<b", id="reserved-less-than"),
+    pytest.param("content/a>b", id="reserved-greater-than"),
+    pytest.param('content/a"b', id="reserved-quote"),
+    pytest.param("content/a|b", id="reserved-pipe"),
+    pytest.param("content/a?b", id="reserved-question-mark"),
+    pytest.param("content/a*b", id="reserved-asterisk"),
+]
+# Device names and control characters are left out of the extraction, not
+# refused: an older export named a note's file after its title, so a note
+# titled "Aux" was ``Aux.md`` (TASK-46458 review).
+_LEFT_OUT_MEMBERS = [
+    pytest.param("content/NUL", id="nul"),
+    pytest.param("content/conin$.json", id="conin-extension-lowercase"),
+    pytest.param("content/COM¹.txt", id="superscript-com"),
+    pytest.param("content/lpt0", id="lpt0"),
+    pytest.param("content/aux .md", id="trailing-space-before-dot"),
+    pytest.param("NUL/x.txt", id="directory-component"),
+    pytest.param("content/notes/Aux.md", id="older-export-note"),
+    pytest.param("content/notes/bell\x07.md", id="control-character"),
 ]
 
 
@@ -219,17 +303,7 @@ def _member_for(template: str, importer: ChatbookImporter) -> str:
     return template.replace("{L}", _unused_drive_letter(Path(importer.temp_dir).drive))
 
 
-@pytest.mark.parametrize("template", _DRIVE_MEMBERS + _NAME_MEMBERS)
-def test_a_crafted_member_name_is_refused_by_preview_and_import_before_any_write(
-    tmp_path, monkeypatch, template
-):
-    """Preflight, preview and import all refuse the bundle before anything is
-    written: no guarded write was even attempted, and the importer's temp
-    root holds what it held before."""
-    importer = ChatbookImporter(_dest_db_paths(tmp_path))
-    member = _member_for(template, importer)
-    bundle = tmp_path / "crafted.zip"
-    _bundle_with_member(bundle, member)
+def _assert_refused_before_any_write(importer, bundle, monkeypatch) -> None:
     temp_root = Path(importer.temp_dir)
     before = sorted(os.listdir(temp_root))
     attempts = _guard_writes(monkeypatch, temp_root)
@@ -239,7 +313,7 @@ def test_a_crafted_member_name_is_refused_by_preview_and_import_before_any_write
     ok, message = importer.import_chatbook(bundle, import_status=status)
 
     # Before the fix the drive rows reached the guard here with a target on
-    # the other drive (``Q:dir``), and the device rows with ``.../NUL``.
+    # the other drive (``Q:dir``).
     assert attempts == []
     assert manifest is None
     assert preview_error is not None and "Unsafe archive member path" in preview_error
@@ -250,22 +324,87 @@ def test_a_crafted_member_name_is_refused_by_preview_and_import_before_any_write
     assert sorted(os.listdir(temp_root)) == before
 
 
+@pytest.mark.parametrize("template", _DRIVE_MEMBERS + _REFUSED_NAME_MEMBERS)
+def test_a_crafted_member_name_is_refused_by_preview_and_import_before_any_write(
+    tmp_path, monkeypatch, template
+):
+    """Preflight, preview and import all refuse the bundle before anything is
+    written: no guarded write was even attempted, and the importer's temp
+    root holds what it held before."""
+    importer = ChatbookImporter(_dest_db_paths(tmp_path))
+    bundle = tmp_path / "crafted.zip"
+    _bundle_with_member(bundle, _member_for(template, importer))
+    _assert_refused_before_any_write(importer, bundle, monkeypatch)
+
+
+@pytest.mark.parametrize(
+    "raw_name",
+    [
+        pytest.param("content/a\\b", id="backslash"),
+        pytest.param("content/a\x00evil", id="nul-byte"),
+    ],
+)
+def test_a_raw_member_name_is_judged_before_zipfile_normalizes_it(
+    tmp_path, monkeypatch, raw_name
+):
+    """``ZipInfo`` cuts a name at NUL everywhere and turns ``\\`` into ``/``
+    on Windows, so ``filename`` alone let ``a\\b`` import on Windows while
+    Linux refused it. The stored name decides on every platform."""
+    importer = ChatbookImporter(_dest_db_paths(tmp_path))
+    bundle = tmp_path / "raw.zip"
+    _bundle_with_member(bundle, raw_name, raw=True)
+    with zipfile.ZipFile(bundle) as archive:
+        assert raw_name in [member.orig_filename for member in archive.infolist()]
+    _assert_refused_before_any_write(importer, bundle, monkeypatch)
+
+
+@pytest.mark.parametrize("member", _LEFT_OUT_MEMBERS)
+def test_an_unwritable_member_is_left_out_and_the_bundle_still_opens(
+    tmp_path, monkeypatch, member
+):
+    """Preview and import open the bundle, never write or touch the device
+    name, and the import says which file it left out."""
+    importer = ChatbookImporter(_dest_db_paths(tmp_path))
+    bundle = tmp_path / "device.zip"
+    _bundle_with_member(bundle, member)
+    temp_root = Path(importer.temp_dir)
+    before = sorted(os.listdir(temp_root))
+    attempts = _guard_writes(monkeypatch, temp_root)
+    device_calls = _record_device_calls(monkeypatch)
+
+    manifest, preview_error = importer.preview_chatbook(bundle)
+    status = ImportStatus()
+    importer.import_chatbook(bundle, import_status=status)
+
+    assert (attempts, device_calls) == ([], [])
+    assert preview_error is None and manifest is not None
+    shown = member.replace("\x07", "?")
+    assert status.warnings[:1] == [
+        f"Skipped bundle file(s) with a reserved Windows name: {shown}"
+    ]
+    assert sorted(os.listdir(temp_root)) == before
+
+
 @pytest.mark.skipif(os.name != "nt", reason="drive letters are Windows-only")
 def test_extraction_checks_the_joined_target_by_name_even_if_the_name_rule_misses(
     tmp_path, monkeypatch
 ):
-    """Second line of defence: with the component rule switched off, the
-    extraction still refuses a member whose join leaves the directory, before
-    it creates or opens anything."""
+    """Second line of defence: with the component rule switched off (the
+    member then passes ``_validated_archive_parts``), the extraction still
+    refuses a member whose join leaves the directory, before it creates or
+    opens anything."""
     importer = ChatbookImporter(_dest_db_paths(tmp_path))
     letter = _unused_drive_letter(Path(importer.temp_dir).drive)
+    member = f"x/{letter}:dir/evil.txt"
     bundle = tmp_path / "crafted.zip"
-    _bundle_with_member(bundle, f"x/{letter}:dir/evil.txt")
+    _bundle_with_member(bundle, member)
     monkeypatch.setattr(
-        importer_module,
-        "is_unsafe_member_component",
-        lambda _part: False,
-        raising=False,
+        importer_module, "is_refused_member_component", lambda _part: False
+    )
+    assert ChatbookImporter._validated_archive_parts(zipfile.ZipInfo(member)) == (
+        "x",
+        f"{letter}:dir",
+        "evil.txt",
     )
     extract_dir = importer._create_extract_dir("anchors_")
     attempts = _guard_writes(monkeypatch, Path(importer.temp_dir))
@@ -501,7 +640,9 @@ def test_a_drive_relative_manifest_path_is_refused_before_resolve(
     assert calls == []
 
 
-def _note_bundle(path: Path, escaping_file_path: str) -> None:
+def _note_bundle(path: Path, escaping_file_path: str, *members: str) -> None:
+    """An inside note plus one at ``escaping_file_path``; ``members`` are
+    stored as extra note files."""
     stamp = datetime(2026, 12, 12, 12, 0, tzinfo=timezone.utc)
     items = [
         ContentItemFactory.create(
@@ -527,6 +668,8 @@ def _note_bundle(path: Path, escaping_file_path: str) -> None:
             "content/notes/inside-note.md",
             "---\nid: inside-note\ntitle: Inside Note\n---\n\nInside body\n",
         )
+        for member in members:
+            archive.writestr(member, "---\ntitle: Second Note\n---\n\nbody\n")
 
 
 @pytest.mark.parametrize(
@@ -551,3 +694,147 @@ def test_a_unc_note_path_is_refused_without_any_path_call(tmp_path, monkeypatch,
     note_result = status.result_for(ContentType.NOTE)
     assert (note_result.successful, note_result.failed) == (1, 1)
     assert any("unc-note" in e and "must be relative" in e for e in status.errors)
+
+
+# --- Device names at the readers (TASK-46458 review) --------------------------
+#
+# Extraction leaves a device-named member out, but a manifest or attachment
+# path can still name one, and ``resolve()``/``stat`` open it (on Windows,
+# ``CreateFileW`` on ``\\.\CONIN$``). Each reader refuses such a name first.
+
+
+@pytest.mark.parametrize(
+    "relative",
+    [
+        "content/conversations/attachments/COM1.png",
+        "content/conversations/attachments/conin$.png",
+        "NUL",
+    ],
+)
+def test_a_device_named_attachment_is_refused_before_any_path_call(
+    tmp_path, monkeypatch, relative
+):
+    extract_dir = tmp_path / "extract"
+    extract_dir.mkdir()
+    status = ImportStatus()
+    with monkeypatch.context() as patch:
+        calls = _record_device_calls(patch)
+        image_kwargs, rows = ChatbookImporter._load_message_attachments(
+            extract_dir, {"attachments": [{"file": relative, "position": 1}]}, status
+        )
+    assert calls == []
+    assert (image_kwargs, rows) == ({}, [])
+    assert status.warnings == [
+        f"Skipped attachment outside chatbook archive: {relative}"
+    ]
+
+
+@pytest.mark.parametrize(
+    "relative",
+    [
+        "content/conversations/CONIN$.json",
+        "content/conversations/COM1 .json",
+        "content/conversations/COM¹.json",
+        "content/kept_briefings/conout$.json",
+    ],
+)
+def test_a_device_named_manifest_path_is_refused_before_any_path_call(
+    tmp_path, monkeypatch, relative
+):
+    """``validate_filename`` refuses ``CON`` and ``NUL`` but none of these."""
+    base = tmp_path / "extract"
+    base.mkdir()
+    with monkeypatch.context() as patch:
+        calls = _record_device_calls(patch)
+        with pytest.raises(ValueError, match="names a reserved file"):
+            ChatbookImporter._safe_manifest_relative_path(base, relative)
+    assert calls == []
+
+
+def _note_titles(db_paths: dict[str, str]) -> list[str]:
+    db = CharactersRAGDB(db_paths["ChaChaNotes"], "anchors-check")
+    return sorted(row["title"] for row in db.list_notes(limit=10))
+
+
+@pytest.mark.parametrize(
+    ("second_file_path", "members"),
+    [
+        pytest.param("content/notes/CONIN$.md", (), id="path-only"),
+        pytest.param(
+            "content/notes/Aux.md", ("content/notes/Aux.md",), id="older-export"
+        ),
+    ],
+)
+def test_a_device_named_note_reports_missing_and_the_rest_imports(
+    tmp_path, monkeypatch, second_file_path, members
+):
+    """An older export with a note titled "Aux" holds ``content/notes/Aux.md``.
+    The bundle opens, the inside note lands, that note alone is reported
+    missing, and nothing writes or touches the device name."""
+    db_paths = _dest_db_paths(tmp_path)
+    importer = ChatbookImporter(db_paths)
+    bundle = tmp_path / "notes.zip"
+    _note_bundle(bundle, second_file_path, *members)
+    attempts = _guard_writes(monkeypatch, Path(importer.temp_dir))
+    device_calls = _record_device_calls(monkeypatch)
+
+    status = ImportStatus()
+    ok, message = importer.import_chatbook(bundle, import_status=status)
+
+    assert (attempts, device_calls) == ([], [])
+    assert ok is True, message
+    assert _note_titles(db_paths) == ["Inside Note"]
+    note_result = status.result_for(ContentType.NOTE)
+    assert (note_result.successful, note_result.failed) == (1, 1)
+    assert f"Note file not found: {second_file_path}" in status.warnings
+    assert status.errors == [], status.errors
+
+
+def test_a_note_titled_with_a_device_name_exports_under_its_id_and_round_trips(
+    tmp_path, monkeypatch
+):
+    """The creator named a note's file from its title, so "Aux" became
+    ``Aux.md`` (on Windows the export wrote to the AUX device), and a control
+    character stayed in the name. Such a title now gets
+    ``note-<sha256(id)[:12]>.md``, and the note imports."""
+    from tldw_chatbook.Chatbooks import chatbook_creator as creator_module
+
+    source = _db_trio(tmp_path / "source", "anchors-device-titles")
+    titles = ["Aux", "con.txt", "NUL", "bell\x07"]
+    note_ids = [_add_note(source["chachanotes_db"], title, []) for title in titles]
+    opened_devices: list[str] = []
+    real_open = open
+
+    def guarded_open(file, *args, **kwargs):
+        text = _path_text(file)
+        if text and _device_mapped(text):
+            opened_devices.append(text)
+            raise _GuardRefused(f"open {text!r}")
+        return real_open(file, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(creator_module, "open", guarded_open, raising=False)
+        device_calls = _record_device_calls(patch)
+        bundle = _export(
+            source, {ContentType.NOTE: note_ids}, tmp_path / "device-titles.zip"
+        )
+    assert (opened_devices, device_calls) == ([], [])
+
+    with zipfile.ZipFile(bundle) as archive:
+        manifest = json.loads(archive.read("manifest.json"))
+        names = archive.namelist()
+    expected = {
+        f"content/notes/note-{hashlib.sha256(str(note_id).encode()).hexdigest()[:12]}.md"
+        for note_id in note_ids
+    }
+    assert {item["file_path"] for item in manifest["content_items"]} == expected
+    assert expected <= set(names)
+
+    db_paths = _dest_db_paths(tmp_path)
+    status = ImportStatus()
+    ok, message = ChatbookImporter(db_paths).import_chatbook(
+        bundle, import_status=status
+    )
+    assert ok is True, message
+    assert (status.errors, status.warnings) == ([], [])
+    assert _note_titles(db_paths) == sorted(titles)
