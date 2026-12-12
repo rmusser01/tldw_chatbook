@@ -36,5 +36,6 @@ Two Tests/UI reds that block an honest nightly:
 <!-- SECTION:NOTES:BEGIN -->
 - **Personas:** both copies of the press/pause/assert pattern (the nightly's node and its sibling at the same shape) now wait up to 5 s for `candidate._cancelled` before joining the workers.
 - **Citation:** the double gains `sync_held_slots=Mock()`. `project_held_tool_slots` calls it on `#console-status-chips` since 6b35171de6 (TASK-41307), and the test's `query_one` answers every selector with the transcript double.
-- **Runs:** before the fix, the Personas node passed 3 of 3 serially and failed only under CI load; the citation node failed 3 of 3 serially on dev. With both fixes on dev cc43a46197, the two files gave 169 passed at -n 4, with no EPERM.
+- **Same race, four more sites:** the PR's smoke run then failed `test_expression_generate_button_posts_message_with_correct_state` (`assert 0 == 1` after one `pilot.pause()` behind a press; it passed serially). The file's four press, single pause, count-the-message asserts now wait through a bounded `_until` helper.
+- **Runs:** before the fix, the Personas node passed 3 of 3 serially and failed only under CI load; the citation node failed 3 of 3 serially on dev. With both fixes on dev cc43a46197, the two files gave 169 passed at -n 4, with no EPERM, before and after the `_until` change; the smoke selection (6 files) gave 261 passed and that 1 failure before it.
 <!-- SECTION:NOTES:END -->

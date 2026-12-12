@@ -255,11 +255,19 @@ async def test_expr_set_row_buttons_reachable_and_functional_at_width(width):
 # right message type (+ state for the per-state one). =====
 
 
+async def _until(predicate, timeout: float = 5.0) -> None:
+    """Wait for a posted message to arrive; one pilot pause lost the race
+    under CI load (TASK-46191)."""
+    async with asyncio.timeout(timeout):
+        while not predicate():
+            await asyncio.sleep(0.01)
+
+
 async def test_avatar_generate_button_posts_avatar_generate_requested():
     app = _CaptureApp()
-    async with app.run_test() as pilot:
+    async with app.run_test():
         app.query_one("#personas-char-editor-avatar-generate", Button).press()
-        await pilot.pause()
+        await _until(lambda: len(app.avatar_generate) >= 1)
         assert len(app.avatar_generate) == 1
         assert isinstance(app.avatar_generate[0], CharacterAvatarGenerateRequested)
 
@@ -277,7 +285,7 @@ async def test_expression_generate_button_posts_message_with_correct_state():
             app.query_one(
                 f"#personas-char-editor-expr-{state}-generate", Button
             ).press()
-            await pilot.pause()
+            await _until(lambda: len(app.expr_generate) >= 1)
             assert len(app.expr_generate) == 1
             assert app.expr_generate[0].state == state
 
@@ -289,7 +297,7 @@ async def test_generate_all_button_posts_generate_all_requested():
         editor.load_character({"id": 1, "name": "A"})
         await pilot.pause()
         app.query_one("#personas-char-editor-expr-generate-all", Button).press()
-        await pilot.pause()
+        await _until(lambda: len(app.expr_generate_all) >= 1)
         assert len(app.expr_generate_all) == 1
         assert isinstance(
             app.expr_generate_all[0], CharacterExpressionGenerateAllRequested
@@ -1628,9 +1636,9 @@ async def test_style_pick_button_and_readout_present_in_compose():
 
 async def test_style_pick_button_posts_style_pick_requested():
     app = _CaptureApp()
-    async with app.run_test() as pilot:
+    async with app.run_test():
         app.query_one("#personas-char-editor-style-pick", Button).press()
-        await pilot.pause()
+        await _until(lambda: len(app.style_pick) >= 1)
         assert len(app.style_pick) == 1
         assert isinstance(app.style_pick[0], CharacterExpressionStylePickRequested)
 
