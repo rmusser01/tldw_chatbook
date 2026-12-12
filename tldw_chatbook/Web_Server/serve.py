@@ -65,7 +65,7 @@ from ..Canvas.web_auth import (
     build_web_auth_policy,
     resolve_web_access_token,
 )
-from ..config import get_cli_setting
+from ..config import coerce_bool_setting, coerce_int_setting, get_cli_setting
 from tldw_chatbook.Canvas.config_policy import (
     CanvasConfigPolicy,
     get_canvas_config_policy,
@@ -2582,15 +2582,20 @@ def run_web_server(
     # (TASK-34100.43): get_cli_setting has no whole-section form, and the
     # old get_cli_setting("web_server", default={}) returned that default, so
     # [web_server] host/port were never honoured. A configured host meets
-    # build_web_auth_policy in create_server exactly as --host does.
+    # build_web_auth_policy in create_server exactly as --host does. The file
+    # is hand-edited, so its values are checked here as argparse checks the
+    # flags: an unusable host or port falls back to the default (review r1).
     if host is None:
         host = get_cli_setting("web_server", "host", "localhost")
+        host = host.strip() if isinstance(host, str) and host.strip() else "localhost"
     if port is None:
-        port = get_cli_setting("web_server", "port", 8000)
+        port = coerce_int_setting(
+            get_cli_setting("web_server", "port", 8000), 8000, minimum=1, maximum=65535
+        )
     if title is None:
         title = get_cli_setting("web_server", "title", "tldw chatbook")
     if debug is None:
-        debug = get_cli_setting("web_server", "debug", False)
+        debug = coerce_bool_setting(get_cli_setting("web_server", "debug", False), False)
 
     # Create and run the server
     server = create_server(host=host, port=port, title=title, debug=debug)
@@ -2630,9 +2635,13 @@ def main():
         description="Run tldw_chatbook in a web browser", prog="tldw-serve"
     )
     parser.add_argument(
-        "--host", type=str, help="Host address to bind to (default: localhost)"
+        "--host",
+        type=str,
+        help="Host address to bind to (default: [web_server] host, else localhost)",
     )
-    parser.add_argument("--port", type=int, help="Port to bind to (default: 8000)")
+    parser.add_argument(
+        "--port", type=int, help="Port to bind to (default: [web_server] port, else 8000)"
+    )
     parser.add_argument("--title", type=str, help="Title for the web page")
     parser.add_argument("--debug", action="store_true", help="Enable debug mode")
     parser.add_argument(

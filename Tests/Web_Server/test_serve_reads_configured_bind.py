@@ -124,3 +124,30 @@ def test_a_configured_remote_host_is_refused_like_the_host_flag(tmp_path, served
 
     assert str(from_config.value) == str(from_flag.value)
     assert "non-loopback bind requires a Chatbook web access token" in str(from_config.value)
+
+
+@pytest.mark.parametrize(
+    ("web_server", "expected"),
+    [
+        # Review r1 (F4): the file is hand-edited, so its values are checked
+        # here, at the boundary, as argparse checks --port.
+        ('host = 5\nport = "8797"\n', ("localhost", 8797, False)),
+        ('host = "  "\nport = 0\n', ("localhost", 8000, False)),
+        ('host = " 127.0.0.1 "\nport = 70000\n', ("127.0.0.1", 8000, False)),
+        ('port = true\ndebug = "false"\n', ("localhost", 8000, False)),
+        ('port = "eighty"\ndebug = "yes"\n', ("localhost", 8000, True)),
+    ],
+)
+def test_an_unusable_configured_bind_falls_back_to_the_defaults(
+    tmp_path, served, web_server, expected
+):
+    """A host that is not a non-empty string, a port outside 1-65535 or not a
+    whole number, and a debug flag written as a string never reach the
+    server as they are: ``debug = "false"`` was truthy, and a non-string host
+    raised inside the bind policy."""
+    _select(tmp_path, served, web_server)
+    received = _capture_create_server(served)
+
+    serve.run_web_server()
+
+    assert (received["host"], received["port"], received["debug"]) == expected
