@@ -3797,10 +3797,12 @@ async def test_a_background_tree_reload_repaints_the_artifacts_scope_note():
         await pilot.pause(0.2)
         screen = host.screen_stack[-1]
 
-        screen.post_message(
-            TreeScopeChanged(TreeScope(kind="watchlist", watchlist_id=watchlist["id"]))
-        )
-        await pilot.pause()
+        scope = TreeScope(kind="watchlist", watchlist_id=watchlist["id"])
+        screen.post_message(TreeScopeChanged(scope))
+        # TASK-45973: on Read the scope commits only after its first page
+        # publishes (56b9cc51ad); leaving for Artifacts first left the note
+        # on the unscoped copy until the late commit refreshed it (Linux).
+        await _wait_for_committed_scope(screen, pilot, scope)
         screen.active_section = "artifacts"
         for _ in range(1000):
             await pilot.pause(0.01)

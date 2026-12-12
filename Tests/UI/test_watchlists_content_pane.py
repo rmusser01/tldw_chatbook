@@ -2101,7 +2101,14 @@ async def _select_first_item_with_inspector(pilot, screen, pane):
         await pilot.pause(0.2)
     item = screen._loaded_items[0]
     pane.select_item_by_id(str(item["id"]))
-    await pilot.pause(0.3)
+    # TASK-45973: a fixed 0.3 s pause raced the inspector's rebuild under
+    # load (`#inspector-full-page-button` missing). Every caller selects a
+    # change item, so wait for its snapshot buttons.
+    for _ in range(100):
+        await pilot.pause(0.05)
+        inspectors = screen.query("#watchlists-entity-inspector")
+        if inspectors and inspectors.first().query("#inspector-full-page-button"):
+            break
     return screen.query_one("#watchlists-entity-inspector", InspectorPane)
 
 
