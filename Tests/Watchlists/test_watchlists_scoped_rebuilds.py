@@ -2724,10 +2724,7 @@ async def test_stage_follows_the_scope_when_only_some_rows_are_known(monkeypatch
             screen.tree_scope = scope
             return await wait_until(
                 pilot,
-                lambda: (
-                    [b.disabled for b in screen.query("#wc-attach-to-console")]
-                    == [expected]
-                ),
+                lambda: _stage_disabled(screen) == [expected],
             )
 
         everything = TreeScope(kind="all")
@@ -2739,6 +2736,79 @@ async def test_stage_follows_the_scope_when_only_some_rows_are_known(monkeypatch
         assert await stage_disabled(watchlist, False)
         assert await stage_disabled(everything, True)
         assert await stage_disabled(TreeScope(kind="unassigned"), False)
+
+
+def _stage_disabled(screen) -> list[bool]:
+    return [b.disabled for b in screen.query("#wc-attach-to-console")]
+
+
+async def test_stage_is_off_on_server_backed_read_and_on_again_after():
+    """TASK-46050: Read shows no local rows there, so there is nothing to send."""
+    app = _build_test_app()
+    _seed(app)
+    async with _open(app, section="sources") as (screen, pilot, host):
+        if not screen.query("#wc-attach-to-console"):
+            screen.action_toggle_right_rail()
+        assert await wait_until(pilot, lambda: _stage_disabled(screen) == [False])
+
+        screen.query_one("#watchlists-backend-select").value = "server"
+        screen.active_section = "items"
+        assert await wait_until(pilot, lambda: _stage_disabled(screen) == [True])
+
+        screen.active_section = "runs"
+        assert await wait_until(pilot, lambda: _stage_disabled(screen) == [False])
+
+
+async def test_stage_catches_up_when_the_inspector_reopens_mid_update(monkeypatch):
+    """TASK-46050: the rail reads the state before its widgets mount, so an
+    update landing in between finds no button; the reopen brings it up to date."""
+    app = _build_test_app()
+    _seed(app)
+    async with _open(app, section="sources") as (screen, pilot, host):
+        if screen.query("#wc-attach-to-console"):
+            screen.action_toggle_right_rail()
+            assert await wait_until(pilot, lambda: not _stage_disabled(screen))
+        await _settle(pilot, host)
+        build = screen._build_inspector_pane
+        built: list[bool] = []
+
+        def _build_from_an_older_state(console_item, _disabled, _tooltip):
+            built.append(True)
+            return build(console_item, True, "older")
+
+        monkeypatch.setattr(screen, "_build_inspector_pane", _build_from_an_older_state)
+        screen.action_toggle_right_rail()
+        assert await wait_until(pilot, lambda: _stage_disabled(screen) == [False])
+        assert built, "precondition: the rail was built from the older state"
+
+
+async def test_a_failed_swap_still_serves_the_header_update_queued_with_it(monkeypatch):
+    """TASK-46020: the drain leaves the header to the swap, and a swap whose
+    pane cannot be built never gets that far."""
+    app = _build_test_app()
+    watchlist_id = _seed(app)
+    async with _open(app, watchlist_id, section="sources") as (screen, pilot, host):
+        build = screen._build_detail_pane
+
+        def _no_runs_pane(section=None):
+            if section == "runs":
+                raise RuntimeError("pane build failed")
+            return build(section)
+
+        monkeypatch.setattr(screen, "_build_detail_pane", _no_runs_pane)
+        shown: list[str] = []
+        show = screen._show_centre_status
+
+        async def _show(workbench, section, markers):
+            shown.append(section)
+            await show(workbench, section, markers)
+
+        monkeypatch.setattr(screen, "_show_centre_status", _show)
+        screen.active_section = "runs"
+        screen._request_surface_refresh(screen._SURFACE_HEADER)
+        assert await wait_until(pilot, lambda: screen.active_section == "sources")
+        assert await wait_until(pilot, lambda: shown == ["sources"]), shown
+        assert _active_tabs(screen) == ["wl-tab-sources"]
 
 
 async def test_a_failed_first_tree_load_still_names_no_count(monkeypatch):

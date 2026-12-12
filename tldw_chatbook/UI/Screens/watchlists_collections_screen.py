@@ -3895,6 +3895,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
             self._restore_items_view_state()
         if Region.RIGHT_RAIL in reopened:
             self._reseed_inspector_rail()
+            self._push_attach_state()
         if Region.LEFT_RAIL in reopened:
             inputs = self._rail_inputs()
             view = self._rail_view(inputs[0])
@@ -4945,6 +4946,9 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
             self._effective_region_layout = workbench.region_layout
             self._responsive_region_layout = workbench.region_layout
             self._sync_backend_header_bar()
+            # The drain dropped any header update queued with this swap,
+            # counting on the swap to do it.
+            self._request_surface_refresh(self._SURFACE_HEADER)
             return
         self._rendered_section = intent.section
         if intent.token != self._current_layout_request_token:

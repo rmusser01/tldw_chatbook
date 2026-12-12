@@ -42,7 +42,7 @@ The centre header is now its own widget, `WatchlistsCentreStatus` (`UI/Watchlist
 
 - **Workbench:** `apply_section_view` takes `prepare_header` instead of `rebuild_header`/`header`. It runs before any DOM work, so a marker that cannot be built still leaves the old view whole; the update it returns runs after the body, inside the same batch.
 - **Focus:** a clicked tab keeps its focus through the swap. `z` there is still refused, because `action_toggle_region` acts only on the focused widget's own region and the strip is in none. The `_focus_in_centre_header` flag that once served this has had no reader since 3cd3f5bd72 (2026-08-23), so it is deleted; the tests that asserted the flag now assert focus and behaviour.
-- **Size ratchet:** #4143 had taken `watchlists_collections_screen.py` to 14,385 lines against a budget of 14,311, which turned `test_module_size_ratchet.py` red on dev. Moving the header code out, with TASK-46220's change, brings it to 14,219, and the row is lowered to match.
+- **Size ratchet:** #4143 had taken `watchlists_collections_screen.py` to 14,385 lines against a budget of 14,311, which turned `test_module_size_ratchet.py` red on dev. Moving the header code out, with TASK-46220's change, brings it to 14,223, and the row is lowered to match.
 
 **Tests.** `test_a_tab_press_made_during_a_section_swap_lands` presses a second tab between the swap's body and its header; on dev the press is lost. `test_every_section_swap_marks_its_own_tab_and_only_it` covers AC #2. `test_a_swap_whose_header_cannot_be_built_leaves_the_old_view_whole` pins the fallback. `test_watchlists_cold_read_swap.py` now observes the new header step for its one-batch rule.
 
