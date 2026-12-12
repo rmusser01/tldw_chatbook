@@ -142,7 +142,10 @@ async def main():
         assert path.exists() and not states and not played
         assert await app._speech_delivery_drain(time.monotonic()+1)
         if case == 'stop':
-            await app.control_tts_playback(TTSPlaybackEvent('stop', 'm'))
+            # 9ec50c6143: a Console Stop names the playback lifecycle it owns,
+            # and only that lifecycle's deferred autoplay is withdrawn.
+            await app.control_tts_playback(
+                TTSPlaybackEvent('stop', 'm', playback_lifecycle=lifecycle))
             assert played == ['stop']
         app._speech_initialization_resume()
         app._speech_delivery_resume()
