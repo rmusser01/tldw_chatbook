@@ -1,10 +1,11 @@
 ---
 id: TASK-46240
 title: Chatbook note import reads a manifest file path outside the bundle
-status: In Progress
+status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-11 23:50'
+updated_date: '2026-12-12 01:50'
 labels:
   - chatbooks
   - notes
@@ -27,10 +28,10 @@ Found by a code reviewer reading PR #4116 (TASK-34000.81, which edits the same n
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Importing a chatbook whose manifest gives a note a `file_path` that resolves outside the extracted bundle (a `..` traversal or an absolute path) reads no file outside the bundle and writes none of its contents to the notes database
-- [ ] #2 Only the offending note is refused, counted as a failed note with an error naming the item, the same way the conversation import refuses an escaping path; the bundle's other notes still import
-- [ ] #3 No error, warning or result message from the import carries the outside file's contents
-- [ ] #4 A regression test imports a real crafted bundle through `ChatbookImporter.import_chatbook` into file-backed SQLite and fails on the code before the fix
+- [x] #1 Importing a chatbook whose manifest gives a note a `file_path` that resolves outside the extracted bundle (a `..` traversal or an absolute path) reads no file outside the bundle and writes none of its contents to the notes database
+- [x] #2 Only the offending note is refused, counted as a failed note with an error naming the item, the same way the conversation import refuses an escaping path; the bundle's other notes still import
+- [x] #3 No error, warning or result message from the import carries the outside file's contents
+- [x] #4 A regression test imports a real crafted bundle through `ChatbookImporter.import_chatbook` into file-backed SQLite and fails on the code before the fix
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -42,3 +43,26 @@ Found by a code reviewer reading PR #4116 (TASK-34000.81, which edits the same n
 4. Audit the other manifest-derived path joins in the importer (characters, media, prompts, kept briefings, Canvas sources, attachments) and report any further gap rather than widening this change.
 5. Run `Tests/Chatbooks/`, the module size ratchet, the pinned ruff gate and preflight; check `git merge-tree` against PR #4116's branch.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+`_import_notes` now resolves a note's manifest `file_path` through `_safe_manifest_relative_path(extract_dir, file_path, strict_names=False)` instead of `extract_dir / file_path`.
+
+**Reachable on dev `87e7233194`.** `_preflight_archive` validates ZIP member names (`_validated_archive_parts`) and Canvas source paths, never a content item's `file_path`, and `ContentItem.from_dict` copies the string as given. The new test's three crafted cases (a `../` traversal, an absolute path, and on Windows a drive-less rooted path) each imported the outside file's text as a note; the import reported "Successfully imported 2/2 items".
+
+**Refusal matches the conversation import.** An escaping path raises `ValueError` inside the existing per-note `try`; its `except` records the failure and adds the error "Error importing note <id>: <reason>", as the conversation import's generic `except` does. So it is an error, not a warning, and only that item fails. The reason is the helper's fixed text ("must be relative" or "cannot contain parent directory references"), never file contents. The drive-less rooted case is caught by the resolved containment check, whose message names the resolved local path.
+
+**Deviation: `strict_names=False` for notes.** The strict mode runs every component through `validate_filename`, which refuses any `..` substring. Conversation and kept-briefing files are named from ids, but a note file is named from its title (`sanitize_filename` keeps dots), so a real export of a note titled "Ideas... for later" would be refused. The round-trip test shows it: it failed with the strict call ("Failed to import any items from chatbook") and passes on dev and with this fix. The relaxed mode keeps the absolute-path check, refuses any `..` component, and keeps the resolve plus `relative_to` containment check. The conversation and kept-briefing calls are unchanged (the keyword defaults to strict).
+
+**Other manifest-derived joins audited.** Conversations and kept briefings already use the helper; prompt ids must match `_PROMPT_ARCHIVE_ITEM_ID`; Canvas source paths must equal validated archive members; message attachments have their own dot-component and containment check; the conflict scan reads archive members by name only. Characters and media build their paths from the manifest item id with no check (`character_{id}.json`, `media_{id}.json`, `media_{id}.txt`). A scratch probe on dev imported an outside `.json` file's contents into `character_cards` and `Media` through an id of the form `x/../../../../<path>`. That gap is left out of this task and reported as a follow-up.
+
+Files: `tldw_chatbook/Chatbooks/chatbook_importer.py` (helper keyword and docstring, one call site), `Tests/Chatbooks/test_chatbook_note_path_containment.py` (new).
+
+Verified on Windows, base `87e7233194`, private-profile runner:
+- New file with dev's importer: 3 failed (the containment cases; outside text in the notes table), 1 passed. With the fix: 4 passed.
+- `Tests/Chatbooks/ -n 2`: 691 passed, 8 skipped, 48 failed, 31 errors. Those 79 nodes, plus one flaky node from an earlier run, all fail on dev's importer too (49 failed, 31 errors). 71 of them are the `RecoveryRequired: raw_source_selection_changed` profile trap.
+- `Tests/Architecture/test_module_size_ratchet.py` plus `test_application_services_bundle.py`: 233 passed, 2 failed. The ratchet row for `watchlists_collections_screen.py` (+74 over budget) fails the same way on dev; this change does not touch that file. `test_every_alias_is_still_the_bundle_field_after_mount` errored once at teardown under load, then passed alone with the fix and on dev.
+- Pinned ruff 0.16.6 gate: passed. Preflight: every check passed except "Canvas Mermaid generated assets", which is expected here (Python 3.12.10, and stale CRLF copies of `-text` Canvas assets in this worktree). The diagnostic inventory is unchanged, since no logger call changed.
+- `git merge-tree --write-tree origin/fix/task-34000.81-chatbook-note-name-collision HEAD` (PR #4116 head `196c1ea8a8`): clean, no conflicts.
+<!-- SECTION:NOTES:END -->
