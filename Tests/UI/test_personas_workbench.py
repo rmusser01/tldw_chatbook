@@ -704,14 +704,35 @@ class TestWorkbenchShell:
         app = PersonasTestApp(mock_app_instance)
         async with app.run_test() as pilot:
             screen = await _mounted(pilot)
-            await wait_for_condition(
-                lambda: screen._character_list_failed, timeout=10.0
-            )
-            # The failed window re-titles the list and the header in one step.
             pane = screen.query_one("#personas-library-pane")
-            assert str(pane.border_title) == "Characters (?)"
+            # The failed flag and the purpose line change in one step, but the
+            # list's title is written last, after `update_rows` awaits its
+            # status rows: wait on the title, then read the header.
+            await wait_for_condition(
+                lambda: str(pane.border_title) == "Characters (?)", timeout=10.0
+            )
+            assert screen._character_list_failed
             purpose = str(screen.query_one("#personas-purpose", Static).renderable)
             assert purpose == "Characters — who the AI plays · (?)"
+
+    async def test_header_purpose_over_an_empty_library_still_reads_zero(
+        self, mock_app_instance, stub_characters, monkeypatch, wait_for_condition
+    ):
+        """TASK-39101: only a failed read drops the count; an empty library is 0."""
+        monkeypatch.setattr(
+            character_handler_module, "fetch_all_characters", lambda _db: []
+        )
+        app = PersonasTestApp(mock_app_instance)
+        async with app.run_test() as pilot:
+            screen = await _mounted(pilot)
+            pane = screen.query_one("#personas-library-pane")
+            # The title reads "Characters 0" only once the empty read lands.
+            await wait_for_condition(
+                lambda: str(pane.border_title) == "Characters 0", timeout=10.0
+            )
+            assert not screen._character_list_failed
+            purpose = str(screen.query_one("#personas-purpose", Static).renderable)
+            assert purpose == "Characters — who the AI plays · 0"
 
     async def test_library_rail_collapses_and_reopens_from_handle(
         self,
