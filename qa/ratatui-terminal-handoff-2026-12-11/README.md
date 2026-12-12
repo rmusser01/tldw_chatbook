@@ -627,7 +627,8 @@ What follows for the terminal client:
   client fetch the tail of the reply through a read that checks its target.
   A text event scoped to a checked target is the other way. Either is an
   addition to ADR-244's projection, for the phone as well. Neither was
-  built or measured. ADR-385 Q6 puts the choice to the owner.
+  built or measured. The owner chose the first on 2026-12-11 (ADR-385 Q6,
+  rules 4 and 8).
 - **On that PR the engine is built only from the application object.**
   `ConsoleRuntime` is constructed in two places and both take the app. The
   spike's headless host and its ratatui client ran on the engine entry
