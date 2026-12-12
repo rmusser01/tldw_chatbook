@@ -75,6 +75,7 @@ else:
     entered, release = threading.Event(), threading.Event()
     errors = []
     original_dump = module.json.dump
+    original_atomic = module.atomic_write_text
     original_save = owner._save_one
     original_unlink = Path.unlink
     observed_paths = []
@@ -90,10 +91,18 @@ else:
         block()
         if case == 'failure': raise OSError('controlled write failure')
         return original_dump(*args, **kwargs)
+    # 2a34af1f0b (task-32808.5): profile files are written through
+    # atomic_write_text; migration and experiments still use json.dump.
+    def atomic(*args, **kwargs):
+        block()
+        if case == 'failure': raise OSError('controlled write failure')
+        return original_atomic(*args, **kwargs)
     call = lambda: owner.rename_profile(profile.id, 'Renamed')
     module.json.dump = dump
+    module.atomic_write_text = atomic
     if case == 'nested':
         module.json.dump = original_dump
+        module.atomic_write_text = original_atomic
         def save(value):
             block()
             return original_save(value)
@@ -135,6 +144,7 @@ else:
         release.set()
         thread.join(5)
         module.json.dump = original_dump
+        module.atomic_write_text = original_atomic
         owner._save_one = original_save
         Path.unlink = original_unlink
         if pause is not None: pause.resume()
