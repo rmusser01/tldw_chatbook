@@ -30,7 +30,9 @@ from Tests.UI.test_library_rag_result_focus import _assert_painted
 from Tests.UI.test_library_shell import (
     LibraryProductionCSSHarness,
     _active_library_screen,
+    _FakePromptScopeService,
     _seed_conversations,
+    _two_conversations,
     _two_media_items,
     _wait_for_library_rag_query_ready,
     _wait_for_library_shell,
@@ -58,14 +60,18 @@ class _CountingRetrieval:
         return {"results": []} if len(self.calls) == 1 else _rag_result_fixture()
 
 
-def _host():
+def _host(*, every_source: bool = False):
     app = _build_test_app()
     _seed_conversations(
         app,
-        [],
+        _two_conversations() if every_source else [],
         notes=[{"id": "note-42", "title": "Incident Review"}],
         media=_two_media_items(),
     )
+    if every_source:
+        # Every Sources toggle enabled, so whichever one a landing scrolls
+        # under the pointer could really flip (fix round 2, re-review N1).
+        app.prompt_scope_service = _FakePromptScopeService(count=2)
     service = _CountingRetrieval()
     app.library_rag_search_service = service
     answers: list[dict] = []
@@ -357,3 +363,96 @@ async def test_ask_as_rag_answer_without_a_provider_lands_on_the_query_and_says_
         assert str(callout.render()) == LIBRARY_RAG_NO_PROVIDER_BLOCKED_REASON
         _assert_landing_shows_mode_toggle_through_run(screen)
         assert ("enter", "ask") in screen._library_footer_shortcuts_for_current_state()
+
+
+def _terminal_click(host, screen, point) -> None:
+    """Post one press and release as the terminal driver sends them (lesson
+    TASK-33003.12): the App hit-tests each, makes the Click and counts its
+    chain."""
+    arguments = _get_mouse_message_arguments(screen, point, button=1)
+    host.post_message(events.MouseDown(**arguments))
+    host.post_message(events.MouseUp(**arguments))
+
+
+@pytest.mark.parametrize("provider", ["ready", "none"])
+async def test_double_click_on_ask_never_flips_a_source(monkeypatch, provider):
+    """Fix round 2 (re-review N1). At 100x30 the landing scrolls a Sources
+    toggle under the pointer, so a double-click's second click (a Click with
+    `chain` 2) landed on it and flipped that source: Prompts with a provider,
+    Media without. A chained click now never flips a source. A deliberate
+    single click after the double-click interval still does, and a second
+    one flips it back."""
+    from tldw_chatbook.Library.library_rag_answer_service import (
+        LibraryRagProviderGate,
+    )
+    from tldw_chatbook.UI.Screens import library_screen as library_screen_module
+
+    host, service, answers = _host(every_source=True)
+    if provider == "none":
+        monkeypatch.setattr(
+            library_screen_module,
+            "library_rag_answer_provider_gate",
+            lambda: LibraryRagProviderGate(provider=None),
+        )
+    landing = (
+        "library-rag-run-query" if provider == "ready" else "library-rag-query-input"
+    )
+    async with host.run_test(size=(100, 30)) as pilot:
+        screen, _ = await _search_the_question(host, pilot, focus_ask=False)
+        # Textual chains a click at the same offset within
+        # CLICK_CHAIN_TIME_THRESHOLD (0.5 s). A terminal's landing takes 1-3
+        # frames, well inside it; a loaded test machine's may not, so the
+        # interval is widened here. The chain rule itself is Textual's.
+        host.CLICK_CHAIN_TIME_THRESHOLD = 30.0
+        ask = screen.query_one("#library-rag-ask-as-answer", Button)
+        point = (ask.region.x + 2, ask.region.y)
+        scope_before = set(screen._rag_search_state.scope_deselected)
+        counts_before = (len(service.calls), len(answers))
+        writes = _record_focus_writes(monkeypatch, screen)
+        _terminal_click(host, screen, point)
+        await _until(
+            pilot,
+            lambda: screen._rag_search_state.mode == "rag"
+            and getattr(screen.focused, "id", None) == landing,
+            f"the first click never landed on {landing}",
+        )
+        await _settle(screen, pilot)
+        # The hazard is real: the landing put an enabled Sources toggle
+        # under the pointer.
+        under, _ = screen.get_widget_at(*point)
+        assert under.has_class("library-rag-scope-toggle"), under
+        assert not under.disabled, under
+        toggle_id = under.id
+        _terminal_click(host, screen, point)  # the double-click's second click
+        await _until(
+            pilot,
+            lambda: getattr(screen.focused, "id", None) == toggle_id,
+            "the second click never reached the toggle",
+        )
+        await _settle(screen, pilot)
+        assert set(screen._rag_search_state.scope_deselected) == scope_before
+        assert (len(service.calls), len(answers)) == counts_before  # nothing new
+        # The second click focuses what it lands on (Textual's MouseDown);
+        # it flips nothing.
+        assert [w for w in writes if w] == [
+            "library-rag-ask-as-answer",
+            landing,
+            toggle_id,
+        ], writes
+
+        # A deliberate single click after the interval (narrowed to 0.2 s to
+        # keep the test short) still flips the source; a second flips it back.
+        host.CLICK_CHAIN_TIME_THRESHOLD = 0.2
+        source = toggle_id.removeprefix("library-rag-scope-toggle-")
+        for expected in (scope_before | {source}, scope_before):
+            await asyncio.sleep(0.3)
+            toggle = screen.query_one(f"#{toggle_id}", Button)
+            _assert_painted(screen, toggle)
+            _terminal_click(host, screen, (toggle.region.x + 2, toggle.region.y))
+            await _until(
+                pilot,
+                lambda: set(screen._rag_search_state.scope_deselected) == expected,
+                f"a single click never set the deselected sources to {expected}",
+            )
+            await _settle(screen, pilot)
+        assert (len(service.calls), len(answers)) == counts_before

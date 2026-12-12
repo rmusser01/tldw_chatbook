@@ -211,7 +211,8 @@ already on screen — it does not wait for the next run. That source's rows
 disappear, any selection sitting on one of them is cleared, and staging
 it (`u` or **Use in Console**) is refused with the disabled reason as a
 toast. Toggling it back on restores those rows in place, with no re-run
-and no "Searching…". One honest caveat: while source counts are still
+and no "Searching…". A double-click on a source button toggles it once:
+the second click of a double-click is ignored. One honest caveat: while source counts are still
 loading (right after landing on this canvas, or after a count lookup
 fails) filtering is suspended, so rows are never wrongly hidden before
 real counts arrive — the toggle strip and the run gate read the same
@@ -453,9 +454,11 @@ more sources." when a real source is still toggled off). An **Ask as RAG
 Answer** button appears under it. Pressing it switches to RAG Answer, keeps
 your question in the box and moves focus to **Run**, with the mode toggle,
 your question and the model Run will ask all in view; nothing is sent until
-you press Run. When RAG Answer cannot ask yet (no ready provider, for
-example), the button's tooltip says so, focus goes to the query box instead
-and the reason shows above **Run**. A genuine retrieval failure — missing
+you press Run. When RAG Answer cannot ask yet, focus goes to the query box
+instead and the reason shows above **Run**. The button's tooltip checks the
+provider only: with no ready provider it says RAG Answer needs one first.
+A double-click on the button counts once: its second click never flips a
+source that the landing moved under the pointer. A genuine retrieval failure — missing
 dependencies, an empty index, no provider, a policy block — is louder: the
 one-line reason callout described above.
 
@@ -615,7 +618,7 @@ focused in view.
 The footer's **enter** hint names what Enter does on the control you are
 actually on: in the query box and on **Run**, "run search" in Search and
 "ask \<model>" in RAG Answer (just "ask" when the model's name is too long
-for the hint or no model can be asked yet), because there Enter spends a
+for the hint or no model can be named yet), because there Enter spends a
 model call; "toggle
 Notes"/"toggle Media"/… on a source button, "switch mode" on the
 Search ⇄ RAG Answer toggle, and "select evidence" on a card. It used to

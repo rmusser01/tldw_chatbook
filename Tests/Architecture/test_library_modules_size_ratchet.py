@@ -1252,7 +1252,12 @@ _BUDGETS: dict[str, int] = {
     # same rule): 2278 -> 2294 (+16). The landing on Run keeps the mode toggle
     # through Run in view when that span fits, and the offer's id comparison
     # uses the panel's constant.
-    "tldw_chatbook/UI/Library_Modules/library_rag_search_controller.py": 2294,
+    # 2026-12-11, TASK-34000.34 L-13 fix round 2 (owner decision 2026-10-04,
+    # same rule): 2294 -> 2332 (+38). A Sources toggle ignores the second
+    # click of a double-click (press_is_a_chained_click), so a double-click on
+    # "Ask as RAG Answer" can no longer flip the source the landing scrolled
+    # under the pointer.
+    "tldw_chatbook/UI/Library_Modules/library_rag_search_controller.py": 2332,
     "tldw_chatbook/UI/Library_Modules/library_skill_import_controller.py": 805,
     # 2026-09-25, TASK-32954 (built-in skills): +3 lines threading the
     # Library-only `include_disabled_builtins` flag through the browse read so

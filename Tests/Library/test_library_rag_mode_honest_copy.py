@@ -410,3 +410,69 @@ def test_enter_chip_names_what_enter_does_in_each_mode(values, label):
 
     values.setdefault("query", "why")
     assert LibraryRagQueryState.from_values(**values).enter_label == label
+
+
+# --- L-13 fix round 2: a double-click's second click never flips a source --
+
+
+class _ClickState:
+    """The App's click-chain state, as Textual 8 keeps it."""
+
+    CLICK_CHAIN_TIME_THRESHOLD = 0.5
+
+    def __init__(self, chain, offset, clicked_at):
+        self._chained_clicks = chain
+        self._click_chain_last_offset = offset
+        self._click_chain_last_time = clicked_at
+
+
+class _Toggle:
+    def __init__(self):
+        from textual.geometry import Region
+
+        self.region = Region(10, 5, 12, 1)
+
+
+@pytest.mark.parametrize(
+    ("chain", "offset", "pressed_after", "chained"),
+    [
+        (1, (12, 5), 0.01, False),
+        (2, (12, 5), 0.01, True),
+        (3, (12, 5), 0.01, True),
+        (2, (40, 5), 0.01, False),
+        (2, (12, 5), 0.6, False),
+    ],
+    ids=[
+        "single-click",
+        "double-click",
+        "triple-click",
+        "chain-elsewhere",
+        "later-press",
+    ],
+)
+def test_a_press_is_chained_only_when_its_own_click_was(
+    chain, offset, pressed_after, chained
+):
+    """Re-review N1: `Button.Pressed` carries no click chain (only
+    `events.Click.chain` does, and the Button stops that event), so the
+    guard reads the App's chain state. It counts only when that chained
+    click landed on this button and the press followed within Textual's own
+    interval -- an Enter on the toggle later on is never mistaken for one."""
+    from textual.geometry import Offset
+
+    from tldw_chatbook.UI.Library_Modules.library_rag_search_controller import (
+        press_is_a_chained_click,
+    )
+
+    app = _ClickState(chain, Offset(*offset), clicked_at=100.0)
+    assert press_is_a_chained_click(app, _Toggle(), 100.0 + pressed_after) is chained
+
+
+def test_a_press_is_never_chained_when_textual_keeps_no_chain_state():
+    """Fails open: if Textual renames its private chain state, every press
+    toggles as it did before fix round 2."""
+    from tldw_chatbook.UI.Library_Modules.library_rag_search_controller import (
+        press_is_a_chained_click,
+    )
+
+    assert press_is_a_chained_click(object(), _Toggle(), 100.0) is False

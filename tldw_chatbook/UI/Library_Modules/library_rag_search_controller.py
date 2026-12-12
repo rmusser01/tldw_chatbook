@@ -402,6 +402,39 @@ if TYPE_CHECKING:
     from ..Screens.library_screen import LibraryScreen
 
 
+def press_is_a_chained_click(app: Any, button: Any, pressed_at: float) -> bool:
+    """Whether a Button press came from the 2nd+ click of a multi-click.
+
+    TASK-34000.34 L-13 fix round 2 (re-review N1): the landing on Run can
+    scroll a Sources toggle under the pointer, so a double-click on "Ask as
+    RAG Answer" sent its second click to that toggle and flipped a source.
+    `Button.Pressed` carries no click chain; only `events.Click.chain` does,
+    and `Button._on_click` stops that event at the button. So the chain is
+    read from the App (Textual 8 counts it per screen offset, within
+    `CLICK_CHAIN_TIME_THRESHOLD`). It counts only when that chained click
+    landed on this button and the press followed it within the same
+    interval, so a later Enter on the toggle is never mistaken for one. If
+    Textual renames its private state, this fails open: every press counts.
+
+    Args:
+        app: The running App.
+        button: The pressed Button.
+        pressed_at: The `Button.Pressed` message's own time.
+
+    Returns:
+        True when the press should be ignored as a chained click.
+    """
+    if getattr(app, "_chained_clicks", 1) <= 1:
+        return False
+    offset = getattr(app, "_click_chain_last_offset", None)
+    clicked_at = getattr(app, "_click_chain_last_time", None)
+    if offset is None or clicked_at is None:
+        return False
+    if not button.region.contains_point(offset):
+        return False
+    return pressed_at - clicked_at <= app.CLICK_CHAIN_TIME_THRESHOLD
+
+
 class LibraryRagSearchController:
     """Owns the combined top-search-bar + Search/RAG canvas cluster (42 methods).
 
@@ -1053,8 +1086,13 @@ class LibraryRagSearchController:
         the mode toggle), so the canvas recomposes to pick up the new
         toggle labels, run-gate state, the now-filtered evidence list, and
         (if the scope is now empty) the A1 quiet line.
+
+        A double-click's second click flips nothing (TASK-34000.34 L-13 fix
+        round 2, `press_is_a_chained_click`).
         """
         event.stop()
+        if press_is_a_chained_click(self.app, event.button, event.time):
+            return
         button_id = event.button.id or ""
         source_type = button_id.removeprefix("library-rag-scope-toggle-")
         if source_type not in LIBRARY_RAG_SCOPE_TOGGLE_SOURCE_TYPES:
