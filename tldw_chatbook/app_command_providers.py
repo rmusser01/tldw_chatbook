@@ -499,16 +499,51 @@ FOCUS_TOGGLE_PALETTE_ENTRY = (
     "Hide or restore the Console's nav bar and header (Ctrl+Shift+F)",
 )
 
+_LAB_ACTIONS = {
+    "lab_provider": (
+        "Connect a provider",
+        TAB_SETTINGS,
+        {"category": "providers-models"},
+    ),
+    "lab_endpoint": (
+        "Connect an existing llama.cpp server",
+        TAB_LLM,
+        {"lab_action": "connect"},
+    ),
+    "lab_install": ("Install a local model", TAB_LLM, {"lab_action": "install"}),
+    "lab_transcribe": (
+        "Transcribe a file in Library",
+        TAB_LIBRARY,
+        {LIBRARY_NAV_CONTEXT_INGEST: True},
+    ),
+    "lab_dictate": ("Dictate live", TAB_STTS, {"view": "dictation"}),
+    "lab_generate": ("Generate speech", TAB_STTS, {"view": "playground"}),
+    "lab_evals": ("Compare models or review experiments", TAB_EVALS, {}),
+}
+
 _QUICK_ACTIONS = {
-    "new_chat": ("Quick Actions: New Chat Conversation", "Start a new chat conversation"),
+    **{
+        key: (f"Lab: {label}", "Open the task without starting work")
+        for key, (label, _, _) in _LAB_ACTIONS.items()
+    },
+    "new_chat": (
+        "Quick Actions: New Chat Conversation",
+        "Start a new chat conversation",
+    ),
     "new_character": (
         "Quick Actions: New Character Chat",
         "Start a new character-based conversation",
     ),
     "new_note": ("Quick Actions: New Note", "Create a new note"),
-    "import_media": ("Quick Actions: Import Media File", "Import a new media file for processing"),
+    "import_media": (
+        "Quick Actions: Import Media File",
+        "Import a new media file for processing",
+    ),
     "search_all": ("Quick Actions: Search All Content", "Search across all content"),
-    FOCUS_TOGGLE_PALETTE_ENTRY[1]: (FOCUS_TOGGLE_PALETTE_ENTRY[0], FOCUS_TOGGLE_PALETTE_ENTRY[2]),
+    FOCUS_TOGGLE_PALETTE_ENTRY[1]: (
+        FOCUS_TOGGLE_PALETTE_ENTRY[0],
+        FOCUS_TOGGLE_PALETTE_ENTRY[2],
+    ),
     "report_bug": (
         "Quick Actions: Report a bug…",
         "Describe an issue, review retained diagnostics and copy a report",
@@ -552,7 +587,10 @@ class QuickActionsProvider(Provider):
     def execute_quick_action(self, action_id: str) -> None:
         """Execute the specified quick action."""
         try:
-            if action_id == "new_chat":
+            if action_id in _LAB_ACTIONS:
+                _, route, context = _LAB_ACTIONS[action_id]
+                self.app.post_message(NavigateToScreen(route, context))
+            elif action_id == "new_chat":
                 _navigate_via_screen(
                     self.app, TAB_CHAT, "Opened Console for a new conversation"
                 )

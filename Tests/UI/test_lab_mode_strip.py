@@ -108,6 +108,7 @@ def test_lab_screen_composes_mode_strip_under_destination_header(
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile
 async def test_evals_composes_mode_strip_under_destination_header_via_real_app():
     """Equivalent of test_lab_screen_composes_mode_strip_under_destination_header
     for Evals, whose compose_content() now wraps content in
@@ -143,6 +144,7 @@ async def test_evals_composes_mode_strip_under_destination_header_via_real_app()
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile
 async def test_llm_composes_mode_strip_under_destination_header_via_real_app():
     """Equivalent of test_lab_screen_composes_mode_strip_under_destination_header
     for Models (llm), whose compose_content() is now LabScreen's -- see
@@ -264,6 +266,7 @@ async def _wait_until(
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile
 async def test_lab_route_and_mode_strip_navigate_the_real_shell(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ):
@@ -296,12 +299,13 @@ async def test_lab_route_and_mode_strip_navigate_the_real_shell(
             )
             await _wait_until(
                 pilot,
-                lambda: len(app.screen.query(InstalledView)) == 1,
-                context="installed models view",
+                lambda: bool(app.screen.query("#llamacpp-existing-url")),
+                context="initial llama.cpp controls",
             )
-            installed_models = app.screen.query_one(InstalledView)
-            assert installed_models._service is None
-            assert installed_models._loaded is False
+            # The inactive Installed pane is populated on first selection.
+            # Entering Lab must not even construct its inventory service.
+            assert app.screen.query_one("#llm-view-installed")
+            assert not app.screen.query(InstalledView)
 
             assert app.screen.query_one("#lab-mode-models", Button).has_class(
                 "is-active"
@@ -311,7 +315,9 @@ async def test_lab_route_and_mode_strip_navigate_the_real_shell(
             app.screen.query_one("#lab-mode-evals", Button).press()
             await _wait_until(
                 pilot,
-                lambda: isinstance(app.screen, EvalsScreen),
+                lambda: isinstance(app.screen, EvalsScreen)
+                and app.screen.is_mounted
+                and bool(app.screen.query("#lab-mode-evals")),
                 context="chip -> evals",
             )
             assert app.screen.query_one("#lab-mode-evals", Button).has_class(
@@ -321,7 +327,11 @@ async def test_lab_route_and_mode_strip_navigate_the_real_shell(
 
             app.screen.query_one("#lab-mode-models", Button).press()
             await _wait_until(
-                pilot, lambda: isinstance(app.screen, LLMScreen), context="chip -> llm"
+                pilot,
+                lambda: isinstance(app.screen, LLMScreen)
+                and app.screen.is_mounted
+                and bool(app.screen.query("#llamacpp-existing-url")),
+                context="chip -> llm",
             )
             assert app.screen.query_one("#lab-mode-models", Button).has_class(
                 "is-active"

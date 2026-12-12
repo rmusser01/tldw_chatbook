@@ -110,10 +110,15 @@ class WordBenchRunner:
     """Executes a bench over a snippet set and a target set."""
 
     def __init__(
-        self, db: EvalsDB, client_factory: Callable[[Target], CaptureClientLike]
+        self,
+        db: EvalsDB,
+        client_factory: Callable[[Target], CaptureClientLike],
+        *,
+        route_identity: Optional[str] = None,
     ) -> None:
         self._db = db
         self._client_factory = client_factory
+        self._route_identity = route_identity
 
     async def run(
         self,
@@ -232,7 +237,13 @@ class WordBenchRunner:
                 )
 
         group_id, run_ids = create_run_group(
-            self._db, task_id, config, targets, snippets, preflight=results
+            self._db,
+            task_id,
+            config,
+            targets,
+            snippets,
+            preflight=results,
+            route_identity=self._route_identity,
         )
         for run_id in run_ids.values():
             self._db.update_run_status(run_id, "running")

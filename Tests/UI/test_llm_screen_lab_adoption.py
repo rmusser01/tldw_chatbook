@@ -814,6 +814,7 @@ def test_detached_audio_cpp_failure_releases_request_and_settles_lifecycle():
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile
 async def test_all_provider_and_model_rows_live_in_the_rail():
     app = _app()
     async with app.run_test(size=(120, 40)) as pilot:
@@ -837,6 +838,7 @@ async def test_all_provider_and_model_rows_live_in_the_rail():
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile
 async def test_empty_models_recovery_routes_hold_at_80_columns(
     tmp_path,
     monkeypatch,
@@ -864,6 +866,8 @@ async def test_empty_models_recovery_routes_hold_at_80_columns(
         keys = [row.lab_view_key for row in rows]
         assert "download-models" not in keys
         assert not screen.query("#lab-models-row-download-models")
+        await pilot.click("#show-lab-rail")
+        await pilot.pause()
         rail = screen.query_one("#lab-rail")
         for row in rows:
             _assert_painted_inside(app, row, rail)
@@ -884,7 +888,14 @@ async def test_empty_models_recovery_routes_hold_at_80_columns(
         installed._legacy_dir = legacy_root
         installed_row = next(row for row in rows if row.lab_view_key == "installed")
         installed_row.press()
-        assert await _wait_for(lambda: installed._loaded, pilot)
+        # The worker sets _loaded before the next paint publishes the empty row.
+        assert await _wait_for(
+            lambda: installed._loaded and any(
+                str(item.renderable).startswith("No managed or legacy models found.")
+                for item in installed.query(Static)
+            ),
+            pilot,
+        )
 
         recovery = next(
             item
@@ -932,7 +943,7 @@ async def test_empty_models_recovery_routes_hold_at_80_columns(
             assert "not imported, copied, deleted, or selected globally" in source_copy
 
         external_row = next(row for row in rows if row.lab_view_key == "external")
-        assert str(external_row.label) == "External"
+        assert str(external_row.label) == "Parakeet folders"
         external_row.press()
         await pilot.pause()
         external = window.query_one("#external-models-view", ExternalModelView)
@@ -1748,6 +1759,7 @@ async def test_the_rail_is_highlighted_on_arrival_before_any_press():
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile
 async def test_pressing_a_rail_row_moves_both_the_body_and_the_highlight():
     """The highlight half fails SILENTLY -- query() returns empty rather than
     raising -- so a body-only assertion would pass with it dead."""
@@ -1771,6 +1783,7 @@ async def test_pressing_a_rail_row_moves_both_the_body_and_the_highlight():
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile
 async def test_the_status_row_reports_running_servers():
     app = _app()
     app.llamacpp_server_process = None
@@ -1792,6 +1805,7 @@ async def test_the_status_row_reports_running_servers():
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile
 async def test_model_install_progress_survives_switch_to_installed():
     """Curated progress remains visible in Installed and in the Lab status row.
 
@@ -1847,6 +1861,7 @@ async def test_model_install_progress_survives_switch_to_installed():
         chip = screen.query_one("#lab-status-chip-model-install", Static)
         assert "Downloading" in text
         assert "Model install: downloading" in str(chip.renderable)
+        assert str(screen.query_one("#lab-install", Button).label) == "View download"
 
         installed.ensure_loaded.reset_mock()
         screen._deliver_curated(
@@ -1855,7 +1870,8 @@ async def test_model_install_progress_survives_switch_to_installed():
         await pilot.pause()
 
         installed.ensure_loaded.assert_called_once_with(force=True)
-        assert "Model install: idle" in str(chip.renderable)
+        assert "Model install: installed" in str(chip.renderable)
+        assert str(screen.query_one("#lab-install", Button).label) == "Install local"
 
 
 @pytest.mark.asyncio

@@ -2712,7 +2712,7 @@ async def test_clone_setup_controls_and_status_remain_scroll_reachable(
             pane.scroll_to_widget(control, animate=False, force=True)
             await _wait_until(
                 pilot,
-                lambda: screen.region.overlaps(control.region),
+                lambda control=control: screen.region.overlaps(control.region),
             )
             assert control.region.width > 0, (terminal_size, selector)
             assert control.region.height > 0, (terminal_size, selector)
@@ -4283,6 +4283,7 @@ async def test_handed_off_playback_ends_its_polling_and_unmount_releases_the_cop
     assert pane._hand_off_releases == {}
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_export_uses_artifact_captured_before_dialog_completes(
     audio_cpp_playground: FakeTTSService,
@@ -4355,6 +4356,7 @@ async def test_export_uses_artifact_captured_before_dialog_completes(
         )
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_export_cancel_releases_captured_artifact(
     audio_cpp_playground: FakeTTSService,
@@ -4464,6 +4466,58 @@ async def test_unmount_cancels_only_widget_owned_worker_groups(
     cleanup.assert_not_called()
 
 
+@pytest.mark.bootstrap_profile
+@pytest.mark.asyncio
+async def test_unsaved_take_must_be_confirmed_before_generating_again(
+    audio_cpp_playground: FakeTTSService,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    path = tmp_path / "unsaved.wav"
+    path.write_bytes(b"RIFF")
+    artifact = STTSGeneratedAudio(
+        path=path,
+        provider_id="audio_cpp",
+        model_id="response-model",
+        voice_id=None,
+        source_text="source",
+        operation_id="first-operation",
+        audio_format="wav",
+        content_type="audio/wav",
+    )
+    app = _PaneHost(
+        preset=_profile_preset(model_id="<opaque:model>", voice_id="[voice]")
+    )
+    async with app.run_test(size=(120, 40)) as pilot:
+        await pilot.pause()
+        await app.workers.wait_for_complete()
+        await pilot.pause()
+        assert not app.query_one("#tts-generate-btn", Button).disabled, app.notices
+        pane = app.query_one(SpeechPlaygroundPane)
+        pane._store_delivered_artifact(artifact, announce=False)
+        save = Mock()
+        monkeypatch.setattr(pane, "_export_audio", save)
+        pane.action_generate_tts()
+        await pilot.pause()
+        assert app.focused.id == "take-cancel"
+        await pilot.press("escape")
+        assert not app.generation_events
+        assert pane.current_audio_file == path
+        pane.action_generate_tts()
+        await pilot.pause()
+        app.screen.query_one("#take-save", Button).press()
+        await pilot.pause()
+        save.assert_called_once()
+        assert not app.generation_events
+        pane.action_generate_tts()
+        await pilot.pause()
+        app.screen.query_one("#take-replace", Button).press()
+        await pilot.pause()
+        assert len(app.generation_events) == 1
+        assert audio_cpp_playground.synthesize_calls == 0
+
+
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_new_mount_rehydrates_handler_owned_artifact(
     audio_cpp_playground: FakeTTSService,
@@ -4510,6 +4564,7 @@ async def test_new_mount_rehydrates_handler_owned_artifact(
     cleanup.assert_not_called()
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_new_mount_rehydrates_active_generation_without_starting_another(
     audio_cpp_playground: FakeTTSService,

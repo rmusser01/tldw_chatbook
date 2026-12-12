@@ -1686,9 +1686,12 @@ class STTSWindow(Container):
     class ContentChanged(Message):
         """The exact window removed or finished replacing its active content."""
 
-        def __init__(self, window: "STTSWindow") -> None:
+        def __init__(
+            self, window: "STTSWindow", mounted_view: str | None = None
+        ) -> None:
             super().__init__()
             self.window = window
+            self.mounted_view = mounted_view
 
     current_view = reactive("playground")
 
@@ -1947,9 +1950,9 @@ class STTSWindow(Container):
         return await pane.confirm_leave()
 
     @staticmethod
-    def _global_provider_configuration_states() -> dict[
-        str, SpeechTTSConfigurationState
-    ]:
+    def _global_provider_configuration_states() -> (
+        dict[str, SpeechTTSConfigurationState]
+    ):
         """Return safe provider setup states without contacting a provider."""
 
         try:
@@ -2140,7 +2143,7 @@ class STTSWindow(Container):
                 )
                 break
 
-        self.post_message(self.ContentChanged(self))
+        self.post_message(self.ContentChanged(self, new_view))
 
         # Selection styling is the rail's job now. These lines used to
         # `query_one("#view-*-btn")` for the four view buttons; those live on

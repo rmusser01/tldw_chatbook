@@ -1,16 +1,38 @@
 # Lab — Models, speech, and evaluation runs
 
-> 🚧 **This page is a stub.** The full write-up is planned; the sections
-> below cover orientation only. See the [guide index](index.md).
-
 ## What this screen is for
 
-Lab is the nav label for Models, speech, and evaluation runs. Opening it
-lands on a screen titled **"Models"** ("Manage providers, models, and
-endpoints.") — its default sub-area; the other sub-areas (speech,
-evaluation runs) are reached from within that screen.
+Open **F2 Lab** for Models, Speech and Evals. Use the mode buttons, or
+press **[** or **]** outside a text field, then **Enter** to open a mode.
+On short or narrow terminals use **Catalog**, **Task** and **Inspector**
+or **F6** to switch panes. Resizing does not save a new rail preference.
+Search **Ctrl+P** for “Lab” to jump directly to setup, file ingestion,
+live dictation, generation or experiments. These shortcuts open the task
+without starting a download, recording or model request.
+
+### Get a working chat
+
+* **API key → Settings** opens Providers & Models. Choose the provider and
+  model, then save. New and unused chats take the defaults. In a chat with
+  existing work, press **Alt+M** in Console to change that chat.
+* Already running llama.cpp? Use the connection shortcut, enter its URL,
+  **Check connection**, then select the verified model. For vLLM choose
+  **vLLM** in Catalog and use its existing API setup. You do not need to
+  start a second server.
+* **Install local** opens recommended downloads. For a different GGUF,
+  use GGUF downloads. Parakeet folders are for speech recognition.
+  A downloaded file still needs a compatible runtime. Check the API model
+  ID before choosing **Use in Console**. **Make default** is separate.
+* **Back to Console** returns without sending a prompt or changing models.
+  If repairing a failed turn, verify that the right conversation and model
+  are selected before retrying. A running process alone does not verify a
+  connection. A local URL can point to a forwarding proxy.
 
 ### Installing a managed model
+
+Use **View download** to return to the active transfer within Models.
+Stay in Models until completion. After interruption, reopen the same
+model and check the review for retained progress before trying again.
 
 Install review and progress are shared with the first-run wizard. The review
 leads with the download size, where the model installs and the free space
@@ -68,11 +90,21 @@ the row/column baseline, **s** cycles sorting, and **e** exports the results.
 These keys appear in the footer only where they work. They keep their normal
 text or search meaning in an editor or an open selector.
 
-Use **F6** to move between Catalog, detail and Inspector; collapsed panes are
-skipped. **Tab** moves between individual controls. **F1** lists the supported
+Use **F6** to move between Catalog, detail and Inspector. On wide layouts
+collapsed panes are skipped. **Tab** moves between controls. **F1** lists the supported
 grid keys even when the narrow footer cannot fit them, and tells you to focus
 the results grid when you are in another pane. A run with no loadable results
 shows its explanation without advertising grid commands.
+
+### What will the evaluation run?
+
+**Review sample** lets you check the destination before creating data and
+running a sample. **Add prompt variant** uses the configured llama.cpp
+model. Two names can refer to the same model. Compare the effective model
+IDs and steering, and check for route changes before rerunning. Model IDs
+alone cannot prove which weights a server has loaded. Cancel stops new
+work cooperatively. Wait for the partial run to settle and check coverage
+before comparing it to a complete run.
 
 ## Skill eval
 
@@ -86,8 +118,9 @@ mode strip, then:
 2. Pick the **subject**: either a skill from the store picker (each entry
    shows its trust tier) or, for a skill that lives outside the store, type
    its directory path in the input below the picker — whichever you set
-   last wins. Then pick a **depth** (quick / standard / deep) and the
-   **generator** and **judge** models. The panel shows the estimated LLM
+   last wins. Then pick a **depth**. Quick runs static checks without a
+   model. Standard and deep require **generator** and **judge** models.
+   The panel shows the estimated LLM
    call count for the chosen depth before anything is spent (quick 0,
    standard 16 with a worst case of 32, deep 67 with a worst case of 84 —
    the maximum counts each judge cell's one retry).
@@ -96,8 +129,8 @@ mode strip, then:
    subject, depth, and both models — is saved as you make it, so
    navigating away and back loses nothing; **Escape** on the panel closes
    it. If no eval models exist yet, the panel says so and names the two
-   ways to create one ("+ New target" in a bench editor, or "Create
-   sample bench" once).
+   ways to create one (add a prompt variant in a bench editor or review
+   and run a sample).
 
 When the run finishes it appears as a group in the library rail; selecting
 it opens the skill-eval report: the composite score with letter grade and
@@ -111,6 +144,19 @@ earlier run of the same bench exists, **Compare with previous** shows the
 composite and per-dimension deltas between the two reports. A preflight check blocks
 the run early if the chosen models aren't configured. Skill bodies longer
 than 8,000 characters are truncated in the prompts and the report says so.
+
+## Speech inputs and outputs
+
+For a recording, use **Transcribe file** to open Library ingest. Check
+where the audio will be processed before starting. Ingestion stores the
+result in Library. **Dictate live** is for microphone input. Changing
+provider, language or privacy stops recording. Verify the selection and
+start again. Local-only applies to dictation, not other providers.
+
+Playground scripts are temporary. Keep your own copy before closing the
+app. Inserting a sample is undoable. Check the selected provider before
+generating speech, especially when using private text. **Stop playback**
+controls the player. Use **Save as…** to keep a generated take.
 
 ## Speech: the OmniVoice (ONNX) provider
 

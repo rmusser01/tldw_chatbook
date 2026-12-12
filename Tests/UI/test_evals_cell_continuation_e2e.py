@@ -170,6 +170,7 @@ async def _focus_cell(
     await pilot.pause()
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_continuation_captured_per_cell_and_survives_reload(
     cell_continuation_app, evals_db, tmp_path
@@ -204,6 +205,8 @@ async def test_continuation_captured_per_cell_and_survives_reload(
         rail = screen.query_one(LibraryRail)
         await rail._handle_dataset_import_file_selected(import_path)
         await pilot.pause()
+        await screen.workers.wait_for_complete()
+        await pilot.pause()
         assert screen._selection.kind == "dataset"
         dataset_id = screen._selection.id
         snippets = dataset_snippets(evals_db.get_dataset(dataset_id))
@@ -214,6 +217,8 @@ async def test_continuation_captured_per_cell_and_survives_reload(
         # -- "+ New bench" against the just-imported (and still selected)
         # dataset -- a draft bench with zero targets.
         await pilot.click("#evals-rail-new-bench")
+        await pilot.pause()
+        await screen.workers.wait_for_complete()
         await pilot.pause()
         assert screen._selection.kind == "bench"
         bench_id = screen._selection.id
@@ -239,6 +244,8 @@ async def test_continuation_captured_per_cell_and_survives_reload(
         # -- Save persists the staged target AND the opt-in together.
         await pilot.click("#evals-bench-save")
         await pilot.pause()
+        await screen.workers.wait_for_complete()
+        await pilot.pause()
         assert not screen.query_one("#evals-bench-form-error").display
 
         # -- Run. `_PerCellContinuationCaptureClient.capture_with_
@@ -247,7 +254,14 @@ async def test_continuation_captured_per_cell_and_survives_reload(
         # capture_with_continuation` would (T1) -- this test never calls
         # it directly, only through the screen's own worker.
         await pilot.click("#evals-primary-action")
+        await pilot.pause()
+        review = pilot.app.screen
+        assert review.focused.id == "cancel-button"
+        assert "model unknown" in review.message
+        await pilot.click("#confirm-button")
         await _wait_until(pilot, lambda: screen._selection.kind == "run_group")
+        await pilot.pause()
+        await screen.workers.wait_for_complete()
         await pilot.pause()
         run_group_id = screen._selection.id
 
@@ -305,6 +319,7 @@ async def test_continuation_captured_per_cell_and_survives_reload(
         assert "␣" in text
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_flag_off_run_renders_no_continuation_for_the_same_cell(
     cell_continuation_app, evals_db, tmp_path
@@ -330,6 +345,8 @@ async def test_flag_off_run_renders_no_continuation_for_the_same_cell(
         rail = screen.query_one(LibraryRail)
         await rail._handle_dataset_import_file_selected(import_path)
         await pilot.pause()
+        await screen.workers.wait_for_complete()
+        await pilot.pause()
         assert screen._selection.kind == "dataset"
         dataset_id = screen._selection.id
         snippets = dataset_snippets(evals_db.get_dataset(dataset_id))
@@ -337,6 +354,8 @@ async def test_flag_off_run_renders_no_continuation_for_the_same_cell(
         sky_id = snippets[0]["id"]
 
         await pilot.click("#evals-rail-new-bench")
+        await pilot.pause()
+        await screen.workers.wait_for_complete()
         await pilot.pause()
         assert screen._selection.kind == "bench"
 
@@ -355,6 +374,8 @@ async def test_flag_off_run_renders_no_continuation_for_the_same_cell(
 
         await pilot.click("#evals-bench-save")
         await pilot.pause()
+        await screen.workers.wait_for_complete()
+        await pilot.pause()
         assert not screen.query_one("#evals-bench-form-error").display
 
         # -- Run. With the flag off, `WordBenchRunner._capture_cell`
@@ -363,7 +384,14 @@ async def test_flag_off_run_renders_no_continuation_for_the_same_cell(
         # `runner.py`'s own `_capture_cell` docstring: "the byte-
         # identical, single-request path this task's AC #2 pins").
         await pilot.click("#evals-primary-action")
+        await pilot.pause()
+        review = pilot.app.screen
+        assert review.focused.id == "cancel-button"
+        assert "model unknown" in review.message
+        await pilot.click("#confirm-button")
         await _wait_until(pilot, lambda: screen._selection.kind == "run_group")
+        await pilot.pause()
+        await screen.workers.wait_for_complete()
         await pilot.pause()
 
         grid = screen.query_one("#evals-results-grid", ResultsGrid)

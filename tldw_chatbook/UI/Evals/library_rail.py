@@ -565,14 +565,14 @@ class LibraryRail(NotifyMixin, Vertical):
         recompose landing mid-run.
         """
         return Button(
-            "Create sample bench",
+            "Review sample",
             id="evals-create-sample-bench",
             disabled=self.sample_bench_running,
             tooltip=(
                 "A bench run is already in flight."
                 if self.sample_bench_running
-                else "Creates the loaded-nouns sample dataset, wires it to "
-                "a configured target, and runs it."
+                else "Review the sample dataset and configured target. "
+                "Nothing runs until you confirm."
             ),
         )
 
@@ -593,7 +593,7 @@ class LibraryRail(NotifyMixin, Vertical):
 
         Deliberately NOT gated on ``sample_bench.provider_is_configured``:
         creating a bench writes only ``eval_tasks``/``eval_datasets`` rows,
-        no network call -- unlike "Create sample bench", which also RUNS
+        no network call -- unlike "Review sample", which also RUNS
         the bench against a real target. This closes a latent cell the
         module docstring's "Creation affordances are not empty-only" note
         left unaddressed: a rail with real benches but a failed provider
@@ -925,8 +925,8 @@ class LibraryRail(NotifyMixin, Vertical):
                     children.append(
                         Static(
                             "Start here — no benches yet. The sample "
-                            "bench below builds a dataset and a target for "
-                            "you, then runs it.",
+                            "bench preview shows the target and work "
+                            "before you decide to run.",
                             id="evals-rail-first-run-hint",
                             classes="evals-rail-first-run-hint",
                             markup=False,
