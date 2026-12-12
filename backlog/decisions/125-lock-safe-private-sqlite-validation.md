@@ -406,6 +406,13 @@ budget, each failed child is reaped before the next starts, and a script that
 never opens still refuses. Every other ending of a one-shot helper refuses the
 preparation as before. The launch, the protocol and the checks are unchanged.
 
+**The cost.** If the entry can never be opened (a broken or half-replaced
+install, or lasting loss of access to the folder), each connect is refused
+after five launches and 0.75 s of pauses, about 0.9 s instead of one launch,
+and holds its helper slot meanwhile. A caller whose own budget is shorter than
+that sees `private_sqlite_helper_timeout` instead of
+`private_sqlite_helper_unavailable`.
+
 ## Links
 
 - [Task15 static qualification evidence](../../Docs/superpowers/reviews/2026-09-08-sqlite-no-new-static-debt.md)

@@ -1093,7 +1093,7 @@ class SharedPrepareHelper:
         child = None
         try:
             # Trusted launch-only identity and the platform's launch choice,
-            # both exactly as in ``HelperLease.start`` (TASK-33620.15.55).
+            # both exactly as in ``HelperLease._launch`` (TASK-33620.15.55).
             environment = os.environ.copy()
             environment["_TLDW_PRIVATE_SQLITE_PARENT_PID"] = str(os.getpid())
             child = subprocess.Popen(

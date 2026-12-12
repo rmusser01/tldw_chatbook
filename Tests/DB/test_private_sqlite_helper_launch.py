@@ -419,32 +419,41 @@ def test_helper_that_is_refused_throughout_ends_without_a_reply_in_bounded_time(
     assert elapsed < 5.0, f"the helper took {elapsed:.1f}s to give up"
 
 
-def _launch_with_broken_starts(monkeypatch, broken: int, *command: str) -> list[int]:
-    """Give the first ``broken`` helper launches ``command`` instead (-1: all)."""
+def _launch_with_broken_starts(
+    monkeypatch, broken: int, *command: str, ended: bool = False
+) -> list[int]:
+    """Give the first ``broken`` helper launches ``command`` instead (-1: all).
+
+    ``ended`` hands the broken child over only once it has exited, so the
+    parent's write of the request fails instead of its read of the reply.
+    """
     process = _process()
     real_popen = subprocess.Popen
     launches: list[int] = []
 
     def launch(args, **kwargs):
         launches.append(len(launches))
-        if broken < 0 or len(launches) <= broken:
-            args = [*args[:3], *command]
-        return real_popen(args, **kwargs)
+        if 0 <= broken < len(launches):
+            return real_popen(args, **kwargs)
+        child = real_popen([*args[:3], *command], **kwargs)
+        if ended:
+            child.wait(timeout=30)
+        return child
 
     monkeypatch.setattr(process.subprocess, "Popen", launch)
     return launches
 
 
-def _prepare(path: Path) -> dict[str, object]:
+def _prepare(path: Path, seconds: float = 5.0) -> dict[str, object]:
     process = _process()
     with process.HelperAdmission().reserve(
-        transient=1, retained=0, deadline=_deadline()
+        transient=1, retained=0, deadline=_deadline(seconds)
     ) as owner:
         lease = process.HelperLease.start(
             _request(path),
             operation="prepare",
             reservation=owner,
-            deadline=_deadline(),
+            deadline=_deadline(seconds),
         )
         try:
             return lease.initial_response
@@ -452,29 +461,39 @@ def _prepare(path: Path) -> dict[str, object]:
             lease.close()
 
 
+@pytest.mark.parametrize("ended", [False, True], ids=["at-the-reply", "at-the-write"])
 def test_a_helper_whose_script_could_not_be_opened_is_started_again(
-    tmp_path, monkeypatch
+    tmp_path, monkeypatch, ended
 ):
     """TASK-46140: macOS can refuse the interpreter's read of the entry itself.
 
     Python then exits 2 before any helper code runs, so nothing in the entry
     can wait the refusal out; a missing script gives the same exit.
     """
-    launches = _launch_with_broken_starts(monkeypatch, 2, str(tmp_path / "gone.py"))
+    launches = _launch_with_broken_starts(
+        monkeypatch, 2, str(tmp_path / "gone.py"), ended=ended
+    )
     assert _prepare(tmp_path / "db")["status"] == "ok"
     assert len(launches) == 3
 
 
-def test_a_script_that_never_opens_still_refuses_within_the_budget(
-    tmp_path, monkeypatch
-):
+def test_a_script_that_never_opens_still_refuses(tmp_path, monkeypatch):
+    """One launch per pause and a last one; short pauses keep it off the budget."""
     launches = _launch_with_broken_starts(monkeypatch, -1, str(tmp_path / "gone.py"))
-    started = time.monotonic()
+    monkeypatch.setattr(_process(), "_LAUNCH_RETRY_PAUSES", (0.01, 0.01))
     with pytest.raises(_process().HelperUnavailableError):
         _prepare(tmp_path / "db")
-    assert time.monotonic() - started < 5.0
-    assert len(launches) > 1
+    assert len(launches) == 3
     assert not (tmp_path / "db").exists()
+
+
+def test_the_retries_share_the_one_budget(tmp_path, monkeypatch):
+    """A pause longer than what is left ends as a timeout, with no new launch."""
+    launches = _launch_with_broken_starts(monkeypatch, -1, str(tmp_path / "gone.py"))
+    monkeypatch.setattr(_process(), "_LAUNCH_RETRY_PAUSES", (60.0,))
+    with pytest.raises(_process().HelperTimeoutError):
+        _prepare(tmp_path / "db", seconds=1.0)
+    assert len(launches) == 1
 
 
 def test_a_helper_that_ran_and_ended_is_not_started_again(tmp_path, monkeypatch):

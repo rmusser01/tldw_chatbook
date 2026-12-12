@@ -253,7 +253,8 @@ def _count_storage_units(
       one module-global every ``acquire_storage`` call reaches however the
       caller imported the public name.
     * ``helper_spawns`` -- ``HelperLease.start``: one ``python -I -S``
-      private-SQLite helper child each.
+      private-SQLite helper child each (more only when the interpreter could
+      not open the helper's script, TASK-46140).
     * ``os_opens`` -- ``os.open``, the admission directory walk's unit (one
       per path component), counted from the ``open`` audit event (``mode``
       is ``None`` only for ``os.open``; ``builtins.open`` is not counted).

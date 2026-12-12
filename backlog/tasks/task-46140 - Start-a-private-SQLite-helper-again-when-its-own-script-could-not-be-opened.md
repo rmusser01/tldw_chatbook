@@ -47,11 +47,16 @@ Found on 2026-12-12 while verifying the Watchlists follow-ups on dev cc43a46197.
 `HelperLease.start` now launches through `_launch` and repeats it, after 0.05, 0.1, 0.2 and 0.4 s, when the settled child exited with status 2 (`_EntryNotOpened`, a private subclass of `HelperUnavailableError`). The entry ends with 0 or 1 only, so 2 is the interpreter's own status: no helper code ran, and the request was never read. All attempts share the phase budget computed once at the start. A failed child is reaped and its claim released before the next launch, so the reservation's capacity holds. The shared helper needs no change: when its launch fails, it already hands the call to this path.
 
 **Tests** (`Tests/DB/test_private_sqlite_helper_launch.py`, real interpreters; a missing script gives the same exit as a refused one):
-- two unopened launches, then a good one: the preparation succeeds on the third;
-- a script that never opens: refused in under 5 s, and no database is created;
+- two unopened launches, then a good one: the preparation succeeds on the third, whether the parent notices at its write or at the reply;
+- a script that never opens: refused after the last launch, and no database is created;
+- a pause longer than the budget left: `HelperTimeoutError`, and no further launch;
 - a helper that exits 1 is launched once.
 
-The first two fail on dev.
+All but the last fail on dev.
+
+**Cost.** If the entry can never be opened, each connect is refused after about 0.9 s (five launches) instead of one launch, and a caller with a shorter budget sees a timeout instead. ADR-125's amendment states this, since merging approves it.
+
+**Review.** The local Opus review found no Critical or Important issue and five Minor ones, all fixed: a test that could flake on an overloaded machine, the cost statement, a comment in the entry reserving status 2, the two unpinned branches above, and two stale comments.
 
 **Live check** on macOS, 12 threads for 8 minutes through `HelperLease.start`: 35,772 launches, 13 of them refused the entry, and all 35,759 preparations succeeded. Before the change, 12 of 11,292 direct spawns were lost to the same refusal.
 
