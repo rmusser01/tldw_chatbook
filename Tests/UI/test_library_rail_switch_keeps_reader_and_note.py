@@ -178,8 +178,8 @@ async def _select_reader_mode(screen, pilot, mode: str) -> None:
     (remove, then mount_all under ``batch()``); a wait on the session alone
     is satisfied mid-flight, so the next DOM read missed the tab button
     (``NoMatches``) or scrolled the OUTGOING body ("max 287" that never
-    reached y=10). The "(selected)" label exists only on the rebuilt
-    children, so it is the signal that the new tree is mounted.
+    reached y=10). The "✓ " mark exists only on the rebuilt children
+    (TASK-34000.32), so it is the signal that the new tree is mounted.
     """
     screen.query_one(f"#library-media-reader-select-{mode}", Button).press()
     await _until(
@@ -191,7 +191,7 @@ async def _select_reader_mode(screen, pilot, mode: str) -> None:
     await _wait_for_selector(screen, pilot, selector)
     await _until(
         pilot,
-        lambda: "(selected)" in str(screen.query_one(selector, Button).label),
+        lambda: str(screen.query_one(selector, Button).label).startswith("✓ "),
         f"the rebuilt {mode} tab to be the selected one",
     )
     await pilot.pause()

@@ -415,7 +415,9 @@ stored as the literal "Unknown", which is what most local imports write when
 a file names none, counts as no author and paints no byline — and an
 identity line ("Server item · not in local Media list") only for a server
 item a local Media list cannot show. The mode row is the only label for the
-open mode; no section header repeats it. Body text wraps at a reading measure
+open mode, which reads with a check mark (**✓ Read**, **✓ Analysis**, and so
+on); no section header repeats it. The row stays whole at 80x24 and in the
+narrowest Reader beside Items. Body text wraps at a reading measure
 of about 90 columns however wide the terminal is, while the box around it
 still spans the pane.
 

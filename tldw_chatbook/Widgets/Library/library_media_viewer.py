@@ -47,6 +47,18 @@ from tldw_chatbook.Widgets.Library.library_media_content import (
     LibraryMediaContentSearchControls,
 )
 
+#: TASK-34000.32 (S-16): the Reader's four modes, in strip order. The active
+#: one reads "✓ Read" -- the unpadded mark TASK-45400.7 gave the
+#: Conversations, Skills, Prompts and Artifacts strips -- not
+#: "Read (selected)", whose eleven extra cells pushed the row past the
+#: narrowest Reader.
+_READER_MODES: tuple[tuple[str, str], ...] = (
+    ("read", "Read"),
+    ("analysis", "Analysis"),
+    ("highlights", "Highlights"),
+    ("info", "Info"),
+)
+
 #: TASK-34000.25: why the Reader's Note action is off for a server detail --
 #: one string for the button's tooltip and the key's refusal.
 MEDIA_TAKE_NOTE_EXTERNAL_REASON = "Notes beside server items need server support"
@@ -515,6 +527,17 @@ class LibraryMediaViewer(PostRecomposeCallback, Vertical):
         """
         return 0 < content_width < self._primary_toolbar_one_row_min_width()
 
+    def _mode_toolbar_labels(self) -> tuple[str, ...]:
+        """The mode row's labels as composed (TASK-34000.32 S-16)."""
+        return tuple(
+            f"✓ {label}" if self.reader_mode == mode else label
+            for mode, label in _READER_MODES
+        )
+
+    def _mode_toolbar_one_row_min_width(self) -> int:
+        """Content cells the mode row needs, counted like the primary row's."""
+        return sum(len(label) + 2 for label in self._mode_toolbar_labels()) + 2
+
     def on_resize(self, _event: Any = None) -> None:
         """Re-shape the primary row for the Reader's real width (TASK-34000.25)."""
         try:
@@ -718,24 +741,27 @@ class LibraryMediaViewer(PostRecomposeCallback, Vertical):
         if self.external_detail:
             return
         with Horizontal(classes="ds-toolbar", id="library-media-reader-mode-toolbar"):
-            for mode, label in (
-                ("read", "Read"),
-                ("analysis", "Analysis"),
-                ("highlights", "Highlights"),
-                ("info", "Info"),
-            ):
-                yield Button(
-                    f"{label} (selected)" if self.reader_mode == mode else label,
+            labels = self._mode_toolbar_labels()
+            for (mode, _label), label in zip(_READER_MODES, labels, strict=True):
+                button = Button(
+                    label,
                     id=f"library-media-reader-select-{mode}",
                     classes="library-media-reader-mode",
                     compact=True,
                 )
+                # Library-prefixed, not ``is-active``: the bundle's global
+                # ``.is-active`` draws a round border (and its token would keep
+                # the rule in the boot CSS).
+                button.set_class(
+                    self.reader_mode == mode, "library-media-reader-mode-active"
+                )
+                yield button
 
     def _compose_active_body(self) -> ComposeResult:
         """Compose exactly the selected Reader body; never mount hidden modes."""
         if self.external_detail or self.reader_mode == "read":
             # task-31277 (critique #4 P2, AC#3): no section header here --
-            # the mode row directly above already reads "Read (selected)",
+            # the mode row directly above already reads "✓ Read",
             # so the header spent a row of the reading surface saying that
             # word twice. Analysis and Highlights lost theirs the same way.
             with Vertical(id="library-media-reader-mode-read"):

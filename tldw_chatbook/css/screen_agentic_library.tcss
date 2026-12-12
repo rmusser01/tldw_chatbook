@@ -2073,6 +2073,16 @@ with stray left-edge border fragments), and padding 0 1 so the full
     padding: $ds-space-0;
 }
 
+/* TASK-34000.32 (S-16): the active Reader mode carries "✓ " in its label
+   (non-colour, so it survives monochrome) and reads bold-underlined in the
+   active ink -- TASK-45400.7's emphasis without its border and padding,
+   which would widen the row. Both tokens are Library-owned, so the rule
+   rides the Library sheet, not the boot CSS. */
+.library-media-reader-mode.library-media-reader-mode-active {
+    color: $ds-active-fg;
+    text-style: bold underline;
+}
+
 /* task-4025: the Trash view's rows share the media list's row contract
    verbatim (one comma-joined rule, not a forked copy) -- the trash rows
    keep their OWN class only so `_focus_library_list_entry`'s
