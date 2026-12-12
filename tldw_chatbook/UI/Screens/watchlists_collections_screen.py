@@ -12106,6 +12106,8 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         self._items_inflight_continuation = completion
         generation = self._items_snapshot_generation
         query = snapshot.query
+        # Continuations keep this query, so they all answer the same term.
+        authoritative = self._snapshot_answers_search(snapshot)
         candidate = snapshot
         self._items_page_loading = True
         self._push_items_pager_state()
@@ -12153,7 +12155,6 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
                 rows = self._published_page_rows(
                     candidate.page(candidate.page_count - 1)
                 )
-                authoritative = self._snapshot_answers_search(candidate)
 
                 def commit() -> None:
                     self._items_snapshot = candidate
