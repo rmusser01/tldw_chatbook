@@ -342,12 +342,16 @@ def pytest_runtest_teardown(
         selected-source consumer bindings are restored.
     """
     yield
-    _t45911_restore_after_teardown(item)
     from Tests.Backup_Recovery.config_test_support import (
         restore_config_source_consumers,
     )
 
-    restore_config_source_consumers()
+    # The TASK-45911 profile restore may raise; the consumer restore must
+    # still run, and the restore's error still fails the teardown.
+    try:
+        _t45911_restore_after_teardown(item)
+    finally:
+        restore_config_source_consumers()
 
 
 # TASK-41135: keep teardown timed out after a failed test. TASK-41029: repeat
@@ -1610,25 +1614,29 @@ def refuse_real_profile_writes():
 # collection (#2642). Found by the sweep of dev 4d35801ee9 and attributed
 # node by node with a raise-site probe. A directory matches on its FIRST
 # component under Tests/, so a nested directory of the same name elsewhere is
-# not enrolled. Enrolled tests share the worker's bootstrap profile, so none
-# may leave state there that changes a later test's outcome.
-# _restore_bootstrap_profile_config hands the config bytes back after each
-# test. _t45911_restore_profile_state records the files in
-# _T45911_PROFILE_STATE and the trees in _T45911_PROFILE_TREES, and
+# not enrolled. Enrolled tests share the worker's bootstrap profile. What
+# this block guarantees: _restore_bootstrap_profile_config hands the config
+# bytes back after each test; _t45911_restore_profile_state records the files
+# in _T45911_PROFILE_STATE and the trees in _T45911_PROFILE_TREES, and
 # pytest_runtest_teardown puts them back once the test's fixtures are torn
-# down. A test that writes elsewhere in the profile (HOME, the tool sandbox, a
-# data directory) points that write at its own tmp_path or removes it, or
-# stays in _T45911_NOT_ENROLLED. A scratch probe hashed the worker's bootstrap
-# root around every test of every entry (-n 4, 2026-12-12) and was run again
-# on the entries fixed after it. What it still finds left is app databases,
-# lock files, the app log, and empty directories the app creates on first
-# use. A test that re-selects config
-# calls select_config_source, never a bare TLDW_CONFIG_PATH setenv. Counts: red
-# nodes in one unshuffled -n 4 run over the same paths, dev 647f3e6484
-# without this block -> with it (EPERM reds left out), of the entry's total.
-# "pass alone": red only on the branch side of that run, and green when their
-# files ran again on their own; the task notes give their causes and group
-# every red left by cause.
+# down; a test that writes elsewhere in the profile (HOME, the tool sandbox,
+# a data directory) points that write at its own tmp_path or removes it, or
+# stays in _T45911_NOT_ENROLLED. Not covered, on purpose: rows in the
+# profile's shared databases. Full-app tests write them (subscriptions,
+# library collections, agent runs, ChaChaNotes, prompts and others), as every
+# bootstrap_profile test already does, and swapping a SQLite file back under
+# connections the app may still hold is not safe. So a test here cannot rely
+# on those tables starting empty. A scratch probe hashed the worker's
+# bootstrap root around every test of every entry (-n 4, 2026-12-12) and
+# again on the entries fixed after it. Apart from those databases, it finds
+# only lock files, the app log, and empty directories the app creates on
+# first use. A test that re-selects config calls select_config_source, never
+# a bare TLDW_CONFIG_PATH setenv.
+# Counts: red nodes in one unshuffled -n 4 run over the same paths, dev
+# 647f3e6484 without this block -> with it (EPERM reds left out), of the
+# entry's total. "pass alone": red only on the branch side of that run, and
+# green when their files ran again on their own; the task notes give their
+# causes and group every red left by cause.
 _T45911_DIRECTORIES = frozenset(
     {
         "Chatbooks",  # 76 -> 9 of 774
