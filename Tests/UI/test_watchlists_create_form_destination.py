@@ -460,9 +460,9 @@ async def test_the_ignore_selectors_block_is_absent_for_feed_types():
         # TASK-45973: 0e86631706 (2026-08-28) keeps the field mounted and
         # hides it in place for a feed type, so a type or backend change no
         # longer rebuilds the pane.
-        assert (
-            pane.query_one("#sources-create-ignore-selectors").display is False
-        ), "the noise field is on screen for a feed type it cannot affect"
+        assert pane.query_one("#sources-create-ignore-selectors").display is False, (
+            "the noise field is on screen for a feed type it cannot affect"
+        )
 
 
 @pytest.mark.asyncio
@@ -479,9 +479,9 @@ async def test_the_ignore_selectors_block_returns_for_a_page_type():
 
         # TASK-45973: always mounted since 0e86631706, so presence alone
         # would pass for a feed type too; the field must be shown.
-        assert (
-            pane.query_one("#sources-create-ignore-selectors").display is True
-        ), "choosing a page type did not bring the noise field back"
+        assert pane.query_one("#sources-create-ignore-selectors").display is True, (
+            "choosing a page type did not bring the noise field back"
+        )
 
 
 @pytest.mark.asyncio
