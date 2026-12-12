@@ -57,7 +57,10 @@ class WritingSourcePanel(Vertical):
         list_view = self.query_one("#writing-project-list", ListView)
         await list_view.clear()
         for project_id, title in zip(self.project_ids, self.project_titles):
-            item = ListItem(Static(title), id=f"writing-project-{project_id}")
+            # A project title is user text: paint it literally (TASK-34781.2).
+            item = ListItem(
+                Static(title, markup=False), id=f"writing-project-{project_id}"
+            )
             item.project_id = project_id
             await list_view.append(item)
         try:
