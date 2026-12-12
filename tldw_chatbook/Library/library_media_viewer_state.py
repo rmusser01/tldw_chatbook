@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import io
 import itertools
-import os
 import re
+import sys
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, Mapping, Sequence
@@ -63,7 +63,17 @@ _EMPTY_EDIT_FIELDS: dict[str, str] = {
 #: by ``LibraryMediaController._annotate_library_media_original_file``.
 MEDIA_ORIGINAL_REVEAL_PATH_KEY = "_library_original_reveal_path"
 MEDIA_ORIGINAL_REVEAL_LABEL_KEY = "_library_original_reveal_label"
+#: TASK-34000.32 fix round 1 (m-9): the only labels a reveal action carries
+#: (``Utils/file_manager_reveal.file_manager_reveal_label``'s outputs). The
+#: label becomes a Button label, which parses markup.
+MEDIA_ORIGINAL_REVEAL_LABELS = frozenset({"Show in Finder", "Show in folder"})
 _WINDOWS_DRIVE_URL_PATH_RE = re.compile(r"^/[A-Za-z]:[/\\]")
+#: Fix round 1 (I-1): on Windows a candidate must be drive-absolute. A UNC
+#: (``\\host\share``) or device (``\\?\``, ``\\.\``) path is refused
+#: before any filesystem call: a ``stat`` of one opens an SMB session to the
+#: named host and sends the user's NTLM hash, and a shared chatbook can plant
+#: such a ``url`` (its manifest is imported verbatim).
+_WINDOWS_DRIVE_PATH_RE = re.compile(r"^[A-Za-z]:[/\\]")
 
 
 @dataclass(frozen=True)
@@ -170,7 +180,8 @@ def media_original_file_candidates(url: str) -> tuple[str, ...]:
     ``file://localhost/...`` names the same file as ``file:///...``, and
     ``file:///C:/...`` drops its leading slash on Windows. Anything else --
     ``http(s)``, the synthetic ``local://`` URL, a relative or NUL-bearing
-    path -- names no local file.
+    path, and on Windows any path that is not drive-absolute (a UNC share or
+    a device: fix round 1, I-1) -- names no local file.
 
     Args:
         url: The detail's stored ``url``.
@@ -184,16 +195,17 @@ def media_original_file_candidates(url: str) -> tuple[str, ...]:
     rest = text[7:]
     if rest[:10].lower() == "localhost/":
         rest = rest[9:]
+    windows = sys.platform == "win32"
     candidates: list[str] = []
     for candidate in (rest, unquote(rest)):
-        if _WINDOWS_DRIVE_URL_PATH_RE.match(candidate) and os.name == "nt":
+        if windows and _WINDOWS_DRIVE_URL_PATH_RE.match(candidate):
             candidate = candidate[1:]
-        if (
-            candidate
-            and "\x00" not in candidate
-            and os.path.isabs(candidate)
-            and candidate not in candidates
-        ):
+        absolute = (
+            _WINDOWS_DRIVE_PATH_RE.match(candidate) is not None
+            if windows
+            else candidate.startswith("/")
+        )
+        if absolute and "\x00" not in candidate and candidate not in candidates:
             candidates.append(candidate)
     return tuple(candidates)
 
@@ -214,9 +226,28 @@ def media_original_action(detail: Mapping[str, Any]) -> tuple[str, str, str]:
         return ("open", url, "Open original")
     path = _text(detail.get(MEDIA_ORIGINAL_REVEAL_PATH_KEY))
     label = _text(detail.get(MEDIA_ORIGINAL_REVEAL_LABEL_KEY))
-    if path and label:
+    if path and label in MEDIA_ORIGINAL_REVEAL_LABELS:
         return ("reveal", path, label)
     return ("", "", "")
+
+
+def media_original_url_refusal(url: str) -> str:
+    """Why an http(s) original must not go to a browser, or "" (fix round 1).
+
+    m-4: a control character (C0, DEL or C1) would reach the browser
+    launcher -- osascript, which writes to the TUI's terminal, on macOS;
+    xdg-open's argv on Linux. Such an address is refused, not stripped:
+    stripping would open a different address than the one stored.
+
+    Args:
+        url: The address ``media_original_action`` would open.
+
+    Returns:
+        The toast that says why it was not opened, or "".
+    """
+    if any(ord(char) < 0x20 or 0x7F <= ord(char) <= 0x9F for char in url):
+        return "This item's web address has control characters, so it wasn't opened."
+    return ""
 
 
 def _first_present_text(detail: Mapping[str, Any], keys: Sequence[str]) -> str:

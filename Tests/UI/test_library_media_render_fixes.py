@@ -4363,8 +4363,14 @@ async def test_more_row_actions_share_one_grid_column_grammar(size):
     every action in the row is laid out on the same column origins by
     construction. This is the painted proof, kept as a pin so the column
     grammar cannot silently drift back.
+
+    TASK-34000.32 fix round 1 (m-6): with "Open manager" gone the default
+    item's row held two actions, so "one pitch" held trivially. The host now
+    carries a URL (three actions) and the pitch must BE the strip's 17-cell
+    column (task-32237), so a layout that merely spaces its buttons evenly
+    -- a Horizontal of equal-width labels -- still fails.
     """
-    host = _review_state_host()
+    host = _four_action_host()
     async with host.run_test(size=size) as pilot:
         screen = await _open_media_list(host, pilot)
         await _open_first_reader_row(screen, pilot)
@@ -4378,6 +4384,7 @@ async def test_more_row_actions_share_one_grid_column_grammar(size):
         actions = list(grid.query(Button))
         assert [action.id for action in actions] == [
             "library-media-edit",
+            "library-media-open-original",
             "library-media-delete",
         ], actions
         # task-31980 deliberately separates the destructive label by two
@@ -4386,6 +4393,7 @@ async def test_more_row_actions_share_one_grid_column_grammar(size):
         # a broken column alignment.
         expected_margins = {
             "library-media-edit": 0,
+            "library-media-open-original": 0,
             "library-media-delete": 2,
         }
         assert {
@@ -4399,14 +4407,14 @@ async def test_more_row_actions_share_one_grid_column_grammar(size):
         # One pitch for the whole row: every action starts on a grid column origin,
         # never on an origin (or an extra cell of indent) of its own.
         pitches = {second - first for first, second in zip(columns, columns[1:])}
-        assert len(pitches) == 1, [(action.id, action.region) for action in actions]
+        assert pitches == {17}, [(action.id, action.region) for action in actions]
         # ...and every row of the grid starts at the same leftmost column.
         rows: dict[int, list[int]] = {}
         for action in actions:
             rows.setdefault(action.region.y, []).append(origins[action.id])
         assert {min(xs) for xs in rows.values()} == {columns[0]}, rows
         painted = _painted(host, grid.region)
-        for label in ("Edit metadata", "Move to trash"):
+        for label in ("Edit metadata", "Open original", "Move to trash"):
             assert label in painted, painted
 
 

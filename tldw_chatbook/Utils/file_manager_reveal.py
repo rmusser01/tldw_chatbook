@@ -10,9 +10,12 @@ Every path goes through ``Utils/path_validation.validate_browsing_path``
 ``stat`` or a command sees it (TASK-34000.32 pre-flight P5). Commands are
 argv lists and no shell runs: an absolute path cannot start with ``-``, so
 it cannot pass as an option to ``open``; ``as_uri`` percent-encodes the
-quote the ``gdbus`` argument wraps it in. Known limit, unchanged from the
-moved code: Windows ``explorer /select,`` can misparse a path containing a
-comma.
+quote the ``gdbus`` argument wraps it in. Fix round 1: no launch inherits
+the TUI's terminal (stdin/stdout/stderr are DEVNULL); ``open -R`` and
+``gdbus`` are reaped with a bounded wait, so their failure reaches the
+caller (both callers run this off the event loop); and Windows ``explorer
+/select,`` reads an unquoted comma as its own separator, so a path holding
+one opens its folder instead (``reveal_opens_folder_instead``).
 """
 
 from __future__ import annotations
@@ -66,8 +69,27 @@ def existing_regular_file(candidates: Iterable[str]) -> str:
     return ""
 
 
+def reveal_opens_folder_instead(path: Path) -> bool:
+    """Whether this host can only open ``path``'s folder, not select it.
+
+    Fix round 1 (m-3): Windows ``explorer /select,<path>`` reads an unquoted
+    comma as its own argument separator and selects the wrong item, so a
+    path holding one opens its folder instead; callers say so.
+
+    Args:
+        path: The path about to be revealed.
+
+    Returns:
+        True on Windows for a path containing a comma.
+    """
+    return sys.platform == "win32" and "," in str(path)
+
+
 def reveal_in_file_manager(path: Path) -> bool:
-    """Ask the host file manager to select ``path``.
+    """Ask the host file manager to select ``path`` (or open its folder).
+
+    Blocking for up to 5 s on macOS and Linux (the launcher is reaped): call
+    it off the event loop.
 
     Args:
         path: An absolute path the caller already checked.
@@ -78,44 +100,44 @@ def reveal_in_file_manager(path: Path) -> bool:
     Raises:
         ValueError: ``validate_browsing_path`` refused the path (relative,
             or carrying a NUL).
+        subprocess.TimeoutExpired: the launcher did not finish within 5 s.
     """
     path = validate_browsing_path(path)
+    detached = {
+        "stdin": subprocess.DEVNULL,
+        "stdout": subprocess.DEVNULL,
+        "stderr": subprocess.DEVNULL,
+    }
     if sys.platform == "win32":
-        explorer = Path(os.environ.get("SystemRoot", "C:/Windows")) / "explorer.exe"
-        subprocess.Popen(
-            [str(explorer), "/select,", str(path)],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
-    elif sys.platform == "darwin":
-        subprocess.Popen(
-            ["/usr/bin/open", "-R", str(path)],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
+        explorer = str(Path(os.environ.get("SystemRoot", "C:/Windows")) / "explorer.exe")
+        command: str | list[str] = [explorer, "/select,", str(path)]
+        if reveal_opens_folder_instead(path):
+            # A quote cannot occur in a Windows name, so a quoted folder is
+            # one argument to explorer whatever commas it holds.
+            command = (
+                f'"{explorer}" "{path.parent}"'
+                if "," in str(path.parent)
+                else [explorer, str(path.parent)]
+            )
+        # explorer exits 1 even when it succeeds: launch it, do not wait.
+        subprocess.Popen(command, **detached)
+        return True
+    if sys.platform == "darwin":
+        command = ["/usr/bin/open", "-R", str(path)]
     elif sys.platform.startswith("linux") and (gdbus := shutil.which("gdbus")):
-        return (
-            subprocess.run(
-                [
-                    gdbus,
-                    "call",
-                    "--session",
-                    "--dest",
-                    "org.freedesktop.FileManager1",
-                    "--object-path",
-                    "/org/freedesktop/FileManager1",
-                    "--method",
-                    "org.freedesktop.FileManager1.ShowItems",
-                    f"['{path.as_uri()}']",
-                    "",
-                ],
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                timeout=5,
-                check=False,
-            ).returncode
-            == 0
-        )
+        command = [
+            gdbus,
+            "call",
+            "--session",
+            "--dest",
+            "org.freedesktop.FileManager1",
+            "--object-path",
+            "/org/freedesktop/FileManager1",
+            "--method",
+            "org.freedesktop.FileManager1.ShowItems",
+            f"['{path.as_uri()}']",
+            "",
+        ]
     else:
         return False
-    return True
+    return subprocess.run(command, timeout=5, check=False, **detached).returncode == 0

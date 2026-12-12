@@ -16,11 +16,26 @@ and nothing here ever launches a real file manager (``Popen``/``run`` and
 ``reveal_in_file_manager`` are patched in every test that could reach them).
 The Reader's action press is the user's click, posted terminal-shaped
 (``_terminal_click``); a programmatic ``press()`` is not the user's move.
+
+Fix round 1 (review of f3206e0340): on Windows a UNC or device source is
+refused before any filesystem call (I-1: a ``stat`` of ``\\\\host\\share``
+sends the user's NTLM hash); the load-time probe is bounded (I-2); the loader
+reads the stored source, not a sanitized copy (I-3); every launch is
+detached from the terminal and macOS's exit status is read (m-2); a Windows
+path with a comma opens its folder and says so (m-3); a web address with
+control characters is refused with copy (m-4); a browser that does not open
+says so (m-5); a reveal label is only ever a host label (m-9). The module
+tests patch the reveal module's own ``sys``/``subprocess``/``shutil`` names,
+never the process-global ones (m-10).
 """
 
 from __future__ import annotations
 
+import os
+import subprocess
+import threading
 import webbrowser
+from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -99,6 +114,56 @@ def test_a_source_cannot_smuggle_an_option_or_a_nul_into_a_candidate():
         assert "\x00" not in candidate
 
 
+#: Fix round 1, I-1: sources a shared chatbook can plant (its manifest ``url``
+#: is written verbatim). On Windows each names a UNC share or a device, and a
+#: ``stat`` of one opens an SMB session to the named host.
+_WINDOWS_UNC_OR_DEVICE_SOURCES = {
+    "unc-slashes": "file:////attacker.example/share/x.pdf",
+    "unc-five-slashes": "file://///attacker.example/share/x.pdf",
+    "unc-backslashes": "file:///\\\\attacker.example\\share\\x.pdf",
+    "unc-encoded-backslashes": "file:///%5C%5Cattacker.example%5Cshare%5Cx.pdf",
+    "unc-encoded-slashes": "file:///%2F%2Fattacker.example/share/x.pdf",
+    "unc-mixed": "file:///\\/attacker.example/share/x.pdf",
+    "unc-via-localhost": "file://localhost//attacker.example/share/x.pdf",
+    "device-question": "file:///\\\\?\\C:\\x.pdf",
+    "device-question-encoded": "file:///%5C%5C%3F%5CC:%5Cx.pdf",
+    "device-dot-pipe": "file:///\\\\.\\pipe\\x",
+    "device-dot-encoded": "file:///%5C%5C.%5Cpipe%5Cx",
+    "drive-relative": "file:///C:x.pdf",
+    "root-relative": "file:///x.pdf",
+}
+
+
+@pytest.mark.parametrize(
+    "url",
+    list(_WINDOWS_UNC_OR_DEVICE_SOURCES.values()),
+    ids=list(_WINDOWS_UNC_OR_DEVICE_SOURCES),
+)
+@pytest.mark.parametrize("platform", ["win32", "darwin"])
+def test_a_windows_unc_or_device_source_names_no_file(monkeypatch, platform, url):
+    """I-1: on Windows only a drive-absolute path (``C:\\...``) is a candidate.
+
+    The module's own ``sys`` is the seam, so this runs on every CI host. On
+    macOS/Linux these spellings are plain local paths (``//host`` is
+    ``/host``; no SMB), so only the Windows half refuses them -- and the
+    Windows half accepts a drive path, as written and decoded.
+    """
+    from tldw_chatbook.Library import library_media_viewer_state as state
+
+    monkeypatch.setattr(state, "sys", SimpleNamespace(platform=platform), raising=False)
+    if platform == "win32":
+        assert state.media_original_file_candidates(url) == (), url
+        assert state.media_original_file_candidates(
+            "file:///C:/Users/r/My%20Paper.pdf"
+        ) == ("C:/Users/r/My%20Paper.pdf", "C:/Users/r/My Paper.pdf")
+        assert state.media_original_file_candidates(
+            "file:///c:\\Users\\r\\a.pdf"
+        ) == ("c:\\Users\\r\\a.pdf",)
+    else:
+        for candidate in state.media_original_file_candidates(url):
+            assert candidate.startswith("/"), (url, candidate)
+
+
 def test_original_action_reveals_only_what_the_loader_found():
     from tldw_chatbook.Library.library_media_viewer_state import (
         MEDIA_ORIGINAL_REVEAL_LABEL_KEY,
@@ -130,26 +195,163 @@ def test_original_action_reveals_only_what_the_loader_found():
     )
 
 
+def test_a_reveal_label_is_only_ever_a_host_label(monkeypatch):
+    """m-9: the label becomes a Button label (Rich markup). Only the loader
+    writes it today; anything but a host's own wording composes nothing."""
+    from tldw_chatbook.Library.library_media_viewer_state import (
+        MEDIA_ORIGINAL_REVEAL_LABEL_KEY,
+        MEDIA_ORIGINAL_REVEAL_PATH_KEY,
+        media_original_action,
+    )
+
+    for forged in ("[b]Show in Finder[/b]", "Show in Finder[/]", "Open", "Delete"):
+        detail = {
+            "url": "file:///tmp/a.pdf",
+            MEDIA_ORIGINAL_REVEAL_PATH_KEY: "/tmp/a.pdf",
+            MEDIA_ORIGINAL_REVEAL_LABEL_KEY: forged,
+        }
+        assert media_original_action(detail) == ("", "", ""), forged
+
+    from tldw_chatbook.Library.library_media_viewer_state import (
+        MEDIA_ORIGINAL_REVEAL_LABELS,
+    )
+    from tldw_chatbook.Utils import file_manager_reveal as reveal
+
+    for platform in ("darwin", "win32", "linux"):
+        _host_seam(monkeypatch, reveal, platform)
+        assert reveal.file_manager_reveal_label() in MEDIA_ORIGINAL_REVEAL_LABELS
+
+
+def test_a_web_address_with_control_characters_is_refused_in_state():
+    """m-4: a control character never reaches the browser (osascript writes
+    to the TUI's terminal on macOS; xdg-open's argv on Linux)."""
+    from tldw_chatbook.Library.library_media_viewer_state import (
+        media_original_url_refusal,
+    )
+
+    assert media_original_url_refusal("https://example.test/a?b=c#d") == ""
+    for url in (
+        "https://example.test/a\x1b[2Jb",
+        "https://example.test/a\rb",
+        "https://example.test/a\nb",
+        "https://example.test/a\x7fb",
+        "https://example.test/a\x9bb",
+    ):
+        assert media_original_url_refusal(url) == (
+            "This item's web address has control characters, so it wasn't opened."
+        ), repr(url)
+
+
 # --- the reveal module ------------------------------------------------------
+
+
+class _Launcher:
+    """The reveal module's ``subprocess``, recorded and never launched.
+
+    m-10: patched as the module's own name, so the process-global
+    ``subprocess`` (which the running app also uses) is never touched.
+    """
+
+    DEVNULL = subprocess.DEVNULL
+    SubprocessError = subprocess.SubprocessError
+    TimeoutExpired = subprocess.TimeoutExpired
+
+    def __init__(self, returncode: int = 0) -> None:
+        self.calls: list[tuple[str, object, dict[str, object]]] = []
+        self.returncode = returncode
+
+    def Popen(self, command, **kwargs):  # noqa: N802 - the stdlib's name
+        self.calls.append(("Popen", command, kwargs))
+        return SimpleNamespace(pid=0)
+
+    def run(self, command, **kwargs):
+        self.calls.append(("run", command, kwargs))
+        return SimpleNamespace(returncode=self.returncode)
+
+
+def _host_seam(monkeypatch, reveal, platform, *, gdbus="/usr/bin/gdbus", returncode=0):
+    """Point the reveal module's own ``sys``/``subprocess``/``shutil`` at fakes."""
+    launcher = _Launcher(returncode)
+    monkeypatch.setattr(reveal, "subprocess", launcher)
+    monkeypatch.setattr(reveal, "sys", SimpleNamespace(platform=platform))
+    monkeypatch.setattr(reveal, "shutil", SimpleNamespace(which=lambda _name: gdbus))
+    return launcher
+
+
+_EXPLORER = str(Path(os.environ.get("SystemRoot", "C:/Windows")) / "explorer.exe")
+_DETACHED = {
+    "stdin": subprocess.DEVNULL,
+    "stdout": subprocess.DEVNULL,
+    "stderr": subprocess.DEVNULL,
+}
 
 
 def test_reveal_label_and_command_follow_the_host(monkeypatch, tmp_path):
     from tldw_chatbook.Utils import file_manager_reveal as reveal
 
-    calls: list[list[str]] = []
-    monkeypatch.setattr(reveal.subprocess, "Popen", lambda argv, **_k: calls.append(argv))
     target = tmp_path / "a b.pdf"
 
-    monkeypatch.setattr(reveal.sys, "platform", "darwin")
+    launcher = _host_seam(monkeypatch, reveal, "darwin")
     assert reveal.file_manager_reveal_label() == "Show in Finder"
     assert reveal.reveal_in_file_manager(target) is True
-    assert calls == [["/usr/bin/open", "-R", str(target)]]
+    assert [(kind, command) for kind, command, _ in launcher.calls] == [
+        ("run", ["/usr/bin/open", "-R", str(target)])
+    ]
 
-    monkeypatch.setattr(reveal.sys, "platform", "linux")
-    monkeypatch.setattr(reveal.shutil, "which", lambda _name: None)
+    launcher = _host_seam(monkeypatch, reveal, "linux", gdbus=None)
     assert reveal.file_manager_reveal_label() == ""
     assert reveal.reveal_in_file_manager(target) is False
-    assert len(calls) == 1
+    assert launcher.calls == []
+
+
+@pytest.mark.parametrize("platform", ["darwin", "win32", "linux"])
+def test_every_launch_is_detached_from_the_terminal(monkeypatch, tmp_path, platform):
+    """m-2: stdin, stdout and stderr are DEVNULL on every branch -- the TUI's
+    terminal is never handed to the launched command -- and no shell runs."""
+    from tldw_chatbook.Utils import file_manager_reveal as reveal
+
+    launcher = _host_seam(monkeypatch, reveal, platform)
+    assert reveal.reveal_in_file_manager(tmp_path / "a.pdf") is True
+    ((_kind, _command, kwargs),) = launcher.calls
+    assert {key: kwargs.get(key) for key in _DETACHED} == _DETACHED, kwargs
+    assert not kwargs.get("shell"), kwargs
+
+
+def test_a_failed_open_on_macos_reports_failure(monkeypatch, tmp_path):
+    """m-2: ``open -R`` is reaped with a bounded wait (both callers are off
+    the event loop), so its exit status reaches the caller: 1 is False and
+    the Reader says it couldn't open the file manager."""
+    from tldw_chatbook.Utils import file_manager_reveal as reveal
+
+    launcher = _host_seam(monkeypatch, reveal, "darwin", returncode=1)
+    assert reveal.reveal_in_file_manager(tmp_path / "a.pdf") is False
+    ((kind, _command, kwargs),) = launcher.calls
+    assert (kind, kwargs.get("timeout"), kwargs.get("check")) == ("run", 5, False)
+
+
+def test_a_windows_path_with_a_comma_opens_its_folder_instead(monkeypatch, tmp_path):
+    """m-3: explorer reads an unquoted comma in ``/select,<path>`` as its own
+    separator and selects the wrong thing. Such a path opens its folder; a
+    folder holding a comma is quoted (a quote cannot occur in a Windows
+    name), so it stays one argument."""
+    from tldw_chatbook.Utils import file_manager_reveal as reveal
+
+    launcher = _host_seam(monkeypatch, reveal, "win32")
+    in_plain_folder = tmp_path / "plain" / "a,b.pdf"
+    in_comma_folder = tmp_path / "x,y" / "c.pdf"
+    plain = tmp_path / "plain" / "c.pdf"
+    for target in (in_plain_folder, in_comma_folder, plain):
+        assert reveal.reveal_in_file_manager(target) is True
+    assert [command for _kind, command, _kwargs in launcher.calls] == [
+        [_EXPLORER, str(in_plain_folder.parent)],
+        f'"{_EXPLORER}" "{in_comma_folder.parent}"',
+        [_EXPLORER, "/select,", str(plain)],
+    ]
+    assert reveal.reveal_opens_folder_instead(in_plain_folder) is True
+    assert reveal.reveal_opens_folder_instead(in_comma_folder) is True
+    assert reveal.reveal_opens_folder_instead(plain) is False
+    _host_seam(monkeypatch, reveal, "darwin")
+    assert reveal.reveal_opens_folder_instead(in_plain_folder) is False
 
 
 def test_only_an_existing_regular_file_qualifies(monkeypatch, tmp_path):
@@ -174,13 +376,11 @@ def test_reveal_refuses_a_path_path_validation_refuses(monkeypatch, tmp_path):
     """Pre-flight P5: a relative or NUL-bearing path never reaches argv."""
     from tldw_chatbook.Utils import file_manager_reveal as reveal
 
-    calls: list[list[str]] = []
-    monkeypatch.setattr(reveal.subprocess, "Popen", lambda argv, **_k: calls.append(argv))
-    monkeypatch.setattr(reveal.sys, "platform", "darwin")
+    launcher = _host_seam(monkeypatch, reveal, "darwin")
     for bad in (Path("relative.pdf"), Path(str(tmp_path / "a.pdf") + "\x00")):
         with pytest.raises(ValueError):
             reveal.reveal_in_file_manager(bad)
-    assert calls == []
+    assert launcher.calls == []
 
 
 # Plain ids: a node id is never a shell-safe place for these names.
@@ -212,33 +412,30 @@ def test_a_hostile_file_name_reaches_argv_as_one_absolute_operand(
     )
     assert found == str(original)
 
-    launched: list[tuple[object, dict[str, object]]] = []
-
-    def record(argv, **kwargs):
-        launched.append((argv, kwargs))
-        return SimpleNamespace(returncode=0)
-
-    monkeypatch.setattr(reveal.subprocess, "Popen", record)
-    monkeypatch.setattr(reveal.subprocess, "run", record)
-    monkeypatch.setattr(reveal.sys, "platform", platform)
-    monkeypatch.setattr(reveal.shutil, "which", lambda _name: "/usr/bin/gdbus")
+    launcher = _host_seam(monkeypatch, reveal, platform)
 
     assert reveal.reveal_in_file_manager(Path(found)) is True
-    assert len(launched) == 1, launched
-    argv, kwargs = launched[0]
+    assert len(launcher.calls) == 1, launcher.calls
+    kind, argv, kwargs = launcher.calls[0]
     assert type(argv) is list and all(type(part) is str for part in argv), argv
     assert not kwargs.get("shell"), kwargs
+    assert {key: kwargs.get(key) for key in _DETACHED} == _DETACHED, kwargs
     if platform == "linux":
+        assert kind == "run"
         assert argv[:2] == ["/usr/bin/gdbus", "call"], argv
         uri = original.as_uri()
         assert argv[-2] == f"['{uri}']", argv
         assert argv[-2].count("'") == 2 and "\n" not in argv[-2], argv
         assert str(original) not in argv, argv
     elif platform == "darwin":
+        assert kind == "run"
         assert argv == ["/usr/bin/open", "-R", str(original)], argv
+    elif "," in name:
+        # m-3: the folder, not ``/select,`` (this tmp folder holds no comma).
+        assert (kind, argv) == ("Popen", [_EXPLORER, str(original.parent)]), argv
     else:
-        assert argv[0].endswith("explorer.exe"), argv
-        assert argv[1:] == ["/select,", str(original)], argv
+        assert kind == "Popen"
+        assert argv == [_EXPLORER, "/select,", str(original)], argv
     if platform != "linux":
         assert argv[-1].startswith("/") and argv.count(argv[-1]) == 1, argv
 
@@ -334,6 +531,195 @@ def test_a_reveal_that_raises_says_so_and_logs_no_path(monkeypatch, tmp_path):
     assert not any("private" in line for line in logged), logged
 
 
+def _stand_in(detail=None):
+    """A stand-in controller host: records toasts and the workers it starts.
+
+    Carries the screen's real ``_safe_text`` because the round-0 loader read
+    it -- so the REDs below fail on behaviour, not on a missing attribute --
+    and binds the real worker body the open press starts, when it exists.
+    """
+    from tldw_chatbook.UI.Library_Modules.library_media_controller import (
+        LibraryMediaController,
+    )
+    from tldw_chatbook.UI.Screens.library_screen import LibraryScreen
+
+    toasts: list[tuple[str, dict[str, object]]] = []
+    workers: list[tuple[object, dict[str, object]]] = []
+    fake = SimpleNamespace(
+        _library_media_detail=detail,
+        _safe_text=LibraryScreen._safe_text,
+        app_instance=SimpleNamespace(
+            notify=lambda message, **kwargs: toasts.append((message, kwargs))
+        ),
+        app=SimpleNamespace(call_from_thread=lambda fn, *a, **k: fn(*a, **k)),
+        run_worker=lambda work, **kwargs: workers.append((work, kwargs)),
+    )
+    for name in ("_open_library_media_original_url", "_reveal_library_media_original"):
+        body = getattr(LibraryMediaController, name, None)
+        if body is not None:
+            setattr(fake, name, partial(body, fake))
+    return fake, toasts, workers
+
+
+def _run_started_workers(workers) -> None:
+    """Run each started worker's body here, as its thread would."""
+    for work, _kwargs in workers:
+        try:
+            work()
+        except Exception:
+            # Round 0: a worker with ``exit_on_error=False`` died silently on
+            # this -- the silence m-5 removes.
+            pass
+
+
+def test_a_folder_only_reveal_says_it_opened_the_folder(monkeypatch, tmp_path):
+    """m-3: when Windows can only open the folder, the toast says so."""
+    from tldw_chatbook.UI.Library_Modules.library_media_controller import (
+        LibraryMediaController,
+    )
+    from tldw_chatbook.Utils import file_manager_reveal
+
+    original = tmp_path / "a,b.pdf"
+    original.write_bytes(b"%PDF-1.4\n")
+    revealed: list[Path] = []
+    monkeypatch.setattr(
+        file_manager_reveal,
+        "reveal_in_file_manager",
+        lambda path: revealed.append(Path(path)) or True,
+    )
+    monkeypatch.setattr(
+        file_manager_reveal, "reveal_opens_folder_instead", lambda _p: True, raising=False
+    )
+    fake, toasts, _workers = _stand_in()
+
+    LibraryMediaController._reveal_library_media_original(fake, str(original))
+
+    assert revealed == [original]
+    assert toasts == [
+        (
+            "Opened the original's folder: Windows can't select a file whose "
+            "path has a comma.",
+            {"severity": "information"},
+        )
+    ]
+
+
+async def test_the_loader_never_stats_a_windows_unc_source(monkeypatch):
+    """I-1 at the loader: under Windows a UNC source never reaches
+    ``existing_regular_file`` (whose ``stat`` opens the SMB session), and the
+    detail comes back with no reveal."""
+    from tldw_chatbook.Library import library_media_viewer_state as state
+    from tldw_chatbook.UI.Library_Modules.library_media_controller import (
+        LibraryMediaController,
+    )
+    from tldw_chatbook.Utils import file_manager_reveal
+
+    monkeypatch.setattr(state, "sys", SimpleNamespace(platform="win32"), raising=False)
+    probed: list[tuple[str, ...]] = []
+    monkeypatch.setattr(
+        file_manager_reveal,
+        "existing_regular_file",
+        lambda candidates: probed.append(tuple(candidates)) or "",
+    )
+    detail = {"id": 1, "url": "file:////attacker.example/share/x.pdf"}
+    fake, _toasts, _workers = _stand_in()
+
+    result = await LibraryMediaController._annotate_library_media_original_file(
+        fake, detail
+    )
+
+    assert probed == []
+    assert result is detail
+
+
+async def test_a_probe_that_raises_never_fails_the_detail_load(monkeypatch, tmp_path):
+    """I-2: any error in the probe (a shut-down executor raises
+    ``RuntimeError``) leaves the detail as loaded, with no reveal -- round 0
+    let it escape ``_refresh_library_media_detail`` with the request still
+    pending."""
+    from tldw_chatbook.UI.Library_Modules.library_media_controller import (
+        LibraryMediaController,
+    )
+    from tldw_chatbook.Utils import file_manager_reveal
+
+    def broken(_candidates):
+        raise RuntimeError("cannot schedule new futures after shutdown")
+
+    monkeypatch.setattr(file_manager_reveal, "existing_regular_file", broken)
+    detail = {"id": 1, "url": f"file://{tmp_path / 'paper.pdf'}"}
+    fake, _toasts, _workers = _stand_in()
+
+    result = await LibraryMediaController._annotate_library_media_original_file(
+        fake, detail
+    )
+
+    assert result is detail
+
+
+def _press_open_original(fake) -> None:
+    from tldw_chatbook.UI.Library_Modules.library_media_controller import (
+        LibraryMediaController,
+    )
+
+    LibraryMediaController.handle_library_media_open_original(
+        fake, SimpleNamespace(stop=lambda: None)
+    )
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://example.test/a\x1b[2Jb",
+        "https://example.test/a\rb",
+        "https://example.test/a\x7fb",
+        "https://example.test/a\x9bb",
+    ],
+    ids=["escape", "carriage-return", "delete", "c1-csi"],
+)
+def test_a_web_address_with_control_characters_is_refused_with_copy(
+    monkeypatch, url
+):
+    """m-4: the press refuses the address and says why; no browser starts."""
+    opened: list[str] = []
+    monkeypatch.setattr(webbrowser, "open", lambda u, *_a, **_k: opened.append(u) or True)
+    fake, toasts, workers = _stand_in({"url": url})
+
+    _press_open_original(fake)
+    _run_started_workers(workers)
+
+    assert opened == []
+    assert toasts == [
+        (
+            "This item's web address has control characters, so it wasn't opened.",
+            {"severity": "warning"},
+        )
+    ]
+
+
+@pytest.mark.parametrize("outcome", ["returns-false", "raises"])
+def test_a_browser_that_does_not_open_says_so(monkeypatch, outcome):
+    """m-5: ``webbrowser.open`` returning False (no browser on a headless
+    host) or raising was silent; the worker now says so. Its name stays
+    ``open-link`` (``test_external_action_workers`` pins the worker)."""
+    opened: list[str] = []
+
+    def browser(url, *_a, **_k):
+        opened.append(url)
+        if outcome == "raises":
+            raise webbrowser.Error("could not locate runnable browser")
+        return False
+
+    monkeypatch.setattr(webbrowser, "open", browser)
+    fake, toasts, workers = _stand_in({"url": "https://example.test/paper"})
+
+    _press_open_original(fake)
+    assert [kwargs["name"] for _work, kwargs in workers] == ["open-link"]
+    _run_started_workers(workers)
+
+    assert opened == ["https://example.test/paper"]
+    assert toasts == [("Couldn't open a web browser.", {"severity": "warning"})]
+
+
 # --- the Reader ---------------------------------------------------------------
 
 
@@ -353,7 +739,9 @@ def _patch_host(monkeypatch, *, label="Show in folder", reveals=True):
     """
     revealed: list[Path] = []
     opened: list[str] = []
-    monkeypatch.setattr(webbrowser, "open", lambda url, *_a, **_k: opened.append(url))
+    monkeypatch.setattr(
+        webbrowser, "open", lambda url, *_a, **_k: opened.append(url) or True
+    )
     try:
         from tldw_chatbook.Utils import file_manager_reveal
     except ImportError:
@@ -497,3 +885,91 @@ async def test_an_http_original_still_opens_in_the_browser(monkeypatch):
         await _wait_for_condition(pilot, lambda: bool(opened), message="never opened")
         assert opened == ["https://example.test/paper"]
         assert revealed == []
+        assert _toasts == []
+
+
+def _painted(host, region) -> str:
+    strips = list(host.screen._compositor.render_strips())
+    return "\n".join(
+        strips[y].crop(region.x, region.right).text
+        for y in range(region.y, min(region.bottom, len(strips)))
+    )
+
+
+async def test_a_hung_original_probe_never_holds_the_items_content(
+    monkeypatch, tmp_path
+):
+    """I-2: the load-time probe is bounded.
+
+    An original on a dead network mount can hang its ``stat`` for minutes.
+    Round 0 awaited it unbounded before storing the detail, so the item's
+    stored content (in the DB; it needs no original) never showed. The
+    probe here never returns until released: the Reader still shows the
+    content, More offers no reveal, and the item stays usable.
+    """
+    from tldw_chatbook.Utils import file_manager_reveal
+
+    original = tmp_path / "paper.pdf"
+    original.write_bytes(b"%PDF-1.4\n")
+    _patch_host(monkeypatch)
+    entered, release = threading.Event(), threading.Event()
+
+    def hung(_candidates):
+        entered.set()
+        release.wait(60)
+        return ""
+
+    monkeypatch.setattr(file_manager_reveal, "existing_regular_file", hung)
+    host, _toasts = _host(f"file://{original}")
+    async with host.run_test(size=SIZE) as pilot:
+        try:
+            screen = _active_library_screen(host)
+            await _wait_for_library_shell(screen, pilot)
+            labels = await _open_more(screen, pilot)
+            assert entered.is_set() and not release.is_set()
+            assert labels == ["Edit metadata", "Move to trash"], labels
+            content = screen.query_one("#library-media-viewer-content")
+            await _wait_for_condition(
+                pilot,
+                lambda: "Full transcript: the interview recording"
+                in _painted(host, content.region),
+                message=lambda: f"content never painted: {_painted(host, content.region)!r}",
+            )
+        finally:
+            release.set()
+
+
+@pytest.mark.parametrize("case", ["nul", "angle-brackets"])
+async def test_the_loader_reads_the_stored_source_not_a_sanitized_copy(
+    monkeypatch, tmp_path, case
+):
+    """I-3: round 0 validated ``_safe_text(url)``, which deletes NUL, ``<``
+    and ``>`` -- so ``…/a<NUL>b.pdf`` (no file can carry a NUL) was rewritten
+    to ``…/ab.pdf`` and revealed THAT file. Through the real detail load,
+    the stored source is what is validated: a NUL source offers nothing, and
+    ``a<b>.pdf`` reveals exactly itself, not its sanitized namesake."""
+    decoy = tmp_path / "ab.pdf"
+    decoy.write_bytes(b"%PDF-1.4\n")
+    named = tmp_path / "a<b>.pdf"
+    if case == "nul":
+        url = f"file://{tmp_path}/a\x00b.pdf"
+    else:
+        named.write_bytes(b"%PDF-1.4\n")
+        url = f"file://{named}"
+    revealed, _opened = _patch_host(monkeypatch)
+    host, _toasts = _host(url)
+    async with host.run_test(size=SIZE) as pilot:
+        screen = _active_library_screen(host)
+        await _wait_for_library_shell(screen, pilot)
+        labels = await _open_more(screen, pilot)
+        if case == "nul":
+            assert labels == ["Edit metadata", "Move to trash"], labels
+            return
+        assert labels == ["Edit metadata", "Show in folder", "Move to trash"], labels
+        await _terminal_click(
+            host, pilot, screen.query_one("#library-media-open-original", Button)
+        )
+        await _wait_for_condition(
+            pilot, lambda: bool(revealed), message="the reveal never ran"
+        )
+        assert revealed == [named]

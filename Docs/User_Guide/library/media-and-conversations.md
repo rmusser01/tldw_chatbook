@@ -834,9 +834,14 @@ Global navigation keys live in the [guide index](../index.md).
   lines in view and shows the same document at once: switch to it to read or
   search a very large document. Bounding the Rendered view is tracked as
   TASK-22660.
-- **"Open in Library ▸ Media" stays in Library.** The separate Media
-  screen it used to jump to was retired; the button now returns to
-  Library's own Media surface.
+- **More has no separate "manager" action.** **Open original** opens a web
+  source in your browser. A local import's original is offered as **Show in
+  Finder** / **Show in folder** only while its file exists on a local drive
+  and answers within about a second, so a file on an unreachable mount shows
+  no button; on Windows a network-share path is never offered. On Windows a
+  path that contains a comma opens its folder instead of selecting the file,
+  and the Reader says so. A web address with control characters is not
+  opened, and the Reader says why.
 - **Conversations are paged 20 at a time**, newest first. The filter searches
   the complete source before paging, so older matches remain reachable.
 - **Media is paged 20 at a time after filtering.** Its type chooser comes

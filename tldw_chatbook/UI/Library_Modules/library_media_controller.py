@@ -714,6 +714,7 @@ from ...Library.library_media_viewer_state import (
     media_edit_form_dirty,
     media_original_action,
     media_original_file_candidates,
+    media_original_url_refusal,
 )
 from ...Library.library_shell_state import (
     LIBRARY_MEDIA_ANALYSIS_ALREADY_SAVING_COPY,
@@ -821,6 +822,10 @@ _MEDIA_FORM_CONTAINER: dict[str, str] = {
     "analysis": "library-media-analysis-edit-form",
     "edit": "library-media-edit-form",
 }
+#: TASK-34000.32 L-22 fix round 1 (I-2): how long a Reader detail load waits
+#: for the local-original probe (one ``stat``) before it shows the item
+#: without a reveal action. A dead network mount can hang that ``stat``.
+_MEDIA_ORIGINAL_PROBE_TIMEOUT_S = 1.0
 
 
 # TASK-41757 (owner ruling 2026-11-22: "the screen implements protocols"):
@@ -3421,9 +3426,9 @@ class LibraryMediaController:
         """Open the browse summary's selected media item in the in-Library viewer.
 
         The browse canvas preview's primary action. Stays entirely inside
-        Library and never posts a navigation message, unlike the full
-        viewer's "Open in Library ▸ Media" action (task-2857) -- hence the
-        "Open in viewer" label (2026-07 UAT relabel).
+        Library and never posts a navigation message -- as the full viewer's
+        "Open in Library ▸ Media" action (task-2857) did until TASK-34000.32
+        removed it -- hence the "Open in viewer" label (2026-07 UAT relabel).
 
         Args:
             event: Button press event emitted by the "Open in viewer" action.
@@ -5035,10 +5040,16 @@ class LibraryMediaController:
             if isinstance(detail, Mapping)
             else ("", "", "")
         )
+        if kind == "open" and (refusal := media_original_url_refusal(target)):
+            # Fix round 1 (m-4): refused with copy, never stripped and opened.
+            notify = getattr(self.app_instance, "notify", None)
+            if callable(notify):
+                notify(refusal, severity="warning")
+            return
         if kind == "open":
             # TASK-34937: OS spawn off the UI thread.
             self.run_worker(
-                partial(webbrowser.open, target),
+                partial(self._open_library_media_original_url, target),
                 thread=True,
                 exit_on_error=False,
                 name="open-link",
@@ -5056,6 +5067,23 @@ class LibraryMediaController:
         if callable(notify):
             notify("This item has no original to open.", severity="warning")
 
+    def _open_library_media_original_url(self, url: str) -> None:
+        """Worker thread: open ``url`` in a browser, or say it could not.
+
+        TASK-34000.32 fix round 1 (m-5): ``webbrowser.open`` returns False
+        when no browser runs (a headless host) and can raise; both were
+        silent, against AC#6's "nothing does nothing silently".
+        """
+        try:
+            opened = webbrowser.open(url)
+        except Exception:
+            opened = False
+        notify = getattr(self.app_instance, "notify", None)
+        if not opened and callable(notify):
+            self.app.call_from_thread(
+                notify, "Couldn't open a web browser.", severity="warning"
+            )
+
     def _reveal_library_media_original(self, path: str) -> None:
         """Worker thread: reveal ``path``, or say why not (TASK-34000.32 L-22).
 
@@ -5068,15 +5096,23 @@ class LibraryMediaController:
         from ...Utils.file_manager_reveal import (
             existing_regular_file,
             reveal_in_file_manager,
+            reveal_opens_folder_instead,
         )
 
-        message = ""
+        message, severity = "", "warning"
         if not existing_regular_file((path,)):
             message = "The original file is no longer there."
         else:
             try:
                 if not reveal_in_file_manager(Path(path)):
                     message = "Couldn't open your file manager."
+                elif reveal_opens_folder_instead(Path(path)):
+                    # Fix round 1 (m-3): the folder opened, not the file.
+                    message = (
+                        "Opened the original's folder: Windows can't select "
+                        "a file whose path has a comma."
+                    )
+                    severity = "information"
             except Exception as exc:
                 # The type only: a timed-out ``gdbus`` call's message carries
                 # its argv, which names the user's file (persistent sink).
@@ -5087,7 +5123,7 @@ class LibraryMediaController:
                 message = "Couldn't open your file manager."
         notify = getattr(self.app_instance, "notify", None)
         if message and callable(notify):
-            self.app.call_from_thread(notify, message, severity="warning")
+            self.app.call_from_thread(notify, message, severity=severity)
 
     def _capture_library_media_focus_identity(self) -> str | None:
         """Record what holds focus just before a media-path recompose.
@@ -5846,6 +5882,13 @@ class LibraryMediaController:
         per detail arrival. The pure viewer state reads the two keys this
         attaches; nothing else does.
 
+        Fix round 1: the stored source is validated as stored, never a
+        sanitized copy (I-3: ``_safe_text`` deleted a NUL, ``<`` and ``>``
+        and so named a different file). The probe is bounded (I-2): past
+        ``_MEDIA_ORIGINAL_PROBE_TIMEOUT_S``, or on any error, the item shows
+        with no reveal action. A probe that times out keeps its executor
+        thread until the ``stat`` returns -- at most one per item open.
+
         Args:
             detail: A local detail mapping, as the service returned it.
 
@@ -5853,9 +5896,7 @@ class LibraryMediaController:
             ``detail`` unchanged, or a copy carrying the reveal path and the
             host's label.
         """
-        candidates = media_original_file_candidates(
-            self._safe_text(detail.get("url"))
-        )
+        candidates = media_original_file_candidates(str(detail.get("url") or ""))
         if not candidates:
             return detail
         # Imported here (ADR-097): no new pre-imported module.
@@ -5868,7 +5909,13 @@ class LibraryMediaController:
             path = existing_regular_file(candidates)
             return (path, file_manager_reveal_label() if path else "")
 
-        path, label = await asyncio.to_thread(resolve)
+        try:
+            path, label = await asyncio.wait_for(
+                asyncio.to_thread(resolve), timeout=_MEDIA_ORIGINAL_PROBE_TIMEOUT_S
+            )
+        except Exception:
+            # Fail closed (no button); never fail the detail load itself.
+            return detail
         if not path or not label:
             return detail
         return {

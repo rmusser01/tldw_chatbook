@@ -9786,6 +9786,8 @@ async def test_library_shell_media_viewer_uses_destination_honest_labels():
         )
         screen.query_one("#library-media-reader-more", Button).press()
         await _wait_for_selector(screen, pilot, "#library-media-reader-more-actions")
+        # The strip's last action: once it is mounted, every action is.
+        await _wait_for_selector(screen, pilot, "#library-media-delete")
         assert not screen.query("#library-media-open")
 
 

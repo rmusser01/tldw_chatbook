@@ -658,7 +658,12 @@ _BUDGETS: dict[str, int] = {
     # reveal, and the detail loader attaches the reveal fact off the event
     # loop (+102); "Open manager" and its navigation import are gone (-24):
     # 11501 -> 11579 (measured).
-    "tldw_chatbook/UI/Library_Modules/library_media_controller.py": 11579,
+    # 2026-12-11, same task and owner decision, review fix round 1: the
+    # load-time probe is bounded and fails closed, reads the stored source,
+    # a web address with control characters is refused with copy, a browser
+    # that does not open says so, and a folder-only reveal says so (+57/-10):
+    # 11579 -> 11626 (measured).
+    "tldw_chatbook/UI/Library_Modules/library_media_controller.py": 11626,
     # 2026-09-08, wave-8 task 2 (notes controller PR, notes series 2/N):
     # born governed. 185 moved methods carrying 3,934 source lines of body,
     # plus the module docstring, imports, the constructor's 93 keyword-only
