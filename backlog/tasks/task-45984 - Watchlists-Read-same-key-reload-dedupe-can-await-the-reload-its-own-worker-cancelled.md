@@ -8,7 +8,7 @@ labels:
   - bug
   - watchlists
   - ui
-updated_date: '2026-12-12 09:04'
+updated_date: '2026-12-12 17:37'
 dependencies: []
 ---
 
@@ -26,18 +26,39 @@ Found by reading during TASK-45973's review. The trigger is the rebuild test's s
 - [x] #2 A test forces the cancelled-reload-still-in-flight ordering and fails without the fix
 <!-- AC:END -->
 
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. Read how Read reloads start (exclusive `wc_items` workers, plus mark-all-read's refresh in its own group) and when a cancelled run clears its in-flight entry.
+2. Write a test that holds the cancelled run in its rollback while the same-key reload starts, and confirm it fails without a fix.
+3. Stop the dedupe from joining a run whose task is being cancelled. After the independent review, also recover when a joined run is cancelled after the join, and prove the forced order from the new reload's first step.
+4. Run the changed file, the dev smoke selection, the `Tests/Watchlists` lane, lint and preflight.
+<!-- SECTION:PLAN:END -->
+
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-A Read reload no longer awaits a same-key reload that its own worker start has cancelled, so a status change followed by a search edit always ends on the final query's page.
+A Read reload never ends on a stale page because the same-key reload it joined was cancelled, whether the cancellation came before the join or after it.
 
-- Cause: `_replace_items_snapshot` coalesces onto an in-flight reload with the same query key by awaiting its completion under `asyncio.shield`. Read reloads start as exclusive `wc_items` workers, so starting the new one cancels the running one. A cancelled run that is still rolling back inside `_publish_items_rows` (awaiting `apply_page_items`) has not reached its `finally`, so its entry is still in `_items_inflight_replacement`. The new reload awaited it, got `False`, and nothing committed the final query; the cancelled run's own handler then ended loading because nothing had bumped the generation.
-- Fix (`27c93273f2f439363143562d8ae1ed82a20ad627`, `tldw_chatbook/UI/Screens/watchlists_collections_screen.py`): the in-flight entry records the task that owns it (`asyncio.current_task()`), and the dedupe skips an entry whose task is being cancelled (`Task.cancelling()`). Textual's exclusive start cancels the old task before the new worker's first step, so the check always sees the cancellation. Such a run can only resolve False, so the new reload fetches for itself; its generation bump keeps the cancelled run's rollback and `finally` from touching the new state. Coalescing onto a live run (for example the mark-all-read refresh, in another worker group) is unchanged.
-- Test: `test_status_then_search_ends_on_the_final_query_whichever_reload_runs[fetch|rollback]` in `Tests/Watchlists/test_watchlists_pagination.py`.
-  - It calls the real filter handler for a status change and then a search edit with no await between them, so the status reload's first step reads the final query, as in the rebuild test's sequence. The search debounce is stretched, then re-armed through `_request_items_search_reload`, so the search reload starts exactly while the status reload is parked.
-  - `[rollback]` parks the status reload in `apply_page_items`. The search reload's start cancels it into its rollback, which is held. The test waits until the search reload's worker is running, asserts the status reload's completion is still pending (the forced order), then releases it. Every wait is bounded (`_wait_until`, which fails with "condition did not become true"); nothing waits on a sleep.
-  - `[fetch]` parks the status reload in its fetch instead: the usual order, in which the cancelled run clears its entry first. It passes with and without the fix.
-  - It then checks the committed snapshot's query key is the final query's, and `_loaded_items` and the pane hold only its page.
-  - Red: on `e62853b9d0` (TASK-45982 fixed, this guard absent), `[rollback]` failed with "the Read pane must end on the page for the final query" (the snapshot's status was still `all`), `[fetch]` passed (1 failed, 1 passed). On the final tree with only the `cancelling()` condition removed: the same failure (1 failed, 3 passed). Green with the fix; 5 of 5 separate runs.
-- Runs: see TASK-45982's notes; both tasks were checked on the same tree (`Tests/Watchlists/test_watchlists_pagination.py` 52 passed, `Tests/Watchlists` lane 1012 passed (4 min 17 s), dev smoke selection 109 + 16 passed; `ruff_gate.py` RATCHET OK and `preflight.sh` passed).
+- Cause: `_replace_items_snapshot` joins a live reload with the same query key by awaiting its completion under `asyncio.shield`, and a cancelled run's completion is always False. Two orders led there:
+  - Read reloads start as exclusive `wc_items` workers, so the new reload's own start cancels the run it would join. A cancelled run still rolling back in `_publish_items_rows` (awaiting `apply_page_items`) has not reached its `finally`, so its entry was still there to join.
+  - A reload in another group (mark-all-read's refresh, `wl-mark-all-read`) is live when the search reload joins it, and that group's next exclusive start (`a`, `u`) cancels it after the join (review finding 2).
+
+  In both orders nothing committed the final query, and the cancelled run's own handler ended loading.
+- Fix (`tldw_chatbook/UI/Screens/watchlists_collections_screen.py`):
+  - `27c93273f2`: the in-flight entry records its task (`asyncio.current_task()`), and the dedupe never joins an entry whose task is being cancelled (`Task.cancelling()`). Textual cancels the old group's workers before the new worker's first step, so the check sees that cancellation.
+  - `00f12f02b4` (finding 2): the dedupe is now a loop. When a joined run resolves False because it was cancelled, and this reload's key is still the pending one, the reload fetches for itself. A joined run that failed or was superseded still returns its False.
+  - Joining a live run that completes is unchanged.
+- Tests, in `Tests/Watchlists/test_watchlists_pagination.py`:
+  - `test_status_then_search_ends_on_the_final_query_whichever_reload_runs[fetch|rollback]` calls the real filter handler for a status change and then a search edit, with no await between them, so the status reload reads the final query. The search debounce is stretched, then re-armed through `_request_items_search_reload`, so the search reload starts while the status reload is parked.
+    - `[rollback]` holds the cancelled run inside its rollback. A wrapper marks the search reload's first step. Once that step has run, the test asserts that the status reload's completion is still pending and that the search reload fetched for itself (`fetches == 2`) under its own in-flight entry.
+    - `[fetch]` parks the status reload in its fetch instead: the usual order, which passes with or without the fix.
+    - Every wait is bounded (`_wait_until` fails with "condition did not become true"); nothing waits on a sleep.
+  - Review finding 5: the first version of `[rollback]` waited for `worker.is_running`, which textual sets in `_start` before the task's first step, and its pending-completion check held by construction, so it did not prove the order. `cfdff1748e` replaced both with the checks above.
+  - `test_a_search_reload_joined_to_a_refresh_cancelled_later_still_commits` (finding 2) runs mark-all-read's refresh in its own group and lets the search reload join it. At the search reload's first step it asserts one fetch so far and the refresh's entry still in flight. It then cancels the group the way `a` and `u` do, with an exclusive start.
+- Red/green:
+  - `[rollback]`: at `e62853b9d0` (no guard) it failed with "the Read pane must end on the page for the final query". On the final tree with only the pre-join `cancelling()` check removed, it fails at the tightened check, "must fetch for itself" (`1 == 2`). The final-query assertions alone would pass there, because the post-join retry commits the page.
+  - Finding 2's test: at head `78824d3d3c` it failed with "the typed query's page must commit once the joined refresh is cancelled", and it fails the same way on the final tree with only the retry removed.
+  - Both pass with the fix. Round 1's four new nodes passed in 5 of 5 separate runs, and after the review fixes all nine Read-reload nodes passed in 3 of 3.
+- Runs: see TASK-45982's notes; both tasks were checked on the same tree.
 <!-- SECTION:NOTES:END -->
