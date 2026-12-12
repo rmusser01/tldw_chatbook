@@ -26,7 +26,7 @@ Tests/UI/test_screen_navigation.py::test_media_route_round_trips_to_the_library_
 - [x] #2 test_screen_navigation.py::test_media_route_round_trips_to_the_library_media_row passes 10 of 10 isolated single-node runs
 - [x] #3 The sibling route-landing names the recipe records for this file are re-measured after the fix and their status recorded (fixed by the same cause, or still flaky for a different one)
 - [x] #4 recipe backlog/docs/library-decomposition-recipe.md section 7's entry for this test is updated or removed to match the outcome
-- [ ] #5 The first wait in this test, and in each sibling that posts a route on the splash-free path, waits for `_initial_screen_pushed`.
+- [ ] #5 The first wait in this test, in each AC#3 sibling that posts a route on the splash-free path, and in `test_study_screen_escape_returns_to_library_study_staging_canvas` waits for `_initial_screen_pushed`.
 <!-- AC:END -->
 
 ## Implementation Notes
@@ -85,7 +85,7 @@ The recipe's other name for this file, `test_files_back_navigation_workspace_con
 - 10/10 isolated runs passed (#2);
 - the siblings are re-measured with their status recorded (#3);
 - the recipe entry is removed to match the outcome (#4).
-Criterion #5 was added after review for the remaining work above, and it is unticked. The first wait at :5576 is still a live path to the same dropped-route failure, and the task closes when #5 is met.
+Criterion #5 was added after review for the remaining work above, and it is unticked. It also names `test_study_screen_escape_returns_to_library_study_staging_canvas` (:5114, first wait :5127 at 647f3e6484): it is not one of the recipe's AC#3 siblings, but it boots splash-free, waits on the screen type and then posts `NavigateToScreen("study")`, so it has the same window. The first wait at :5576 is still a live path to the same dropped-route failure, and the task closes when #5 is met.
 <!-- SECTION:NOTES:END -->
 
 **More evidence — task-32461 fix round (2026-09-14), same file, same assertion.**
