@@ -14591,6 +14591,12 @@ class ChatScreen(BaseAppScreen):
                 except QueryError:
                     continue
                 await stale_card.remove()
+            if not local_section.viewport.is_attached:
+                # TASK-42242.4: detached while the stale card was removed --
+                # Textual reads every widget as detached once the app starts
+                # to exit -- so `mount` would raise an unhandled MountError.
+                # Stop as the early return above does.
+                return
             launch = self._pending_console_launch_context
             card = (
                 self._build_console_live_work_status_card(launch)

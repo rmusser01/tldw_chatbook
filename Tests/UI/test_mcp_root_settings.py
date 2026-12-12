@@ -21,6 +21,10 @@ from tldw_chatbook.UI.MCP_Modules import mcp_workbench as module
 from tldw_chatbook.UI.MCP_Modules.mcp_tools_mode import MCPToolsMode
 from tldw_chatbook.UI.MCP_Modules.mcp_workbench import MCPWorkbench
 
+#: Bound for the shutdown fence wait: 2 s, inside the held write's 5 s.
+_FENCE_POLLS = 200
+_FENCE_POLL_SECONDS = 0.01
+
 
 async def _open(pilot):
     await pilot.app.workers.wait_for_complete()
@@ -341,8 +345,17 @@ async def test_local_config_shutdown_drains_and_fences_both_config_owners(
     try:
         assert await asyncio.to_thread(entered.wait, 2)
         shutdown = asyncio.create_task(app._shutdown_app_owned_lifecycles())
-        await asyncio.sleep(0)
+        # Since 8e83a474a5 shutdown first closes the project index, which
+        # hops to a worker thread, so the config fences close a few loop
+        # turns in rather than on the first (TASK-42242). Wait for them,
+        # bounded; the admitted write is still held, so they must close
+        # before it settles and shutdown must still be draining it.
+        for _ in range(_FENCE_POLLS):
+            if getattr(app, "_mcp_local_config_saves_closed", False):
+                break
+            await asyncio.sleep(_FENCE_POLL_SECONDS)
         assert not shutdown.done() and not later
+        assert not task.done()
         with pytest.raises(ConfigSaveUnavailable):
             get_mcp_local_config_saves(app)
         with pytest.raises(ToolProfileWriteUnavailable):

@@ -6,6 +6,15 @@
 
 **What to do.** Build a processor fake from the processor's own return statement, not from what the consumer reads, and keep one real-library arm (`pytest.importorskip`) beside it. A fake shaped like the consumer's expectation pins the bug in place.
 
+## Every node passed alone and in groups; the file's first whole run still failed 15 (TASK-42242, 2026-12-11)
+
+**Incident.** `Tests/UI/test_console_native_chat_flow.py` failed 288 of 370 nodes on dev 647f3e6484 under the light job's per-file command, 214 of them on `raw_source_selection_changed`. A module `pytestmark = pytest.mark.bootstrap_profile` cleared those, and each of the 78 left was then fixed, or filed and xfailed on its defect, and checked alone and in its cluster. The first whole-file run after that failed 15 nodes that had passed every smaller run. Three causes:
+- `ConsoleTranscript.select_message` does nothing for a row the transcript does not hold yet, and the projection of the sync after an append can land a pass later. A probe of the 14 `-k save_as` nodes found the row missing at select time in 3 of 8 selections, each one a failure (TASK-33628.28's race).
+- `_wait_for_text(console, pilot, "hello")` scanned the whole screen. Bootstrap-profile tests share one data folder, so an earlier test's saved chat titled "hello" on the rail satisfied the wait before the reply existed.
+- `MessagePump.is_attached` reads False once `App._exit` is set. A Console swap checked attachment, awaited, and then mounted; a teardown that began during the await turned the mount into an unhandled `MountError` (TASK-42242.4).
+
+**What to do.** Once a module marker lets trapped tests run, run the file whole with the CI command, at least three times, before calling it green. Wait for text in the widget that owns it, not the screen. Select a transcript row only once the transcript holds it. Check attachment right before a mount that follows an await.
+
 ## A truncated pytest diff of two thread lists was filed as "a read still made on the main thread"; it was one read too many (TASK-42575, 2026-12-11)
 
 **Incident.** TASK-42575 listed `test_builtin_only_schema_fallback_keeps_external_catalog_unused` as failing on "a read still made on the main thread", and the dispatch for #4086's smoke reds repeated it as a possible product defect. The failure line was `assert [<_MainThread... 8321080704)>] == [<_MainThread... 8321080704)>]`. pytest had cut both reprs to the same text; the next line, `Left contains one more item`, showed the real mismatch: three manifest reads where the test expected two, all on the loop, which is where the test requires them. The extra read was run start's catalog fingerprint (3aee8ca85f), so the node was test drift.
