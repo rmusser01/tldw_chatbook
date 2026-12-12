@@ -33,6 +33,23 @@ from tldw_chatbook.Skills_Interop.skill_remote_fetch import (
 )
 
 
+@pytest.fixture(autouse=True)
+def _own_tool_sandbox(tmp_path_factory, monkeypatch):
+    """Keep agent run logs out of the shared bootstrap profile.
+
+    TASK-45911: Tests/Skills keeps the worker's bootstrap profile. The agent
+    end-to-end tests here write their run logs under the tool sandbox's
+    ``.agent-runs`` directory, which defaults to the profile's data
+    directory, so every run left its MANIFEST and logs there for later tests.
+    """
+    from tldw_chatbook.Tools import file_operation_tools
+
+    sandbox = tmp_path_factory.mktemp("tool_sandbox")
+    monkeypatch.setattr(
+        file_operation_tools, "_resolve_sandbox_config", lambda: str(sandbox)
+    )
+
+
 def test_policy_action_id_registered():
     # The engine denies unknown ids (fail-closed) -- pin that the new id
     # exists. Mirrors Tests/Skills/test_read_skill_file.py's

@@ -861,10 +861,11 @@ def test_deep_search_empty_string_provider_still_blocks_spend(tmp_path, monkeypa
     real config-loading seam (no wholesale _deep_search_settings monkeypatch)
     so this exercises _str()'s actual coercion, not a test double of it."""
     config_path = tmp_path / "config.toml"
+    # TASK-45911: no ``[general] users_name`` here. Tools keeps the worker's
+    # bootstrap profile, and a user name of the test's own made the app
+    # create that user's data folder in the shared profile.
     config_path.write_text(
-        "[general]\nusers_name = 'test'\n"
-        "[SearchSettings]\n"
-        'relevance_analysis_llm = ""\n',
+        "[SearchSettings]\n" 'relevance_analysis_llm = ""\n',
         encoding="utf-8",
     )
     # TASK-45911: a bare TLDW_CONFIG_PATH setenv fails the config admission

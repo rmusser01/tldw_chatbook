@@ -1101,11 +1101,11 @@ def test_search_settings_timeout_keys_with_defaults(tmp_path, monkeypatch):
       runtime's own ceiling first, for any configured value)
     """
     config_path = tmp_path / "config.toml"
-    # Minimal config with no SearchSettings section
-    config_path.write_text(
-        "[general]\nusers_name = 'test'\n",
-        encoding="utf-8",
-    )
+    # Minimal config with no SearchSettings section. TASK-45911: no
+    # ``users_name`` -- Web_Scraping keeps the worker's bootstrap profile, and
+    # a user name of the test's own made the app create that user's data
+    # folder in the shared profile.
+    config_path.write_text("[general]\n", encoding="utf-8")
     # TASK-45911: a bare TLDW_CONFIG_PATH setenv fails the config admission
     # (raw_source_selection_changed); select the file as a config source.
     select_config_source(monkeypatch, config_path, globals())

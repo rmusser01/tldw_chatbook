@@ -1,3 +1,6 @@
+import shutil
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
@@ -13,6 +16,27 @@ from tldw_chatbook.Utils.sensitive_paths import (
 )
 
 pytestmark = pytest.mark.bootstrap_profile
+
+
+@contextmanager
+def _directory_for_this_test(path: Path) -> Iterator[Path]:
+    """Create ``path`` and remove what this test created, pass or fail.
+
+    TASK-45911: these tests run in the worker's shared bootstrap profile (its
+    HOME, config and data directories), so a directory one of them creates
+    would otherwise stay there for every later test in the worker.
+    """
+    created = None
+    probe = path
+    while not probe.exists():
+        created = probe
+        probe = probe.parent
+    path.mkdir(parents=True, exist_ok=True)
+    try:
+        yield path
+    finally:
+        if created is not None:
+            shutil.rmtree(created, ignore_errors=True)
 
 
 @pytest.mark.parametrize(
@@ -186,11 +210,10 @@ def test_ordinary_file_inside_the_default_sandbox_subdirectory_is_still_allowed(
     from tldw_chatbook import config as app_config
 
     user_data_dir = app_config.get_user_data_dir()
-    sandbox_root = user_data_dir / "tool_sandbox"
-    sandbox_root.mkdir(parents=True, exist_ok=True)
-    nested = sandbox_root / "notes.md"
+    with _directory_for_this_test(user_data_dir / "tool_sandbox") as sandbox_root:
+        nested = sandbox_root / "notes.md"
 
-    assert not is_sensitive_path(nested)
+        assert not is_sensitive_path(nested)
 
 
 def test_arbitrary_direct_child_file_of_user_data_dir_is_now_refused():
@@ -450,11 +473,10 @@ def test_existing_directory_directly_in_the_effective_config_dir_stays_reachable
     from tldw_chatbook import config as app_config
 
     config_dir = app_config._get_effective_config_path().parent
-    existing_subdir = config_dir / "themes"
-    existing_subdir.mkdir(parents=True, exist_ok=True)
-    nested_file = existing_subdir / "custom.css"
+    with _directory_for_this_test(config_dir / "themes") as existing_subdir:
+        nested_file = existing_subdir / "custom.css"
 
-    assert not is_sensitive_path(nested_file)
+        assert not is_sensitive_path(nested_file)
 
 
 # ---------------------------------------------------------------------------
@@ -478,18 +500,19 @@ def test_chroma_vector_store_file_is_refused():
     )
 
     chroma_dir = default_chroma_persist_directory()
-    chroma_dir.mkdir(parents=True, exist_ok=True)
-    chroma_sqlite = chroma_dir / "chroma.sqlite3"
+    with _directory_for_this_test(chroma_dir):
+        chroma_sqlite = chroma_dir / "chroma.sqlite3"
 
-    assert is_sensitive_path(chroma_sqlite)
+        assert is_sensitive_path(chroma_sqlite)
 
-    # The container directory itself, and an existing per-collection
-    # subdirectory nested inside it, must both stay reachable -- only a
-    # same-level FILE is refused.
-    assert not is_sensitive_path(chroma_dir)
-    collection_dir = chroma_dir / "some-collection-uuid"
-    collection_dir.mkdir(exist_ok=True)
-    assert not is_sensitive_path(collection_dir)
+        # The container directory itself, and an existing per-collection
+        # subdirectory nested inside it, must both stay reachable -- only a
+        # same-level FILE is refused.
+        assert not is_sensitive_path(chroma_dir)
+        with _directory_for_this_test(
+            chroma_dir / "some-collection-uuid"
+        ) as collection_dir:
+            assert not is_sensitive_path(collection_dir)
 
 
 def test_rag_profile_file_is_refused():
@@ -501,12 +524,11 @@ def test_rag_profile_file_is_refused():
     """
     from tldw_chatbook.RAG_Search.config_profiles import default_rag_profiles_dir
 
-    profiles_dir = default_rag_profiles_dir()
-    profiles_dir.mkdir(parents=True, exist_ok=True)
-    profile_file = profiles_dir / "my_custom_profile.json"
+    with _directory_for_this_test(default_rag_profiles_dir()) as profiles_dir:
+        profile_file = profiles_dir / "my_custom_profile.json"
 
-    assert is_sensitive_path(profile_file)
-    assert not is_sensitive_path(profiles_dir)
+        assert is_sensitive_path(profile_file)
+        assert not is_sensitive_path(profiles_dir)
 
 
 # ---------------------------------------------------------------------------
@@ -577,12 +599,10 @@ def test_find_root_binding_conflict_when_root_is_a_sensitive_dir():
     also catch this candidate, but the binding gate needs the conflicting
     path back, not just a bool, so it can name it in its own message.
     """
-    ssh_dir = Path("~/.ssh").expanduser()
-    ssh_dir.mkdir(parents=True, exist_ok=True)
+    with _directory_for_this_test(Path("~/.ssh").expanduser()) as ssh_dir:
+        conflict = find_root_binding_conflict(ssh_dir.resolve())
 
-    conflict = find_root_binding_conflict(ssh_dir.resolve())
-
-    assert conflict == ssh_dir.resolve()
+        assert conflict == ssh_dir.resolve()
 
 
 def test_find_root_binding_conflict_when_root_is_the_user_data_dir():
@@ -609,12 +629,10 @@ def test_find_root_binding_conflict_when_root_is_nested_inside_a_container():
     from tldw_chatbook import config as app_config
 
     user_data_dir = app_config.get_user_data_dir()
-    nested = user_data_dir / "some_subdir"
-    nested.mkdir(parents=True, exist_ok=True)
+    with _directory_for_this_test(user_data_dir / "some_subdir") as nested:
+        conflict = find_root_binding_conflict(nested)
 
-    conflict = find_root_binding_conflict(nested)
-
-    assert conflict == user_data_dir
+        assert conflict == user_data_dir
 
 
 def test_find_root_binding_conflict_when_root_contains_a_container():
@@ -649,16 +667,14 @@ def test_refuses_new_directory_chain_allows_existing_containers():
     from tldw_chatbook import config as app_config
 
     user_data_dir = app_config.get_user_data_dir()
-    sandbox_root = user_data_dir / "tool_sandbox"
-    sandbox_root.mkdir(parents=True, exist_ok=True)
+    with _directory_for_this_test(user_data_dir / "tool_sandbox") as sandbox_root:
+        # The container itself already exists.
+        assert not refuses_new_directory_chain(sandbox_root)
 
-    # The container itself already exists.
-    assert not refuses_new_directory_chain(sandbox_root)
-
-    # A brand-new subdirectory nested inside an EXISTING container is not
-    # itself a direct child of the user data dir, so it must stay allowed.
-    new_nested_dir = sandbox_root / "brand_new_subdir"
-    assert not refuses_new_directory_chain(new_nested_dir)
+        # A brand-new subdirectory nested inside an EXISTING container is not
+        # itself a direct child of the user data dir, so it must stay allowed.
+        new_nested_dir = sandbox_root / "brand_new_subdir"
+        assert not refuses_new_directory_chain(new_nested_dir)
 
 
 # ---------------------------------------------------------------------------
