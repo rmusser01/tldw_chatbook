@@ -417,6 +417,8 @@ Each hit is one block:
   media viewer, notes editor, prompt editor, or that conversation) and
   **Select evidence**. On a selected row the button reads **"Selected
   evidence"** and an inline **"Use in Console"** button appears beside it.
+  Selecting keeps keyboard focus on the control you pressed, and the panel
+  does not scroll, so the next Enter acts on the same card.
 
 **Row order in Search mode: sources take turns.** When a query matches more
 than one source, the list interleaves by rank — each source's best hit, then
@@ -487,7 +489,8 @@ comes back empty.
 ### Sending evidence to Console
 
 Press **Select evidence** on the best row (it relabels to **"Selected
-evidence"**), then press the row's inline **Use in Console** button — or
+evidence"**, and focus stays on it), then press the row's inline **Use in
+Console** button — or
 the `u` key — and Console opens with the evidence staged as live work
 labeled **"Review evidence in Console"**; the snippet, citations, and
 source identity travel with it. See [Console: Context &

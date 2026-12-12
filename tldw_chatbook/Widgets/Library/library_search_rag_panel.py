@@ -1049,6 +1049,44 @@ def library_rag_coverage_note_children(state: LibraryRagPanelState) -> list[Widg
     ]
 
 
+def library_rag_select_evidence_label(selected: bool) -> str:
+    """Return an evidence card's select-action label (TASK-34000.34 L-17).
+
+    Shared by the card builder and the controller's in-place selection
+    update, so a selection shown without remounting the cards reads exactly
+    as a freshly composed one.
+
+    Args:
+        selected: Whether the card's result is the selected evidence.
+
+    Returns:
+        "Selected evidence" on the selected card, else "Select evidence".
+    """
+    return "Selected evidence" if selected else "Select evidence"
+
+
+def library_rag_use_in_console_button(state: LibraryRagPanelState) -> Button:
+    """Return the inline Use in Console action that follows the selected card.
+
+    Shared by `library_rag_results_body_children` and the controller's
+    in-place selection update (TASK-34000.34 L-17), so both mount the same
+    button.
+
+    Args:
+        state: Current Library Search/RAG panel display state.
+
+    Returns:
+        The `#library-rag-use-selected-in-console` Button.
+    """
+    return Button(
+        state.use_in_console_action.label,
+        id="library-rag-use-selected-in-console",
+        classes="library-rag-console-action library-rag-center-console-action",
+        disabled=not state.use_in_console_action.enabled,
+        tooltip=state.use_in_console_action.tooltip,
+    )
+
+
 def library_rag_result_row_children(
     row: LibraryRagResultRow,
     index: int,
@@ -1129,7 +1167,7 @@ def library_rag_result_row_children(
         )
     actions.append(
         Button(
-            "Selected evidence" if selected else "Select evidence",
+            library_rag_select_evidence_label(selected),
             id=f"library-rag-select-result-{index}",
             classes="library-rag-result-action",
             tooltip="Select this evidence result for Console handoff.",
@@ -1140,6 +1178,10 @@ def library_rag_result_row_children(
         *card_children,
         id=f"library-rag-result-card-{index}",
         classes="library-rag-result-card",
+        # TASK-34000.34 L-17: the result this card shows. The in-place
+        # selection update reads it to confirm the mounted cards are still
+        # the current results before it touches them.
+        name=row.result_id,
     )
     # `Vertical.__init__` has no `can_focus` kwarg (only
     # `VerticalScroll`/`ScrollableContainer` accept it) -- set the instance
@@ -1220,18 +1262,7 @@ def library_rag_results_body_children(state: LibraryRagPanelState) -> list[Widge
                 library_rag_result_row_children(result, index, state.selected_result_id)
             )
             if result.result_id == state.selected_result_id:
-                children.append(
-                    Button(
-                        state.use_in_console_action.label,
-                        id="library-rag-use-selected-in-console",
-                        classes=(
-                            "library-rag-console-action "
-                            "library-rag-center-console-action"
-                        ),
-                        disabled=not state.use_in_console_action.enabled,
-                        tooltip=state.use_in_console_action.tooltip,
-                    )
-                )
+                children.append(library_rag_use_in_console_button(state))
         return children
     if state.retrieval_status == "searching":
         return note_children + [

@@ -382,6 +382,10 @@ from ...Widgets.Library import (
     results_heading_text,
     scope_toggle_label,
 )
+from ...Widgets.Library.library_search_rag_panel import (
+    library_rag_select_evidence_label,
+    library_rag_use_in_console_button,
+)
 from ..Views.RAGSearch.search_handoff import build_library_rag_console_live_work_payload
 from .canvas_sync import _sync_library_canvas
 from .library_rag_search_state import SEARCH_PREFIXED_STATE_FIELDS, LibraryRagSearchState
@@ -1145,7 +1149,80 @@ class LibraryRagSearchController:
         if result_index is None or result_index >= len(rows):
             return
         self._library_rag_selected_result_id = rows[result_index].result_id
+        # TASK-34000.34 L-17 (AC#4): show the selection in place. The full
+        # refresh remounted every card, so focus fell off the pressed control
+        # to the last Sources toggle (scrolling the panel up to it) and the
+        # next Enter flipped that source. It stays only as the fallback for a
+        # mounted card set that no longer matches the results.
+        if await self._apply_library_rag_selection_in_place():
+            return
         await self._refresh_search_rag_panel_state_widgets()
+
+    async def _apply_library_rag_selection_in_place(self) -> bool:
+        """Update the evidence cards for a new selection without remounting them.
+
+        TASK-34000.34 L-17 (AC#4). A selection changes three things on
+        screen: each card title's ``is-selected`` class, each card's select
+        label ("Selected evidence" on the chosen one), and where the single
+        ``#library-rag-use-selected-in-console`` button sits (right after the
+        selected card). This updates exactly those, under the same
+        ``panel_refresh_lock`` the full refresh holds, so the control the
+        user pressed is never removed: focus and the panel's scroll offset
+        stay where they were.
+
+        Returns:
+            ``True`` when the panel now shows the selection, or when no
+            Search panel is mounted (the next compose renders it from
+            state). ``False`` when the mounted cards are not the current
+            results (a newer outcome landed, or a rebuild is under way);
+            the caller then runs the full refresh.
+        """
+        if self._library_selected_row_id != LIBRARY_ROW_BROWSE_SEARCH or not self.query(
+            "#library-search-rag-panel"
+        ):
+            return True
+        async with self._library_rag_panel_refresh_lock:
+            panel_state = self._library_rag_panel_state()
+            try:
+                results = self.query_one("#library-rag-results", Vertical)
+            except (NoMatches, QueryError):
+                return False
+            cards = list(results.query_children(".library-rag-result-card"))
+            if (
+                not results.is_attached
+                or results._pruning
+                or len(cards) != len(panel_state.results)
+                or any(
+                    card.name != row.result_id
+                    for card, row in zip(cards, panel_state.results)
+                )
+            ):
+                return False
+            selected_card = None
+            for index, (card, row) in enumerate(zip(cards, panel_state.results)):
+                selected = row.result_id == panel_state.selected_result_id
+                try:
+                    title = card.query_one(f"#library-rag-result-{index}", Static)
+                    action = card.query_one(
+                        f"#library-rag-select-result-{index}", Button
+                    )
+                except (NoMatches, QueryError):
+                    return False
+                title.set_class(selected, "is-selected")
+                action.label = library_rag_select_evidence_label(selected)
+                if selected and selected_card is None:
+                    selected_card = card
+            for stale in list(
+                results.query_children("#library-rag-use-selected-in-console")
+            ):
+                await stale.remove()
+            # TASK-41711: the exit fence.
+            if selected_card is not None and results.is_attached and not results._pruning:
+                await results.mount(
+                    library_rag_use_in_console_button(panel_state),
+                    after=selected_card,
+                )
+            return True
 
     @on(Button.Pressed, ".library-rag-result-open")
     async def open_library_rag_result(self, event: Button.Pressed) -> None:
