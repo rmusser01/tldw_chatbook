@@ -1816,15 +1816,22 @@ def _normalize_legacy_provider_api_key(
             `"anthropic_api_key"`.
         env_var: The conventional environment variable, e.g.
             `"ANTHROPIC_API_KEY"`.
-        bridged_from_legacy: When given, `provider_key` is added to it if
-            the TOML-sourced fallback filled the table (TASK-33001.15).
+        bridged_from_legacy: When given, the name of the table the
+            TOML-sourced fallback filled is added to it (TASK-33001.15).
 
     Returns:
         The normalized credential (feeds the legacy `<provider>_api` dict
         built just below each call site), or `None` when no source
         resolves one.
     """
-    provider_table = api_settings_section.get(provider_key)
+    # TASK-2523: the table readiness reads -- `provider_settings_for_key`'s
+    # first normalized match, the branch all nine bridged providers take -- so
+    # `[api_settings.OpenAI]` is read and filled, not shadowed by a lowercase copy.
+    table_name = next(
+        (name for name in api_settings_section if normalize_provider_config_key(name) == provider_key),
+        provider_key,
+    )
+    provider_table = api_settings_section.get(table_name)
     # EVERY source goes through `resolve_provider_api_key` -- the same
     # function `get_provider_readiness` runs each of its own candidates
     # through -- and what this function returns is that resolved (stripped,
@@ -1873,10 +1880,10 @@ def _normalize_legacy_provider_api_key(
     if legacy_value:
         if not isinstance(provider_table, dict):
             provider_table = {}
-            api_settings_section[provider_key] = provider_table
+            api_settings_section[table_name] = provider_table
         provider_table["api_key"] = legacy_value
         if bridged_from_legacy is not None:
-            bridged_from_legacy.add(provider_key)
+            bridged_from_legacy.add(table_name)
         return legacy_value
 
     return None
