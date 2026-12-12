@@ -16,6 +16,7 @@ from textual.screen import ModalScreen
 from textual.widgets import Button, Input, Select, Static, TextArea
 
 from ...Research_Workspace import ResearchWorkspaceController
+from ...Research_Workspace.studio_deck import DeckMedia
 from ...Research_Workspace.studio_drafts import (
     KIND_LABELS,
     MAX_DRAFT_SOURCES,
@@ -32,13 +33,14 @@ from ...Utils.input_validation import strict_json_loads
 from ...Widgets.confirmation_dialog import ConfirmationDialog
 from ...Widgets.modal_dismissal import SafeModalDismissMixin
 from ...Workspaces.research_studio import ResearchStudioStore, StudioArtifact
+from .studio_slide_media import MediaChoice, SlideMedia
 
 
 OUTPUT_LABELS = {**FILE_LABELS, **KIND_LABELS}
 
 
 class StudioEditor(SafeModalDismissMixin, ModalScreen[str | None]):
-    """Save to the workspace captured on open. Cancel leaves the store alone."""
+    """Keep drafts in the captured workspace. Slide media commits independently."""
 
     BINDINGS = [Binding("escape", "request_safe_cancel", "Cancel", show=False)]
     SAFE_MODAL_CONTENT = "#research-studio-editor"
@@ -54,6 +56,15 @@ class StudioEditor(SafeModalDismissMixin, ModalScreen[str | None]):
         self._capture = controller.capture_request()
         self._store = store
         self._saved = saved
+        self._media = (
+            SlideMedia()
+            if saved
+            and saved.artifact_type == "slides"
+            and saved.file
+            and saved.file["mime_type"] == "application/json"
+            else None
+        )
+        self._media_result: str | None = None
         self._source_ids = saved.source_ids if saved else ()
         self._metadata = saved.metadata if saved else {}
         self._data = saved.data if saved else {}
@@ -100,7 +111,7 @@ class StudioEditor(SafeModalDismissMixin, ModalScreen[str | None]):
                     title,
                     placeholder="Output title",
                     id="research-studio-title",
-                    classes="form-input",
+                    classes="settings-compact-input" if self._media else "form-input",
                     max_length=1024,
                 )
                 with Vertical(id="research-studio-file", classes="h-auto"):
@@ -108,16 +119,31 @@ class StudioEditor(SafeModalDismissMixin, ModalScreen[str | None]):
                     if saved and saved.file:
                         yield Static(
                             f"{saved.file['display_name']} · {saved.file['size_bytes']:,} bytes",
+                            id="research-studio-file-info",
                             markup=False,
                         )
-                        yield Input(
-                            placeholder="Folder for a copy (absolute path)",
-                            id="research-studio-folder",
-                            classes="form-input",
-                        )
-                        yield Button(
-                            "Save a copy", id="research-studio-export", compact=True
-                        )
+                        if self._media:
+                            with Horizontal(classes="research-studio-toolbar h-1"):
+                                yield Input(
+                                    placeholder="Folder for copies (absolute path)",
+                                    id="research-studio-folder",
+                                    classes="settings-compact-input",
+                                )
+                                yield Button(
+                                    "Save deck copy",
+                                    id="research-studio-export",
+                                    compact=True,
+                                )
+                            yield self._media
+                        else:
+                            yield Input(
+                                placeholder="Folder for a copy (absolute path)",
+                                id="research-studio-folder",
+                                classes="form-input",
+                            )
+                            yield Button(
+                                "Save a copy", id="research-studio-export", compact=True
+                            )
                     yield Input(
                         placeholder="Replacement file path (optional)"
                         if saved
@@ -148,6 +174,9 @@ class StudioEditor(SafeModalDismissMixin, ModalScreen[str | None]):
     def on_mount(self) -> None:
         self.query_one("#research-studio-study").display = bool(self._initial[2])
         self._show_format()
+        if self._media and self._saved:
+            self._set_busy(True, "Reading slide media…")
+            self._load_media(self._saved)
 
     @on(Select.Changed, "#research-studio-kind")
     def _show_format(self) -> None:
@@ -172,30 +201,46 @@ class StudioEditor(SafeModalDismissMixin, ModalScreen[str | None]):
         )
 
     @on(Button.Pressed, "#research-studio-export")
-    def export(self) -> None:
+    @on(Button.Pressed, "#research-studio-media-export")
+    def export(self, event: Button.Pressed) -> None:
         if self._busy or not self._saved or not self._saved.file or not self._current():
             return
+        selected = None
+        if event.button.id == "research-studio-media-export":
+            selected = self._media.selected if self._media else None
+            if selected is None:
+                return
         folder = self.query_one("#research-studio-folder", Input).value
         if not folder.strip():
             self._set_busy(False, "Enter a destination folder for the saved file.")
+            self.query_one("#research-studio-folder").focus()
             return
         self._set_busy(True, "Saving a copy…")
-        self._export(folder, self._saved)
+        self._export(folder, self._saved, selected)
 
     @work(group="studio-export", exclusive=True)
-    async def _export(self, folder: str, saved: StudioArtifact) -> None:
+    async def _export(
+        self, folder: str, saved: StudioArtifact, selected: MediaChoice | None
+    ) -> None:
         if not self._current() or not saved.file:
             return
+        workspace_id = self._capture.ref.workspace_id
         try:
-            data = await asyncio.to_thread(
-                self._store.read_file,
-                self._capture.ref.workspace_id,
-                saved.id,
-                expected_version=saved.version,
-            )
+            if selected:
+                slide, index, name = selected
+                deck = DeckMedia(self._store, workspace_id, saved)
+                data = await asyncio.to_thread(deck.read, slide, index)
+            else:
+                name = saved.file["display_name"]
+                data = await asyncio.to_thread(
+                    self._store.read_file,
+                    workspace_id,
+                    saved.id,
+                    expected_version=saved.version,
+                )
             if not self._current():
                 return
-            await asyncio.to_thread(save_copy, folder, saved.file["display_name"], data)
+            await asyncio.to_thread(save_copy, folder, name, data)
             message = "Saved a copy in the selected folder."
         except FileExistsError:
             message = "File already exists. Choose another folder."
@@ -203,6 +248,111 @@ class StudioEditor(SafeModalDismissMixin, ModalScreen[str | None]):
             message = "Check the folder and reopen the latest Studio version."
         if self._current():
             self._set_busy(False, message)
+
+    @work(group="studio-media-load", exclusive=True)
+    async def _load_media(self, saved: StudioArtifact) -> None:
+        if not self._media or not self._current():
+            return
+        try:
+            deck = DeckMedia(self._store, self._capture.ref.workspace_id, saved)
+            slides = await asyncio.to_thread(deck.slides)
+        except (ValueError, OSError, sqlite3.Error, RuntimeError):
+            if self._current():
+                self._media.disabled = True
+                self._set_busy(
+                    False,
+                    "Could not read slide media. Reopen the latest Studio version.",
+                )
+            return
+        if self._current():
+            self._media.show_slides(slides)
+            self._set_busy(False, "Slide media saved." if self._media_result else "")
+
+    @on(Button.Pressed, "#research-studio-media-link")
+    @on(Button.Pressed, "#research-studio-media-remove")
+    def edit_media(self, event: Button.Pressed) -> None:
+        """Capture the target before confirmation. Keep all unsaved text in the editor."""
+        if self._busy or not self._media or not self._saved or not self._current():
+            return
+        if self.query_one("#research-studio-import", Input).value:
+            self._set_busy(
+                False, "Save or clear the replacement deck before editing media."
+            )
+            return
+        slide, saved = self._media.slide, self._saved
+        if slide is None:
+            return
+        if event.button.id == "research-studio-media-link":
+            path = self._media.path.value
+            if not path.strip():
+                self._set_busy(False, "Enter an image or narration file path.")
+                self._media.path.focus()
+                return
+            self._set_busy(True, "Linking slide media…")
+            self._write_media(saved, slide, path=path)
+            return
+        item = self._media.selected
+        if not item:
+            return
+
+        def confirmed(accepted: bool | None) -> None:
+            if accepted and not self._busy and self._current():
+                self._set_busy(True, "Unlinking slide media…")
+                self._write_media(saved, slide, remove=item.media_index)
+
+        self.app.push_screen(
+            ConfirmationDialog(
+                f"Unlink from slide {slide + 1}?",
+                f"Remove {item.name} from this slide and save the presentation?",
+                confirm_label="Unlink",
+            ),
+            callback=confirmed,
+        )
+
+    @work(group="studio-media-write", exclusive=True)
+    async def _write_media(
+        self,
+        saved: StudioArtifact,
+        slide: int,
+        *,
+        path: str = "",
+        remove: int | None = None,
+    ) -> None:
+        if not self._current():
+            return
+        try:
+            deck = DeckMedia(self._store, self._capture.ref.workspace_id, saved)
+            if remove is not None:
+                updated = await asyncio.to_thread(deck.remove, slide, remove)
+            else:
+                file = await asyncio.to_thread(read_import, path, slide_media=True)
+                if not self._current():
+                    return
+                updated = await asyncio.to_thread(deck.link, slide, **file)
+        except (ValueError, OSError, sqlite3.Error, RuntimeError):
+            if self._current():
+                self._set_busy(
+                    False,
+                    "Could not unlink media. Reopen the latest Studio version."
+                    if remove is not None
+                    else "Check the file (5 MiB image, 50 MiB audio) or reopen the latest Studio version.",
+                )
+            return
+        if self._current():
+            self._media_committed(updated, path)
+
+    def _media_committed(self, saved: StudioArtifact, path: str) -> None:
+        """Pin subsequent actions to the new revision without reloading draft fields."""
+        self._saved = saved
+        self._media_result = saved.id
+        if self._media and self._media.path.value == path:
+            self._media.path.value = ""
+        if saved.file:
+            self.query_one("#research-studio-file-info", Static).update(
+                f"{saved.file['display_name']} · {saved.file['size_bytes']:,} bytes"
+            )
+        self.query_one("#research-studio-cancel", Button).label = "Close"
+        self._load_media(saved)
 
     def _sources(self) -> str:
         if not self._source_ids:
@@ -293,6 +443,12 @@ class StudioEditor(SafeModalDismissMixin, ModalScreen[str | None]):
     @on(Button.Pressed, "#research-studio-save")
     def save(self) -> None:
         if self._busy or not self._current():
+            return
+        if self._media and self._media.path.value:
+            self._set_busy(
+                False, "Link the media file or clear its path before saving."
+            )
+            self._media.path.focus()
             return
         title, content, data_text = self._fields()
         kind = str(self.query_one("#research-studio-kind", Select).value)
@@ -416,17 +572,20 @@ class StudioEditor(SafeModalDismissMixin, ModalScreen[str | None]):
         if (
             self._fields() == self._initial
             and not self.query_one("#research-studio-import", Input).value
+            and not (self._media and self._media.path.value)
         ):
-            self.dismiss_safe_once(None)
+            self.dismiss_safe_once(self._media_result)
             return
         self.app.push_screen(
             ConfirmationDialog(
                 "Discard unsaved changes?",
-                "Your edits will be lost.",
+                "Unsaved edits will be lost. Saved media changes will remain."
+                if self._media_result
+                else "Your edits will be lost.",
                 confirm_label="Discard",
                 cancel_label="Keep editing",
             ),
             callback=lambda accepted: (
-                self.dismiss_safe_once(None) if accepted else None
+                self.dismiss_safe_once(self._media_result) if accepted else None
             ),
         )
