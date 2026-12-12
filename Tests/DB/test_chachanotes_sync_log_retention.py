@@ -40,6 +40,7 @@ import pytest
 from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB, CharactersRAGDBError
 from tldw_chatbook.Sync_Interop.hashing import canonical_payload_hash
 from tldw_chatbook.Sync_Interop.chat_sync_source import CharactersRAGDBChatSyncSource
+from tldw_chatbook.DB.transaction_observer import semantic_coordinator_for
 
 
 @pytest.fixture()
@@ -177,8 +178,17 @@ def test_hard_deleting_a_message_removes_its_body_from_sync_log(db: CharactersRA
             "content": f"hard {needle}",
         }
     )
-    with db.transaction() as conn:
-        conn.execute("DELETE FROM messages WHERE id = ?", (message_id,))
+    assert _sync_log_hits(db, needle)
+    # Since v57 a raw DELETE of a message with a live semantic revision is
+    # refused; the coordinator is the product's delete route, and its own
+    # DELETE fires the purge trigger.
+    with db.transaction(immediate=True) as cursor:
+        semantic_coordinator_for(db).mutate_message(
+            cursor,
+            message_id=message_id,
+            creation_reason="hard_delete",
+            hard_delete=True,
+        )
 
     assert _sync_log_hits(db, needle) == []
     assert _entries(db, "messages", message_id) == []
@@ -194,8 +204,16 @@ def test_hard_deleting_a_conversation_cascades_the_purge_to_its_messages(
     recursive_triggers`` is 0 here and governs recursion, not this). Without
     that, a hard conversation delete would leave every message body in
     ``sync_log`` with no row left to reach it from.
+
+    Since v57 a message with a live semantic revision (every add_message row)
+    may only leave through the semantic coordinator, so a raw conversation
+    delete is refused while one remains. The cascade still governs a message
+    with no revision, the shape a pre-v56 row keeps after an upgrade, so it is
+    shown on such a row. The tracked message leaves first, as Canvas's
+    hard_purge_conversation does.
     """
     needle = _needle()
+    legacy_needle = _needle()
     conversation_id = db.add_conversation({"title": "cascade", "character_id": 1})
     message_id = db.add_message(
         {
@@ -204,15 +222,42 @@ def test_hard_deleting_a_conversation_cascades_the_purge_to_its_messages(
             "content": f"cascade {needle}",
         }
     )
-    with db.transaction() as conn:
-        conn.execute("DELETE FROM conversations WHERE id = ?", (conversation_id,))
+    legacy_id = str(uuid.uuid4())
+    now = db._get_current_utc_timestamp_iso()
+    with db.transaction(immediate=True) as cursor:
+        cursor.execute(
+            "INSERT INTO messages(id, conversation_id, sender, content, "
+            "timestamp, last_modified, client_id, version, deleted, role) "
+            "VALUES (?, ?, 'user', ?, ?, ?, ?, 1, 0, 'user')",
+            (
+                legacy_id,
+                conversation_id,
+                f"legacy {legacy_needle}",
+                now,
+                now,
+                db.client_id,
+            ),
+        )
+    assert _sync_log_hits(db, legacy_needle)
 
-    assert (
-        db.execute_query(
-            "SELECT COUNT(*) FROM messages WHERE id = ?", (message_id,)
-        ).fetchone()[0]
-        == 0
-    )
+    with db.transaction(immediate=True) as cursor:
+        semantic_coordinator_for(db).mutate_message(
+            cursor,
+            message_id=message_id,
+            creation_reason="hard_delete",
+            hard_delete=True,
+        )
+        cursor.execute("DELETE FROM conversations WHERE id = ?", (conversation_id,))
+
+    for gone in (message_id, legacy_id):
+        assert (
+            db.execute_query(
+                "SELECT COUNT(*) FROM messages WHERE id = ?", (gone,)
+            ).fetchone()[0]
+            == 0
+        )
+    # The legacy row left by the cascade alone, so its purge is the cascade's.
+    assert _sync_log_hits(db, legacy_needle) == []
     assert _sync_log_hits(db, needle) == []
 
 
