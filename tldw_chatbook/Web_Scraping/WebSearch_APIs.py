@@ -275,9 +275,9 @@ def initialize_config() -> dict[str, dict[str, Any]]:
     for backend in BACKENDS:
         search_engines.update(resolve_backend_fields(backend, raw))
     # TASK-34100.4.1: `resolve_backend_fields` already reads a still-encrypted
-    # BACKENDS key as absent; this pass covers every other key here (e.g.
-    # `brave_search_ai_api_key`, the `load_settings` projections), so no
-    # engine can send `enc:` ciphertext as its credential.
+    # BACKENDS key as absent (projections of those keys are replaced above);
+    # this pass covers keys outside BACKENDS, of which an engine sends only
+    # `brave_search_ai_api_key`, so no engine can send `enc:` ciphertext.
     for key, value in search_engines.items():
         if is_encrypted_config_value(value):
             search_engines[key] = ""

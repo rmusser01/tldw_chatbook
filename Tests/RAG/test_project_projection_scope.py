@@ -587,9 +587,33 @@ def test_still_encrypted_embedding_key_is_never_sent_to_a_local_endpoint(
     assert target.config["api_key"] is None
 
 
+def test_target_screens_a_still_encrypted_key_the_validator_did_not_see(
+    monkeypatch,
+):
+    # Review r1 (F3): `OpenAICfg._default_api_key` now also reads `enc:` as
+    # absent, so the pins above stay green with `_target`'s own screen gone.
+    # `model_copy(update=...)` skips validation, so only `_target` can screen
+    # this one.
+    from tldw_chatbook.Workspaces.project_index import semantic
+
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    spec, destination = _stranded_embedding_spec(
+        monkeypatch, base_url="http://127.0.0.1:17777/v1"
+    )
+    unvalidated = spec.model_copy(update={"api_key": _STRANDED_EMBEDDING_KEY})
+    assert unvalidated.api_key == _STRANDED_EMBEDDING_KEY
+
+    target = semantic._target(unvalidated, destination)
+
+    assert target.api_key is None
+    assert target.config["api_key"] is None
+
+
 def test_environment_embedding_key_wins_over_a_still_encrypted_saved_key(
     monkeypatch,
 ):
+    # Precedence pin, not a ciphertext guard: `_target` reads OPENAI_API_KEY
+    # first, so this passes with every screen removed.
     from tldw_chatbook.Workspaces.project_index import semantic
 
     monkeypatch.setenv("OPENAI_API_KEY", "env-embedding-key")
