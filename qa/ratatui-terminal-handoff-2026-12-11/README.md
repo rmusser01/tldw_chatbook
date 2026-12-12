@@ -10,7 +10,10 @@ Answer on Windows: yes, if the held `App.suspend()` is guarded (see
 The real application kept a streamed reply and a pending approval going while
 hidden ([below](#the-full-application-with-a-live-turn)). The same turn with
 no terminal UI at all cost about a sixth of the CPU it cost on screen
-([the floor](#the-same-turn-with-no-terminal-ui)).
+([the floor](#the-same-turn-with-no-terminal-ui)). During a hidden reply over
+half of the UI thread's time went to the Console screen's own 0.2 s sync,
+which runs whether or not the screen is shown
+([the profile](#where-the-hidden-applications-cpu-goes)).
 
 Environment: Windows 10 19045, Python 3.12.10, Textual 8.2.8, Rust 1.100.1,
 ratatui 0.30.2, crossterm 0.29.0, driven through a pseudo-terminal
@@ -180,11 +183,11 @@ What this adds:
 - **That 6 is not exchange capture.** The mobile engine keeps no trace store,
   which was the largest known difference in host work, so the hidden run was
   repeated with capture off. It used no less.
-- **Where the 6 goes was not profiled.** Candidates: widget updates and
-  layout with painting held back; Console work the mobile posture leaves out
-  (it offered `calculator` and `get_current_datetime` but not `ask_user`, and
-  it dispatches no project instructions); and the spike's own 20 Hz beat,
-  which is inside the idle figure of about 1.
+- **Where the 6 goes** is in
+  [the next section](#where-the-hidden-applications-cpu-goes). The mobile
+  posture also leaves some Console work out: it offered `calculator` and
+  `get_current_datetime` but not `ask_user`, and it dispatches no project
+  instructions.
 - **This is a floor for the host, not a figure for a client.** A ratatui
   client adds its own drawing and the protocol between the two; neither was
   measured.
@@ -194,10 +197,106 @@ What this adds:
   delta events for the 20 s reply): its pump polls. A terminal client that
   wants each word as it arrives needs a different feed.
 
+## Where the hidden application's CPU goes
+
+The floor left about 6 CPU-seconds a turn that the hidden Textual application
+spends and the headless engine does not. Two more sets of runs split them.
+`--phases` records the CPU time of the process and of each of its threads for
+three stretches of the turn: typing, send and reply. `--py-spy` also samples
+every thread's stack 100 times a second for 18 s of the reply (py-spy 0.4.4). Same turn, same
+stand-in, a new private profile per run; the machine was at 58 to 79% CPU.
+
+### CPU by stretch and thread
+
+CPU-seconds, one figure per run, nothing attached to the process
+(`phases-floor-1` and `-2`, `phases-hidden-1` and `-2`, `phases-visible-1` and
+`-2`):
+
+| Stretch of the turn | No terminal UI | Textual hidden | Textual on screen |
+| --- | --- | --- | --- |
+| Typing the 17-character prompt, 0.7 s | none | 0.5, 0.3 | 2.2, 0.5 |
+| Send, until the request is at the provider | 1.2, 0.9 | 1.6, 2.0 | 2.4, 2.3 |
+| The 20 s reply, UI thread | 0.02, 0.08 | 4.7, 5.7 | 9.5, 8.7 |
+| The 20 s reply, all other threads | 2.0, 1.7 | 1.3, 2.4 | 2.0, 2.0 |
+
+Counting the py-spy runs too, the UI thread used 4.3 to 5.7 CPU-seconds
+during a hidden reply (5 runs) and 7.6 to 9.5 on screen (4 runs). The other
+threads together used 1.3 to 2.4 in every arm. The typing and the send were on
+screen in every Textual run. In one run the typing had 0.7 on each of two
+other threads, which these runs do not name.
+
+### What the UI thread ran during the reply
+
+From the py-spy samples, scaled to the UI thread's CPU time; CPU-seconds, one
+figure per run:
+
+| Work on the UI thread | Hidden (`pyspy-hidden-1`, `-3`, `-2`) | On screen (`pyspy-visible-1`, `-2`) |
+| --- | --- | --- |
+| Console run poll: a full Console sync every 0.2 s | 2.3, 2.9, 4.0 | 2.3, 2.5 |
+| Screen update timer: arrange the widget tree, render what changed | none | 3.5, 3.4 |
+| Message handlers | 0.7, 0.5, 0.8 | 0.6, 0.5 |
+| Other timers | 0.3, 0.2, 0.2 | 0.3, 0.3 |
+| Wake-ups from other threads | 0.3, 0.3, 0.1 | 0.2, 0.4 |
+| The spike's own 20 Hz beat and its log | 0.1, 0.2, 0.1 | 0.2, 0.3 |
+| Everything else | 0.6, 0.5, 0.4 | 0.5, 0.4 |
+| UI thread, total | 4.3, 4.5, 5.7 | 7.6, 7.6 |
+
+`pyspy-hidden-2` used py-spy's other mode, which records only the thread that
+holds the interpreter lock, as a check on the method.
+
+- **Over half of the hidden UI thread's time is the Console screen's own
+  sync** (54, 64 and 71%). While run work is live, `ChatScreen` calls
+  `_sync_native_console_chat_ui` from a 0.2 s timer
+  (`_start_console_transcript_sync_timer`), and the timer stops itself once
+  the run has settled. Each tick is a full pass: the transcript (0.6 to 1.4
+  CPU-seconds a reply), the checked projections of the rails and controls
+  (0.5 to 1.2; they already skip ticks where nothing they read moved), and
+  smaller parts for readiness, rail visibility, workspace and character
+  context and session tabs. At five ticks a second that is roughly 25 to
+  40 ms of CPU a tick; the ticks were not counted.
+- **The poll runs whether or not the screen can be seen.** It cost about as
+  much on screen (2.3 and 2.5) as hidden.
+- **What hiding removes is Textual's screen update.** On screen it took 3.4
+  to 3.5 CPU-seconds: arranging the widget tree 1.4 to 1.8 and rendering the
+  changed regions 1.3 to 1.8. The thread that writes to the terminal used
+  under 0.1. Hidden, that timer was in no sample.
+- **Counting tokens for the rate chip is small:** 0.03 to 0.13 CPU-seconds a
+  reply.
+- **The other threads cost about the same with or without a UI,** but not
+  on the same work. In the headless engine about nine tenths of the provider
+  thread's time (1.4 of 1.6 and 1.6 of 1.8 CPU-seconds) was the guard in
+  `LLM_Calls/recovery_review.py`, which checks storage admission by file
+  stats on every chunk. In the full application the same guard took 0.3 to
+  0.5 (5 runs); why it differs was not looked into. It is a protection, and
+  nothing here says it can go.
+- **So the 6 CPU-seconds are** 4.3 to 5.7 on the UI thread during the reply,
+  about 1 more for the send (1.6 to 2.3 against the headless 0.9 to 1.2),
+  0.3 to 0.6 for the typing, and 0.2 to 0.3 between those stretches, where
+  the hide is.
+
+About the method:
+
+- **py-spy holds the process still while it reads about sixty threads.** In
+  `pyspy-hidden-1` the app's 50 ms beat ran 330 times instead of 400, and
+  two runs logged a stalled event loop. The turn's CPU stayed in the range
+  of the runs with nothing attached, toward its top (9.3 to 10.4 CPU-seconds
+  hidden against 7.6 to 10.7). The figures above are therefore shares scaled
+  to the operating system's CPU time per thread, not timings.
+- **A sampler thread inside the process was tried first and dropped.** With
+  the default 5 ms switch interval it saw half of the UI thread's CPU time,
+  because it only gets the interpreter lock where that thread gives it up.
+  With the interval at 0.2 ms the application used three times the CPU (28.6
+  and 36.9 CPU-seconds for the hidden and the on-screen turn). Those runs
+  were not kept.
+- Two to five runs a column, one Windows machine, a stand-in provider.
+
 ## Not tested
 
-- What a ratatui client adds on top of the headless engine, and where the
-  hidden application's CPU goes.
+- What a ratatui client adds on top of the headless engine.
+- A hidden run with the Console poll paused. That poll is the only thing
+  that repaints a live turn, its last rows included, and it keeps the tab
+  marks and the Agent rail current, so a paused poll owes a full sync when
+  the screen comes back.
 - A real provider, more than one tool call in a turn, several chats or agents
   at once, voice, and a hide longer than 30 s during a turn.
 - A finite approval timeout. The default (`[mcp] approval_timeout_seconds = 0`)
@@ -226,6 +325,8 @@ What this adds:
 | `child_full.py` | The real application in a private profile, with the mixin added. |
 | `child_headless.py` | The app's own Console engine (`MobileChatService`) in a private profile, with no Textual application. Takes `send` and `quit` on stdin. |
 | `floor_turn.py` | Drives `child_headless.py` through the same two turns and measures them. No pseudo-terminal. |
+| `profile_window.py` | CPU per thread for a stretch of a run, and py-spy for the stacks. Used by `live_turn.py` and `floor_turn.py`. |
+| `stack_summary.py` | Turns a profiled run into CPU-seconds per kind of work. Wrote `results/profile-*.json`. |
 | `stub_provider.py` | Loopback stand-in for a llama.cpp server: a paced streamed reply, or one tool call. Logs every request. |
 | `live_turn.py` | Drives `child_full.py` through a streamed turn or an approval, on top of `harness_conpty.py`. |
 | `collect_live.py` | Copies a live run's summary into `results/` without local paths. |
@@ -284,7 +385,10 @@ C:\path\to\hvenv\Scripts\python.exe qa\ratatui-terminal-handoff-2026-12-11\live_
 - Use a new profile directory for each run, and delete it afterwards. Nothing
   leaves the machine: the provider stand-in listens on 127.0.0.1 only.
 
-The floor needs only `psutil` in the harness interpreter:
+The floor needs only `psutil` in the harness interpreter. `--phases` on
+either driver adds CPU per stretch and thread; `--py-spy <path to py-spy.exe>`
+also samples stacks during the reply (`uv pip install py-spy` in the harness
+environment), and `stack_summary.py <run folder>` reads the result:
 
 ```powershell
 C:\path\to\hvenv\Scripts\python.exe qa\ratatui-terminal-handoff-2026-12-11\floor_turn.py --python .venv\Scripts\python.exe --profile C:\path\to\private\profile --out C:\path\to\runs --label floor-1

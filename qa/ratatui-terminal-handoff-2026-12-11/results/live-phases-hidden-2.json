@@ -1,0 +1,209 @@
+{
+  "label": "phases-hidden-2",
+  "scenario": "stream",
+  "guard": "both",
+  "quit_mode": "resume",
+  "child": "full-app",
+  "boot_to_shell_ms": 43186.4,
+  "hello": {
+    "boot_ms": 42856.6001,
+    "guard": "both",
+    "quit_mode": "resume",
+    "textual": "8.2.8",
+    "driver": "WindowsResizeDriver/WindowsDriver",
+    "app": "HandoffTldwCli",
+    "pid": 12948
+  },
+  "shell": "ratatui",
+  "console_modes": {
+    "orig_in": 503,
+    "orig_out": 7,
+    "raw_in": 152,
+    "raw_out": 7
+  },
+  "machine_cpu_percent_at_boot": 64.3,
+  "first_show": {
+    "internal_ms": 3625.6476,
+    "resume_ms": 3431.2162,
+    "observed_ms": 3464.0,
+    "size": [
+      120,
+      40
+    ]
+  },
+  "warmup_send": {
+    "enter_to_request_ms": 5215.4,
+    "stream": true,
+    "tools": [],
+    "messages": 2
+  },
+  "warmup_done_to_last_line_ms": 1863.6,
+  "send": {
+    "enter_to_request_ms": 1974.7,
+    "stream": true,
+    "tools": [
+      "calculator",
+      "get_current_datetime",
+      "ask_user"
+    ],
+    "messages": 4
+  },
+  "hidden_until_stream_end": {
+    "records": 82,
+    "seconds": 20.35,
+    "ticks": 405,
+    "max_report_gap_ms": 352.2,
+    "writes_held_back": 0,
+    "after_refresh_callbacks": 405,
+    "rss_mb": 480.9
+  },
+  "profile": {
+    "type": {
+      "phase": "type",
+      "seconds": 0.71,
+      "cpu_seconds": 0.27,
+      "threads": {
+        "45136": 0.219,
+        "34860": 0.031,
+        "50308": 0.031,
+        "16396": 0.016
+      }
+    },
+    "send": {
+      "phase": "send",
+      "seconds": 2.0,
+      "cpu_seconds": 2.02,
+      "threads": {
+        "45136": 1.062,
+        "50612": 0.406,
+        "34860": 0.359,
+        "42284": 0.062,
+        "41080": 0.047,
+        "59032": 0.031,
+        "50308": 0.031,
+        "55880": 0.016,
+        "28136": 0.016
+      }
+    },
+    "stream": {
+      "phase": "stream",
+      "seconds": 20.37,
+      "cpu_seconds": 8.12,
+      "threads": {
+        "45136": 5.688,
+        "41080": 0.766,
+        "17672": 0.391,
+        "52580": 0.25,
+        "28136": 0.188,
+        "42284": 0.172,
+        "13712": 0.156,
+        "50612": 0.109,
+        "57900": 0.109,
+        "19964": 0.078,
+        "12524": 0.062,
+        "43944": 0.062,
+        "36760": 0.047,
+        "34860": 0.031,
+        "57544": 0.031,
+        "50308": 0.016,
+        "39604": 0.016,
+        "12244": 0.016,
+        "48264": 0.016,
+        "16332": 0.016
+      }
+    }
+  },
+  "main_thread": 45136,
+  "stream": {
+    "provider_seconds": 20.71,
+    "words": 400,
+    "app_cpu_seconds": 10.7,
+    "machine_cpu_percent": 77.7,
+    "app_window": {
+      "records": 82,
+      "seconds": 20.35,
+      "ticks": 405,
+      "max_report_gap_ms": 352.2,
+      "writes_held_back": 0,
+      "after_refresh_callbacks": 405,
+      "rss_mb": 480.9
+    }
+  },
+  "cycles": [
+    {
+      "hide": {
+        "internal_ms": 113.4343,
+        "suspend_ms": 108.8622,
+        "observed_ms": 121.7445
+      }
+    }
+  ],
+  "hidden_when_stream_ended": true,
+  "handoffs_during_stream": {
+    "to_shell_ms": {
+      "n": 1,
+      "median_ms": 121.7,
+      "p95_ms": 121.7,
+      "max_ms": 121.7,
+      "min_ms": 121.7
+    },
+    "to_app_ms": null
+  },
+  "hidden_after_stream_end": {
+    "records": 11,
+    "seconds": 2.78,
+    "ticks": 50,
+    "max_report_gap_ms": 399.0,
+    "writes_held_back": 0,
+    "after_refresh_callbacks": 50,
+    "rss_mb": 494.3
+  },
+  "show_after_stream_end": {
+    "internal_ms": 105.6813,
+    "resume_ms": 105.7314,
+    "observed_ms": 100.6,
+    "size": [
+      120,
+      40
+    ]
+  },
+  "return_to_last_line_ms": 270.9,
+  "final_screen": {
+    "last_word": true,
+    "last_line": true,
+    "still_says_streaming": false
+  },
+  "hide_before_quit": {
+    "internal_ms": 127.4174,
+    "suspend_ms": 110.2526,
+    "observed_ms": 131.7141
+  },
+  "exit": {
+    "shell_alive_after": false,
+    "shell_exit_status": 0,
+    "shell_code_logged": 0,
+    "child_code": 0,
+    "modes_after_child_exit": [
+      152,
+      7
+    ],
+    "final_modes": [
+      503,
+      7
+    ],
+    "final_modes_equal_original": true,
+    "child_exit_logged": true,
+    "child_process_left_running": false
+  },
+  "saved": {
+    "messages": 4,
+    "replies_with_last_line": 2,
+    "longest_reply_chars": 1909,
+    "reply_has_needle": true,
+    "notes": []
+  },
+  "bytes_out": 266694,
+  "pyte_feed_errors": 0,
+  "shell_ticks_stopped_records": 1,
+  "shell_max_tick_gap_ms": 2368.2109
+}

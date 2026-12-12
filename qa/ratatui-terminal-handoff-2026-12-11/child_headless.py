@@ -48,7 +48,8 @@ def log(**record: object) -> None:
 import private_profile
 
 private_profile.enter(args.profile)
-log(kind="start", pid=os.getpid(), app="headless")
+log(kind="start", pid=os.getpid(), app="headless",
+    main_thread=threading.main_thread().native_id)
 
 # Importing the package admits startup (ADR-126), as the served entry does.
 import tldw_chatbook.Web_Server  # noqa: F401
