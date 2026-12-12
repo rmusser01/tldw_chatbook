@@ -25,6 +25,7 @@ from pathlib import Path
 import psutil
 
 from harness_conpty import SPIKE, Harness, StepFailed, load, summarize
+from profile_window import ProfileWindows
 
 SENTINEL = "STREAM-END-7F3A"
 KEYS = {"enter": "\r", "tab": "\t", "alt+a": "\x1ba"}
@@ -40,6 +41,8 @@ class LiveHarness(Harness):
                 path.unlink()
         self.stub: subprocess.Popen | None = None
         self.shots: list[dict] = []
+        self.windows = (ProfileWindows(self.dir, args.py_spy, args.py_spy_mode)
+                        if args.phases or args.py_spy else None)
 
     # -- provider stand-in
     def start_provider(self) -> str:
@@ -187,12 +190,14 @@ class LiveHarness(Harness):
         self.wait(lambda: needle in self.screen_text(), timeout, what)
         return self.screen_text()
 
-    def send_prompt(self, text: str) -> dict:
+    def send_prompt(self, text: str, before_enter=None) -> dict:
         """Type a prompt, press Enter, and wait until the provider has the request."""
         before = len(self.provider("post"))
         self.type(text, pace=0.01)
         time.sleep(0.5)
         self.shot("typed")
+        if before_enter is not None:
+            before_enter()
         sent = time.time_ns()
         self.type("\r", pace=0)
         post = self.wait(lambda: len(self.provider("post")) > before
@@ -245,7 +250,19 @@ class LiveHarness(Harness):
         last_line = f"{SENTINEL}-{request_no}"
         psutil.cpu_percent(interval=None)
         cpu_before = self.child_cpu()
-        self.results["send"] = self.send_prompt("long reply please")
+        phases: dict[str, dict] = {}
+        windows = self.windows
+
+        def at_enter() -> None:
+            if windows:
+                phases["type"] = windows.close()
+                windows.open("send", self.child_pid)
+
+        if windows:
+            windows.open("type", self.child_pid)
+        self.results["send"] = self.send_prompt("long reply please", before_enter=at_enter)
+        if windows:
+            phases["send"] = windows.close()
         first = self.wait(lambda: self.provider_first(request_no), 60,
                           "the provider to start the reply")
         cycles: list[dict] = []
@@ -275,11 +292,19 @@ class LiveHarness(Harness):
                 cycles.append({"hide": self.hide_app()})
                 visible = False
                 t_last_hide = time.time_ns()
+        if windows:
+            windows.open("stream", self.child_pid, stacks=True)
         done = self.wait(lambda: self.provider_done(request_no), 180,
                          "the provider to finish the reply")
         if t_last_hide:
             self.results["hidden_until_stream_end"] = self.child_window(t_last_hide, done["t"])
         cpu_after = self.child_cpu()
+        if windows:
+            phases["stream"] = windows.close()
+            self.results["profile"] = phases
+            self.results["main_thread"] = next(
+                (r.get("main_thread") for r in load(self.child_log) if r.get("kind") == "start"),
+                None)
         stream_s = (done["t"] - first["t"]) / 1e9
         self.results["stream"] = {
             "provider_seconds": round(stream_s, 2),
@@ -446,6 +471,11 @@ def main() -> int:
     parser.add_argument("--cycle-until", type=float, default=0.55,
                         help="stream: share of the reply during which the app comes and goes")
     parser.add_argument("--set", action="append", default=[])
+    parser.add_argument("--phases", action="store_true",
+                        help="record CPU per phase and per thread for the long turn")
+    parser.add_argument("--py-spy", default=None,
+                        help="py-spy executable: also sample stacks while the reply streams")
+    parser.add_argument("--py-spy-mode", default="idle", choices=["idle", "gil"])
     parser.add_argument("--env", action="append")
     parser.add_argument("--settle", type=float, default=6.0)
     parser.add_argument("--boot-timeout", type=float, default=240.0)

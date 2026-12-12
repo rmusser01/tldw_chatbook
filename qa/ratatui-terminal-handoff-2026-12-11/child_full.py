@@ -15,6 +15,7 @@ from __future__ import annotations
 import argparse
 import os
 import sys
+import threading
 from pathlib import Path
 
 SPIKE = Path(__file__).resolve().parent
@@ -37,7 +38,8 @@ os.environ["HANDOFF_WINRESIZE"] = "0"  # the production driver adapter must do t
 
 from handoff_child import GUARD, QUIT_MODE, HandoffMixin, log
 
-log(kind="start", guard=GUARD, quit_mode=QUIT_MODE, pid=os.getpid(), app="full")
+log(kind="start", guard=GUARD, quit_mode=QUIT_MODE, pid=os.getpid(), app="full",
+    main_thread=threading.main_thread().native_id)
 
 # Importing the app admits startup (ADR-126) and loads configuration.
 import tldw_chatbook.app as app_module

@@ -20,6 +20,7 @@ from pathlib import Path
 import psutil
 
 from harness_conpty import SPIKE, load
+from profile_window import ProfileWindows
 
 SENTINEL = "STREAM-END-7F3A"
 
@@ -44,6 +45,8 @@ class Floor:
         self.stub: subprocess.Popen | None = None
         self.child: subprocess.Popen | None = None
         self.pid: int | None = None
+        self.windows = (ProfileWindows(self.dir, args.py_spy, args.py_spy_mode)
+                        if args.phases or args.py_spy else None)
 
     def child_records(self, kind: str) -> list[dict]:
         return [r for r in load(self.child_log) if r.get("kind") == kind]
@@ -106,21 +109,32 @@ class Floor:
                                  ("modules", "textual_modules", "textual_app_loaded")}
         self.results["machine_cpu_percent_at_boot"] = psutil.cpu_percent(interval=1.0)
 
-    def turn(self, prompt: str) -> dict:
+    def turn(self, prompt: str, profiled: bool = False) -> dict:
+        windows = self.windows if profiled else None
+        phases: dict[str, dict] = {}
         request_no = len(self.provider("post")) + 1
         turns = len(self.child_records("turn_done"))
         psutil.cpu_percent(interval=None)
         cpu_before = self.cpu()
+        if windows:
+            windows.open("send", self.pid)
         sent = time.time_ns()
         self.command(f"send {prompt}")
         post = self.wait(lambda: self.provider("post", request_no), 60,
                          "the provider to receive the request")[0]
+        if windows:
+            phases["send"] = windows.close()
+            windows.open("stream", self.pid, stacks=True)
         first = self.wait(lambda: self.provider("first_chunk", request_no), 60,
                           "the provider to start the reply")[0]
         done = self.wait(lambda: self.provider("done", request_no), 180,
                          "the provider to finish the reply")[0]
         cpu_after = self.cpu()
         load_percent = psutil.cpu_percent(interval=None)
+        if windows:
+            phases["stream"] = windows.close()
+            self.results["profile"] = phases
+            self.results["main_thread"] = self.child_records("start")[0].get("main_thread")
         finished = self.wait(lambda: len(self.child_records("turn_done")) > turns
                              and self.child_records("turn_done")[turns], 120,
                              "the engine to report the turn finished")
@@ -148,7 +162,7 @@ class Floor:
             self.start()
             self.results["warmup"] = self.turn("[short] warm up")
             time.sleep(3.0)
-            self.results["stream"] = self.turn("long reply please")
+            self.results["stream"] = self.turn("long reply please", profiled=True)
             self.results["stream"]["words"] = self.args.tokens
             time.sleep(5.0)
             self.results["idle"] = self.idle()
@@ -191,6 +205,11 @@ def main() -> int:
     parser.add_argument("--interval", type=float, default=0.05)
     parser.add_argument("--idle-hold", type=float, default=20.0)
     parser.add_argument("--boot-timeout", type=float, default=240.0)
+    parser.add_argument("--phases", action="store_true",
+                        help="record CPU per phase and per thread for the long turn")
+    parser.add_argument("--py-spy", default=None,
+                        help="py-spy executable: also sample stacks while the reply streams")
+    parser.add_argument("--py-spy-mode", default="idle", choices=["idle", "gil"])
     return Floor(parser.parse_args()).run()
 
 

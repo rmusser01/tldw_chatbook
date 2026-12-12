@@ -1,0 +1,83 @@
+{
+  "label": "phases-floor-2",
+  "scenario": "headless",
+  "child": "headless-engine",
+  "launch_to_ready_ms": 20373.9,
+  "ready": {
+    "modules": 1458,
+    "textual_modules": 136,
+    "textual_app_loaded": true
+  },
+  "machine_cpu_percent_at_boot": 62.0,
+  "warmup": {
+    "send_to_request_ms": 5725.1,
+    "tools": [],
+    "provider_seconds": 0.61,
+    "app_cpu_seconds": 5.11,
+    "machine_cpu_percent": 71.6,
+    "provider_done_to_turn_done_ms": 437.6,
+    "delta_events": 2,
+    "delta_chars": 57
+  },
+  "profile": {
+    "send": {
+      "phase": "send",
+      "seconds": 1.09,
+      "cpu_seconds": 0.94,
+      "threads": {
+        "13864": 0.453,
+        "58336": 0.25,
+        "5432": 0.156,
+        "11928": 0.062,
+        "10552": 0.016
+      }
+    },
+    "stream": {
+      "phase": "stream",
+      "seconds": 20.23,
+      "cpu_seconds": 1.77,
+      "threads": {
+        "11928": 1.344,
+        "10552": 0.328,
+        "5432": 0.078,
+        "13864": 0.062
+      }
+    }
+  },
+  "main_thread": 5432,
+  "stream": {
+    "send_to_request_ms": 1053.5,
+    "tools": [
+      "calculator",
+      "get_current_datetime"
+    ],
+    "provider_seconds": 20.39,
+    "app_cpu_seconds": 2.7,
+    "machine_cpu_percent": 67.0,
+    "provider_done_to_turn_done_ms": 266.1,
+    "delta_events": 41,
+    "delta_chars": 1909,
+    "words": 400
+  },
+  "idle": {
+    "seconds": 2.0,
+    "app_cpu_seconds": 0.0,
+    "machine_cpu_percent": 74.7
+  },
+  "rss_mb": 223.1,
+  "saved": {
+    "messages": 4,
+    "replies_with_last_line": 2,
+    "longest_reply_chars": 1909
+  },
+  "exit": {
+    "child_code": 0,
+    "child_exit_logged": true
+  },
+  "events": {
+    "message_done": 2,
+    "run_completed": 2,
+    "run_started": 2,
+    "session_updated": 2
+  }
+}

@@ -94,7 +94,8 @@ A spike on 2026-12-11 ran a ratatui 0.30.2 / crossterm 0.29.0 shell that spawned
 
 - **The engine's own work is about a sixth of what the turn costs on screen.** Of the 13.4 CPU-seconds on screen, about 5 is painting, which the hidden hold removes; about 2.2 is the engine; about 6 is work the hidden application still does for the turn.
 - **That 6 is not exchange capture.** The mobile engine keeps no trace store, which was the largest known difference in host work. With `[console] exchange_capture = false` the hidden runs used no less, and the profile's trace tables held no call or event.
-- **Where the 6 goes was not profiled.** Candidates: widget updates and layout with painting held back, Console work the mobile posture leaves out (it offers no `ask_user` tool and dispatches no project instructions), and the spike's own 20 Hz beat, which is inside the idle figure of about 1.
+- **Most of the 6 is the Console screen's own sync, on the UI thread.** Runs sampled with py-spy split the 20 s reply. The UI thread used 4.3 to 5.7 CPU-seconds hidden (5 runs) and 7.6 to 9.5 on screen (4 runs), against under 0.1 with no terminal UI; all other threads together used 1.3 to 2.4 in every arm. Hidden, 54 to 71% of the UI thread's time was `ChatScreen`'s run poll: a full Console sync from a 0.2 s timer, which runs whether or not the screen can be seen. On screen the poll cost about the same, and Textual's screen update (arranging the widget tree and rendering what changed) added 3.4 to 3.5. Hiding removes that part. The rest of the 6 is the send and the typing, which were on screen in every run.
+- **Pausing a hidden screen's display timers was not tried.** The Console poll is the only thing that repaints a live turn, its last rows included, so a paused poll owes a full sync when the screen comes back. Whether hidden screens pause such timers during the migration is not decided here.
 - **This is a floor for the host, not a figure for a client.** A ratatui client adds its drawing and the protocol; neither was measured. The headless child still imported Textual (136 modules), because the engine's modules do; no application object ran.
 - **Hiding is not enough.** A flipped route whose Textual screen kept following the turn would pay the hidden cost and the new client's. Rule 5 covers this.
 
@@ -148,7 +149,7 @@ The spike code, its run instructions and one result summary per run are in [`qa/
 5. Its Textual screen and that screen's tests are deleted, after a soak period and only once rule 6 allows it.
 
 - **One owner per route.** Under the shell a route opens in exactly one UI. Flipping back is the rollback.
-- **A flipped route's Textual screen stops following it.** Under the shell that screen is not mounted, or is not subscribed to the route's state. In the spike a turn cost about four times the engine's own work while a hidden Textual Console followed it (see "Evidence").
+- **A flipped route's Textual screen stops following it.** Under the shell that screen is not mounted, or its timers and subscriptions are stopped. In the spike a turn cost about four times the engine's own work while a hidden Textual Console followed it, and over half of the hidden UI thread's time was that screen's 0.2 s sync (see "Evidence").
 - **Order follows readiness.** Logs is first because it is the smallest screen and only reads. Console is second because its seams for a client that is not Textual already exist. No other order is fixed here.
 
 ### 6. Opt-in first, and what blocks deletion
