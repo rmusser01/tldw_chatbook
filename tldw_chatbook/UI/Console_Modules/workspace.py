@@ -1346,6 +1346,8 @@ class ConsoleWorkspaceController:
                     # A closing visit owns the ledger until its awaited
                     # unmount callback clears it; never retarget it.
                     return
+                if not self._screen._console_may_open_dialog():  # TASK-35902
+                    return
                 self._workspace_files_visit_workspace_id = resolution.workspace_id
                 try:
                     from ...Workspaces.file_inspector import WorkspaceFileInspector
@@ -5018,7 +5020,7 @@ class ConsoleWorkspaceController:
             return (
                 self._console_workspace_switcher_request is request
                 and self._screen.is_mounted
-                and self._screen.app.screen is self._screen
+                and self._screen._console_may_open_dialog()  # TASK-35902
             )
 
         async def _open() -> None:
@@ -5083,6 +5085,8 @@ class ConsoleWorkspaceController:
                         workspace_id, rename=action == "restore_as"
                     )
 
+            if not _current():  # the SSH-chip read above awaited
+                return
             self.push_screen(
                 ConsoleWorkspaceSwitcherModal(
                     workspaces=workspaces,

@@ -115,6 +115,10 @@ class _NoMountScreen:
             provider="fixture",
         )
 
+    def _console_may_open_dialog(self) -> bool:
+        # The one-dialog rule (TASK-35902): nothing covers an unmounted Console.
+        return True
+
     def call_after_refresh(self, callback) -> None:
         self.after_refresh.append(callback)
 

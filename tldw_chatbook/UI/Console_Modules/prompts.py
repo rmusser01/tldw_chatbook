@@ -1842,6 +1842,8 @@ class ConsolePromptsController:
                 current_service = None
             return current_service is source._service
 
+        if not self._screen._console_may_open_dialog():  # TASK-35902: one dialog
+            return
         self.push_screen(
             ConsolePromptsModal(
                 capabilities=source.capabilities,
@@ -2548,6 +2550,8 @@ class ConsolePromptsController:
         from .command_draft import ran_command_draft_taker
 
         take_draft = ran_command_draft_taker(self)
+        if not self._screen._console_may_open_dialog():  # TASK-35902: one dialog
+            return
         self.push_screen(
             ConsolePromptPickerModal(
                 mode=CONSOLE_PROMPT_PICKER_MODE_APPLY_SYSTEM,
@@ -2571,7 +2575,7 @@ class ConsolePromptsController:
         # TASK-34720: status-line and rail-line opens run as workers, so a
         # burst queues several; only the one that finds the Console on top
         # pushes.
-        if not self._screen._owns_console_screen_stack():
+        if not self._screen._console_may_open_dialog():
             return
         from ...Widgets.Console.console_system_prompt_modal import (
             ConsoleSystemPromptModal,
