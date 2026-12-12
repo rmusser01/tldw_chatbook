@@ -1643,7 +1643,7 @@ def _media_post_delete_hook(db: Any, media_id: int, media_uuid: Optional[str]) -
         logger.warning(f"RAG post-delete hook failed for media_id={media_id}: {e}")
 
 
-def remove_purged_note_projection(note_id: str) -> int:
+def remove_purged_note_projection(note_id: str, *, strict: bool = False) -> int:
     """Remove a note deleted for good from every semantic index on this device.
 
     TASK-34000.29 (8b; review R0, I-1). A backfill indexes a note as a
@@ -1670,6 +1670,7 @@ def remove_purged_note_projection(note_id: str) -> int:
 
     Args:
         note_id: The note just deleted for good.
+        strict: Propagate incomplete removal so an enrolled replica can retry before acknowledging.
 
     Returns:
         How many stores the delete ran in (0 when there were none).
@@ -1685,12 +1686,14 @@ def remove_purged_note_projection(note_id: str) -> int:
             if callable(clear):
                 clear()
         except Exception as e:
+            if strict:
+                raise
             logger.warning(
                 "Removing a purged note from the running index failed: "
                 f"{type(e).__name__}"
             )
     try:
-        if embeddings_rag_deps_installed():
+        if strict or embeddings_rag_deps_installed():
             # Loaded here, in the purge's worker, only for a device that has
             # the deps: the purge itself never needs the RAG stack.
             from .simplified.active_config import resolve_active_rag_config
@@ -1703,6 +1706,8 @@ def remove_purged_note_projection(note_id: str) -> int:
             if str(config.vector_store_type) == "chroma" and persist is not None:
                 removed += delete_document_from_every_index(persist, document_id)
     except Exception as e:
+        if strict:
+            raise
         logger.warning(
             "Removing a purged note from the stored index failed: "
             f"{type(e).__name__}"
@@ -1713,6 +1718,8 @@ def remove_purged_note_projection(note_id: str) -> int:
         tracking_path = Path(get_rag_indexing_db_path())
         if tracking_path.is_file():
             tracking = _open_indexing_db(tracking_path)
+            if tracking is None and strict:
+                raise RuntimeError("Notes index cleanup is pending")
             if tracking is not None:
                 from ..DB.RAG_Indexing_DB import RAGIndexingDB
 
@@ -1722,6 +1729,8 @@ def remove_purged_note_projection(note_id: str) -> int:
                     if type(tracking) is RAGIndexingDB:
                         RAGIndexingDB.close(tracking)
     except Exception as e:
+        if strict:
+            raise
         logger.warning(
             f"Removing a purged note's indexing record failed: {type(e).__name__}"
         )

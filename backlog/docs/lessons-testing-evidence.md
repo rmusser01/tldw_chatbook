@@ -1,5 +1,21 @@
 # Lessons: what counts as evidence a change works
 
+## Retire WorkspaceDB readers in mounted Studio tests (TASK-1602.16.10, 2026-12-11)
+
+A passing 35-test Studio run left 204 extra file descriptors. Nine mounted cases still retained 47 SQLite, WAL and SHM handles after garbage collection. `WorkspaceDB.close()` releases the calling thread’s connection. The Studio workers held other cached connections. After the workers finished, adding `close_idle_connections()` to the fixture teardown let the same module pass with a growth limit of 20.
+
+## Test restore limits against the final UTF-8 file (TASK-1602.16.9, 2026-12-11)
+
+An imported presentation with 120 tree emoji fit the Studio structure budget in UTF-8. During restore, an intermediate ASCII serialization expanded each emoji from four bytes to twelve and rejected the slide before combining it with its history. The first small test limit also excluded a legitimate second copy of the slide in history. The [regression test](../../Tests/Workspaces/test_research_studio_history.py) now sets the limit to the measured size of the final UTF-8 project, including all versions, and checks that the ASCII-escaped slide alone would exceed it.
+
+## The Research mode strip can mount before its first workspace read finishes (TASK-1602.16.7, 2026-12-11)
+
+The Studio import test passed in isolation and timed out waiting for **New** at 80×24 during a concurrent sync run. The mode button was already mounted and clickable while the initial workspace catalog was still changing the layout. The Studio list reads even when hidden. Wait for that read to enable **New** before clicking the mode strip, then check the target’s actual visible region and inherited disabled state. The mounted suite exercised the same sequence again without increasing the timeout.
+
+## A Settings confirmation can reach the top of the screen stack while its buttons are still mounting (TASK-1602.16, 2026-12-11)
+
+During the workspace sync qualification, two personal-library Settings tests reached a `ConfirmationDialog` and then raised `NoMatches` for its Cancel or Confirm button. Individual reruns passed. The private-profile child logs showed the failure at the button query. Wait until the intended control is mounted on the expected dialog before pressing it, and wait for dismissal before starting another action. [Mounted Settings tests](../../Tests/UI/test_settings_reading_sync.py)
+
 ## A truncated pytest diff of two thread lists was filed as "a read still made on the main thread"; it was one read too many (TASK-42575, 2026-12-11)
 
 **Incident.** TASK-42575 listed `test_builtin_only_schema_fallback_keeps_external_catalog_unused` as failing on "a read still made on the main thread", and the dispatch for #4086's smoke reds repeated it as a possible product defect. The failure line was `assert [<_MainThread... 8321080704)>] == [<_MainThread... 8321080704)>]`. pytest had cut both reprs to the same text; the next line, `Left contains one more item`, showed the real mismatch: three manifest reads where the test expected two, all on the loop, which is where the test requires them. The extra read was run start's catalog fingerprint (3aee8ca85f), so the node was test drift.
@@ -37,6 +53,18 @@
 **Incident.** Review round r1 of TASK-34100.5 (7c4f69ab72) let a 'no reply' model become the new-chat default and said so in the commit, the task notes, a test comment and console.md, naming Chat settings' "Make default for new chats" among the ways. Its pin, `test_make_default_for_new_chats_takes_a_no_reply_model`, called `_build_locked_default_mutation`, the save that runs after the press. The modal never got that far: its own `default_save_refusal` still read `native_send_supported`, so the button was disabled under "Unavailable: …". Round r2's code review found it by reading `console_settings_modal.py`; a pin on the mounted modal's button (`Tests/UI/test_console_no_reply_new_chat_default.py`) was RED until the gate was fixed, and live the button then saved "Eligible new-chat default saved".
 
 **What to do.** When a claim names a control ("button X now does Y"), pin the control: mount the screen or modal and assert the control's own state and what pressing it does. A pin on a function behind it proves only that function. Before writing the claim, list every gate between the control and the code you changed (enable/disable logic, refusal copy, the action handler) and check each reads the same rule.
+
+## Read enrollment back from storage before testing a dependent feature (TASK-30019.1, 2026-12-10)
+
+Personal collection sync passed in both directions, but a later legacy import could not link a Note that both products already held. Enrollment hashed a mapping in insertion order. The import read the same mapping from SQLite with alphabetically ordered keys and computed a different hash. The paired test now imports an unresolved Note, syncs it through its native owner, and confirms the new link using the enrollment read back from disk. [Paired regression](../../Tests/Sync_Interop/test_personal_collections_live.py)
+
+## Reopen an existing file after lowering its quota (TASK-45613, 2026-12-10)
+
+The Reading List offline store used the current write limit when reopening a previously verified archive. Lowering the limit made reconciliation treat intact bytes as a failed copy. The regression saves an 11-byte archive, lowers the limit to four bytes, refuses a five-byte replacement, runs reconciliation and opens the original through the native reader. Both the reader and reconciliation now verify against the size recorded when the file was admitted. [Offline store regression](../../Tests/Library/test_collections_offline_store.py)
+
+## Two installed databases carried version 92 and needed different migrations (TASK-45782, 2026-12-10)
+
+The December 2 client opened a populated dev database and stamped version 97 while leaving the Notes replica receipts table absent. Dev opened a checkpoint version 92 that lacked its Console preferences table. A fixture made by rewriting a version number can reproduce neither installation. Take populated files from both original constructors, then test native open and a detached restore, including preserved edits and receipts. Exercise the real cross-opened files to check that rejection leaves them recoverable. [Historical fixtures and assertions](../../Tests/DB/test_chachanotes_history_convergence.py) · [Restore cases](../../Tests/Backup_Recovery/test_chachanotes_history_restore.py)
 
 ## A new file in the profile passed every PR check and the census guard; only the two-profile capture roundtrip saw it (TASK-45610, 2026-12-10)
 
@@ -27585,6 +27613,15 @@ original test went RED with its exact CI message, 2 of 2 runs each, and GREEN
 
 **Incident (TASK-36423, 2026-10-24).** The approved project-index lane was added to the required aggregate, but the old-head hosted Fast Lane failed five tests: exact workflow job/verdict expectations omitted it, current ADR103 runner counts stayed at nineteen instead of twenty, and the statement test indexed past its word table at twenty-one with perf-guard. The original hosted log and targeted RED/GREEN are retained in semantic/integration-fix-evidence. Update every exact workflow consumer and current count statement when adding a lane; preserve dated historical counts and support numeric counts beyond a fixed word table. A green focused new-lane contract alone does not qualify those other consumers.
 
+## Restore the whole archive when multiple owners share one database
+
+**ChaChaNotes archive qualification (TASK-45782, 2026-12-10).** Both historical
+primary database fixtures upgraded cleanly in isolation. Restoring a complete
+profile still failed because the archive had four semantic readers of the same
+physical database. Each reader tried to migrate its own historical copy. Run
+the complete archive through ordinary destination resolution and isolated
+publication, and check every shared owner's destination and the restored rows.
+
 ## Use forward slashes in Windows PYTEST_ADDOPTS paths
 
 **Incident (TASK-36423, 2026-10-24).** The qualified endpoint-cache RED passed a Windows backslash path to --junitxml through PYTEST_ADDOPTS. Pytest's shlex parsing consumed the separators and wrote one filename in the worktree root. The exact original XML was moved to its private receipt directory after retirement without changing bytes or replaying the test. GREEN used an absolute forward-slash path and wrote directly to the intended location. Record literal environment options and actual output paths; use forward slashes for paths parsed through PYTEST_ADDOPTS on Windows.
@@ -27655,3 +27692,25 @@ selector after `build_css.py`; claim a shared token in the split exactly (the
 Roleplay split's `input--placeholder` is the precedent) and keep every such
 selector anchored to the screen, as `Tests/UI/test_css_generated_comments.py`
 now checks for the Library split.
+
+### Check the visible content when a synced document uses a compatibility view
+
+During Prompt Library sync qualification, a fresh offline Chatbook had the exact server recipe in SQLite. Its mounted editor reported read-only text areas, yet both were hidden and empty. The paired test now opens the received artifact, verifies that each text area occupies space on screen, and compares its displayed text with the native server record. [Paired Prompt Library test](../../Tests/Sync_Interop/test_prompt_artifacts_live.py)
+
+## A running paired home keeps the source snapshot taken at startup (TASK-1602.16.3)
+
+The first Research Chat test transferred both conversations but got HTTP 409 when linking a Quick Note. Its disposable server still checked global Chat heads. The working tree already checked workspace Chat receipts. Comparing the fixture's copy of `research_quick_note_exchange.py` with the checkout exposed the mismatch. Starting a new paired fixture picked up the corrected server and the same link returned HTTP 200. Restart the paired test after changes on either side. [Snapshot helper](../../Tests/Sync_Interop/reading_live_home.py)
+
+### Test the immediately preceding installed catalog during recovery
+
+TASK-1602.16.4 upgraded Chatbook to ChaChaNotes v100. Fresh construction and detached upgrades from both older migration histories passed. A detached v99 library with text Chat already enabled still failed with `unsupported_schema_migration`. The initial recovery check omitted the merged history even though the locked migration step recognized it. [The regression test](../../Tests/Workspaces/test_research_chat_details.py) opens an actual v99 library, upgrades its backup and verifies that the existing selection survives without enabling file sharing.
+
+### Assert the product selection after a Settings confirmation
+
+TASK-1602.16.5 received HTTP 200 from the Studio enable route but the paired test stopped because the Settings helper checked the global Manual Sync status. The disposable home supported Media and workspaces and its separate Database Notes preview was blocked. Allow that unrelated hold only when the test also checks the captured Studio selection, verifies that enabling moves no records, and reads both native libraries after exchanging them.
+
+### Reopen saved Studio media in each native reader
+
+TASK-1602.16.6 exchanged the original files correctly and passed the paired API and WorkspaceDB checks. Hydrating the resulting server rows in the web client still showed a generated infographic as pending. Native image and video jobs use `complete` and can lack both text and a completion timestamp. The web client recognized `completed` and fell back to checking those optional fields. Test the job spelling with empty content, then verify that the visible files retain their types, versions and digests after removal and reload.
+
+The same change reached a detached-recovery limit that a small upload could never exercise. The maximum 128 MiB original exceeds the recovery limit for a single SQLite row. The WorkspaceDB migration stores 512 KiB parts. A full-size disposable WAV reopened with the same digest after restricted detached validation.

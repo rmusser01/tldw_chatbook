@@ -9,6 +9,30 @@ if TYPE_CHECKING:
     from tldw_chatbook.tldw_api import SyncV2Envelope
 
 
+def is_valid_notes_note_payload(payload: dict[str, Any]) -> bool:
+    """Check the companion server's version-1 note contract without rewriting Markdown."""
+    if payload.keys() - {"title", "content", "conversation_id", "message_id"}:
+        return False
+    title = payload.get("title")
+    content = payload.get("content")
+    if not isinstance(title, str) or len(title) > 255 or not title.strip():
+        return False
+    if not isinstance(content, str) or not 0 < len(content) <= 5_000_000:
+        return False
+    return all(
+        payload.get(field) is None or isinstance(payload[field], str)
+        for field in ("conversation_id", "message_id")
+    )
+
+
+def normalize_pulled_notes_payload(payload: dict[str, Any]) -> dict[str, Any] | None:
+    """Read canonical Notes or the historical body alias without mutating hashed wire data."""
+    if "body" in payload and "content" not in payload:
+        payload = dict(payload)
+        payload["content"] = payload.pop("body")
+    return payload if is_valid_notes_note_payload(payload) else None
+
+
 def validate_response_dataset_identity(
     *,
     dataset_id: str,

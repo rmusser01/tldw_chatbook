@@ -1441,7 +1441,7 @@ def test_genuine_v9_workspace_backup_migrates_archive_chronology(tmp_path, monke
     with sqlite3.connect(path) as connection:
         assert connection.execute(
             "SELECT MAX(version) FROM schema_version"
-        ).fetchone() == (10,)
+        ).fetchone() == (WorkspaceDB._CURRENT_SCHEMA_VERSION,)
         assert connection.execute(
             "SELECT archived,archived_at,archive_revision,assistant_defaults_explicit_none "
             "FROM workspace_records WHERE workspace_id='retained'"
@@ -1474,6 +1474,6 @@ def test_frozen_v8_workspace_backup_keeps_existing_recovery_boundary(
     )
     assert path.read_bytes() == before
     upgraded = WorkspaceDB(path)
-    assert upgraded.get_schema_version() == 10
+    assert upgraded.get_schema_version() == WorkspaceDB._CURRENT_SCHEMA_VERSION
     upgraded.close()
     assert adapter.validate(path) == ()

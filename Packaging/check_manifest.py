@@ -10,6 +10,7 @@ import re
 import stat
 import tarfile
 import zipfile
+from collections.abc import Callable
 from email.parser import Parser
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
@@ -20,11 +21,14 @@ CHUNKING_TEMPLATES_PREFIX = "tldw_chatbook/Chunking/templates/"
 # Migration scripts are DERIVED, never listed (task-19860). Two independent
 # derivations, because either one alone can be defeated:
 #   * the source tree next to this file -- the full set the artifact owes;
-#   * the ``.sql`` names the ARTIFACT'S OWN ``ChaChaNotes_DB.py`` opens --
+#   * the ``.sql`` names read by the artifact's own ChaChaNotes migration modules --
 #     which still holds when the checker is run somewhere the source tree is
 #     not, and which is what actually decides whether the app starts.
 MIGRATIONS_PREFIX = "tldw_chatbook/DB/migrations/"
-CHACHANOTES_DB_MODULE_PATH = "tldw_chatbook/DB/ChaChaNotes_DB.py"
+CHACHANOTES_MIGRATION_MODULES = (
+    "tldw_chatbook/DB/ChaChaNotes_DB.py",
+    "tldw_chatbook/DB/chachanotes_history.py",
+)
 SEMANTIC_TRACE_MIGRATION_PATH = (
     "tldw_chatbook/DB/migrations/chachanotes_v55_to_v56_console_semantic_trace.sql"
 )
@@ -488,25 +492,21 @@ def _wheel_member_text(path: Path, member: str) -> str | None:
 
 
 def _archive_migration_requirements(
-    label: str,
-    module_source: str | None,
+    label: str, archive: Path, read_member: Callable[[Path, str], str | None]
 ) -> tuple[set[str], list[str]]:
-    """Derive the migrations an artifact must carry from its own schema runner.
-
-    Args:
-        label: ``"sdist"`` or ``"wheel"``, used in error text.
-        module_source: The artifact's packaged ``ChaChaNotes_DB.py`` text, or
-            ``None`` when the module itself is missing.
-
-    Returns:
-        The required migration paths, and any errors that block derivation.
-    """
-    if module_source is None:
-        return set(), [f"{label}: missing required path: {CHACHANOTES_DB_MODULE_PATH}"]
-    try:
-        return runtime_migration_paths(module_source), []
-    except ValueError as error:
-        return set(), [f"{label}: {error}"]
+    """Derive required migration files from both packaged schema runners."""
+    required = set()
+    errors = []
+    for module in CHACHANOTES_MIGRATION_MODULES:
+        source = read_member(archive, module)
+        if source is None:
+            errors.append(f"{label}: missing required path: {module}")
+            continue
+        try:
+            required.update(runtime_migration_paths(source))
+        except ValueError as error:
+            errors.append(f"{label}: {module}: {error}")
+    return required, errors
 
 
 def _common_forbidden_reason(name: str) -> str | None:
@@ -761,10 +761,10 @@ def check_distribution(dist_dir: Path = Path("dist")) -> bool:
         source_migrations = set()
         errors.append(f"source tree: {error}")
     sdist_migrations, sdist_migration_errors = _archive_migration_requirements(
-        "sdist", _sdist_member_text(sdist, CHACHANOTES_DB_MODULE_PATH)
+        "sdist", sdist, _sdist_member_text
     )
     wheel_migrations, wheel_migration_errors = _archive_migration_requirements(
-        "wheel", _wheel_member_text(wheel, CHACHANOTES_DB_MODULE_PATH)
+        "wheel", wheel, _wheel_member_text
     )
     errors.extend(sdist_migration_errors)
     errors.extend(wheel_migration_errors)

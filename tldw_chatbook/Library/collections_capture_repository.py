@@ -7,6 +7,7 @@ import json
 import re
 import sqlite3
 import uuid
+from contextlib import nullcontext
 from dataclasses import asdict
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Callable, Mapping, Sequence
@@ -40,8 +41,10 @@ from .collections_capture_models import (
     ExternalMediaReference,
     ExternalNoteReference,
     SavedCaptureSearch,
+    highlight_text_mismatch,
 )
 
+SYNC_COPY_STAGING = "reading-sync"
 
 _SORT_SQL = {
     "saved_desc": "item.created_at DESC, item.capture_id DESC",
@@ -65,6 +68,7 @@ _UPDATE_FIELDS = frozenset(
         "status",
         "favorite",
         "tags",
+        "media_reference",
     }
 )
 _STRIPPED_UPDATE_FIELDS = frozenset(
@@ -539,6 +543,12 @@ class CollectionsCaptureRepository:
                 if not isinstance(changes["favorite"], bool):
                     raise CollectionsCaptureError("invalid_favorite")
                 values["favorite"] = int(changes["favorite"])
+            if "media_reference" in changes:
+                reference = changes["media_reference"]
+                if reference is not None and not isinstance(reference, ExternalMediaReference):
+                    raise CollectionsCaptureError("invalid_media_reference")
+                values["media_authority_key"] = reference.authority_key if reference else None
+                values["media_item_id"] = reference.item_id if reference else None
             tags = (
                 _normalized_tags(changes["tags"]) if "tags" in changes else None
             )
@@ -925,7 +935,7 @@ class CollectionsCaptureRepository:
         self._require_identity(identity)
         page, size = self._annotation_page(page, size)
         with self.db.read_transaction() as connection:
-            self._active_item_row(connection, identity)
+            item = self._active_item_row(connection, identity)
             total = int(
                 connection.execute(
                     "SELECT COUNT(*) FROM collection_capture_highlights "
@@ -934,9 +944,10 @@ class CollectionsCaptureRepository:
                 ).fetchone()[0]
             )
             rows = connection.execute(
-                "SELECT * FROM collection_capture_highlights "
-                "WHERE authority_key = ? AND capture_id = ? "
-                "ORDER BY created_at, highlight_id LIMIT ? OFFSET ?",
+                "SELECT h.*, c.color FROM collection_capture_highlights h "
+                "LEFT JOIN reading_content_highlight_colors c USING(authority_key,highlight_id) "
+                "WHERE h.authority_key = ? AND h.capture_id = ? "
+                "ORDER BY h.created_at, h.highlight_id LIMIT ? OFFSET ?",
                 (
                     self.authority_key,
                     identity.capture_id,
@@ -946,7 +957,7 @@ class CollectionsCaptureRepository:
             ).fetchall()
         return CaptureHighlightPage(
             identity,
-            tuple(self._highlight_from_row(identity, row) for row in rows),
+            tuple(self._highlight_from_row(identity, row, item["text_content"]) for row in rows),
             total,
             page,
             size,
@@ -963,7 +974,7 @@ class CollectionsCaptureRepository:
         highlight_id = _new_id("highlight")
         now = self._clock()
         with self.db.transaction() as connection:
-            self._active_item_row(connection, identity)
+            item = self._active_item_row(connection, identity)
             connection.execute(
                 "INSERT INTO collection_capture_highlights ("
                 "authority_key, highlight_id, capture_id, quote, note, anchor_json, "
@@ -980,16 +991,22 @@ class CollectionsCaptureRepository:
                     now,
                 ),
             )
+            if draft.color is not None:
+                connection.execute(
+                    "INSERT INTO reading_content_highlight_colors VALUES(?,?,?)",
+                    (self.authority_key, highlight_id, draft.color),
+                )
         return CaptureHighlight(
             identity,
             highlight_id,
             draft.quote,
             draft.note,
             draft.anchor_json,
-            False,
+            highlight_text_mismatch(draft.quote, draft.anchor_json, item["text_content"]),
             now,
             now,
             1,
+            draft.color,
         )
 
     def delete_highlight(
@@ -1135,6 +1152,7 @@ class CollectionsCaptureRepository:
         content_hash: str,
         max_copy_bytes: int = _DEFAULT_OFFLINE_COPY_BYTES,
         max_authority_bytes: int = _DEFAULT_OFFLINE_AUTHORITY_BYTES,
+        for_sync_receipt: bool = False,
     ) -> CaptureOfflineCopy:
         """Reserve authority quota before an offline file is published."""
         self._require_identity(identity)
@@ -1158,8 +1176,9 @@ class CollectionsCaptureRepository:
             existing = connection.execute(
                 "SELECT 1 FROM collection_capture_offline_files "
                 "WHERE authority_key = ? AND capture_id = ? "
-                "AND state IN ('staging', 'ready', 'purging') LIMIT 1",
-                (self.authority_key, identity.capture_id),
+                "AND state IN ('staging', 'ready', 'purging') "
+                "AND (state <> 'ready' OR ? = 0) LIMIT 1",
+                (self.authority_key, identity.capture_id, int(for_sync_receipt)),
             ).fetchone()
             if existing is not None:
                 raise CollectionsCaptureError("offline_copy_exists")
@@ -1182,7 +1201,7 @@ class CollectionsCaptureRepository:
                 "reserved_size, actual_size, media_type, state, failure_reason, "
                 "temporary_name, created_at, updated_at, revision"
                 ") VALUES (?, ?, ?, ?, ?, ?, NULL, ?, 'staging', NULL, "
-                "NULL, ?, ?, 1)",
+                "?, ?, ?, 1)",
                 (
                     self.authority_key,
                     file_id,
@@ -1191,6 +1210,7 @@ class CollectionsCaptureRepository:
                     normalized_hash,
                     reserved_size,
                     normalized_media_type,
+                    SYNC_COPY_STAGING if for_sync_receipt else None,
                     now,
                     now,
                 ),
@@ -1201,6 +1221,7 @@ class CollectionsCaptureRepository:
             "staging",
             content_hash=normalized_hash,
             media_type=normalized_media_type,
+            size=reserved_size if for_sync_receipt else None,
         )
 
     def complete_offline_copy(
@@ -1212,6 +1233,7 @@ class CollectionsCaptureRepository:
         content_hash: str,
         actual_size: int,
         media_type: str,
+        receipt_connection: sqlite3.Connection | None = None,
     ) -> CaptureOfflineCopy:
         """Promote one staged file after its private atomic publication."""
         self._require_identity(identity)
@@ -1221,7 +1243,11 @@ class CollectionsCaptureRepository:
         normalized_hash = self._content_digest(content_hash)
         normalized_media_type = self._media_type(media_type)
         now = self._clock()
-        with self.db.transaction() as connection:
+        with (
+            self.db.transaction()
+            if receipt_connection is None
+            else nullcontext(receipt_connection)
+        ) as connection:
             self._active_item_row(connection, identity)
             row = self._offline_row(
                 connection,
@@ -1235,6 +1261,21 @@ class CollectionsCaptureRepository:
                 or row["content_hash"] != normalized_hash
             ):
                 raise CollectionsCaptureError("offline_integrity_failed")
+            if (row["temporary_name"] == SYNC_COPY_STAGING) != (
+                receipt_connection is not None
+            ):
+                raise CollectionsCaptureError("invalid_offline_copy_state")
+            if receipt_connection is not None:
+                if (
+                    not connection.in_transaction
+                    or row["media_type"] != normalized_media_type
+                ):
+                    raise CollectionsCaptureError("invalid_offline_copy_state")
+                connection.execute(
+                    "UPDATE collection_capture_offline_files SET state='purging', updated_at=?, revision=revision+1 "
+                    "WHERE authority_key=? AND capture_id=? AND state='ready'",
+                    (now, self.authority_key, identity.capture_id),
+                )
             connection.execute(
                 "UPDATE collection_capture_offline_files SET content_hash = ?, "
                 "actual_size = ?, media_type = ?, state = 'ready', "
@@ -1761,6 +1802,7 @@ class CollectionsCaptureRepository:
     def _highlight_from_row(
         identity: CaptureIdentity,
         row: sqlite3.Row,
+        text: str | None,
     ) -> CaptureHighlight:
         return CaptureHighlight(
             identity,
@@ -1768,10 +1810,11 @@ class CollectionsCaptureRepository:
             str(row["quote"]),
             row["note"],
             row["anchor_json"],
-            bool(row["detached"]),
+            bool(row["detached"]) or highlight_text_mismatch(row["quote"], row["anchor_json"], text),
             str(row["created_at"]),
             str(row["updated_at"]),
             int(row["revision"]),
+            row["color"],
         )
 
     @staticmethod

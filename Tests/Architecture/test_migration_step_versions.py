@@ -17,14 +17,15 @@ the package):
    and ``Plugins/migrations/<NNN>_<what>.sql``, where ``NNN`` (three digits)
    is the target version; or one of the two older mix-in names classified
    below.
-2. No two scripts share a ``(db, from)`` step, across schemes.
+2. No two scripts share a ``(db, history, from)`` step, across schemes.
 3. For ChaChaNotes, no ``_migrate_from_vN_to_vN+1`` reads more than one
    script, a step that reads one reads its own step's script, and every
    ChaChaNotes script is read by its own step. A step's body may be split:
    the ``ChaChaNotes_DB`` method can delegate to a module-level function of
    the same name in a sibling ``DB/chachanotes_*.py`` module, so every
    definition of that name in those files counts, and their reads are
-   joined.
+   joined. The installed-history bridge after the merge uses script
+   constants. Its calls are checked directly against the same manifest.
 
 Rule 3 is not "every step reads exactly one script": fifteen steps read none,
 by design, and are left alone. v4 to v16 and v41 to v42 run inline SQL
@@ -90,6 +91,17 @@ def migration_steps(
         violation, in a stable order.
     """
 
+    # ADR-376: these seven immutable checkpoint files comprise a separate
+    # installed history. No new file may reuse either released step.
+    checkpoint_names = {
+        "chachanotes_v90_to_v91_notes_replica.sql",
+        "chachanotes_v91_to_v92_notes_publication.sql",
+        "chachanotes_v92_to_v93_notes_collision_review.sql",
+        "chachanotes_v93_to_v94_notes_first_link.sql",
+        "chachanotes_v94_to_v95_notes_purge.sql",
+        "chachanotes_v95_to_v96_chat_replica.sql",
+        "chachanotes_v96_to_v97_chat_attachments.sql",
+    }
     steps: dict[str, tuple[str, int]] = {}
     problems: list[str] = []
     for name in sorted(db_names):
@@ -101,7 +113,8 @@ def migration_steps(
                 problems.append(
                     f"{name}: steps from v{start} to v{end}, not v{start + 1}"
                 )
-            steps[name] = (versioned["db"], start)
+            db = "chachanotes_checkpoint" if name in checkpoint_names else versioned["db"]
+            steps[name] = (db, start)
         elif numbered is not None:
             steps[name] = (numbered["db"], int(numbered["target"]) - 1)
         elif name in UNVERSIONED:
@@ -267,11 +280,20 @@ def test_the_step_rule_catches_two_scripts_for_one_version():
     ]
 
 
-def test_each_chachanotes_script_is_read_by_its_own_step_and_no_other():
+def test_each_chachanotes_script_is_read_by_its_own_step_and_no_other(monkeypatch):
     steps, _problems = migration_steps(_db_names())
     scripts = {
         start: name for name, (db, start) in steps.items() if db == "chachanotes"
     }
+    # The historical bridge selects installed files by history and stamp;
+    # check each complete, ordered file sequence against its version names.
+    from tldw_chatbook.DB.chachanotes_history import CHECKPOINT_SCRIPTS, DEV_SCRIPTS
+
+    checkpoint = sorted((start, name) for name, (db, start) in steps.items()
+                        if db == "chachanotes_checkpoint")
+    dev = {start: scripts.pop(start) for start in (90, 91)}
+    assert [path.name for path in CHECKPOINT_SCRIPTS] == [name for _, name in checkpoint]
+    assert [path.name for path in DEV_SCRIPTS] == [dev[90], dev[91]]
     sources = [
         path.read_text(encoding="utf-8")
         for path in (
@@ -280,6 +302,22 @@ def test_each_chachanotes_script_is_read_by_its_own_step_and_no_other():
         )
     ]
     reads = chachanotes_step_reads(sources)
+    # Observe actual bridge dispatch. Counting constant declarations would
+    # miss swapped, duplicated or skipped scripts.
+    from unittest.mock import Mock
+    from tldw_chatbook.DB import chachanotes_history as history
+
+    monkeypatch.setattr(history, "installed_history", lambda conn, version: "merged")
+    for start in range(
+        history.CHACHANOTES_MERGED_VERSION, history.CHACHANOTES_CURRENT_VERSION
+    ):
+        assert start not in reads
+        db, conn = Mock(), object()
+        history.migrate_installed_history(db, conn, start, start + 1)
+        db._run_sql_step.assert_called_once_with(
+            conn, start, MIGRATIONS_DIR / scripts[start]
+        )
+        reads[start] = {db._run_sql_step.call_args.args[2].name}
     assert len(reads) > 80
     assert chachanotes_read_problems(scripts, reads, CHACHANOTES_SCRIPTLESS_STEPS) == []
 

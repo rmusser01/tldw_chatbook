@@ -143,6 +143,7 @@ async def _resend_turn(
     if any(attachment.data is not None for attachment in user.attachments):
         if override_refusal := controller._tool_override_refusal_for_session(session_id):
             return ConsoleSubmitResult(False, False, override_refusal)
+    if any(attachment.data is not None and attachment.is_image for attachment in user.attachments):
         configuration = controller.resolve_turn_configuration_snapshot(session_id)
         block_reason = vision_block_reason(
             configuration.provider_selection.provider,
@@ -433,7 +434,7 @@ def _pending_from_echo(echo: ConsoleChatMessage) -> tuple[PendingAttachment, ...
         PendingAttachment(
             file_path="",
             display_name=attachment.display_name,
-            file_type="image",
+            file_type="image" if attachment.is_image else "file",
             insert_mode="attachment",
             data=attachment.data,
             mime_type=attachment.mime_type,

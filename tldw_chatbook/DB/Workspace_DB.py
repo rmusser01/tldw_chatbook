@@ -27,7 +27,7 @@ class WorkspaceDB(SQLiteStoreKernel, BaseDB):
     paint, cProfile in task-2902's notes).
     """
 
-    _CURRENT_SCHEMA_VERSION = 10
+    _CURRENT_SCHEMA_VERSION = 15
     _MIGRATE_V8_TO_V9_STATEMENTS = (
         "CREATE TABLE workspace_binding_authority (binding_id TEXT PRIMARY KEY, revision INTEGER NOT NULL CHECK (typeof(revision) = 'integer' AND revision > 0))",
         'CREATE TRIGGER workspace_binding_authority_insert AFTER INSERT ON workspace_runtime_bindings BEGIN INSERT INTO workspace_binding_authority(binding_id,revision) VALUES(NEW.binding_id,1) ON CONFLICT(binding_id) DO UPDATE SET revision=revision+1; END',
@@ -627,6 +627,16 @@ COMMIT;
                 self._migrate_v8_to_v9()
             if needs_v10:
                 self._migrate_v9_to_v10()
+            if version < 11 and self._CURRENT_SCHEMA_VERSION >= 11:
+                self._migrate_v10_to_v11()
+            if version < 12 and self._CURRENT_SCHEMA_VERSION >= 12:
+                self._migrate_v11_to_v12()
+            if version < 13 and self._CURRENT_SCHEMA_VERSION >= 13:
+                self._migrate_v12_to_v13()
+            if version < 14 and self._CURRENT_SCHEMA_VERSION >= 14:
+                self._migrate_v13_to_v14()
+            if version < 15 and self._CURRENT_SCHEMA_VERSION >= 15:
+                self._migrate_v14_to_v15()
             return
 
         # Reserve every existing non-archived name up front (stripped, casefolded)
@@ -692,6 +702,16 @@ COMMIT;
             self._migrate_v8_to_v9()
         if needs_v10:
             self._migrate_v9_to_v10()
+        if version < 11 and self._CURRENT_SCHEMA_VERSION >= 11:
+            self._migrate_v10_to_v11()
+        if version < 12 and self._CURRENT_SCHEMA_VERSION >= 12:
+            self._migrate_v11_to_v12()
+        if version < 13 and self._CURRENT_SCHEMA_VERSION >= 13:
+            self._migrate_v12_to_v13()
+        if version < 14 and self._CURRENT_SCHEMA_VERSION >= 14:
+            self._migrate_v13_to_v14()
+        if version < 15 and self._CURRENT_SCHEMA_VERSION >= 15:
+            self._migrate_v14_to_v15()
 
     def _migrate_v2_to_v3(self) -> None:
         """Add durable Research source-operation intent and stage receipts."""
@@ -798,6 +818,57 @@ COMMIT;
                 if statement.strip():
                     conn.execute(statement)
             conn.execute("INSERT INTO schema_version (version) VALUES (10)")
+
+    def _migrate_v10_to_v11(self) -> None:
+        """Install workspace identity and exchange receipts in their native database."""
+        from .workspace_sync_migration import owned_workspace_migration
+
+        with self.transaction(immediate=True) as conn:
+            if conn.execute("SELECT MAX(version) FROM schema_version").fetchone()[0] == 10:
+                for statement in owned_workspace_migration():
+                    conn.execute(statement)
+
+    def _migrate_v11_to_v12(self) -> None:
+        """Install Research source order and portable association identities."""
+        from .workspace_sync_migration import research_source_migration
+
+        with self.transaction(immediate=True) as conn:
+            if conn.execute("SELECT MAX(version) FROM schema_version").fetchone()[0] == 11:
+                for statement in research_source_migration():
+                    conn.execute(statement)
+
+    def _migrate_v12_to_v13(self) -> None:
+        """Install recoverable Research Quick Note relationships."""
+        from .workspace_sync_migration import research_quick_note_migration
+
+        with self.transaction(immediate=True) as conn:
+            if conn.execute("SELECT MAX(version) FROM schema_version").fetchone()[0] == 12:
+                for statement in research_quick_note_migration():
+                    conn.execute(statement)
+
+    def _migrate_v13_to_v14(self) -> None:
+        """Add independent saved Studio snapshots and conditional receipts."""
+        from .workspace_sync_migration import research_studio_migration
+
+        with self.transaction(immediate=True) as conn:
+            if (
+                conn.execute("SELECT MAX(version) FROM schema_version").fetchone()[0]
+                == 13
+            ):
+                for statement in research_studio_migration():
+                    conn.execute(statement)
+
+    def _migrate_v14_to_v15(self) -> None:
+        """Separate Studio originals from their paginated metadata."""
+        from .workspace_sync_migration import research_studio_files_migration
+
+        with self.transaction(immediate=True) as conn:
+            if (
+                conn.execute("SELECT MAX(version) FROM schema_version").fetchone()[0]
+                == 14
+            ):
+                for statement in research_studio_files_migration():
+                    conn.execute(statement)
 
     def get_schema_version(self) -> int:
         """Return the initialized schema version."""

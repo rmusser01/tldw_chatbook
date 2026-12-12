@@ -510,6 +510,47 @@ async def test_sync_v2_client_lists_and_resolves_conflicts(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_sync_v2_notes_conflicts_page_is_scoped_to_domain_and_device(monkeypatch):
+    client = TLDWAPIClient("http://localhost:8000")
+    wire = dict(
+        conflict_id="conflict",
+        dataset_id="dataset",
+        domain="notes.note",
+        object_id="note",
+        conflict_type="encrypted_content_edit",
+        server_cursor=2,
+    )
+    request = AsyncMock(return_value=[wire])
+    monkeypatch.setattr(client, "_request", request)
+    conflicts = await client.list_sync_v2_conflicts(
+        dataset_id="dataset",
+        device_id="device",
+        domain="notes.note",
+        status="unresolved",
+        offset=20,
+        limit=20,
+    )
+    assert [(item.entity_id, item.server_sequence) for item in conflicts] == [
+        ("note", 2)
+    ]
+    request.assert_awaited_once_with(
+        "GET",
+        "/api/v1/sync/conflicts",
+        params={
+            "dataset_id": "dataset",
+            "status": "unresolved",
+            "device_id": "device",
+            "domain": "notes.note",
+            "offset": 20,
+            "limit": 20,
+        },
+    )
+    with pytest.raises(ValueError):
+        await client.list_sync_v2_conflicts(dataset_id="dataset", limit=21)
+    assert request.await_count == 1
+
+
+@pytest.mark.asyncio
 async def test_sync_v2_client_bootstraps_profile(monkeypatch):
     from tldw_chatbook.tldw_api import (
         SyncV2ProfileBootstrapRequest,
@@ -685,3 +726,111 @@ async def test_pull_sync_v2_omits_none_query_params(monkeypatch):
     assert params["domain"] == ["notes.note"]
     assert params["include_own_changes"] is False
     assert params["dataset_id"] == "ds_1"
+
+
+def _notes_capture_page():
+    return {
+        "dataset_id": "ds",
+        "device_id": "dev",
+        "through_server_cursor": 17,
+        "counts": {
+            "captured": 1,
+            "projected": 0,
+            "held": 0,
+            "divergent": 0,
+            "trashed": 1,
+        },
+        "next_after_note_id": None,
+        "scan_complete": True,
+    }
+
+
+@pytest.mark.asyncio
+async def test_first_link_capture_posts_bounded_page_and_returns_typed_counts(
+    monkeypatch,
+):
+    client = TLDWAPIClient("http://example.test")
+    transport = AsyncMock(return_value=_notes_capture_page())
+    monkeypatch.setattr(client, "_request", transport)
+    result = await client.capture_sync_v2_notes_first_link(
+        dataset_id="ds", device_id="dev"
+    )
+    from tldw_chatbook.tldw_api import SyncV2NotesFirstLinkCapturePage
+
+    assert isinstance(result, SyncV2NotesFirstLinkCapturePage)
+    assert result.counts.total == 1 and result.counts.trashed == 1
+    transport.assert_awaited_once_with(
+        "POST",
+        "/api/v1/sync/notes/first-link-capture",
+        params={"include_retired_cursor": True},
+        json_data={"dataset_id": "ds", "device_id": "dev", "limit": 50},
+    )
+    # Product Note IDs are opaque: the server's collation determines keyset order.
+    transport.return_value = dict(
+        _notes_capture_page(), next_after_note_id="Beta", scan_complete=False
+    )
+    result = await client.capture_sync_v2_notes_first_link(
+        dataset_id="ds", device_id="dev", after_note_id="alpha", limit=1
+    )
+    assert result.next_after_note_id == "Beta"
+    assert transport.await_args.kwargs["json_data"]["after_note_id"] == "alpha"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "invalid",
+    [
+        {"dataset_id": "another"},
+        {"device_id": "other"},
+        {"next_after_note_id": "repeated", "scan_complete": False},
+        {"next_after_note_id": "unexpected"},
+        {"scan_complete": False},
+        {"counts": {"captured": 2}},
+        {"counts": {"trashed": 2}},
+        {"counts": {"held": False}},
+        {"counts": {"captured": -1}},
+        {
+            "counts": {"captured": 0, "trashed": 0},
+            "next_after_note_id": "next",
+            "scan_complete": False,
+        },
+    ],
+)
+async def test_first_link_capture_rejects_malformed_or_wrong_scope_reply(
+    monkeypatch, invalid
+):
+    page = _notes_capture_page()
+    if "counts" in invalid:
+        page["counts"].update(invalid["counts"])
+    page.update({key: value for key, value in invalid.items() if key != "counts"})
+    client = TLDWAPIClient("http://example.test")
+    monkeypatch.setattr(client, "_request", AsyncMock(return_value=page))
+    with pytest.raises(ValueError):
+        await client.capture_sync_v2_notes_first_link(
+            dataset_id="ds", device_id="dev", after_note_id="repeated", limit=1
+        )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "invalid",
+    [
+        {"dataset_id": ""},
+        {"device_id": ""},
+        {"after_note_id": ""},
+        {"after_note_id": 5},
+        {"limit": 0},
+        {"limit": 101},
+        {"limit": True},
+        {"limit": "1"},
+    ],
+)
+async def test_first_link_capture_validates_before_side_effect(monkeypatch, invalid):
+    client = TLDWAPIClient("http://example.test")
+    transport = AsyncMock()
+    monkeypatch.setattr(client, "_request", transport)
+    with pytest.raises(ValueError):
+        await client.capture_sync_v2_notes_first_link(
+            **({"dataset_id": "ds", "device_id": "dev"} | invalid)
+        )
+    transport.assert_not_awaited()

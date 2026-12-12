@@ -1433,6 +1433,12 @@ class LifecycleMixin:
             self, strip_thinking_tags=strip_thinking_tags, **kwargs
         )
 
+    def _poll_enrolled_notes_deletions(self) -> None:
+        """Run the returning replica's Notes deletion check."""
+        from .app_manual_sync import poll_enrolled_notes_deletions
+
+        poll_enrolled_notes_deletions(self)
+
     def schedule_media_cleanup(self) -> None:
         """Schedule periodic media cleanup based on configuration."""
         from tldw_chatbook.Backup_Recovery.activation import execution_allowed

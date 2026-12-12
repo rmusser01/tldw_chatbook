@@ -148,6 +148,7 @@ class DecodedPromptArtifact:
     compiled_system: str
     compiled_user: str
     compatibility_stale: bool
+    metadata_only: bool = False
 
 
 def _is_schema_version(value: Any, expected: int) -> bool:
@@ -178,6 +179,7 @@ def _decoded(
     record: Mapping[str, Any],
     artifact_type: ArtifactType,
     raw: Mapping[str, Any] | None,
+    metadata_only: bool = False,
 ) -> DecodedPromptArtifact:
     system, user = _compatibility_text(record)
     return DecodedPromptArtifact(
@@ -188,6 +190,7 @@ def _decoded(
         compiled_system=system,
         compiled_user=user,
         compatibility_stale=False,
+        metadata_only=metadata_only,
     )
 
 

@@ -704,7 +704,7 @@ def test_absent_lazy_default_core_stores_are_reported_and_not_manufactured(
     assert all(path.read_bytes() == raw for path, raw in before.items())
 
 
-def test_missing_default_store_referenced_by_included_collection_still_refuses(
+def test_detached_collection_preserves_a_reference_to_a_missing_media_store(
     tmp_path,
 ):
     source, root, _old = _base_profile(
@@ -717,11 +717,17 @@ def test_missing_default_store_referenced_by_included_collection_still_refuses(
         connection.execute(
             "INSERT INTO library_collection_items(membership_id,collection_id,source_type,source_id,created_at) VALUES ('member','collection','media','missing','now')"
         )
-    with pytest.raises(ValueError, match="dependency_unavailable"):
-        _layout().produce_detached_archive(
-            source.absolute(), (tmp_path / "work").absolute(), Event()
-        )
-    assert not (tmp_path / "work.tldw-backup.zip").exists()
+    result = _layout().produce_detached_archive(source.absolute(), (tmp_path / "work").absolute(), Event())
+    with zipfile.ZipFile(result.archive) as archive:
+        files = json.loads(archive.read("manifest.json"))["files"]
+        assert all(row["owner_id"] != "db.media.primary" for row in files)
+        [collection] = [row for row in files if row["owner_id"] == "db.library_collections"]
+        recovered = tmp_path / "recovered-collection.db"
+        recovered.write_bytes(archive.read(collection["payload"]))
+    with sqlite3.connect(recovered) as connection:
+        assert connection.execute(
+            "SELECT collection_id,source_type,source_id FROM library_collection_items WHERE membership_id='member'"
+        ).fetchone() == ("collection", "media", "missing")
 
 
 @pytest.mark.parametrize("suffix", ["-wal", "-shm", "-journal", ".lock"])
@@ -1080,3 +1086,145 @@ def test_detached_import_refuses_the_personal_context_repository_by_name(
     } == before
     # TASK-40134 AC#11: no archive is produced without the key.
     assert not work.exists() or not any(work.rglob("*.zip"))
+
+
+@pytest.mark.parametrize(("history", "version"), [("dev", 92), ("checkpoint", 97)])
+def test_populated_historical_archive_restores_all_chachanotes_aliases(
+    tmp_path, history, version
+):
+    from contextlib import closing
+
+    from Tests.DB.fixtures.chachanotes_histories import CHAT, NOTE, copy_history
+    from tldw_chatbook.Backup_Recovery.archive_reader import acquire
+    from tldw_chatbook.Backup_Recovery.destinations import resolve_destinations
+    from tldw_chatbook.Backup_Recovery.isolated_restore import restore_isolated
+    from tldw_chatbook.Backup_Recovery.limits import ArchiveLimits
+    from tldw_chatbook.Backup_Recovery.profile_paths import database_leaf
+    from tldw_chatbook.DB.recovery_core_schema import CHACHANOTES_V100_SCHEMAS
+
+    source, root, _ = _base_profile(tmp_path, core_owners=set())
+    original = copy_history(
+        root / database_leaf("chachanotes_db_path"), history, version
+    )
+    before = original.read_bytes()
+    result = _layout().produce_detached_archive(source, tmp_path / "work", Event())
+    with zipfile.ZipFile(result.archive) as archive:
+        manifest = json.loads(archive.read("manifest.json"))
+    (profile,) = manifest["profile_ids"]
+    primary = "db.chachanotes.primary"
+    owners = {
+        primary,
+        "study.local",
+        "quiz.local",
+        "chat.attachments",
+        "notes.sync_bindings",
+    }
+    payloads = {
+        row["owner_id"]: row for row in manifest["files"] if row["owner_id"] in owners
+    }
+    assert set(payloads) == owners
+    assert len({row["sha256"] for row in payloads.values()}) == 1
+    sealed = acquire(
+        result.archive, tmp_path / "inspection", ArchiveLimits(), None, Event()
+    )
+    destination = tmp_path / "destinations"
+    destination.mkdir(mode=0o700)
+    plan = resolve_destinations(
+        sealed,
+        mode="isolated",
+        profile_bases={profile: destination / "restored-profile"},
+        external_destinations={},
+        target=None,
+        profile_names={profile: "Restored"},
+    )
+    assert restore_isolated(sealed, plan, tmp_path / "control", Event())
+    paths = {dict(plan.restore)[row["logical_id"]] for row in payloads.values()}
+    (restored,) = paths
+    assert restored != original
+    with closing(sqlite3.connect(restored)) as db:
+        assert db.execute("SELECT version FROM db_schema_version").fetchone() == (100,)
+        assert (
+            tuple(
+                row[0]
+                for row in db.execute(
+                    "SELECT sql FROM sqlite_schema WHERE sql IS NOT NULL ORDER BY type,name"
+                )
+            )
+            in CHACHANOTES_V100_SCHEMAS
+        )
+        assert db.execute(
+            "SELECT content FROM notes WHERE id=?", (NOTE,)
+        ).fetchone() == ("fixture body",)
+        assert db.execute(
+            "SELECT title FROM conversations WHERE id=?", (CHAT,)
+        ).fetchone() == ("fixture chat",)
+        assert db.execute(
+            "SELECT COUNT(*) FROM note_sync_replica_receipts WHERE object_id=?", (NOTE,)
+        ).fetchone() == (int(history == "checkpoint"),)
+        assert db.execute(
+            "SELECT revision FROM console_tool_override_preferences WHERE conversation_id=?",
+            (CHAT,),
+        ).fetchone() == ((4,) if history == "dev" else None)
+    assert original.read_bytes() == before
+
+
+@pytest.mark.parametrize("content", [b"", b"keep these bytes"])
+@pytest.mark.parametrize("owner,key,suffix", [
+    ("db.library_collections", "library_collections_db_path", "reading-sync.lock"),
+    ("db.prompts.primary", "prompts_db_path", "prompt-sync.lock"),
+    ("db.workspaces", "workspaces_db_path", "workspace-sync.lock"),
+])
+def test_detached_library_sync_lock_is_excluded_only_when_empty(tmp_path, content, owner, key, suffix):
+    from tldw_chatbook.Backup_Recovery.profile_paths import database_leaf
+
+    source, root, _ = _base_profile(tmp_path, core_owners={owner})
+    name = database_leaf(key)
+    if owner == "db.workspaces":
+        from tldw_chatbook.DB.Workspace_DB import WorkspaceDB
+
+        WorkspaceDB(root / name, "workspace-inventory").close()
+    lock = root / (name + "." + suffix)
+    lock.write_bytes(content)
+    if content:
+        with pytest.raises(ValueError, match="detached_selector_lock_invalid"):
+            _layout().produce_detached_archive(source, tmp_path / "work", Event())
+    else:
+        result = _layout().produce_detached_archive(source, tmp_path / "work", Event())
+        with zipfile.ZipFile(result.archive) as archive:
+            manifest = json.loads(archive.read("manifest.json"))
+        assert any(
+            row["owner_id"] == owner for row in manifest["files"]
+        )
+        assert all(row["relative_path"] != lock.name for row in manifest["files"])
+        assert any(
+            row["logical_id"].endswith(":" + suffix)
+            for row in manifest["exclusions"]
+        )
+    assert lock.read_bytes() == content
+
+
+@pytest.mark.parametrize("member", ["a" * 64, "my-file"])
+def test_detached_media_download_cache_preserves_local_prefix_and_refuses_unknown_data(
+    tmp_path, member
+):
+    from tldw_chatbook.Backup_Recovery.profile_paths import database_leaf
+
+    source, root, _ = _base_profile(tmp_path, core_owners={"db.media.primary"})
+    cache = root / (database_leaf("media_db_path") + ".original-downloads")
+    cache.mkdir(mode=0o700)
+    prefix = cache / member
+    prefix.write_bytes(b"resumable prefix")
+    if member == "my-file":
+        with pytest.raises(ValueError, match="detached_media_download_cache_invalid"):
+            _layout().produce_detached_archive(source, tmp_path / "work", Event())
+    else:
+        result = _layout().produce_detached_archive(source, tmp_path / "work", Event())
+        with zipfile.ZipFile(result.archive) as archive:
+            manifest = json.loads(archive.read("manifest.json"))
+        assert any(row["owner_id"] == "db.media.primary" for row in manifest["files"])
+        assert not any(row["relative_path"] == member for row in manifest["files"])
+        assert any(
+            row["logical_id"].endswith(":original-downloads:" + member)
+            for row in manifest["exclusions"]
+        )
+    assert prefix.read_bytes() == b"resumable prefix"

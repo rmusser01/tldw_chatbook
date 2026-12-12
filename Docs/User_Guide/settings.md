@@ -287,8 +287,33 @@ details. **Where changes happen** explains which destination owns each change.
 | Button | What it does |
 |---|---|
 | **Switch Source / Server** | Opens **Switch Runtime Source** with the server URL, masked API token, and connection and activation controls. **Set up manual sync (server can read synced data)** starts unchecked. Check it in the Default workspace to enroll with a compatible server when you choose **Activate Server**. Setup sends no Notes or Chat content. |
-| **Preview manual sync** | Shows the local enrollment and pending outgoing changes. It requires an active server and an enrolled sync profile. |
-| **Run manual sync** | Applies changes after confirmation on supported profiles. Profiles enrolled through this dialog support Preview. Compatible servers also offer **Prepare Notes organization** for enrollment and adoption review. |
+| **Preview manual sync** | Shows how many Database Notes are on this device, how many are in Trash and how many changes are waiting. The preview works from local storage. |
+| **Enable Notes sync** | Checks the selected home and links this device’s Database Notes to the account’s personal library. Choose it on each device you want to sync. |
+| **Start automatic Notes sync** | On this device, send and receive Database Notes after startup and every minute while Chatbook is open in Server mode in the Default workspace. Check the last automatic result in sync details. |
+| **Stop automatic Notes sync** | Stop future background runs on this device. An active run may finish. Manual sync and confirmed permanent deletions remain enabled. |
+| **Sync Notes now** | Sends pending Database Notes and receives new server changes after confirmation. Run it again if Settings reports more work. |
+| **Enable Chat sync** | Link saved personal conversations and messages to the selected home. You can do this without enabling Notes. |
+| **Sync Chat now** | Send and receive saved Chat history once after confirmation. |
+| **Start automatic Chat sync** | On this device, check for changes after startup and every minute while Chatbook is open in Server mode in the Default workspace. The confirmation names attached files if you included them. |
+| **Stop automatic Chat sync** | Stop future automatic Chat transfers. A running transfer may finish. You can still use **Sync Chat now**. |
+| **Include Chat attachments** | Add saved images and files to Chat sync. If automatic Chat sync was on, start it again to approve the expanded selection. |
+| **Enable Media file sync** | Select this device’s Library Media records and managed original files separately from Chat. |
+| **Sync Media files now** | Send and receive verified Media records and files once. |
+| **Start automatic Media sync** | Check for changes after startup and every minute while Chatbook is open in Server mode in the Default workspace. This includes existing files and future imports. |
+| **Stop automatic Media sync** | Stop future Media runs on this device. An active transfer may finish. Chat and manual Media transfers remain available. |
+| **Automatic Reading List sync…** | In **Settings → Overview**, enable **Reading List bookmarks…** and optionally **Reading List content…** first. Choose **Start** to exchange the listed data after startup and every minute in Server mode in the Default workspace. Reopen to check the result or choose **Stop**. |
+| **Prepare Notes organization** | Sets up the separate folder and keyword sync workflow on compatible homes and opens adoption review when needed. |
+| **Run manual sync** | Applies the enrolled changes on other supported profiles after confirmation. |
+| **Owned workspaces…** | Enable or sync names, descriptions and archive state for workspaces you own on the selected home, including those you share. [Workspace sync](../Development/Owned-workspace-sync.md) |
+| **Review workspace changes…** | Compare independent edits or inspect a workspace held after a name collision or server deletion. |
+
+Open **Switch Source / Server** in the Default workspace and enroll with your personal home using **Set up manual sync**. For recurring personal Chat transfers, choose **Enable Chat sync** and then **Start automatic Chat sync** on each device. The server can read synced history. While you work in Local mode, saved changes wait until you switch back to the enrolled server. A deleted message stays on the other side until its Undo window closes. Undo cancels that deletion. Check **Last automatic Chat run** in sync details for results and review requests. Research workspace Chat has its own controls.
+
+For files, first enable blob transfer and managed storage on the home. On each device, choose **Include Chat attachments** and **Start automatic Chat sync** to exchange saved images and attached files. Choose **Enable Media file sync** and **Start automatic Media sync** for Library originals. Chatbook uses managed copies acquired at import. A saved path or URL alone cannot supply the file. Check **Last automatic Media run** for missing originals or items awaiting review.
+
+For [Reading List sync](../Development/Reading-List-sync.md), enable content before starting to include annotations, linked Note and Media references, saved searches and kept copies. If you started with bookmarks only, stop and start again to include content. Enable automatic Notes sync separately for the linked Notes themselves. A link can wait until both libraries have the Note. Review conflicts under **Review Reading List changes…**.
+
+Use **Local → Library → Notes** to create or edit Database Notes on this device. Switch back to the enrolled Server to let automatic sync pick up your changes or run **Sync Notes now**. If Settings reports that the home’s deletion ledger is unavailable, its operator must recover that ledger before sync can resume. [Database Notes on a home server](library/notes.md#sync-database-notes-with-a-home-server)
 
 ### Core — Providers & Models
 
@@ -2338,3 +2363,5 @@ not open an editor.
   **Discard**, or **Save** before you leave it with unsaved edits.)
 - **The Scope Inspector looks truncated.** Scroll it — "▼ more — scroll the
   inspector" at the bottom means there is more below.
+
+Use **Settings → Overview → Research workspace sources…** after enabling owned workspace and Media file sync. [Setup and recovery](../Development/Owned-workspace-sync.md#research-sources)

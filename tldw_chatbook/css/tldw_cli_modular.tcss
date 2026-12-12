@@ -10904,6 +10904,32 @@ Button.library-canvas-action.is-active:focus {
     text-style: bold;
 }
 
+PersonalCollectionsEditor {
+    align: center middle;
+}
+PersonalCollectionsEditor #pc-dialog {
+    width: $ds-percent-95;
+    max-width: $ds-size-96;
+    height: $ds-percent-95;
+    max-height: $ds-size-40;
+    padding: $ds-space-inset;
+    background: $ds-surface-panel;
+    color: $ds-text-primary;
+    border: round $ds-control-edge;
+}
+PersonalCollectionsEditor #pc-body {
+    height: $ds-height-fill;
+}
+PersonalCollectionsEditor #pc-list {
+    height: $ds-size-10;
+}
+PersonalCollectionsEditor #pc-members {
+    height: $ds-size-5;
+}
+PersonalCollectionsEditor #pc-description {
+    height: $ds-textarea-min-height;
+}
+
 /* ===== MODULE: features/_library_notes_panels.tcss ===== */
 
 #notes-sync-authority,
@@ -18351,6 +18377,21 @@ ResearchScreen #research-window.window {
     max-width: $ds-size-50;
 }
 
+.research-studio-toolbar Button,
+#research-studio-generate {
+    width: auto;
+    min-width: $ds-size-0;
+    height: $ds-control-height-compact;
+    min-height: $ds-control-height-compact;
+    padding: $ds-space-0 $ds-space-inline;
+    border: none;
+}
+
+#research-studio-status {
+    color: $ds-text-primary;
+    height: auto;
+}
+
 ResearchPaneHandle {
     width: $ds-size-4;
     min-width: $ds-size-4;
@@ -18738,6 +18779,7 @@ ResearchQuickNotesSection Button:focus {
 }
 
 ResearchAddSourceModal,
+StudioEditor,
 ResearchSourceInspectorModal,
 ResearchOverlayConflictModal,
 ResearchNoteConflictModal,
@@ -18747,6 +18789,7 @@ ResearchNoteSwitchRecoveryModal {
 }
 
 #research-add-source-dialog,
+#research-studio-editor,
 #research-source-inspector-dialog,
 #research-overlay-conflict-dialog,
 #research-note-conflict-dialog,

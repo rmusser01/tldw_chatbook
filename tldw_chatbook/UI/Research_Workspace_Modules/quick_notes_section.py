@@ -94,6 +94,7 @@ class ResearchQuickNotesSection(Vertical):
         self._note_id: str | None = None
         self._version: int | None = None
         self._message_ids: tuple[str, ...] = ()
+        self._selected_message: str | None = None
         self._source_ids: tuple[str, ...] = ()
         self._baseline = _EditorSnapshot("", "", (), (), ())
         self._undo: _EditorSnapshot | None = None
@@ -143,8 +144,7 @@ class ResearchQuickNotesSection(Vertical):
                 id="research-quick-note-capture-message",
                 disabled=True,
                 tooltip=(
-                    "Message capture becomes available when grounded Chat exposes "
-                    "a canonical message owner."
+                    "Select a saved workspace message in the grounded Chat pane to link it here."
                 ),
             )
         yield Static(
@@ -206,6 +206,8 @@ class ResearchQuickNotesSection(Vertical):
         if ref == self.editor_ref:
             return
         self.editor_ref = ref
+        self._selected_message = None
+        self.query_one("#research-quick-note-capture-message", Button).disabled = True
         self._selected_note_id = ""
         self._page_offset = 0
         self._page_has_more = False
@@ -349,9 +351,30 @@ class ResearchQuickNotesSection(Vertical):
         self.query_one(
             "#research-quick-note-save", Button
         ).disabled = not self._save_available
-        self.query_one("#research-quick-note-delete", Button).disabled = (
-            not self._delete_available or self._note_id is None
+        unlink = self.query_one("#research-quick-note-delete", Button)
+        unlink.label = (
+            "Remove link"
+            if self.editor_ref and self.editor_ref.data_source.value == "server"
+            else "Delete"
         )
+        unlink.disabled = not self._delete_available or self._note_id is None
+
+        self.select_message(self._selected_message)
+
+    def select_message(self, message_id: str | None) -> None:
+        """Offer the selected saved message only for a writable editor."""
+        self._selected_message = message_id
+        self.query_one("#research-quick-note-capture-message", Button).disabled = (
+            not self._save_available or not message_id
+        )
+
+    @on(Button.Pressed, "#research-quick-note-capture-message")
+    def capture_message(self) -> None:
+        if self._save_available and self._selected_message:
+            if len(self._message_ids) >= 20 and self._selected_message not in self._message_ids:
+                self.show_recovery("A Quick Note can reference up to 20 messages.")
+                return
+            self.set_message_provenance((*self._message_ids, self._selected_message))
 
     def set_source_provenance(self, source_ids: tuple[str, ...]) -> None:
         self._source_ids = tuple(dict.fromkeys(source_ids))[:100]

@@ -6,15 +6,22 @@ dependencies so native Console and other non-UI callers can share it.
 
 from __future__ import annotations
 
+import asyncio
 import base64
+import mimetypes
 import os
+import stat
+import warnings
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
+from io import BytesIO
 from pathlib import Path
 from typing import Any, Literal
 from uuid import uuid4
 
 from loguru import logger
 
+from tldw_chatbook.Chat.attachment_metadata import is_raster_image
 from tldw_chatbook.Utils.file_handlers import ProcessedFile, file_handler_registry
 from tldw_chatbook.Utils.path_validation import is_safe_path
 from tldw_chatbook.model_capabilities import (
@@ -266,6 +273,101 @@ class PendingAttachment:
         return f"{self.display_name} · {_format_size(size)}"
 
 
+def first_pending_attachment(
+    pending: Iterable[PendingAttachment],
+) -> PendingAttachment | None:
+    """Prefer the first staged image for the vision gate, otherwise a regular file."""
+    regular = None
+    for item in pending:
+        if item is None or item.insert_mode != "attachment" or item.data is None:
+            continue
+        if item.file_type == "image":
+            return item
+        if regular is None and item.file_type == "file":
+            regular = item
+    return regular
+
+
+def primary_attachment_fields(
+    attachments: Sequence[Mapping[str, Any]],
+) -> dict[str, Any]:
+    """Map an authoritative slot list to the three native position-zero fields."""
+    first = next((a for a in attachments if int(a["position"]) == 0), None)
+    return {
+        "image_data": first["data"] if first else None,
+        "image_mime_type": first["mime_type"] if first else None,
+        "attachment_display_name": first.get("display_name") or None if first else None,
+    }
+
+
+def _checked_attachment_size(file_path: str, allowed_root: str | None) -> None:
+    """Check source containment and the global file bound before decoding."""
+    root = allowed_root or os.path.expanduser("~")
+    logger.info(f"Processing file attachment: {file_path}")
+    if not is_safe_path(file_path, root):
+        raise ValueError("File path is outside allowed directories")
+    if not os.path.exists(file_path):
+        raise FileNotFoundError(file_path)
+    file_size = os.path.getsize(file_path)
+    if file_size > MAX_ATTACHMENT_BYTES:
+        raise ValueError(
+            f"File too large: {file_size / 1024 / 1024:.1f}MB "
+            f"(max {MAX_ATTACHMENT_BYTES / 1024 / 1024:.0f}MB)"
+        )
+
+
+def _read_original_attachment(
+    file_path: str, allowed_root: str | None
+) -> PendingAttachment:
+    """Take one bounded snapshot of the user's selected regular file in a worker."""
+    root = allowed_root or os.path.expanduser("~")
+    path = Path(file_path).resolve(strict=True)
+    if not is_safe_path(path, root):
+        raise ValueError("File path is outside allowed directories")
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    with os.fdopen(os.open(path, flags), "rb") as stream:
+        opened = os.fstat(stream.fileno())
+        if not is_safe_path(path, root) or not os.path.samestat(opened, path.stat()):
+            raise ValueError("The selected file changed while it was being opened")
+        if not stat.S_ISREG(opened.st_mode) or opened.st_size > MAX_ATTACHMENT_BYTES:
+            raise ValueError("Choose a regular file within the attachment size limit")
+        data = stream.read(MAX_ATTACHMENT_BYTES + 1)
+        finished = os.fstat(stream.fileno())
+        if len(data) != opened.st_size or opened.st_mtime_ns != finished.st_mtime_ns:
+            raise ValueError("The selected file changed while it was being attached")
+    mime = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
+    if is_raster_image(mime):
+        from PIL import Image
+
+        if len(data) > max_image_bytes():
+            raise ValueError("The selected image exceeds the configured size limit")
+        try:
+            with warnings.catch_warnings():
+                warnings.simplefilter("error", Image.DecompressionBombWarning)
+                with Image.open(BytesIO(data)) as original:
+                    original.verify()
+                    mime = original.get_format_mimetype() or mime
+        except (
+            OSError,
+            SyntaxError,
+            Image.DecompressionBombError,
+            Image.DecompressionBombWarning,
+        ) as exc:
+            raise ValueError(
+                "Choose a valid image within the configured image limits"
+            ) from exc
+    return PendingAttachment(
+        file_path="",
+        display_name=Path(file_path).name,
+        file_type="image" if is_raster_image(mime) else "file",
+        insert_mode="attachment",
+        data=data,
+        mime_type=mime,
+        original_size=len(data),
+        processed_size=len(data),
+    )
+
+
 async def load_processed_file(
     file_path: str,
     *,
@@ -286,18 +388,7 @@ async def load_processed_file(
             exceeds MAX_ATTACHMENT_BYTES.
         FileNotFoundError: If the file does not exist.
     """
-    root = allowed_root or os.path.expanduser("~")
-    logger.info(f"Processing file attachment: {file_path}")
-    if not is_safe_path(file_path, root):
-        raise ValueError("File path is outside allowed directories")
-    if not os.path.exists(file_path):
-        raise FileNotFoundError(file_path)
-    file_size = os.path.getsize(file_path)
-    if file_size > MAX_ATTACHMENT_BYTES:
-        raise ValueError(
-            f"File too large: {file_size / 1024 / 1024:.1f}MB "
-            f"(max {MAX_ATTACHMENT_BYTES / 1024 / 1024:.0f}MB)"
-        )
+    await asyncio.to_thread(_checked_attachment_size, file_path, allowed_root)
     return await file_handler_registry.process_file(file_path)
 
 
@@ -305,6 +396,7 @@ async def process_attachment_path(
     file_path: str,
     *,
     allowed_root: str | None = None,
+    as_file: bool = False,
 ) -> PendingAttachment:
     """Validate, process, and normalize a file into a PendingAttachment.
 
@@ -312,16 +404,20 @@ async def process_attachment_path(
         file_path: Path to the file to attach.
         allowed_root: Directory the file must live under; defaults to the
             user's home directory.
+        as_file: Keep the chosen original bytes and filename with the message.
 
     Returns:
-        A PendingAttachment carrying either binary attachment data (image
-        files) or inline text content (text/code/data files).
+        The selected original, processed image, or editable text.
 
     Raises:
         ValueError: If the path is outside the allowed root, the file is
             too large, or the format is unsupported by its handler.
         FileNotFoundError: If the file does not exist.
     """
+    if as_file:
+        return await asyncio.to_thread(
+            _read_original_attachment, file_path, allowed_root
+        )
     processed = await load_processed_file(file_path, allowed_root=allowed_root)
     data = processed.attachment_data
     return PendingAttachment(
@@ -332,7 +428,7 @@ async def process_attachment_path(
         data=data,
         mime_type=processed.attachment_mime_type,
         text_content=processed.content,
-        original_size=os.path.getsize(file_path),
+        original_size=await asyncio.to_thread(os.path.getsize, file_path),
         processed_size=len(data) if data is not None else len(processed.content or ""),
     )
 

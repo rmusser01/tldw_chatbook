@@ -47,6 +47,23 @@ temporary authority before returning.
 
 Schema85 appends local conversation `archived_at` chronology and its archive lookup index after the existing schema83 portrait and schema84 region migrations. Existing immutable Canvas and semantic columns remain unchanged; real archive/restore transitions advance local conversation versions while archive-only writes emit no sync event or payload field. Workspace schema10 follows the schema9 binding-authority migration and adds local `archived_at` and `archive_revision`, preserving unknown historical dates and compare-and-swap restoration. Archive search uses finite operation deadlines through existing BaseDB/SQLiteStoreKernel connection custody, including borrowed transactions.
 
+### ChaChaNotes split history and schema 98
+
+After the common v90, dev v91 installed the sequence-based Console lineage
+trigger and dev v92 installed tool preferences. The December 2 v91–97
+constructors instead installed Notes replica, publication, review and purge
+records, followed by Chat replica and attachment records. A version stamp
+alone cannot select the next migration. [ADR-376](../../backlog/decisions/376-converge-native-sync-schema-histories.md)
+
+The native constructor checks the entire installed catalog before applying
+the absent history's files in a single transaction. The primary, supported
+shared Subscriptions and optional manual Notes graph catalogs qualify by exact
+declaration. The three graph objects must all be present with their installed
+definitions. The constructor checks the merged catalog before stamping 98.
+Detached restore uses the same script selection and its restricted connection.
+[Installed history selection](../../tldw_chatbook/DB/chachanotes_history.py) ·
+[Original populated databases and reopen tests](../../Tests/DB/test_chachanotes_history_convergence.py)
+
 ### Patterns (the load-bearing conventions)
 
 - **Transactions**: `with db.transaction(*, immediate=False) as cur:` — thread-local depth counter; the outermost context issues `BEGIN`/`BEGIN IMMEDIATE`. `immediate=True` avoids SQLite's non-retryable deferred-upgrade deadlock for read-then-write flows. Nested contexts defer to the outer; a caller-owned native transaction is borrowed without committing it.

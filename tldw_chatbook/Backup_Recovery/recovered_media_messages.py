@@ -112,7 +112,7 @@ class RecoveredMessageReferences:
             if self.source.catalog_identity is None:
                 return
             for start in range(0, len(message_ids), 200):
-                rows = self.db.get_message_tombstones(message_ids[start : start + 200])
+                rows = self.db.get_message_tombstones(message_ids[start : start + 200], final_only=True)
                 ids = tuple(row["message_id"] for row in rows)
                 recovered_media.release_message_references(
                     self.source.root,
@@ -133,7 +133,7 @@ class RecoveredMessageReferences:
                 )
                 if not ids:
                     return
-                rows = self.db.get_message_tombstones(ids)
+                rows = self.db.get_message_tombstones(ids, final_only=True)
                 recovered_media.release_message_references(
                     self.source.root,
                     self.profile,

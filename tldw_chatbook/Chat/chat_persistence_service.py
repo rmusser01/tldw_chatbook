@@ -3266,28 +3266,10 @@ class ChatPersistenceService:
             return False
 
         update_data: Dict[str, Any] = {"content": content}
-        # Only include the image columns when new image bytes are supplied.
-        # ``ChaChaNotes_DB.update_message`` treats an *included* ``image_data``
-        # key of ``None`` as an explicit request to NULL both image columns,
-        # but omitting the key entirely leaves any persisted image untouched.
-        # Callers here (e.g. the Console store) may pass ``image_data=None``
-        # simply because in-memory bytes were never rehydrated -- that must
-        # not wipe an image that already exists in the database.
-        #
-        # ``attachments`` (split addressing): ``None`` means "leave
-        # attachments untouched" -- the byte-identical #621/#628-era behavior
-        # above. When a caller passes a full 0..N-1 position list, position 0
-        # replaces the legacy image columns (even when ``None``, since an
-        # explicit attachments list is an authoritative rewrite) and
-        # positions >= 1 replace the ``message_attachments`` table rows.
+        # A supplied slot list replaces the previous set; an omitted list
+        # preserves the stored slots on a content-only update.
         if attachments is not None:
-            position_zero = next(
-                (row for row in attachments if int(row["position"]) == 0), None
-            )
-            update_data["image_data"] = position_zero["data"] if position_zero else None
-            update_data["image_mime_type"] = (
-                position_zero["mime_type"] if position_zero else None
-            )
+            update_data.update(_attachment_core.primary_attachment_fields(attachments))
         elif image_data is not None:
             update_data["image_data"] = image_data
             update_data["image_mime_type"] = image_mime_type
@@ -3932,17 +3914,10 @@ class ChatPersistenceService:
         # scalar kwargs as the sole source of the legacy image columns and
         # never touches the attachments table -- byte-identical to the
         # pre-split behavior.
-        effective_image_data = image_data
-        effective_image_mime_type = image_mime_type
+        primary_fields = {"image_data": image_data, "image_mime_type": image_mime_type}
         extra_rows: List[Dict[str, Any]] = []
         if attachments is not None:
-            position_zero = next(
-                (row for row in attachments if int(row["position"]) == 0), None
-            )
-            effective_image_data = position_zero["data"] if position_zero else None
-            effective_image_mime_type = (
-                position_zero["mime_type"] if position_zero else None
-            )
+            primary_fields = _attachment_core.primary_attachment_fields(attachments)
             extra_rows = [
                 {
                     "position": int(row["position"]),
@@ -3960,8 +3935,7 @@ class ChatPersistenceService:
             "parent_message_id": parent_message_id,
             "sender": sender,
             "content": content,
-            "image_data": effective_image_data,
-            "image_mime_type": effective_image_mime_type,
+            **primary_fields,
             "client_id": self.db.client_id,
             "usage_json": usage_json,
             "metadata_json": metadata_json,

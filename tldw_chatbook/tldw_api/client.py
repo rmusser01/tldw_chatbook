@@ -6,6 +6,7 @@ from __future__ import annotations
 # Imports
 import json  # For MediaWiki streaming
 import ssl
+from collections.abc import AsyncIterable
 from pathlib import Path  # For utils.prepare_files_for_httpx
 from typing import (
     Optional,
@@ -421,6 +422,8 @@ from .mcp_governance_schemas import (
     MCPSecretSetRequest,
 )
 from .text2sql_schemas import Text2SQLRequest, Text2SQLResponse
+from .notes_purge import NotesPurgeAPI
+from .product_sync import ProductSyncAPI
 from .sync_schemas import (
     ClientChangesPayload,
     ServerChangesResponse,
@@ -428,8 +431,6 @@ from .sync_schemas import (
     SyncPersonalContextBootstrapErrorResponse,
     SyncPersonalContextBootstrapResponse,
     SyncPersonalContextLinkCompleteRequest,
-    SyncV2AttachmentUploadRequest,
-    SyncV2AttachmentUploadResponse,
     SyncV2CapabilitiesResponse,
     SyncV2ConflictRecord,
     SyncV2ConflictResolveRequest,
@@ -446,7 +447,6 @@ from .sync_schemas import (
     SyncV2PullResponse,
     SyncV2PushRequest,
     SyncV2PushResponse,
-    SyncV2RestoreManifestResponse,
 )
 from .prompt_studio_schemas import (
     PromptStudioCompareStrategiesRequest,
@@ -1119,7 +1119,7 @@ def _reject_unsafe_endpoint(endpoint: str) -> str:
         raise APIRequestError(str(exc)) from exc
 
 
-class TLDWAPIClient:
+class TLDWAPIClient(NotesPurgeAPI, ProductSyncAPI):
     # Ceiling on how long a *connection* may take to establish.
     #
     # `timeout` is the budget for a whole operation, and some are legitimately
@@ -1328,6 +1328,7 @@ class TLDWAPIClient:
         json_data: Optional[Union[Dict[str, Any], List[Any]]] = None,
         params: Optional[Dict[str, Any]] = None,
         headers: Optional[Dict[str, str]] = None,
+        raw_content: bytes | AsyncIterable[bytes] | None = None,
     ) -> Any:
         client = await self._get_client()
         endpoint = _reject_unsafe_endpoint(endpoint)
@@ -1343,6 +1344,7 @@ class TLDWAPIClient:
                 json=json_data,
                 params=params,
                 headers=headers,
+                **({"content": raw_content} if raw_content is not None else {}),
             )  # Pass endpoint directly
             await self._raise_if_redirected(response, endpoint)
             response.raise_for_status()  # Raises HTTPStatusError for 4xx/5xx
@@ -2525,6 +2527,20 @@ class TLDWAPIClient:
     ) -> Dict[str, Any]:
         return await self._request(
             "DELETE", f"/api/v1/workspaces/{workspace_id}/notes/{note_id}"
+        )
+
+    async def unlink_workspace_note_version(
+        self, workspace_id: str, note_id: int, expected_version: int
+    ) -> Dict[str, Any]:
+        """Remove the observed workspace link, preserving its canonical Note."""
+        workspace_path = _workspace_source_path_id(workspace_id, "workspace_id")
+        if type(note_id) is not int or note_id < 1:
+            raise ValueError("note_id must be a positive integer")
+        if type(expected_version) is not int or expected_version < 1:
+            raise ValueError("expected_version must be a positive integer")
+        return await self._request(
+            "DELETE",
+            f"/api/v1/workspaces/{workspace_path}/notes/{note_id}/versions/{expected_version}",
         )
 
     async def list_workspace_sources(self, workspace_id: str) -> list[Dict[str, Any]]:
@@ -16524,67 +16540,25 @@ class TLDWAPIClient:
         response = await self._request("GET", "/api/v1/sync/pull", params=params)
         return SyncV2PullResponse.model_validate(response)
 
-    async def get_sync_v2_restore_manifest(
-        self,
-        *,
-        dataset_ids: list[str] | None = None,
-        domains: list[str] | None = None,
-    ) -> SyncV2RestoreManifestResponse:
-        """Fetch metadata-only Sync v2 restore manifest records.
-
-        Args:
-            dataset_ids: Optional dataset IDs to include.
-            domains: Optional domains to include.
-
-        Returns:
-            Parsed restore manifest response containing datasets, devices, counts, and filters.
-
-        Raises:
-            Exception: Propagates request failures and response validation errors.
-        """
-
-        response = await self._request(
-            "GET",
-            "/api/v1/sync/restore-manifest",
-            params={"dataset_id": dataset_ids, "domain": domains},
-        )
-        return SyncV2RestoreManifestResponse.model_validate(response)
-
-    async def upload_sync_v2_attachment(
-        self,
-        request_data: SyncV2AttachmentUploadRequest,
-    ) -> SyncV2AttachmentUploadResponse:
-        """Upload encrypted Sync v2 attachment metadata to the server.
-
-        Args:
-            request_data: Attachment upload request containing dataset, domain,
-                entity, encrypted payload, size, and hash metadata.
-
-        Returns:
-            Parsed attachment upload response with storage/deduplication status.
-
-        Raises:
-            Exception: Propagates request failures and response validation errors.
-        """
-
-        response = await self._request(
-            "POST",
-            "/api/v1/sync/attachments",
-            json_data=request_data.model_dump(mode="json", exclude_none=True),
-        )
-        return SyncV2AttachmentUploadResponse.model_validate(response)
-
     async def list_sync_v2_conflicts(
         self,
         *,
         dataset_id: str,
         status: str | None = None,
+        domain: str | None = None,
+        device_id: str | None = None,
+        offset: int | None = None,
+        limit: int | None = None,
     ) -> list[SyncV2ConflictRecord]:
         """List Sync v2 conflicts for a dataset.
 
         Args:
             dataset_id: Dataset whose conflicts should be listed.
             status: Optional conflict status filter.
+            domain: Restrict the page to one enrolled domain.
+            device_id: Registered device requesting the page.
+            offset: Number of matching records to skip.
+            limit: Maximum records to return, from 1 through 20.
 
         Returns:
             Parsed conflict records.
@@ -16593,11 +16567,22 @@ class TLDWAPIClient:
             Exception: Propagates request failures and response validation errors.
         """
 
-        response = await self._request(
-            "GET",
-            "/api/v1/sync/conflicts",
-            params={"dataset_id": dataset_id, "status": status},
-        )
+        if offset is not None and (type(offset) is not int or offset < 0):
+            raise ValueError("Invalid sync conflict offset")
+        if limit is not None and (type(limit) is not int or not 1 <= limit <= 20):
+            raise ValueError("Invalid sync conflict limit")
+        filters = {
+            "status": status,
+            "domain": domain,
+            "device_id": device_id,
+            "offset": offset,
+            "limit": limit,
+        }
+        params = {
+            "dataset_id": dataset_id,
+            **{key: value for key, value in filters.items() if value is not None},
+        }
+        response = await self._request("GET", "/api/v1/sync/conflicts", params=params)
         return [SyncV2ConflictRecord.model_validate(item) for item in response]
 
     async def resolve_sync_v2_conflict(

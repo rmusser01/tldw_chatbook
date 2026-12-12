@@ -8,6 +8,8 @@ from enum import StrEnum
 import re
 from typing import TYPE_CHECKING, Generic, Protocol, TypeVar
 
+from ..runtime_policy.server_event_scope import is_keyring_principal_fingerprint
+
 if TYPE_CHECKING:
     from .quick_notes import (
         ResearchNotePage,
@@ -72,6 +74,8 @@ def _optional_text(value: object, field_name: str) -> str:
 
 def _safe_identity(value: object, field_name: str) -> str:
     normalized = _optional_text(value, field_name)
+    if field_name == "principal_id" and is_keyring_principal_fingerprint(normalized):
+        return normalized
     if any(pattern.search(normalized) for pattern in _SECRET_VALUE_PATTERNS):
         raise ValueError(f"{field_name} must contain identity, not secret material")
     return normalized
@@ -531,6 +535,7 @@ class ResearchWorkspacePort(Protocol):
         ref: QualifiedWorkspaceRef,
         *,
         name: str | None = None,
+        description: str | None = None,
         expected_version: int | None = None,
     ) -> ResearchWorkspaceSummary: ...
 

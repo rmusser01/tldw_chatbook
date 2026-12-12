@@ -118,6 +118,7 @@ from tldw_chatbook.Backup_Recovery.participants import (
     core_cached_connection,
     core_closing,
     core_getter,
+    install_notes_restore_gate,
     core_operation,
     register_core_connection,
 )
@@ -749,7 +750,7 @@ class CharactersRAGDB:
         db_path_str (str): String representation of the database path for SQLite connection.
     """
 
-    _CURRENT_SCHEMA_VERSION = 92  # ADR-375: local-only Console session tool override preferences.
+    _CURRENT_SCHEMA_VERSION = 100  # ADR-382: passive Research Chat history.
     _SCHEMA_NAME = "rag_char_chat_schema"  # Used for the db_schema_version table
     _ALLOWED_CONVERSATION_STATES = ("in-progress", "resolved", "backlog", "non-viable")
     _DEFAULT_CONVERSATION_STATE = "in-progress"
@@ -2894,8 +2895,17 @@ DELETE FROM keywords
         self._connection_quiescence = sqlite_connection_quiescence_registry(
             None if self.is_memory_db else self.db_path_str
         )
+        # Dev and sync used the same stamps at 91 and 92. Only an admitted
+        # sync or merged schema supports the native replica owner hooks.
+        self._sync_schema_version = 0
         try:
+            self._opening_schema = True
             self._initialize_schema()
+            self._opening_schema = False
+            if getattr(self, "_enable_wal_after_schema", False):
+                self.get_connection().execute("PRAGMA journal_mode=WAL").fetchall()
+
+            self._install_replica_connection_guards(self.get_connection())
 
             # Run integrity check if requested and not in-memory
             if check_integrity_on_startup and not self.is_memory_db:
@@ -2936,6 +2946,14 @@ DELETE FROM keywords
             raise CharactersRAGDBError(
                 f"Unexpected database initialization error: {exc}"
             ) from exc
+
+    def _install_replica_connection_guards(self, conn: sqlite3.Connection) -> None:
+        if self._sync_schema_version >= 96:
+            from .chachanotes_chat_capture import install_chat_capture
+
+            install_chat_capture(self, conn)
+        if self._sync_schema_version >= 95 and not self.is_memory_db:
+            install_notes_restore_gate(self, conn)
 
     # --- Connection Management ---
     @core_getter
@@ -2984,6 +3002,18 @@ DELETE FROM keywords
                 self._local.voice_trace_import_authorization = None
                 self._local.canvas_revision_deletion_authorization = None
             if conn:
+                gate = getattr(self._local, "notes_restore_gate", None)
+                if gate is not None and gate.connection is conn:
+                    gate.refresh(self)
+                elif not conn.in_transaction:
+                    monitor = getattr(self._local, "notes_purge_monitor", None)
+                    if (
+                        monitor is not None
+                        and monitor.connection is conn
+                        and monitor.changed()
+                        and not monitor.matches()
+                    ):
+                        install_notes_restore_gate(self, conn)
                 last_used = getattr(self._local, "conn_last_used", None)
                 if (
                     last_used is None
@@ -3083,7 +3113,12 @@ DELETE FROM keywords
                         # Finish the statement: an active journal_mode PRAGMA is
                         # a writer that refuses every later COMMIT on this
                         # connection if anything retains its cursor.
-                        execute_setup("PRAGMA journal_mode=WAL;")
+                        # journal_mode is persistent. A refused historical file
+                        # (including one in DELETE mode) must keep its bytes.
+                        if getattr(self, "_opening_schema", False) and self._get_db_version(conn) >= 90:
+                            self._enable_wal_after_schema = True
+                        else:
+                            execute_setup("PRAGMA journal_mode=WAL;")
                     # NORMAL is safe under WAL (app-crash-safe; only an OS/power
                     # crash can lose the last commit or two, acceptable for this
                     # local cache) and avoids an fsync on every commit -- the
@@ -3141,6 +3176,8 @@ DELETE FROM keywords
                         conn.execute("PRAGMA busy_timeout = 15000")
                     self._connection_quiescence.register(conn)
                     self._local.conn = conn
+                    if not self._opening_schema:
+                        self._install_replica_connection_guards(conn)
                     logger.debug(
                         f"Opened/Reopened SQLite connection "
                         f"db_sha256={self._db_diagnostic_ref} "
@@ -3801,6 +3838,12 @@ DELETE FROM keywords
                 f"Database constraint violation: {e}"
             ) from e  # Broader for other integrity issues
         except sqlite3.Error as e:
+            restore = getattr(self._local, "notes_restore_gate", None)
+            if restore is not None and not restore.installing and (
+                getattr(e, "sqlite_errorcode", None) == sqlite3.SQLITE_AUTH
+                or str(e).startswith("vtable constructor failed: notes_fts")
+            ):
+                raise CharactersRAGDBError("Restored Notes require deletion ledger reconciliation.") from e
             # Log error metrics
             if collect_metrics:
                 duration = time.time() - start_time
@@ -8149,14 +8192,6 @@ DELETE FROM keywords
         from tldw_chatbook.DB.chachanotes_sql_steps import run_sql_version_step  # migration-only; off the boot import path
         run_sql_version_step(self, conn, start, path)
 
-    def _migrate_from_v91_to_v92(self, conn: sqlite3.Connection) -> None:
-        """Install local-only Console session tool override preferences (ADR-375)."""
-        self._run_sql_step(conn, 91, Path(__file__).parent / "migrations" / "chachanotes_v91_to_v92_tool_overrides.sql")
-
-    def _migrate_from_v90_to_v91(self, conn: sqlite3.Connection) -> None:
-        """Decide trace replacement lineage from stored sequences, not a chain walk."""
-        self._run_sql_step(conn, 90, Path(__file__).parent / "migrations" / "chachanotes_v90_to_v91_replacement_lineage_by_sequence.sql")
-
     def _migrate_from_v89_to_v90(self, conn: sqlite3.Connection) -> None:
         """Index provider-call chains by run_id (TASK-42857)."""
         self._run_sql_step(conn, 89, Path(__file__).parent / "migrations" / "chachanotes_v89_to_v90_trace_call_run_index.sql")
@@ -8613,6 +8648,8 @@ DELETE FROM keywords
                          or if any step in schema application/migration fails.
             CharactersRAGDBError: For unexpected errors during schema initialization.
         """
+        from .chachanotes_history import installed_history, migrate_installed_history
+
         conn = self.get_connection()
         current_initial_version = 0
         try:
@@ -8639,6 +8676,10 @@ DELETE FROM keywords
                 # read this method's docstring first.
 
                 if current_db_version == target_version:
+                    if 90 <= current_db_version <= 100:
+                        history = installed_history(conn, current_db_version)
+                        if history in ("checkpoint", "merged"):
+                            self._sync_schema_version = current_db_version
                     if current_db_version >= 58:
                         self._repair_missing_notes_organization_sync_ids(conn)
                     if current_db_version >= 58:
@@ -8739,8 +8780,6 @@ DELETE FROM keywords
                     87: self._migrate_from_v87_to_v88,
                     88: self._migrate_from_v88_to_v89,
                     89: self._migrate_from_v89_to_v90,
-                    90: self._migrate_from_v90_to_v91,
-                    91: self._migrate_from_v91_to_v92,
                 }
 
                 if current_db_version == 0:
@@ -8748,6 +8787,10 @@ DELETE FROM keywords
                     current_db_version = self._get_db_version(conn)
 
                 while current_db_version < target_version:
+                    if 90 <= current_db_version <= 99:
+                        migrate_installed_history(self, conn, current_db_version, target_version)
+                        current_db_version = self._get_db_version(conn)
+                        continue
                     migration = migration_steps.get(current_db_version)
                     if migration is None:
                         raise SchemaError(
@@ -8774,6 +8817,10 @@ DELETE FROM keywords
                     raise SchemaError(
                         f"Schema migration process completed, but final DB version is {final_version_check}, expected {target_version}. Manual check required."
                     )
+                if target_version >= 90:
+                    history = installed_history(conn, target_version)
+                    if history in ("checkpoint", "merged"):
+                        self._sync_schema_version = target_version
                 logger.info(
                     f"Database schema '{self._SCHEMA_NAME}' successfully initialized/migrated to version {final_version_check}."
                 )
@@ -12925,40 +12972,11 @@ DELETE FROM keywords
     def get_message_images_by_ids(
         self, message_ids: Sequence[str]
     ) -> Dict[str, Dict[str, Any]]:
-        """Batch-fetch the legacy position-0 image columns for messages.
+        """Batch-load primary attachment bytes and any retained filename."""
+        from tldw_chatbook.DB.chachanotes_attachments import read_primary_attachments
 
-        TASK-22206 companion to ``get_message_tree_rows_for_conversation``:
-        the tree read carries only a ``has_image`` flag; callers hydrate the
-        actual BLOBs here, once, for exactly the ids that need them. Chunked
-        at 500 ids per statement (mirrors ``get_attachments_for_messages``).
-
-        Args:
-            message_ids: Message UUIDs to fetch image columns for.
-
-        Returns:
-            Mapping of message id to ``{"image_data", "image_mime_type"}``;
-            ids with no stored image are absent.
-        """
-        ids = [str(m) for m in message_ids if m]
-        if not ids:
-            return {}
-        result: Dict[str, Dict[str, Any]] = {}
         with self.transaction() as cursor:
-            for start in range(0, len(ids), 500):
-                chunk = ids[start : start + 500]
-                placeholders = ",".join("?" for _ in chunk)
-                cursor.execute(
-                    "SELECT id, image_data, image_mime_type FROM messages"
-                    f" WHERE id IN ({placeholders})"
-                    " AND image_data IS NOT NULL",
-                    chunk,
-                )
-                for row in cursor.fetchall():
-                    result[row["id"]] = {
-                        "image_data": row["image_data"],
-                        "image_mime_type": row["image_mime_type"],
-                    }
-        return result
+            return read_primary_attachments(cursor, message_ids, self._sync_schema_version)
 
     def update_conversation(
         self, conversation_id: str, update_data: Dict[str, Any], expected_version: int
@@ -14229,7 +14247,7 @@ DELETE FROM keywords
 
         if (
             not msg_data.get("content")
-            and not msg_data.get("image_data")
+            and msg_data.get("image_data") is None
             and provider_continuation_json is None
             and thinking_blocks_json is None
             and not msg_data.get("metadata_json")
@@ -14238,7 +14256,7 @@ DELETE FROM keywords
             raise InputError(
                 "Message must have text content, image data, or assistant continuation."
             )
-        if msg_data.get("image_data") and not msg_data.get("image_mime_type"):
+        if msg_data.get("image_data") is not None and not msg_data.get("image_mime_type"):
             raise InputError("image_mime_type is required if image_data is provided.")
 
         client_id = msg_data.get("client_id") or self.client_id
@@ -14258,6 +14276,7 @@ DELETE FROM keywords
                 ("content", msg_data.get("content", "")),
                 ("image_data", msg_data.get("image_data")),
                 ("image_mime_type", msg_data.get("image_mime_type")),
+                ("attachment_display_name", msg_data.get("attachment_display_name")),
                 ("timestamp", timestamp),
                 ("ranking", msg_data.get("ranking")),
                 ("last_modified", now),
@@ -15071,7 +15090,10 @@ DELETE FROM keywords
         Raises:
             CharactersRAGDBError: For database errors.
         """
-        query = "SELECT id, conversation_id, parent_message_id, sender, role, content, image_data, image_mime_type, timestamp, ranking, last_modified, version, client_id, deleted, feedback, usage_json, metadata_json, provider_continuation_json, thinking_blocks_json, assistant_generation_state FROM messages WHERE id = ? AND deleted = 0"
+        from tldw_chatbook.DB.chachanotes_attachments import primary_name_sql
+
+        name_column = primary_name_sql(self._sync_schema_version)
+        query = f"SELECT id, conversation_id, parent_message_id, sender, role, content, image_data, image_mime_type, {name_column}, timestamp, ranking, last_modified, version, client_id, deleted, feedback, usage_json, metadata_json, provider_continuation_json, thinking_blocks_json, assistant_generation_state FROM messages WHERE id = ? AND deleted = 0"
         try:
             cursor = self.execute_query(query, (message_id,))
             row = cursor.fetchone()
@@ -15522,7 +15544,7 @@ DELETE FROM keywords
         # IMMEDIATE: hot messages writer; see add_message's scoping comment.
         with self.transaction(immediate=True) as cursor:
             msg_row = cursor.execute(
-                "SELECT image_data, image_mime_type FROM messages WHERE id = ? AND deleted = 0",
+                "SELECT image_data, image_mime_type, attachment_display_name FROM messages WHERE id = ? AND deleted = 0",
                 (message_id,),
             ).fetchone()
             if not msg_row:
@@ -15531,7 +15553,7 @@ DELETE FROM keywords
                 raise ValueError("message has no position-0 image to swap")
 
             attachment_row = cursor.execute(
-                "SELECT data, mime_type FROM message_attachments WHERE message_id = ? AND position = ?",
+                "SELECT data, mime_type, display_name FROM message_attachments WHERE message_id = ? AND position = ?",
                 (message_id, position),
             ).fetchone()
             if not attachment_row:
@@ -15550,15 +15572,15 @@ DELETE FROM keywords
 
             def swap_attachment(mutation_cursor: sqlite3.Cursor) -> None:
                 mutation_cursor.execute(
-                    "UPDATE messages SET image_data = ?, image_mime_type = ?,"
+                    "UPDATE messages SET image_data = ?, image_mime_type = ?, attachment_display_name = ?,"
                     " version = version + 1, last_modified = ?, client_id = ?"
                     " WHERE id = ? AND deleted = 0",
-                    (variant_data, variant_mime, now, self.client_id, message_id),
+                    (variant_data, variant_mime, attachment_row["display_name"] or None, now, self.client_id, message_id),
                 )
                 mutation_cursor.execute(
-                    "UPDATE message_attachments SET data = ?, mime_type = ?"
+                    "UPDATE message_attachments SET data = ?, mime_type = ?, display_name = ?"
                     " WHERE message_id = ? AND position = ?",
-                    (scalar_data, scalar_mime, message_id, position),
+                    (scalar_data, scalar_mime, msg_row["attachment_display_name"] or "", message_id, position),
                 )
 
                 # Re-key the two presentation-only provenance rows with the image.
@@ -15960,6 +15982,7 @@ DELETE FROM keywords
             "parent_message_id",
             "image_data",
             "image_mime_type",
+            "attachment_display_name",
             "feedback",
             "usage_json",
             "metadata_json",
@@ -17209,12 +17232,13 @@ DELETE FROM keywords
                 raise unattached
 
     def get_message_tombstones(
-        self, message_ids: Sequence[str]
+        self, message_ids: Sequence[str], *, final_only: bool = False
     ) -> List[Dict[str, Any]]:
         """Return committed tombstone identities and versions for exact IDs.
 
         Args:
             message_ids: Message IDs to inspect.
+            final_only: Exclude deletions with an outstanding local Undo choice.
 
         Returns:
             Committed tombstone identity, conversation, and version mappings.
@@ -17222,6 +17246,10 @@ DELETE FROM keywords
         ids = list(dict.fromkeys(value for value in message_ids if value))
         if not ids:
             return []
+        undo_filter = (
+            " AND NOT EXISTS (SELECT 1 FROM chat_sync_undo_items i WHERE i.message_id = messages.id)"
+            if final_only and self._sync_schema_version >= 96 else ""
+        )
         rows: list[sqlite3.Row] = []
         with self.transaction() as conn:
             for batch in self._bounded_id_batches(conn, ids):
@@ -17229,7 +17257,7 @@ DELETE FROM keywords
                 rows.extend(
                     conn.execute(
                         f"SELECT id, conversation_id, version FROM messages "
-                        f"WHERE deleted = 1 AND id IN ({placeholders})",  # nosec B608 - placeholders only
+                        f"WHERE deleted = 1 AND id IN ({placeholders}){undo_filter}",  # nosec B608 - installed clause
                         tuple(batch),
                     ).fetchall()
                 )
@@ -18614,6 +18642,16 @@ DELETE FROM keywords
         )
 
     # Notes (Now with UUID and specific methods)
+    def capture_note_publication(self, cursor: sqlite3.Cursor, note_id: str, operation: str) -> None:
+        """Capture only sanctioned local writes through a source-bound ordinary writer."""
+        publication = getattr(self, "_notes_publication", None)
+        if publication is not None:
+            publication.capture(cursor, note_id, operation)
+        elif self._sync_schema_version >= 94:
+            from .notes_sync_capture import capture_first_link_change
+
+            capture_first_link_change(cursor, self.db_path_str, note_id, operation)
+
     def _add_note_with_cursor(
         self,
         cursor: sqlite3.Cursor,
@@ -18648,6 +18686,7 @@ DELETE FROM keywords
 
         cursor.execute(query, params)
         self.replace_note_links(cursor, final_note_id, content)
+        self.capture_note_publication(cursor, final_note_id, "create")
         logger.debug(f"Added note ID: {final_note_id}.")
         return final_note_id
 
@@ -18660,10 +18699,12 @@ DELETE FROM keywords
         cursor: sqlite3.Cursor | None = None,
     ) -> Optional[str]:
         try:
+            # On a fresh connection FTS5 reads its configuration while compiling
+            # this INSERT. Reserve the write lock before that implicit snapshot.
             transaction = (
                 contextlib.nullcontext(cursor)
                 if cursor is not None
-                else self.transaction()
+                else self.transaction(immediate=True)
             )
             with transaction as owner_cursor:
                 return self._add_note_with_cursor(
@@ -20341,6 +20382,7 @@ DELETE FROM keywords
                 entity_id=note_id,
             )
 
+        self.capture_note_publication(cursor, note_id, "baseline")
         result = cursor.execute(query, final_params_for_execute)
 
         if result.rowcount == 0:
@@ -20359,6 +20401,7 @@ DELETE FROM keywords
 
         if "content" in update_data:
             self.replace_note_links(cursor, note_id, update_data["content"])
+        self.capture_note_publication(cursor, note_id, "edit")
 
         logger.debug(
             f"Updated note ID {note_id} from version {expected_version} to version {next_version_val}."
@@ -20538,6 +20581,7 @@ DELETE FROM keywords
                         entity_id=note_id,
                     )
 
+                self.capture_note_publication(conn, note_id, "baseline")
                 cursor = conn.execute(query, params)
 
                 if cursor.rowcount == 0:
@@ -20569,6 +20613,7 @@ DELETE FROM keywords
                         cancelled_at=now,
                     )
 
+                self.capture_note_publication(conn, note_id, "trash")
                 logger.debug(
                     f"Soft-deleted note ID {note_id} (was v{expected_version}), new version {next_version_val}."
                 )
@@ -20627,6 +20672,7 @@ DELETE FROM keywords
                         entity_id=note_id,
                     )
 
+                self.capture_note_publication(conn, note_id, "baseline")
                 cursor = conn.execute(query, params)
                 if cursor.rowcount == 0:
                     final_state = conn.execute(
@@ -20649,6 +20695,7 @@ DELETE FROM keywords
                         )
                     raise ConflictError(msg, entity="notes", entity_id=note_id)
 
+                self.capture_note_publication(conn, note_id, "restore")
                 logger.debug("Note restore completed normally")
                 return True
         except ConflictError:
@@ -20764,7 +20811,8 @@ DELETE FROM keywords
     )
 
     def hard_delete_note(
-        self, note_id: str, *, expected_version: Optional[int] = None
+        self, note_id: str, *, expected_version: Optional[int] = None,
+        require_unenrolled: bool = False,
     ) -> bool:
         """Delete one soft-deleted note for good, with every row that names it.
 
@@ -20833,6 +20881,11 @@ DELETE FROM keywords
                         entity="notes",
                         entity_id=note_id,
                     )
+                if self._sync_schema_version >= 91:
+                    from .notes_sync_capture import prepare_note_purge
+
+                    prepare_note_purge(conn, self.db_path_str, note_id, self._sync_schema_version,
+                                       require_unenrolled=require_unenrolled)
                 for statement in self._NOTE_PURGE_DEPENDENTS_SQL:
                     conn.execute(statement, (note_id,))
                 conn.execute(

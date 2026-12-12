@@ -570,12 +570,14 @@ def test_server_identity_contract_preserves_adapter_identifier_shapes() -> None:
         idempotency_key="server:profile-1:principal@example.test:workspace_42.7:source+9",
         data_source="server",
         server_profile_id="profile-1",
-        principal_id="credential-fingerprint:test:9d8cbe900ad878341fffc769",
+        principal_id="credential-fingerprint:credential_store:api_key:9d8cbe900ad878341fffc769",
         workspace_id="workspace_42.7",
         canonical_item_type=CanonicalItemType.SERVER_MEDIA,
     )
 
-    assert operation.principal_id.startswith("credential-fingerprint:test:")
+    assert operation.principal_id.startswith(
+        "credential-fingerprint:credential_store:api_key:"
+    )
 
 
 @pytest.mark.parametrize(

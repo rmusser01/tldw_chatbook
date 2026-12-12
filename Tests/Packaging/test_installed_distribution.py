@@ -40,7 +40,10 @@ CHUNKING_TEMPLATES_PREFIX = "tldw_chatbook/Chunking/templates/"
 # SchemaError, and the two later gaps were invisible because the chain
 # aborts at the first.
 MIGRATIONS_PREFIX = "tldw_chatbook/DB/migrations/"
-CHACHANOTES_DB_MODULE_PATH = "tldw_chatbook/DB/ChaChaNotes_DB.py"
+CHACHANOTES_MIGRATION_MODULES = (
+    "tldw_chatbook/DB/ChaChaNotes_DB.py",
+    "tldw_chatbook/DB/chachanotes_history.py",
+)
 SEMANTIC_TRACE_MIGRATION_PATH = (
     "tldw_chatbook/DB/migrations/chachanotes_v55_to_v56_console_semantic_trace.sql"
 )
@@ -70,7 +73,7 @@ def _runtime_migration_paths(module_source: str) -> frozenset[str]:
 
 SOURCE_MIGRATION_PATHS = _source_migration_paths(REPO_ROOT)
 RUNTIME_MIGRATION_PATHS = _runtime_migration_paths(
-    (REPO_ROOT / CHACHANOTES_DB_MODULE_PATH).read_text(encoding="utf-8")
+    "\n".join((REPO_ROOT / module).read_text(encoding="utf-8") for module in CHACHANOTES_MIGRATION_MODULES)
 )
 # The migrations were not the only runtime read of a non-.py asset that the
 # packaging config had missed (task-19860 review). `Evals/eval_templates/
@@ -2914,7 +2917,7 @@ def test_built_artifact_ships_the_migrations_its_own_code_opens(
         else (built_distributions.sdist, _sdist_members(built_distributions.sdist))
     )
     read_text = _wheel_member_text if archive_kind == "wheel" else _sdist_member_text
-    required = _runtime_migration_paths(read_text(archive, CHACHANOTES_DB_MODULE_PATH))
+    required = _runtime_migration_paths("\n".join(read_text(archive, module) for module in CHACHANOTES_MIGRATION_MODULES))
 
     assert required, "packaged schema runner exposed no migration reads"
     missing = sorted(required - members)

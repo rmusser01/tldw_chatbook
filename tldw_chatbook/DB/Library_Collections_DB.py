@@ -42,9 +42,42 @@ class LibraryCollectionsDB(SQLiteStoreKernel, BaseDB):
     makes the held connection safe here -- each thread owns exactly one.
     """
 
-    _CURRENT_SCHEMA_VERSION = 5
+    _CURRENT_SCHEMA_VERSION = 8
     _WAL_SETUP_TIMEOUT_SECONDS = 5.0
 
+    _BOOKMARK_TABLES = frozenset(
+        {
+            "reading_bookmark_bindings",
+            "reading_bookmark_records",
+            "reading_bookmark_rows",
+            "reading_bookmark_receipts",
+        }
+    )
+    _BOOKMARK_MIGRATION_PATH = (
+        Path(__file__).with_name("migrations")
+        / "library_collections_v5_to_v6_reading_bookmarks.sql"
+    )
+    _CONTENT_TABLES = frozenset(
+        {
+            "reading_content_selections", "reading_content_records", "reading_content_rows",
+            "reading_content_receipts", "reading_content_reviews", "reading_content_highlight_colors",
+            "reading_bookmark_reviews",
+        }
+    )
+    _CONTENT_MIGRATION_PATH = (
+        Path(__file__).with_name("migrations")
+        / "library_collections_v6_to_v7_reading_content.sql"
+    )
+    _PERSONAL_TABLES = frozenset({
+        "personal_collection_items", "personal_collection_imports",
+        "personal_collection_import_members", "personal_collection_import_receipts", "personal_collection_bindings",
+        "personal_collection_selections", "personal_collection_sync",
+        "personal_collection_receipts", "personal_collection_reviews",
+    })
+    _PERSONAL_MIGRATION_PATH = (
+        Path(__file__).with_name("migrations")
+        / "library_collections_v7_to_v8_personal_collections.sql"
+    )
     _CAPTURE_TABLE_NAMES = frozenset(
         {
             "collection_capture_highlights",
@@ -604,9 +637,19 @@ class LibraryCollectionsDB(SQLiteStoreKernel, BaseDB):
                 raise LibraryCollectionsSchemaError("unsupported_schema_version")
             if current_version > self._CURRENT_SCHEMA_VERSION:
                 raise LibraryCollectionsSchemaError("schema_too_new")
-            if current_version == 5:
+            if current_version >= 5:
                 columns = {row[1] for row in conn.execute("PRAGMA table_info(collection_capture_items)")}
                 if "url_provenance" not in columns:
+                    raise LibraryCollectionsSchemaError("unsupported_hybrid_schema")
+            if current_version >= 6:
+                tables = {
+                    row[0] for row in conn.execute("SELECT name FROM sqlite_schema WHERE type='table'")
+                }
+                if (
+                    not self._BOOKMARK_TABLES <= tables
+                    or current_version >= 7 and not self._CONTENT_TABLES <= tables
+                    or current_version >= 8 and not self._PERSONAL_TABLES <= tables
+                ):
                     raise LibraryCollectionsSchemaError("unsupported_hybrid_schema")
 
             if current_version == 0:
@@ -652,6 +695,14 @@ class LibraryCollectionsDB(SQLiteStoreKernel, BaseDB):
             # shape as the capture DDL above.
             for statement in self._REVIEW_SET_SCHEMA_DDL:
                 conn.execute(statement)
+            for target, path in (
+                (6, self._BOOKMARK_MIGRATION_PATH), (7, self._CONTENT_MIGRATION_PATH),
+                (8, self._PERSONAL_MIGRATION_PATH),
+            ):
+                if current_version < target:
+                    for statement in path.read_text(encoding="utf-8").split(";"):
+                        if statement.strip():
+                            conn.execute(statement)
             conn.execute(
                 "INSERT OR IGNORE INTO schema_version (version) VALUES (?)",
                 (self._CURRENT_SCHEMA_VERSION,),
@@ -696,6 +747,9 @@ class LibraryCollectionsDB(SQLiteStoreKernel, BaseDB):
         if (
             version != self._CURRENT_SCHEMA_VERSION
             or not self._CAPTURE_TABLE_NAMES <= tables
+            or not self._BOOKMARK_TABLES <= tables
+            or not self._CONTENT_TABLES <= tables
+            or not self._PERSONAL_TABLES <= tables
             or not self._CAPTURE_TRIGGER_NAMES <= triggers
             or not {
                 "extraction_owner_token",

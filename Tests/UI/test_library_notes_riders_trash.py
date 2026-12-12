@@ -662,17 +662,20 @@ def test_a_trash_refresh_is_never_dropped_by_an_in_flight_read() -> None:
     )
 
     LibraryNotesController._refresh_library_notes_trash(fake)
-    LibraryNotesController._refresh_library_notes_trash(fake)
+    LibraryNotesController._refresh_library_notes_trash(fake, focus_role="trash-restore:0")
 
     try:
         assert len(scheduled) == 2
+        # A superseded worker can be cancelled before Textual starts it.
+        assert all(asyncio.iscoroutinefunction(loader) for loader, _ in scheduled)
         assert all(
             kwargs.get("exclusive") and kwargs.get("group") == "library_notes_trash"
             for _coroutine, kwargs in scheduled
         )
     finally:
-        for coroutine, _kwargs in scheduled:
-            coroutine.close()
+        for loader, _kwargs in scheduled:
+            if asyncio.iscoroutine(loader):
+                loader.close()
 
 
 class _PagedTrashService:

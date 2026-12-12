@@ -933,7 +933,9 @@ def test_server_sync_service_re_resolves_provider_without_service_local_client_c
         assert all(value is not built_client for value in vars(service).values())
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile  # The real SDK opens the profile's TLS trust settings.
 async def test_server_sync_service_from_config_returns_provider_backed_service() -> (
     None
 ):
@@ -1015,6 +1017,24 @@ async def test_server_sync_service_runs_sync_v2_no_content_dry_run_and_persists_
     ] == ["sync.v2.dry_run.server"]
 
 
+class ReservationClient(FakeSyncClient):
+    async def register_sync_v2_device(self, request_data):
+        from tldw_chatbook.tldw_api.sync_schemas import SyncV2DeviceRegisterResponse
+
+        return SyncV2DeviceRegisterResponse.model_validate(await super().register_sync_v2_device(request_data))
+
+    async def bootstrap_sync_v2_profile(self, request_data):
+        from tldw_chatbook.tldw_api.sync_schemas import SyncV2ProfileResponse
+
+        self.calls.append(("bootstrap_sync_v2_profile", request_data.model_dump(mode="json")))
+        return SyncV2ProfileResponse(
+            profile_bootstrapped=True, user_id="user-a", active_dataset_id="dataset-1",
+            device={"device_id": request_data.device_id, "registered": True, "client_type": "chatbook"},
+            dataset={"dataset_id": "dataset-1", "default_personal": True, "client_family": "chatbook",
+                     "encryption_policy": "server_trusted_v1", "domains": []},
+        )
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     "encryption, policies, available",
@@ -1027,8 +1047,9 @@ async def test_server_sync_service_runs_sync_v2_no_content_dry_run_and_persists_
 async def test_settings_enrollment_checks_policy_without_transferring_content(
     tmp_path, encryption, policies, available
 ):
-    client = FakeSyncClient(
+    client = ReservationClient(
         capabilities_response={
+            "compatibility_flags": {"manual_profile_reservation_v1": True},
             "domains": ["notes.note", "chat.conversation"],
             "encryption": encryption,
             "encryption_policies": policies,
@@ -1054,10 +1075,10 @@ async def test_settings_enrollment_checks_policy_without_transferring_content(
         assert profile["dataset_id"] == "dataset-1"
         assert profile["dry_run_metadata"]["encryption_policy"] == "server_trusted_v1"
         (enroll,) = [
-            call[1] for call in client.calls if call[0] == "enroll_sync_v2_dataset"
+            call[1] for call in client.calls if call[0] == "bootstrap_sync_v2_profile"
         ]
-        assert enroll["encryption_policy"] == "server_trusted_v1"
-        assert enroll["workspace_id"] is None
+        assert enroll["requested_domains"] == []
+        assert enroll["client_instance"]["manual_profile_reservation_v1"] is True
         assert not any(
             call[0] in {"pull_sync_v2_envelopes", "push_sync_v2_envelopes"}
             for call in client.calls
@@ -1123,15 +1144,16 @@ async def test_settings_enrollment_preserves_existing_dataset_trust(
 
 @pytest.mark.asyncio
 async def test_settings_enrollment_retry_reuses_the_registered_device(tmp_path):
-    client = FakeSyncClient(
+    client = ReservationClient(
         capabilities_response={
+            "compatibility_flags": {"manual_profile_reservation_v1": True},
             "domains": ["notes.note"],
             "encryption": {"policy": "server_trusted_v1", "ready": True},
             "encryption_policies": ["server_trusted_v1"],
         }
     )
-    enroll = client.enroll_sync_v2_dataset
-    client.enroll_sync_v2_dataset = AsyncMock(side_effect=OSError("temporary outage"))
+    enroll = client.bootstrap_sync_v2_profile
+    client.bootstrap_sync_v2_profile = AsyncMock(side_effect=OSError("temporary outage"))
     repo = SyncStateRepository(tmp_path / "sync_state.db")
     scope = {
         "server_profile_id": "server-a",
@@ -1153,7 +1175,7 @@ async def test_settings_enrollment_retry_reuses_the_registered_device(tmp_path):
     assert pending["dataset_id"] is None
     assert pending["dry_run_metadata"] == {}
 
-    client.enroll_sync_v2_dataset = enroll
+    client.bootstrap_sync_v2_profile = enroll
     result = await ServerSyncService(client=client, state_repository=repo).run_v2_dry_run(
         **options
     )
@@ -1169,8 +1191,9 @@ async def test_settings_enrollment_retry_reuses_the_registered_device(tmp_path):
 
 @pytest.mark.asyncio
 async def test_late_enrollment_response_preserves_completed_profile(tmp_path):
-    client = FakeSyncClient(
+    client = ReservationClient(
         capabilities_response={
+            "compatibility_flags": {"manual_profile_reservation_v1": True},
             "domains": ["notes.note"],
             "encryption": {"policy": "server_trusted_v1", "ready": True},
             "encryption_policies": ["server_trusted_v1"],
@@ -1182,7 +1205,7 @@ async def test_late_enrollment_response_preserves_completed_profile(tmp_path):
         "authenticated_principal_id": "user-a",
         "workspace_scope": "workspace-default",
     }
-    enroll = client.enroll_sync_v2_dataset
+    enroll = client.bootstrap_sync_v2_profile
 
     async def complete_elsewhere(request):
         response = await enroll(request)
@@ -1190,7 +1213,7 @@ async def test_late_enrollment_response_preserves_completed_profile(tmp_path):
             **scope,
             profile_mode="local_first_sync",
             device_id=request.device_id,
-            dataset_id=response["dataset_id"],
+            dataset_id=response.active_dataset_id,
             dataset_cursors={"notes.note": "19"},
             dry_run_metadata={
                 "enrollment_only": True,
@@ -1200,7 +1223,7 @@ async def test_late_enrollment_response_preserves_completed_profile(tmp_path):
         )
         return response
 
-    client.enroll_sync_v2_dataset = complete_elsewhere
+    client.bootstrap_sync_v2_profile = complete_elsewhere
     result = await ServerSyncService(client=client, state_repository=repo).run_v2_dry_run(
         **scope,
         display_name="Laptop",
@@ -1218,11 +1241,12 @@ async def test_reactivating_approved_enrollment_refreshes_capabilities_without_r
     tmp_path,
 ):
     caps = {
+        "compatibility_flags": {"manual_profile_reservation_v1": True},
         "domains": ["notes.note"],
         "encryption": {"policy": "server_trusted_v1", "ready": True},
         "encryption_policies": ["server_trusted_v1"],
     }
-    client = FakeSyncClient(capabilities_response={**caps, "max_batch_size": 10})
+    client = ReservationClient(capabilities_response={**caps, "max_batch_size": 10})
     repo = SyncStateRepository(tmp_path / "sync_state.db")
     service = ServerSyncService(client=client, state_repository=repo)
     scope = {

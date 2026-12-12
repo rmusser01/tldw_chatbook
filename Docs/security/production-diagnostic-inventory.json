@@ -3312,8 +3312,8 @@
       "reason": "remaining Chatbook production diagnostic owner"
     },
     {
-      "call_count": 2,
-      "diagnostic_digest": "a6efbb623aa66bc60789",
+      "call_count": 3,
+      "diagnostic_digest": "732f34771d3e468b3d69",
       "owner": "TASK-494",
       "path": "tldw_chatbook/UI/Console_Modules/message_delete.py",
       "reason": "remaining Chatbook production diagnostic owner"
@@ -3571,8 +3571,8 @@
       "reason": "remaining Chatbook production diagnostic owner"
     },
     {
-      "call_count": 19,
-      "diagnostic_digest": "9aa6231e474848679f4b",
+      "call_count": 20,
+      "diagnostic_digest": "bb7bb7e9306f05a45283",
       "owner": "TASK-494",
       "path": "tldw_chatbook/UI/Library_Modules/library_notes_controller.py",
       "reason": "remaining Chatbook production diagnostic owner"
@@ -3693,7 +3693,7 @@
       "call_count": 2,
       "diagnostic_digest": "687085d884e8187a88db",
       "owner": "TASK-494",
-      "path": "tldw_chatbook/UI/Library_Modules/prompt_save_ack.py",
+      "path": "tldw_chatbook/UI/Library_Modules/prompt_save_request.py",
       "reason": "remaining Chatbook production diagnostic owner"
     },
     {
@@ -3799,6 +3799,13 @@
       "diagnostic_digest": "c11e1bad4aed6c841a8a",
       "owner": "TASK-494",
       "path": "tldw_chatbook/UI/Research_Window.py",
+      "reason": "remaining Chatbook production diagnostic owner"
+    },
+    {
+      "call_count": 1,
+      "diagnostic_digest": "9bf813a4528ce32d00a5",
+      "owner": "TASK-494",
+      "path": "tldw_chatbook/UI/Research_Workspace_Modules/studio_editor.py",
       "reason": "remaining Chatbook production diagnostic owner"
     },
     {
@@ -4019,8 +4026,8 @@
       "reason": "remaining Chatbook production diagnostic owner"
     },
     {
-      "call_count": 71,
-      "diagnostic_digest": "e1535561761c2bdcac92",
+      "call_count": 70,
+      "diagnostic_digest": "22a06c44e346b4b76663",
       "owner": "TASK-494",
       "path": "tldw_chatbook/UI/Screens/settings_screen.py",
       "reason": "remaining Chatbook production diagnostic owner"
@@ -4082,8 +4089,8 @@
       "reason": "remaining Chatbook production diagnostic owner"
     },
     {
-      "call_count": 2,
-      "diagnostic_digest": "5285bcfc629fb6b97665",
+      "call_count": 3,
+      "diagnostic_digest": "c94e79e58dc32c277a73",
       "owner": "TASK-494",
       "path": "tldw_chatbook/UI/Settings_Modules/manual_sync.py",
       "reason": "remaining Chatbook production diagnostic owner"
@@ -4782,8 +4789,8 @@
       "reason": "remaining Chatbook production diagnostic owner"
     },
     {
-      "call_count": 1,
-      "diagnostic_digest": "2a076a8c2e7f4546576e",
+      "call_count": 2,
+      "diagnostic_digest": "a8355b904d7321b9af6e",
       "owner": "TASK-494",
       "path": "tldw_chatbook/Widgets/Console/console_message_delete_receipt.py",
       "reason": "remaining Chatbook production diagnostic owner"
@@ -5202,8 +5209,8 @@
       "reason": "remaining Chatbook production diagnostic owner"
     },
     {
-      "call_count": 13,
-      "diagnostic_digest": "8d0e23498d97f7022529",
+      "call_count": 14,
+      "diagnostic_digest": "138dff39795e7ab7726e",
       "owner": "TASK-494",
       "path": "tldw_chatbook/Workspaces/registry_service.py",
       "reason": "remaining Chatbook production diagnostic owner"
@@ -5297,6 +5304,13 @@
       "diagnostic_digest": "618def16a6e00d5227cc",
       "owner": "TASK-494",
       "path": "tldw_chatbook/app_lifecycle.py",
+      "reason": "remaining Chatbook production diagnostic owner"
+    },
+    {
+      "call_count": 2,
+      "diagnostic_digest": "1f466ec398f3ddce15cc",
+      "owner": "TASK-494",
+      "path": "tldw_chatbook/app_manual_sync.py",
       "reason": "remaining Chatbook production diagnostic owner"
     },
     {
@@ -5626,7 +5640,7 @@
           "path_expressions": [
             "file_path"
           ],
-          "scope": "load_processed_file",
+          "scope": "_checked_attachment_size",
           "status": "legacy_unreviewed"
         }
       ],
@@ -11933,10 +11947,10 @@
           "scope": "CollectionsOfflineStore._ensure_lifecycle_lock"
         },
         {
-          "digest": "48694623850980a9",
+          "digest": "1ec80396aa51d06d",
           "kind": "atomic_private_write_bytes",
           "method": "atomic_private_write_bytes",
-          "scope": "CollectionsOfflineStore._save_copy_locked"
+          "scope": "CollectionsOfflineStore._write_reserved"
         }
       ]
     },

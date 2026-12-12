@@ -316,11 +316,11 @@ class ConsoleDispatchRepository:
             """
             INSERT INTO messages (
                 id, conversation_id, parent_message_id, sender, content,
-                image_data, image_mime_type, timestamp, ranking,
+                image_data, image_mime_type, attachment_display_name, timestamp, ranking,
                 last_modified, client_id, version, deleted, role,
                 usage_json, metadata_json, provider_continuation_json,
                 assistant_generation_state
-            ) VALUES (?, ?, ?, 'user', ?, ?, ?, ?, NULL,
+            ) VALUES (?, ?, ?, 'user', ?, ?, ?, ?, ?, NULL,
                       ?, ?, 1, 0, 'user', NULL, ?, NULL, NULL)
             """,
             (
@@ -330,6 +330,7 @@ class ConsoleDispatchRepository:
                 acceptance.user_content,
                 first_attachment[1] if first_attachment is not None else None,
                 first_attachment[2] if first_attachment is not None else None,
+                first_attachment[3] or None if first_attachment is not None else None,
                 now,
                 now,
                 self.db.client_id,

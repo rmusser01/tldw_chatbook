@@ -16,10 +16,11 @@ The shell destination id is `research`, but its **primary route is `research_wor
 | Surface state | `Research_Workspace/controller.py` | `ResearchWorkspaceController` — data-source selection, catalog staleness generations, capability gating, source attach/remove/reorder, canonical result validation |
 | Authorities | `Research_Workspace/local_adapter.py`, `server_adapter.py` | `LocalResearchWorkspaceAdapter` (workspaces registry + notes scope + media reading scope), `ServerResearchWorkspaceAdapter` (server notes workspace service + context provider) |
 | Source operations | `Research_Workspace/source_operations.py`, `source_operation_store.py`, `source_association.py`, `source_readiness.py` | the durable receipt contract (see below), the SQLite store (optimistic revisions, idempotency-key dedup), the association coordinator + scheduler, the readiness coordinator |
+| Studio outputs | `Research_Workspace/studio_drafts.py`, `Workspaces/research_studio.py`, `UI/Research_Workspace_Modules/studio_editor.py` | Local excerpt generation, explicit save, conditional edits, removal and paged reads in WorkspaceDB |
 | Quick notes | `Research_Workspace/quick_notes.py` | save requests with app-minted operation ids, receipt validation at the authority boundary, provenance-as-keywords encoding, conflict errors |
 | Presentation | `Research_Workspace/overlay_store.py`, `paste_staging.py`, `layout_state.py`, `source_urls.py` | per-user overlay JSON (folders/annotations/pane prefs); private paste staging (2 MiB/artifact, 100 artifacts); pane layout; http/https-only URL admission |
 | Runs engine | `Research_Interop/` | `LocalResearchService` (SQLite sessions/runs/events/artifacts/checkpoints; lease + fencing per ADR-070), `LocalResearchEngine` (phases planning→collecting→synthesizing→packaging; reuses the deep-search pipeline), `ResearchScopeService` (LOCAL\|SERVER routing on a single-worker executor to preserve read-check-write ordering), budget ledger, chat handoff |
-| Persistence | `DB/Workspace_DB.py` (schema v8; `research_source_operations` + quick-note receipts), `DB/ChaChaNotes_DB.py` (`research_quick_note_owner_proofs`, local-only) | see below |
+| Persistence | `DB/Workspace_DB.py` (schema v13; `research_source_operations` + quick-note receipts), `DB/ChaChaNotes_DB.py` (`research_quick_note_owner_proofs`, local-only) | see below |
 | Wiring | `app_service_wiring.py`, `app.py`, `app_ingest_queue.py` | research service wiring; screen late-binding of both ports; held ingest dispatch/retry/reconcile helpers |
 
 ## Source admission (dataflow)
@@ -35,9 +36,33 @@ The shell destination id is `research`, but its **primary route is `research_wor
 
 Startup reconciliation fans out three workers: held-job linking/dispatch, association/readiness resume, and a paste-staging sweep. Quick-note reconciliation claims receipts with lease tokens and reconciles against ChaChaNotes rows plus owner proofs (proof mismatches block permanently). Failures are isolated and logged by exception class only.
 
+## Saved Chat messages
+
+The [local history reader](../../tldw_chatbook/Research_Workspace/chat_history.py) pages live messages under the selected native workspace. The screen clears its selection on authority changes. Capture passes the stable message ID to the Quick Note editor. When syncing links, both owners verify the same workspace, message and acknowledged conversation revision. [Chat owner](../../tldw_chatbook/Workspaces/research_chat_sync.py)
+
+The history preview reads passive tool results and citation snapshots as plain text. It lists native attachment names without loading originals. A [recorded workspace citation](../../tldw_chatbook/Workspaces/research_chat_citations.py) resolves through acknowledged source associations and Media identities. It cannot grant access to a governed Console trace. The Chat details selection is separate from workspace Chat and from global Chat. [Setup](../Development/Owned-workspace-sync.md#include-research-chat-details)
+
+## Studio outputs
+
+[ADR-383](../../backlog/decisions/383-research-studio-snapshot-sync.md) extends the workspace owner to saved snapshots. Generation reads selected, ready local previews through the controller. The editor binds a draft to that workspace and saves through `ResearchStudioStore` with version checks. An arriving snapshot has no generation, publishing or scheduling side effects. See [Studio exchange](server-sync.md#research-studio-artifacts).
+
+[ADR-386](../../backlog/decisions/386-editable-studio-presentations.md) makes the saved JSON deck the workspace project. `new_project` supplies the first complete slide. A version-pinned `DeckProject` reads the fields and media index together. It edits title, text and notes without replacing layout or links, and renumbers slides on structural changes. The editor saves through the same conditional workspace write as `DeckMedia`. Card edits and slide edits have separate draft and discard controls.
+
+[ADR-385](../../backlog/decisions/385-studio-linked-presentations.md) covers slide media. The Studio editor loads a saved deck in a worker. `Research_Workspace/studio_deck.py` pins reads and edits to the open workspace and version. Linking an image appends a placement. Linking audio replaces only that slide’s narration. Unlinking the last placement moves the bytes into the historical asset map. Each edit writes through the existing Studio store.
+
+[ADR-390](../../backlog/decisions/390-studio-artifact-history.md) covers saved output history outside JSON projects. `ResearchStudioStore` stores prior passive snapshots in the workspace artifact JSON, returns the current output for ordinary reads and pins version previews and restores to the live card revision. `research_studio_sync.py` maps references for every version and binds the full record to the receipt. `research_studio_transfer.py` sends each distinct original once per card mutation, current first. WorkspaceDB retains bytes referenced by the current timeline or a pending upload. A conflict selects a complete timeline. Exports contain only the current output.
+
+[ADR-391](../../backlog/decisions/391-studio-text-history.md) includes the remaining Studio text formats. Mind maps and data tables can preserve Mermaid source or tabular cell data separately from their rendered text. The version browser presents these as plain text. Local draft generation remains limited to the types in `Research_Workspace/studio_drafts.py`.
+
+[ADR-389](../../backlog/decisions/389-studio-presentation-history.md) keeps earlier project states and their remaining media in the same file. `ResearchStudioStore._edit` verifies the pinned owner version, extends its history and commits the new descriptor and bytes together. `DeckProject.versions` numbers prior snapshots and the current project in order. Restore selects only the chosen snapshot and its referenced originals for a new conditional save. Sync uses `_write` directly and never increments history during download, retry or conflict review. Ordinary exports use `current_only=True` to exclude earlier content.
+
+`Research_Workspace/studio_files.py` reads a user-specified regular file in the save worker. Import retains its validated basename and verified bytes. The editor exports the version the user opened to a chosen folder with exclusive creation. File paths never enter a Studio snapshot. [ADR-384](../../backlog/decisions/384-research-studio-files.md)
+
 ## Quick notes (write path)
 
 Local saves hold a note-write lock, reconcile receipts first, then write through the notes scope with provenance encoded as base64 keywords. The receipt machine walks `pending → owner_committed → projection_committed` (+ `blocked`), each transition revision-checked and CHECK-floored. Owner proofs (64-hex) live in a **deliberately local-only** ChaChaNotes table with no sync/FTS/export triggers; legacy `research-receipt-proof:` keywords are filtered from visible tags forever. Stale optimistic updates raise a conflict error surfaced as a modal; a dirty editor on owner switch flushes first, with a recovery modal (retry/discard/cancel — cancel keeps the draft and blocks the switch).
+
+WorkspaceDB v13 journals incoming Quick Note membership and metadata against the enrolled Notes and workspace identities. The Notes database owns the text. The server editor links its native workspace row to the canonical Note and exposes a versioned unlink. A stale request returns a conflict and leaves the link intact. [Workspace sync](../Development/Owned-workspace-sync.md#research-quick-notes)
 
 ## Runs lifecycle
 

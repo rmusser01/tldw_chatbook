@@ -318,6 +318,37 @@ def _items(doc, plan):
     return result
 
 
+def _shared_chachanotes_candidates(files, selected, items, extracted, cancel):
+    """Bind semantic readers to their reviewed, byte-identical primary payload."""
+    aliases = {}
+    primary_hashes = {}
+    for payload in files:
+        if payload.logical_id not in selected or payload.owner_id not in {
+            "study.local", "quiz.local", "notes.sync_bindings", "chat.attachments",
+        }:
+            continue
+        item = items[payload.logical_id]
+        profile = item.logical_id.split(":")[1]
+        primary_id = f"profile:{profile}:db.chachanotes.primary"
+        if (
+            primary_id not in selected
+            or primary_id not in item.dependencies
+            or item.shared_group != f"shared:chachanotes:profile:{profile}"
+            or items[primary_id].shared_group != item.shared_group
+            or selected[primary_id] != selected[item.logical_id]
+        ):
+            continue
+        primary = extracted[primary_id]
+        # Check the actual post-credential bytes. The manifest's digest checked
+        # the original payloads, before credential processing touched the copies.
+        if primary_id not in primary_hashes:
+            primary_hashes[primary_id] = reader._hash(primary, cancel)
+        if primary_hashes[primary_id] != reader._hash(extracted[item.logical_id], cancel):
+            raise ValueError("shared_candidate_mismatch")
+        aliases[item.logical_id] = primary
+    return aliases
+
+
 def _retained_config_targets(data, profile, config_target, doc, plan, owners):
     """Check current retained selectors against the exact reviewed destinations."""
     from .config_adapter import CONFIG_LOCATION_KEYS, config_location
@@ -783,7 +814,15 @@ def stage_restore(
                     if issues:
                         raise ValueError(issues[0])
                 remap_credential_copies(stage, credentials, publication_payloads)
-            for payload in doc.files:
+            files = doc.files
+            if plan.local_snapshot is None:
+                # The primary alone migrates and deactivates imported rules.
+                # Every semantic reader still validates the resulting candidate.
+                aliases = _shared_chachanotes_candidates(files, selected, items, extracted, cancel)
+                if aliases:
+                    extracted.update(aliases)
+                    files = sorted(files, key=lambda row: row.logical_id in aliases)
+            for payload in files:
                 if payload.logical_id not in selected:
                     continue
                 owner = owners[payload.owner_id]

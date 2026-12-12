@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any, Literal, Mapping
 
 from tldw_chatbook.Provider_Contract.provider_continuation import (
@@ -17,12 +16,14 @@ from tldw_chatbook.DB.assistant_generation_state import (
     normalize_assistant_generation_state,
 )
 from tldw_chatbook.Sync_Interop.crypto import encrypt_sync_payload
+from tldw_chatbook.Sync_Interop.validation import is_valid_notes_note_payload
 from tldw_chatbook.Sync_Interop.hashing import (
     canonical_payload_hash,
     canonical_thinking_blocks_json,
 )
 
 if TYPE_CHECKING:
+    from tldw_chatbook.Sync_Interop.notes_mirror import MirrorRecord
     from tldw_chatbook.tldw_api import SyncV2Envelope
 
 
@@ -103,48 +104,121 @@ class SyncEnvelopeBuilder:
         )
 
     def build_notes_note_upsert(
-        self, *, note_id: str, title: str, content: str
+        self,
+        *,
+        note_id: str,
+        title: str,
+        content: str,
+        conversation_id: str | None = None,
+        message_id: str | None = None,
+        restore_intent: bool = False,
     ) -> SyncV2Envelope:
+        """Build a full note replacement, optionally restoring a tombstoned head."""
         payload = {"title": title, "content": content}
+        if conversation_id is not None:
+            payload["conversation_id"] = conversation_id
+        if message_id is not None:
+            payload["message_id"] = message_id
+        if not is_valid_notes_note_payload(payload):
+            raise ValueError("Invalid version-1 notes.note payload")
         return self._notes_note_envelope(
-            note_id=note_id, operation="upsert", payload=payload, deleted=False
+            note_id=note_id,
+            operation="upsert",
+            payload=payload,
+            deleted=False,
+            restore_intent=restore_intent,
         )
 
     def build_notes_note_tombstone(
         self, *, note_id: str, deleted_at: str | None = None
     ) -> SyncV2Envelope:
-        payload = {
-            "deleted_at": deleted_at or datetime.now(timezone.utc).isoformat(),
-            "reason": "user_deleted",
-        }
+        payload = {"reason": "user_deleted"}
+        if deleted_at is not None:
+            payload["deleted_at"] = deleted_at
         return self._notes_note_envelope(
             note_id=note_id, operation="tombstone", payload=payload, deleted=True
         )
 
     def _notes_note_envelope(
-        self, *, note_id: str, operation: str, payload: dict[str, Any], deleted: bool
+        self,
+        *,
+        note_id: str,
+        operation: str,
+        payload: dict[str, Any],
+        deleted: bool,
+        restore_intent: bool = False,
     ) -> SyncV2Envelope:
-        # Deferred import: avoid module-scope tldw_api schema import (task-285 phase 2).
-        from tldw_chatbook.tldw_api import SyncV2Envelope
-
-        payload_hash = canonical_payload_hash(payload)
         base = (
             self.notes_mirror.get(self.dataset_id, note_id)
             if self.notes_mirror is not None
             else None
         )
-        return SyncV2Envelope(
-            client_envelope_id=f"{self.device_id}:notes.note:{note_id}:{payload_hash}",
+        return self.build_canonical_note(
             dataset_id=self.dataset_id,
             device_id=self.device_id,
+            adapter_version=self.adapter_version,
+            note_id=note_id,
+            operation=operation,
+            payload=payload,
+            deleted=deleted,
+            base=base,
+            restore_intent=restore_intent,
+        )
+
+    @staticmethod
+    def build_canonical_note(
+        *,
+        dataset_id: str,
+        device_id: str,
+        adapter_version: int,
+        note_id: str,
+        operation: str,
+        payload: dict[str, Any],
+        deleted: bool,
+        base: MirrorRecord | None,
+        restore_intent: bool,
+    ) -> SyncV2Envelope:
+        """Encode a canonical mutation at its acknowledged base without a dataset key."""
+        from tldw_chatbook.tldw_api import SyncV2Envelope
+
+        payload_hash = canonical_payload_hash(payload)
+        if restore_intent and (
+            base is None
+            or not base.object_hash
+            or base.object_revision < 1
+            or base.server_cursor < 1
+        ):
+            raise ValueError(
+                "A note restore requires the complete base of its tombstone"
+            )
+        # Preserve existing create identities. Returning to a previous body at
+        # a newer head is a new mutation, while a retry of that edit is identical.
+        mutation_hash = payload_hash
+        if base is not None:
+            mutation_hash = canonical_payload_hash(
+                {
+                    "payload_hash": payload_hash,
+                    "operation": operation,
+                    "restore_intent": restore_intent,
+                    "base_server_cursor": base.server_cursor,
+                    "base_object_revision": base.object_revision,
+                    "base_object_hash": base.object_hash,
+                }
+            )
+        return SyncV2Envelope(
+            client_envelope_id=f"{device_id}:notes.note:{note_id}:{mutation_hash}",
+            routing_metadata={"restore_intent": True} if restore_intent else {},
+            dataset_id=dataset_id,
+            device_id=device_id,
             domain="notes.note",
             object_id=note_id,
             operation=operation,
-            adapter_version=self.adapter_version,
+            adapter_version=adapter_version,
             schema_version=1,
             deleted=deleted,
             payload=payload,
             payload_hash=payload_hash,
+            object_revision=base.object_revision + 1 if base else 1,
             base_object_revision=base.object_revision if base else None,
             base_object_hash=base.object_hash if base else None,
             base_server_cursor=base.server_cursor if base else None,

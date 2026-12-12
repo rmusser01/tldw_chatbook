@@ -28,6 +28,7 @@ _GROUPS = frozenset(
         "console-workspace-files-availability",
         "console-context-publication",
         "console-hook-refresh",
+        "console-delete-recovery",
         "console-prompt-history",
         "console-rail-prune",
         "console-skill-discovery",
@@ -42,6 +43,23 @@ _GROUPS = frozenset(
         "console-fleet-seed",  # TASK-44744: its AgentRuns read ends before quit retires it
     }
 )
+
+
+def schedule_resume_workers(screen: Any) -> None:
+    """Refresh hooks and offer saved message Undo after the active Console paints."""
+
+    def start() -> None:
+        screen.run_worker(
+            screen._refresh_console_hooks, group="console-hook-refresh", exclusive=True
+        )
+        if not getattr(screen, "_delete_receipts_checked", False):
+            from .message_delete import recover_pending_delete
+
+            screen.run_worker(
+                recover_pending_delete(screen), group="console-delete-recovery"
+            )
+
+    screen.call_after_refresh(start)
 
 
 async def owned_display_read(database: Any, operation: Any, /, *args: Any) -> Any:

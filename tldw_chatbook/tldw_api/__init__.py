@@ -1021,6 +1021,11 @@ __all__ = [
     "SyncV2PullResponse",
     "SyncV2PushRequest",
     "SyncV2PushResponse",
+    "SyncV2NotesFirstLinkCaptureCounts",
+    "SyncV2NotesFirstLinkCapturePage",
+    "SyncV2NotesFirstLinkCaptureRequest",
+    "SyncV2NotesFirstLinkInventoryPage",
+    "SyncV2NotesInventoryCounts",
     "SyncV2RestoreManifestResponse",
 ]
 
@@ -2139,6 +2144,11 @@ _SUBMODULE_BY_NAME = {
     "SyncV2PullResponse": "sync_schemas",
     "SyncV2PushRequest": "sync_schemas",
     "SyncV2PushResponse": "sync_schemas",
+    "SyncV2NotesFirstLinkCaptureCounts": "sync_schemas",
+    "SyncV2NotesFirstLinkCapturePage": "sync_schemas",
+    "SyncV2NotesFirstLinkCaptureRequest": "sync_schemas",
+    "SyncV2NotesFirstLinkInventoryPage": "sync_schemas",
+    "SyncV2NotesInventoryCounts": "sync_schemas",
     "SyncV2RestoreManifestResponse": "sync_schemas",
     "SyntheticEvalDraftSampleRecord": "evaluations_schemas",
     "SyntheticEvalGenerationRequest": "evaluations_schemas",

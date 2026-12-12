@@ -228,7 +228,8 @@ def test_batch_bounds_retained_full_parse_payloads(tmp_path, monkeypatch):
     def parse(file_path, options):
         return Payload(ParseSpy()(file_path, options))
 
-    def persist(payload, media_db):
+    def persist(payload, media_db, *, selected_original):
+        assert str(selected_original) == payload["file_path"]
         with lock:
             persist_live_counts.append(live)
         return len(persist_live_counts), None, "ok"

@@ -5,12 +5,12 @@ from __future__ import annotations
 import json
 import sqlite3
 import threading
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Mapping, TYPE_CHECKING
+from typing import Any, Literal, Mapping, TYPE_CHECKING
 
 from tldw_chatbook.DB import declare_store
 from tldw_chatbook.Backup_Recovery.participants import (
@@ -1394,6 +1394,61 @@ class SyncStateRepository(BaseDB):
             ).rowcount
             return notes + links
 
+    def discard_confirmed_note_history(
+        self,
+        *,
+        server_profile_id: str,
+        authenticated_principal_id: str,
+        workspace_scope: str | None,
+        dataset_id: str,
+        note_ids: list[str],
+    ) -> None:
+        """Scrub a terminal owner's queued mutations and recoverable conflict copies."""
+        if not note_ids:
+            return
+        key = _sync_v2_outbox_scope_key(
+            server_profile_id=server_profile_id,
+            authenticated_principal_id=authenticated_principal_id,
+            workspace_scope=workspace_scope,
+        )
+        ids = json.dumps(note_ids)
+        payload = self._GUARDED_PAYLOAD_PATH_SQL
+        # Identity and dataset constrain every deletion. A different enrolled account
+        # may have authored an unrelated Note under exactly the same wire identity.
+        selected = f"""SELECT client_envelope_id FROM sync_v2_local_outbox
+            WHERE source_scope_key=? AND dataset_id=? AND CASE
+            WHEN domain IN ('notes','notes.note') THEN
+                COALESCE(json_extract(envelope,'$.object_id'),json_extract(envelope,'$.entity_id'))
+            WHEN domain='notes.folder_link' THEN json_extract(envelope,{payload} || '.note_id')
+            WHEN domain='notes.keyword_link' AND json_extract(envelope,{payload} || '.subject_type')='note'
+                THEN json_extract(envelope,{payload} || '.subject_id')
+            WHEN domain='attachment.ref' AND json_extract(envelope,'$.adapter_version')=2
+                AND json_extract(envelope,{payload} || '.parent_domain')='notes.note'
+                AND json_extract(envelope,{payload} || '.parent_object_id')=json_extract(envelope,'$.parent_id')
+                THEN json_extract(envelope,'$.parent_id')
+            END IN (SELECT value FROM json_each(?))"""  # nosec B608 - only a fixed JSON path expression is interpolated
+        with self.transaction() as conn:
+            conn.execute(
+                f"""DELETE FROM sync_v2_conflict_reviews WHERE source_scope_key=? AND dataset_id=?
+                    AND (source_conflict_key IN ({selected}) OR (domain IN ('notes','notes.note') AND
+                    (json_extract(details,'$.object_id') IN (SELECT value FROM json_each(?))
+                     OR json_extract(details,'$.entity_id') IN (SELECT value FROM json_each(?)))))""",  # nosec B608 - selected is a fixed query, all identifiers are bound
+                (key, dataset_id, key, dataset_id, ids, ids, ids),
+            )
+            conn.execute(
+                f"""DELETE FROM sync_v2_remote_heads WHERE source_scope_key=? AND dataset_id=? AND (
+                    (domain IN ('notes','notes.note') AND object_id IN (SELECT value FROM json_each(?)))
+                    OR (domain,object_id) IN (SELECT domain,json_extract(envelope,'$.object_id')
+                        FROM sync_v2_local_outbox WHERE source_scope_key=? AND dataset_id=?
+                        AND client_envelope_id IN ({selected})))""",  # nosec B608 - fixed subquery with bound values
+                (key, dataset_id, ids, key, dataset_id, key, dataset_id, ids),
+            )
+            conn.execute(
+                f"""DELETE FROM sync_v2_local_outbox WHERE source_scope_key=? AND dataset_id=?
+                    AND client_envelope_id IN ({selected})""",  # nosec B608 - fixed subquery with bound values
+                (key, dataset_id, key, dataset_id, ids),
+            )
+
     def sync_v2_note_ids_on_server(self, note_ids: list[str]) -> set[str]:
         """Which of ``note_ids`` a sync server has accepted a copy of.
 
@@ -2271,6 +2326,201 @@ class SyncStateRepository(BaseDB):
             conn.commit()
         return updated == 1
 
+    def update_notes_organization_profile(
+        self,
+        enrollment: Mapping[str, Any],
+        *,
+        bootstrap_identity: str,
+        dataset: Mapping[str, Any] | None = None,
+        capabilities: Mapping[str, Any] | None = None,
+    ) -> str:
+        """Record organization metadata on the observed enrollment, preserving a matching Notes owner."""
+        prior = enrollment["dataset_id"]
+        target = dataset["dataset_id"] if dataset is not None else prior
+        verified = (
+            {"encryption_policy": dataset["encryption_policy"]}
+            if dataset is not None
+            else {}
+        )
+        with self.transaction() as conn:
+            row = conn.execute(
+                """UPDATE sync_profile_state
+                   SET dry_run_metadata=json_insert(json_patch(dry_run_metadata,?),
+                           '$.notes_organization_bootstrap_identity',?),
+                       capabilities=coalesce(?,capabilities),
+                       last_error=CASE WHEN ? THEN NULL ELSE last_error END,
+                       dataset_cursors=CASE WHEN dataset_id IS NULL OR dataset_id IS ?
+                                            THEN dataset_cursors ELSE '{}' END,
+                       updated_at=CASE WHEN dataset_id IS ? THEN updated_at ELSE ? END,
+                       dataset_id=?
+                   WHERE source_authority='server' AND server_profile_id=? AND authenticated_principal_id=?
+                     AND workspace_scope=? AND device_id=? AND dataset_id IS ? AND updated_at=?
+                     AND (json_extract(dry_run_metadata,'$.manual_database_notes') IS NULL OR
+                         (dataset_id=? AND json_extract(dry_run_metadata,'$.manual_database_notes.dataset_id')=?
+                          AND json_extract(dry_run_metadata,'$.manual_database_notes.enrollment_revision')=updated_at))
+                   RETURNING json_extract(dry_run_metadata,'$.notes_organization_bootstrap_identity')""",
+                (
+                    _json_dumps(verified),
+                    bootstrap_identity,
+                    _json_dumps(dict(capabilities))
+                    if capabilities is not None
+                    else None,
+                    dataset is not None,
+                    target,
+                    target,
+                    _utc_now(),
+                    target,
+                    _scope_value(enrollment["server_profile_id"]),
+                    _scope_value(enrollment["authenticated_principal_id"]),
+                    _scope_value(enrollment["workspace_scope"]),
+                    enrollment["device_id"],
+                    prior,
+                    enrollment["updated_at"],
+                    target,
+                    target,
+                ),
+            ).fetchone()
+            if row is None:
+                raise ValueError(
+                    "Notes organization requires the same enrolled dataset and device."
+                )
+            return row[0]
+
+    def has_automatic_product(
+        self, product: Literal["database_notes", "chat", "media", "reading"]
+    ) -> bool:
+        """Avoid credential lookups and creating state on an unselected installation."""
+        if product not in ("database_notes", "chat", "media", "reading"):
+            raise ValueError("Unknown automatic sync product")
+        if not self.is_durable or not Path(self.db_path).is_file():
+            return False
+        with self.transaction() as conn:
+            return (
+                conn.execute(
+                    """SELECT 1 FROM sync_profile_state
+                   WHERE source_authority='server' AND profile_mode='local_first_sync'
+                     AND json_type(dry_run_metadata, ?)='text'
+                   LIMIT 1""",
+                    (f"$.automatic_{product}",),
+                ).fetchone()
+                is not None
+            )
+
+    def set_automatic_product(
+        self,
+        profile: Mapping[str, Any],
+        *,
+        product: Literal["database_notes", "chat", "media", "reading"],
+        target: str,
+        enabled: bool,
+    ) -> bool:
+        """Toggle only the scheduling grant on the selected native enrollment."""
+        if product not in ("database_notes", "chat", "media", "reading"):
+            raise ValueError("Unknown automatic sync product")
+        key = "reading_bookmarks_v1" if product == "reading" else f"manual_{product}"
+        grant = f"$.automatic_{product}"
+        selection = profile["dry_run_metadata"].get(key)
+        if not isinstance(selection, dict) or not self.is_durable:
+            return False
+        with self.transaction() as conn:
+            result = conn.execute(
+                """
+                UPDATE sync_profile_state
+                   SET dry_run_metadata = CASE WHEN ?
+                       THEN json_set(dry_run_metadata, ?, ?)
+                       ELSE json_remove(dry_run_metadata, ?) END
+                 WHERE source_authority='server' AND server_profile_id=?
+                   AND authenticated_principal_id=? AND workspace_scope=?
+                   AND device_id=? AND dataset_id=? AND updated_at=?
+                   AND profile_mode='local_first_sync'
+                   AND json_extract(dry_run_metadata,?)=json(?)
+                   AND json_extract(dry_run_metadata,?) IS ?
+                """,
+                (
+                    enabled,
+                    grant,
+                    target,
+                    grant,
+                    _scope_value(profile["server_profile_id"]),
+                    _scope_value(profile["authenticated_principal_id"]),
+                    _scope_value(profile["workspace_scope"]),
+                    profile["device_id"],
+                    profile["dataset_id"],
+                    profile["updated_at"],
+                    f"$.{key}",
+                    _json_dumps(selection),
+                    grant,
+                    None if enabled else target,
+                ),
+            )
+            return result.rowcount == 1
+
+    def select_manual_database_notes(self, **selection) -> bool:
+        """Record native Database Notes consent on its observed enrollment."""
+        return self.select_manual_product(product="manual_database_notes", **selection)
+
+    def select_manual_product(
+        self,
+        *,
+        server_profile_id: str,
+        authenticated_principal_id: str,
+        workspace_scope: str | None,
+        device_id: str,
+        dataset_id: str,
+        enrollment_revision: str,
+        selection: Mapping[str, Any],
+        authorize: Callable[[], None],
+        previous_selection: Mapping[str, Any] | None = None,
+        product: Literal["manual_database_notes", "manual_chat", "manual_media"],
+    ) -> bool:
+        """Add product consent to the observed enrollment without replacing its revision or cursors."""
+        if product not in ("manual_database_notes", "manual_chat", "manual_media"):
+            raise ValueError("Unknown product selection")
+        if previous_selection is not None and (
+            product != "manual_chat" or "attachments" in previous_selection
+            or dict(selection) != {**previous_selection, "attachments": True}
+        ):
+            raise ValueError("Only the explicit Chat attachment upgrade may replace a selection")
+        path = f"$.{product}"
+        with self.transaction() as conn:
+            authorize()
+            selected = conn.execute(
+                """
+                UPDATE sync_profile_state AS p
+                SET dry_run_metadata=json_set(
+                    CASE WHEN ? THEN json_remove(dry_run_metadata,'$.automatic_chat')
+                         ELSE dry_run_metadata END,?,json(?))
+                WHERE source_authority='server' AND server_profile_id=? AND authenticated_principal_id=?
+                  AND workspace_scope=? AND device_id=? AND dataset_id=? AND updated_at=?
+                  AND profile_mode='local_first_sync' AND json_extract(dry_run_metadata,'$.enrollment_only')=1
+                  AND json_extract(dry_run_metadata,?) IS json(?)
+                  AND NOT EXISTS (
+                    SELECT 1 FROM sync_profile_state other
+                    WHERE other.rowid<>p.rowid AND json_extract(other.dry_run_metadata,?)=json(?)
+                  )
+                """,
+                (
+                    product == "manual_chat",
+                    path,
+                    _json_dumps(dict(selection)),
+                    _scope_value(server_profile_id),
+                    _scope_value(authenticated_principal_id),
+                    _scope_value(workspace_scope),
+                    device_id,
+                    dataset_id,
+                    enrollment_revision,
+                    path,
+                    _json_dumps(dict(previous_selection))
+                    if previous_selection is not None
+                    else None,
+                    path + ".source_identity",
+                    _json_dumps(selection["source_identity"]),
+                ),
+            ).rowcount
+            authorize()
+            conn.commit()
+        return selected == 1
+
     def refresh_sync_v2_profile_capabilities(
         self,
         *,
@@ -2355,6 +2605,88 @@ class SyncStateRepository(BaseDB):
             "last_mirror_report_id": row["last_mirror_report_id"],
             "updated_at": row["updated_at"],
         }
+
+    def select_reading_bookmarks(
+        self,
+        *,
+        server_profile_id: str,
+        authenticated_principal_id: str,
+        workspace_scope: str | None,
+        device_id: str,
+        dataset_id: str,
+        enrollment_revision: str,
+        selection: Mapping[str, Any],
+        authorize: Callable[[], None],
+    ) -> bool:
+        """Record the existing bookmark-only selection on its reviewed enrollment."""
+        return self.select_library_product(
+            feature="reading_bookmarks_v1",
+            server_profile_id=server_profile_id,
+            authenticated_principal_id=authenticated_principal_id,
+            workspace_scope=workspace_scope,
+            device_id=device_id,
+            dataset_id=dataset_id,
+            enrollment_revision=enrollment_revision,
+            selection=selection,
+            authorize=authorize,
+        )
+
+    def select_library_product(
+        self,
+        *,
+        feature: str,
+        server_profile_id: str,
+        authenticated_principal_id: str,
+        workspace_scope: str | None,
+        device_id: str,
+        dataset_id: str,
+        enrollment_revision: str,
+        selection: Mapping[str, Any],
+        authorize: Callable[[], None],
+    ) -> bool:
+        """Record a single product selection on the enrollment reviewed in Settings."""
+        if feature not in (
+            "reading_bookmarks_v1",
+            "personal_collections_v1",
+            "prompt_artifacts_v1",
+            "owned_workspaces_v1",
+            "research_workspace_sources_v1",
+            "research_workspace_quick_notes_v1",
+            "research_workspace_chat_v1",
+            "research_workspace_chat_details_v2",
+            "research_workspace_studio_v1",
+            "research_workspace_studio_files_v2",
+        ):
+            raise ValueError("Unsupported library product selection")
+        path = "$." + feature
+        with self.transaction() as conn:
+            authorize()
+            updated = conn.execute(
+                """UPDATE sync_profile_state SET dry_run_metadata =
+                       json_set(dry_run_metadata, ?, json(?))
+                   WHERE source_authority='server' AND server_profile_id=?
+                     AND authenticated_principal_id=? AND workspace_scope=?
+                     AND device_id=? AND dataset_id=? AND updated_at=?
+                     AND profile_mode='local_first_sync'
+                     AND json_extract(dry_run_metadata,'$.enrollment_only')=1
+                     AND json_extract(dry_run_metadata,'$.encryption_policy')='server_trusted_v1'
+                     AND json_type(dry_run_metadata,?) IS NULL""",
+                (
+                    path,
+                    _json_dumps(selection),
+                    _scope_value(server_profile_id),
+                    _scope_value(authenticated_principal_id),
+                    _scope_value(workspace_scope),
+                    device_id,
+                    dataset_id,
+                    enrollment_revision,
+                    path,
+                ),
+            ).rowcount
+            authorize()
+        return updated == 1
+
+    select_collections_product = select_library_product
 
     def list_sync_v2_profile_states(self) -> list[dict[str, Any]]:
         """Return persisted server-profile scopes for durable owner routing."""

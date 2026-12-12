@@ -212,11 +212,119 @@ async def test_push_does_not_downgrade_existing_mirror_when_ack_metadata_is_miss
 
     result = await flow.push([env])
 
-    assert result["mirror_errors"] == 0
+    assert result["mirror_errors"] == 1
     rec = mirror.get("ds_1", "n1")
     assert rec.object_revision == 5
     assert rec.server_cursor == 20
     assert rec.object_hash == "sha256:existing"
+
+
+@pytest.mark.parametrize(
+    ("reported_revision", "reported_cursor", "reported_status", "expected_errors"),
+    [
+        (2, 11, "applied", 0),
+        (4, 20, "applied", 1),
+        (5, 21, "failed", 1),
+        (5, 19, "applied", 1),
+    ],
+    ids=["old-retry", "divergent-hash", "failed-apply", "out-of-order"],
+)
+@pytest.mark.asyncio
+async def test_ack_preserves_last_coherent_head(
+    reported_revision, reported_cursor, reported_status, expected_errors
+):
+    from tldw_chatbook.tldw_api import SyncV2PushResponse
+
+    mirror = NotesMirror()
+    mirror.record(
+        "ds_1", "n1", object_revision=4, server_cursor=20, object_hash="latest"
+    )
+    builder = SyncEnvelopeBuilder(
+        dataset_id="ds_1", device_id="dev_1", dataset_key=b"", notes_mirror=mirror
+    )
+    env = builder.build_notes_note_upsert(
+        note_id="n1", title="Retried", content="Older text"
+    )
+    client = AsyncMock()
+    client.push_sync_v2_envelopes.return_value = SyncV2PushResponse.model_validate(
+        {
+            "dataset_id": "ds_1",
+            "accepted": [
+                {
+                    "client_envelope_id": env.client_envelope_id,
+                    "object_id": "n1",
+                    "server_cursor": reported_cursor,
+                    "object_revision": reported_revision,
+                    "apply_status": reported_status,
+                }
+            ],
+        }
+    )
+    flow = NotesM1SyncFlow(
+        client=client,
+        builder=builder,
+        mirror=mirror,
+        local_store=InMemoryNotesStore(),
+        device_id="dev_1",
+        dataset_id="ds_1",
+    )
+    previous = mirror.get("ds_1", "n1")
+    result = await flow.push([env])
+    assert mirror.get("ds_1", "n1") == previous
+    assert result["mirror_errors"] == expected_errors
+
+
+def test_parse_server_push_conflict_preserves_object_identity_and_cursor():
+    from tldw_chatbook.tldw_api import SyncV2PushResponse
+
+    response = SyncV2PushResponse.model_validate(
+        {
+            "dataset_id": "ds_1",
+            "conflicts": [
+                {
+                    "conflict_id": "server-conflict",
+                    "client_envelope_id": "attempt",
+                    "domain": "notes.note",
+                    "object_id": "n1",
+                    "server_cursor": 2,
+                    "message": "Sync object changed after request preflight",
+                }
+            ],
+        }
+    )
+    assert response.conflicts[0].entity_id == "n1"
+    assert response.conflicts[0].server_sequence == 2
+
+
+@pytest.mark.asyncio
+async def test_pull_conflict_keeps_retry_cursor_and_stops_later_changes():
+    from tldw_chatbook.tldw_api import SyncV2PullResponse
+
+    mirror = NotesMirror()
+    store = InMemoryNotesStore()
+    builder = SyncEnvelopeBuilder(dataset_id="ds_1", device_id="A", dataset_key=b"")
+    first = builder.build_notes_note_upsert(note_id="n1", title="T", content="first")
+    bad = first.model_copy(update={"object_revision": None, "server_cursor": 11})
+    later = first.model_copy(
+        update={"object_id": "n2", "object_revision": 1, "server_cursor": 12}
+    )
+    client = AsyncMock()
+    client.pull_sync_v2_envelopes.return_value = SyncV2PullResponse(
+        dataset_id="ds_1",
+        next_cursor="12",
+        envelopes=[bad, later],
+    )
+    flow = NotesM1SyncFlow(
+        client=client,
+        builder=builder,
+        mirror=mirror,
+        local_store=store,
+        dataset_id="ds_1",
+        device_id="B",
+    )
+    result = await flow.pull(cursor=10)
+    assert (result["conflicts"], result["next_cursor"]) == (1, "10")
+    assert store.get("n2") is None
 
 
 @pytest.mark.asyncio

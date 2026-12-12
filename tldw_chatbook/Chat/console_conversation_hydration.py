@@ -269,12 +269,13 @@ def console_messages_from_conversation_tree(
             # The tree only carries the legacy position-0 columns; positions
             # >= 1 (multi-attachment table rows) are batch-fetched below,
             # once for the whole resumed list.
+            first_name = node.get("attachment_display_name") or (fork_metadata[1] if fork_metadata else "")
             attachments: tuple[MessageAttachment, ...] = (
                 (
                     MessageAttachment(
                         data=image_data,
                         mime_type=image_mime_type or "",
-                        display_name=(fork_metadata[1] if fork_metadata else ""),
+                        display_name=first_name,
                         position=0,
                     ),
                 )
@@ -297,11 +298,7 @@ def console_messages_from_conversation_tree(
                     parent_message_id=parent_persisted_id,
                     image_data=image_data,
                     image_mime_type=image_mime_type,
-                    attachment_label=(
-                        fork_metadata[1]
-                        if fork_metadata is not None and fork_metadata[1]
-                        else None
-                    ),
+                    attachment_label=first_name or None,
                     attachments=attachments,
                     usage=usage,
                     metadata=metadata,

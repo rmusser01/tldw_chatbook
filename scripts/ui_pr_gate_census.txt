@@ -4590,3 +4590,5 @@ Tests/UI/test_console_no_reply_new_chat_default.py
 Tests/UI/test_home_no_reply_readiness.py
 # TASK-34100.5 code review item 3 (2026-12-10): 'no reply' offers no model switch as its fix.
 Tests/UI/test_console_no_reply_recovery_action.py
+# TASK-1602.7 covers the single Notes deletion confirmation, peer receipts and reconnect refresh.
+Tests/UI/test_library_notes_cross_device_deletion.py

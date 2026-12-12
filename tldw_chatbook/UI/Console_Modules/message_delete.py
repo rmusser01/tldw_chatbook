@@ -30,7 +30,7 @@ module at first use, so it stays off the boot path (ADR-097).
 from __future__ import annotations
 
 import functools
-from typing import Any
+from typing import Any, Literal
 
 from loguru import logger
 
@@ -227,6 +227,11 @@ async def _delete(host: Any, store: Any, scope: ConsoleDeleteScope) -> None:
         if choice is None and "delete" in done:
             await _finalize(host, store, *done["delete"])
 
+    async def finish() -> None:
+        deleted, _ = done["delete"]
+        if deleted.receipt_id:
+            await _settle_saved_choice(store, deleted.receipt_id, "done")
+
     push_screen = host.push_screen
     # Its first push would restyle every mounted transcript row (TASK-33628.5.1);
     # the running app owns the stylesheet, so take it off the bound push.
@@ -234,10 +239,140 @@ async def _delete(host: Any, store: Any, scope: ConsoleDeleteScope) -> None:
     ConsoleMessageDeleteReceiptModal.preload_sheet(running_app)
     await push_screen(
         ConsoleMessageDeleteReceiptModal(
-            count=scope.removed_count, delete=delete, undo=undo
+            count=scope.removed_count,
+            delete=delete,
+            undo=undo,
+            finish=finish,
         ),
         callback=settle,
     )
+
+
+async def _settle_saved_choice(
+    store: Any, receipt_id: str, choice: Literal["undo", "done"]
+) -> bool:
+    from ...Chat.console_delete_receipts import settle_delete_receipt
+
+    persistence = store.persistence
+
+    def settled(rows: Any, error: BaseException | None) -> bool:
+        if error is not None:
+            raise error
+        if choice == "done" and rows:
+            store._project_sync_v2_message_deletes(rows)
+        return rows is not None
+
+    return await run_durable_off_loop(
+        persistence.db,
+        functools.partial(settle_delete_receipt, persistence, receipt_id, choice),
+        settled,
+        store=store,
+    )
+
+
+async def recover_pending_delete(screen: Any) -> None:
+    """Offer the oldest unsatisfied Undo on the active Console after restart."""
+    from ...Chat.console_delete_receipts import pending_delete_receipt
+    from ...DB.ChaChaNotes_DB import ConflictError
+    from ...Widgets.Console.console_message_delete_receipt import (
+        ConsoleMessageDeleteReceiptModal,
+    )
+
+    if (
+        getattr(screen, "_delete_receipts_checked", False)
+        or screen.app.screen is not screen
+    ):
+        return
+    store = screen._ensure_console_chat_store()
+    db = getattr(store.persistence, "db", None)
+    if db is None:
+        return
+    screen._delete_receipts_checked = True
+    try:
+        receipt = await run_durable_off_loop(
+            db,
+            functools.partial(pending_delete_receipt, db),
+            _settled_value,
+            store=store,
+        )
+        if receipt is None:
+            return
+        if not screen.is_mounted or screen.app.screen is not screen:
+            screen._delete_receipts_checked = False
+            return
+
+        async def undo() -> str:
+            try:
+                restored = await _settle_saved_choice(store, receipt.receipt_id, "undo")
+            except ConflictError:
+                screen.notify(
+                    "The deleted messages changed. Undo cannot restore them.",
+                    severity="warning",
+                )
+                return "final"
+            except Exception:
+                screen.notify("Undo could not finish. Try again.", severity="warning")
+                return "retry"
+            if not restored:
+                screen.notify(
+                    "This Undo choice was already closed.", severity="warning"
+                )
+                return "final"
+            return "restored"
+
+        async def finish() -> None:
+            await _settle_saved_choice(store, receipt.receipt_id, "done")
+
+        async def settled(choice: str | None) -> None:
+            try:
+                if choice == "undo":
+                    screen._workspace._invalidate_console_persisted_rows_cache()
+                    await screen._workspace._resume_console_workspace_conversation(
+                        receipt.conversation_id,
+                        reuse_existing=False,
+                    )
+                else:
+                    await run_durable_off_loop(
+                        db,
+                        functools.partial(
+                            store.persistence.release_recovered_media_references,
+                            [mid for mid, _ in receipt.tombstones],
+                        ),
+                        _settled_value,
+                        store=store,
+                    )
+            except Exception as exc:
+                _refresh_failed(exc)
+                if choice == "undo":
+                    screen.notify(
+                        "Messages restored. Reopen the saved chat to see them."
+                    )
+            finally:
+                screen._delete_receipts_checked = False
+                if screen.is_mounted:
+                    screen.call_after_refresh(recover_pending_delete, screen)
+
+        ConsoleMessageDeleteReceiptModal.preload_sheet(screen.app)
+        await screen.app.push_screen(
+            ConsoleMessageDeleteReceiptModal(
+                count=len(receipt.tombstones),
+                undo=undo,
+                finish=finish,
+                saved_chat_title=receipt.title,
+            ),
+            callback=settled,
+        )
+    except Exception as exc:
+        screen._delete_receipts_checked = False
+        logger.warning(
+            "Cannot recover the Console deletion receipt: {}", type(exc).__name__
+        )
+
+
+def _settled_value(value: Any, error: BaseException | None) -> Any:
+    if error is not None:
+        raise error
+    return value
 
 
 async def _finalize(

@@ -1,25 +1,34 @@
-# Library Collections — a reading list of saved web captures
+# Library Collections
 
 ## What this screen is for
 
-Collections is a **reading list**. You save a web page to it with **Quick
-Capture**, the app extracts the readable article text, and you come back to
-read it, highlight it, note it, and mark it Read — without leaving the
-terminal and without keeping the browser tab open.
+Use **Quick Capture** to save a web page to your reading list, read the
+extracted article, highlight it and mark it Read. Choose **Personal
+collections** in the rail to group labeled references to different kinds
+of Library items.
 
-It is **not** a folder manager. There is no "create a collection, then put
-things in it" here: nothing else in the Library has an "Add to collection"
-action, and this page does not create named containers. If you are looking
-for grouping, the surfaces that actually group content today are Notes
-folders ([Notes](notes.md)) and Prompt collections
-([Prompts](prompts.md)).
+### Personal collections
 
-The feature is called **Collections** in the rail and on the canvas;
-**Quick Capture** is the name of one action on it — the button that saves a
-URL — not of the screen. Records in the older generic Collections tables are
-read-only recovery data (see [Legacy Collections data](#legacy-collections-data)
-below): there is no create, rename or delete for them, no membership model
-and no "Add to collection" affordance anywhere in the app.
+In **Library → Collections → Personal collections**, choose **New collection**
+or select a name and choose **Edit selected**. Enter a name and description.
+For each member, enter its label and source type and choose **Add member**.
+You can supply a portable object ID from your personal home for a note, media
+item, conversation, or bookmark. A label without an ID is marked **Unresolved**.
+Select a member to move or remove its reference, then choose **Save collection**.
+Removing a reference keeps the source item. **Archive** and **Restore** are
+available on the collection list. Collections with the same name remain distinct.
+
+Choose **Review legacy import…** to see the old names, descriptions, archive
+state and ordered members before copying them. The preview identifies missing
+references and lists collections that can be recovered only through the original
+export. **Cancel** returns to the list. If the legacy data changes, inspect the
+new preview and confirm it separately. Later, open the review again to link
+previously missing references after their sources become available. The original
+records remain available in the recovery inspector and its complete JSON export.
+
+The web client opens the same kind of editor from **Home → Workspace Hub →
+Personal collections**. Device enrollment and synchronization are described in
+the [personal collections sync guide](../../Development/Personal-collections-sync.md).
 
 ## Getting there
 
@@ -191,10 +200,9 @@ Collections tables, the reader shows:
 
 followed by a **Legacy Collections data… (N)** button. Opening it shows a
 bounded, read-only inspector of those records with **Export complete
-JSON…** and **Close inspector**. Those records cannot be created, renamed,
-deleted, restored, or added to — the local Collections service refuses
-every one of those writes — so read and export are the only two things you
-can do with them (task-32057). The export picker opens in the folder you last
+JSON…** and **Close inspector**. The inspector preserves the original
+records. Create editable copies through **Personal collections → Review legacy
+import…**. The export picker opens in the folder you last
 exported to this session; if the chosen `.json` file already exists, a
 "Replace existing file?" prompt names it and its folder, with **Cancel**
 focused, and only **Replace** overwrites it. The same prompt opens if

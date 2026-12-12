@@ -655,6 +655,7 @@ class LocalWorkspaceRegistryService:
         id_factory: Callable[[], str] | None = None,
         now_factory: Callable[[], str] | None = None,
         receipt_token_factory: Callable[[], str] | None = None,
+        active_workspace_changed: Callable[[str | None], None] | None = None,
         agent_provisioner: Callable[
             [WorkspaceRecord], WorkspaceAssistantDefaults | None
         ]
@@ -664,6 +665,7 @@ class LocalWorkspaceRegistryService:
         self._id_factory = id_factory or (lambda: f"workspace-link-{uuid4().hex}")
         self._now_factory = now_factory or registry_now_iso
         self._mutation_generation = 0
+        self._active_workspace_changed = active_workspace_changed
         self._project_index_listeners: set[Callable[[str], None]] = set()
         self._change_review_binding_owner: _ChangeReviewBindingOwner | None = None
         self._receipt_token_factory = receipt_token_factory or (
@@ -793,7 +795,9 @@ class LocalWorkspaceRegistryService:
             created_at=now,
             updated_at=now,
         )
-        self._reject_duplicate_name(record.name)
+        if self._tool_profile_guard is not None:
+            # Report an existing collision before consuming a profile confirmation.
+            self._reject_duplicate_name(record.name)
         try:
             with self._tool_profile_mutation_scope(
                 action="create",
@@ -802,7 +806,8 @@ class LocalWorkspaceRegistryService:
                 intended_defaults=record.assistant_defaults,
                 confirmation_token=tool_profile_confirmation_token,
             ):
-                with self.db.transaction() as conn:
+                with self.db.transaction(immediate=True) as conn:
+                    self._reject_duplicate_name(record.name)
                     conn.execute(
                         """
                         INSERT INTO workspace_records (
@@ -938,57 +943,27 @@ class LocalWorkspaceRegistryService:
         return _workspace_from_row(row) if row is not None else None
 
     def rename_workspace(self, workspace_id: str, name: str) -> WorkspaceRecord:
-        """Rename a workspace (TASK-714).
+        """Rename an active named workspace while retaining its description."""
+        return self.update_workspace_metadata(workspace_id, name=str(name or ""))
 
-        The built-in Default workspace keeps its identity: rail copy and
-        runtime rules reference it by name, so it is protected from rename.
+    def update_workspace_metadata(
+        self,
+        workspace_id: str,
+        *,
+        name: str | None = None,
+        description: str | None = None,
+        expected: WorkspaceRecord | None = None,
+    ) -> WorkspaceRecord:
+        """Save edited fields with an optional witness from the workspace details form."""
+        from .registry_lifecycle import update_workspace_metadata
 
-        Args:
-            workspace_id: Workspace to rename.
-            name: New user-facing name (must be non-blank).
-
-        Returns:
-            The updated workspace record.
-
-        Raises:
-            WorkspaceNotFound: Unknown or archived workspace.
-            WorkspaceRegistryServiceError: Blank name, Default workspace, or
-                storage failure.
-        """
-        safe_workspace_id = _normalize_required_text(workspace_id, "workspace_id")
-        safe_name = str(name or "").strip()
-        if not safe_name:
-            raise WorkspaceRegistryServiceError("Workspace name cannot be blank.")
-        if safe_workspace_id == DEFAULT_WORKSPACE_ID:
-            raise WorkspaceRegistryServiceError(
-                "The Default workspace cannot be renamed."
-            )
-        record = self.get_workspace(safe_workspace_id)
-        if record is None or record.archived:
-            raise WorkspaceNotFound(safe_workspace_id)
-        self._reject_duplicate_name(safe_name, exclude_workspace_id=safe_workspace_id)
-        now = self._now_factory()
-        try:
-            with self.db.transaction() as conn:
-                conn.execute(
-                    """
-                    UPDATE workspace_records
-                    SET name = ?, updated_at = ?
-                    WHERE workspace_id = ?
-                    """,
-                    (safe_name, now, safe_workspace_id),
-                )
-        except sqlite3.IntegrityError as exc:
-            raise WorkspaceRegistryServiceError(
-                f"A workspace named {safe_name} already exists."
-            ) from exc
-        except sqlite3.Error as exc:
-            raise WorkspaceRegistryServiceError(_STORAGE_FAILURE_MESSAGE) from exc
-        self._bump_mutation_generation()
-        renamed = self.get_workspace(safe_workspace_id)
-        if renamed is None:
-            raise WorkspaceRegistryServiceError("Workspace rename failed.")
-        return renamed
+        return update_workspace_metadata(
+            self,
+            workspace_id,
+            name=name,
+            description=description,
+            expected=expected,
+        )
 
     def archive_workspace(
         self, workspace_id: str, *, expected_archive_revision: int | None = None
@@ -1007,6 +982,8 @@ class LocalWorkspaceRegistryService:
             WorkspaceNotFound: Unknown or already-archived workspace without a snapshot.
             WorkspaceRegistryServiceError: Default workspace or storage failure.
         """
+        from .registry_lifecycle import archive_in_transaction
+
         safe_workspace_id = _normalize_required_text(workspace_id, "workspace_id")
         if safe_workspace_id == DEFAULT_WORKSPACE_ID:
             raise WorkspaceRegistryServiceError(
@@ -1015,39 +992,30 @@ class LocalWorkspaceRegistryService:
         now = self._now_factory()
         try:
             with self.db.transaction(immediate=True) as conn:
-                index_bindings = tuple(row[0] for row in conn.execute(
-                    "SELECT binding_id FROM workspace_runtime_bindings WHERE workspace_id=?",
-                    (safe_workspace_id,),
-                ))
                 record = self._archive_lifecycle_record(
                     conn,
                     safe_workspace_id,
                     archived=False,
                     expected_archive_revision=expected_archive_revision,
                 )
-                cursor = conn.execute(
-                    """
-                    UPDATE workspace_records
-                    SET archived = 1, active = 0, archived_at = ?,
-                        archive_revision = archive_revision + 1, updated_at = ?
-                    WHERE workspace_id = ? AND archived = 0 AND archive_revision = ?
-                    """,
-                    (now, now, safe_workspace_id, record.archive_revision),
-                )
-                if cursor.rowcount != 1:
-                    raise WorkspaceArchiveConflict(safe_workspace_id)
+                index_bindings = archive_in_transaction(conn, record, now)
                 archived = self.get_workspace(safe_workspace_id)
         except sqlite3.Error as exc:
             raise WorkspaceRegistryServiceError(_STORAGE_FAILURE_MESSAGE) from exc
-        self._bump_mutation_generation()
-        for binding_id in index_bindings:
-            self._notify_project_index_change(binding_id)
-        if record.active:
-            self.ensure_default_workspace()
-            self.set_active_workspace(DEFAULT_WORKSPACE_ID)
+        self._workspace_change_committed(index_bindings, record.active)
         if archived is None:
             raise WorkspaceRegistryServiceError("Workspace archive failed.")
         return archived
+
+    def _workspace_change_committed(
+        self, bindings: tuple[str, ...], activated_default: bool
+    ) -> None:
+        """Invalidate registry views and notify observers after the owning commit."""
+        self._bump_mutation_generation()
+        for binding_id in bindings:
+            self._notify_project_index_change(binding_id)
+        if activated_default:
+            self._notify_active_workspace_change(DEFAULT_WORKSPACE_ID)
 
     def unarchive_workspace(
         self,
@@ -1073,6 +1041,8 @@ class LocalWorkspaceRegistryService:
             WorkspaceNotFound: Unknown or active workspace without a snapshot.
             WorkspaceRegistryServiceError: Invalid/duplicate name or storage failure.
         """
+        from .registry_lifecycle import restore_in_transaction
+
         safe_workspace_id = _normalize_required_text(workspace_id, "workspace_id")
         now = self._now_factory()
         try:
@@ -1093,24 +1063,7 @@ class LocalWorkspaceRegistryService:
                 self._reject_duplicate_name(
                     safe_name, exclude_workspace_id=safe_workspace_id
                 )
-                cursor = conn.execute(
-                    """
-                    UPDATE workspace_records
-                    SET archived = 0, archived_at = NULL,
-                        archive_revision = archive_revision + 1, name = ?, updated_at = ?
-                    WHERE workspace_id = ? AND archived = 1
-                      AND archive_revision = ? AND name = ?
-                    """,
-                    (
-                        safe_name,
-                        now,
-                        safe_workspace_id,
-                        record.archive_revision,
-                        record.name,
-                    ),
-                )
-                if cursor.rowcount != 1:
-                    raise WorkspaceArchiveConflict(safe_workspace_id)
+                restore_in_transaction(conn, record, safe_name, now)
                 restored = self.get_workspace(safe_workspace_id)
         except sqlite3.IntegrityError as exc:
             raise WorkspaceRegistryServiceError(
@@ -1307,14 +1260,16 @@ class LocalWorkspaceRegistryService:
 
         Case-insensitive; archived workspaces do not block reuse (spec §2).
         """
-        needle = name.strip().casefold()
-        for record in self.list_workspaces():
-            if exclude_workspace_id and record.workspace_id == exclude_workspace_id:
-                continue
-            if str(record.name or "").strip().casefold() == needle:
-                raise WorkspaceRegistryServiceError(
-                    f"A workspace named {name} already exists."
-                )
+        from .registry_lifecycle import conflicting_name_owner
+
+        try:
+            with self.db.connection() as conn:
+                if conflicting_name_owner(conn, name, exclude_workspace_id) is not None:
+                    raise WorkspaceRegistryServiceError(
+                        f"A workspace named {name} already exists."
+                    )
+        except sqlite3.Error as exc:
+            raise WorkspaceRegistryServiceError(_STORAGE_FAILURE_MESSAGE) from exc
 
     def set_active_workspace(self, workspace_id: str) -> WorkspaceRecord:
         """Set exactly one active workspace.
@@ -1330,7 +1285,7 @@ class LocalWorkspaceRegistryService:
         try:
             with self.db.transaction(immediate=True) as conn:
                 target = conn.execute(
-                    "SELECT archived FROM workspace_records WHERE workspace_id = ?",
+                    "SELECT archived, active FROM workspace_records WHERE workspace_id = ?",
                     (safe_workspace_id,),
                 ).fetchone()
                 if target is None or target["archived"]:
@@ -1353,6 +1308,8 @@ class LocalWorkspaceRegistryService:
         active = self.get_active_workspace()
         if active is None:
             raise WorkspaceRegistryServiceError("Active workspace update failed.")
+        if not target["active"]:
+            self._notify_active_workspace_change(active.workspace_id)
         return active
 
     def clear_active_workspace(self) -> None:
@@ -1372,10 +1329,22 @@ class LocalWorkspaceRegistryService:
         """
         try:
             with self.db.transaction() as conn:
-                conn.execute("UPDATE workspace_records SET active = 0")
+                cleared = conn.execute("UPDATE workspace_records SET active = 0 WHERE active = 1").rowcount
         except sqlite3.Error as exc:
             raise WorkspaceRegistryServiceError(_STORAGE_FAILURE_MESSAGE) from exc
         self._bump_mutation_generation()
+        if cleared:
+            self._notify_active_workspace_change(None)
+
+    def _notify_active_workspace_change(self, workspace_id: str | None) -> None:
+        """Notify the app after the active selection has committed."""
+        if self._active_workspace_changed is not None:
+            try:
+                self._active_workspace_changed(workspace_id)
+            except Exception:
+                logger.warning(
+                    "Active workspace observer unavailable (workspace_observer_failed)."
+                )
 
     def get_active_workspace(self) -> WorkspaceRecord | None:
         """Return the active workspace if one is selected."""
@@ -1662,9 +1631,8 @@ class LocalWorkspaceRegistryService:
         try:
             with self.db.connection() as conn:
                 rows = conn.execute(
-                    """SELECT item_id FROM workspace_memberships
-                       WHERE workspace_id = ? AND item_type = 'media' AND role = 'source'
-                       ORDER BY created_at ASC, item_id ASC""",
+                    """SELECT item_id FROM research_workspace_sources WHERE workspace_id = ?
+                       ORDER BY position, created_at, item_id, membership_id""",
                     (workspace_id,),
                 )
                 return tuple(row["item_id"] for row in rows)
@@ -1701,12 +1669,8 @@ class LocalWorkspaceRegistryService:
                 )
                 rows = conn.execute(
                     """
-                    SELECT *
-                    FROM workspace_memberships
-                    WHERE workspace_id = ?
-                        AND item_type = 'media'
-                        AND role = 'source'
-                    ORDER BY created_at ASC, item_id ASC, membership_id ASC
+                    SELECT * FROM research_workspace_sources WHERE workspace_id = ?
+                    ORDER BY position, created_at, item_id, membership_id
                     LIMIT ? OFFSET ?
                     """,
                     (safe_workspace_id, limit, offset),
@@ -1714,6 +1678,28 @@ class LocalWorkspaceRegistryService:
         except sqlite3.Error as exc:
             raise WorkspaceRegistryServiceError(_STORAGE_FAILURE_MESSAGE) from exc
         return tuple(_membership_from_row(row) for row in rows), total
+
+    def reorder_workspace_sources(
+        self, workspace_id: str, ordered_ids: tuple[str, ...]
+    ) -> None:
+        """Persist the exact native membership order, fencing concurrent attachments."""
+        workspace_id = _normalize_required_text(workspace_id, "workspace_id")
+        if not isinstance(ordered_ids, tuple) or not 1 <= len(ordered_ids) <= 100:
+            raise ValueError("Reorder requires a complete page of workspace sources")
+        if any(not isinstance(value, str) or not value.strip() for value in ordered_ids):
+            raise ValueError("Source identities must be nonempty strings")
+        with self.db.transaction(immediate=True) as conn:
+            current = {
+                row[0]
+                for row in conn.execute(
+                    "SELECT membership_id FROM research_workspace_sources WHERE workspace_id=? LIMIT 101",
+                    (workspace_id,),
+                )
+            }
+            if len(current) != len(ordered_ids) or current != set(ordered_ids):
+                raise ValueError("Workspace source membership changed before reorder")
+            write_source_order(conn, workspace_id, ordered_ids)
+        self._bump_mutation_generation()
 
     def iter_workspace_note_ids(self, workspace_id: str) -> Iterator[tuple[str, ...]]:
         """Stream ordered Quick Note membership IDs from one SQLite read cursor."""
@@ -3903,6 +3889,20 @@ def _workspace_from_row(row: sqlite3.Row) -> WorkspaceRecord:
         assistant_defaults_explicit_none=bool(row["assistant_defaults_explicit_none"]),
         created_at=row["created_at"],
         updated_at=row["updated_at"],
+    )
+
+
+def write_source_order(
+    conn: sqlite3.Connection, workspace_id: str, ordered_ids: Sequence[str]
+) -> None:
+    """Set native Research positions inside the transaction that checked membership."""
+    conn.executemany(
+        """INSERT INTO research_source_positions(workspace_id,membership_id,position)
+           VALUES(?,?,?) ON CONFLICT(membership_id) DO UPDATE SET position=excluded.position""",
+        (
+            (workspace_id, membership_id, position)
+            for position, membership_id in enumerate(ordered_ids)
+        ),
     )
 
 

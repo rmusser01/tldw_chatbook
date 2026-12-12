@@ -284,6 +284,21 @@ ResearchScreen #research-window.window {
     max-width: $ds-size-50;
 }
 
+.research-studio-toolbar Button,
+#research-studio-generate {
+    width: auto;
+    min-width: $ds-size-0;
+    height: $ds-control-height-compact;
+    min-height: $ds-control-height-compact;
+    padding: $ds-space-0 $ds-space-inline;
+    border: none;
+}
+
+#research-studio-status {
+    color: $ds-text-primary;
+    height: auto;
+}
+
 ResearchPaneHandle {
     width: $ds-size-4;
     min-width: $ds-size-4;
@@ -674,6 +689,7 @@ ResearchQuickNotesSection Button:focus {
 
 /* Add Sources and source inspector modals share the workbench visual world. */
 ResearchAddSourceModal,
+StudioEditor,
 ResearchSourceInspectorModal,
 ResearchOverlayConflictModal,
 ResearchNoteConflictModal,
@@ -683,6 +699,7 @@ ResearchNoteSwitchRecoveryModal {
 }
 
 #research-add-source-dialog,
+#research-studio-editor,
 #research-source-inspector-dialog,
 #research-overlay-conflict-dialog,
 #research-note-conflict-dialog,

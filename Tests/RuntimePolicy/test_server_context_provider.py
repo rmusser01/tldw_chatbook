@@ -260,6 +260,80 @@ def _authority_provider(
     return provider, target_store, credential_store, build_calls
 
 
+def test_sync_client_requires_current_server_and_principal_across_request(
+    tmp_path, monkeypatch
+):
+    from tldw_chatbook.runtime_policy.server_event_scope import (
+        event_principal_id_from_active_context,
+    )
+
+    client = IdentityClient(_identity_response(1))
+    runtime = _runtime_context()
+    provider, _, _, _ = _authority_provider(
+        tmp_path, monkeypatch, [client], runtime_context=runtime
+    )
+    principal = event_principal_id_from_active_context(provider.get_active_context())
+    with pytest.raises(ValueError, match="source"):
+        with provider.sync_client_for_principal("another-server", principal):
+            pytest.fail("foreign server admitted")
+    with pytest.raises(ValueError, match="source"):
+        with provider.sync_client_for_principal(
+            _AUTHORITY_SERVER_ID, "another-principal"
+        ):
+            pytest.fail("foreign principal admitted")
+    with provider.sync_client_for_principal(_AUTHORITY_SERVER_ID, principal) as bound:
+        assert bound is client
+    with pytest.raises(ValueError, match="source"):
+        with provider.sync_client_for_principal(_AUTHORITY_SERVER_ID, principal):
+            before, _ = runtime.snapshot()
+            _commit_runtime_state(runtime, replace(before, active_source="local"))
+            _commit_runtime_state(runtime, before)
+
+
+@pytest.mark.asyncio
+async def test_notes_pull_drops_same_dataset_response_after_server_switch(
+    tmp_path, monkeypatch
+):
+    from tldw_chatbook.Sync_Interop.server_sync_service import ServerSyncService
+    from tldw_chatbook.runtime_policy.server_event_scope import (
+        event_principal_id_from_active_context,
+    )
+
+    runtime = _runtime_context()
+    calls = []
+
+    class SwitchingClient(IdentityClient):
+        async def pull_sync_v2_envelopes(self, **kwargs):
+            calls.append(kwargs["dataset_id"])
+            current, _ = runtime.snapshot()
+            _commit_runtime_state(
+                runtime, replace(current, active_server_id="https://other.example")
+            )
+            return {
+                "dataset_id": kwargs["dataset_id"],
+                "envelopes": [],
+                "next_cursor": "0",
+            }
+
+    provider, _, _, _ = _authority_provider(
+        tmp_path,
+        monkeypatch,
+        [SwitchingClient(_identity_response(1))],
+        runtime_context=runtime,
+    )
+    server = ServerSyncService.from_server_context_provider(provider)
+    principal = event_principal_id_from_active_context(provider.get_active_context())
+    with pytest.raises(ValueError, match="source changed"):
+        await server.pull_v2_envelopes(
+            dataset_id="ds_personal_101",
+            device_id="device",
+            domains=["notes.note"],
+            cursor="0",
+            expected_source=(_AUTHORITY_SERVER_ID, principal),
+        )
+    assert calls == ["ds_personal_101"]
+
+
 async def _resolve_authority(provider: RuntimeServerContextProvider) -> str:
     return await provider.resolve_character_authority_id(
         expected_server_id=_AUTHORITY_SERVER_ID

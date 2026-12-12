@@ -14,6 +14,8 @@ trigger with the body the catalog already carried, so all 533 entries are
 unchanged and only the version moves.
 """
 
+from pathlib import Path
+
 PROMPTS_DRAFTS_TABLE_SQL = "CREATE TABLE LocalPromptDrafts (\n                        draft_id INTEGER PRIMARY KEY AUTOINCREMENT,\n                        content TEXT NOT NULL CHECK(length(trim(content)) > 0),\n                        created_at TEXT NOT NULL,\n                        updated_at TEXT NOT NULL,\n                        version INTEGER NOT NULL DEFAULT 1 CHECK(version >= 1)\n                    )"
 PROMPTS_DRAFTS_INDEX_SQL = "CREATE INDEX idx_local_prompt_drafts_updated\n                    ON LocalPromptDrafts(updated_at DESC, draft_id DESC)\n                    "
 PROMPTS_V4_TO_V5_SQL = (
@@ -981,6 +983,136 @@ def _installed_schema_order(sql: str) -> tuple[str, str]:
         raise ValueError("installed_schema_declaration_invalid")
     return match[1].lower(), match[2].strip("\"'`[]")
 
+# Keep exact published CREATE text for both supported Collections v5 lineages.
+COLLECTIONS_V6_BOOKMARK_TABLES = (
+    """CREATE TABLE reading_bookmark_bindings (
+    authority_key TEXT PRIMARY KEY NOT NULL,
+    binding TEXT NOT NULL
+)""",
+    """CREATE TABLE reading_bookmark_records (
+    authority_key TEXT NOT NULL REFERENCES reading_bookmark_bindings(authority_key),
+    local_id TEXT NOT NULL,
+    portable_id TEXT NOT NULL,
+    head TEXT,
+    acknowledged_hash TEXT,
+    pending_id TEXT,
+    pending_json TEXT,
+    PRIMARY KEY (authority_key, local_id),
+    UNIQUE (authority_key, portable_id),
+    CHECK ((pending_id IS NULL) = (pending_json IS NULL)),
+    CHECK (head IS NOT NULL OR acknowledged_hash IS NULL)
+)""",
+    """CREATE TABLE reading_bookmark_rows (
+    authority_key TEXT NOT NULL,
+    local_id TEXT NOT NULL,
+    PRIMARY KEY (authority_key, local_id),
+    FOREIGN KEY (authority_key, local_id) REFERENCES
+        reading_bookmark_records(authority_key, local_id) ON DELETE CASCADE,
+    FOREIGN KEY (authority_key, local_id) REFERENCES
+        collection_capture_items(authority_key, capture_id) ON DELETE CASCADE
+)""",
+    """CREATE TABLE reading_bookmark_receipts (
+    authority_key TEXT NOT NULL,
+    portable_id TEXT NOT NULL,
+    head TEXT NOT NULL,
+    payload_hash TEXT,
+    mutation_id TEXT,
+    expected_head TEXT,
+    PRIMARY KEY (authority_key, portable_id, head),
+    FOREIGN KEY (authority_key, portable_id) REFERENCES
+        reading_bookmark_records(authority_key, portable_id)
+)""",
+)
+COLLECTIONS_V6_SCHEMAS = tuple(
+    tuple(sorted(schema + COLLECTIONS_V6_BOOKMARK_TABLES, key=_installed_schema_order))
+    for schema in COLLECTIONS_V5_SCHEMAS
+)
+COLLECTIONS_V5_TO_V6_SQL = (*COLLECTIONS_V6_BOOKMARK_TABLES, "INSERT INTO schema_version VALUES (6)")
+
+# Exact installed v7 additions, also used by detached restore without opening the product.
+COLLECTIONS_V7_CONTENT_TABLES = (
+    """CREATE TABLE reading_content_selections (
+    authority_key TEXT NOT NULL REFERENCES reading_bookmark_bindings(authority_key),
+    selection_key TEXT NOT NULL,
+    PRIMARY KEY (authority_key, selection_key)
+)""",
+    """CREATE TABLE reading_content_records (
+    authority_key TEXT NOT NULL REFERENCES reading_bookmark_bindings(authority_key),
+    portable_id TEXT NOT NULL,
+    local_key TEXT,
+    head TEXT,
+    acknowledged_json TEXT,
+    native_json TEXT,
+    pending_id TEXT,
+    pending_json TEXT,
+    pending_native_json TEXT,
+    retired INTEGER NOT NULL DEFAULT 0 CHECK (retired IN (0,1)),
+    PRIMARY KEY (authority_key, portable_id),
+    UNIQUE (authority_key, local_key),
+    CHECK ((pending_id IS NULL) = (pending_json IS NULL)),
+    CHECK ((pending_id IS NULL) = (pending_native_json IS NULL))
+)""",
+    """CREATE TABLE reading_content_rows (
+    authority_key TEXT NOT NULL,
+    portable_id TEXT NOT NULL,
+    highlight_id TEXT,
+    search_id TEXT,
+    link_id TEXT,
+    media_capture_id TEXT,
+    copy_capture_id TEXT,
+    copy_file_id TEXT,
+    PRIMARY KEY (authority_key, portable_id),
+    FOREIGN KEY (authority_key, portable_id) REFERENCES reading_content_records(authority_key, portable_id) ON DELETE CASCADE,
+    FOREIGN KEY (authority_key, highlight_id) REFERENCES collection_capture_highlights(authority_key, highlight_id) ON DELETE CASCADE,
+    FOREIGN KEY (authority_key, search_id) REFERENCES collection_capture_saved_searches(authority_key, search_id) ON DELETE CASCADE,
+    FOREIGN KEY (authority_key, link_id) REFERENCES collection_capture_note_links(authority_key, link_id) ON DELETE CASCADE,
+    FOREIGN KEY (authority_key, media_capture_id) REFERENCES collection_capture_items(authority_key, capture_id) ON DELETE CASCADE,
+    FOREIGN KEY (authority_key, copy_capture_id) REFERENCES collection_capture_items(authority_key, capture_id) ON DELETE CASCADE,
+    CHECK ((highlight_id IS NOT NULL) + (search_id IS NOT NULL) + (link_id IS NOT NULL) + (media_capture_id IS NOT NULL) + (copy_capture_id IS NOT NULL) = 1)
+)""",
+    """CREATE TABLE reading_content_receipts (
+    authority_key TEXT NOT NULL,
+    portable_id TEXT NOT NULL,
+    head TEXT NOT NULL,
+    payload_hash TEXT NOT NULL,
+    mutation_id TEXT,
+    expected_head TEXT,
+    PRIMARY KEY (authority_key, portable_id, head),
+    FOREIGN KEY (authority_key, portable_id) REFERENCES reading_content_records(authority_key, portable_id)
+)""",
+    """CREATE TABLE reading_content_reviews (
+    authority_key TEXT NOT NULL REFERENCES reading_bookmark_bindings(authority_key),
+    portable_id TEXT NOT NULL,
+    head TEXT NOT NULL,
+    record_json TEXT NOT NULL,
+    local_key TEXT,
+    witness TEXT NOT NULL,
+    reason TEXT NOT NULL,
+    PRIMARY KEY (authority_key, portable_id)
+)""",
+    """CREATE TABLE reading_content_highlight_colors (
+    authority_key TEXT NOT NULL,
+    highlight_id TEXT NOT NULL,
+    color TEXT NOT NULL,
+    PRIMARY KEY (authority_key, highlight_id),
+    FOREIGN KEY (authority_key, highlight_id) REFERENCES collection_capture_highlights(authority_key, highlight_id) ON DELETE CASCADE
+)""",
+    """CREATE TABLE reading_bookmark_reviews (
+    authority_key TEXT NOT NULL REFERENCES reading_bookmark_bindings(authority_key),
+    portable_id TEXT NOT NULL,
+    local_id TEXT NOT NULL,
+    head TEXT NOT NULL,
+    witness TEXT NOT NULL,
+    record_json TEXT NOT NULL,
+    PRIMARY KEY (authority_key, portable_id)
+)""",
+)
+COLLECTIONS_V7_SCHEMAS = tuple(
+    tuple(sorted(schema + COLLECTIONS_V7_CONTENT_TABLES, key=_installed_schema_order))
+    for schema in COLLECTIONS_V6_SCHEMAS
+)
+COLLECTIONS_V6_TO_V7_SQL = (*COLLECTIONS_V7_CONTENT_TABLES, "INSERT INTO schema_version VALUES (7)")
+
 CHACHANOTES_V81_SCHEMAS = tuple(
     tuple(sorted(schema + CHACHANOTES_V81_ADDITIONS, key=_installed_schema_order))
     for schema in CHACHANOTES_V80_SCHEMAS
@@ -1243,7 +1375,7 @@ def _child_segment_schema(schema):
         return CHACHANOTES_V87_OWNER_GUARDS.get(match[1], sql) if match else sql
 
     replaced = tuple(guard(sql) for sql in schema)
-    assert sum(a != b for a, b in zip(schema, replaced)) == len(
+    assert sum(a != b for a, b in zip(schema, replaced, strict=True)) == len(
         CHACHANOTES_V87_OWNER_GUARDS
     )
     return tuple(
@@ -1508,3 +1640,576 @@ CORE_SCHEMAS = tuple(
 CHACHANOTES_TOOL_OVERRIDES_V91_TO_V92_SQL = (
     "UPDATE db_schema_version SET version=92 WHERE schema_name='rag_char_chat_schema' AND version=91",
 )
+
+
+# ADR-367: exact installed v91 declarations. All existing catalog lineages
+# gain the two nullable associations and empty owner tables.
+CHACHANOTES_V91_OWNER_TABLES = (
+    """CREATE TABLE note_sync_replica_heads (
+    server_profile_id TEXT NOT NULL,
+    authenticated_principal_id TEXT NOT NULL,
+    dataset_id TEXT NOT NULL,
+    object_id TEXT NOT NULL,
+    local_note_id TEXT NOT NULL UNIQUE,
+    synced_local_version INTEGER NOT NULL CHECK (synced_local_version >= 0),
+    object_revision INTEGER NOT NULL CHECK (object_revision > 0),
+    object_hash TEXT NOT NULL,
+    server_cursor INTEGER NOT NULL CHECK (server_cursor > 0),
+    deleted INTEGER NOT NULL CHECK (deleted IN (0, 1)),
+    PRIMARY KEY (server_profile_id, authenticated_principal_id, dataset_id, object_id)
+)""",
+    """CREATE TABLE note_sync_replica_receipts (
+    server_profile_id TEXT NOT NULL,
+    authenticated_principal_id TEXT NOT NULL,
+    dataset_id TEXT NOT NULL,
+    server_cursor INTEGER NOT NULL CHECK (server_cursor > 0),
+    client_envelope_id TEXT NOT NULL,
+    object_id TEXT NOT NULL,
+    object_revision INTEGER NOT NULL CHECK (object_revision > 0),
+    envelope_fingerprint TEXT NOT NULL,
+    PRIMARY KEY (server_profile_id, authenticated_principal_id, dataset_id, server_cursor),
+    UNIQUE (server_profile_id, authenticated_principal_id, dataset_id, client_envelope_id),
+    UNIQUE (server_profile_id, authenticated_principal_id, dataset_id, object_id, object_revision)
+)""",
+    """CREATE TABLE note_sync_replica_rows (
+    local_note_id TEXT PRIMARY KEY NOT NULL REFERENCES notes(id) ON DELETE CASCADE
+)""",
+)
+CHACHANOTES_CHECKPOINT_V91_SCHEMAS = tuple(
+    tuple(sorted(
+        tuple(
+            sql[:-1] + ", conversation_id TEXT, message_id TEXT)"
+            if sql.startswith("CREATE TABLE notes(") else sql
+            for sql in schema
+        ) + CHACHANOTES_V91_OWNER_TABLES,
+        key=_installed_schema_order,
+    ))
+    for schema in CHACHANOTES_V90_SCHEMAS
+)
+CHACHANOTES_NOTES_REPLICA_V90_TO_V91_SQL = (
+    "ALTER TABLE notes ADD COLUMN conversation_id TEXT",
+    "ALTER TABLE notes ADD COLUMN message_id TEXT",
+    *CHACHANOTES_V91_OWNER_TABLES,
+    "UPDATE db_schema_version SET version=91 WHERE schema_name='rag_char_chat_schema' AND version=90",
+)
+
+
+# ADR-367: copied publication requests retain the source database generation.
+# Staged migration installs empty owner tables for each supported v91 lineage.
+CHACHANOTES_V92_PUBLICATION_TABLES = (
+    """CREATE TABLE note_sync_publish_bindings (
+    binding_id INTEGER PRIMARY KEY,
+    server_profile_id TEXT NOT NULL,
+    authenticated_principal_id TEXT NOT NULL,
+    dataset_id TEXT NOT NULL,
+    device_id TEXT NOT NULL,
+    source_dev INTEGER NOT NULL,
+    source_ino INTEGER NOT NULL,
+    last_sequence INTEGER NOT NULL CHECK (last_sequence >= 0),
+    UNIQUE (server_profile_id, authenticated_principal_id, dataset_id, device_id)
+)""",
+    """CREATE TABLE note_sync_publish_objects (
+    local_note_id TEXT PRIMARY KEY NOT NULL,
+    binding_id INTEGER NOT NULL REFERENCES note_sync_publish_bindings(binding_id),
+    object_id TEXT NOT NULL,
+    purged INTEGER NOT NULL DEFAULT 0 CHECK (purged IN (0, 1)),
+    UNIQUE (binding_id, object_id)
+)""",
+    """CREATE TABLE note_sync_publish_intents (
+    binding_id INTEGER NOT NULL REFERENCES note_sync_publish_bindings(binding_id),
+    client_sequence INTEGER NOT NULL CHECK (client_sequence > 0),
+    local_note_id TEXT NOT NULL REFERENCES note_sync_publish_objects(local_note_id),
+    local_version INTEGER NOT NULL CHECK (local_version > 0),
+    operation TEXT NOT NULL CHECK (operation IN ('create','edit','trash','restore')),
+    payload_json TEXT NOT NULL,
+    request_json TEXT,
+    blocked_reason TEXT,
+    PRIMARY KEY (binding_id, client_sequence),
+    UNIQUE (local_note_id, local_version)
+)""",
+)
+CHACHANOTES_CHECKPOINT_V92_SCHEMAS = tuple(
+    tuple(sorted(schema + CHACHANOTES_V92_PUBLICATION_TABLES, key=_installed_schema_order))
+    for schema in CHACHANOTES_CHECKPOINT_V91_SCHEMAS
+)
+CHACHANOTES_PUBLICATION_V91_TO_V92_SQL = (
+    *CHACHANOTES_V92_PUBLICATION_TABLES,
+    "UPDATE db_schema_version SET version=92 WHERE schema_name='rag_char_chat_schema' AND version=91",
+)
+
+
+# First-link review contains opaque decision witnesses bound to existing rows.
+CHACHANOTES_V93_REVIEW_TABLE = """CREATE TABLE note_sync_collision_reviews (
+    review_id TEXT PRIMARY KEY NOT NULL,
+    binding_id INTEGER NOT NULL REFERENCES note_sync_publish_bindings(binding_id),
+    local_note_id TEXT NOT NULL REFERENCES notes(id) ON DELETE CASCADE,
+    object_id TEXT NOT NULL,
+    frontier INTEGER NOT NULL CHECK (frontier > 0),
+    local_version INTEGER NOT NULL CHECK (local_version > 0),
+    local_hash TEXT NOT NULL,
+    remote_fingerprint TEXT NOT NULL,
+    choice TEXT CHECK (choice IN ('adopt', 'keep_both')),
+    incoming_local_id TEXT,
+    local_object_id TEXT,
+    UNIQUE (binding_id, object_id)
+)"""
+CHACHANOTES_V93_SCHEMAS = tuple(
+    tuple(sorted(schema + (CHACHANOTES_V93_REVIEW_TABLE,), key=_installed_schema_order))
+    for schema in CHACHANOTES_CHECKPOINT_V92_SCHEMAS
+)
+CHACHANOTES_REVIEW_V92_TO_V93_SQL = (
+    CHACHANOTES_V93_REVIEW_TABLE,
+    "UPDATE db_schema_version SET version=93 WHERE schema_name='rag_char_chat_schema' AND version=92",
+)
+
+
+# Installed-only declarations used when validating untrusted recovered candidates.
+CHACHANOTES_V94_FIRST_LINK_TABLES = (
+    """CREATE TABLE note_sync_first_links (
+    binding_id INTEGER PRIMARY KEY REFERENCES note_sync_publish_bindings(binding_id),
+    enrollment_revision TEXT NOT NULL,
+    server_owner_user_id TEXT,
+    adapter_filter TEXT NOT NULL CHECK (adapter_filter = 'notes.note:v1'),
+    phase TEXT NOT NULL CHECK (phase IN ('capture','remote','local','publish','catch_up','recapture','complete')),
+    capture_after TEXT,
+    frontier INTEGER CHECK (frontier >= 0),
+    remote_cursor INTEGER NOT NULL DEFAULT 0 CHECK (remote_cursor >= 0),
+    local_through TEXT,
+    local_after TEXT,
+    local_hold TEXT,
+    catch_up_frontier INTEGER CHECK (catch_up_frontier >= 0),
+    inventory_offset INTEGER DEFAULT 0 CHECK (inventory_offset >= 0),
+    inventory_projected INTEGER NOT NULL DEFAULT 0 CHECK (inventory_projected >= 0),
+    inventory_trashed INTEGER NOT NULL DEFAULT 0 CHECK (inventory_trashed >= 0),
+    checkpoint_revision INTEGER NOT NULL DEFAULT 0 CHECK (checkpoint_revision >= 0),
+    review_object_id TEXT
+)""",
+    """CREATE TABLE note_sync_first_link_changes (
+    binding_id INTEGER NOT NULL REFERENCES note_sync_first_links(binding_id),
+    local_note_id TEXT NOT NULL REFERENCES notes(id) ON DELETE CASCADE,
+    local_version INTEGER NOT NULL CHECK (local_version > 0),
+    operation TEXT NOT NULL CHECK (operation IN ('baseline','create','edit','trash','restore','unverified')),
+    deleted INTEGER NOT NULL CHECK (deleted IN (0,1)),
+    payload_json TEXT NOT NULL,
+    PRIMARY KEY (binding_id,local_note_id,local_version)
+)""",
+    """CREATE TABLE note_sync_first_link_purges (
+    binding_id INTEGER NOT NULL REFERENCES note_sync_first_links(binding_id),
+    local_note_id TEXT NOT NULL,
+    PRIMARY KEY (binding_id,local_note_id)
+)""",
+)
+CHACHANOTES_V94_SCHEMAS = tuple(
+    tuple(sorted(schema + CHACHANOTES_V94_FIRST_LINK_TABLES, key=_installed_schema_order))
+    for schema in CHACHANOTES_V93_SCHEMAS
+)
+CHACHANOTES_FIRST_LINK_V93_TO_V94_SQL = (
+    *CHACHANOTES_V94_FIRST_LINK_TABLES,
+    "UPDATE db_schema_version SET version=94 WHERE schema_name='rag_char_chat_schema' AND version=93",
+)
+
+
+# Installed v95 declarations for validating exact recovered SQLite catalogs.
+CHACHANOTES_V95_PURGE_TABLES = (
+    """CREATE TABLE note_sync_purge_scopes (
+    scope_id INTEGER PRIMARY KEY,
+    server_profile_id TEXT NOT NULL,
+    authenticated_principal_id TEXT NOT NULL,
+    dataset_id TEXT NOT NULL,
+    authority_id TEXT NOT NULL,
+    owner_id TEXT NOT NULL,
+    dataset_generation TEXT NOT NULL,
+    verified_dev INTEGER NOT NULL,
+    verified_ino INTEGER NOT NULL,
+    verified_generation TEXT NOT NULL,
+    verified_device_id TEXT NOT NULL,
+    rebind_from INTEGER REFERENCES note_sync_publish_bindings(binding_id),
+    watermark INTEGER NOT NULL DEFAULT 0 CHECK (watermark >= 0),
+    UNIQUE (server_profile_id, authenticated_principal_id, dataset_id)
+)""",
+    """CREATE TABLE note_sync_purge_decisions (
+    binding_id INTEGER NOT NULL REFERENCES note_sync_publish_bindings(binding_id),
+    scope_id INTEGER NOT NULL REFERENCES note_sync_purge_scopes(scope_id),
+    idempotency_key TEXT NOT NULL,
+    plan_id TEXT NOT NULL,
+    consent_id TEXT NOT NULL,
+    needs_review INTEGER NOT NULL DEFAULT 0 CHECK (needs_review IN (0, 1)),
+    PRIMARY KEY (scope_id, idempotency_key)
+)""",
+    """CREATE TABLE note_sync_purge_pending_items (
+    scope_id INTEGER NOT NULL,
+    idempotency_key TEXT NOT NULL,
+    object_id TEXT NOT NULL,
+    incarnation_id TEXT NOT NULL,
+    server_cursor INTEGER NOT NULL CHECK (server_cursor > 0),
+    object_revision INTEGER NOT NULL CHECK (object_revision > 0),
+    object_hash TEXT NOT NULL,
+    PRIMARY KEY (scope_id, object_id),
+    FOREIGN KEY (scope_id, idempotency_key) REFERENCES note_sync_purge_decisions(scope_id, idempotency_key) ON DELETE CASCADE
+)""",
+    """CREATE TABLE note_sync_purges (
+    scope_id INTEGER NOT NULL REFERENCES note_sync_purge_scopes(scope_id),
+    purge_id TEXT NOT NULL,
+    barrier_sequence INTEGER NOT NULL CHECK (barrier_sequence > 0),
+    PRIMARY KEY (scope_id, purge_id),
+    UNIQUE (scope_id, barrier_sequence)
+)""",
+    """CREATE TABLE note_sync_purge_items (
+    scope_id INTEGER NOT NULL,
+    purge_id TEXT NOT NULL,
+    object_id TEXT NOT NULL,
+    incarnation_id TEXT NOT NULL,
+    local_note_id TEXT,
+    PRIMARY KEY (scope_id, object_id),
+    FOREIGN KEY (scope_id, purge_id) REFERENCES note_sync_purges(scope_id, purge_id)
+)""",
+    """CREATE INDEX idx_note_sync_purge_batch ON note_sync_purge_items(scope_id, purge_id, object_id)""",
+    """CREATE TABLE note_sync_purge_acks (
+    scope_id INTEGER NOT NULL,
+    purge_id TEXT NOT NULL,
+    binding_id INTEGER NOT NULL REFERENCES note_sync_publish_bindings(binding_id),
+    PRIMARY KEY (scope_id, purge_id, binding_id),
+    FOREIGN KEY (scope_id, purge_id) REFERENCES note_sync_purges(scope_id, purge_id)
+)""",
+    """CREATE INDEX idx_note_sync_purge_local_id ON note_sync_purge_items(local_note_id)""",
+    """CREATE TRIGGER note_sync_purge_guard_insert BEFORE INSERT ON notes
+WHEN EXISTS(SELECT 1 FROM note_sync_purge_items WHERE local_note_id = NEW.id)
+BEGIN
+    SELECT RAISE(ABORT, 'Note identity was permanently deleted');
+END""",
+    """CREATE TRIGGER note_sync_purge_guard_rename BEFORE UPDATE OF id ON notes
+WHEN EXISTS(SELECT 1 FROM note_sync_purge_items WHERE local_note_id = NEW.id)
+BEGIN
+    SELECT RAISE(ABORT, 'Note identity was permanently deleted');
+END""",
+)
+CHACHANOTES_V95_SCHEMAS = tuple(
+    tuple(sorted(schema + CHACHANOTES_V95_PURGE_TABLES, key=_installed_schema_order))
+    for schema in CHACHANOTES_V94_SCHEMAS
+)
+CHACHANOTES_PURGE_V94_TO_V95_SQL = (
+    *CHACHANOTES_V95_PURGE_TABLES,
+    "UPDATE db_schema_version SET version=95 WHERE schema_name='rag_char_chat_schema' AND version=94",
+)
+
+# Immutable native v96 declarations used by detached recovery (ADR-367).
+CHACHANOTES_V96_CHAT_OBJECTS = (
+    """CREATE TABLE chat_sync_binding (
+    singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+    server_profile_id TEXT NOT NULL, authenticated_principal_id TEXT NOT NULL,
+    dataset_id TEXT NOT NULL, device_id TEXT NOT NULL,
+    source_dev INTEGER NOT NULL, source_ino INTEGER NOT NULL,
+    scan_phase TEXT NOT NULL DEFAULT 'chat.conversation',
+    scan_after INTEGER NOT NULL DEFAULT 0,
+    last_published_cursor INTEGER,
+    projecting INTEGER NOT NULL DEFAULT 0 CHECK (projecting IN (0,1))
+)""",
+    """CREATE TABLE sync_native_device_sequences (
+    server_profile_id TEXT NOT NULL, authenticated_principal_id TEXT NOT NULL,
+    dataset_id TEXT NOT NULL, device_id TEXT NOT NULL,
+    last_sequence INTEGER NOT NULL CHECK(last_sequence >= 0),
+    PRIMARY KEY(server_profile_id,authenticated_principal_id,dataset_id,device_id)
+)""",
+    """CREATE TABLE chat_sync_heads (
+    domain TEXT NOT NULL, object_id TEXT NOT NULL,
+    object_revision INTEGER NOT NULL, server_cursor INTEGER NOT NULL,
+    object_hash TEXT NOT NULL, local_version INTEGER, local_hash TEXT,
+    deleted INTEGER NOT NULL, PRIMARY KEY(domain,object_id)
+)""",
+    """CREATE TABLE chat_sync_receipts (
+    server_cursor INTEGER PRIMARY KEY, client_envelope_id TEXT NOT NULL UNIQUE,
+    domain TEXT NOT NULL, object_id TEXT NOT NULL, object_revision INTEGER NOT NULL,
+    fingerprint TEXT NOT NULL, UNIQUE(domain,object_id,object_revision)
+)""",
+    """CREATE TABLE chat_sync_review_holds (
+    domain TEXT NOT NULL, object_id TEXT NOT NULL, conversation_id TEXT,
+    server_cursor INTEGER NOT NULL UNIQUE, reason TEXT NOT NULL, fingerprint TEXT NOT NULL,
+    PRIMARY KEY(domain,object_id)
+)""",
+    """CREATE INDEX chat_sync_review_conversation ON chat_sync_review_holds(conversation_id,server_cursor)""",
+    """CREATE TABLE chat_sync_intents (
+    intent_id INTEGER PRIMARY KEY AUTOINCREMENT, domain TEXT NOT NULL, object_id TEXT NOT NULL,
+    local_version INTEGER NOT NULL, operation TEXT NOT NULL, payload_json TEXT,
+    conversation_id TEXT, parent_message_id TEXT, request_json TEXT, client_sequence INTEGER,
+    hold_code TEXT DEFAULT 'chat_unverified_writer'
+)""",
+    """CREATE INDEX chat_sync_intents_object ON chat_sync_intents(domain,object_id,intent_id)""",
+    """CREATE TABLE chat_sync_undo_receipts (
+    receipt_id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL, anchor_id TEXT NOT NULL,
+    previous_active_leaf_id TEXT, previous_active_before_message_id TEXT,
+    restore_cursor INTEGER NOT NULL DEFAULT 0
+)""",
+    """CREATE TABLE chat_sync_undo_items (
+    receipt_id TEXT NOT NULL REFERENCES chat_sync_undo_receipts(receipt_id) ON DELETE CASCADE,
+    message_id TEXT NOT NULL, tombstone_version INTEGER NOT NULL,
+    PRIMARY KEY(receipt_id,message_id)
+)""",
+    """CREATE INDEX chat_sync_undo_message ON chat_sync_undo_items(message_id,tombstone_version)""",
+    """CREATE TRIGGER chat_sync_conversation_insert AFTER INSERT ON conversations
+WHEN (SELECT projecting=0 FROM chat_sync_binding)
+BEGIN
+    INSERT INTO chat_sync_intents(domain,object_id,local_version,operation)
+    VALUES('chat.conversation',NEW.id,NEW.version,CASE WHEN NEW.deleted THEN 'tombstone' ELSE 'upsert' END);
+END""",
+    """CREATE TRIGGER chat_sync_conversation_update AFTER UPDATE OF
+  title,root_id,assistant_kind,assistant_id,character_id,persona_memory_mode,state,topic_label,
+  cluster_id,source,external_ref,rating,scope_type,workspace_id,deleted,system_prompt,metadata,
+  thinking_history_policy,parent_conversation_id,forked_from_message_id,assistant_authority_id,
+  runtime_backend,discovery_owner,discovery_entity_id,archived,context_summary,console_project_context_json
+ON conversations WHEN (SELECT projecting=0 FROM chat_sync_binding)
+BEGIN
+    INSERT INTO chat_sync_intents(domain,object_id,local_version,operation)
+    VALUES('chat.conversation',NEW.id,NEW.version,CASE WHEN NEW.deleted THEN 'tombstone' ELSE 'upsert' END);
+END""",
+    """CREATE TRIGGER chat_sync_conversation_remove AFTER DELETE ON conversations
+WHEN (SELECT projecting=0 FROM chat_sync_binding)
+BEGIN
+    INSERT INTO chat_sync_intents(domain,object_id,local_version,operation)
+    VALUES('chat.conversation',OLD.id,OLD.version,'removed');
+END""",
+    """CREATE TRIGGER chat_sync_message_insert AFTER INSERT ON messages
+WHEN (SELECT projecting=0 FROM chat_sync_binding)
+BEGIN
+    INSERT INTO chat_sync_intents(domain,object_id,local_version,operation)
+    VALUES('chat.message',NEW.id,NEW.version,CASE WHEN NEW.deleted THEN 'tombstone' ELSE 'append' END);
+END""",
+    """CREATE TRIGGER chat_sync_message_update AFTER UPDATE OF
+  content,sender,role,conversation_id,parent_message_id,timestamp,ranking,deleted,feedback,
+  variant_of,variant_number,total_variants,is_selected_variant,metadata_json,
+  image_data,image_mime_type,provider_continuation_json,thinking_blocks_json,assistant_generation_state
+ON messages WHEN (SELECT projecting=0 FROM chat_sync_binding)
+  AND NOT (OLD.deleted=1 AND NEW.deleted=0 AND EXISTS(
+    SELECT 1 FROM chat_sync_undo_items WHERE message_id=OLD.id AND tombstone_version=OLD.version))
+BEGIN
+    INSERT INTO chat_sync_intents(domain,object_id,local_version,operation)
+    VALUES('chat.message',NEW.id,NEW.version,CASE WHEN NEW.deleted THEN 'tombstone' ELSE 'append' END);
+END""",
+    """CREATE TRIGGER chat_sync_message_undo AFTER UPDATE OF deleted ON messages
+WHEN OLD.deleted=1 AND NEW.deleted=0 AND (SELECT projecting=0 FROM chat_sync_binding)
+  AND EXISTS(SELECT 1 FROM chat_sync_undo_items WHERE message_id=OLD.id AND tombstone_version=OLD.version)
+BEGIN
+    DELETE FROM chat_sync_intents WHERE domain='chat.message' AND object_id=OLD.id
+      AND operation='tombstone' AND local_version=OLD.version AND request_json IS NULL;
+    UPDATE chat_sync_heads SET local_version=NEW.version WHERE domain='chat.message'
+      AND object_id=NEW.id AND local_version=OLD.version-1 AND deleted=0;
+    -- A row already in Undo when enrollment began was invisible to the live scan.
+    INSERT INTO chat_sync_intents(domain,object_id,local_version,operation)
+    SELECT 'chat.message',NEW.id,NEW.version,'append' WHERE NOT EXISTS(
+        SELECT 1 FROM chat_sync_heads WHERE domain='chat.message' AND object_id=NEW.id
+        UNION ALL SELECT 1 FROM chat_sync_intents
+        WHERE domain='chat.message' AND object_id=NEW.id AND operation='append');
+END""",
+    """CREATE TRIGGER chat_sync_message_remove AFTER DELETE ON messages
+WHEN (SELECT projecting=0 FROM chat_sync_binding)
+BEGIN
+    INSERT INTO chat_sync_intents(domain,object_id,local_version,operation)
+    VALUES('chat.message',OLD.id,OLD.version,'removed');
+END""",
+    """CREATE TRIGGER chat_sync_attachment_insert AFTER INSERT ON message_attachments
+WHEN (SELECT projecting=0 FROM chat_sync_binding)
+BEGIN
+    INSERT INTO chat_sync_intents(domain,object_id,local_version,operation)
+    SELECT 'chat.message',id,version,'append' FROM messages WHERE id=NEW.message_id;
+END""",
+    """CREATE TRIGGER chat_sync_generation_insert AFTER INSERT ON message_generation_metadata
+WHEN (SELECT projecting=0 FROM chat_sync_binding)
+BEGIN
+    INSERT INTO chat_sync_intents(domain,object_id,local_version,operation)
+    SELECT 'chat.message',id,version,'append' FROM messages WHERE id=NEW.message_id;
+END""",
+    """CREATE TRIGGER chat_sync_canvas_insert AFTER INSERT ON canvas_documents
+WHEN (SELECT projecting=0 FROM chat_sync_binding)
+BEGIN
+    INSERT INTO chat_sync_intents(domain,object_id,local_version,operation)
+    SELECT 'chat.conversation',id,version,'upsert' FROM conversations WHERE id=NEW.conversation_id;
+END""",
+)
+CHACHANOTES_V96_CHAT_OBJECTS += (
+    """CREATE TRIGGER chat_sync_citation_insert AFTER INSERT ON rag_message_trace_owners
+WHEN NEW.state='active' AND (SELECT projecting=0 FROM chat_sync_binding)
+BEGIN
+    INSERT INTO chat_sync_intents(domain,object_id,local_version,operation)
+    SELECT 'chat.message',id,version,'append' FROM messages WHERE id=NEW.message_id;
+END""",
+)
+CHACHANOTES_V96_SCHEMAS = tuple(
+    tuple(sorted(schema + CHACHANOTES_V96_CHAT_OBJECTS, key=_installed_schema_order))
+    for schema in CHACHANOTES_V95_SCHEMAS
+)
+CHACHANOTES_CHAT_V95_TO_V96_SQL = (
+    *CHACHANOTES_V96_CHAT_OBJECTS,
+    "UPDATE db_schema_version SET version=96 WHERE schema_name='rag_char_chat_schema' AND version=95",
+)
+
+
+def _installed_file_migration(path: Path) -> tuple[str, ...]:
+    from .migration_sql import split_migration_statements, strip_leading_sql_noise
+
+    sql = path.read_text(encoding="utf-8")
+    return tuple(
+        strip_leading_sql_noise(statement).strip().removesuffix(";")
+        for statement in split_migration_statements(sql, error_type=ValueError)
+    )
+
+
+COLLECTIONS_V8_PERSONAL_TABLES = _installed_file_migration(
+    Path(__file__).with_name("migrations") / "library_collections_v7_to_v8_personal_collections.sql"
+)
+COLLECTIONS_V8_SCHEMAS = tuple(
+    tuple(sorted(schema + COLLECTIONS_V8_PERSONAL_TABLES, key=_installed_schema_order))
+    for schema in COLLECTIONS_V7_SCHEMAS
+)
+COLLECTIONS_V7_TO_V8_SQL = (*COLLECTIONS_V8_PERSONAL_TABLES, "INSERT INTO schema_version VALUES (8)")
+
+PROMPTS_V6_TO_V7_SQL = _installed_file_migration(
+    Path(__file__).with_name("migrations") / "prompts_v6_to_v7_artifact_sync.sql"
+)
+PROMPTS_V7_SCHEMA = tuple(sorted(
+    PROMPTS_V6_SCHEMA + tuple(sql for sql in PROMPTS_V6_TO_V7_SQL if sql.startswith("CREATE ")),
+    key=_installed_schema_order,
+))
+
+# LocalPromptService installs these exact declarations on first collection access.
+_PROMPT_COLLECTION_SCHEMA = (
+    """CREATE TABLE LocalPromptCollections (
+                collection_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL UNIQUE,
+                description TEXT,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                version INTEGER NOT NULL DEFAULT 1,
+                deleted INTEGER NOT NULL DEFAULT 0
+            )""",
+    """CREATE TABLE LocalPromptCollectionItems (
+                collection_id INTEGER NOT NULL,
+                prompt_id INTEGER NOT NULL,
+                position INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY (collection_id, prompt_id),
+                FOREIGN KEY (collection_id) REFERENCES LocalPromptCollections(collection_id) ON DELETE CASCADE,
+                FOREIGN KEY (prompt_id) REFERENCES Prompts(id) ON DELETE CASCADE
+            )""",
+    """CREATE INDEX idx_local_prompt_collections_deleted_name
+            ON LocalPromptCollections(deleted, name COLLATE NOCASE)""",
+)
+
+
+def with_prompt_collections(schema: tuple[str, ...]) -> tuple[str, ...]:
+    return tuple(sorted((*schema, *_PROMPT_COLLECTION_SCHEMA), key=_installed_schema_order))
+
+CHACHANOTES_FILES_V96_TO_V97_SQL = (
+    *_installed_file_migration(
+        Path(__file__).with_name("migrations") / "chachanotes_v96_to_v97_chat_attachments.sql"
+    ),
+    "UPDATE db_schema_version SET version=97 WHERE schema_name='rag_char_chat_schema' AND version=96",
+)
+CHACHANOTES_V97_SCHEMAS = tuple(
+    tuple(sorted(
+        tuple(sql[:-1] + ", attachment_display_name TEXT)" if sql.startswith("CREATE TABLE messages(") else sql
+              for sql in schema) + tuple(sql for sql in CHACHANOTES_FILES_V96_TO_V97_SQL if sql.startswith("CREATE ")),
+        key=_installed_schema_order,
+    ))
+    for schema in CHACHANOTES_V96_SCHEMAS
+)
+MEDIA_V9_SCHEMA = next(sql for owner, _, sql in CORE_SCHEMAS if owner == "db.media.primary")
+MEDIA_FILES_V9_TO_V10_SQL = _installed_file_migration(
+    Path(__file__).with_name("migrations") / "media_v9_to_v10_originals.sql"
+)
+MEDIA_V10_SCHEMA = tuple(sorted(
+    MEDIA_V9_SCHEMA + tuple(sql for sql in MEDIA_FILES_V9_TO_V10_SQL if sql.startswith("CREATE ")),
+    key=_installed_schema_order,
+))
+# ADR-376: the December 2 and dev versions 91 and 92 are distinct
+# installed schemas. Preserve every published version and native lineage.
+CHACHANOTES_CHECKPOINT_SCHEMAS = {
+    91: CHACHANOTES_CHECKPOINT_V91_SCHEMAS,
+    92: CHACHANOTES_CHECKPOINT_V92_SCHEMAS,
+    93: CHACHANOTES_V93_SCHEMAS,
+    94: CHACHANOTES_V94_SCHEMAS,
+    95: CHACHANOTES_V95_SCHEMAS,
+    96: CHACHANOTES_V96_SCHEMAS,
+    97: CHACHANOTES_V97_SCHEMAS,
+}
+CHACHANOTES_V98_SCHEMAS = tuple(
+    tuple(sorted(_sequence_lineage_schema(schema) + CHACHANOTES_V92_ADDITIONS,
+                 key=_installed_schema_order))
+    for schema in CHACHANOTES_V97_SCHEMAS
+)
+CHACHANOTES_RESEARCH_CHAT_SQL = _installed_file_migration(
+    Path(__file__).with_name("migrations") / "chachanotes_v98_to_v99_research_chat.sql"
+)
+CHACHANOTES_V99_SCHEMAS = tuple(
+    tuple(sorted(schema + CHACHANOTES_RESEARCH_CHAT_SQL, key=_installed_schema_order))
+    for schema in CHACHANOTES_V98_SCHEMAS
+)
+CHACHANOTES_CHAT_DETAILS_SQL = _installed_file_migration(
+    Path(__file__).with_name("migrations") / "chachanotes_v99_to_v100_research_chat_details.sql"
+)
+CHACHANOTES_V100_SCHEMAS = tuple(
+    tuple(sorted(schema + CHACHANOTES_CHAT_DETAILS_SQL, key=_installed_schema_order))
+    for schema in CHACHANOTES_V99_SCHEMAS
+)
+CHACHANOTES_DICTIONARY_UPDATE_SCHEMA = CHACHANOTES_V100_SCHEMAS[1]
+CORE_SCHEMAS = tuple(
+    (owner, 100, CHACHANOTES_V100_SCHEMAS[0]) if owner == "db.chachanotes.primary" else
+    (owner, 7, PROMPTS_V7_SCHEMA) if owner == "db.prompts.primary" else
+    (owner, 10, MEDIA_V10_SCHEMA) if owner == "db.media.primary" else (owner, version, sql)
+    for owner, version, sql in CORE_SCHEMAS
+)
+
+
+# NotesInteropService has installed this optional local graph since schema 15.
+# Even a read of the manual links installs it. Compare all three declarations
+# exactly, including original SQL spelling, before separating the core catalog.
+_NOTE_GRAPH_SQL = frozenset((
+    """CREATE INDEX idx_local_note_graph_links_from
+            ON LocalNoteGraphLinks(client_id, from_note_id, deleted)""",
+    """CREATE INDEX idx_local_note_graph_links_to
+            ON LocalNoteGraphLinks(client_id, to_note_id, deleted)""",
+    """CREATE TABLE LocalNoteGraphLinks (
+                edge_id TEXT PRIMARY KEY,
+                from_note_id TEXT NOT NULL,
+                to_note_id TEXT NOT NULL,
+                directed INTEGER NOT NULL DEFAULT 0,
+                weight REAL NOT NULL DEFAULT 1.0,
+                metadata_json TEXT NOT NULL DEFAULT '{}',
+                client_id TEXT NOT NULL,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                deleted INTEGER NOT NULL DEFAULT 0,
+                FOREIGN KEY (from_note_id) REFERENCES notes(id) ON DELETE CASCADE,
+                FOREIGN KEY (to_note_id) REFERENCES notes(id) ON DELETE CASCADE
+            )""",
+))
+
+
+def with_note_graph(schema: tuple[str, ...]) -> tuple[str, ...]:
+    """Compose a frozen catalog with all of the installed manual Notes graph."""
+    return tuple(sorted((*schema, *_NOTE_GRAPH_SQL), key=_installed_schema_order))
+
+
+def without_note_graph(schema: tuple[str, ...]) -> tuple[str, ...]:
+    """Remove a complete, exact graph extension for comparison with the core."""
+    if not _NOTE_GRAPH_SQL.issubset(schema):
+        return schema
+    core = tuple(sql for sql in schema if sql not in _NOTE_GRAPH_SQL)
+    return core if len(schema) - len(core) == len(_NOTE_GRAPH_SQL) else schema
+
+
+def chachanotes_history(version: int, catalog: tuple[str, ...]) -> str | None:
+    """Identify a primary database only when its stamp and all installed SQL match."""
+    catalog = without_note_graph(catalog)
+    if version == 90 and catalog in CHACHANOTES_V90_SCHEMAS:
+        return "common"
+    if version == 91 and catalog in CHACHANOTES_V91_SCHEMAS:
+        return "dev"
+    if version == 92 and catalog in CHACHANOTES_V92_SCHEMAS:
+        return "dev"
+    if catalog in CHACHANOTES_CHECKPOINT_SCHEMAS.get(version, ()):
+        return "checkpoint"
+    if version == 99 and catalog in CHACHANOTES_V99_SCHEMAS:
+        return "merged"
+    if version == 100 and catalog in CHACHANOTES_V100_SCHEMAS:
+        return "merged"
+    if version == 98 and catalog in CHACHANOTES_V98_SCHEMAS:
+        return "merged"
+    return None

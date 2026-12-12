@@ -1332,6 +1332,35 @@ async def test_server_note_delete_stays_fail_closed_if_projection_changes() -> N
 
 
 @pytest.mark.asyncio
+async def test_versioned_unlink_checks_current_workspace_access_and_version() -> None:
+    class VersionedService(RecordingWorkspaceNotesService):
+        access = "owner"
+
+        async def get_workspace_capabilities(self, workspace_id):
+            return {
+                "workspace_id": workspace_id,
+                "versioned_quick_note_unlink": True,
+                "access_level": self.access,
+            }
+
+        async def unlink_workspace_note_version(
+            self, workspace_id, note_id, expected_version
+        ):
+            self.calls.append(("unlink", workspace_id, note_id, expected_version))
+            return {"deleted": True}
+
+    service = VersionedService()
+    adapter = ServerResearchWorkspaceAdapter(service, RecordingContextProvider())
+    assert (await adapter.capabilities(SERVER_REF))["delete_note"].available
+    assert await adapter.delete_note(SERVER_REF, "7", 4)
+    assert service.calls == [("unlink", SERVER_REF.workspace_id, 7, 4)]
+    service.access = "viewer"
+    with pytest.raises(CapabilityUnavailableError):
+        await adapter.delete_note(SERVER_REF, "7", 4)
+    assert len(service.calls) == 1
+
+
+@pytest.mark.asyncio
 async def test_server_note_capabilities_survive_missing_source_projection() -> None:
     adapter = ServerResearchWorkspaceAdapter(
         RecordingWorkspaceNotesService(), RecordingContextProvider()

@@ -370,6 +370,13 @@ def notes_state_shim_attr(field_name: str) -> str:
     return "_library_notes_" + field_name
 
 
+def uses_server_notes_source(surface: Any) -> bool:
+    """Whether Database Notes is displaying the selected home's enrolled scope."""
+    app = getattr(surface, "app_instance", None)
+    state = getattr(getattr(app, "runtime_policy", None), "state", None)
+    return getattr(state, "active_source", None) == "server"
+
+
 @dataclass
 class LibraryNotesState:
     """Every field the Notes subsystem exclusively owns."""

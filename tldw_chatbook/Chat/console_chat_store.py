@@ -20043,15 +20043,13 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
             parent_message_id=parent_persisted_id,
             feedback=message.feedback,
         )
-        # Only engage split addressing when there is something beyond the
-        # legacy position-0 slot to address -- a lone image (whether staged
-        # via scalar kwargs or a single-item attachments tuple) keeps using
-        # the scalar image_data/image_mime_type kwargs exactly as before.
-        # A generation message ALWAYS engages split addressing, even with a
-        # single variant, since it needs the ``message_attachments``
-        # position-0 semantics narrow keep/append-variant ops rely on.
+        # The scalar path cannot carry names, extra slots, or generation variants.
         attachments_payload = None
-        if len(message.attachments) > 1 or message.generation_metadata:
+        if (
+            len(message.attachments) > 1
+            or message.generation_metadata
+            or any(attachment.display_name for attachment in message.attachments)
+        ):
             attachments_payload = [
                 {
                     "position": attachment.position,

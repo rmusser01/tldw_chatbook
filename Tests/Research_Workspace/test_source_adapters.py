@@ -331,7 +331,7 @@ async def test_local_page_projects_exact_restarted_selection_beyond_page_one(
 
 
 @pytest.mark.asyncio
-async def test_local_remove_unlinks_only_and_local_update_reorder_are_typed(
+async def test_local_reorder_persists_and_remove_unlinks_only(
     tmp_path,
 ) -> None:
     registry = local_registry(tmp_path)
@@ -343,15 +343,22 @@ async def test_local_remove_unlinks_only_and_local_update_reorder_are_typed(
     )
     ref = QualifiedWorkspaceRef(WorkspaceDataSource.LOCAL, "workspace-1")
 
+    second = registry.link_membership(
+        "workspace-1", item_type="media", item_id="8", role="source"
+    )
+    ordered = (second.membership_id, membership.membership_id)
+    reordered = await adapter.reorder_sources(ref, ordered)
+    assert tuple(row.source_id for row in reordered) == ordered
+    page = await adapter.list_sources(ref)
+    assert tuple(row.source_id for row in page.items) == ordered
     assert await adapter.remove_source(ref, membership.membership_id)
-    assert registry.list_workspace_memberships("workspace-1") == ()
+    assert registry.list_workspace_memberships("workspace-1") == (second,)
     with pytest.raises(CapabilityUnavailableError) as update_error:
         await adapter.update_source(ref, membership.membership_id, title="Other")
-    with pytest.raises(CapabilityUnavailableError) as reorder_error:
-        await adapter.reorder_sources(ref, (membership.membership_id,))
+    with pytest.raises(ValueError, match="membership changed"):
+        await adapter.reorder_sources(ref, ordered)
 
     assert update_error.value.capability.reason_code == "canonical_owner_required"
-    assert reorder_error.value.capability.reason_code == "local_order_unavailable"
 
 
 @pytest.mark.asyncio

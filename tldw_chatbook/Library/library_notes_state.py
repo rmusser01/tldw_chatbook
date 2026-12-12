@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any, Literal, Mapping, Sequence
 
@@ -501,6 +501,12 @@ class LibraryNotesTrashState:
         notice: Why the last Delete forever did nothing (another Notes
             change held the interlock), painted under the view's purpose
             until that change finishes (review R0, m-5); ``""`` for none.
+        deletion_status: Device progress for the displayed home deletion.
+        selected_deletion_sequence: A receipt chosen in Trash, or None to follow the latest.
+        older_deletion_sequence: Previous accepted deletion in this library.
+        newer_deletion_sequence: Next accepted deletion in this library.
+        enrolled_server: The connected view displays Trash belonging to the selected home.
+        enrolled_target: The opaque owner identity verified when this page was read.
     """
 
     rows: tuple[LibraryNotesTrashRow, ...] = ()
@@ -510,6 +516,12 @@ class LibraryNotesTrashState:
     loading: bool = False
     retry_page: int = 0
     notice: str = ""
+    deletion_status: str = ""
+    selected_deletion_sequence: int | None = None
+    older_deletion_sequence: int | None = None
+    newer_deletion_sequence: int | None = None
+    enrolled_server: bool = False
+    enrolled_target: tuple | None = field(default=None, repr=False)
 
     @property
     def failed(self) -> bool:

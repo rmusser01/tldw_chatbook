@@ -292,7 +292,7 @@ class ServerPromptService:
     async def update_prompt(
         self, prompt_identifier: str | int, payload: dict[str, Any]
     ) -> Any:
-        if payload.get("expected_version") is not None:
+        if payload.get("expected_version") is not None or payload.get("expected_keywords") is not None:
             raise PromptCapabilityError("server", "conditional update")
         return await self._require_client().update_prompt(
             prompt_identifier,
@@ -936,17 +936,17 @@ class LocalPromptService:
         payload = prepare_local_mixin_payload(payload, existing=existing)
 
         if hasattr(self.prompt_db, "update_prompt_by_id"):
-            expected_version = payload.get("expected_version")
-            update_payload = {
-                key: value
-                for key, value in payload.items()
-                if key != "expected_version"
-            }
+            update_payload = dict(payload)
+            conditions = {"expected_version": update_payload.pop("expected_version", None)}
+            if "expected_keywords" in update_payload:
+                conditions["expected_keywords"] = update_payload.pop("expected_keywords")
             prompt_uuid, _message = self.prompt_db.update_prompt_by_id(
-                existing["id"], update_payload, expected_version=expected_version
+                existing["id"], update_payload, **conditions
             )
             return self.get_prompt(prompt_uuid or existing["id"], include_deleted=True)
 
+        if payload.get("expected_keywords") is not None:
+            raise PromptCapabilityError("local", "conditional keyword update")
         prompt_id, prompt_uuid, _message = self.prompt_db.add_prompt(
             name=payload.get("name", existing.get("name")),
             author=payload.get("author", existing.get("author")),
@@ -2020,6 +2020,7 @@ class PromptScopeService:
         prompt_definition: Optional[dict[str, Any]] = None,
         artifact_type: Optional[str] = None,
         expected_version: Optional[int] = None,
+        expected_keywords: Optional[list[str]] = None,
     ) -> dict[str, Any]:
         normalized_mode = self._normalize_mode(mode)
         action = "update" if prompt_identifier not in (None, "") else "create"
@@ -2028,7 +2029,7 @@ class PromptScopeService:
         if (
             action == "update"
             and normalized_mode == PromptBackend.SERVER
-            and expected_version is not None
+            and (expected_version is not None or expected_keywords is not None)
         ):
             raise PromptCapabilityError(normalized_mode.value, "conditional update")
         payload = _payload_from_fields(
@@ -2102,6 +2103,8 @@ class PromptScopeService:
                     payload, for_update=action == "update"
                 )
             validate_prompt_request_size(payload, capabilities)
+        if action == "update" and expected_keywords is not None:
+            payload["expected_keywords"] = expected_keywords
         from functools import partial
 
         write = (

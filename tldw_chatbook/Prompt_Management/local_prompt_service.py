@@ -186,10 +186,12 @@ class LocalPromptService:
             raise ValueError(f"Prompt '{prompt_id}' not found.")
 
         update_payload = prepare_local_mixin_payload(dict(kwargs), existing=existing)
-        expected_version = update_payload.pop("expected_version", None)
+        conditions = {"expected_version": update_payload.pop("expected_version", None)}
+        if "expected_keywords" in update_payload:
+            conditions["expected_keywords"] = update_payload.pop("expected_keywords")
         db = self.interop.get_db_instance()
         prompt_uuid, message = db.update_prompt_by_id(
-            existing["id"], update_payload, expected_version=expected_version
+            existing["id"], update_payload, **conditions
         )
         updated = self._resolve_prompt(
             prompt_uuid or existing["id"], include_deleted=True

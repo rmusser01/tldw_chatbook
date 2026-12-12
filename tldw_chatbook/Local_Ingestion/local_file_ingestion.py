@@ -2103,12 +2103,18 @@ def _persist_chunking_template_columns(
         )
 
 
+def selected_original_for_job(origin: str, source: str) -> str | None:
+    """Only a local file submission authorizes storing an original alongside its parsed result."""
+    return source if origin == "local" and not _is_http_url(source) else None
+
+
 def persist_parsed_media(
     payload: Dict[str, Any],
     media_db: MediaDatabase,
     *,
     overwrite_existing: bool = False,
     generate_embeddings: bool = True,
+    selected_original: Path | str | None = None,
 ) -> tuple[Optional[int], Optional[str], str]:
     """
     Persist a payload produced by ``parse_local_file_for_ingest`` to the Media database.
@@ -2208,6 +2214,7 @@ def persist_parsed_media(
                 chunk_options=payload["chunk_options"],
                 overwrite=overwrite_existing,
                 restore_trashed=True,
+                **({"selected_original": selected_original} if selected_original is not None else {}),
             )
 
         if generate_embeddings:
@@ -2331,7 +2338,7 @@ def ingest_local_file(
         "metadata": metadata,
     }
     payload = parse_local_file_for_ingest(str(file_path), options)
-    media_id, _media_uuid, _message = persist_parsed_media(payload, media_db)
+    media_id, _media_uuid, _message = persist_parsed_media(payload, media_db, selected_original=file_path)
 
     return _ingest_result_dict(payload, media_id)
 
@@ -2503,7 +2510,7 @@ def batch_ingest_files(
                         future.result()
                         payload = payload_holder.pop()
                         media_id, _media_uuid, _message = persist_parsed_media(
-                            payload, media_db
+                            payload, media_db, selected_original=file_path
                         )
                         results.append(_ingest_result_dict(payload, media_id))
                         success_count += 1

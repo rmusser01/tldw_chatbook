@@ -40,13 +40,13 @@ class _ResearchSourceRowSlot(Vertical):
     """
 
     def __init__(self, index: int) -> None:
-        title = Static("", id=f"research-source-row-title-{index}")
+        title = Static("", id=f"research-source-row-title-{index}", markup=False)
         select = Button(
             "Select",
             id=f"research-source-row-select-{index}",
             compact=True,
         )
-        badges = Static("", id=f"research-source-row-badges-{index}")
+        badges = Static("", id=f"research-source-row-badges-{index}", markup=False)
         selection = Static("", id=f"research-source-row-selection-{index}")
         readiness = Static("", id=f"research-source-row-readiness-{index}")
         details = Button(

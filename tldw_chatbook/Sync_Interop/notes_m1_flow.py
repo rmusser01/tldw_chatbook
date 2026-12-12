@@ -33,13 +33,13 @@ class NotesM1SyncFlow:
             dataset_id=self.dataset_id, device_id=self.device_id, envelopes=envelopes
         )
         response = await self.client.push_sync_v2_envelopes(request)
-        payload_hashes = {env.client_envelope_id: env.payload_hash for env in envelopes}
+        submitted = {env.client_envelope_id: env for env in envelopes}
         mirror_errors = 0
         for acknowledgement in [
             *response.accepted,
             *(getattr(response, "idempotent", []) or []),
         ]:
-            if not self._record_acknowledgement(acknowledgement, payload_hashes):
+            if not self._record_acknowledgement(acknowledgement, submitted):
                 mirror_errors += 1
         return {
             "accepted": len(response.accepted),
@@ -72,21 +72,27 @@ class NotesM1SyncFlow:
                 noop += 1
             else:
                 conflicts += 1
+                break
         return {
             "applied": applied,
             "noop": noop,
             "conflicts": conflicts,
-            "next_cursor": response.next_cursor,
-            "has_more": response.has_more,
+            "next_cursor": str(cursor) if conflicts else response.next_cursor,
+            "has_more": response.has_more and not conflicts,
         }
 
     def _record_acknowledgement(
-        self, acknowledgement: Any, payload_hashes: dict[str, str]
+        self, acknowledgement: Any, submitted: dict[str, SyncV2Envelope]
     ) -> bool:
         object_id = getattr(acknowledgement, "object_id", None) or getattr(
             acknowledgement, "entity_id", None
         )
-        if object_id is None:
+        envelope = submitted.get(getattr(acknowledgement, "client_envelope_id", None))
+        if (
+            envelope is None
+            or object_id != envelope.object_id
+            or getattr(acknowledgement, "apply_status", None) != "applied"
+        ):
             return False
 
         existing = self.mirror.get(self.dataset_id, object_id)
@@ -95,32 +101,24 @@ class NotesM1SyncFlow:
         if server_cursor is None:
             server_cursor = getattr(acknowledgement, "server_sequence", None)
 
-        payload_hash = payload_hashes.get(
-            getattr(acknowledgement, "client_envelope_id", "")
-        )
-        if existing is not None and (object_revision is None or server_cursor is None):
-            object_revision = (
-                existing.object_revision
-                if object_revision is None
-                else max(existing.object_revision, object_revision)
-            )
-            server_cursor = (
-                existing.server_cursor
-                if server_cursor is None
-                else max(existing.server_cursor, server_cursor)
-            )
-            payload_hash = existing.object_hash
-        elif payload_hash is None or object_revision is None or server_cursor is None:
+        if object_revision is None or server_cursor is None:
             return False
-        elif existing is not None:
-            object_revision = max(existing.object_revision, object_revision)
-            server_cursor = max(existing.server_cursor, server_cursor)
+        if existing is not None:
+            if object_revision < existing.object_revision:
+                return server_cursor < existing.server_cursor
+            if object_revision == existing.object_revision:
+                return (
+                    server_cursor == existing.server_cursor
+                    and envelope.payload_hash == existing.object_hash
+                )
+            if server_cursor <= existing.server_cursor:
+                return False
 
         self.mirror.record(
             self.dataset_id,
             object_id,
             object_revision=object_revision,
-            object_hash=payload_hash,
+            object_hash=envelope.payload_hash,
             server_cursor=server_cursor,
         )
         return True
