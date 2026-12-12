@@ -34,6 +34,7 @@ from textual.widgets import Button, DataTable, ListView
 
 from Tests.UI.app_factory import _build_test_app
 from Tests.UI.test_destination_shells import DestinationHarness, _static_text
+from Tests.Watchlists.waits import wait_until
 from tldw_chatbook.Subscriptions.item_persist import persist_subscription_item
 from tldw_chatbook.Subscriptions.briefing_cast import dump_roster
 from tldw_chatbook.UI.Screens.watchlists_collections_screen import (
@@ -2578,6 +2579,91 @@ async def test_a_header_refresh_keeps_the_tab_strip_so_a_tab_press_lands():
         assert screen.active_section == "sources", (
             "a tab press made beside a header refresh was lost"
         )
+
+
+def _active_tabs(screen) -> list[str | None]:
+    return [tab.id for tab in screen.query("#wl-tabs Button.is-active")]
+
+
+async def test_a_tab_press_made_during_a_section_swap_lands(monkeypatch):
+    """TASK-46020: the swap keeps the tab strip, so a second press is not lost.
+
+    The swap rebuilt the whole centre header after the body, tab strip
+    included. A tab pressed while it ran died with its button (`Button.press`
+    posts `Pressed` to the button itself), and the user stayed on the section
+    they had just left. The press here lands where that window was: the body
+    is reconciled and the header is next.
+    """
+    app = _build_test_app()
+    watchlist_id = _seed(app)
+    async with _open(app, watchlist_id) as (screen, pilot, host):
+        strip = screen.query_one("#wl-tabs")
+        reconcile = WatchlistsWorkbench._reconcile_body
+        pressed: list[str] = []
+
+        async def _reconcile_then_press(workbench, **kwargs):
+            await reconcile(workbench, **kwargs)
+            if not pressed:
+                pressed.append(screen.active_section)
+                screen.query_one("#wl-tab-runs", Button).press()
+
+        monkeypatch.setattr(
+            WatchlistsWorkbench, "_reconcile_body", _reconcile_then_press
+        )
+        screen.query_one("#wl-tab-sources", Button).press()
+        landed = await wait_until(pilot, lambda: screen.active_section == "runs")
+
+        assert pressed == ["sources"], "precondition: pressed during the first swap"
+        assert landed, "the press made mid-swap was lost"
+        await _settle(pilot, host)
+        assert screen.query("#watchlists-runs-pane"), "and its section is shown"
+        assert screen.query_one("#wl-tabs") is strip
+        assert _active_tabs(screen) == ["wl-tab-runs"]
+
+
+async def test_every_section_swap_marks_its_own_tab_and_only_it():
+    """TASK-46020 AC #2: the strip outlives the swap, so its mark must move."""
+    app = _build_test_app()
+    watchlist_id = _seed(app)
+    async with _open(app, watchlist_id) as (screen, pilot, host):
+        assert _active_tabs(screen) == ["wl-tab-items"]
+        for section in ("sources", "runs", "artifacts", "overview", "items"):
+            screen.active_section = section
+            await _settle(pilot, host)
+            assert screen._rendered_section == section
+            assert _active_tabs(screen) == [f"wl-tab-{section}"]
+
+
+async def test_the_all_scope_summary_names_no_count_until_the_tree_has_loaded():
+    """TASK-46050: the snapshot can land before the tree whose rows the
+    All-scope summary counts; it then read "All sources (0 sources)"."""
+    app = _build_test_app()
+    _seed(app)
+    service = app.watchlist_bundle_service
+    release = threading.Event()
+    read_rows = service.list_all_source_rows
+
+    def _read_rows_once_released():
+        assert release.wait(30), "the test never released the tree load"
+        return read_rows()
+
+    service.list_all_source_rows = _read_rows_once_released
+
+    def _summary(screen) -> str:
+        found = screen.query("#wc-watchlists-summary")
+        return _static_text(found.first()) if found else ""
+
+    host = DestinationHarness(app, "watchlists_collections")
+    async with host.run_test(size=(180, 50)) as pilot:
+        try:
+            screen = host.screen_stack[-1]
+            assert await wait_until(pilot, lambda: _summary(screen))
+            assert screen.tree_scope == TreeScope(kind="all"), "precondition"
+            assert _summary(screen) == "Local Watchlists snapshot: All sources"
+        finally:
+            release.set()
+        await wait_until(pilot, lambda: "(" in _summary(screen))
+        assert _summary(screen) == "Local Watchlists snapshot: All sources (1 source)"
 
 
 async def test_a_header_refresh_that_cannot_build_its_markers_keeps_the_old_ones(

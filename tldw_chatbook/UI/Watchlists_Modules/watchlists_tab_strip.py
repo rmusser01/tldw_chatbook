@@ -58,6 +58,12 @@ class WatchlistsTabStrip(Horizontal):
                 tab.add_class("is-active")
             yield tab
 
+    def show_section(self, section: str) -> None:
+        """Move the active mark to ``section``, keeping the mounted tabs."""
+        self.active_section = section
+        for tab in self.query(Button):
+            tab.set_class(tab.id == f"wl-tab-{section}", "is-active")
+
     def on_button_pressed(self, event: Button.Pressed) -> None:
         button_id = event.button.id or ""
         prefix = "wl-tab-"
