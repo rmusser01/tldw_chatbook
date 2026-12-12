@@ -1,4 +1,5 @@
-"""TASK-1214: DestinationHeader survives a sync before its children exist.
+"""TASK-1214: DestinationHeader and RecoveryCallout survive a sync before
+their children exist.
 
 ``DestinationHeader.on_mount`` calls ``sync_state``, which used to
 ``query_one`` the header's own ``compose()`` children unconditionally. Textual
@@ -15,6 +16,10 @@ These tests force the ordering instead of relying on load:
 * the header is pruned before its ``Compose`` runs (the ``on_mount`` crash);
 * a caller pushes a new state before the header's ``Compose`` runs (the same
   lookup, reached from outside), and the mounted header must then show it.
+
+``RecoveryCallout`` has the same ``on_mount`` -> ``sync_state`` shape and sits
+beside the header in the Console shell (mounted in the same ``mount_all``), so
+it gets the same two forced orderings.
 """
 
 from __future__ import annotations
@@ -24,10 +29,18 @@ import asyncio
 import pytest
 from textual.app import App, ComposeResult
 from textual.containers import Vertical
-from textual.widgets import Static
+from textual.widget import Widget
+from textual.widgets import Button, Static
 
-from tldw_chatbook.UI.Workbench.workbench_state import WorkbenchHeaderState
-from tldw_chatbook.UI.Workbench.workbench_widgets import DestinationHeader
+from tldw_chatbook.UI.Workbench.workbench_state import (
+    RecoveryState,
+    WorkbenchAction,
+    WorkbenchHeaderState,
+)
+from tldw_chatbook.UI.Workbench.workbench_widgets import (
+    DestinationHeader,
+    RecoveryCallout,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -37,6 +50,11 @@ PUSHED = WorkbenchHeaderState(
     subtitle="Streaming reply",
     status="running",
     status_label="Generating",
+)
+RECOVERY = RecoveryState(
+    title="Provider required",
+    body="Choose a provider to send.",
+    action=WorkbenchAction(id="open-settings", label="Open settings"),
 )
 
 
@@ -52,18 +70,18 @@ def _raise_app_crash(app: App) -> None:
         raise crash
 
 
-async def _wait_until_mounted(pilot, header: DestinationHeader) -> None:
+async def _wait_until_mounted(pilot, widget: Widget) -> None:
     loop = asyncio.get_running_loop()
     deadline = loop.time() + 5.0
-    while not header.is_mounted:
+    while not widget.is_mounted:
         _raise_app_crash(pilot.app)
         if loop.time() > deadline:
-            raise TimeoutError("DestinationHeader never finished mounting")
+            raise TimeoutError(f"{type(widget).__name__} never finished mounting")
         await pilot.pause(0.02)
 
 
-def _text(header: DestinationHeader, widget_id: str) -> str:
-    return str(header.query_one(widget_id, Static).content)
+def _text(widget: Widget, widget_id: str) -> str:
+    return str(widget.query_one(widget_id, Static).content)
 
 
 async def test_header_pruned_before_its_compose_mounts_without_raising():
@@ -83,6 +101,13 @@ async def test_header_pruned_before_its_compose_mounts_without_raising():
 
 
 async def test_state_pushed_before_compose_shows_once_mounted():
+    """Only the ``NoMatches`` raise tells the unguarded code from the fix here.
+
+    The header's ``compose()`` builds its Statics from ``self.state``, so the
+    display assertions below would also pass if ``sync_state`` recorded the
+    state on its early return; the RecoveryCallout twin below cannot (its
+    ``compose()`` builds empty Statics).
+    """
     app = _HostApp()
     async with app.run_test() as pilot:
         host = app.query_one("#host", Vertical)
@@ -119,3 +144,44 @@ async def test_header_mounted_normally_shows_title_subtitle_and_status():
         assert _text(header, "#workbench-header-subtitle") == "Streaming reply"
         assert _text(header, "#workbench-header-status") == "Generating"
         assert header.has_class("status-running")
+
+
+@pytest.mark.parametrize("state", [None, RECOVERY], ids=["hidden", "visible"])
+async def test_recovery_callout_pruned_before_its_compose_mounts_without_raising(
+    state,
+):
+    app = _HostApp()
+    async with app.run_test() as pilot:
+        host = app.query_one("#host", Vertical)
+        callout = RecoveryCallout(state, id="pruned-callout")
+        host.mount(callout)
+        await callout.remove()
+        await pilot.pause()
+        _raise_app_crash(app)
+        assert not callout.children
+        assert not host.children
+
+
+async def test_recovery_callout_state_pushed_before_compose_shows_once_mounted():
+    """``compose()`` builds empty Statics, so the copy below appears only if
+    the early return left ``_synced_state`` unset for the ``on_mount`` sync."""
+    app = _HostApp()
+    async with app.run_test() as pilot:
+        callout = RecoveryCallout(None, id="early-callout")
+        app.query_one("#host", Vertical).mount(callout)
+        callout.sync_state(RECOVERY)
+        await _wait_until_mounted(pilot, callout)
+        await pilot.pause()
+
+        assert callout.display
+        assert not callout.has_class("is-hidden")
+        assert _text(callout, "#workbench-recovery-title") == "Provider required"
+        assert _text(callout, "#workbench-recovery-body") == (
+            "Choose a provider to send."
+        )
+        action = callout.query_one("#workbench-recovery-action", Button)
+        assert action.display
+        assert str(action.label) == "Open settings"
+        assert callout.renderable.plain == (
+            "Provider required\nChoose a provider to send."
+        )

@@ -635,9 +635,19 @@ class RecoveryCallout(Vertical):
         """Refresh recovery copy, visibility, and action state.
 
         A no-op once the same state has already been pushed (task-15452).
+        Safe before the ``compose()`` children exist, like
+        ``DestinationHeader.sync_state`` (TASK-1214): the state is held and
+        the ``on_mount`` sync applies it.
         """
         self.state = state
         if state == self._synced_state:
+            return
+        try:
+            title_static = self.query_one("#workbench-recovery-title", Static)
+            body_static = self.query_one("#workbench-recovery-body", Static)
+            action_button = self.query_one("#workbench-recovery-action", Button)
+        except NoMatches:
+            # Not composed (yet, or ever): leave _synced_state as it is.
             return
         visible = bool(state and state.visible)
         self.set_class(not visible, "is-hidden")
@@ -645,10 +655,9 @@ class RecoveryCallout(Vertical):
         title = state.title if state else ""
         body = state.body if state else ""
         self._plain_text = "\n".join(part for part in (title, body) if part)
-        self.query_one("#workbench-recovery-title", Static).update(title)
-        self.query_one("#workbench-recovery-body", Static).update(body)
+        title_static.update(title)
+        body_static.update(body)
 
-        action_button = self.query_one("#workbench-recovery-action", Button)
         action = state.action if state else None
         action_button.display = bool(action)
         action_button.disabled = bool(action.disabled) if action else True
