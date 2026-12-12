@@ -1084,6 +1084,29 @@ async def _wait_for_wc_snapshot(screen, pilot, *, timeout: float = 2.0) -> None:
     )
 
 
+async def _wait_for_meetings_prepare(host, pilot, *, timeout: float = 30.0) -> None:
+    """Wait for the Meetings screen's mount-time prepare worker to finish.
+
+    TASK-45973: `MeetingsScreen._run_prepare` (a thread worker started on
+    mount) builds the transcription facade, which imports
+    `Local_Ingestion.transcription_service` (`meeting_owner.py`
+    `_default_facade_factory`, b497c00a6c). On macOS that cold import was
+    still running more than 3 s after mount, past the 3.0 s executor join in
+    `retire_test_app_owners`, so a test that left Meetings at once failed
+    teardown with "Native app workers remain uncertain". Wait for the
+    screen's own worker instead of leaving it running.
+    """
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if not any(
+            worker.group == "meetings-prepare" and not worker.is_finished
+            for worker in host.workers
+        ):
+            return
+        await pilot.pause(0.05)
+    raise AssertionError("the Meetings prepare worker never finished")
+
+
 async def _wait_for_library_snapshot(screen, pilot, *, timeout: float = 2.0) -> None:
     """Wait for the Library rail shell to finish its async source-count load.
 
@@ -1241,6 +1264,8 @@ async def test_primary_destination_wrappers_mount(route, title_id, purpose_text)
 
     async with host.run_test(size=(160, 40)) as pilot:
         await pilot.pause(0.1)
+        if route == "meetings":
+            await _wait_for_meetings_prepare(host, pilot)
         screen = _active_destination_screen(host)
 
         title = screen.query_one(title_id)
@@ -2429,6 +2454,8 @@ async def test_destination_action_buttons_explain_their_outcome(route):
 
     async with host.run_test(size=(180, 40)) as pilot:
         await pilot.pause(0.1)
+        if route == "meetings":
+            await _wait_for_meetings_prepare(host, pilot)
         screen = _active_destination_screen(host)
 
         missing_tooltips = [
@@ -3527,6 +3554,7 @@ async def test_meetings_workbench_and_transcript_pane_have_real_height():
 
     async with host.run_test(size=(160, 40)) as pilot:
         await pilot.pause(0.1)
+        await _wait_for_meetings_prepare(host, pilot)
         screen = _active_destination_screen(host)
 
         assert screen.query_one("#meetings-workbench").region.height >= 20
