@@ -1459,14 +1459,27 @@ async def test_space_turns_a_lore_book_off_with_the_undo_toast_and_on_again(
         assert notices == ["Codex Arcana turned off · space to undo"]
 
 
+async def _lore_book_shown(pilot, screen, db) -> str:
+    """One lore book in Lore books, its row on screen; returns its option id."""
+    from tldw_chatbook.Character_Chat.world_book_manager import WorldBookManager
+
+    book = f"lore:{WorldBookManager(db).create_world_book('Codex Arcana')}"
+    assert await pilot.click("#personas-mode-lore")
+    await wait_until(pilot, lambda: book in visible_item_ids(screen), what="lore")
+    await settle(pilot)
+    return book
+
+
 async def test_the_footer_advertises_space_where_it_toggles(
     mock_app_instance, volume_348
 ):
     """Spec 4.6, survey R-040: Space toggles dictionaries and lore books.
 
     On dev the footer advertised ``space toggle`` in dictionaries mode only,
-    the one mode where Space acted. Lore books toggle too since this slice, so
-    the hint follows them; characters never advertise it.
+    the one mode where Space acted. Lore books toggle too since B2a, so the
+    hint follows them; characters never advertise it. Since B3 (spec 4.8) it
+    reads ``space on/off`` and shows only while the list holds focus with a
+    book under its cursor.
     """
     async with open_styled_roleplay(
         "mock", mock_app_instance, size=SIZE, character_db=volume_348
@@ -1474,10 +1487,14 @@ async def test_the_footer_advertises_space_where_it_toggles(
         screen = pilot.app.screen
         footer = screen.query_one(AppFooterStatus)
         assert "space" not in footer.shortcut_text
-        assert await pilot.click("#personas-mode-lore")
+        book = await _lore_book_shown(pilot, screen, volume_348)
+        screen.query_one(RoleplayItemList).focus()
+        await select_roleplay_item(pilot, screen, book, load=False)
         await settle(pilot)
-        assert "space toggle" in footer.shortcut_text
+        assert "space on/off" in footer.shortcut_text
         assert await pilot.click("#personas-mode-characters")
+        await settle(pilot)
+        screen.query_one(RoleplayItemList).focus()
         await settle(pilot)
         assert "space" not in footer.shortcut_text
 

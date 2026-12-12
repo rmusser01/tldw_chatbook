@@ -38,11 +38,18 @@ LIBRARY_SCREEN = ROOT / "UI" / "Screens" / "library_screen.py"
 LIBRARY_EDITOR_SAVE = ("UI/Screens/library_screen.py", "library_editor_save")
 
 #: Ctrl+S bindings outside Library, each owned by TASK-34000.43 (conform the
-#: rest of the app to the amended ADR-299). Shrink it; never grow it.
+#: rest of the app to the amended ADR-299) except Roleplay's editor Save, which
+#: ADR-299's 2026-11-26 refinement sanctions. Shrink it; never grow it.
 ALLOWLIST = {
-    # TASK-34000.43: Roleplay's editor Save (R41) -- an editor, but its gate
-    # and chip are still Roleplay's own; .43 brings it under the one rule.
-    ("UI/Screens/personas_screen.py", "personas_save"),
+    # Roleplay's editor Save (R41) -- an editor, with Roleplay's own gate and
+    # chips. Frame slice B3 (TASK-33910.5) renamed it from ``personas_save``
+    # and scoped it to focus under ADR-299's 2026-11-26 refinement (owner
+    # decision O1): bound screen-wide, it presses the focused character or
+    # persona editor's visible Save; while that Save is disabled it runs
+    # nothing and shows ``ctrl+s: no changes``, and elsewhere it runs nothing
+    # and shows ``ctrl+s: nothing to save here``. TASK-34000.43 leaves
+    # Roleplay's editors to the frame slices.
+    ("UI/Screens/personas_screen.py", "roleplay_save"),
     # TASK-34000.43: the folder picker's "Select this folder" -- a modal, not
     # an editor, so it breaks rule (d); .43 moves it off Ctrl+S.
     ("Third_Party/textual_fspicker/base_dialog.py", "select_current_folder"),

@@ -62,16 +62,21 @@ from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.css.query import QueryError
-from textual.events import Click
+from textual.events import Click, DescendantBlur, DescendantFocus, Key, MouseDown
+from textual.message import Message
 from textual.timer import Timer
 from textual.widget import Widget
 from textual.worker import Worker, WorkerCancelled, WorkerFailed
 from textual.widgets import (
     Button,
+    Checkbox,
+    DataTable,
     Input,
     ListView,
+    OptionList,
     Select,
     Static,
+    Switch,
     TabbedContent,
     TextArea,
 )
@@ -401,7 +406,7 @@ from ..CCP_Modules.ccp_persona_handler import CCPPersonaHandler
 from .destination_recovery import DestinationRecoveryState
 from ..Navigation.base_app_screen import BaseAppScreen
 from ..Navigation.main_navigation import NavigateToScreen
-from ..Navigation.shortcut_context import ShortcutAction, ShortcutContext
+from ..Navigation.shortcut_context import ShortcutContext
 from ..Workbench.workbench_widgets import DestinationHeader
 from ..Persona_Modules.personas_conversations_controller import (
     _CONVERSATION_VIEW_ID,
@@ -482,9 +487,12 @@ MODE_CHIP_ORDER: tuple[str, ...] = ("characters", "personas", "dictionaries", "l
 #: c Characters, p Personas, d Dictionaries, l Lore. ADR-299 rule 3 (htop-style
 #: printable keys) / ADR-152: the ctrl+digit chords these replaced belong to
 #: the app-global shell destination layer, which screens must not bind.
-#: Printable keys are consumed first by focused text inputs, so the letters
-#: only act from list/button focus. Known shadow: the persona-buddy overlay
-#: binds "c" (collapse) while the buddy itself holds DOM focus.
+#: Frame slice B3 (spec 4.12, G7a): ``check_action`` arms the letters only on
+#: navigation surfaces (the items, entries and conversations lists, the rail
+#: handles, and the mode strip's chips, the one Button exception until B6
+#: removes the strip: owner decision O2), never on a button, a text field or
+#: a form control. Known shadow: the persona-buddy overlay binds "c"
+#: (collapse) while the buddy itself holds DOM focus.
 MODE_HOTKEYS: tuple[str, ...] = ("c", "p", "d", "l")
 
 #: Modes genuinely coming to Roleplay — their chips carry the "· soon" marker.
@@ -518,6 +526,22 @@ _CHARACTERS_LOAD_FAILED_GUIDANCE = (
 #: F-037: reason shown on local-only actions (card Edit, inspector
 #: export/delete) while browsing server-owned characters.
 _SERVER_READ_ONLY_TOOLTIP = frame_state.SERVER_CHARACTERS_READ_ONLY
+#: Roleplay frame B3 (spec 4.3): the panes an arrival may land in when the
+#: items list is not in the focus chain, in ``_WORKBENCH_FOCUS_TARGETS``
+#: order. The rail handles are grips, never an arrival.
+_ARRIVAL_STAGE_IDS = (
+    "personas-library-pane",
+    "personas-work-area",
+    "personas-inspector-pane",
+)
+#: Roleplay frame B3 (spec 4.6): the screen actions check_action arms by
+#: their key table row (``frame_state.key_armed``).
+_GATED_KEY_ACTIONS = {
+    "roleplay_search": "/",
+    "roleplay_new": "n",
+    "roleplay_import": "i",
+    "roleplay_delete": "del",
+}
 PERSONAS_SEARCH_DEBOUNCE_SECONDS = 0.2
 #: Debounce for the inspector's conversations search (F14): the same 0.2 s
 #: window as the library search above, so a typing burst runs one Keyword
@@ -708,15 +732,70 @@ def _actor_pack_import_error_copy(category: str | None) -> str:
     }.get(category, "Actor Pack import failed.")
 
 
+def _focus_role(widget: Widget) -> str:
+    """The focused widget's role for the key projection (``FocusFacts.role``).
+
+    A Select's open overlay is an OptionList whose parent is the Select, so it
+    reads as ``menu`` (Escape's rung 1, which its own binding runs), never as
+    a list.
+    """
+    if isinstance(widget, (Input, TextArea)):
+        return "text"
+    if isinstance(widget.parent, Select):
+        return "menu"
+    if isinstance(widget, (Select, Switch, Checkbox)):
+        return "form"
+    if isinstance(widget, Button):
+        return "button"
+    if isinstance(widget, (OptionList, ListView, DataTable)):
+        return "list"
+    return "other"
+
+
+class _BlockedChip(FittedText):
+    """The header's blocked chip (frame slice B3, R11): a Tab stop whose
+    Enter opens Settings for the chat provider, as a click does.
+
+    It is in ``LEAVES_SCREEN_IDS`` (spec I2): no F6 target names it, and
+    arrival falls back to the active kind's chip before Tab's region walk
+    could start on it (``PersonasScreen.arrival_focus_target``). On dev (B1's
+    interim) it was click-only.
+    """
+
+    can_focus = True
+    BINDINGS = [Binding("enter", "open_settings", "Open Settings", show=False)]
+
+    class Activated(Message):
+        """Enter on the focused chip."""
+
+    def action_open_settings(self) -> None:
+        self.post_message(self.Activated())
+
+
 class PersonasScreen(BaseAppScreen):
     """Characters, personas, dictionaries, and behavior profiles."""
+
+    #: Roleplay frame B3 (spec 4.3, AC#1; R2: probe P-A): first paint lands
+    #: on the items list. Textual applies it at the end of compose, before
+    #: the nav bar's first refresh tick, so the bar finds focus placed and
+    #: settles at once (``MainNavigationBar._mark_mount_settled``).
+    #: ``arrival_focus_target()`` names the same widget.
+    AUTO_FOCUS = f"#{frame_state.ARRIVAL_FOCUS_ID}"
+    #: Roleplay frame B3 (spec 4.3, AC#2): Tab and Shift+Tab stay inside the
+    #: screen's content (BaseAppScreen's opt-in region); from the nav bar or
+    #: the footer the walk stays app-wide, so the chrome remains reachable.
+    TAB_REGION = "#screen-content, #screen-content *"
 
     # Escape/Ctrl+S deliberately do NOT use priority=True: on Textual 8.2.7
     # neither Input nor TextArea (with the default tab_behavior="focus")
     # consumes those keys, so they bubble from the editor fields to this
-    # screen's bindings; the actions are strict no-ops outside their contexts.
-    # Esc inside an editor TextArea is cancel-with-guard by design (the
-    # unsaved-changes dialog prompts before anything is discarded).
+    # screen's bindings. Escape runs the one rung of the ladder that applies
+    # where focus is (frame slice B3, spec 4.5; check_action is False where
+    # none does): from an editor field it first leaves the field for that
+    # editor's Cancel, and the next Escape cancels through the unsaved guard.
+    # Ctrl+S is bound screen-wide and presses the visible Save of the editor
+    # that holds focus; anywhere else it saves nothing and says so (frame
+    # slice B3, owner decision O1).
     BINDINGS = [
         *BaseAppScreen.BINDINGS,
         Binding(
@@ -730,14 +809,32 @@ class PersonasScreen(BaseAppScreen):
             priority=True,
         ),
         Binding("ctrl+n", "personas_new", "New"),
-        Binding("ctrl+f", "personas_search", "Search"),
-        Binding("ctrl+enter", "personas_attach", "Send to Console draft"),
-        Binding("ctrl+s", "personas_save", "Save", show=False),
-        Binding("escape", "personas_escape", "Back", show=False),
+        # `/` and Ctrl+F focus the items search (frame slice B3, R9). Both are
+        # priority bindings: the App runs them before it forwards the next
+        # key, so in a fast `/isolde` the letters type into the box instead
+        # of reaching the list (`s` sort, `l` Lore books). check_action is
+        # False for `/` outside the strip and the lists, so a text field
+        # types it (lessons-textual: a non-priority key bubbles too late).
+        Binding("slash", "roleplay_search", "Search", show=False, priority=True),
+        Binding("ctrl+f", "personas_search", "Search", priority=True),
+        # `n` New and `i` Import act from the kind strip and the list (frame
+        # slice B3, spec 4.6); a text field types them first.
+        Binding("n", "roleplay_new", "New", show=False),
+        Binding("i", "roleplay_import", "Import", show=False),
+        # `del` deletes the marked rows, else the list's cursor row, through
+        # the one delete modal (frame slice B3, owner decision O4); armed on
+        # the items list only. A text field keeps its own delete key.
+        Binding("delete", "roleplay_delete", "Delete", show=False),
+        # Frame slice B3 (G9c): no screen-level ctrl+enter. Its "Send to
+        # Console draft" staged a card that never reached the model; the
+        # Try-it samples keep their own ctrl+enter (Run preview).
+        Binding("ctrl+s", "roleplay_save", "Save", show=False),
+        Binding("escape", "roleplay_escape", "Back", show=False),
         # Single-letter mode keys mirror the mode strip order (MODE_CHIP_ORDER
         # + MODE_HOTKEYS), per ADR-299 rule 3 / ADR-152. The ctrl+1..4 chords
         # these replaced shadowed the app-global shell destination hotkeys on
-        # this screen, making the nav bar's ⌃1..⌃3 labels lie here.
+        # this screen, making the nav bar's ⌃1..⌃3 labels lie here. They act
+        # only where check_action arms them (frame slice B3, G7a).
         *[
             Binding(
                 key,
@@ -747,8 +844,8 @@ class PersonasScreen(BaseAppScreen):
             )
             for key, mode in zip(MODE_HOTKEYS, MODE_CHIP_ORDER)
         ],
-        # [ / ] cycle the mode strip. They are printable keys, so text widgets
-        # consume them as input first; they only act from list/button focus.
+        # [ / ] cycle the mode strip: armed where the kind letters are
+        # (check_action, frame slice B3), so a text field types them.
         Binding(
             "left_square_bracket", "personas_mode_cycle(-1)", "Prev mode", show=False
         ),
@@ -756,6 +853,12 @@ class PersonasScreen(BaseAppScreen):
             "right_square_bracket", "personas_mode_cycle(1)", "Next mode", show=False
         ),
     ]
+    #: F6's static targets (R12; dynamic F6 is B7's). None is a control
+    #: whose Enter leaves Roleplay (spec I2; dev's named Resume chat and
+    #: Send to Console draft): ``test_no_f6_stop_leaves_and_the_items_pane_
+    #: starts_at_the_list`` fails on one, and arrival walks this list too.
+    #: The items pane starts at the list (spec 4.4); with a transcript open
+    #: the work pane's stop is its scroll, the view the pane shows.
     _WORKBENCH_FOCUS_TARGETS = (
         WorkbenchPaneTarget(
             "personas-library-rail-handle",
@@ -764,6 +867,7 @@ class PersonasScreen(BaseAppScreen):
         WorkbenchPaneTarget(
             "personas-library-pane",
             (
+                frame_state.ARRIVAL_FOCUS_ID,
                 "personas-library-search",
                 "personas-library-rail-collapse",
                 "personas-library-new",
@@ -772,7 +876,7 @@ class PersonasScreen(BaseAppScreen):
         WorkbenchPaneTarget(
             "personas-work-area",
             (
-                "personas-conversation-resume",
+                "personas-transcript-scroll",
                 "personas-preview-input",
                 "personas-preview-toggle",
             ),
@@ -782,7 +886,6 @@ class PersonasScreen(BaseAppScreen):
             (
                 "personas-conversations-list",
                 "personas-inspector-rail-collapse",
-                "personas-attach-to-console",
             ),
         ),
         WorkbenchPaneTarget(
@@ -1128,6 +1231,11 @@ class PersonasScreen(BaseAppScreen):
         # triples) driving bulk Delete/Export; kept in step via
         # PersonaMarksChanged.
         self._marked_rows: tuple[tuple[str, str, str], ...] = ()
+        # Frame slice B3 (spec 4.8 item 4): the footer context last pushed,
+        # so a focus move that changes nothing pushes nothing.
+        self._last_footer_context: ShortcutContext | None = None
+        # The Ctrl+S state chip while it shows (owner decision O1, spec L6).
+        self._stray_save_chip: str | None = None
         self.character_handler = CCPCharacterHandler(self)
         self.persona_handler = CCPPersonaHandler(self)
         self.conversations = PersonasConversationsController(self)
@@ -1136,6 +1244,13 @@ class PersonasScreen(BaseAppScreen):
         ) = None
         self._character_conversation_return_target = None
         self._pending_character_return_focus_id: str | None = None
+        # Frame slice B3 (R3): bumped by every key and click the screen sees
+        # and by the keys the App runs first (`/`, Ctrl+F, F6), so an async
+        # focus hand-off scheduled before the user moved stands down. Textual's
+        # own focus resets never bump it (lessons-textual: they look exactly
+        # like a user move).
+        self._focus_intent = 0
+        self._pending_character_return_focus_intent = 0
         self.preview = PersonasPreviewController(self)
         setup_ccp_enhancements(self)
 
@@ -1166,6 +1281,7 @@ class PersonasScreen(BaseAppScreen):
                 r"[A-Za-z][A-Za-z0-9_-]{0,127}", focus_id
             ):
                 self._pending_character_return_focus_id = focus_id
+                self._pending_character_return_focus_intent = self._focus_intent
             return
 
         if not isinstance(context, Mapping) or set(context) != {
@@ -1213,7 +1329,7 @@ class PersonasScreen(BaseAppScreen):
                         fit=frame_state.fit_header_item, id="personas-header-item"
                     ),
                     FittedText(hide_when_empty=True, id="personas-header-unsaved"),
-                    FittedText(hide_when_empty=True, id="personas-header-blocked"),
+                    _BlockedChip(hide_when_empty=True, id="personas-header-blocked"),
                     id="personas-header-tail",
                 ),
                 id="personas-header",
@@ -1230,8 +1346,10 @@ class PersonasScreen(BaseAppScreen):
             with DestinationModeStrip(
                 id="personas-mode-strip", classes="destination-mode-strip"
             ):
+                # Frame slice B3 (RC-10): the strip picks the kind of item
+                # (dev "Modes:"); B6 removes the strip and its label.
                 yield Static(
-                    "Modes:", id="personas-mode-label", classes="destination-section"
+                    "Kind:", id="personas-mode-label", classes="destination-section"
                 )
                 for index, mode in enumerate(MODE_CHIP_ORDER):
                     classes = "personas-mode-chip"
@@ -1628,6 +1746,14 @@ class PersonasScreen(BaseAppScreen):
         self.query_one(PersonasLibraryPane).set_mode(self.state.active_mode)
         self._sync_local_character_actions()
         self._show_center(None)
+        # Frame slice B3 (spec 4.8): the footer's Enter and m chips follow
+        # the list's cursor row.
+        self.watch(
+            self.query_one(f"#{frame_state.ARRIVAL_FOCUS_ID}", RoleplayItemList),
+            "highlighted",
+            self._items_cursor_moved,
+            init=False,
+        )
         self._console_readiness_poll_timer = self.set_interval(
             0.25, self._poll_console_handoff_readiness
         )
@@ -1640,6 +1766,7 @@ class PersonasScreen(BaseAppScreen):
             exit_on_error=False,
             exclusive=True,
         )
+        self._land_arrival_focus()
 
     @staticmethod
     def _build_center_view(view_key: str) -> Widget:
@@ -1919,14 +2046,36 @@ class PersonasScreen(BaseAppScreen):
                 event.button.disabled = False
 
     def _restore_character_return_focus(self) -> None:
+        """Land a deep link's return on its remembered control (spec 4.3
+        Return; R3), once the list has loaded.
+
+        Only while no key or click has come since the link arrived (the
+        user's own move wins), and only on a control in the focus chain,
+        inside the screen's content and not one that leaves Roleplay;
+        otherwise arrival's target takes focus (the list). On dev the id was
+        focused as it was, over the user's move, a hidden control or one
+        that leaves; B3 fixes it.
+        """
         focus_id = self._pending_character_return_focus_id
         if focus_id is None:
             return
-        try:
-            self.query_one(f"#{focus_id}").focus()
-        except QueryError:
-            return
         self._pending_character_return_focus_id = None
+        if self._focus_intent != self._pending_character_return_focus_intent:
+            return
+        target = next(iter(self.query(f"#{focus_id}")), None)
+        if (
+            target is not None
+            and target in self.focus_chain
+            and any(
+                node.id == frame_state.SCREEN_CONTENT_ID for node in target.ancestors
+            )
+            and not frame_state.leaves_screen(target.id, target.classes)
+        ):
+            self.set_focus(target)
+            return
+        target = self.arrival_focus_target()
+        if target is not None:  # None would blur the user's focus
+            self.set_focus(target)
 
     def _set_persona_editor_runtime_source(self, runtime_source: str) -> None:
         """Synchronize the screen state and mounted Persona editor source."""
@@ -2050,7 +2199,10 @@ class PersonasScreen(BaseAppScreen):
         A modal pop also delivers ``ScreenResume``, but only a real leave sets
         the flag. No ``super()``: the dispatcher calls every handler along the
         MRO (TASK-31418). ``Also in:`` counts the leave cut short count again.
+        Focus lands first (spec I1): a resume that finds nothing focused
+        re-applies ``AUTO_FOCUS``, the list, even where the layout hides it.
         """
+        self._land_arrival_focus()
         reload = self._window_state.returned()
         self._resume_also_in()
         if not reload:
@@ -2166,6 +2318,7 @@ class PersonasScreen(BaseAppScreen):
                 self.query_one("#personas-inspector-rail-handle").display = not (
                     inspector_active or preview_active
                 )
+                self._reland_focus_hidden_by_layout()
                 return
             library_open = not self._library_rail_collapsed
             inspector_open = not self._inspector_rail_collapsed
@@ -2394,7 +2547,9 @@ class PersonasScreen(BaseAppScreen):
             and self._character_tts_suggestion_focus_pending
         ):
             self._character_tts_suggestion_focus_pending = False
-            self.call_after_refresh(self._focus_character_tts_profile_selector)
+            self.call_after_refresh(
+                self._focus_character_tts_profile_selector, self._focus_intent
+            )
         try:
             self.query_one(PersonasInspectorPane).set_tts_export_available(
                 self._local_character_actions_allowed()
@@ -2403,9 +2558,16 @@ class PersonasScreen(BaseAppScreen):
         except QueryError:
             pass
 
-    def _focus_character_tts_profile_selector(self) -> None:
-        """Focus the visible explicit assignment control after a valid handoff."""
+    def _focus_character_tts_profile_selector(self, intent: int) -> None:
+        """Focus the visible explicit assignment control after a valid handoff.
 
+        Frame slice B3 (R3): not after a key or click since it was scheduled
+        (``intent``), and not over a text field the user is typing in
+        (``_focus_steal_blocked``). On dev it focused the selector whatever
+        the user had done; B3 fixes it.
+        """
+        if intent != self._focus_intent or self._focus_steal_blocked():
+            return
         try:
             selector = self.query_one(
                 "#personas-character-card-tts .personas-character-tts-profile",
@@ -3894,6 +4056,8 @@ class PersonasScreen(BaseAppScreen):
                     )
                 if no_match:
                     self._start_also_in(fence)
+                # The footer reads the rows and the no-match (spec 4.8).
+                self._refresh_key_projection()
                 # On dev the centre kept "Pick a character…" over a search
                 # that listed nothing (TASK-33788 AC#4).
                 self._refresh_characters_empty_guidance()
@@ -4087,6 +4251,8 @@ class PersonasScreen(BaseAppScreen):
             )
             if no_match:
                 self._start_also_in(self._list_fence())
+            # The footer reads the rows and the no-match (spec 4.8).
+            self._refresh_key_projection()
             library.item_list.set_more_available(False)
             if recovery_state is None:
                 library.set_sort_label(sort_key)
@@ -4427,6 +4593,8 @@ class PersonasScreen(BaseAppScreen):
                 return
             if no_match:
                 self._start_also_in(self._list_fence())
+            # The footer reads the rows and the no-match (spec 4.8).
+            self._refresh_key_projection()
             library.item_list.set_more_available(len(visible) < matched)
             from ..Persona_Modules import persona_search_completion
             persona_search_completion.publish_first_match(self, library, fence, request_generation)
@@ -4594,6 +4762,8 @@ class PersonasScreen(BaseAppScreen):
             )
             if no_match:
                 self._start_also_in(self._list_fence())
+            # The footer reads the rows and the no-match (spec 4.8).
+            self._refresh_key_projection()
             library.item_list.set_more_available(False)
             from ..Persona_Modules import persona_search_completion
             persona_search_completion.publish_first_match(self, library, fence, request_generation)
@@ -5404,6 +5574,7 @@ class PersonasScreen(BaseAppScreen):
         """
         message.stop()
         self._marked_rows = message.marks
+        self._refresh_key_projection()  # "N marked", m mark|unmark (spec 4.8 L4)
 
     async def _fetch_server_character(self, entity_id: str) -> tuple[str, dict] | None:
         """Fetch one server card and prove its source target and numeric ID."""
@@ -7617,7 +7788,7 @@ class PersonasScreen(BaseAppScreen):
         """
         if not self._console_action_allowed():
             # The inspector disables these buttons without a saved selection;
-            # this is a defensive re-check (and the ctrl+enter guard).
+            # this is a defensive re-check against a press racing that state.
             self._notify("Select a saved item before using Console actions.", "warning")
             return
         if intent == "start_chat":
@@ -7750,8 +7921,12 @@ class PersonasScreen(BaseAppScreen):
         self.preview.open_provider_settings()
 
     @on(Click, "#personas-header-blocked")
-    def _open_chat_provider_settings(self, event: Click) -> None:
-        """The blocked chip opens Settings for the provider a chat would use."""
+    @on(_BlockedChip.Activated)
+    def _open_chat_provider_settings(
+        self, event: Click | _BlockedChip.Activated
+    ) -> None:
+        """The blocked chip (a click, or Enter on it) opens Settings for the
+        provider a chat would use."""
         event.stop()
         self.preview.open_provider_settings(defaults_key="chat_defaults")
 
@@ -15483,11 +15658,23 @@ class PersonasScreen(BaseAppScreen):
         await self._run_guarded(self._begin_delete_selection)
 
     async def _begin_delete_marked(self) -> None:
-        """Validate the marked set and launch the bulk delete-confirm worker."""
-        marks = tuple(self._marked_rows)
-        if not marks:
+        """The marks bar's Delete… (and ``del`` with marks): the marked set,
+        read once the unsaved guard has run."""
+        await self._begin_delete_rows(tuple(self._marked_rows), bulk=True)
+
+    async def _begin_delete_rows(
+        self, rows: tuple[tuple[str, str, str], ...], *, bulk: bool
+    ) -> None:
+        """Validate ``rows`` and launch the one delete-confirm worker (R32).
+
+        Args:
+            rows: ``(kind, id, name)`` per row, all of the list's kind.
+            bulk: The marked set (the ``N marked`` copy); False for the one
+                cursor row ``del`` asks about (the single-delete copy, O4).
+        """
+        if not rows:
             return
-        if marks[0][0] == "character" and not self._local_character_actions_allowed():
+        if rows[0][0] == "character" and not self._local_character_actions_allowed():
             self._notify(_SERVER_READ_ONLY_TOOLTIP, "warning")
             return
         if self._delete_dialog_active:
@@ -15495,7 +15682,7 @@ class PersonasScreen(BaseAppScreen):
             return
         self._delete_dialog_active = True
         self.run_worker(
-            self._delete_marked_worker(marks),
+            self._delete_marked_worker(rows, bulk=bulk),
             group="personas-io",
         )
 
@@ -15508,14 +15695,14 @@ class PersonasScreen(BaseAppScreen):
     }
 
     async def _delete_marked_worker(
-        self, marks: tuple[tuple[str, str, str], ...]
+        self, marks: tuple[tuple[str, str, str], ...], *, bulk: bool = True
     ) -> None:
-        """One modal naming the marked items (R32), then each item's backend delete."""
+        """One modal naming the rows (R32), then each row's backend delete."""
         try:
             kind = marks[0][0]
             noun = self._BULK_NOUNS.get(kind, "items")
             copy = frame_state.delete_modal_copy(
-                kind, [name for _kind, _id, name in marks], bulk=True
+                kind, [name for _kind, _id, name in marks], bulk=bulk
             )
             if not await self._confirm_delete(copy):
                 return
@@ -15554,6 +15741,8 @@ class PersonasScreen(BaseAppScreen):
                     "error",
                 )
             else:
+                if len(deleted_ids) == 1:  # the cursor row, or one mark
+                    noun = frame_state.ITEM_KINDS.get(kind, ("item",))[0]
                 self._notify(f"Deleted {len(deleted_ids)} {noun}.", "information")
         finally:
             self._delete_dialog_active = False
@@ -16765,6 +16954,15 @@ class PersonasScreen(BaseAppScreen):
 
         return await confirm_roleplay_quit(self)
 
+    def _guard_would_confirm(self) -> bool:
+        """Whether ``_run_guarded`` asks before it runs (an edit would be lost)."""
+        return bool(
+            self.state.has_unsaved_changes
+            or self._visual_identity_has_unsaved_authoring()
+            or self._persona_shared_visual_identity_has_unsaved_authoring()
+            or self._persona_visual_has_unsaved_authoring()
+        )
+
     async def _run_guarded(self, continuation: Callable[[], Awaitable[None]]) -> None:
         """Run ``continuation``, confirming first when an edit would be discarded.
 
@@ -16774,12 +16972,7 @@ class PersonasScreen(BaseAppScreen):
         protected by ``_guard_active`` so a queued second trigger cannot
         double-fire the confirm dialog or its continuation.
         """
-        if not (
-            self.state.has_unsaved_changes
-            or self._visual_identity_has_unsaved_authoring()
-            or self._persona_shared_visual_identity_has_unsaved_authoring()
-            or self._persona_visual_has_unsaved_authoring()
-        ):
+        if not self._guard_would_confirm():
             await self._drain_actor_pack_creation()
             # Every create, load, kind switch and delete runs here: a newer
             # intent than an import in flight (frame slice B2b).
@@ -16860,34 +17053,278 @@ class PersonasScreen(BaseAppScreen):
         if callable(notify):
             notify(message, severity=severity, timeout=timeout, markup=False)
 
+    # ===== Keys: what the projection reads, and check_action (frame slice B3) =====
+
+    def _focus_facts(self) -> frame_state.FocusFacts:
+        """The screen's focused widget as the projection's plain values (spec 4.2)."""
+        widget = self.focused
+        if widget is None:
+            return frame_state.FocusFacts(None)
+        ancestor_ids: list[str] = []
+        for node in widget.ancestors:
+            if node is self:
+                break
+            if node.id:
+                ancestor_ids.append(node.id)
+        label = str(widget.label) if isinstance(widget, Button) else ""
+        return frame_state.FocusFacts(
+            widget.id, tuple(ancestor_ids), _focus_role(widget), label
+        )
+
+    def _key_layout(self) -> frame_state.KeyLayout:
+        """Which panes show (``_sync_personas_rails`` sets their display)."""
+
+        def shown(pane_id: str) -> bool:
+            pane = self.query_one_optional(f"#{pane_id}")
+            return pane is not None and bool(pane.display)
+
+        return frame_state.KeyLayout(
+            compact=self.size.width <= 60,
+            items_shown=shown(frame_state.ITEMS_PANE_ID),
+            inspector_shown=shown(frame_state.INSPECTOR_PANE_ID),
+        )
+
+    def _key_state(self) -> frame_state.KeyState:
+        """What the keys read besides focus: plain values, no I/O."""
+        cursor_name: str | None = None
+        cursor_marked = False
+        item_list = self.query_one_optional(
+            f"#{frame_state.ARRIVAL_FOCUS_ID}", RoleplayItemList
+        )
+        if item_list is not None:
+            cursor = item_list.highlighted_id()
+            row = item_list.row(cursor) if cursor is not None else None
+            cursor_name = row.name if row is not None else None
+            cursor_marked = cursor is not None and cursor in item_list.marked_ids()
+        editing = ""
+        save_buttons: dict[str, bool] = {}
+        if self._edit_mode in ("create", "edit"):
+            for view_id, editor in (
+                ("ccp-character-editor-view", "character"),
+                ("ccp-persona-editor-view", "persona"),
+            ):
+                view = self.query_one_optional(f"#{view_id}")
+                if view is not None and view.display:
+                    editing = editor
+                    save_buttons = self._shown_save_buttons(view, view_id)
+                    break
+        transcript = self.query_one_optional(_CONVERSATION_VIEW_ID)
+        library = self.query_one_optional(PersonasLibraryPane)
+        return frame_state.KeyState(
+            mode=self.state.active_mode,
+            cursor_name=cursor_name,
+            cursor_marked=cursor_marked,
+            editing=editing,
+            editor_dirty=bool(editing) and self._guard_would_confirm(),
+            transcript_open=transcript is not None and bool(transcript.display),
+            resume_opening=self.conversations.resume_opening,
+            search_active=bool(self.state.search_query or self.state.tag_filter),
+            no_match_showing=library is not None and library.no_match_showing(),
+            marked=len(self._marked_rows),
+            loaded_name=self.state.selected_entity_name or None,
+            save_buttons=save_buttons,
+            stray_chip=self._stray_save_chip,
+            create_allowed=self._kind_writable(),
+            delete_allowed=self._kind_writable(),
+        )
+
+    @staticmethod
+    def _shown_save_buttons(view: Widget, view_id: str) -> dict[str, bool]:
+        """The editor view's Save, id -> enabled, if it and every container up
+        to the view are displayed (spec 4.6: ``Button.press`` checks only the
+        button's own display, so a Save in a hidden container would fire)."""
+        button_id = frame_state.SAVE_REGIONS[view_id][0]
+        button = view.query_one_optional(f"#{button_id}", Button)
+        if button is None:
+            return {}
+        for node in button.ancestors_with_self:
+            if node is view:
+                return {button_id: not button.disabled}
+            if not node.display:
+                return {}
+        return {}
+
+    def check_action(self, action: str, parameters: tuple[object, ...]) -> bool | None:
+        """Arm each key only where it acts (spec 4.2, I4; AC#4).
+
+        The kind keys (c p d l, [ ]) act on the navigation surfaces and the
+        lists, never on a button, a text field or a form control (G7a; the
+        mode strip's chips are navigation until B6: owner decision O2); the
+        active kind's own letter is not armed. Escape is armed where a rung of
+        the ladder applies (``frame_state.escape_rung``), ``/`` where the
+        kind keys are, ``n`` and ``i`` on the strip and the list, ``del`` on
+        the list with rows to delete. False lets the key fall through
+        untouched (a priority ``/`` reaches a text field). Every other
+        binding works from any focus
+        (``test_every_binding_is_gated_or_universal``): never gate Tab
+        (``BaseAppScreen.BINDINGS``: False there kills it), F6, Ctrl+F or
+        Ctrl+N, which work while typing.
+
+        Args:
+            action: The binding's action name.
+            parameters: The action's parameters (the kind for ``personas_mode``).
+
+        Returns:
+            False where the key does nothing, else the default answer.
+        """
+        if action == "roleplay_escape":
+            facts = self._focus_facts()
+            ctx = frame_state.focus_context(facts, self._key_layout())
+            return frame_state.escape_rung(ctx, facts, self._key_state()) is not None
+        key = _GATED_KEY_ACTIONS.get(action)
+        if key is not None:
+            facts = self._focus_facts()
+            ctx = frame_state.focus_context(facts, self._key_layout())
+            return frame_state.key_armed(key, ctx, self._key_state())
+        if action in ("personas_mode", "personas_mode_cycle"):
+            facts = self._focus_facts()
+            ctx = frame_state.focus_context(facts, self._key_layout())
+            state = self._key_state()
+            if not frame_state.key_armed("kind", ctx, state):
+                return False
+            if action == "personas_mode":
+                return bool(parameters) and parameters[0] != state.mode
+            return True
+        return super().check_action(action, parameters)
+
     # ===== Key bindings =====
 
     def action_personas_new(self) -> None:
         """Ctrl+N: same code path as the library New button (the New chooser)."""
         self.post_message(PersonaActionRequested(action="new"))
 
-    def action_personas_search(self) -> None:
-        """Ctrl+F: focus the library search input."""
-        try:
-            self.query_one("#personas-library-search", Input).focus()
-        except QueryError:
-            pass
+    def action_roleplay_new(self) -> None:
+        """``n``: the New chooser, as ``+ New`` and Ctrl+N (spec 4.6; RP-040).
 
-    async def action_personas_attach(self) -> None:
-        """Ctrl+Enter: same path as the inspector Send-to-Console-draft button.
-
-        No-ops silently when the attach buttons would be disabled (no saved
-        selection, or unsaved edits) so the shortcut cannot bypass the guard.
+        Bound with guidance (ADR-299 task-1340): where ``+ New`` is off
+        (server Characters) the footer and F1 never name ``n`` and a press
+        says why; Ctrl+N there stays silent, as on dev.
         """
-        if not self._console_action_allowed():
+        if not self._kind_writable():
+            self._notify(frame_state.SERVER_CHARACTERS_READ_ONLY, "information")
             return
-        await self._attach_selection_to_console(intent="attach")
+        self.post_message(PersonaActionRequested(action="new"))
+
+    def action_roleplay_import(self) -> None:
+        """``i``: the one Import picker, as ``Import…`` (spec 4.6; RP-043).
+
+        Import is offered in every kind and runtime (B2b); a press while an
+        import runs says so, as the button does.
+        """
+        self.post_message(PersonaActionRequested(action="import"))
+
+    def _kind_writable(self) -> bool:
+        """New and Delete are offered: everywhere but server Characters,
+        which are read-only here (``+ New`` and the Inspector's Delete off)."""
+        return (
+            self.state.active_mode != "characters"
+            or self._local_character_actions_allowed()
+        )
+
+    async def action_roleplay_delete(self) -> None:
+        """``del``: the marked rows, else the cursor row (owner decision O4).
+
+        Marks go the marks bar's way (its Delete…, the ``N marked`` copy);
+        with none, the cursor row is captured now and asked about with the
+        single-delete copy ("Delete <name>?"). Both run through the unsaved
+        guard and the one delete modal (R32); in server Characters the
+        delete refuses with the read-only reason.
+        """
+        if self._marked_rows:
+            await self._run_guarded(self._begin_delete_marked)
+            return
+        row = self._cursor_row()
+        if row is not None:
+            await self._run_guarded(lambda: self._begin_delete_rows((row,), bulk=False))
+
+    def _cursor_row(self) -> tuple[str, str, str] | None:
+        """The items list's cursor row as ``(kind, id, name)``, or None."""
+        item_list = self.query_one_optional(
+            f"#{frame_state.ARRIVAL_FOCUS_ID}", RoleplayItemList
+        )
+        cursor = item_list.highlighted_id() if item_list is not None else None
+        row = item_list.row(cursor) if cursor is not None else None
+        return (row.kind, row.item_id, row.name) if row is not None else None
+
+    def action_personas_search(self) -> None:
+        """Ctrl+F: the items search, from any focus (it works while typing)."""
+        self._focus_items_search()
+
+    def action_roleplay_search(self) -> None:
+        """``/``: the items search, from the kind strip or a list (spec 4.6).
+
+        No entries or chats filter exists yet, so ``/`` searches the items
+        from the entries and conversations lists too (R7).
+        """
+        self._focus_items_search()
+
+    def _focus_items_search(self) -> None:
+        """Focus the items search box, its pane shown first (R9, spec I1).
+
+        A collapsed pane reopens as its rail grip does; at 60 columns or fewer
+        the one-pane layout switches to the list stage. ``set_focus`` moves
+        focus at once (``Widget.focus`` defers it), so the next key of a
+        burst is already typed into the box. On dev Ctrl+F focused the box
+        even while its pane was hidden (``focusable`` ignores ``display``),
+        and a fast Ctrl+F burst typed its letters on the list; B3 fixes both.
+        """
+        self._note_focus_intent()  # a priority key: on_key never sees it
+        search = self.query_one_optional("#personas-library-search", Input)
+        if search is None:
+            return
+        self._reveal_items_pane()
+        self.set_focus(search)
+
+    def action_roleplay_save(self) -> None:
+        """Ctrl+S: press the visible Save of the editor that holds focus.
+
+        ``frame_state.editor_save`` names it from where focus is (owner
+        decision O1, R10): the character or persona Edit view, outside its
+        self-saving sections. Pressing the button reuses its validation and
+        messages. Anywhere else nothing runs and the footer leads with the
+        state chip (``ctrl+s: nothing to save here``) until the next key or
+        focus move (spec 4.8 L6).
+        """
+        target = frame_state.editor_save(self._focus_facts(), self._key_state())
+        button = None
+        if target.button_id is not None:
+            button = self.query_one_optional(f"#{target.button_id}", Button)
+        if button is not None:
+            button.press()
+            return
+        self._stray_save_chip = target.chip or frame_state.SAVE_NOTHING_CHIP
+        self._refresh_key_projection()
+
+    def on_key(self, event: Key) -> None:
+        """A key: the user's move (R3), and the stray Ctrl+S chip's end (L6).
+
+        A key reaches this handler before its own (non-priority) binding
+        runs, so the press that sets the chip never clears it. A key a text
+        field types never reaches the screen, so there the chip lasts until
+        the next key the field passes on or a focus move.
+        """
+        self._note_focus_intent()
+        if self._stray_save_chip is not None:
+            self._stray_save_chip = None
+            self._refresh_key_projection()
+
+    def on_mouse_down(self, event: MouseDown) -> None:
+        """A click: the user's move (R3)."""
+        self._note_focus_intent()
+
+    def _note_focus_intent(self) -> None:
+        """The user acted: async focus hand-offs scheduled before now stand
+        down (``_restore_character_return_focus``, the TTS selector)."""
+        self._focus_intent += 1
 
     def action_personas_save(self) -> None:
-        """Ctrl+S: trigger the visible editor's Save path; no-op otherwise.
+        """The unsaved guard's save worker: the open editor's Save, whatever
+        holds focus (R1; ``roleplay_draft_guard``'s "Save and continue").
 
-        Pressing the editor's own Save button reuses its validation flow
-        (name-required check, message posting) without a second code path.
+        Not bound: Ctrl+S is ``action_roleplay_save``, which saves only from
+        inside the editor. Pressing the editor's own Save button reuses its
+        validation flow (name-required check, message posting) without a
+        second code path; a no-op outside create/edit.
         """
         if self._edit_mode not in ("create", "edit"):
             return
@@ -16906,80 +17343,101 @@ class PersonasScreen(BaseAppScreen):
                     logger.warning(f"Save button {button_id} is not mounted.")
                 return
 
-    def action_personas_escape(self) -> None:
-        """Escape, context-sensitive; a strict no-op outside its contexts.
+    def action_roleplay_escape(self) -> None:
+        """Escape: run the one rung of the ladder that applies here (spec 4.5).
 
-        Editor open -> the SAME cancel path as the Cancel button (the posted
-        cancel message routes through the unsaved guard; never bypassed).
-        Transcript open -> back to the card, focus the conversations list.
-        Search focused -> clear the search while nothing matches (D9), else
-        move focus to the library list.
-        Items list or its marks bar focused -> clear this kind's marks (spec
-        1.5.5, Q-2); from any other focus Escape leaves the marks alone.
+        ``frame_state.escape_rung`` names it from where focus is; check_action
+        is False where none applies (a kind chip, a rail grip), so the key
+        never runs a no-op. Rung 0 (a modal's own Escape) and rung 1 (an open
+        Select menu's own Escape) never reach here. Each rung moves focus to
+        a displayed target (spec I1).
         """
-        if self.conversations.cancel_resume():
+        facts = self._focus_facts()
+        state = self._key_state()
+        ctx = frame_state.focus_context(facts, self._key_layout())
+        rung = frame_state.escape_rung(ctx, facts, state)
+        if rung is None:
             return
-        if self._edit_mode in ("create", "edit"):
-            for view_id, message in (
-                ("#ccp-character-editor-view", CharacterEditorCancelled),
-                ("#ccp-persona-editor-view", PersonaProfileEditCancelled),
-            ):
-                try:
-                    view = self.query_one(view_id)
-                except QueryError:
-                    continue
-                if view.display:
-                    self.post_message(message())
-                    return
-            return
-        try:
-            transcript = self.query_one(_CONVERSATION_VIEW_ID)
-        except QueryError:
-            transcript = None
-        if transcript is not None and transcript.display:
+        if rung.number == 2:
+            self.conversations.cancel_resume()
+        elif rung.number == 3:
+            self._leave_field(rung.target_id)
+        elif rung.number == 4:
             # Same path as the "Back to card" button.
             self._return_to_conversations()
-            return
-        focused = self.app.focused
-        if focused is not None and focused.id == "personas-library-search":
-            if (self.state.search_query or self.state.tag_filter) and self.query_one(
-                PersonasLibraryPane
-            ).no_match_showing():
-                # Owner decision D9 (2026-10-29): while nothing matches, rung 8
-                # runs before the focus move, as the hint "esc clears the
-                # search" says. Otherwise focus moves to the list, as on dev.
-                # The state check: the message stays up until the cleared
-                # read lands, and a second Escape then ran the rung again
-                # (new with B2b's rung, closed in its final fix wave).
-                self._clear_search_and_tag()
+        elif rung.number == 5:
+            # The SAME path as the editor's Cancel: the posted message routes
+            # through the unsaved guard, never around it.
+            cancelled = (
+                CharacterEditorCancelled
+                if state.editing == "character"
+                else PersonaProfileEditCancelled
+            )
+            self.post_message(cancelled())
+        elif rung.number == 7:
+            self._focus_items_list()
+        elif rung.number == 8:
+            # Owner decisions D4, D9: the search and its tag go together; the
+            # selection and the marks stay. From the list or another items
+            # control focus goes to the list; a no-match box keeps it (D9).
+            self._clear_search_and_tag()
+            if rung.target_id is not None:
+                self._focus_items_list()
+        elif rung.number == 9:
+            self._clear_marks_with_toast()
+        elif rung.number == 10 and rung.target_id is not None:
+            chip = self.query_one_optional(f"#{rung.target_id}")
+            if chip is not None:
+                self.set_focus(chip)
+
+    def _leave_field(self, target_id: str | None) -> None:
+        """Escape's rung 3: focus the field's exit (spec 4.5).
+
+        The exit is a control (the list, the chats list, an editor's Cancel)
+        or a body, where focus lands on its first control that is neither a
+        text field nor one that leaves Roleplay (Library's rule). A missing
+        or hidden exit falls back to the items list (spec I1).
+        """
+        target = self.query_one_optional(f"#{target_id}") if target_id else None
+        if target is not None:
+            chain = self.focus_chain
+            if target in chain:
+                self.set_focus(target)
                 return
-            self._focus_library_list(force=True)
+            for widget in chain:
+                if (
+                    widget is not self.focused
+                    and not isinstance(widget, (Input, TextArea))
+                    and not frame_state.leaves_screen(widget.id, widget.classes)
+                    and target in widget.ancestors
+                ):
+                    self.set_focus(widget)
+                    return
+        self._focus_items_list()
+
+    def _reveal_items_pane(self) -> None:
+        """Show the items pane where the layout hides it, as its rail handle does."""
+        if self._key_layout().items_shown:
             return
-        # Frame slice B2a: the marks bar's "Clear esc" (spec 1.5.5). It sits
-        # below every context above, where B3's Escape ladder puts it, and
-        # acts only with focus on the list, in its marks bar or its no-match
-        # block, or on the recovery row's Retry (B2b: a failed search's way
-        # out is the same "esc clears the search"; dev had no Retry).
+        self._library_rail_collapsed = False
+        if self.size.width <= 60:
+            self._compact_active_pane = "library"
+        self._sync_personas_rails()
+
+    def _focus_items_list(self) -> None:
+        """Escape's rung 7 (and any field exit that is gone): the items list,
+        its pane shown first so focus never lands on a hidden list (spec I1)."""
+        self._reveal_items_pane()
+        self._focus_library_list(force=True)
+
+    def _clear_marks_with_toast(self) -> None:
+        """Escape's rung 9: drop the kind's marks and say how many (spec 4.5)."""
+        count = len(self._marked_rows)
         try:
-            library = self.query_one(PersonasLibraryPane)
+            self.query_one(PersonasLibraryPane).clear_marks()
         except QueryError:
             return
-        if focused is None or not (
-            focused is library.item_list
-            or focused.id == "personas-library-retry"
-            or any(
-                node.id in ("personas-library-marks", "personas-library-nomatch")
-                for node in focused.ancestors
-            )
-        ):
-            return
-        if self.state.search_query or self.state.tag_filter:
-            # Spec 4.5 rung 8 (owner decision D4, ahead of frame slice B3):
-            # the search and its tag go together, before the marks; the
-            # selection and the marks stay. Dev cleared only the marks here.
-            self._clear_search_and_tag()
-            return
-        library.clear_marks()
+        self._notify(frame_state.marks_cleared_toast(count), "information")
 
     def _clear_search_and_tag(self) -> None:
         """Escape's rung 8: the search box and the tag cleared, the list read again.
@@ -17070,8 +17528,65 @@ class PersonasScreen(BaseAppScreen):
         except QueryError:
             pass
 
+    def arrival_focus_target(self) -> Widget | None:
+        """Where arrival and a Tab with nothing focused land (spec 4.3).
+
+        The items list while it is in the focus chain. Otherwise (the items
+        pane collapsed, or the one-pane layout at 60 columns or fewer showing
+        another stage) the first preferred F6 target, in a shown stage, that
+        is in the focus chain; no F6 target leaves Roleplay
+        (``_WORKBENCH_FOCUS_TARGETS``, spec I2). Last, the active kind's
+        chip: Lore books and Chat dictionaries hide the preview, so with the
+        list hidden no stage target may be in the chain, and the region walk
+        would start at the header's blocked chip, whose Enter leaves (R13).
+        The chip always shows, fits at 60 columns and is navigation.
+
+        Returns:
+            The landing, or ``None`` so Tab falls back to the region walk.
+        """
+        chain = self.focus_chain
+        rows = next(iter(self.query(f"#{frame_state.ARRIVAL_FOCUS_ID}")), None)
+        if rows is not None and rows in chain:
+            return rows
+        for target in self._WORKBENCH_FOCUS_TARGETS:
+            if target.pane_id not in _ARRIVAL_STAGE_IDS:
+                continue
+            for widget_id in target.preferred_focus_ids:
+                widget = next(iter(self.query(f"#{widget_id}")), None)
+                if widget is not None and widget in chain:
+                    return widget
+        chip = self.query_one_optional(f"#personas-mode-{self.state.active_mode}")
+        return chip if chip is not None and chip in chain else None
+
+    def _land_arrival_focus(self) -> None:
+        """Land arrival on ``arrival_focus_target()`` unless focus is in the chain."""
+        focused = self.focused
+        if focused is not None and focused in self.focus_chain:
+            return
+        target = self.arrival_focus_target()
+        if target is not None:
+            self.set_focus(target)
+
+    def _reland_focus_hidden_by_layout(self) -> None:
+        """Move focus off a widget the one-pane layout just hid (spec I1, 4.3).
+
+        At 60 columns or fewer ``_sync_personas_rails`` shows one stage. The
+        first mounted sync (on resize) hides the items pane after arrival has
+        landed on the list, and Textual's own reset would then leave focus on
+        None (measured in the B3 arrival probe) or on a hidden sibling
+        (lessons-textual, TASK-41129). Moving focus first makes that reset a
+        no-op. Focus outside the content (the nav bar, the footer) is never
+        taken, because it is still in the chain.
+        """
+        focused = self.focused
+        if focused is not None and focused not in self.focus_chain:
+            target = self.arrival_focus_target()
+            if target is not None:
+                self.set_focus(target)
+
     def action_focus_next_workbench_pane(self) -> None:
         """F6: move focus to the next Personas workbench pane."""
+        self._note_focus_intent()  # a priority key: on_key never sees it
         focus_relative_workbench_pane(
             self,
             self._WORKBENCH_FOCUS_TARGETS,
@@ -17080,6 +17595,7 @@ class PersonasScreen(BaseAppScreen):
 
     def action_focus_previous_workbench_pane(self) -> None:
         """Shift+F6: move focus to the previous Personas workbench pane."""
+        self._note_focus_intent()
         focus_relative_workbench_pane(
             self,
             self._WORKBENCH_FOCUS_TARGETS,
@@ -17107,59 +17623,80 @@ class PersonasScreen(BaseAppScreen):
     # ===== Header/console-action sync and footer shortcut context =====
 
     def _shortcut_context(self) -> ShortcutContext:
-        """Truthful footer hints built from the live workbench state.
+        """The footer for where focus is now (frame slice B3, spec 4.8).
 
-        Re-registered (replace-on-change) on every transition that changes an
-        availability: entering/leaving an editor, selection changes, saves,
-        deletes, and mode switches.
+        One projection (``frame_state.footer_context``) of the focus and the
+        key state, so the footer names only keys that act where focus is,
+        Escape by the rung that will run (I3, I4).
         """
-        editing = self._edit_mode in ("create", "edit")
-        try:
-            transcript_open = bool(self.query_one(_CONVERSATION_VIEW_ID).display)
-        except QueryError:
-            transcript_open = False
-        return ShortcutContext(
-            source="personas",
-            actions=(
-                ShortcutAction(
-                    "ctrl+n",
-                    "new",
-                    available=(
-                        self.state.active_mode != "characters"
-                        or self._local_character_actions_allowed()
-                    ),
-                ),
-                ShortcutAction("ctrl+f", "search"),
-                ShortcutAction("ctrl+s", "save", available=editing),
-                ShortcutAction("esc", "back", available=editing or transcript_open),
-                # task-2232: the hint names the one secondary CTA verbatim.
-                ShortcutAction(
-                    "ctrl+enter",
-                    "Send to Console draft",
-                    available=self._console_action_allowed(),
-                ),
-                # F-038: disclose the always-on accelerators that used to be
-                # invisible (show=False bindings with no footer/chip mention).
-                ShortcutAction("f6", "pane"),
-                ShortcutAction("c/p/d/l", "mode"),
-                ShortcutAction("[ ]", "mode"),
-                # F-040: the sort cycle key applies where the Sort button shows.
-                ShortcutAction(
-                    "s",
-                    "sort",
-                    available=self.state.active_mode in ("characters", "personas"),
-                ),
-                # The items list's space binding turns dictionary and lore
-                # book rows on and off (Roleplay frame B2a added lore), so it
-                # is advertised in those two modes only (never claim a key
-                # that does nothing in context).
-                ShortcutAction(
-                    "space",
-                    "toggle",
-                    available=self.state.active_mode in ("dictionaries", "lore"),
-                ),
-            ),
+        facts = self._focus_facts()
+        ctx = frame_state.focus_context(facts, self._key_layout())
+        return frame_state.footer_context(ctx, facts, self._key_state())
+
+    def _push_footer(self, context: ShortcutContext) -> None:
+        """Hand ``context`` to the screen's footer, unless it is the one shown.
+
+        ``set_shortcut_context`` re-renders and reflows the footer on every
+        call, so a focus move that changes nothing pushes nothing (spec 4.8
+        item 4). ``ShortcutContext`` is a frozen dataclass: ``==`` compares
+        the hints.
+        """
+        if context == self._last_footer_context:
+            return
+        footer = self.query_one_optional("AppFooterStatus")
+        set_ctx = getattr(footer, "set_shortcut_context", None)
+        if callable(set_ctx):
+            set_ctx(context)
+            self._last_footer_context = context
+
+    def _refresh_key_projection(self) -> None:
+        """Re-project the footer after a focus, cursor, marks or list change.
+
+        Footer only: never a recompose, a worker or the header's sync
+        (``_sync_title_and_console_actions`` also resets the readiness gate),
+        so a focus change does no other work (the slice gate).
+        """
+        if self.is_attached:
+            self._push_footer(self._shortcut_context())
+
+    def on_descendant_focus(self, event: DescendantFocus) -> None:
+        """The footer follows focus (spec 4.8 item 4); a stray Ctrl+S chip ends."""
+        self._stray_save_chip = None
+        self._refresh_key_projection()
+
+    def on_descendant_blur(self, event: DescendantBlur) -> None:
+        """Focus left for nothing (a pressed button that disables itself)."""
+        self._stray_save_chip = None
+        self._refresh_key_projection()
+
+    def _items_cursor_moved(self, _highlighted: int | None) -> None:
+        """The list's cursor moved: Enter, ``m mark`` / ``m unmark`` follow it."""
+        self._refresh_key_projection()
+
+    def action_show_workbench_help(self) -> None:
+        """F1: the keys that act where focus is (frame slice B3, spec 4.9).
+
+        The app's F1 delegates here (``app_lifecycle``). The content comes
+        from the projection the footer and check_action read, so every key
+        row works from where F1 was opened and F1 includes the footer; the
+        shared panel paints it with ``markup=False`` (names are untrusted).
+        """
+        from ..Workbench.help import (  # noqa: PLC0415 -- lazy: only F1 needs the panel
+            WorkbenchHelpPanel,
+            WorkbenchHelpState,
         )
+
+        facts = self._focus_facts()
+        ctx = frame_state.focus_context(facts, self._key_layout())
+        content = frame_state.help_state(ctx, facts, self._key_state())
+        state = WorkbenchHelpState(
+            route_id="personas",
+            title=content.title,
+            shortcut_groups=content.groups,
+            notes_heading="Notes",
+            notes=content.notes,
+        )
+        self.app.push_screen(WorkbenchHelpPanel(state))
 
     def _sync_title_and_console_actions(self) -> None:
         """Refresh the header title, inspector console actions, and footer hints.
@@ -17173,19 +17710,14 @@ class PersonasScreen(BaseAppScreen):
         self._update_title()
         self._sync_inspector_console_actions()
         self._sync_local_character_actions()
-        try:
-            footer = self.query_one("AppFooterStatus")
-        except QueryError:
-            return
-        set_ctx = getattr(footer, "set_shortcut_context", None)
-        if callable(set_ctx):
-            set_ctx(self._shortcut_context())
+        self._push_footer(self._shortcut_context())
 
     def _clear_footer_shortcuts(self) -> None:
+        self._last_footer_context = None
         try:
             footer = self.query_one("AppFooterStatus")
         except QueryError:
             return
         clear_ctx = getattr(footer, "clear_shortcut_context", None)
         if callable(clear_ctx):
-            clear_ctx(source="personas")
+            clear_ctx(source=frame_state.FOOTER_SOURCE)

@@ -135,6 +135,35 @@ The config file stayed byte-identical. Read literally, the criterion fails for e
 - Root a filesystem test at the path production resolves: call the production root factory, on a fresh profile. Do not use a convenient temporary directory. The sensitive-path rules key on the real user data and config directories, so a temporary root skips them.
 - Creating that directory then needed an owner to claim it, as the TASK-45610 entry above says for any new profile file. Here that meant claiming it in two places, the live inventory (`Agents/recovery.py`) and the detached-import layout (`Backup_Recovery/detached_layout.py`). Missing either one makes every capture of that profile partial, or makes a detached import refuse the profile.
 
+## A local pytest plugin hid a missing profile marker until CI ran the file (TASK-33910.5, 2026-12-03)
+
+**Incident.** Roleplay frame B3's Task 10 (ruling R16) added `Tests/UI/test_personas_editor_save_in_place.py` to the gated UI census. No PR lane had run that file before. Every local run of B3's suites loaded the run's own `-p b1_bootstrap_all` plugin, which adds `pytest.mark.bootstrap_profile` to every collected test, so the file passed locally from Task 10 to Task 23. The file itself had no such marker. PR #3981's first full-tier run (run 47183209854) failed it in UI Fast Lane 3: 4 tests, each `RecoveryRequired` at `raw_source_selection_changed`, which the entry "A `RecoveryRequired` that survives the profile marker…" below names as the missing-marker code. Run without the plugin, as the lane runs it, the file read 4 failed and 2 passed; with `pytestmark = [pytest.mark.bootstrap_profile, pytest.mark.asyncio]` it read 6 passed (fc12fb6ffc). The red exists on dev too, but dev runs the file in no lane, so nothing had seen it.
+
+**What to do.** When a change puts a test file into a CI lane for the first time, run that file the way the lane runs it before you count it green: the lane's flags and markers, with no local plugin, conftest shim or profile helper the lane does not load. A plugin that admits every test to the bootstrap profile also hides every missing marker. Sweep every file the change adds to a lane, not only the one that failed. B3's sweep found its other two new lane files clean: the guide-keys file (16 passed) and the item-list keys file (132 passed).
+
+## Two CI jobs whose names differ by a suffix: map a job to its workflow id before reasoning about its suite (TASK-33910.5, 2026-12-03)
+
+**Incident.** PR #3981's full-tier run (47183209854) cancelled the job named "PR Fast Lane" at its 35-minute cap, 84% of the way through. The B3 controller read it as "PR Fast Lane (admission-sensitive)", the admission-1 job where B3's journey tests run. It then asked the owner whether to move those tests to lane 5 (O6), and the owner agreed. The cancelled job was in fact `pr-fast-lane`, dev's fast contract lane: its overrun was dev's `test_mcp_workbench.py` (about 630 s under runner contention), and B3 adds only seconds to it. `pr-fast-lane-admission` had passed in 29.4 minutes. The controller withdrew O6 the same day and re-asked with the corrected facts; the owner kept the tests where they were. The implementer already dispatched on O6 stopped with no edits.
+
+**What to do.** Before you reason about which tests a CI job ran, map its display name to its workflow job id and step targets:
+- `gh run view <run> --json jobs` gives each job's name and `databaseId`;
+- in `.github/workflows/<file>.yml`, find the display name on a `name:` line; the job id is the key above it (`pr-fast-lane:`, `pr-fast-lane-admission:`, `pr-fast-lane-admission-5:`), and the job's steps below give its pytest targets.
+
+Do this before you put a question to the owner: a wrongly attributed job becomes a wrongly framed decision. "PR Fast Lane", "PR Fast Lane (admission-sensitive)" and "PR Fast Lane (admission-sensitive 5)" differ only by a suffix, and a prefix match picks the wrong one.
+
+## A hung Textual test can outlast pytest-timeout's default `signal` method; `thread` ends it but ends the process too (TASK-33910.5, 2026-11-29)
+
+**Incident.** Roleplay frame B3's dry-run census (batch 3, head arm, 2026-11-28/29) ran with `--timeout=600` and dev's timeout method. pyproject.toml leaves that method unset on purpose (TASK-22062), so pytest-timeout used `signal` on macOS. `Tests/UI/test_personas_persona_visual_identity_pack.py::test_duplicate_persona_save_is_rejected_until_first_publish_drains` hangs on dev: its helper waits on `pilot.app.workers.wait_for_complete()` for a worker that never ends (TASK-33910.52). It held xdist worker gw5 for about 16 hours. The worker's main thread sat idle in the asyncio loop, and the 600-second timeout never ended the test. The run took 19 h 56 min, until the controller aborted gw5 with SIGABRT. With `-o timeout_method=thread`, the same node timed out every time:
+- alone, 5 of 5 on each arm; each run printed pytest-timeout's banner and no count line, because `thread` ends the whole process;
+- under `-n 8`, it showed up in both arms' failed sets while xdist replaced the worker.
+
+The blind spot is intermittent. Three days earlier, on 2026-11-26, dev's census-c1 base run used the same `signal` method and timed this same node out normally. Its JUnit records `Failed: Timeout (>600.0s) from pytest-timeout.` at 600.25 s, and the run finished in 16 min 25 s. So a run that ends cleanly once proves nothing about the next.
+
+**What to do.** This is the other side of the trade-off TASK-22062 made, not a reversal of it. TASK-22062 left the method unset because `thread` destroys the pytest process when it fires: no JUnit is written, no failing test is named, and under xdist the dead worker's queued tests turn into setup errors (pyproject.toml's TASK-22062 comment, under `timeout = 300`). The entry "A hung test under timeout_method="thread" kills the whole run" below records the same cost; its "the repo's configured method" predates TASK-22062. This incident shows that `signal` has its own blind spot: an idle asyncio loop can keep a hung Textual test alive indefinitely.
+- Keep dev's CI configuration as TASK-22062 set it.
+- For long local helper runs over mounted Textual suites, where one hang can hold a batch for hours, pass `-o timeout_method=thread`.
+- In any such run, treat a worker crash or a cluster of setup errors as "re-run before judging". Never read it as a failure-set diff between arms.
+
 ## A `RecoveryRequired` that survives the profile marker can be the test's own open transaction (TASK-41772, 2026-11-29)
 
 **Incident.** `test_contended_write_never_paints_a_success_receipt` held `other.transaction(immediate=True)` on the event loop's thread while the app ran. TASK-36952.3.2 could not reach its assert, "`RecoveryRequired` plain and under the marker", and it was filed with 62 tests that only lacked the marker. The plain run stops at `raw_source_selection_changed`; the marked run stops at a different code, `operation_provenance_invalid`. A storage operation is found through a thread-local and checked against the task that opened it (`Backup_Recovery/storage_admission.py`), so while one task holds a transaction, every other task on that thread fails its next config read. Holding the transaction on a thread of its own made the test pass unchanged.
@@ -4195,6 +4224,28 @@ plugin masks exactly this failure. A new mounted-app file carries the marker its
 (see `Tests/UI/test_library_media_export_no_freeze.py`), and the evidence that
 counts for a NEW file is one plain `pytest <file> -n0` run from the worktree root
 with no plugin on `PYTHONPATH` -- as CI runs it.
+
+**TASK-33910.5 (Roleplay frame B3), 2026-12-03: it recurred, because a plan
+required the plugin and called it CI-neutral, and the file was old, not new.**
+B3's plan told every mounted `Tests/UI` run to load `-p b1_bootstrap_all`, which
+adds `bootstrap_profile` to every collected test. Its Global Constraints said
+setup otherwise fails "on both arms: the local profile, not the code; CI needs
+neither". That holds for comparing two arms. It does not hold for a file that
+enters a CI lane for the first time. B3's Task 10 (ruling R16) added
+`Tests/UI/test_personas_editor_save_in_place.py` to the gated UI census. The file
+already existed on dev, ran in no PR lane there, and carried no marker. It passed
+locally from Task 10 to Task 23. PR #3981's UI Fast Lane 3 (run 47183209854) then
+failed it: 4 tests, each `RecoveryRequired: raw_source_selection_changed`. Run as
+CI runs it, without the plugin, it read 4 failed and 2 passed; with
+`pytestmark = [pytest.mark.bootstrap_profile, pytest.mark.asyncio]`, 6 passed
+(fc12fb6ffc). The rule above spoke of NEW files, and this one was old but newly
+laned, so nobody applied the rule to it. The rule, widened:
+- Run every file a change puts into a CI lane, new or old, the plain CI way above.
+- A plan or brief that requires a local plugin for its runs must also require that
+  run for each newly laned file.
+- Sweep every newly laned file, not only the one that failed. B3's sweep found its
+  other two clean: the guide-keys file (16 passed) and the item-list keys file
+  (132 passed).
 
 **TASK-33008 final fix wave, 2026-10-11: one `Tests/ProductionApp` path on the command
 line fails collection for every Tests/UI file named beside it.**

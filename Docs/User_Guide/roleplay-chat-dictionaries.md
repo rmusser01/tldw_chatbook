@@ -42,16 +42,19 @@ Top to bottom:
   open. A long name ends in "…" ("..." with ASCII glyphs on); the kind is
   never cut. On the right, in words: **Unsaved changes** (**Unsaved** below
   100 columns) while any Roleplay draft is unsaved or still saving — an
-  edited form, a staged avatar, open visual authoring; **No chat provider ·
-  Settings ›** while no chat provider is ready, whatever is selected (click
-  it to open Settings › Providers & Models); and where your data lives:
+  edited form, a staged avatar, open visual authoring; **Chat provider not
+  ready · Settings ›** (**Chat not ready ›** where the header is tight) while
+  no chat provider is ready, whatever the reason and whatever is selected
+  (click it, or reach it with Tab and press Enter, to open Settings ›
+  Providers & Models); and where your data lives:
   **Local**, or **Server: \<name\> · read-only**. The header never says
   "Ready".
 - **Purpose line** — one line describing the active mode, with its item
   count after it ("Characters — who the AI plays · 3"). The description is
   that mode's chip tooltip, and the line changes every time you switch modes.
-- **Modes:** — the chip strip. All four modes are live; none is a
-  placeholder.
+- **Kind:** — the chip strip. All four kinds are live; none is a
+  placeholder. A focused chip is bold; only the chip of the kind you are
+  browsing is underlined, and it shows focus in reverse video.
 
 | Chip | Its tooltip (and the purpose line) |
 |---|---|
@@ -77,8 +80,14 @@ Below the chips sit three panes:
   saved conversations, and the actions that send it to Console. Its
   header's **>** button collapses it to an **Inspector** handle.
 
-Both rails start open. **F6** and **Shift+F6** cycle focus through the
-panes (handle → Library → centre → Inspector → handle).
+Both rails start open, and focus starts on the Library's list. **F6** and
+**Shift+F6** cycle focus through the panes (handle → Library → centre →
+Inspector → handle): the Library lands on its list, the centre pane on an
+open conversation transcript or the test chat, the Inspector on a
+character's conversations (for any other selection, or with nothing
+selected, on its collapse button). No F6 stop leaves the screen. **Tab**
+and **Shift+Tab** move through the controls of this screen and never into
+the nav bar.
 
 From 74 to 97 columns the rails narrow and the centre keeps most of the
 width, so all three panes still fit the screen; long names in the list
@@ -90,7 +99,7 @@ shorten in the middle to fit the narrow Library rail.
 
 | Control | What it does | Shown in |
 |---|---|---|
-| **Search characters…** | Filters the list as you type (the placeholder names the kind, or reads just "Search…" where the box is narrow). The box is one row, so focusing it never moves the list. In Characters mode it searches the whole library. Enter moves into the list at once and puts the cursor on the first match as soon as the search's results appear, however long a slow server takes. Until they appear, Enter on the list opens no old row: it remembers one open and opens the first match when the current results arrive (a server search shows an empty list until the server answers). Repeated Enter while waiting still opens it only once. An arrow key, click, new search, sort, tag, source or mode change, or leaving Roleplay cancels that pending open. A search that fails or finds nothing cancels it too. | every mode |
+| **Search characters…** | Filters the list as you type (the placeholder names the kind and the **/** key that focuses the box, "Search characters… /", or reads just "Search… /" where the box is narrow). The box is one row, so focusing it never moves the list. In Characters mode it searches the whole library. Enter moves into the list at once and puts the cursor on the first match as soon as the search's results appear, however long a slow server takes. Until they appear, Enter on the list opens no old row: it remembers one open and opens the first match when the current results arrive (a server search shows an empty list until the server answers). Repeated Enter while waiting still opens it only once. An arrow key, click, new search, sort, tag, source or mode change, or leaving Roleplay cancels that pending open. A search that fails or finds nothing cancels it too. | every mode |
 | **Name** (the sort) | Cycles the list order — Name → Recent edit → Recent add (plus Relevance while a Characters search is running). The button names the order in force; where the one-row toolbar is tight (a 160-column terminal) it uses a short form ("Edited", "Added", "Best", "Server"), and its tooltip always says it whole ("Sort: Recent edit. Click to change the order. (s)"). | Characters, Personas |
 | **Tag** | Opens the "Filter by tag" picker. The active tag shows in the list's top border, not on the button. ("Filter characters by tag.") | **Characters only** |
 | **+ New** | Opens the **New** chooser (below). ("Create something new: pick a kind and a starting point.") | every mode |
@@ -286,9 +295,12 @@ Every delete asks once, in the same dialog:
 - The marks bar's **Delete…** is titled "Delete 3 marked" and asks "Delete
   these 3 characters? This cannot be undone here.", then lists up to five
   names and "and N more". Its confirm button reads **Delete 3 marked**.
+- **Del** on the list deletes the marked items through the marks bar's
+  dialog, or, with nothing marked, the highlighted one through the
+  Inspector's ("Delete {name}?").
 
-**Cancel** has the focus, and **Escape** cancels. Focus then returns to the
-button you pressed.
+**Cancel** has the focus, and **Escape** cancels. Focus then returns to
+where it was: the button you pressed, or the list.
 
 ### The Inspector
 
@@ -327,8 +339,11 @@ action won't fire:
   closes both actions.
 - "Chat now blocked: \<reason\>" — the selection is fine, but the chat
   provider the handoff would use isn't ready. **Send to Console draft**
-  still works; **Chat now** doesn't. The header shows **No chat provider ·
-  Settings ›** whenever that provider isn't ready, whatever is selected.
+  still works; **Chat now** doesn't. Send to Console draft only stages a
+  draft the model does not see; to chat as the character or persona, use
+  **Chat now** once the provider is ready. The header shows **Chat
+  provider not ready · Settings ›** whenever that provider isn't ready,
+  whatever is selected.
 
 ### Sending to Console
 
@@ -351,12 +366,14 @@ test exchange you just ran into a real session. See
 
 ### Leaving with unsaved edits
 
-Switching modes, changing selection, or pressing Escape in an editor with
-unsaved work first raises the **Unsaved Changes** dialog, naming the item
-and asking whether to close it. **Keep Open** returns you to the editor;
-**Close Without Saving** discards the edits and continues (Escape is the
-same as Keep Open). Deleting an item with unsaved edits shows two dialogs
-in a row — discard first, then the delete confirmation.
+Switching modes, changing selection, or cancelling an editor with unsaved
+work (its **Cancel**, or Escape twice from one of its fields: the first
+leaves the field for **Cancel**) first raises the **Unsaved Changes**
+dialog, naming the item and asking whether to close it. **Keep Open**
+returns you to the editor; **Close Without Saving** discards the edits and
+continues (Escape is the same as Keep Open). Deleting an item with unsaved
+edits shows two dialogs in a row — discard first, then the delete
+confirmation.
 
 Leaving Roleplay for another screen with unsaved work (a character or
 Persona form, a staged avatar, or unsaved visuals) asks **Finish Roleplay
@@ -372,51 +389,69 @@ answer it, Chatbook stays open and says "Quit cancelled."
 
 ## Common tasks
 
-1. **Switch modes.** Click a chip in the **Modes:** strip, or press
-   **Ctrl+1** (Characters), **Ctrl+2** (Personas), **Ctrl+3**
-   (Dictionaries), or **Ctrl+4** (Lore). With focus outside any text box,
-   **[** and **]** step to the previous/next mode.
-2. **Create something in the current mode.** Press **Ctrl+N** (or click
-   **+ New** in the Library rail), then **Enter** on the highlighted Blank.
-   The new item appears in the list and its editor opens in the centre
-   pane; **Ctrl+S** saves characters and personas, while dictionaries and
-   lore books have their own Save button.
-3. **Find an item.** Press **Ctrl+F** to jump into the search box and
-   type. Press Enter to drop into the results list, then Enter again
-   (or click) on a row to open it.
+1. **Switch kinds.** Click a chip in the **Kind:** strip, or press **c**
+   (Characters), **p** (Personas), **d** (Dictionaries) or **l** (Lore)
+   from the list, a kind chip or a pane handle. From the same places **[**
+   and **]** step to the previous/next kind.
+2. **Create something in the current mode.** Press **n** on the list (or
+   **Ctrl+N** anywhere, or click **+ New** in the Library rail), then
+   **Enter** on the highlighted Blank. The new item appears in the list and
+   its editor opens in the centre pane; **Ctrl+S** saves the character or
+   persona editor you are in, while dictionaries and lore books have their
+   own Save button.
+3. **Find an item.** Press **/** (or **Ctrl+F**) to jump into the search
+   box and type. Press Enter to drop into the results list, then Enter
+   again (or click) on a row to open it.
 4. **Send a character to Console.** Select the character, check the
    Inspector reads "Ready to chat in Console.", then press **Send to Console
-   draft** (or **Ctrl+Enter**) to stage it as context, or **Chat now** to open
-   Console on a new chat as that character.
+   draft** to stage it as context, or **Chat now** to open Console on a new
+   chat as that character. Ctrl+Enter no longer sends to a Console draft:
+   the staged card never reached the model. Use Chat now.
 5. **Give the centre pane more room.** Click **<** in the Library header
    and **>** in the Inspector header. Click the **Library** or
    **Inspector** handle to bring either rail back.
 
 ## Keyboard & commands
 
-> **Mode keys are the single letters c / p / d / l, not Ctrl+digits.**
+> **Kind keys are the single letters c / p / d / l, not Ctrl+digits.**
 > Ctrl+1 … Ctrl+0 always change *screens* now (they belong to the global
-> nav layer), so on this screen the four modes use plain letters — which a
-> focused text box will type instead, so press **Escape** first if a field
-> has focus. The nav bar and **Ctrl+P** work here as everywhere.
+> nav layer), so on this screen the four kinds use plain letters. Letters
+> act only from a list, a kind chip or a pane handle: a focused text box
+> types them, and a focused button ignores them. From a field, press
+> **Escape** in the search box (focus lands on the list; while a search
+> matches nothing, the first Escape clears it in place and the next one
+> moves to the list), **Shift+F6** to the Library's list (or **F6** until
+> focus reaches it), or click a kind chip. An editor field's first Escape stops
+> on the editor's **Cancel**, where the letters do nothing. The nav bar and
+> **Ctrl+P** work here as everywhere.
 
 Screen-level keys only — global keys live in the [guide index](index.md).
+The footer names the keys that act where focus is, and **F1** lists them in
+two groups, **Now** (for the focused list, field or button) and **Find and
+move**, followed by the Escape ladder. The table below keeps F1's group
+order (Enter and Escape, the **Now** keys, then **Find and move**); F1's
+**Now** rows follow the footer and change with focus.
 
+<!-- roleplay-keys:begin -->
 | Key | Action |
 |---|---|
-| c / p / d / l | Switch to Characters / Personas / Dictionaries / Lore — **only when focus is not in a text box** (in a text box they type the letter) |
-| [ / ] | Previous / next mode — **only when focus is not in a text box** (in a text box they type the bracket) |
-| Ctrl+N | Open the **New** chooser (the current kind's Blank is highlighted) |
-| Ctrl+F | Focus the search box; Enter there moves into the list and puts the cursor on the first match once the results appear |
-| Ctrl+Enter | Send to Console draft — only with a saved character or persona selected |
-| Ctrl+S | Save — character and persona editors only |
-| Escape | Back: cancels the open editor, returns from a conversation transcript to the card, or moves focus from the search box to the list (while a search matches nothing, Escape in the box clears it instead). On the list or its marks bar it clears an active search and tag first, then the current kind's marks. It never leaves the screen. |
-| Enter | Open the highlighted item (Library list) |
-| m | Mark or unmark the highlighted item (Library list) |
-| Space | Turn the highlighted lore book or dictionary on or off (Library list) |
-| s | Cycle the sort (Library list; Characters and Personas) |
-| End | Jump to the last item, loading the rest of the list (Library list) |
-| F6 / Shift+F6 | Next / previous pane |
+| Enter | What the footer's **enter** names: open the highlighted item (the list), go to the list (the search box), switch kind (a kind chip), or press the focused button |
+| Escape | One step back, never off the screen: leave a field (in the character or persona editor, for its **Cancel**; a search that matches nothing is cleared first), close a chat transcript, cancel an open editor, go from the centre pane or Inspector to the list; on the list, clear the search and tag, then the marks, then go to the kind strip |
+| m | Mark or unmark the highlighted item (the list) |
+| s | Cycle the sort (the list; Characters and Personas) |
+| Space | Turn the highlighted lore book or dictionary on or off (the list) |
+| Del | Delete the marked items, or the highlighted one when none is marked; the delete dialog asks first (the list; fn+Delete on a Mac keyboard) |
+| n | Open the **New** chooser, from the list, a kind chip or a pane handle (server characters say they are read-only) |
+| i | Open the **Import…** picker, from the list, a kind chip or a pane handle |
+| Ctrl+S | Save, while focus is in the character or persona editor (it presses that editor's **Save**); anywhere else it saves nothing and says "ctrl+s: nothing to save here" |
+| c / p / d / l | Switch to Characters / Personas / Dictionaries / Lore, from a list, a kind chip or a pane handle (a text box types the letter; a button ignores it) |
+| [ / ] | Previous / next kind, from the same places |
+| / | Search this kind: focus the Library's search box, opening the Library first if it is collapsed (from a list, a kind chip or a pane handle) |
+| Ctrl+F | Search this kind from anywhere, a text box included; Enter there moves into the list and puts the cursor on the first match once the results appear |
+| Ctrl+N | Open the **New** chooser from anywhere (the current kind's Blank is highlighted) |
+| F6 / Shift+F6 | Next / previous pane: the Library lands on its list, the centre pane on an open transcript or the test chat, the Inspector on a character's conversations (elsewhere on its collapse button) |
+| Tab / Shift+Tab | Next / previous control on this screen; never into the nav bar |
+<!-- roleplay-keys:end -->
 
 ## Related settings & docs
 
@@ -429,14 +464,19 @@ Screen-level keys only — global keys live in the [guide index](index.md).
   [Console ▸ Chat basics](console/chat-basics.md) covers sending itself.
 - `config.toml`: this screen reads no section of its own. The only setting
   it reflects is your chat provider default — what the Readiness line and
-  the header's **No chat provider** chip report on.
+  the header's **Chat provider not ready** chip report on.
 
 ## Quirks & troubleshooting
 
 - **Pressing c / p / d / l (or [ / ]) typed a character instead of changing
-  mode.** Those are plain characters, so any focused text box takes them
-  first — including the name field of an item you just created. Press
-  **Escape** to move focus out of the field, or click a mode chip.
+  kind, or did nothing.** Those are plain characters, so any focused text
+  box takes them first — including the name field of an item you just
+  created — and on a focused button other than a kind chip or a pane
+  handle they do nothing. Escape from an editor field stops on the
+  editor's **Cancel**, a button, so the letters still do nothing there.
+  Press **Shift+F6** to the Library's list (or **F6** until focus reaches
+  it), or **Escape** in the search box (twice while a search matches
+  nothing: the first clears it in place), or click a kind chip.
 - **Ctrl+2 takes me to Console now, not Personas mode.** Intended — the
   Ctrl+digit row is the global screen navigator everywhere (Roleplay's
   modes moved to **c / p / d / l**).
@@ -445,7 +485,8 @@ Screen-level keys only — global keys live in the [guide index](index.md).
   button reads "Server order" (the short form "Server" only where the
   one-row toolbar is tight, at a 160-column terminal). **Ctrl+N** does
   nothing there either: it opens no chooser and creates nothing (the same
-  rule as + New; switch to Personas, Lore or Dictionaries to create those).
+  rule as + New; switch to Personas, Lore or Dictionaries to create those),
+  and **n** says "Server characters are read-only here.".
   Import stays on, but a character card or a Buddy
   pack is refused ("Server characters are read-only here. {file} was not
   imported."); lore books, dictionaries and Actor Packs are not refused.
@@ -462,9 +503,12 @@ Screen-level keys only — global keys live in the [guide index](index.md).
   on an earlier visit). Switching kinds keeps them.
 - **The Inspector's Delete ignored my marks.** It acts on the open item
   only. Use **Delete…** in the marks bar to delete the marked items.
-- **Ctrl+S did nothing.** It only presses Save in the character and
-  persona editors. Dictionaries and lore books save from their own Save
-  buttons.
+- **Ctrl+S said "ctrl+s: nothing to save here".** It presses Save only
+  while focus is inside the character or persona editor (outside its
+  visual-identity and policy sections, which save themselves). Anywhere
+  else it saves nothing and says so; "ctrl+s: no changes" means that
+  editor's Save is off. Dictionaries and lore books save from their own
+  Save buttons.
 - **A mode chip looks "coming soon".** None are any more — all four modes
   are live. Prompts moved out to Library and is no longer a mode here.
 
