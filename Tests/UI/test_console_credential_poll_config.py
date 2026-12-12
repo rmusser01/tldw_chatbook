@@ -14,6 +14,10 @@ from tldw_chatbook.Chat.provider_test_evidence import (
     ProviderProbeResult,
     ProviderTestEvidenceStore,
 )
+from tldw_chatbook.Widgets.Console import ConsoleSettingsSummary
+from tldw_chatbook.Widgets.Console.console_inspector_section import (
+    hidden_by_console_rail,
+)
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.bootstrap_profile]
 
@@ -100,8 +104,13 @@ async def test_credential_poll_defers_native_config_contention(lock_name):
                 or screen.console_pending_startup_work()
             ):
                 await asyncio.sleep(0.01)
-        assert "Not ready · timed out" in str(
-            screen.query_one("#console-settings-readiness-row").render()
+        # The Inspector rail is collapsed here, so the summary holds its rows
+        # for the rail's opening (TASK-46537): its state is what they will say.
+        summary = screen.query_one("#console-settings-summary", ConsoleSettingsSummary)
+        assert hidden_by_console_rail(summary)
+        assert (
+            "Not ready · timed out"
+            in dict(summary._body_row_values())["console-settings-readiness-row"]
         )
         assert screen.query_one("#console-send-message").disabled
         assert not screen._console_control_bar_sync_scheduled
