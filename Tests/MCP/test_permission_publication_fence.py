@@ -15,8 +15,10 @@ actually on disk before it is used again.
 
 Every test runs on a real store file under ``tmp_path``. Where a test needs a
 fault: a failed write is an injected ENOSPC from the store module's
-``json.dump``; a failed read and a failed corrupt-file backup are real (a
-directory where the file or its ``.bak`` should be). One test drives
+``json.dump``; a failed read and a corrupt-file backup that fails with an
+OSError are real (a directory where the file or its ``.bak`` should be); a
+backup that fails uncertainly is the participant module's ``backup_corrupt``
+raising what an uncertain native replace raises. One test drives
 ``begin()``/``fail()``/``complete()`` by hand and injects nothing. The grant
 holders around the real ``MCPHookPermission`` are fakes whose check re-reads
 the real store. Tests on the bound (native participant) store are in
@@ -30,6 +32,8 @@ from types import SimpleNamespace
 
 import pytest
 
+from tldw_chatbook.Backup_Recovery import bootstrap
+from tldw_chatbook.Backup_Recovery import mcp_source_participants as mcp_sources
 from tldw_chatbook.MCP import permission_store as store_module
 from tldw_chatbook.MCP.permission_store import MCPPermissionStore
 
@@ -204,6 +208,35 @@ def test_corrupt_file_publishes_no_token_while_its_backup_keeps_failing(tmp_path
         assert publication.token is None
         assert publication.pending is False
         assert publication.uncertain is False
+
+
+def test_corrupt_file_backup_failing_uncertainly_fences_without_sticking(
+    tmp_path, monkeypatch
+):
+    """A non-OSError from the backup leaves the fence uncertain, never stuck pending."""
+    store = _store(tmp_path)
+    _write_corrupt_store(store)
+    publication = store._permission_publication
+
+    def uncertain_backup(source):
+        raise bootstrap.RecoveryRequired("raw_publication_uncertain")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(mcp_sources, "backup_corrupt", uncertain_backup)
+        with pytest.raises(bootstrap.RecoveryRequired):
+            store.load()
+    assert publication.uncertain is True
+    assert publication.pending is False
+    assert publication.token is None
+    assert store._mcp_persistence_error is None
+
+    # The real backup re-arms ``pending`` until its native close, so the load
+    # that lands it publishes nothing; the one after it reads no file.
+    store.load()
+    assert publication.token is None
+    store.load()
+    assert publication.token is not None
+    assert publication.uncertain is False
 
 
 def _hook_permission(store: MCPPermissionStore):
