@@ -386,6 +386,7 @@ from ...Widgets.Library import (
     scope_toggle_label,
 )
 from ...Widgets.Library.library_search_rag_panel import (
+    LIBRARY_RAG_ASK_AS_ANSWER_ID,
     library_rag_select_evidence_label,
     library_rag_use_in_console_button,
 )
@@ -990,8 +991,12 @@ class LibraryRagSearchController:
     @on(Button.Pressed, "#library-rag-mode-toggle")
     @on(Button.Pressed, "#library-rag-ask-as-answer")
     def cycle_library_rag_mode(self, event: Button.Pressed) -> None:
-        """Cycle Library Search/RAG mode between keyword search and RAG answer."""
-        if event.button.id == "library-rag-ask-as-answer":
+        """Cycle Library Search/RAG mode between keyword search and RAG answer.
+
+        Also routes the "Ask as RAG Answer" offer to
+        `_ask_library_rag_query_as_answer` (TASK-34000.34 L-13).
+        """
+        if event.button.id == LIBRARY_RAG_ASK_AS_ANSWER_ID:
             self._ask_library_rag_query_as_answer(event)
             return
         event.stop()
@@ -1157,16 +1162,18 @@ class LibraryRagSearchController:
             notify(run_action.disabled_reason, severity="warning")
 
     def _focus_library_rag_run_or_query(self, origin: Any = None) -> None:
-        """Land on Run with the query and its paid-mode line in view.
+        """Land on Run with the mode, the query and its paid-mode line in view.
 
-        TASK-34000.34 L-27/L-13. The query box goes to the top of the panel
-        first, so the text Run will send, the "To <provider> · <model>:
-        question + evidence" line under it and Run itself share the
-        viewport; Run is then focused without a scroll of its own. A closed
-        gate disables Run, which cannot take focus, so the query box takes
-        it. Nothing is scrolled or focused when the panel is gone, when
-        neither target can take focus, or when the user has moved focus
-        since the landing was asked for (fix round 1, Minor 2).
+        TASK-34000.34 L-27/L-13. When the span from the mode toggle to Run
+        fits the viewport, the panel scrolls just enough to show all of it:
+        the mode ("✓ RAG Answer"), the text Run will send, the "To
+        <provider> · <model>: question + evidence" line and Run (L-13 fix
+        round 1, review Minor 1). Otherwise the query box goes to the top.
+        Run is then focused without a scroll of its own. A closed gate
+        disables Run, which cannot take focus, so the query box takes it.
+        Nothing is scrolled or focused when the panel is gone, when neither
+        target can take focus, or when the user has moved focus since the
+        landing was asked for (L-27 fix round 1, Minor 2).
 
         Args:
             origin: The control focused when the landing was asked for (the
@@ -1180,6 +1187,7 @@ class LibraryRagSearchController:
             panel = self.query_one("#library-search-rag-panel", LibrarySearchRagPanel)
             field = panel.query_one("#library-rag-query-input", Input)
             run = panel.query_one("#library-rag-run-query", Button)
+            toggle = panel.query_one("#library-rag-mode-toggle", Button)
         except (NoMatches, QueryError):
             return
         focused = self.focused
@@ -1188,7 +1196,15 @@ class LibraryRagSearchController:
         target = run if run.focusable else field
         if not target.focusable:
             return
-        panel.scroll_to_widget(field, animate=False, top=True, immediate=True)
+        # The toggle and Run share one parent (the query controls), so their
+        # regions compare directly. Two minimal scrolls show the whole span:
+        # Run first, then the toggle above it, which keeps Run in view.
+        span = run.virtual_region_with_margin.bottom - toggle.virtual_region_with_margin.y
+        if span <= panel.scrollable_content_region.height:
+            panel.scroll_to_widget(run, animate=False, immediate=True)
+            panel.scroll_to_widget(toggle, animate=False, immediate=True)
+        else:
+            panel.scroll_to_widget(field, animate=False, top=True, immediate=True)
         # Written at once, so nothing can move focus between the check above
         # and the write (`Widget.focus` defers through `call_later`).
         self._screen.set_focus(target, scroll_visible=False)

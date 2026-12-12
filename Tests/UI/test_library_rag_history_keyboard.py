@@ -128,6 +128,24 @@ def _record_focus_writes(monkeypatch, screen) -> list[str]:
     return writes
 
 
+def _assert_landing_shows_mode_toggle_through_run(screen) -> None:
+    """TASK-34000.34 L-13 fix round 1 (review Minor 1): after a landing on
+    Run or the query box, the mode toggle ("✓ RAG Answer") through Run is
+    painted where that span fits the panel's viewport. It fits at every size
+    these pins use; the first assertion says so, so the pin is never vacuous.
+    Shared by the Recent searches fill (Task 2) and "Ask as RAG Answer"
+    (Task 3), the two callers of the one landing."""
+    panel = screen.query_one("#library-search-rag-panel")
+    toggle = screen.query_one("#library-rag-mode-toggle", Button)
+    field = screen.query_one("#library-rag-query-input", Input)
+    run = screen.query_one("#library-rag-run-query", Button)
+    span = run.virtual_region_with_margin.bottom - toggle.virtual_region_with_margin.y
+    viewport = panel.scrollable_content_region.height
+    assert span <= viewport, (span, viewport)
+    for widget in (toggle, field, run):
+        _assert_painted(screen, widget)
+
+
 PAID_LINE = "To openai · gpt-4.1-mini: question + evidence"
 
 
@@ -642,3 +660,42 @@ async def test_fill_landing_leaves_a_newer_focus_alone(monkeypatch):
         assert writes == [], writes
         assert screen.focused is target and panel.scroll_offset == offset
         assert len(service.calls) == 2 and len(answers) == 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("size", [(100, 30), (160, 45)])
+async def test_rag_replay_landing_keeps_the_mode_toggle_in_view(monkeypatch, size):
+    """TASK-34000.34 L-13 fix round 1 (review Minor 1). The fill lands on
+    Run with the mode toggle, the query box and Run all painted: "✓ RAG
+    Answer" stays on screen beside the model Run will ask. The landing used
+    to put the query box at the panel's top, which scrolled the toggle out
+    at both sizes. The footer's Enter chip says Run asks (review Minor 2)."""
+    host, _app, service, answers = _host("textual-dark")
+    async with host.run_test(size=size) as pilot:
+        screen = _active_library_screen(host)
+        await _open(screen, pilot)
+        await _submit(screen, pilot, "alpha")
+        await _submit(screen, pilot, "beta")
+        screen.query_one("#library-rag-mode-toggle", Button).focus()
+        await pilot.press("enter")
+        await _settle(screen, pilot)
+        await _open_history(screen, pilot)
+        await _tab_to(
+            screen,
+            pilot,
+            lambda focused: getattr(focused, "id", None) == "library-rag-history-1",
+        )
+        writes = _record_focus_writes(monkeypatch, screen)
+        await pilot.press("enter")  # fills "alpha"
+        run = screen.query_one("#library-rag-run-query", Button)
+        await _wait_until(
+            pilot, lambda: screen.focused is run, "the RAG replay never landed on Run"
+        )
+        await _settle(screen, pilot)
+        assert writes == ["library-rag-run-query"], writes
+        assert (len(service.calls), len(answers)) == (2, 0)
+        _assert_landing_shows_mode_toggle_through_run(screen)
+        assert (
+            "enter",
+            "ask gpt-4.1-mini",
+        ) in screen._library_footer_shortcuts_for_current_state()

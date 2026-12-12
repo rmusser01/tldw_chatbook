@@ -210,6 +210,17 @@ QUESTION = "How much did retrieval practice improve retention?"
         ("Does the index include media", True),
         ("“Why did the import fail”", True),
         ("Is it?", True),
+        # Fix round 1 (review Minor 6): contracted openers.
+        ("What's the effect of retrieval practice", True),
+        ("how’s spacing tied to retention", True),
+        ("Who's the author of the incident review", True),
+        ("Where's the import log kept", True),
+        ("Isn't spacing better than cramming", True),
+        ("Doesn't the index include media", True),
+        ("can't the importer read EPUB files", True),
+        ("Won't the index rebuild itself", True),
+        ("it's a keyword list", False),
+        ("What's", False),
         ("retrieval practice retention", False),
         ("thesis", False),
         ("how", False),
@@ -330,3 +341,72 @@ def test_query_placeholder_describes_each_mode():
     rag = library_rag_query_placeholder(_empty_state("x", "rag"))
     assert search == "Words to find in Library sources"
     assert rag == "Ask a question about Library sources"
+
+
+def test_ask_offer_tooltip_does_not_promise_a_send_without_a_provider():
+    """Fix round 1 (review Minor 3): with no ready provider, Run cannot ask
+    after the switch, so the offer says what is missing instead of "Nothing
+    is sent until you press Run"."""
+    from tldw_chatbook.Widgets.Library.library_search_rag_panel import (
+        library_rag_results_body_children,
+    )
+
+    state = LibraryRagPanelState.from_values(
+        source_counts={"notes": 1, "media": 1},
+        query=QUESTION,
+        mode="search",
+        retrieval_status="empty",
+        provider_name=None,
+    )
+    ask = library_rag_results_body_children(state)[-1]
+    assert ask.id == "library-rag-ask-as-answer"
+    assert ask.tooltip == (
+        "Switches to RAG Answer and keeps your question. "
+        "RAG Answer needs a provider first."
+    )
+
+
+_READY = dict(provider_name="openai", provider_model="gpt-4.1-mini")
+
+
+@pytest.mark.parametrize(
+    ("values", "label"),
+    [
+        (dict(mode="search", **_READY), "run search"),
+        (dict(mode="rag", **_READY), "ask gpt-4.1-mini"),
+        (dict(mode="rag", query="", **_READY), "ask gpt-4.1-mini"),
+        (dict(mode="rag", provider_name="openai"), "ask"),
+        (dict(mode="rag", provider_name=None), "ask"),
+        (dict(mode="rag", has_source_scope=False, **_READY), "ask"),
+        (
+            dict(
+                mode="rag",
+                provider_name="anthropic",
+                provider_model="claude-sonnet-4-5-20250929",
+            ),
+            "ask",
+        ),
+        (dict(mode="rag", provider_name="openai", provider_model="[b]x[/b]"), "ask \\[b]x\\[/b]"),
+    ],
+    ids=[
+        "search",
+        "rag-ready",
+        "rag-empty-box",
+        "rag-no-model",
+        "rag-no-provider",
+        "rag-no-scope",
+        "rag-model-over-budget",
+        "rag-markup-model",
+    ],
+)
+def test_enter_chip_names_what_enter_does_in_each_mode(values, label):
+    """Fix round 1 (review Minor 2): Enter on the query box or Run asks a
+    paid model in RAG Answer, so the footer chip says "ask" (naming the
+    model when the chip has room), never "run search". The model is named
+    under `answer_target`'s rule -- only the query text may hold Run back --
+    so typing never makes the chip stale; it is escaped for the footer's
+    markup-parsing Static."""
+    from tldw_chatbook.Library.library_rag_state import LibraryRagQueryState
+
+    values.setdefault("query", "why")
+    assert LibraryRagQueryState.from_values(**values).enter_label == label

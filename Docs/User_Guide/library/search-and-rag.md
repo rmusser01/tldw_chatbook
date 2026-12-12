@@ -444,15 +444,18 @@ populate results." A search that runs cleanly but finds nothing is a quiet
 two-line note, not an error: "No evidence matched '\<your query>'." then
 "Try broader terms." (or "Try broader terms or turn on more sources." when
 a real source is still toggled off). Search matches every word as typed, so
-when the query reads as a question (it ends with "?" or starts with a word
-like *how*, *what* or *why*) the second line says so instead — "Search
-matches every word as typed, so a question rarely matches. Ask it as a RAG
-Answer instead." — and an **Ask as RAG Answer** button appears under it.
-Pressing it switches to RAG Answer, keeps your question in the box and moves
-focus to **Run**, with the model Run will ask named above it; nothing is sent
-until you press Run. When RAG Answer cannot ask yet (no ready provider, for
-example), focus goes to the query box instead and the reason shows above
-**Run**. A genuine retrieval failure — missing
+when the query reads as a question — it ends with "?", or it has at least
+three words and starts with a word like *how*, *what*, *why* or *does* (or
+a contraction such as *what's* or *isn't*) — the second line says so
+instead: "Search matches every word as typed, so a question rarely matches.
+Ask it as a RAG Answer instead." (or "… Ask it as a RAG Answer, or turn on
+more sources." when a real source is still toggled off). An **Ask as RAG
+Answer** button appears under it. Pressing it switches to RAG Answer, keeps
+your question in the box and moves focus to **Run**, with the mode toggle,
+your question and the model Run will ask all in view; nothing is sent until
+you press Run. When RAG Answer cannot ask yet (no ready provider, for
+example), the button's tooltip says so, focus goes to the query box instead
+and the reason shows above **Run**. A genuine retrieval failure — missing
 dependencies, an empty index, no provider, a policy block — is louder: the
 one-line reason callout described above.
 
@@ -610,7 +613,10 @@ terminal, or results and answers arriving, keeps the control you have
 focused in view.
 
 The footer's **enter** hint names what Enter does on the control you are
-actually on: "run search" in the query box and on **Run**, "toggle
+actually on: in the query box and on **Run**, "run search" in Search and
+"ask \<model>" in RAG Answer (just "ask" when the model's name is too long
+for the hint or no model can be asked yet), because there Enter spends a
+model call; "toggle
 Notes"/"toggle Media"/… on a source button, "switch mode" on the
 Search ⇄ RAG Answer toggle, and "select evidence" on a card. It used to
 read "select evidence" everywhere, including in the query box.

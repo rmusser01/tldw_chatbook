@@ -4574,7 +4574,8 @@ class LibraryScreen(BaseAppScreen):
         if not widget_id:
             return ""
         if widget_id in ("library-rag-query-input", "library-rag-run-query"):
-            return "run search"
+            # TASK-34000.34 L-13 fix round 1: "ask <model>" in RAG Answer.
+            return self._library_rag_panel_state().query_state.enter_label
         if widget_id == "library-rag-mode-toggle":
             return "switch mode"
         if widget_id.startswith("library-rag-scope-toggle-"):

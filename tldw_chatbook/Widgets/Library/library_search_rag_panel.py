@@ -58,6 +58,16 @@ from tldw_chatbook.Widgets.Library.library_canvas_sync import (
 
 #: TASK-34000.34 L-13 (AC#1): the switch a question-shaped Search miss offers.
 LIBRARY_RAG_ASK_AS_ANSWER_ID = "library-rag-ask-as-answer"
+#: Its tooltip, by whether RAG Answer could ask once the user presses Run
+#: (fix round 1, review Minor 3: no promise of a send a missing provider blocks).
+LIBRARY_RAG_ASK_AS_ANSWER_TOOLTIP = (
+    "Switches to RAG Answer and keeps your question. "
+    "Nothing is sent until you press Run."
+)
+LIBRARY_RAG_ASK_AS_ANSWER_NO_PROVIDER_TOOLTIP = (
+    "Switches to RAG Answer and keeps your question. "
+    "RAG Answer needs a provider first."
+)
 #: TASK-34000.34 L-13 (AC#2): the query box says what the current mode does.
 LIBRARY_RAG_SEARCH_PLACEHOLDER = "Words to find in Library sources"
 LIBRARY_RAG_ANSWER_PLACEHOLDER = "Ask a question about Library sources"
@@ -1334,8 +1344,9 @@ def library_rag_results_body_children(state: LibraryRagPanelState) -> list[Widge
                         classes="library-canvas-action",
                         compact=True,
                         tooltip=(
-                            "Switches to RAG Answer and keeps your question. "
-                            "Nothing is sent until you press Run."
+                            LIBRARY_RAG_ASK_AS_ANSWER_TOOLTIP
+                            if state.query_state.answer_provider_ready
+                            else LIBRARY_RAG_ASK_AS_ANSWER_NO_PROVIDER_TOOLTIP
                         ),
                     )
                 )

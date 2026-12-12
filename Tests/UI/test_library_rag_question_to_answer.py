@@ -23,6 +23,9 @@ from textual.pilot import _get_mouse_message_arguments
 from textual.widgets import Button, Input, Static
 
 from Tests.UI.app_factory import _build_test_app
+from Tests.UI.test_library_rag_history_keyboard import (
+    _assert_landing_shows_mode_toggle_through_run,
+)
 from Tests.UI.test_library_rag_result_focus import _assert_painted
 from Tests.UI.test_library_shell import (
     LibraryProductionCSSHarness,
@@ -117,6 +120,10 @@ async def _search_the_question(host, pilot, *, focus_ask: bool = True):
     await _wait_for_library_rag_query_ready(screen, pilot, QUESTION)
     field.focus()
     await pilot.pause()
+    # Fix round 1 (review Minor 2): Search mode's Enter chip is unchanged.
+    # (The tuple, not the paint: a focused text box paints the footer's
+    # typing form.)
+    assert ("enter", "run search") in screen._library_footer_shortcuts_for_current_state()
     await pilot.press("enter")
     await _until(
         pilot,
@@ -179,9 +186,19 @@ async def test_ask_as_rag_answer_switches_mode_keeps_question_and_calls_nothing(
         # (`preserve_same_id_focus_after_recompose`); the mode toggle is
         # never visited.
         assert [w for w in writes if w] == ["library-rag-run-query"], writes
+        # Fix round 1 (review Minor 2): Enter on Run asks a paid model, and
+        # the footer says so.
+        assert (
+            "enter",
+            "ask gpt-4.1-mini",
+        ) in screen._library_footer_shortcuts_for_current_state()
+        assert "enter ask gpt-4.1-mini" in _painted(screen)
         _assert_painted(screen, run)
+        _assert_painted(screen, field)
         _assert_painted(screen, screen.query_one("#library-rag-query-quiet-line"))
         assert PAID_LINE in _painted(screen)
+        # Fix round 1 (review Minor 1): "✓ RAG Answer" stays in view.
+        _assert_landing_shows_mode_toggle_through_run(screen)
         # AC#2: the placeholder names what each mode does.
         assert placeholder_before == "Words to find in Library sources"
         assert field.placeholder == "Ask a question about Library sources"
@@ -232,8 +249,14 @@ async def test_ask_as_rag_answer_by_mouse_lands_on_run_and_calls_nothing(monkeyp
             "library-rag-ask-as-answer",
             "library-rag-run-query",
         ], writes
+        assert (
+            "enter",
+            "ask gpt-4.1-mini",
+        ) in screen._library_footer_shortcuts_for_current_state()
         _assert_painted(screen, run)
+        _assert_painted(screen, field)
         assert PAID_LINE in _painted(screen)
+        _assert_landing_shows_mode_toggle_through_run(screen)
         # Non-vacuity: the user's own Run is what spends.
         await pilot.press("enter")
         await _until(pilot, lambda: len(answers) == 1, "Run never reached the provider")
@@ -308,6 +331,14 @@ async def test_ask_as_rag_answer_without_a_provider_lands_on_the_query_and_says_
     )
     async with host.run_test(size=(160, 45)) as pilot:
         screen, _ = await _search_the_question(host, pilot)
+        # Fix round 1 (review Minor 3): the offer promises no send it
+        # cannot make.
+        assert screen.query_one("#library-rag-ask-as-answer", Button).tooltip == (
+            "Switches to RAG Answer and keeps your question. "
+            "RAG Answer needs a provider first."
+        )
+        # Fix round 1 (review Minor 5): every focus write, not the end state.
+        writes = _record_focus_writes(monkeypatch, screen)
         await pilot.press("enter")
         await _until(
             pilot,
@@ -317,7 +348,12 @@ async def test_ask_as_rag_answer_without_a_provider_lands_on_the_query_and_says_
         )
         await _settle(screen, pilot)
         assert answers == [] and len(service.calls) == 1
+        # The blank write is the panel's same-id preserve blurring the
+        # removed offer; the landing's one write is the query box's.
+        assert [w for w in writes if w] == ["library-rag-query-input"], writes
         assert screen.query_one("#library-rag-run-query", Button).disabled
         callout = screen.query_one("#library-rag-query-blocked-callout", Static)
         _assert_painted(screen, callout)
         assert str(callout.render()) == LIBRARY_RAG_NO_PROVIDER_BLOCKED_REASON
+        _assert_landing_shows_mode_toggle_through_run(screen)
+        assert ("enter", "ask") in screen._library_footer_shortcuts_for_current_state()

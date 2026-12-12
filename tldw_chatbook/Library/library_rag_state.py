@@ -18,6 +18,7 @@ from types import MappingProxyType
 from typing import Any, Mapping, Sequence
 
 from loguru import logger
+from rich.cells import cell_len
 from rich.markup import escape as escape_markup
 
 from tldw_chatbook.Library.ingest_analysis import (
@@ -35,6 +36,7 @@ from tldw_chatbook.Library.library_rag_score_kinds import (
     normalize_library_rag_score_kind as _normalize_score_kind,
 )
 from tldw_chatbook.Utils.input_validation import (
+    escape_markup as escape_every_bracket,
     sanitize_string,
     validate_number_range,
     validate_text_input,
@@ -432,6 +434,36 @@ def library_rag_answer_target_label(provider: str, model: str | None = None) -> 
     """
     model_text = (model or "").strip() or "its default model"
     return f"{provider} · {model_text}"
+
+
+#: TASK-34000.34 L-13 fix round 1 (review Minor 2): the widest Enter chip the
+#: query box or Run may paint. It is the width of the widest Enter chip the
+#: Search/RAG footer already paints ("toggle Conversations"), so naming the
+#: model never makes the footer evict a chip it keeps today.
+LIBRARY_RAG_ENTER_CHIP_MAX_CELLS = 20
+
+
+def library_rag_enter_label(mode: str, model: str = "") -> str:
+    """Return the footer's Enter chip for the query box and Run (fix round 1).
+
+    Enter there runs a free keyword Search in Search mode, but asks a paid
+    model in RAG Answer, where "run search" understated the one action that
+    spends. RAG Answer names the model when the chip has room.
+
+    Args:
+        mode: The current Search/RAG mode.
+        model: The model Run would ask, or `""` when none can be named.
+
+    Returns:
+        "run search", "ask <model>" (markup-escaped for the footer's Static)
+        or "ask".
+    """
+    if _normalize_mode(mode) == "search":
+        return "run search"
+    model_text = (model or "").strip()
+    if model_text and cell_len(f"ask {model_text}") <= LIBRARY_RAG_ENTER_CHIP_MAX_CELLS:
+        return f"ask {escape_every_bracket(model_text)}"
+    return "ask"
 
 
 def library_rag_paid_mode_notice(provider: str, model: str | None = None) -> str:
@@ -1260,10 +1292,38 @@ _QUESTION_LEAD_WORDS: frozenset[str] = frozenset(
     }
 )
 
+#: TASK-34000.34 L-13 fix round 1 (review Minor 6): the two `n't` openers
+#: whose stem is not their auxiliary. Every other `n't` form drops the suffix
+#: (isn't -> is, doesn't -> does) and every `'s` form drops it (what's ->
+#: what), so "What's the effect of ..." reads as the question it is.
+_QUESTION_LEAD_IRREGULAR: Mapping[str, str] = MappingProxyType(
+    {"can't": "can", "won't": "will"}
+)
+
 #: TASK-34000.34 L-13 (AC#1): the line a question-shaped Search miss gets.
 LIBRARY_RAG_SEARCH_QUESTION_HINT = (
     "Search matches every word as typed, so a question rarely matches."
 )
+
+
+def _question_lead_word(word: str) -> str:
+    """Reduce a contracted opener to the word it opens with (fix round 1).
+
+    Args:
+        word: The query's first word, lower-cased and stripped of an
+            opening quote or bracket.
+
+    Returns:
+        "what" for "what's", "is" for "isn't", "can" for "can't"; any other
+        word unchanged.
+    """
+    word = word.replace("’", "'")
+    if word in _QUESTION_LEAD_IRREGULAR:
+        return _QUESTION_LEAD_IRREGULAR[word]
+    for suffix in ("n't", "'s"):
+        if word.endswith(suffix):
+            return word[: -len(suffix)]
+    return word
 
 
 def library_rag_query_looks_like_question(query: str) -> bool:
@@ -1271,8 +1331,9 @@ def library_rag_query_looks_like_question(query: str) -> bool:
 
     True when the text ends with "?", or when it has at least three words
     and the first is a question word (`_QUESTION_LEAD_WORDS`, compared
-    case-insensitively after stripping an opening quote or bracket). Three
-    words keeps a bare keyword like "which notes" a keyword search.
+    case-insensitively after stripping an opening quote or bracket, with a
+    contracted opener such as "what's" or "isn't" reduced to its word).
+    Three words keeps a bare keyword like "which notes" a keyword search.
 
     Args:
         query: The submitted query (plain, already sanitized text).
@@ -1286,7 +1347,7 @@ def library_rag_query_looks_like_question(query: str) -> bool:
     if text.rstrip("\"'”’)]").endswith("?"):
         return True
     words = text.split(" ")
-    first = words[0].lower().lstrip("\"'“‘([")
+    first = _question_lead_word(words[0].lower().lstrip("\"'“‘(["))
     return len(words) >= 3 and first in _QUESTION_LEAD_WORDS
 
 
@@ -1397,6 +1458,15 @@ class LibraryRagQueryState:
     #: whenever a blocker the fill cannot clear keeps Run disabled (pre-flight
     #: D7; coordinator ruling 3) -- there the row's fill copy names no model.
     answer_target: str = ""
+    #: TASK-34000.34 L-13 fix round 1 (review Minor 3): whether RAG Answer
+    #: has a ready provider, in EITHER mode. Search mode's "Ask as RAG
+    #: Answer" offer reads it, so its tooltip never promises a send that a
+    #: missing provider would block.
+    answer_provider_ready: bool = False
+    #: TASK-34000.34 L-13 fix round 1 (review Minor 2): the footer's Enter
+    #: chip on the query box and Run (`library_rag_enter_label`). It names the
+    #: model under `answer_target`'s rule, so typing never makes it stale.
+    enter_label: str = "run search"
 
     @property
     def blocked_is_empty_query(self) -> bool:
@@ -1598,6 +1668,14 @@ class LibraryRagQueryState:
         # Same condition, by construction (TASK-34000.21): the model rides
         # with the provider or not at all.
         ready_answer_model = normalized_provider_model if ready_answer_provider else ""
+        # TASK-34000.34 L-27: only the query text may still hold Run back.
+        answer_target_open = (
+            normalized_mode == "rag"
+            and provider_ready
+            and has_source_scope
+            and dependencies_ready
+            and index_ready
+        )
         return cls(
             query=normalized_query,
             mode=normalized_mode,
@@ -1618,12 +1696,13 @@ class LibraryRagQueryState:
                 library_rag_answer_target_label(
                     normalized_provider_name, normalized_provider_model
                 )
-                if normalized_mode == "rag"
-                and provider_ready
-                and has_source_scope
-                and dependencies_ready
-                and index_ready
+                if answer_target_open
                 else ""
+            ),
+            answer_provider_ready=provider_ready,
+            enter_label=library_rag_enter_label(
+                normalized_mode,
+                normalized_provider_model if answer_target_open else "",
             ),
         )
 
