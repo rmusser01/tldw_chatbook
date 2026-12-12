@@ -16850,7 +16850,40 @@ SnapshotViewModal {
     border: none;
     background: $ds-focus-bg;
     color: $ds-focus-fg;
+    text-style: bold underline reverse;
+}
+
+#lab-pane-switch, #lab-model-actions {
+    height: $ds-size-1;
+    background: $ds-surface-panel;
+}
+
+#lab-pane-switch Button, #lab-model-actions Button {
+    width: auto;
+    height: $ds-size-1;
+    min-width: $ds-size-0;
+    padding: $ds-space-0 $ds-space-1;
+    border: none;
+}
+
+#lab-pane-switch Button.is-active {
     text-style: bold underline;
+}
+
+#lab-pane-switch Button:focus, #lab-model-actions Button:focus {
+    background: $ds-focus-bg;
+    color: $ds-focus-fg;
+    text-style: bold reverse;
+}
+
+#lab-workbench.lab-compact #lab-rail,
+#lab-workbench.lab-compact #lab-inspector {
+    width: $ds-width-full;
+    max-width: $ds-width-full;
+}
+
+#lab-workbench.lab-compact .console-rail-header {
+    display: none;
 }
 
 #lab-mode-strip .lab-mode-chip:focus,
@@ -17332,6 +17365,25 @@ RemoteView.-narrow #remote-variant-sort {
 
 .speech-split-stacked .speech-axis-grid {
     grid-size: 1;
+}
+
+.speech-action-grid .speech-axis-grid {
+    grid-size: 2;
+    margin-bottom: $ds-space-0;
+}
+
+.speech-action-grid #speech-playground-actions {
+    layout: grid;
+    grid-size: 3;
+    grid-rows: $ds-size-1;
+    grid-gutter: $ds-space-0 $ds-space-1;
+    height: $ds-size-2;
+    min-height: $ds-size-2;
+    margin-top: $ds-space-0;
+}
+
+.speech-action-grid .speech-input {
+    margin-top: $ds-space-0;
 }
 
 #speech-result-actions {

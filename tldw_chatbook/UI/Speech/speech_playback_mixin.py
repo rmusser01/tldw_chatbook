@@ -19,14 +19,18 @@ from __future__ import annotations
 
 import asyncio
 import math
+from dataclasses import dataclass
 from numbers import Real
 from pathlib import Path
 from typing import Any, Callable, Optional
 import unicodedata
 
 from loguru import logger
+from textual.app import ComposeResult
+from textual.containers import Horizontal, Vertical
 from textual.css.query import NoMatches
 from textual.worker import WorkerCancelled, WorkerError
+from textual.screen import ModalScreen
 from textual.widgets import Button, RichLog, Static, TextArea
 
 from tldw_chatbook.Third_Party.textual_fspicker import Filters
@@ -50,6 +54,43 @@ EXAMPLE_TEXTS = [
 ]
 
 _PROVENANCE_FIELD_MAX_CHARACTERS = 80
+
+
+@dataclass(repr=False, slots=True)
+class SpeechDraft:
+    """Private, in-memory editor snapshot for the app's pinned profile."""
+
+    text: str
+    selection: tuple[tuple[int, int], tuple[int, int]]
+    scroll_x: float
+    scroll_y: float
+
+
+class ReplaceTakeModal(ModalScreen[str]):
+    """Ask before replacing the only session result."""
+
+    AUTO_FOCUS = "#take-cancel"
+    BINDINGS = [("escape", "cancel", "Cancel")]
+
+    def compose(self) -> ComposeResult:
+        with Vertical(classes="settings-rag-profile-modal"):
+            yield Static("Replace unsaved take?", classes="destination-section")
+            yield Static(
+                "A successful generation replaces this temporary take. "
+                "Save a copy first or replace it. After saving, press Generate again.",
+                classes="settings-detail-row",
+            )
+            with Horizontal(classes="settings-action-row"):
+                yield Button("Cancel", id="take-cancel")
+                yield Button("Save take", id="take-save", variant="primary")
+                yield Button("Replace", id="take-replace", variant="warning")
+
+    def action_cancel(self) -> None:
+        self.dismiss("take-cancel")
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        event.stop()
+        self.dismiss(event.button.id)
 
 
 def _safe_provenance_field(value: object, fallback: str) -> str:
@@ -896,9 +937,15 @@ class SpeechPlaybackMixin:
             context="audio_export",
         )
 
+        artifact = self.current_audio_artifact
+
         def handle_export(path: Optional[str]) -> None:
             try:
-                self._handle_audio_export(path, source_path=original_path)
+                if (
+                    self._handle_audio_export(path, source_path=original_path)
+                    and artifact is not None
+                ):
+                    self.app._speech_exported_operation = artifact.operation_id
             finally:
                 release_artifact()
 
@@ -913,12 +960,12 @@ class SpeechPlaybackMixin:
         path: Optional[str],
         *,
         source_path: Path | None = None,
-    ) -> None:
+    ) -> bool:
         """Handle audio file export"""
         if source_path is None:
             source_path = self._current_generated_audio_path()
         if not path or source_path is None:
-            return
+            return False
 
         try:
             import shutil
@@ -949,10 +996,12 @@ class SpeechPlaybackMixin:
             # Copy the file
             shutil.copy2(source_path, dest_path)
             self.app.notify(f"Audio exported to: {dest_path.name}", severity="success")
+            return True
 
         except Exception as e:
             logger.error(f"Failed to export audio: {e}")
             self.app.notify(f"Export failed: {str(e)}", severity="error")
+            return False
 
     def _select_reference_audio(self) -> None:
         """Select reference audio file for voice cloning"""
@@ -1042,16 +1091,24 @@ class SpeechPlaybackMixin:
         import random
 
         text_area = self.query_one("#tts-text-input", TextArea)
-        text_area.text = random.choice(self.example_texts)
+        text_area.history.checkpoint()
+        text_area.insert(
+            random.choice(self.example_texts), maintain_selection_offset=False
+        )
+        text_area.history.checkpoint()
         text_area.focus()
         self.app.notify("Sample text inserted", severity="information")
 
     def _clear_text(self) -> None:
         """Clear the text input"""
         text_area = self.query_one("#tts-text-input", TextArea)
+        text_area.history.checkpoint()
         text_area.clear()
+        text_area.history.checkpoint()
         text_area.focus()
-        self.app.notify("Text cleared", severity="information")
+        self.app.notify(
+            "Text cleared · Undo in the editor to restore", severity="information"
+        )
 
     def action_random_text(self) -> None:
         """Insert sample text from the keyboard shortcut."""
@@ -1221,6 +1278,7 @@ class SpeechPlaybackMixin:
         stopping = self._file_output.stop()
         if self._autoplay_intent:
             self._autoplay_intent[1].cancel()
+        self.remember_script()
         try:
             invalidate_profile_mount = getattr(
                 self,
@@ -1253,3 +1311,14 @@ class SpeechPlaybackMixin:
             logger.debug("Playground cleanup completed")
         except Exception as e:
             logger.error(f"Error during Playground cleanup: {e}")
+
+    def remember_script(self) -> None:
+        """Capture the draft before removal, outside navigable or serialized state."""
+        editor = getattr(self, "_script_editor", None)
+        if (
+            editor is not None
+            and getattr(self.app, "_speech_editor_owner", None) is self._editor_token
+        ):
+            self.app._speech_script = SpeechDraft(
+                editor.text, editor.selection, editor.scroll_x, editor.scroll_y
+            )

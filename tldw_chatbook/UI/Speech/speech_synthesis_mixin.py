@@ -397,7 +397,9 @@ class SpeechSynthesisMixin:
         """Check if a voice value is valid (not a separator)."""
         return bool(voice) and not str(voice).startswith("_separator")
 
-    def _generate_tts(self, *, clone_action: bool = False) -> None:
+    def _generate_tts(
+        self, *, clone_action: bool = False, replace_operation: str | None = None
+    ) -> None:
         """Generate TTS audio"""
         if self._generation_operation_id is not None:
             self.app.notify(
@@ -448,6 +450,29 @@ class SpeechSynthesisMixin:
         if readiness_error is not None:
             self._sync_generate_enabled()
             self.app.notify(readiness_error, severity="warning")
+            return
+        artifact = getattr(self, "current_audio_artifact", None)
+        if (
+            artifact is not None
+            and artifact.operation_id != replace_operation
+            and artifact.operation_id
+            != getattr(self.app, "_speech_exported_operation", None)
+        ):
+            from .speech_playback_mixin import ReplaceTakeModal
+
+            def decide(choice: str | None) -> None:
+                # A stale decision cannot authorize replacement of a newer take.
+                if not self.is_attached or self.current_audio_artifact is not artifact:
+                    return
+                if choice == "take-save":
+                    self._export_audio()
+                elif choice == "take-replace":
+                    self._generate_tts(
+                        clone_action=clone_action,
+                        replace_operation=artifact.operation_id,
+                    )
+
+            self.app.push_screen(ReplaceTakeModal(), decide)
             return
         if preset is not None and self._profile_effective_availability == "unverified":
             self.app.notify(

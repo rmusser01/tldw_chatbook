@@ -860,7 +860,7 @@ class BenchEditor(Vertical):
             # real name.
             label: Any = f"(deleted target {target_id}) — unresolvable"
         else:
-            base = f"{model['name']} ({model['provider']}) — {status_text}"
+            base = f"{model['name']} ({model['provider']}) · {model['model_id']} — {status_text}"
             try:
                 prefix, system_prompt = model_steering(model)
             except ValueError:
@@ -1011,7 +1011,7 @@ class BenchEditor(Vertical):
                 id=steering_id,
             ),
             Button(
-                "+ New target",
+                "Add prompt variant",
                 id="evals-bench-create-target",
                 classes="console-action-secondary",
             ),

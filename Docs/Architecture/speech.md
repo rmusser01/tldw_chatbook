@@ -247,6 +247,13 @@ ADR-011/031/150/161).
 ## Foreground Speech Recognition capture
 
 The Speech Lab's `ImprovedDictationWindow` owns its lazy dictation service.
+Before Start, `confirm_capture_route` checks the displayed provider, language
+and local-only policy against the idle service (ADR-403). Auto resolves to an
+installed local engine. Remote Whisper requires an explicit selection, standard
+mode and the configured remote opt-in. Changing the route retires the recorder
+and abandons queued audio, leaving the last displayed transcript available.
+Another Start is required. This verifies routing, not model quality or availability
+of every model file, and cannot retract audio already dispatched.
 Its idempotent `cleanup()` revokes transcript, state, error and command callbacks
 before invoking the existing nonjoining `abandon()` for active or failed-start
 processing. STTS view replacement invokes this cleanup seam; direct removal and

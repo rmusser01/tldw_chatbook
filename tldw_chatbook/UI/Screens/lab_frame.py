@@ -21,6 +21,7 @@ from loguru import logger
 from textual import on
 from textual.app import ComposeResult
 from textual.binding import Binding
+from textual.events import Resize
 from textual.containers import Horizontal
 from textual.css.query import QueryError
 from textual.widget import Widget
@@ -37,6 +38,10 @@ from ..Navigation.base_app_screen import BaseAppScreen
 from ..Workbench.workbench_state import WorkbenchHeaderState
 from ..Workbench.workbench_widgets import DestinationHeader
 from .lab_mode_strip import LAB_MODE_CHIP_IDS, LabModeStrip
+
+_LAB_PANES = ("lab-rail", "lab-body", "lab-inspector")
+_COMPACT_COLUMNS = 105
+_COMPACT_ROWS = 30
 
 if TYPE_CHECKING:
     from tldw_chatbook.app import TldwCli
@@ -135,6 +140,9 @@ class LabScreen(BaseAppScreen):
         """
         super().__init__(app_instance, screen_name, **kwargs)
         self.rail_layout: LabRailLayout = load_rail_layout(self.LAB_FIRST_RUN_RAILS)
+        self.lab_compact = False
+        self._lab_pane = "lab-body"
+        self._lab_focus: dict[str, str] = {}
         #: Ids this screen has already warned about missing, so a 2-second
         #: refresh timer logs a stale/unknown chip or row once rather than
         #: forever.
@@ -270,6 +278,12 @@ class LabScreen(BaseAppScreen):
                 )
 
         yield LabModeStrip(active_route=self.screen_name, id="lab-mode-strip")
+        with Horizontal(id="lab-pane-switch"):
+            for pane, label in zip(
+                _LAB_PANES, ("Catalog", "Task", "Inspector"), strict=True
+            ):
+                yield Button(label, id=f"show-{pane}", compact=True)
+        yield from self.compose_lab_actions()
 
         # The mode class lets a mode size its own rail: label length is a
         # per-mode property, and Speech's emoji rows need more cells than
@@ -280,6 +294,145 @@ class LabScreen(BaseAppScreen):
             classes=f"lab-mode-{self.screen_name}",
         )
         yield workbench
+
+    def compose_lab_actions(self) -> ComposeResult:
+        """Supply any mode-specific actions that must remain reachable."""
+        return iter(())
+
+    def _focused_lab_pane(self) -> str | None:
+        focused = self.focused
+        if focused is None:
+            return None
+        for widget in focused.ancestors_with_self:
+            if widget.id in _LAB_PANES:
+                if focused.id and not focused.id.endswith("-collapse"):
+                    self._lab_focus[widget.id] = focused.id
+                return widget.id
+        return None
+
+    def _layout_lab_panes(self) -> None:
+        """Project narrow geometry without changing the user's wide layout."""
+        workbench = self.query_one(LabWorkbench)
+        workbench.set_class(self.lab_compact, "lab-compact")
+        self.query_one("#lab-pane-switch").display = self.lab_compact
+        if not self.lab_compact:
+            workbench.apply_rail_layout(self.rail_layout)
+            workbench.query_one("#lab-body").display = True
+            return
+        for handle in ("lab-rail-handle", "lab-inspector-handle"):
+            workbench.query_one(f"#{handle}").display = False
+        for pane in _LAB_PANES:
+            selected = pane == self._lab_pane
+            workbench.query_one(f"#{pane}").display = selected
+            self.query_one(f"#show-{pane}").set_class(selected, "is-active")
+
+    @on(Resize)
+    def _lab_resized(self, event: Resize) -> None:
+        compact = (
+            event.size.width < _COMPACT_COLUMNS or event.size.height < _COMPACT_ROWS
+        )
+        if not self.query(LabWorkbench):
+            return
+        if compact == self.lab_compact:
+            if self.focused is not None:
+                self.focused.scroll_visible(animate=False)
+            return
+        current = self._focused_lab_pane()
+        switching = (getattr(self.focused, "id", None) or "").startswith("show-lab-")
+        self.lab_compact = compact
+        self._lab_pane = current or (self._lab_pane if switching else "lab-body")
+        self._layout_lab_panes()
+        if switching or (current and not self.query_one(f"#{current}").display):
+            pane = self._lab_pane
+            self._show_lab_pane(
+                pane if self.query_one(f"#{pane}").display else "lab-body"
+            )
+        elif self.focused is not None:
+            self.focused.scroll_visible(animate=False)
+
+    def _focus_lab_pane(self, pane: str) -> None:
+        if (
+            not self.is_mounted
+            or self.app.screen is not self
+            or not self.query(LabWorkbench)
+        ):
+            return
+        region = self.query_one(f"#{pane}")
+        if not region.display:
+            return
+        choices = [
+            item
+            for item in self.focus_chain
+            if region in item.ancestors and not (item.id or "").endswith("-collapse")
+        ]
+        previous = self._lab_focus.get(pane)
+        target = next(
+            (item for item in choices if previous and item.id == previous), None
+        )
+        if target is None:
+            target = next(
+                (item for item in choices if item.has_class("is-active")), None
+            )
+        if target is None:
+            target = next(
+                (item for item in choices if item.id), choices[0] if choices else None
+            )
+        if target is None:
+            if region.focusable:
+                target = region
+            elif self.lab_compact:
+                target = self.query_one(f"#show-{pane}")
+            else:
+                # The task's controls may still be mounting. Never focus
+                # an invisible compact switch in the wide workbench.
+                target = self.query_one("#lab-mode-strip .is-active")
+        if target.focusable:
+            target.focus()
+            target.scroll_visible(animate=False)
+
+    def _show_lab_pane(self, pane: str) -> None:
+        self._focused_lab_pane()
+        self._lab_pane = pane
+        if self.lab_compact:
+            self._layout_lab_panes()
+        self.call_after_refresh(self._focus_lab_pane, pane)
+
+    @on(Button.Pressed, "#lab-pane-switch Button")
+    def _choose_lab_pane(self, event: Button.Pressed) -> None:
+        event.stop()
+        self._show_lab_pane(str(event.button.id).removeprefix("show-"))
+
+    def show_lab_task(self) -> None:
+        """Return from compact navigation to the selected task."""
+        if self.lab_compact:
+            self._show_lab_pane("lab-body")
+
+    def action_focus_next_workbench_pane(self) -> None:
+        """Cycle available regions without consuming a screen-level key."""
+        current = self._focused_lab_pane()
+        if self.lab_compact:
+            current = current or self._lab_pane
+        panes = [
+            pane
+            for pane in _LAB_PANES
+            if self.lab_compact
+            or (
+                (region := self.query_one(f"#{pane}")).display
+                and (
+                    region.focusable
+                    or any(region in item.ancestors for item in self.focus_chain)
+                )
+            )
+        ]
+        if not panes:
+            self.notify("No task controls available. Open Catalog to choose a task.")
+            return
+        if len(panes) == 1:
+            self.notify(
+                "Only the task is open. Expand Catalog or Inspector for more panes."
+            )
+        index = panes.index(current) + 1 if current in panes else 0
+        self._show_lab_pane(panes[index % len(panes)])
 
     def _lab_footer_registration(self) -> tuple[str, tuple]:
         """Return the (source, shortcuts) this frame registers on mount.
@@ -304,6 +457,7 @@ class LabScreen(BaseAppScreen):
         super call would run it twice (see ``_lab_footer_registration``).
         """
         self._populate_regions()
+        self._layout_lab_panes()
         self.call_after_refresh(self._mount_lab_body)
         source, shortcuts = self._lab_footer_registration()
         self.register_footer_shortcuts(source=source, shortcuts=shortcuts)
@@ -344,7 +498,7 @@ class LabScreen(BaseAppScreen):
         ``self._footer_shortcut_registration`` on every recompose.
         """
         await super().recompose()
-        if not self.is_mounted:
+        if not self.is_mounted or not self.query(LabWorkbench):
             # The screen was torn down during the teardown/remount above
             # (e.g. the user navigated away mid-recompose) -- normal race,
             # nothing left to populate.
@@ -355,6 +509,7 @@ class LabScreen(BaseAppScreen):
         self._last_rendered.clear()
         self._last_header_state = None
         self._populate_regions()
+        self._layout_lab_panes()
         self.call_after_refresh(self._mount_lab_body)
 
     def action_lab_mode_focus(self, delta: int) -> None:
@@ -428,7 +583,7 @@ class LabScreen(BaseAppScreen):
             QueryError: If ``#lab-body`` is missing while the screen is
                 still mounted.
         """
-        if not self.is_mounted:
+        if not self.is_mounted or not self.is_attached:
             return
         body = self.build_lab_body()
         if body is not None:
@@ -441,6 +596,13 @@ class LabScreen(BaseAppScreen):
                 )
                 raise
         self.on_lab_body_ready()
+        self.call_after_refresh(self._focus_lab_entry)
+
+    def _focus_lab_entry(self) -> None:
+        if not self.is_mounted or self.app.screen is not self:
+            return
+        if self.focused is None or self.focused.id == "nav-home":
+            self._focus_lab_pane(self._lab_pane)
 
     # -- status ----------------------------------------------------------
 
@@ -547,6 +709,9 @@ class LabScreen(BaseAppScreen):
         Args:
             rail: ``LAB_RAIL_LEFT`` or ``LAB_RAIL_INSPECTOR``.
         """
+        if self.lab_compact:
+            self.show_lab_task()
+            return
         self.rail_layout = self.rail_layout.toggle(rail)
         save_rail_layout(self.rail_layout)
         try:

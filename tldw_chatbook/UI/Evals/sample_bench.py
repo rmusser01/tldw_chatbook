@@ -45,6 +45,7 @@ import os
 import uuid
 from dataclasses import dataclass
 from typing import Any, Callable, Mapping, Optional
+from hashlib import sha256
 from urllib.parse import urlparse, urlunparse
 
 from loguru import logger
@@ -509,6 +510,160 @@ class SampleBenchResult:
     run_group_id: str
 
 
+def safe_route(app_config: Optional[Mapping[str, Any]]) -> str:
+    """Identify the accepted llama.cpp destination without storing a URL path."""
+    try:
+        url = configured_llama_cpp_url(app_config)
+        if not url:
+            return "unknown route · check Settings"
+        parsed = urlparse(url)
+        port = f":{parsed.port}" if parsed.port else ""
+    except ValueError:
+        return "unknown route · check Settings"
+    host = parsed.hostname
+    if not host:
+        return "unknown route · check Settings"
+    if ":" in host:
+        host = f"[{host}]"
+    path = parsed.path.rstrip("/")
+    suffix = f" /…#{sha256(path.encode()).hexdigest()[:12]}" if path else ""
+    return f"{parsed.scheme}://{host}{port}{suffix}"
+
+
+@dataclass(frozen=True)
+class ExecutionReview:
+    """Read-only word run preview. The digest binds approval to the inputs."""
+
+    text: str
+    digest: str
+    duplicate: bool = False
+    requires_choice: bool = False
+    confirm_label: str = "Run bench"
+
+
+def execution_review(
+    view_model: EvalsViewModel, app_config: Mapping[str, Any], task_id: str = ""
+) -> ExecutionReview:
+    """Resolve the exact saved targets, steering and previous route without writes."""
+    db = view_model.db
+    if db is None:
+        raise RuntimeError("The evaluation service is unavailable.")
+    route = safe_route(app_config)
+    if not task_id:
+        row = resolve_sample_target(view_model, app_config, create=False)
+        model = (
+            row["model_id"]
+            if row
+            else configured_llama_cpp_model_id(app_config) or "default"
+        )
+        prefix, system = model_steering(row) if row else (None, None)
+        targets = [
+            Target(
+                id=row["id"] if row else "",
+                name=row["name"] if row else "Sample",
+                provider="llama_cpp",
+                model_id=model,
+                prefix=prefix,
+                system_prompt=system,
+            )
+        ]
+        inputs = SAMPLE_SNIPPETS
+        previous = None
+        heading = "Creates a dataset and bench. Sends sample text and any steering."
+    else:
+        config = load_bench(db, task_id)
+        targets = _resolve_targets(db, config)
+        inputs = _load_snippets(db, config.dataset_id)
+        runs = db.list_runs(task_id=task_id, limit=1)
+        previous = (
+            ((runs[0]["config_overrides"] or {}).get("snapshot") or {})
+            if runs
+            else None
+        )
+        heading = f"Saved bench · {config.prompt_mode} · sends snippets and steering."
+    lines = [
+        heading,
+        f"llama.cpp · {route}",
+        f"{len(inputs) * len(targets)} cells + preflight · cost and duration unknown",
+    ]
+    ids = [target.model_id for target in targets]
+    unknown = any(not model or model == "default" for model in ids)
+    duplicate = len(ids) != len(set(ids))
+    signatures = []
+    variants: dict[tuple[str | None, str | None], int] = {}
+    for target in targets:
+        steering = "none"
+        if target.prefix:
+            steering = "prefix added"
+        elif target.system_prompt:
+            steering = "system prompt added"
+        if steering != "none":
+            key = (target.prefix, target.system_prompt)
+            # Distinguish different steering without exposing prompt contents.
+            number = variants.setdefault(key, len(variants) + 1)
+            steering += f" (variant {number})"
+        label = (
+            target.model_id
+            if target.model_id != "default"
+            else "default (model unknown)"
+        )
+        lines.append(f"{target.name} · {label} · steering {steering}")
+        signatures.append(
+            (target.id, target.model_id, target.prefix, target.system_prompt)
+        )
+    confirm_label = "Run bench" if task_id else "Create & run sample"
+    if duplicate:
+        lines.append(
+            "Repeated model ID on one route. This does not prove a model difference."
+        )
+        if any(
+            len({entry[2:] for entry in signatures if entry[1] == model}) > 1
+            for model in set(ids)
+        ):
+            confirm_label = "Compare prompts"
+        else:
+            confirm_label = "Repeat deliberately"
+    if unknown:
+        lines.append("Server selects the model. Verify its identity before comparing.")
+    changed = []
+    if previous is not None:
+        old_route = previous.get("route_identity")
+        if not old_route:
+            changed.append("previous route unknown")
+        elif old_route != route:
+            changed.append("route changed")
+        prior = [
+            (t.get("id"), t.get("model_id"), t.get("prefix"), t.get("system_prompt"))
+            for t in previous.get("targets", [])
+        ]
+        if prior != signatures:
+            changed.append("target IDs, model or steering changed")
+        if previous.get("prompt_mode") != config.prompt_mode:
+            changed.append("prompt mode changed")
+        if previous.get("top_k") != config.top_k or previous.get("probes") != list(
+            config.probes
+        ):
+            changed.append("top-K or probes changed")
+        if [s.get("text_hash") for s in previous.get("snippets", [])] != [
+            s.text_hash for s in inputs
+        ]:
+            changed.append("snippet content changed")
+        lines.append(
+            "Since last run · "
+            + (", ".join(changed) or "same recorded settings and text")
+        )
+    digest = sha256(
+        repr((route, targets, inputs, config if task_id else None)).encode()
+    ).hexdigest()
+    return ExecutionReview(
+        "\n".join(lines),
+        digest,
+        duplicate,
+        not task_id or len(ids) > 1 or unknown or bool(changed),
+        confirm_label,
+    )
+
+
 def _default_client_factory(
     app_config: Optional[Mapping[str, Any]],
 ) -> Callable[[Target], CaptureClientLike]:
@@ -676,7 +831,7 @@ async def create_and_run_sample_bench(
     snippets = [
         Snippet(id=s["id"], text=s["text"], group=s["group"]) for s in snippet_dicts
     ]
-    runner = WordBenchRunner(db, factory)
+    runner = WordBenchRunner(db, factory, route_identity=safe_route(app_config))
     try:
         outcome = await runner.run(
             config,
@@ -903,7 +1058,7 @@ async def run_existing_bench(
         snippets = _load_snippets(db, config.dataset_id)
 
         factory = client_factory or _default_client_factory(app_config)
-        runner = WordBenchRunner(db, factory)
+        runner = WordBenchRunner(db, factory, route_identity=safe_route(app_config))
         outcome = await runner.run(
             config,
             targets,

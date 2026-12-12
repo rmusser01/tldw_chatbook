@@ -159,9 +159,15 @@ def test_oversize_body_warns_in_report():
 
     gen, jud = _targets()
     chat = _Chat()
-    report = asyncio.run(SkillEvalRunner(chat).run(
-        replace(_subject(), body="y" * 9001), _config(SkillEvalDepth.QUICK),
-        generator=gen, judge=jud, builtin_tool_names=frozenset({"fs_read"})))
+    report = asyncio.run(
+        SkillEvalRunner(chat).run(
+            replace(_subject(), body="y" * 9001),
+            _config(SkillEvalDepth.STANDARD),
+            generator=gen,
+            judge=jud,
+            builtin_tool_names=frozenset({"fs_read"}),
+        )
+    )
     assert any("body truncated to 8000 chars" in w for w in report.warnings)
 
 
