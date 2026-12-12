@@ -140,13 +140,9 @@ async def _hub(tmp_path, monkeypatch, focus_selector: str | None) -> str | None:
 async def test_f1_closing_over_the_unfocused_hub_lands_its_arrival_action(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The hub lands where Esc from Ingest does, and it holds past the sync.
-
-    Before the r11n fix the resume's evidence sync looked the landing's own
-    action up in the rail only and moved focus to the rail's Import row.
-    """
+    """A bare expanded landing starts in Browse and holds past the sync."""
     landed = await _hub(tmp_path, monkeypatch, None)
-    assert landed == "library-hub-action-import", landed
+    assert landed == "library-row-browse-media", landed
 
 
 async def test_f1_closing_over_a_focused_hub_action_keeps_that_action(
@@ -551,7 +547,7 @@ async def test_every_route_entry_selector_resolves_on_its_route(
 #: route that declares one must land it; only a route that declares none
 #: may land its own rail row (the safe fallback, where Enter re-selects it).
 _DECLARED_ENTRY = {
-    "": ("library-hub-action-import",),
+    "": ("library-row-browse-media",),
     "browse-media": (
         "library-media-empty-import",
         "library-media-type-filter",
@@ -597,7 +593,7 @@ _DECLARED_ENTRY = {
 #: which moves the selection inside Library: the hub's and Media's empty-page
 #: Import open Ingest, Create ▸ Blank note opens the new note on Notes.
 _ENTER_MOVES_TO = {
-    "": {"ingest-import-media"},
+    "": {"browse-media"},
     "browse-media": {"ingest-import-media"},
     "create-note": {"browse-notes"},
 }
@@ -749,7 +745,7 @@ async def _walk_routes(tmp_path, monkeypatch, group: int) -> list[str]:
                 if not in_content:
                     misses.append(f"{name}: {widget_id!r} is outside Library")
                     continue
-                if in_rail and not own_row:
+                if in_rail and not own_row and not (not row and _declares(row, widget_id)):
                     misses.append(f"{name}: {widget_id!r} is rail chrome")
                     continue
                 landed = _declares(row, widget_id) or grip

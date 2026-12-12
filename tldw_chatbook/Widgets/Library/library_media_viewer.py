@@ -58,7 +58,7 @@ MEDIA_TAKE_NOTE_EXTERNAL_REASON = "Notes beside server items need server support
 #: on screen contradicting the recovery callout beside it. A failure that
 #: retained rows, or one that only hit the type facets, keeps the ordinary
 #: copy -- those rows are still painted and still pressable.
-READER_EMPTY_COPY = "Select a media item to read it here."
+READER_EMPTY_COPY = "Press Enter on a media row to read it here."
 READER_EMPTY_FAILED_COPY = "Nothing loaded — the list could not be loaded."
 
 #: task-31635 (critique #5 item 13): a non-Markdown text item simply dropped

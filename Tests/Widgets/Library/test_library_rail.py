@@ -724,6 +724,7 @@ async def test_search_rag_query_input_gets_the_same_click_select_all_fix():
     assert SelectAllOnFocusingClickInput is RailBase
 
 
+@pytest.mark.bootstrap_profile
 async def test_a_collections_count_failure_never_evicts_the_db_sizes_row(
     widget_pilot,
 ) -> None:

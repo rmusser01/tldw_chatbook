@@ -3065,7 +3065,35 @@ async def test_first_visit_explains_what_can_be_imported():
 
     assert "folder" in first and "URL" in first
     assert "PDF documents" in first and "e-books" in first
-    assert "searchable" in second
+    assert "Media" in second
+    assert "semantic search" in second
+    assert "analysis" in second
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", [IngestJobState.DONE, IngestJobState.QUEUED])
+async def test_queue_explains_completion_once_only_after_storage(status):
+    jobs = tuple(
+        LibraryIngestJob(
+            job_id=f"ingest-job-{index}",
+            source_path=f"/tmp/report-{index}.txt",
+            state=status,
+        )
+        for index in (1, 2)
+    )
+    state = build_library_ingest_state(jobs, form=_default_form())
+    async with _QueuePanelHost(state).run_test(size=(80, 24)) as pilot:
+        hints = pilot.app.query("#library-ingest-ready")
+        if status == IngestJobState.QUEUED:
+            assert not hints
+            return
+        assert len(hints) == 1
+        painted = "\n".join(
+            line.text for line in pilot.app.screen._compositor.render_strips()
+        )
+        assert "Saved in Media" in painted
+        assert "semantic search" in painted
+        assert "analysis" in painted
 
 
 @pytest.mark.asyncio

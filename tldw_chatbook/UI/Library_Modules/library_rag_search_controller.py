@@ -469,10 +469,9 @@ class LibraryRagSearchController:
                 would_block`` -- used by ``_stage_library_rag_result_in_
                 console`` to decide whether to show the pre-navigation
                 Console-locked notice.
-            open_library_item_by_id: ``LibraryScreen._open_library_item_by_
-                id`` -- used by ``_open_library_rag_result_by_index`` to
-                jump an evidence "Open" action straight to its detail
-                surface.
+            open_library_item_by_id: ``LibraryScreen._open_evidence_source``
+                routes through the shared detail opener and remembers the
+                initiating evidence card for this visit.
             safe_text: ``LibraryScreen._safe_text`` -- used by ``_load_
                 library_search_history``/``handle_library_search_
                 submitted`` to sanitize history entries/the submitted
@@ -1182,6 +1181,8 @@ class LibraryRagSearchController:
             row.open_source_type,
             record_id,
             display_name=row.title,
+            evidence_index=index,
+            evidence_id=row.result_id,
         )
 
     def _focused_library_rag_result_card_index(self) -> int | None:
@@ -1319,7 +1320,7 @@ class LibraryRagSearchController:
                     query=panel_state.query_state.query,
                 ),
                 status="staged",
-                recovery="Review citations before sending.",
+                recovery="Evidence staged. Review the chat and citations before sending.",
                 action_label="Review evidence in Console",
             )
         except Exception:
@@ -1989,6 +1990,9 @@ class LibraryRagSearchController:
         to add.
         """
         results_container = self.query_one("#library-rag-results", Vertical)
+        self.query_one(
+            "#library-search-rag-panel", LibrarySearchRagPanel
+        ).sync_evidence_jump(panel_state)
         self.query_one("#library-rag-results-heading", Static).update(
             results_heading_text(panel_state)
         )

@@ -933,10 +933,11 @@ def test_panel_state_searching_status_overrides_run_action_only_when_reached() -
     searching_blocked = LibraryRagPanelState.from_values(
         source_counts={"notes": 0},
         query="Find policy evidence",
+        mode="search",
         retrieval_status="searching",
     )
     assert searching_blocked.retrieval_status == "blocked"
-    assert searching_blocked.query_state.run_action.label == "Run"
+    assert searching_blocked.query_state.run_action.label == "Search words"
     assert searching_blocked.query_state.run_action.enabled is False
 
 
@@ -969,7 +970,7 @@ def test_panel_state_answering_status_overrides_run_action_only_when_reached() -
         retrieval_status="answering",
     )
     assert answering_blocked.retrieval_status == "blocked"
-    assert answering_blocked.query_state.run_action.label == "Run"
+    assert answering_blocked.query_state.run_action.label == "Ask with sources"
     assert answering_blocked.query_state.run_action.enabled is False
 
 
