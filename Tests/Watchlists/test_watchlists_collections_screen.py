@@ -1959,6 +1959,35 @@ async def test_unread_counts_follow_a_status_write_slower_than_their_debounce(
 
 
 @pytest.mark.asyncio
+async def test_a_refused_read_mark_still_brings_the_unread_count_up_to_date():
+    """TASK-46220: a write is refused when the backend already holds another
+    status than the row shows, and then the rail's count is behind as well."""
+    app = _build_test_app()
+    db = app.watchlist_bundle_service._db
+    source_id = db.add_subscription(
+        name="Two windows", type="rss", source="https://two.example/f"
+    )
+    item_id = _seed_item(db, source_id, "Ignored elsewhere")
+    host = DestinationHarness(app, "watchlists_collections")
+    async with host.run_test(size=(180, 50)) as pilot:
+        screen = host.screen_stack[-1]
+        await _initial_snapshot_after_mount(screen, pilot)
+        pane = screen.query_one("#watchlists-items-pane", ArticleListPane)
+        await _wait_for_items(pilot, pane)
+
+        def unread() -> int | None:
+            return screen._tree_source_counts.get(source_id, {}).get("unread", 0)
+
+        assert await _wait_until(pilot, lambda: unread() == 1)
+        # Another window ignores the article; this one still lists it as new.
+        db.mark_item_status(item_id, "ignored")
+        pane.select_item_by_id(str(pane.items[0]["id"]))
+
+        assert await _wait_until(pilot, lambda: unread() == 0)
+        assert db.get_item_status(item_id) == "ignored", "the open must not write"
+
+
+@pytest.mark.asyncio
 async def test_a_run_of_opened_items_costs_one_count_reload():
     """TASK-46220 AC #2: each write re-arms one timer, so a `j` `j` `j` walk
     still reloads the rail's counts once, after the last write."""

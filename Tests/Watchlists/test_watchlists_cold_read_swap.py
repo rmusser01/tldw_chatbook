@@ -44,7 +44,6 @@ from tldw_chatbook.UI.Screens.watchlists_collections_screen import (
     WatchlistsCollectionsScreen,
 )
 from tldw_chatbook.UI.Watchlists_Modules.artifacts_pane import ArtifactsPane
-from tldw_chatbook.UI.Watchlists_Modules.centre_status import WatchlistsCentreStatus
 from tldw_chatbook.UI.Watchlists_Modules.content_pane import ContentPane
 from tldw_chatbook.UI.Watchlists_Modules.notifications_pane import NotificationsPane
 from tldw_chatbook.UI.Watchlists_Modules.overview_pane import OverviewPane
@@ -52,6 +51,9 @@ from tldw_chatbook.UI.Watchlists_Modules.region_layout import Region, RegionLayo
 from tldw_chatbook.UI.Watchlists_Modules.rules_pane import RulesPane
 from tldw_chatbook.UI.Watchlists_Modules.runs_pane import RunsPane
 from tldw_chatbook.UI.Watchlists_Modules.sources_pane import SourcesPane
+from tldw_chatbook.UI.Watchlists_Modules.watchlists_tab_strip import (
+    WatchlistsCentreStatus,
+)
 from tldw_chatbook.UI.Watchlists_Modules.watchlists_workbench import (
     WatchlistsWorkbench,
 )

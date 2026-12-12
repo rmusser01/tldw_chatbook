@@ -1,13 +1,12 @@
 """Tests for the Watchlists sources pane."""
 
-import time
 
 import pytest
 from rich.style import Style
 from textual.app import App, ComposeResult
 from textual.widgets import Button, DataTable, Input, Select, Static, Switch, TextArea
 
-from Tests.Watchlists.waits import wait_until as _wait_until
+from Tests.Watchlists.waits import until as _until, wait_until as _wait_until
 
 from tldw_chatbook.DB.Subscriptions_DB import SubscriptionsDB
 from tldw_chatbook.Subscriptions import LocalWatchlistsService
@@ -221,15 +220,6 @@ async def _open_page_create_form(pilot, app) -> SourcesPane:
     return pane
 
 
-async def _until(pilot, predicate, what: str, *, timeout: float = 20.0) -> None:
-    """Pause until ``predicate()`` holds, or fail naming ``what``."""
-    deadline = time.monotonic() + timeout
-    while not predicate():
-        if time.monotonic() >= deadline:
-            raise AssertionError(f"timed out waiting for {what}")
-        await pilot.pause(0.02)
-
-
 async def _until_form(pilot, pane) -> None:
     """Wait for the create form New opens.
 
@@ -386,8 +376,7 @@ async def test_create_is_refused_when_a_noise_line_is_not_valid_css(tmp_path):
         await pilot.pause()
 
         pane.query_one("#sources-create-submit", Button).press()
-        for _ in range(20):
-            await pilot.pause()
+        await _until(pilot, lambda: toasts, "the refusal")
 
         assert app.create_error is None, app.create_error
         assert not app.created_sources, (

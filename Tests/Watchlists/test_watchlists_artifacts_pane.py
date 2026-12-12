@@ -52,7 +52,7 @@ from Tests.UI.test_destination_visual_parity_correction import (
     _visual_destination_harness,
 )
 from Tests.UI.app_factory import _build_test_app
-from Tests.Watchlists.waits import wait_until as _wait_until
+from Tests.Watchlists.waits import until as _until, wait_until as _wait_until
 from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
 from tldw_chatbook.Subscriptions import briefing_cast, briefing_service
 from tldw_chatbook.Subscriptions import (
@@ -208,20 +208,6 @@ async def _settle_workers(host) -> None:
     still = sorted(w.name or repr(w) for w in host.workers if not w.is_finished)
     if still:
         raise AssertionError(f"workers kept restarting: {still}")
-
-
-async def _until(pilot, predicate, what: str, *, timeout: float = 20.0) -> None:
-    """Pause until ``predicate()`` holds, or fail naming ``what``.
-
-    A button press reaches the screen a message hop or two later, and Play
-    runs on a worker, so one ``pilot.pause()`` is not enough under load
-    (TASK-45545). Same 20 s bound as the ``_press_*`` helpers.
-    """
-    deadline = time.monotonic() + timeout
-    while not predicate():
-        if time.monotonic() >= deadline:
-            raise AssertionError(f"timed out waiting for {what}")
-        await pilot.pause(0.02)
 
 
 @asynccontextmanager
@@ -3627,7 +3613,7 @@ async def test_keyboard_browsing_the_citations_table_does_not_activate_a_row(
     async with _open_artifacts(app, watchlist_id, visual=True) as (
         screen,
         pilot,
-        _host,
+        host,
     ):
         await _press_generate(screen, pilot, app, watchlist_id)
         # Settle the `BriefingSelected` reload cascade -- see the comment on
@@ -3648,12 +3634,11 @@ async def test_keyboard_browsing_the_citations_table_does_not_activate_a_row(
 
         notes_before = app.notify.call_count
         await pilot.press("down")
-        for _ in range(30):
-            await pilot.pause()
-
-        assert table.cursor_row == 1, (
+        assert await _wait_until(pilot, lambda: table.cursor_row == 1), (
             "the cursor must still move -- browsing itself is not blocked"
         )
+        await _settle_workers(host)
+        await pilot.pause()
         assert screen.active_section == "artifacts", (
             "arrow-key browsing of the citations table must not switch sections"
         )

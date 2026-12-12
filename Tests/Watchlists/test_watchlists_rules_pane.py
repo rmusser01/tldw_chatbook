@@ -1,11 +1,11 @@
 """Tests for the Watchlists alert rules pane."""
 
-import time
 
 import pytest
 from textual.app import App, ComposeResult
 from textual.widgets import Button, DataTable, Input, Select, Static, Switch
 
+from Tests.Watchlists.waits import until as _until
 from tldw_chatbook.UI.Watchlists_Modules.rules_pane import (
     RefreshRulesRequested,
     RuleFormVisibilityChanged,
@@ -13,19 +13,6 @@ from tldw_chatbook.UI.Watchlists_Modules.rules_pane import (
     RulesPane,
     SaveRuleRequested,
 )
-
-
-async def _until(pilot, predicate, what: str, *, timeout: float = 20.0) -> None:
-    """Pause until ``predicate()`` holds, or fail naming ``what``.
-
-    A press reaches the pane a message hop later and the form mounts on a
-    recompose after that, so one pause is not enough under load (TASK-45545).
-    """
-    deadline = time.monotonic() + timeout
-    while not predicate():
-        if time.monotonic() >= deadline:
-            raise AssertionError(f"timed out waiting for {what}")
-        await pilot.pause(0.02)
 
 
 async def _until_form(pilot, pane) -> None:

@@ -579,9 +579,9 @@ class WatchlistsWorkbench(Vertical):
         if self._header is None:
             return
         replacement = self._header()
-        await self._replace_header(replacement)
+        await self.replace_header(replacement)
 
-    async def _replace_header(self, replacement: Widget) -> None:
+    async def replace_header(self, replacement: Widget) -> None:
         """Commit one already-built header replacement."""
         try:
             stale = self.query_one("#wl-centre-status")

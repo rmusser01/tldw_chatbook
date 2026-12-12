@@ -1169,8 +1169,8 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-08, PR #4039 (bde492dccb, parked citation query key + failure
     # clear): +28 -> 14,311, exact measurement.
     # 2026-12-12 (TASK-46020): #4143 had taken it to 14,385; the centre header
-    # moved to UI/Watchlists_Modules/centre_status.py.
-    "tldw_chatbook/UI/Screens/watchlists_collections_screen.py": 14237,
+    # moved to UI/Watchlists_Modules/watchlists_tab_strip.py.
+    "tldw_chatbook/UI/Screens/watchlists_collections_screen.py": 14200,
     # TASK-33921: 10,854 on dev 2026-10-03 (over by 450); the Voice step moved
     # to UI/Wizards/first_run_voice_step.py. TASK-34100.1: every other step
     # moved to its own module (9,866 -> 3,149), then the busy line and the

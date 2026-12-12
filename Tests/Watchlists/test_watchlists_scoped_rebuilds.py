@@ -689,12 +689,9 @@ async def test_clicking_a_tab_leaves_focus_on_that_tab_so_z_stays_refused():
     the rail AND persisted the collapse to config. Pre-task, the whole-screen
     recompose left focus at `None` and `z` was refused.
 
-    Re-focusing the rebuilt tab restores the refusal by the honest route:
-    focus is inside `#wl-centre-status`, so `_focus_in_centre_header` is set,
-    which is what `action_toggle_region` already consults. (`focused_region`
-    may still read LEFT_RAIL from the instant Textual re-homed focus -- that
-    stale value is precisely what `_focus_in_centre_header` exists to
-    neutralise, per task-1344.)
+    The tab strip now outlives the swap (TASK-46020), so focus stays on the
+    clicked tab, and `action_toggle_region` acts only on the focused widget's
+    own region: the strip is in none.
     """
     app = _build_test_app()
     watchlist_id = _seed(app)
@@ -708,10 +705,6 @@ async def test_clicking_a_tab_leaves_focus_on_that_tab_so_z_stays_refused():
             f"focus must stay on the tab the user clicked, not be re-homed by "
             f"Textual: {focused!r}"
         )
-        assert screen._focus_in_centre_header is True, (
-            "focus in the centre header is what makes z/Z refuse"
-        )
-
         before = screen.region_layout
         await pilot.press("z")
         await _settle(pilot, host)
@@ -2621,6 +2614,31 @@ async def test_a_tab_press_made_during_a_section_swap_lands(monkeypatch):
         assert _active_tabs(screen) == ["wl-tab-runs"]
 
 
+async def test_a_swap_whose_header_cannot_be_built_leaves_the_old_view_whole(
+    monkeypatch,
+):
+    """TASK-46020: the markers are built before any DOM work, so a raise while
+    building them keeps the old section, its pane, its tab mark and its line."""
+    app = _build_test_app()
+    watchlist_id = _seed(app)
+    async with _open(app, watchlist_id, section="sources") as (screen, pilot, host):
+        pane = screen.query_one("#watchlists-sources-pane")
+        assert await wait_until(pilot, lambda: screen.query("#wc-watchlists-summary"))
+        summary = screen.query_one("#wc-watchlists-summary")
+
+        def _boom(_section):
+            raise RuntimeError("marker build failed")
+
+        monkeypatch.setattr(screen, "_centre_status_markers", _boom)
+        screen.active_section = "runs"
+        assert await wait_until(pilot, lambda: screen.active_section == "sources")
+
+        assert screen.query_one("#watchlists-sources-pane") is pane
+        assert not screen.query("#watchlists-runs-pane")
+        assert screen.query_one("#wc-watchlists-summary") is summary
+        assert _active_tabs(screen) == ["wl-tab-sources"]
+
+
 async def test_every_section_swap_marks_its_own_tab_and_only_it():
     """TASK-46020 AC #2: the strip outlives the swap, so its mark must move."""
     app = _build_test_app()
@@ -2660,10 +2678,50 @@ async def test_the_all_scope_summary_names_no_count_until_the_tree_has_loaded():
             assert await wait_until(pilot, lambda: _summary(screen))
             assert screen.tree_scope == TreeScope(kind="all"), "precondition"
             assert _summary(screen) == "Local Watchlists snapshot: All sources"
+            assert screen._wc_attach_state()[0] is True, (
+                "Stage must wait too: it would send Console 'Sources: 0'"
+            )
         finally:
             release.set()
         await wait_until(pilot, lambda: "(" in _summary(screen))
         assert _summary(screen) == "Local Watchlists snapshot: All sources (1 source)"
+        assert screen._wc_attach_state()[0] is False
+        if not screen.query("#wc-attach-to-console"):
+            screen.action_toggle_right_rail()
+        assert await wait_until(
+            pilot,
+            lambda: (
+                [b.disabled for b in screen.query("#wc-attach-to-console")] == [False]
+            ),
+        ), "the tree load must bring the mounted Stage button up to date"
+
+
+async def test_a_failed_first_tree_load_still_names_no_count(monkeypatch):
+    """TASK-46050: rows that could not be read are not zero sources either."""
+    app = _build_test_app()
+    _seed(app)
+
+    def _unreadable():
+        raise RuntimeError("source rows unavailable")
+
+    monkeypatch.setattr(
+        app.watchlist_bundle_service, "list_all_source_rows", _unreadable
+    )
+    host = DestinationHarness(app, "watchlists_collections")
+    async with host.run_test(size=(180, 50)) as pilot:
+        screen = host.screen_stack[-1]
+        assert await wait_until(
+            pilot,
+            lambda: (
+                "all_sources" in screen._tree_snapshot_failures
+                and screen.query("#wc-watchlists-summary")
+            ),
+        )
+        await _settle(pilot, host)
+        assert _static_text(screen.query_one("#wc-watchlists-summary")) == (
+            "Local Watchlists snapshot: All sources"
+        )
+        assert screen._wc_attach_state()[0] is True
 
 
 async def test_a_header_refresh_that_cannot_build_its_markers_keeps_the_old_ones(

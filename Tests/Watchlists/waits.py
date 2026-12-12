@@ -26,3 +26,8 @@ async def wait_until(pilot, predicate: Callable[[], object]) -> bool:
         if time.monotonic() >= deadline:
             return False
         await asyncio.sleep(0.02)
+
+
+async def until(pilot, predicate: Callable[[], object], what: str) -> None:
+    """``wait_until``, failing the test by name when it does not happen."""
+    assert await wait_until(pilot, predicate), f"timed out waiting for {what}"

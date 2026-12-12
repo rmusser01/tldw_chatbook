@@ -2598,6 +2598,7 @@ def test_backup_binding_suites_run_on_dev_pushes_only_and_are_never_required() -
     )
     assert not job.get("continue-on-error", False)
     assert job["runs-on"] == owner["runs-on"] == "ubuntu-latest"
+    assert all(not step.get("continue-on-error", False) for step in job["steps"])
     assert "strategy" not in job
     assert len(job["steps"]) == 6
     assert job["steps"][:2] == owner["steps"][:2]

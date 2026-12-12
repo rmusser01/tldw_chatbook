@@ -3117,14 +3117,13 @@ async def test_z_with_focus_in_the_centre_header_does_not_toggle_a_stale_region(
         assert screen.focused_region == Region.LEFT_RAIL, (
             "precondition: focused_region names a REAL prior focus"
         )
-        assert not screen._focus_in_centre_header
         before = screen.region_layout
 
-        screen.query_one("#wl-tab-runs").focus()
+        tab = screen.query_one("#wl-tab-runs")
+        tab.focus()
         await pilot.pause()
-        assert screen._focus_in_centre_header, (
-            "precondition: the tab strip must be recognized as the centre header"
-        )
+        assert screen.focused is tab, "precondition: focus is in the tab strip"
+        assert screen.focused_region == Region.LEFT_RAIL, "precondition: stale"
 
         await pilot.press("z")
         await pilot.pause(0.2)
@@ -3138,18 +3137,16 @@ async def test_z_with_focus_in_the_centre_header_does_not_toggle_a_stale_region(
 
 
 @pytest.mark.asyncio
-async def test_the_tab_strip_is_recognized_as_the_centre_header_on_the_read_tab_too():
+async def test_focusing_the_tab_strip_on_read_leaves_the_focused_region_alone():
     """TASK-2312: before this task, the Read ("items") tab was the ONE
     section where the tab strip did NOT live in `#wl-centre-status` -- it
     was mounted INSIDE FEEDS's own bordered body instead, so focusing it
     there matched `on_descendant_focus`'s `wl-region-`/`wl-header-` prefix
-    check first and set `focused_region = FEEDS`, never reaching the
-    header-tracking branch at all. No prior test exercised that
+    check first and set `focused_region = FEEDS`. No prior test exercised that
     combination (focus in the Items-tab tab strip) in either direction, so
     this pins the corrected, now-uniform behaviour: focusing the tab strip
-    on Read sets `_focus_in_centre_header`, exactly like every other
-    section, and leaves `focused_region` at whatever it was before (a
-    stale FEEDS reference must not be manufactured by this focus move)."""
+    on Read leaves `focused_region` at whatever it was before (a stale FEEDS
+    reference must not be manufactured by this focus move)."""
     app = _build_test_app()
     host = DestinationHarness(app, "watchlists_collections")
     async with host.run_test(size=(180, 50)) as pilot:
@@ -3163,15 +3160,11 @@ async def test_the_tab_strip_is_recognized_as_the_centre_header_on_the_read_tab_
         assert screen.focused_region == Region.LEFT_RAIL, (
             "precondition: focused_region names a REAL prior focus"
         )
-        assert not screen._focus_in_centre_header
-
-        screen.query_one("#wl-tab-runs").focus()
+        tab = screen.query_one("#wl-tab-runs")
+        tab.focus()
         await pilot.pause()
 
-        assert screen._focus_in_centre_header, (
-            "the tab strip must be recognized as the centre header on the "
-            "Read tab too, not just every other section"
-        )
+        assert screen.focused is tab, "precondition: focus is in the tab strip"
         assert screen.focused_region == Region.LEFT_RAIL, (
             "focus moving into the header must not silently reassign "
             "focused_region to FEEDS (the region the tab strip used to "
@@ -3195,11 +3188,10 @@ async def test_capital_z_in_the_header_activates_article_focus_only_effectively(
         )
         preferred_before = screen.region_layout
 
-        screen.query_one("#wl-tab-runs").focus()
+        tab = screen.query_one("#wl-tab-runs")
+        tab.focus()
         await pilot.pause()
-        assert screen._focus_in_centre_header, (
-            "precondition: the tab strip must be recognized as the centre header"
-        )
+        assert screen.focused is tab, "precondition: focus is in the tab strip"
 
         await pilot.press("Z")
         await pilot.pause(0.2)
@@ -3210,41 +3202,6 @@ async def test_capital_z_in_the_header_activates_article_focus_only_effectively(
         assert not screen.query("#wl-region-items")
         for region in (Region.LEFT_RAIL, Region.ITEMS, Region.RIGHT_RAIL):
             assert screen._effective_region_layout.is_collapsed(region)
-
-
-@pytest.mark.asyncio
-async def test_focus_leaving_the_header_for_a_non_region_widget_clears_the_flag():
-    """Re-review follow-up (task-1344): the `_focus_in_centre_header` sentinel
-    must be True ONLY while focus is genuinely in the status header. Focus
-    that moves from the header to a widget in NEITHER zone (here the
-    top-level backend picker `#watchlists-backend-select`, a sibling of the
-    workbench) has to clear the flag -- `on_descendant_focus`'s ancestor walk
-    otherwise falls off the top without touching it, leaving a stale `True`
-    that a later `z`/`Z` would wrongly consult. Reds without the explicit
-    else-reset: the flag stays True after focus leaves the header.
-    """
-    app = _build_test_app()
-    host = DestinationHarness(app, "watchlists_collections")
-    async with host.run_test(size=(180, 50)) as pilot:
-        await pilot.pause(0.2)
-        screen = host.screen_stack[-1]
-
-        screen.active_section = "runs"
-        await pilot.pause(0.2)
-
-        screen.query_one("#wl-tab-runs").focus()
-        await pilot.pause()
-        assert screen._focus_in_centre_header, "precondition: focus is in the header"
-
-        # `#watchlists-backend-select` sits in `#watchlists-header-bar`, a
-        # top-level bar outside both `wl-region-*`/`wl-header-*` and the
-        # status header -- the exact "neither zone" case.
-        screen.query_one("#watchlists-backend-select").focus()
-        await pilot.pause()
-        assert not screen._focus_in_centre_header, (
-            "focus outside the status header must clear the sentinel; a stale "
-            "True would wrongly refuse a later z/Z"
-        )
 
 
 # --- TASK-2200: background loaders patch in place, never recompose the screen -

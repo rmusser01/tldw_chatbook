@@ -149,10 +149,6 @@ from ..Watchlists_Modules.artifacts_pane import (
     cadence_scope_phrase,
 )
 from ..Watchlists_Modules.briefing_preset_modal import BriefingPresetModal
-from ..Watchlists_Modules.centre_status import (
-    WatchlistsCentreStatus,
-    snapshot_markers,
-)
 from ..Watchlists_Modules.content_pane import (
     ContentPane,
     OpenInBrowserRequested,
@@ -260,7 +256,8 @@ from ..Watchlists_Modules.watchlists_backend_controller import (
 from ..Watchlists_Modules.watchlists_console_handoff import WatchlistsConsoleHandoff
 from ..Watchlists_Modules.watchlists_tab_strip import (
     SectionSelected,
-    WatchlistsTabStrip,
+    WatchlistsCentreStatus,
+    snapshot_markers,
 )
 from ..Watchlists_Modules.watchlists_workbench import (
     RegionLayoutApplied,
@@ -758,10 +755,6 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         self._wc_lookup_error: str | None = None
         self._wc_lookup_recovery_state: DestinationRecoveryState | None = None
         self._wc_loaded = False
-        # Whether focus currently sits in the centre header/tab strip
-        # (`#wl-centre-status`), outside every region/grip wrapper. See
-        # `on_descendant_focus` and `action_toggle_region`.
-        self._focus_in_centre_header = False
         self._pending_open_create_form = False
         self._pending_open_import_opml = False
         self._pending_delete_entity: dict[str, Any] | None = None
@@ -1791,6 +1784,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         # single reactive assignment onto whichever pane happens to be
         # mounted, never a rebuild -- an open create form is not even queried.
         self._push_scoped_sources_to_pane()
+        self._push_attach_state()
 
     def _resolve_breadcrumb_labels(self, scope: TreeScope) -> list[str]:
         """Display names for `scope`'s ancestor chain, for the Inspector.
@@ -1860,7 +1854,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         replaces was the destroyer behind TASK-1960.
 
         The snapshot's loading/error/empty/summary marker
-        (`centre_status.snapshot_markers`) is rendered in exactly one
+        (`snapshot_markers`) is rendered in exactly one
         place -- the centre header, mounted on every tab since task-2513 --
         and this rebuilds it. (The Read tab used to have a second, inline
         copy inside the FEEDS region; that region is gone.)
@@ -1880,14 +1874,12 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
             pass
         else:
             summary.update(self._watchlists_state_summary_text())
-        attach_disabled, attach_tooltip = self._wc_attach_state()
-        try:
-            attach = self.query_one("#wc-attach-to-console", Button)
-        except NoMatches:
-            pass
-        else:
-            attach.disabled = attach_disabled
-            attach.tooltip = attach_tooltip
+        self._push_attach_state()
+
+    def _push_attach_state(self) -> None:
+        """Bring the mounted Console attach control up to date."""
+        for attach in self.query("#wc-attach-to-console").results(Button):
+            attach.disabled, attach.tooltip = self._wc_attach_state()
 
     @staticmethod
     def _safe_text(value: Any, fallback: str = "", *, max_length: int = 500) -> str:
@@ -2000,7 +1992,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
 
         The snapshot stays the *health* probe (`_wc_loaded` /
         `_wc_lookup_error` in `_wc_attach_state` and
-        `centre_status.snapshot_markers` are untouched): it is the only
+        `snapshot_markers` are untouched): it is the only
         caller that can distinguish "the service is unavailable" or "policy
         denied" from "there are no rows", which a synchronous local query
         cannot report.
@@ -2008,6 +2000,14 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         if self._local_watchlist_count > 0:
             return True
         return bool(self.scoped_source_rows())
+
+    def _scope_rows_known(self) -> bool:
+        """Whether `scoped_source_rows()` is an answer, not an unloaded cache.
+
+        A watchlist scope queries its rows; every other scope reads the tree's
+        (TASK-46050).
+        """
+        return self._tree_sources_loaded or self.tree_scope.watchlist_id is not None
 
     def _staging_summary_line(self, rows: Sequence[Mapping[str, Any]]) -> Text:
         """The one line the Console-staging block collapses to.
@@ -2031,7 +2031,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
             and the empty cache then read "0 sources" (TASK-46050).
         """
         label = escape_markup(self._tree_scope_label(rows))
-        if not self._tree_sources_loaded and self.tree_scope.watchlist_id is None:
+        if not self._scope_rows_known():
             return Text.from_markup(f"Local Watchlists snapshot: {label}")
         noun = "source" if len(rows) == 1 else "sources"
         return Text.from_markup(
@@ -2092,7 +2092,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
     def _wc_attach_state(self) -> tuple[bool, str]:
         """Whether "Stage Watchlists Context in Console" should be enabled,
         and its tooltip — the same loading/error/empty/populated branching
-        `centre_status.snapshot_markers` uses, split out so
+        `snapshot_markers` uses, split out so
         `compose_content` can get it without constructing (and discarding) a
         pane widget just to read it.
         """
@@ -2109,6 +2109,9 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
                 else "Watchlists services are unavailable; retry Watchlists before staging Console context."
             )
             return True, tooltip
+        if not self._scope_rows_known():
+            # Staging would send "Sources: 0" to Console.
+            return True, "Stage local Watchlists context after the sources load."
         if not self._has_local_wc_context():
             return True, "Stage local Watchlists context once local sources exist."
         return False, "Stage local Watchlists context in Console."
@@ -2542,7 +2545,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         try:
             header = workbench.query_one(WatchlistsCentreStatus)
         except NoMatches:
-            await workbench.refresh_header_content()
+            await workbench.replace_header(WatchlistsCentreStatus(section, markers))
         else:
             await header.show(section, markers)
 
@@ -3738,15 +3741,11 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
     def action_toggle_region(self) -> None:
         """Collapse or expand whichever region currently has focus.
 
-        Silently refused while focus sits in the centre header/tab strip
-        (`_focus_in_centre_header`, task-1344 fix wave, Qodo correctness):
-        `focused_region` there names wherever the user last actually
-        visited, not where they are now, and a rail (LEFT_RAIL/RIGHT_RAIL)
-        is never gated by `_refuse_region_gesture_off_read_tab` below, so
-        without this check a stale
-        `focused_region` pointing at a rail would still collapse -- and
-        persist -- it from a keypress that has no visible relationship to
-        either the rail or the tab strip the user is actually looking at.
+        Read off the focused widget itself, not `focused_region`: in the centre
+        header or the tab strip that still names the last region visited, and
+        a rail is never gated by `_refuse_region_gesture_off_read_tab` below.
+        `z` there would collapse -- and persist -- a rail from a keypress with
+        no visible relationship to it (task-1344). No region, no effect.
         """
         node = self.focused
         region: Region | None = None
@@ -4975,9 +4974,8 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         and `z` was refused by `_refuse_region_gesture_off_read_tab`.
 
         Focusing the active tab restores that refusal by the honest route
-        rather than by accident: focus lands in `#wl-centre-status`, so
-        `on_descendant_focus` sets `_focus_in_centre_header`, which is exactly
-        what `action_toggle_region` already consults.
+        rather than by accident: the tab strip is in no region, and
+        `action_toggle_region` acts only on the focused widget's own region.
 
         Only called when focus was in one of those surfaces
         (`_swap_will_destroy_focus`): a section change driven from elsewhere
@@ -5181,27 +5179,11 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
     def on_descendant_focus(self, event: events.DescendantFocus) -> None:
         """Keep `focused_region` in step with whatever actually holds focus.
 
-        Without this, `z` always collapses whichever region `focused_region`
-        happened to default to, regardless of where the user actually is.
-        Both id prefixes are checked so that focusing a *collapsed* region's
-        header targets that region rather than expanding some other one.
-
-        Also tracks `_focus_in_centre_header` (task-1344 fix wave, Qodo
-        correctness): the centre header/tab strip (`#wl-centre-status`,
-        mounted directly under `#wl-centre` by `_build_centre_status_header`
-        -- see `compose_content`) sits outside every region/grip wrapper on
-        every section including Read (TASK-2312;
-        Read used to mount its own copy of the tab strip INSIDE FEEDS's own
-        `wl-region-feeds` wrapper, so this branch never fired there and
-        focusing the tab strip on Read instead matched the `wl-region-`
-        prefix and set `focused_region = FEEDS`), so neither prefix above
-        ever matches while focus is in it. Without this branch `focused_region` would keep
-        naming whatever region the user last actually visited, silently
-        indistinguishable here from a live selection: a user who tabs into
-        the tab strip and presses `z`/`Z` would act on that stale reference
-        with no visible relationship to where they are.
-        `action_toggle_region` consults `_focus_in_centre_header` to refuse
-        exactly that.
+        Without this, it keeps naming whatever it defaulted to, regardless of
+        where the user actually is. Both id prefixes are checked so that
+        focusing a *collapsed* region's grip names that region. Focus outside
+        every region (the centre header, the backend picker) leaves the last
+        real region in place.
         """
         node = event.widget
         while node is not None:
@@ -5212,33 +5194,11 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
                         self.focused_region = Region(node_id[len(prefix) :])
                     except ValueError:
                         pass
-                    self._focus_in_centre_header = False
                     return
-            if node_id == "wl-centre-status":
-                self._focus_in_centre_header = True
-                return
             node = node.parent
-        # Focus landed in neither zone -- a widget outside both the centre
-        # regions and the status header (e.g. `#watchlists-backend-select`, a
-        # sibling of the workbench). The flag tracks ONLY "focus is in the
-        # status header", so anything else must clear it; leaving a stale
-        # `True` from a prior header focus would wrongly refuse a later
-        # `z`/`Z` (task-1344 fix wave re-review, Qodo-follow-up). `focused_
-        # region` keeps its last real value, as it already did for this case.
-        self._focus_in_centre_header = False
 
     def watch_active_section(self) -> None:
         self._item_detail_generation += 1
-        # A tab switch rebuilds the centre header's markers and the section's
-        # own pane (below), so focus in either is about to be gone, and
-        # nothing guarantees a fresh focus event follows: a stale `True` would
-        # wrongly refuse a legitimate `z`/`Z` on the new tab (task-1344 fix
-        # wave, Qodo correctness). The tab strip survives (TASK-46020), so
-        # focus on a tab fires no new event and has to keep the flag.
-        focused = self.focused
-        self._focus_in_centre_header = focused is not None and any(
-            isinstance(node, WatchlistsTabStrip) for node in focused.ancestors
-        )
         leaving_read_recovery = (
             self.active_section != "items" and self._read_recovery_active
         )
@@ -12675,6 +12635,9 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
                 if intent.gate:
                     allowed = await self._item_status_write_allowed(item_id, intent)
                     if not allowed:
+                        # The backend holds another status than this row
+                        # showed, so the rail's counts may be behind it too.
+                        self._request_tree_counts_refresh()
                         continue
                 await self._update_item_status(
                     item_id,
