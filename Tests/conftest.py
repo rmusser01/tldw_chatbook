@@ -160,6 +160,9 @@ if not _hf_downloads_allowed():
 import asyncio  # noqa: E402
 import gc  # noqa: E402
 import sqlite3  # noqa: E402
+# Teardown helpers run before a test's monkeypatch undo, so they use the
+# real connect even while a test has stubbed sqlite3.connect (TASK-45923).
+_REAL_SQLITE_CONNECT = sqlite3.connect
 import sys  # noqa: E402
 import time  # noqa: E402
 import warnings  # noqa: E402
@@ -1553,7 +1556,7 @@ def _clear_bootstrap_console_receipts() -> None:
             with path.open("rb") as handle:
                 if handle.read(16) != b"SQLite format 3\x00":
                     continue
-            connection = sqlite3.connect(
+            connection = _REAL_SQLITE_CONNECT(
                 f"{path.absolute().as_uri()}?mode=rw", uri=True, timeout=30
             )
         except (OSError, sqlite3.DatabaseError):

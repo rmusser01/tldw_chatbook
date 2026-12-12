@@ -641,6 +641,8 @@ class TestListLibraryConversationsPage:
                 "keyword_total",
                 "keywords_truncated",
                 "archived",
+                # dd8d60c9e8 (archived chat recovery) added the archive time.
+                "archived_at",
                 "workspace_id",
                 "scope_type",
                 "state",

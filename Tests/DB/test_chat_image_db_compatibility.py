@@ -502,8 +502,9 @@ class TestDatabaseMigrationCompatibility:
             """,
                 (convo_id,),
             )
+            # b4e6570dde closes the transaction's cursor on exit; read first.
+            rows = cursor.fetchall()
 
-        rows = cursor.fetchall()
         assert len(rows) == 1
         assert rows[0][3] == "Old style message"
 

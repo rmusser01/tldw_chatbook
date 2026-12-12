@@ -144,6 +144,30 @@ def _active_continuation() -> str:
     return dump_provider_continuation_json(parse_provider_continuation_json(raw))
 
 
+def _seed_raw_message_column(
+    db: CharactersRAGDB, message_id: str, column: str, value: str
+) -> None:
+    """Write one private column straight to storage, as legacy or foreign data.
+
+    c78f641adf's v57 guard refuses a raw UPDATE of a message that has a live
+    semantic revision, and ``add_message`` now always creates one, so the
+    fixture write is authorized for exactly this message and column, as
+    ``Tests/Chat/test_console_thinking_persistence.py`` does.
+    """
+    assert column in {"thinking_blocks_json", "provider_continuation_json"}
+    with db.transaction() as cursor:
+        authorization = db._semantic_mutation_authorization_for_coordinator(
+            cursor.connection
+        )
+        with authorization._authorize(
+            message_id=message_id, operations={"message_update"}
+        ):
+            cursor.execute(
+                f"UPDATE messages SET {column} = ? WHERE id = ?",
+                (value, message_id),
+            )
+
+
 def _schema_version(db: CharactersRAGDB) -> int:
     row = (
         db.get_connection()
@@ -622,11 +646,9 @@ def test_projection_rejects_unsupported_current_thinking_without_mutation(
         }
     )
     assert message_id is not None
-    db.get_connection().execute(
-        "UPDATE messages SET thinking_blocks_json = ? WHERE id = ?",
-        (UNSUPPORTED_THINKING, message_id),
+    _seed_raw_message_column(
+        db, message_id, "thinking_blocks_json", UNSUPPORTED_THINKING
     )
-    db.get_connection().commit()
     before = _raw_message(db, message_id)
 
     with pytest.raises(InputError) as error:
@@ -659,11 +681,9 @@ def test_update_message_rejects_requested_thinking_over_unsupported_current_valu
         }
     )
     assert message_id is not None
-    db.get_connection().execute(
-        "UPDATE messages SET thinking_blocks_json = ? WHERE id = ?",
-        (UNSUPPORTED_THINKING, message_id),
+    _seed_raw_message_column(
+        db, message_id, "thinking_blocks_json", UNSUPPORTED_THINKING
     )
-    db.get_connection().commit()
     before = _raw_message(db, message_id)
 
     with pytest.raises(InputError) as error:
@@ -767,11 +787,7 @@ def test_local_only_writes_stay_out_of_sync_and_tombstones_clear_private_owners(
     )
     assert message_id is not None
     continuation = _active_continuation()
-    db.get_connection().execute(
-        "UPDATE messages SET provider_continuation_json = ? WHERE id = ?",
-        (continuation, message_id),
-    )
-    db.get_connection().commit()
+    _seed_raw_message_column(db, message_id, "provider_continuation_json", continuation)
     db.get_connection().execute("DELETE FROM sync_log")
     db.get_connection().commit()
 
@@ -779,11 +795,22 @@ def test_local_only_writes_stay_out_of_sync_and_tombstones_clear_private_owners(
     assert db.update_message_metadata_local(message_id, '{"local":true}')
     assert _payloads(db, "messages") == []
 
+    retained = _raw_message(db, message_id)
+    assert retained["thinking_blocks_json"] == _thinking()
+    assert retained["provider_continuation_json"] == continuation
     assert db.soft_delete_message(message_id, expected_version=1)
     assert db.get_message_by_id(message_id) is None
     tombstone = _raw_message(db, message_id)
-    assert tombstone["thinking_blocks_json"] is None
-    assert tombstone["provider_continuation_json"] is None
+    assert tombstone["deleted"] == 1
+    # c78f641adf: a soft-delete tombstone is visibility/ownership-only and
+    # keeps the row's semantic bytes, private thinking and continuation
+    # included (Docs/Development/console-semantic-mutation-inventory.md). They
+    # stay out of the live read and out of the content-free delete payload.
+    assert tombstone["thinking_blocks_json"] == retained["thinking_blocks_json"]
+    assert (
+        tombstone["provider_continuation_json"]
+        == retained["provider_continuation_json"]
+    )
     delete_payload = _payloads(db, "messages")[-1]
     assert set(delete_payload) == MESSAGE_DELETE_PAYLOAD_KEYS
     assert re.fullmatch(r"sha256:[0-9a-f]{64}", delete_payload["base_payload_hash"])
@@ -816,11 +843,12 @@ def test_subtree_tombstones_clear_private_generation_owners(
     assert root_id is not None and child_id is not None
     root_continuation = _active_continuation()
     child_continuation = _active_continuation()
-    db.get_connection().executemany(
-        "UPDATE messages SET provider_continuation_json = ? WHERE id = ?",
-        ((root_continuation, root_id), (child_continuation, child_id)),
+    _seed_raw_message_column(
+        db, root_id, "provider_continuation_json", root_continuation
     )
-    db.get_connection().commit()
+    _seed_raw_message_column(
+        db, child_id, "provider_continuation_json", child_continuation
+    )
 
     tombstones = db.soft_delete_message_subtree(root_id, expected_version=1)
 
@@ -828,10 +856,16 @@ def test_subtree_tombstones_clear_private_generation_owners(
     root = _raw_message(db, root_id)
     child = _raw_message(db, child_id)
     assert root["deleted"] == child["deleted"] == 1
-    assert root["thinking_blocks_json"] is None
-    assert child["thinking_blocks_json"] is None
-    assert root["provider_continuation_json"] is None
-    assert child["provider_continuation_json"] is None
+    # c78f641adf: a soft-delete tombstone is visibility/ownership-only and
+    # keeps the row's semantic bytes, private thinking and continuation
+    # included (Docs/Development/console-semantic-mutation-inventory.md). They
+    # stay out of the live read and out of the content-free delete payload.
+    assert root["thinking_blocks_json"] == _thinking("root thought")
+    assert child["thinking_blocks_json"] == _thinking("child thought")
+    assert root["provider_continuation_json"] == root_continuation
+    assert child["provider_continuation_json"] == child_continuation
+    assert db.get_message_by_id(root_id) is None
+    assert db.get_message_by_id(child_id) is None
 
 
 def test_content_edit_tombstones_descendant_private_generation_owners(
@@ -856,11 +890,7 @@ def test_content_edit_tombstones_descendant_private_generation_owners(
     )
     assert root_id is not None and child_id is not None
     continuation = _active_continuation()
-    db.get_connection().execute(
-        "UPDATE messages SET provider_continuation_json = ? WHERE id = ?",
-        (continuation, child_id),
-    )
-    db.get_connection().commit()
+    _seed_raw_message_column(db, child_id, "provider_continuation_json", continuation)
 
     assert db.update_message(
         root_id,
@@ -870,8 +900,13 @@ def test_content_edit_tombstones_descendant_private_generation_owners(
 
     child = _raw_message(db, child_id)
     assert child["deleted"] == 1
-    assert child["thinking_blocks_json"] is None
-    assert child["provider_continuation_json"] is None
+    # c78f641adf: a soft-delete tombstone is visibility/ownership-only and
+    # keeps the row's semantic bytes, private thinking and continuation
+    # included (Docs/Development/console-semantic-mutation-inventory.md). They
+    # stay out of the live read and out of the content-free delete payload.
+    assert child["thinking_blocks_json"] == _thinking("old descendant thought")
+    assert child["provider_continuation_json"] == continuation
+    assert db.get_message_by_id(child_id) is None
 
 
 def test_continuation_discard_tombstone_clears_thinking_in_raw_storage(
