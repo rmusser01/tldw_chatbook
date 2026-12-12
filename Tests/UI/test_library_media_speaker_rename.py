@@ -718,3 +718,49 @@ async def test_legend_rows_are_not_built_while_the_preview_pane_is_hidden(
         await pilot.pause()
         assert spy.reads == 0                                    # transcript never parsed
         assert not app.query("#library-media-speaker-legend")     # ... and no rows mounted
+
+
+def _fts_rowids(db, term):
+    """Rowids the media full-text index itself matches for ``term``."""
+    with db.transaction() as conn:
+        rows = conn.execute(
+            "SELECT rowid FROM media_fts WHERE media_fts MATCH ?", (f'"{term}"',)
+        ).fetchall()
+    return {row[0] for row in rows}
+
+
+@pytest.mark.parametrize("markdown", [False, True], ids=["plain", "markdown"])
+def test_a_renamed_away_speaker_name_stops_matching_search(
+    tmp_media_db, meeting_folder_media_item, markdown
+):
+    """TASK-38615: ``media_fts`` is external-content FTS5, so re-indexing a
+    renamed transcript without the OLD title/content (the values it was last
+    indexed with) left the old speaker name's tokens in the index: a search
+    for a name nobody in the meeting has any more still found the recording."""
+    from tldw_chatbook.Widgets.Library.library_media_canvas import rename_meeting_speaker
+
+    media_id, _folder = meeting_folder_media_item(
+        names={}, segments=[("S1", "hello there")], markdown=markdown
+    )
+    assert rename_meeting_speaker(tmp_media_db, media_id, "S1", "Zanzibarion").ok
+    assert media_id in _fts_rowids(tmp_media_db, "Zanzibarion")
+
+    assert rename_meeting_speaker(tmp_media_db, media_id, "S1", "Quetzalcoatl").ok
+
+    assert "Zanzibarion" not in tmp_media_db.get_media_by_id(media_id)["content"]
+    assert media_id not in _fts_rowids(tmp_media_db, "Zanzibarion")
+    hits, _total = tmp_media_db.search_media_db(search_query="Zanzibarion")
+    assert all(h["id"] != media_id for h in hits)
+
+    assert media_id in _fts_rowids(tmp_media_db, "Quetzalcoatl")
+    hits, _total = tmp_media_db.search_media_db(search_query="Quetzalcoatl")
+    assert any(h["id"] == media_id for h in hits)
+    # Unchanged words and the title still match after the purge.
+    assert media_id in _fts_rowids(tmp_media_db, "hello")
+    assert media_id in _fts_rowids(tmp_media_db, "Meeting")
+    # The index agrees with its content table (``rank = 1``): a purge with
+    # values other than the ones last indexed would fail this check.
+    with tmp_media_db.transaction() as conn:
+        conn.execute(
+            "INSERT INTO media_fts(media_fts, rank) VALUES('integrity-check', 1)"
+        )

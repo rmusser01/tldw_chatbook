@@ -387,7 +387,13 @@ def rename_meeting_speaker(db: Any, media_id: int, cluster_id: str, name: str) -
                 conn, "Media", media_uuid, "update", new_version,
                 {"last_modified": now, "version": new_version, "client_id": client_id, "content": new_content},
             )
-            db._update_fts_media(conn, media_id, row["title"], new_content)
+            # TASK-38615: media_fts is external-content FTS5, so the old tokens
+            # are purged only with the values last indexed. `row` holds them:
+            # the version-checked UPDATE above proved nothing changed since.
+            db._update_fts_media(
+                conn, media_id, row["title"], new_content,
+                old_title=row["title"], old_content=row["content"],
+            )
             _write_meeting_transcript_row(
                 db, conn, media_id, row.get("transcription_model"), new_content, now, client_id,
             )
