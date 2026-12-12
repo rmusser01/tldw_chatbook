@@ -22,6 +22,15 @@ from tldw_chatbook.UI.Screens import library_screen as library_screen_module
 from tldw_chatbook.UI.Screens.library_screen import LibraryScreen
 from tldw_chatbook.state.settings_config_models import SettingsCategoryId
 
+# TASK-34000.34 S0: this file boots the real app through `_build_test_app`,
+# which reads the selected profile's config. Under the per-test sandbox that
+# read raises RecoveryRequired("raw_source_selection_changed") before any
+# test body runs, so the light job (each changed file plus its importers,
+# run whole) would inherit a red. The shared bootstrap profile is the route
+# mounted Library suites take (Tests/UI/test_library_rag_answer_names_model.py);
+# the conftest restores that profile's config after every test (TASK-36478).
+pytestmark = [pytest.mark.bootstrap_profile]
+
 QUERY = "draft [/archive] résumé"
 
 
