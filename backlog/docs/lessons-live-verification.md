@@ -6094,9 +6094,10 @@ as the light set (calculator and date/time) the send carried. The gateway counts
 137 for that set, and also 137 for `find_tools` (listing calculator, date/time,
 ask_user) plus `load_tools`, and 134 for the same pair without ask_user in the
 listing (evidence `setup-wizard-ux-qa/evidence/g22v6-live/63-meter-tool-share-by-set.txt`).
-A temporary log line in the meter's re-plan showed that a session's first send
-was estimated over the bridge's small shared registry, which planned compact
-discovery while the send carried the light set. Separately, a session's second
+A temporary log line in the meter's re-plan showed that the first full send
+since the app started (each check began from a fresh launch) was estimated over
+the bridge's small shared registry, which planned compact discovery while the
+send carried the light set. Separately, a session's second
 send was planned against the unverified 32,000-token "application fallback"
 window (so as 4,096: no tools), even right after the Context view showed
 "8,192 tokens (server metadata)"; a send made without opening the Context view
@@ -6105,11 +6106,15 @@ first did the same. Pinning `[model_capabilities.models."<model>"] context_windo
 
 **What to do.** Never identify a tool set by the meter's tool share: compare
 the request body (`--log-prompts-dir`) and, for the meter, log the re-plan's
-tool names temporarily. A session's first full send is metered over the
-shared registry, an estimate. To check the meter against remembered inputs,
-make the attributed send a session's second. On llama.cpp, open the Context
-view before each attributed send, and pin the model's window when a later send
-must be planned against the verified one; record the pin as a config deviation.
+tool names temporarily. The first full send since the app started (no
+remembered full-send inputs in any session) is metered over the shared
+registry, an estimate; a later session's first full send is metered over the
+most recent session's remembered inputs (`ToolSurfaceMemory.full_inputs`). To
+check the meter against a session's own remembered inputs, make the attributed
+send a session's second. On llama.cpp, open the Context view before each
+attributed send, and pin the model's window when a later send must be planned
+against the verified one; record the pin as a config deviation.
+
 ## A Select constructor choice is not yet its reactive value (TASK-38542)
 
 **2026-11-01.** The new Library type filter recorded `Select.value` before mount as its initial choice. Textual still returned `Select.NULL`; mounting the retained All-types page then emitted a change that superseded the user's pending Mix-ins request. Retain the requested constructor choice itself when distinguishing mount events. The real-DB production-style regression now verifies 22 filtered mix-ins stay on a 20-row first page and a two-row second page.
