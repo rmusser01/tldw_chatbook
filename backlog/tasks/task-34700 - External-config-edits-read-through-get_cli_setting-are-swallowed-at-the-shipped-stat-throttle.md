@@ -12,7 +12,7 @@ labels:
   - bug
 dependencies: []
 priority: medium
-updated_date: '2026-12-12 03:15'
+updated_date: '2026-12-12 05:35'
 ---
 
 ## Description
@@ -73,4 +73,54 @@ In the 2026-11-28 burn-down plan, group g20 (config-read correctness) fixes this
 - **Declined here, filed as TASK-34700.1 (F2).** An external re-read does not move `current_config_identity()`, so views cached on it keep the pre-edit view until an in-app write. This is not a regression: on dev both were stale. Both fixes reach past this group's config-local scope. Advancing `_CONFIG_GENERATION` meets `raw_participants`' `config_directory_generation_changed` refusal, the optimistic generation fences and `_published_runtime_config_snapshot()`. A third identity element breaks `console_spend_projection`'s `before == after == request[2][0]`, which compares it with the 2-tuple `checked_config_identity()`.
 - **Evidence classes (test-F1).** `test_an_in_app_save_is_not_read_back_as_an_external_edit` and `test_reads_that_find_nothing_changed_do_no_more_file_io` pass on dev too. They are no-regression guards backed by mutation, not RED-verified tests: a stale save-path stamp turns the first red, and an extra `os.stat` in `_config_file_posture` turns the second red (`warm_settings=17`). Equal stat counts on both trees are AC#3's proof.
 - **Files:** `tldw_chatbook/config.py` (+25; size row 9,301 -> 9,326, exact), `tldw_chatbook/Backup_Recovery/config_participants.py`, `Tests/test_config_external_edit_in_place.py`, `Tests/UI/test_console_projection_reads_off_loop.py`, `Tests/Architecture/test_module_size_ratchet.py`; new `backlog/tasks/task-34700.1`.
+
+**Review r2 finisher (2026-12-12).** Fixed the two Majors on 302f166b1d: g20-r2-F1 in b27c63c954 and 96f859583d (test), and g20-r2-A in 8a55b7385e. TASK-34100.43 has the Minor. All ACs stay ticked.
+
+- **F1: a broken save crashed the running app.** Because external edits are now re-read, an invalid config.toml saved while the app ran (an editor's autosave half-way through an edit) emptied the config cache. Raw-participant profile selection reads `_CONFIG_CACHE` directly, so every `get_user_data_dir()` raised `RecoveryRequired('config_directory_selection_unavailable')`. Console showed "This screen failed to load", then a Console worker raised and the app exited.
+  - **Fix.** `_load_cli_config_bootstrap(_unlocked)` take `external_edit`, passed by the warm hit's throttled check and by the settings rebuild's TASK-34943 posture check (that check used to force). Such a re-read parses before it gives up the installed config. On `TOMLDecodeError` it refuses, as Diagnostics' Reload refuses an invalid file:
+    - the warm cache stays installed and unchanged;
+    - the failure is recorded once: `get_config_load_failure()`, one error and one corrupt aside;
+    - `_CONFIG_FILE_STAMP` moves to the broken file, so the file is read again only when its stamp next moves.
+  - **What the refused read returns.** It reports `succeeded=False`, so that settings rebuild installs nothing. The next rebuild installs settings from the unchanged config.
+  - **What did not change.** Launch-time and forced failures keep TASK-36511/TASK-38949's cold contract. Any other failure of the re-read (strict decryption, an unexpected error) still leaves config cold. A raised error is rolled back by the guarded `operation()`, as before.
+- **`_CONFIG_LAST_GOOD` removed, with its `_STATE_NAMES` entry.** It served a cold cache after an external edit's failed read, and that read no longer empties the cache. The only cold caches left are:
+  - a launch-time failure, where no good load exists;
+  - a forced failure, which serves the retained config on that read and, through r1's failed-parse short cut, while the file is unchanged.
+
+  A further broken save after a forced failure serves built-in defaults, as dev does from the next read on.
+- **A: the stamp was taken after the read.** The stamp was taken after the success path read the file, and (since b7a2b444c6) after a failed parse, behind the error log and the aside copy. A save that landed in between made the stamp describe the finished file while the cache held the earlier read, so the edit was missed. Or a now-valid file kept serving the last good config and reporting a failure. One stamp is now taken before anything is read: the r1 short cut's existing stat, moved ahead. It is used for `_CONFIG_FILE_STAMP`, `_CONFIG_MIGRATION_SETTLED` and `_CONFIG_FAILED_PARSE`, and a file the load creates is stamped as written. No stat is added to a warm read: `stat_counts in_window=0 first_after_window=1 warm_settings=16 components=16`, as before.
+- **Tests and RED** (`.worktrees/setup-wizard-ux-qa/evidence/g20v6-r2fin-red/`, `-green/`).
+  - **`test_a_broken_save_while_running_keeps_the_running_config[cli|settings]`.** A subprocess at the shipped throttle on a bound profile. A truncated save is read first by either reader. Then `get_user_data_dir()`, `get_model_cache_dir()` and `load_settings` serve the last good values for two windows, the cache object is unchanged, (errors, asides) is (1, 1), and the repair is read in the next window. RED on 302f166b1d: `'user_dir': 'raised RecoveryRequired: config_directory_selection_unavailable'` (01, 06).
+  - **`Tests/App/test_console_after_a_broken_config_save.py`.** A real `TldwCli` on a private profile: Home, a truncated save, then Console composes with its composer, the app stays on Console, and the repair is read. RED on 302f166b1d: "This screen failed to load ... RecoveryRequired" and `WorkerFailed` (03).
+  - **Mutations.** `keep_running = False` turns both red the same way (04). Making the settings rebuild force its re-read again left the 15 earlier cases green. That is why the `[settings]` case was added, and it goes red under that mutation (05).
+  - **`test_a_save_that_lands_during_a_read_is_read_in_the_next_window[saved_after_a_good_read|finished_after_a_failed_parse]`.** A save injected after the parse, or after the failed parse, is read in the next window. RED on 302f166b1d and on item 1 alone: `edit_missed_for_good: first='edited-in-place' later=['edited-in-place', 'edited-in-place']` and `finished_save_never_read: later=['fixture', 'fixture']` (01).
+  - **Gates.**
+    - Gate A: 85 files, namely `Tests/test_config*`, the splash, serve, TTS, call-shape and backup-inventory tests, and every test naming the config participants or the bootstrap. 1,231 passed, 23 failed. All 23 fail on dev 647f3e6484 by id: `test_console_native_pause_probe` (7), the splash playback/fixes files (9), `test_console_cost_config_source_retry` (3), `test_console_keystroke_work_census` (2, the same `trace GC pass os_opens: 116 > ceiling 110 x 1.05` on dev), `test_console_readiness_config_projection` (1) and `test_mobile_service` (1).
+    - Wave CI-only list: 2,886 passed, with only the 2 inherited `test_app_string_lookup_census` reds.
+    - Preflight green; `ruff --select F` clean.
+- **Live** (`.worktrees/setup-wizard-ux-qa/evidence/g20v6-r2fin-live/`; real app, isolated HOME, a seeded profile starting on Home; HEAD ff4c58b52f, whose code is the final head's).
+  - **The break.** config.toml was truncated in place part-way through the `[splash_screen]` header: 41,348 to 2,707 bytes, same inode (02).
+  - **While broken.**
+    - Console opened and composed (03).
+    - Settings ▸ Diagnostics: Validate said "invalid - Expected ']' at the end of a table declaration" (04), and Reload said "failed" for the same reason (05).
+    - Settings ▸ Splash Screen showed the last good 3.25 (06).
+    - Over the roughly 40 s broken, the log gained 32 lines: 1 `Error decoding CLI TOML`, 1 corrupt aside, 0 `RecoveryRequired`, 0 unhandled (07).
+  - **The repair.** The seed was written back in place with duration 2.75 (08) and read once:
+    - Validate said "valid" (09);
+    - Splash Screen showed 2.75 (10);
+    - Console opened again (11);
+    - the log shows 1 load and 0 errors (12).
+  - **The run.** The app ran throughout and exited 0 on Ctrl+Q.
+- **Filed, not fixed (TASK-34700.2).** Two routes still empty the running config:
+  - a forced read while the file is broken, such as the briefing's call-time read, Settings ▸ Web Search's discard or the wizard's protect and summary steps (the review kept forced semantics);
+  - a save cut inside a multi-byte character, which `tomllib` raises as `UnicodeDecodeError`, not `TOMLDecodeError`.
+- **Lesson.** Added a review r2 follow-on to the TASK-34700 entry in `backlog/docs/lessons-testing-evidence.md`.
+- **Files:**
+  - `tldw_chatbook/config.py` (+39; size row 9,326 to 9,365, exact, in two steps);
+  - `tldw_chatbook/Backup_Recovery/config_participants.py`;
+  - `Tests/test_config_external_edit_in_place.py`;
+  - `Tests/App/test_console_after_a_broken_config_save.py` (new);
+  - `Tests/Architecture/test_module_size_ratchet.py`;
+  - `backlog/docs/lessons-testing-evidence.md`;
+  - new `backlog/tasks/task-34700.2`.
 <!-- SECTION:NOTES:END -->

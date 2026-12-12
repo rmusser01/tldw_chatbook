@@ -9,7 +9,7 @@ labels:
 - config
 - correctness
 priority: medium
-updated_date: 2026-12-12 03:15
+updated_date: 2026-12-12 05:35
 ---
 
 ## Description
@@ -62,6 +62,12 @@ Group g20 (config-read correctness), 2026-12-11, base dev 647f3e6484. Fixed toge
 - **Live (live-F1).** The re-run setup ▸ Tools flow is not a discriminating check on 647f3e6484, because the wizard's per-step draft save reloads config. This task's settings route is proven by the subprocess cases at the shipped throttle, as the brief says. The live in-place edit that separates branch from base (Settings ▸ Splash Screen duration: branch 3.25, base 7.0) goes through `get_cli_setting` and is in TASK-34700's r1 note.
 - **Evidence classes (test-F1).** `test_reads_that_find_nothing_changed_do_no_more_file_io` and `test_an_in_app_save_is_not_read_back_as_an_external_edit` pass on dev as well. They are no-regression guards backed by mutation, not RED tests.
 - **Files:** `tldw_chatbook/config.py`, `Tests/test_config_external_edit_in_place.py`.
+
+**Review r2 finisher (2026-12-12).** Two TASK-34700 review r2 fixes reach this task's settings route. All ACs stay ticked; full detail is in TASK-34700's r2 note.
+- **The rebuild's re-read no longer forces.** The settings rebuild's posture check (a content change the bootstrap's own throttled check may not have seen yet) now passes `external_edit` instead of `force_reload`. A broken save read first by `load_settings` therefore keeps the running config, as one read first by `get_cli_setting` does. Before, it emptied the cache, and `get_user_data_dir()` raised `RecoveryRequired`.
+  - Pinned by `test_a_broken_save_while_running_keeps_the_running_config[settings]`. It is RED on 302f166b1d, and red under the mutation that forces the re-read again, which left every earlier case green (b27c63c954, 96f859583d).
+- **The bootstrap stamps before it reads (8a55b7385e).** The stamp the posture check compares with is now taken before the bootstrap reads the file, as the posture itself always was. A save that lands during the read is therefore seen as a change in the next window.
+- **AC#5 unchanged.** `stat_counts in_window=0 first_after_window=1 warm_settings=16 components=16`.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 ## Final Summary
 
