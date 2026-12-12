@@ -1000,7 +1000,10 @@ def _seeded_watchlist(db: SubscriptionsDB, name: str = "Daily Brief") -> int:
     return watchlist_id
 
 
-def _notify_handler(db, spy, *, generate=None, notify_marker=object()):
+_DEFAULT_NOTIFY_MARKER = object()
+
+
+def _notify_handler(db, spy, *, generate=None, notify_marker=_DEFAULT_NOTIFY_MARKER):
     return BriefingJobHandler(
         subscriptions_db=db,
         generate=generate or functools.partial(generate_briefing, chat=_canned_chat),
@@ -1026,6 +1029,7 @@ async def test_complete_scheduled_generation_dispatches_briefing_notification(tm
     assert call["severity"] == "information"
     assert "Daily Brief" in call["message"]
     assert call["source_entity_kind"] == "briefing"
+    assert call["source_backend"] == "local"
     assert int(call["source_entity_id"]) >= 1
     assert call["notify"] is notify_marker
 
@@ -1077,3 +1081,58 @@ async def test_claim_race_dispatches_nothing(tmp_path):
     handler = _notify_handler(db, spy, generate=_raced_generate)
     await handler._run_generation(watchlist_id)
     assert spy.calls == []
+
+
+@pytest.mark.asyncio
+async def test_scheduled_evidence_and_kept_copy_survive_as_disclosed(tmp_path):
+    """A working result disappears with its group. A kept copy is independent."""
+    from tldw_chatbook.UI.Watchlists_Modules.activity_evidence import (
+        briefing_inputs,
+        notification_evidence,
+    )
+
+    db = SubscriptionsDB(tmp_path / "subs.db", "test")
+    kept_db = _chacha_db(tmp_path)
+    try:
+        groups = WatchlistBundleService(db)
+        watchlist = _seeded_watchlist(db)
+        source = groups.list_source_rows(watchlist)[0]["id"]
+        other = groups.create("Also tracked")["id"]
+        groups.add_source(other, source)
+        spy = _DispatchSpy()
+        handler = BriefingJobHandler(
+            subscriptions_db=db,
+            generate=functools.partial(generate_briefing, chat=_canned_chat),
+            chachanotes_db_getter=lambda: kept_db,
+            dispatch_service=spy,
+            notify=object(),
+        )
+        assert "1 selected" in briefing_inputs(db, watchlist, "auto", None)
+        await handler.handle(_task(watchlist))
+        await _drain(handler)
+        (event,) = spy.calls
+        result_id = int(event["source_entity_id"])
+        result = db.get_briefing(result_id)
+        assert result["status"] == "complete"
+        assert result["body_markdown"] in await notification_evidence(
+            event, "local", None, db
+        )
+        assert f"Saved briefing #{result_id} · 1 selected" in briefing_inputs(
+            db, watchlist, "auto", result_id
+        )
+        (kept,) = kept_db.list_kept_briefings()
+        assert kept["source_briefing_id"] == result_id
+        preserved = kept_db.get_kept_briefing(kept["id"])
+        assert "Memberships: 2" in groups.deletion_impact(kind="source", row_id=source)
+        assert "Working briefings: 1" in groups.deletion_impact(
+            kind="watchlist", row_id=watchlist
+        )
+        groups.delete(watchlist)
+        assert db.get_briefing(result_id) is None
+        assert "missing" in await notification_evidence(event, "local", None, db)
+        assert groups.list_source_rows(other)[0]["id"] == source
+        assert "Memberships: 1" in groups.deletion_impact(kind="source", row_id=source)
+        assert kept_db.get_kept_briefing(kept["id"]) == preserved
+    finally:
+        kept_db.close_connection()
+        db.close()

@@ -23,7 +23,7 @@ The Windows destination probe uses Textual 8.2.8, DestinationHarness with APP_ST
 | WL01, WL05, WL09, WL11 | Dependent loss disclosure, mounted form focus, optional check, source settings, named selection actions and partial-result totals | Confirm keyboard cancellation and exact surviving records with shared membership and kept copies. Verify slow saves and a change of address in a disposable account. |
 | WL02, WL04, WL06, WL13 | Use committed query and high-water boundary, queue early undo, page-aware feedback, ignored recovery, arrival preset | Repeat with live concurrent arrival traffic. Verify ignored recovery after leaving the destination, rollover and exact last-success interpretation. |
 | WL03, WL08, WL16, WL17 | List-first compact reader, four destinations, named pane actions, shorter previews, distinct summary error, persistent help | Check native terminal focus and glyph widths. Verify fresh, empty, filtered, server and error states at each width. |
-| WL07 | Status-only labeling, no inert Inspector staging button, explicit bounded article excerpt for Notes or Console | Confirm exact saved note and staged-only context with a real isolated Library and Console, including denied writes and malformed content. |
+| WL07 | Status-only labeling, no inert Inspector staging button, explicit bounded article excerpt for Notes or Console | Check the final Console composer after navigation, failed route recovery and unusual source encodings. The Library editor and pending Console payload are covered below. |
 | WL10, WL12, WL14, WL15 | Run arithmetic, identity-bound evidence, selection preview and cadence readiness | Verify missing and stale targets, actual generation drift, retry behavior and deferred scheduler reload. |
 | WL18 | Keyboard interaction probes, textual state labels and design-token checks | Native screen-reader output, low-color contrast, zoom, multiplexers and motor accessibility remain untested. |
 
@@ -53,6 +53,23 @@ These are intermediate snapshots of the agent walkthrough fixture. The [compact 
 - Cancel from the Read entry point returns to its invoking control when available. Creation within Sources keeps the in-section fallback. The source Inspector distinguishes last success from last attempt.
 - Arrivals supports a UTC date chosen by the reader. No visit time is stored. The Console transfer still requires a separate send, and a pending Library save blocks a duplicate activation.
 - The command palette can find all seven numeric paths, including Briefings under its former Artifacts label.
+
+## Follow-up on the dev-based branch
+
+The first isolated run passed 30 checks across the screen, data layer, help and token governance. The follow-up runs overlap, so their counts should not be added. These checks used temporary profiles. No feed fetch, model request or production schedule was required.
+
+| Review | What ran | Observed outcome |
+|---|---|---|
+| WL01, WL12, WL14 | A real scheduler handler generated a local briefing from one article using a simulated model response. The same source belonged to two groups. The test looked up the notification, matched the recorded inputs, then deleted one group. | The event identified the exact local briefing. Deleting the group removed its working copy. The link reported a missing record. The kept record was unchanged, and membership fell from two to one. |
+| WL02, WL04, WL06 | On a 51-story database, Space continued from the last row of page one to the last unread story and then directed the reader to earlier pages. A second journey performed bulk read, opened and ignored a story, left for Activity, came back, restored it and attempted undo after an ingest. | The first attempt exposed a missing cursor after batch refresh. Restoring the highlighted identity fixed Enter. The restored story was unread, the batch was retained, and undo reported one protected skip. |
+| WL05, WL08 | Cancel from Read, failed source summary followed by an in-place Retry, and timeout recovery. | Cancel returned to the original creation control. Retry removed the failure and returned to the empty-state action. |
+| WL07 | With real Notes storage and Library editor, cancel then confirm the same article. Verify the saved ID, editor body, copy count, denied write and worker connections. Confirm and cancel separately at the pending Console handoff boundary. | Cancel created no copy. The confirmed save created one note, opened its exact ID and did not change the article to ingested. A denied write left no extra worker connection. Console received a staged payload and one navigation event. The test stopped before a live model call. |
+| WL10, WL15 | Scheduler projection, simulated failure, dispatch, global gate and turning off stored cadence. | The 25 scheduling checks passed. Seven further checks verified provider visibility and scheduler-stopped, gate-disabled and reload-pending receipts painted at 100×30 and 180×50. The gate kept an inactive cadence visible and the separate Off path cleared it. Live provider authentication, background timing and human comprehension remain untested. |
+| WL16, WL17 | The dev header now retains both rows during refresh. Tests navigated to Activity, switched between Runs and Rules with a draft, and returned from Help. The mixed-width test checks bounded title width and the unchanged source string. | Both New and Edit drafts survived. The user can return to the source table after help. The large capture contains five distinguishable titles. |
+
+The main reproduction files are [reader and transfer journeys](../../Tests/UI/test_watchlists_compact_journey.py), [reader snapshot tests](../../Tests/DB/test_subscriptions_db_watchlists_reader_snapshot.py), [activity evidence](../../Tests/Watchlists/test_activity_evidence.py) and [scheduled briefing tests](../../Tests/Scheduling/test_briefing_handler.py).
+
+The cursor fix passed the 21-case reader and filtering run. The final transfer, help and draft run passed eight checks. Counts overlap earlier runs.
 
 ## Interpretation
 

@@ -1,13 +1,12 @@
 """Master shell destination wrapper tests."""
 
 import asyncio
-import inspect
 import logging
 import time
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import Mock
 
 import pytest
 from textual.app import ComposeResult

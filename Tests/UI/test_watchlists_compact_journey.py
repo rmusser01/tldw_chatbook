@@ -5,17 +5,9 @@ import asyncio
 import pytest
 
 
-@pytest.mark.bootstrap_profile
-@pytest.mark.asyncio
-async def test_compact_list_article_back_and_activity_preserve_keyboard_navigation():
-    from Tests.UI.app_factory import _build_test_app
-    from Tests.UI.test_destination_shells import APP_STYLESHEETS, DestinationHarness
+def _seed_article(app):
     from tldw_chatbook.Subscriptions.item_persist import persist_subscription_item
 
-    class StyledDestination(DestinationHarness):
-        CSS_PATH = list(APP_STYLESHEETS)
-
-    app = _build_test_app()
     db = app.local_watchlists_service._db()
     source = db.add_subscription(
         name="Review", type="rss", source="https://review.invalid/rss"
@@ -35,6 +27,20 @@ async def test_compact_list_article_back_and_activity_preserve_keyboard_navigati
             None,
             "2026-12-10T00:00:00+00:00",
         )
+    return db, row
+
+
+@pytest.mark.bootstrap_profile
+@pytest.mark.asyncio
+async def test_compact_list_article_back_and_activity_preserve_keyboard_navigation():
+    from Tests.UI.app_factory import _build_test_app
+    from Tests.UI.test_destination_shells import APP_STYLESHEETS, DestinationHarness
+
+    class StyledDestination(DestinationHarness):
+        CSS_PATH = list(APP_STYLESHEETS)
+
+    app = _build_test_app()
+    db, row = _seed_article(app)
     host = StyledDestination(app, "watchlists_collections")
 
     async def focused(widget_id: str) -> None:
@@ -63,3 +69,281 @@ async def test_compact_list_article_back_and_activity_preserve_keyboard_navigati
         await focused("wl-tab-runs")
         assert await pilot.click("#wl-tab-overview")
         await focused("wl-tab-overview")
+
+
+@pytest.mark.bootstrap_profile
+@pytest.mark.asyncio
+async def test_transfer_cancel_then_open_exact_article_copy_in_library(tmp_path):
+    from Tests.UI.app_factory import _build_test_app
+    from Tests.UI.library_quit_guard_support import _NotesProfile, _armed_editor, _until
+    from Tests.UI.test_destination_shells import DestinationHarness
+    from tldw_chatbook.Constants import LIBRARY_NAV_CONTEXT_NOTE_ID, TAB_LIBRARY
+    from tldw_chatbook.UI.Screens.library_screen import LibraryScreen
+
+    class ReaderHost(DestinationHarness):
+        async def on_navigate_to_screen(self, event):
+            assert event.screen_name == TAB_LIBRARY
+            assert event.is_current()
+            self.created = event.screen_context[LIBRARY_NAV_CONTEXT_NOTE_ID]
+            library = LibraryScreen(self.app_instance)
+            library.apply_navigation_context(event.screen_context)
+            await self.switch_screen(library)
+            event.report_completion(True)
+
+    app = _build_test_app()
+    db, row = _seed_article(app)
+    profile = _NotesProfile(tmp_path)
+    app.chachanotes_db = profile.db
+    app.notes_scope_service = profile.scope_service
+    app.notes_service = profile.interop
+    host = ReaderHost(app, "watchlists_collections")
+    host.app_config = app.app_config
+    before = profile.rows()
+    try:
+        async with host.run_test(size=(160, 45)) as pilot:
+            await _until(
+                pilot,
+                lambda: getattr(host.focused, "id", None) == "items-table",
+                "article list",
+                timeout=30,
+            )
+            reader = host.screen
+            await pilot.press("enter")
+            await _until(
+                pilot,
+                lambda: bool(reader.query("#content-save-note")),
+                "article actions",
+            )
+            reader.query_one("#content-save-note").press()
+            await _until(
+                pilot,
+                lambda: getattr(host.focused, "id", None) == "cancel-button",
+                "cancel-first preview",
+            )
+            await pilot.press("escape")
+            await _until(pilot, lambda: host.screen is reader, "return to article")
+            assert profile.rows() == before
+            reader.query_one("#content-save-note").press()
+            await _until(
+                pilot,
+                lambda: bool(host.screen.query("#confirm-button")),
+                "save confirmation",
+            )
+            host.screen.query_one("#confirm-button").press()
+            await _until(
+                pilot,
+                lambda: isinstance(host.screen, LibraryScreen),
+                "Library",
+                timeout=30,
+            )
+            await _armed_editor(host.screen, pilot, host.created)
+            saved = profile.note(host.created)
+            assert len(profile.rows()) == len(before) + 1
+            assert "Coastal flooding" in saved["content"]
+            assert "Rainfall and river levels" in saved["content"]
+            assert host.screen.query_one("#library-note-body").text == saved["content"]
+            assert db.get_item_status(row) == "reviewed"
+    finally:
+        profile.interop.close_all_user_connections()
+        profile.db.close()
+
+
+@pytest.mark.bootstrap_profile
+@pytest.mark.asyncio
+async def test_confirmed_console_excerpt_is_pending_only_after_consent():
+    from unittest.mock import Mock
+
+    from Tests.UI.app_factory import _build_test_app
+    from Tests.UI.library_quit_guard_support import _until
+    from Tests.UI.test_destination_shells import DestinationHarness
+    from tldw_chatbook.Constants import TAB_CHAT
+    from tldw_chatbook.UI.Navigation.main_navigation import NavigateToScreen
+    from tldw_chatbook.UI.Navigation.pending_handoff_store import HandoffChannel
+
+    app = _build_test_app()
+    _seed_article(app)
+    host = DestinationHarness(app, "watchlists_collections")
+    async with host.run_test(size=(160, 45)) as pilot:
+        await _until(
+            pilot,
+            lambda: getattr(host.focused, "id", None) == "items-table",
+            "article list",
+            timeout=30,
+        )
+        reader = host.screen
+        await pilot.press("enter")
+        await _until(
+            pilot,
+            lambda: bool(reader.query("#content-stage-article")),
+            "article actions",
+        )
+        # Stop at the real app's routing boundary. A submitted message or an
+        # extra navigation would be a second post.
+        app.post_message = Mock(return_value=True)
+        reader.query_one("#content-stage-article").press()
+        await _until(
+            pilot,
+            lambda: getattr(host.focused, "id", None) == "cancel-button",
+            "preview",
+        )
+        assert not app.pending_handoffs.has_pending(HandoffChannel.CHAT)
+        await pilot.press("escape")
+        await _until(pilot, lambda: host.screen is reader, "article")
+        assert not app.pending_handoffs.has_pending(HandoffChannel.CHAT)
+        app.post_message.assert_not_called()
+        reader.query_one("#content-stage-article").press()
+        await _until(
+            pilot, lambda: bool(host.screen.query("#confirm-button")), "consent"
+        )
+        host.screen.query_one("#confirm-button").press()
+        await _until(
+            pilot,
+            lambda: app.pending_handoffs.has_pending(HandoffChannel.CHAT),
+            "pending context",
+        )
+        app.post_message.assert_called_once()
+        event = app.post_message.call_args.args[0]
+        assert isinstance(event, NavigateToScreen) and event.screen_name == TAB_CHAT
+        claim = app.pending_handoffs.claim(HandoffChannel.CHAT)
+        assert claim.value.status == "staged"
+        assert claim.value.title == "Coastal flooding"
+        assert "Rainfall and river levels" in claim.value.body
+        assert app.pending_handoffs.acknowledge(claim)
+
+
+@pytest.mark.bootstrap_profile
+@pytest.mark.asyncio
+async def test_space_continues_to_article_51_and_finds_earlier_unread():
+    from unittest.mock import Mock
+
+    from Tests.UI.app_factory import _build_test_app
+    from Tests.UI.library_quit_guard_support import _until
+    from Tests.UI.test_destination_shells import DestinationHarness
+    from tldw_chatbook.Subscriptions.item_persist import persist_subscription_item
+
+    app = _build_test_app()
+    db = app.local_watchlists_service._db()
+    source = db.add_subscription(
+        name="Paged", type="rss", source="https://review.invalid/paged"
+    )
+    with db.transaction() as cursor:
+        for n in range(51):
+            persist_subscription_item(
+                cursor,
+                source,
+                dict(
+                    title=f"Story {n}",
+                    url=f"https://review.invalid/news/{n}",
+                    content=f"Body {n}",
+                    content_kind="article",
+                    content_format="text",
+                    content_hash=str(n),
+                ),
+                None,
+                "2026-12-10T00:00:00+00:00",
+            )
+    host = DestinationHarness(app, "watchlists_collections")
+    async with host.run_test(size=(160, 45)) as pilot:
+        await _until(
+            pilot,
+            lambda: getattr(host.focused, "id", None) == "items-table",
+            "51 articles",
+            timeout=30,
+        )
+        screen = host.screen
+        pane = screen.query_one("#watchlists-items-pane")
+        rows = pane.displayed_items()
+        assert len(rows) == 50 and screen._items_has_next
+        pane.select_and_reveal(rows[-1])
+        await _until(
+            pilot,
+            lambda: (screen._selected_content_item or {}).get("id") == rows[-1]["id"],
+            "end of page one",
+        )
+        screen.query_one("#items-table").focus()
+        await pilot.press("space")
+        await _until(
+            pilot,
+            lambda: screen._items_page_index == 1
+            and (screen._selected_content_item or {}).get("title") == "Story 0",
+            "first unread on page two",
+        )
+        app.notify = Mock()
+        screen.query_one("#items-table").focus()
+        await pilot.press("space")
+        await _until(
+            pilot,
+            lambda: any("previous pages" in str(c) for c in app.notify.call_args_list),
+            "earlier unread guidance",
+        )
+        assert db.get_item_status(rows[0]["item_id"]) == "new"
+
+
+@pytest.mark.bootstrap_profile
+@pytest.mark.asyncio
+async def test_ignored_restore_after_section_return_preserves_batch_and_protected_status():
+    from Tests.UI.app_factory import _build_test_app
+    from Tests.UI.library_quit_guard_support import _until
+    from Tests.UI.test_destination_shells import DestinationHarness
+
+    app = _build_test_app()
+    db, row = _seed_article(app)
+    host = DestinationHarness(app, "watchlists_collections")
+    async with host.run_test(size=(160, 45)) as pilot:
+        await _until(
+            pilot,
+            lambda: getattr(host.focused, "id", None) == "items-table",
+            "article",
+            timeout=30,
+        )
+        screen = host.screen
+        await pilot.press("a")
+        await _until(
+            pilot,
+            lambda: screen._reader_batch_state is None
+            and bool(screen._last_mark_all_read_batch),
+            "batch",
+        )
+        table = screen.query_one("#items-table")
+        assert table.has_focus
+        assert table.highlighted_child is not None
+        await pilot.press("enter")
+        await _until(pilot, lambda: bool(screen._selected_content_item), "open")
+        await pilot.press("d")
+        await _until(pilot, lambda: db.get_item_status(row) == "ignored", "ignore")
+        await pilot.press("3")
+        await _until(pilot, lambda: bool(screen.query("#wl-tab-runs")), "activity")
+        await pilot.press("1")
+        await _until(
+            pilot,
+            lambda: bool(screen.query("#items-status-select")),
+            "return to reader",
+        )
+        screen.query_one("#items-status-select").value = "dismissed"
+        await _until(
+            pilot,
+            lambda: screen._effective_items_status_filter() == "dismissed"
+            and not screen._items_page_loading
+            and bool(screen._loaded_items),
+            "ignored articles",
+        )
+        pane = screen.query_one("#watchlists-items-pane")
+        pane.select_and_reveal(pane.displayed_items()[0])
+        await _until(
+            pilot,
+            lambda: (screen._selected_content_item or {}).get("status") == "ignored",
+            "ignored selection",
+        )
+        screen.query_one("#items-restore-ignored").press()
+        await _until(
+            pilot, lambda: db.get_item_status(row) == "new", "restored article"
+        )
+        assert screen._last_mark_all_read_batch == [row]
+        db.mark_item_status(row, "ingested")
+        await pilot.press("u")
+        await _until(
+            pilot,
+            lambda: "1 skipped" in screen._reader_batch_receipt,
+            "protected status receipt",
+        )
+        assert db.get_item_status(row) == "ingested"

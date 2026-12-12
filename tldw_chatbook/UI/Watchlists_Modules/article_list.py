@@ -661,6 +661,7 @@ class ArticleListPane(RecomposeCaptureGuard, Vertical):
             # Not mounted yet: the screen seeds `items` on a pane it has
             # only just constructed, and `compose()` will build these rows.
             return
+        cursor = list_view.highlighted_child if list_view.has_focus else None
         rows = self._build_rows()
         filter_state = self._filter_state()
         await list_view.clear()
@@ -672,6 +673,20 @@ class ArticleListPane(RecomposeCaptureGuard, Vertical):
             self._apply_row_visibility()
             return
         self._update_empty_state()
+        # Clearing the ListView for a batch refresh also clears its cursor.
+        # Restore by identity without opening or marking another article read.
+        if isinstance(cursor, _ArticleRow) and list_view.has_focus:
+            for index, row in enumerate(list_view.children):
+                if (
+                    isinstance(row, _ArticleRow)
+                    and row.item_id_key == cursor.item_id_key
+                    and row.display
+                    and not row.disabled
+                ):
+                    if list_view.index != index:
+                        self._suppressed_highlight_item_id = row.item_id_key
+                        list_view.index = index
+                    break
 
     def _apply_row_visibility(self) -> None:
         """Re-run the filter over the mounted rows, showing/hiding in place.

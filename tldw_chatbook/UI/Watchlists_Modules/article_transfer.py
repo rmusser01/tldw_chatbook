@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, Mapping
@@ -53,17 +54,37 @@ class ArticleExcerpt:
         """Create a new local note and return its exact identity when available."""
         # Indent every line as literal content in the Markdown note viewer.
         content = "\n".join("    " + line for line in self.body.splitlines())
-        result = await app.notes_scope_service.save_note(
-            scope=ScopeType.LOCAL_NOTE.value,
-            title=self.title,
-            content=content,
-            note_id=None,
-            version=None,
-            user_id=getattr(app, "notes_user_id", None) or "default_user",
-            workspace_id=None,
-            keywords=["watchlists"],
-        )
-        return result.get("id") if isinstance(result, Mapping) else None
+        service = app.notes_scope_service
+        user_id = getattr(app, "notes_user_id", None) or "default_user"
+
+        def save_local() -> str | None:
+            from ...DB.base_db import operation_owned_connection
+
+            local = service.local_notes_service
+            previous = local._db_instances.get(user_id)
+            database = local.notes_db(user_id)
+            try:
+                with (
+                    operation_owned_connection(database),
+                    local.bound_notes_db(user_id, database),
+                ):
+                    result = asyncio.run(
+                        service.save_note(
+                            scope=ScopeType.LOCAL_NOTE.value,
+                            title=self.title,
+                            content=content,
+                            user_id=user_id,
+                            keywords=["watchlists"],
+                        )
+                    )
+                note_id = result.get("id") if isinstance(result, Mapping) else result
+                return note_id if isinstance(note_id, str) and note_id else None
+            finally:
+                # First use opens a worker handle before entering the context.
+                if previous is not database and not database.is_memory_db:
+                    database.close()
+
+        return await asyncio.to_thread(save_local)
 
     def stage(self, app: Any) -> None:
         """Prepare context for the user to review in Console without submitting."""

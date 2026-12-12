@@ -14338,16 +14338,38 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
                 severity="warning",
             )
             return
-        self.notify("Saved a copy in Library → Notes.")
-        if (
-            self.is_attached
-            and self.app.screen is self
-            and self.active_section == "items"
-            and self.runtime_backend == "local"
-        ):
-            self.post_message(
-                NavigateToScreen(TAB_LIBRARY, {LIBRARY_NAV_CONTEXT_NOTE_ID: note_id})
+
+        def still_reading() -> bool:
+            return (
+                self.is_attached
+                and self.app.screen is self
+                and self.active_section == "items"
+                and self.runtime_backend == "local"
+                and (self._selected_content_item or {}).get("id") == item.get("id")
             )
+
+        def report_open(opened: bool) -> None:
+            if not opened:
+                self.app_instance.notify(
+                    f"Saved note {escape_markup(note_id)}. Open Library → Notes to find it. No second save needed.",
+                    severity="warning",
+                )
+
+        if not still_reading():
+            self.app_instance.notify(
+                f"Saved note {escape_markup(note_id)} in Library → Notes."
+            )
+            return
+        request = NavigateToScreen(
+            TAB_LIBRARY,
+            {LIBRARY_NAV_CONTEXT_NOTE_ID: note_id},
+            is_current=still_reading,
+            on_completion=report_open,
+        )
+        if not self.post_message(request):
+            request.report_completion(False)
+        else:
+            self.notify("Saved a copy in Library → Notes.")
 
     def action_show_workbench_help(self) -> None:
         self.action_show_help()
