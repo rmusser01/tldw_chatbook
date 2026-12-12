@@ -5,7 +5,7 @@ status: In Progress
 assignee:
 - '@claude'
 created_date: 2026-12-11 15:43
-updated_date: 2026-12-11 17:10
+updated_date: 2026-12-11 19:30
 labels:
 - architecture
 - design
@@ -63,7 +63,8 @@ Progress on 2026-12-11, branch `docs/ratatui-terminal-client-adr` from `dev` 647
 - **Spike committed under `qa/ratatui-terminal-handoff-2026-12-11/`:** the ratatui shell (`shell-rs/`), the Python stand-in, the Textual mixin, both children, the pseudo-terminal harness and 18 result summaries. Local paths in the results are replaced by placeholders. The built binary and raw per-run logs are not committed.
 - **Verified, Windows 10 19045, Python 3.12.10, Textual 8.2.8, ratatui 0.30.2, under a pseudo-terminal:** no lost keys (600 of 600 per full run), console modes restored on every cycle, resize followed in both states, clean exits from either side, and a 180 s hidden hold. Shell to Textual took 17 to 25 ms and the return 120 to 121 ms (medians, production parts, 54 to 89% CPU). An unguarded held `App.suspend()` froze the event loop after 0.5 s.
 - **Criterion 4, the same day:** the real `TldwCli` ran under the ratatui shell in a new private profile per run, against a loopback stand-in for a llama.cpp server (`child_full.py`, `stub_provider.py`, `live_turn.py`; 14 result summaries, `results/live-*.json`). A 20 s streamed reply survived 8 round trips to the shell (median 102 ms to the app, 126 ms to the shell) and ended while hidden; the whole reply was saved and on screen after the return. An approval raised while hidden waited 30 s, was allowed from the keyboard after the return, and its note was saved. Hidden for a whole reply, the app used about 8 CPU-seconds against about 12 on screen. Limits: Windows, a pseudo-terminal, one stand-in provider, the default approval timeout (none), 51 to 84% CPU from other work.
-- **Costs the full application showed:** the first show after the hidden start took 1.4 to 4.2 s (the Console's first paint), and the shell's first frame came 28 to 45 s after launch because the spike shell waits for the host. Both are written into ADR-385 rules 2 and 3.
+- **The floor, the same day:** the same turn through the app's headless Console engine (`MobileChatService`; `child_headless.py`, `floor_turn.py`, four runs) cost 2.0 to 2.4 CPU-seconds, against 7.6 to 9.3 with Textual hidden and 11.7 to 15.2 on screen (four runs each, two of each alternated with the headless runs; ten more result summaries). The second send reached the provider in 0.6 to 0.8 s against 1.6 to 3.0 s, and the engine was ready 16 to 18 s after launch against 30 to 45 s. Exchange capture is not the difference (hidden with capture off: 9.4 and 9.9). Where the hidden application's extra 6 CPU-seconds go was not profiled, and a ratatui client's own cost is not measured. ADR-385 gained an Evidence block, a line in rule 5 (a flipped route's Textual screen stops following it) and a new Q1 recommendation.
+- **Costs the full application showed:** the first show after the hidden start took 1.4 to 4.7 s (the Console's first paint), and the shell's first frame came 28 to 45 s after launch because the spike shell waits for the host. Both are written into ADR-385 rules 2 and 3.
 - **Fixed in passing:** `child_prod.py` put `qa/` on `sys.path` instead of the repository root after the spike moved into `qa/`.
 - **Not verified:** criteria 5 and 6.
 - **Found while drafting:** ADR-244's implementation is PR #3345, open and in conflict with `dev` that day. Its `console_remote_*` modules are the Console protocol ADR-385 reuses, so the Console slice depends on it (ADR-385, Q4).

@@ -2,8 +2,7 @@
 
 Runs ``TldwCli`` itself, through the app's own ``python -m tldw_chatbook.app``
 entry, in a private profile, with the handoff mixin added on top. The only
-settings written are the ones a user could set: setup marked complete, the
-splash off, and the llama.cpp provider pointed at a loopback stand-in.
+settings written are the ones a user could set (see ``private_profile.py``).
 
 Usage: python child_full.py --profile <private profile dir> --provider-url http://127.0.0.1:<port>
 """
@@ -14,14 +13,12 @@ Usage: python child_full.py --profile <private profile dir> --provider-url http:
 from __future__ import annotations
 
 import argparse
-import json
 import os
 import sys
 from pathlib import Path
 
 SPIKE = Path(__file__).resolve().parent
-REPO = SPIKE.parents[1]
-sys.path.insert(0, str(REPO))
+sys.path.insert(0, str(SPIKE.parents[1]))  # the repository root
 sys.path.insert(0, str(SPIKE))
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--profile", type=Path, required=True)
@@ -33,61 +30,21 @@ args = parser.parse_args()
 if os.environ.get("TERM") == "dumb":
     os.environ.pop("TERM")
 
-from tldw_chatbook.Utils import platform_files
+import private_profile
 
-PROFILE = args.profile.resolve()
-HOME = PROFILE / "home"
-CONFIG = PROFILE / "config" / "config.toml"
-DATA = PROFILE / "data"
-for folder in (PROFILE, HOME, CONFIG.parent, DATA):
-    if not folder.exists():
-        platform_files.os.mkdir(folder, 0o700)
-os.environ.update(
-    HOME=str(HOME),
-    USERPROFILE=str(HOME),
-    XDG_CONFIG_HOME=str(CONFIG.parent),
-    XDG_DATA_HOME=str(DATA),
-    TLDW_CONFIG_PATH=str(CONFIG),
-    PYTHON_KEYRING_BACKEND="keyring.backends.null.Keyring",
-    HANDOFF_WINRESIZE="0",  # the production driver adapter must do this itself
-)
-for name in ("XDG_CACHE_HOME", "XDG_STATE_HOME", "LLAMA_CPP_API_KEY"):
-    os.environ.pop(name, None)
+private_profile.enter(args.profile)
+os.environ["HANDOFF_WINRESIZE"] = "0"  # the production driver adapter must do this itself
 
 from handoff_child import GUARD, QUIT_MODE, HandoffMixin, log
-from tldw_chatbook.Backup_Recovery import profile_paths
-
-# Refuse to go on if any profile path still resolves outside the private
-# profile (the same check Helper_Scripts/library_probe_sandbox.py makes).
-for path in (
-    Path.home(),
-    profile_paths.effective_config_path(),
-    profile_paths.default_config_path(),
-    profile_paths.selected_default_base_data_dir(),
-):
-    if not path.resolve().is_relative_to(PROFILE):
-        raise SystemExit(f"refusing to run: {path} is outside the private profile")
 
 log(kind="start", guard=GUARD, quit_mode=QUIT_MODE, pid=os.getpid(), app="full")
 
 # Importing the app admits startup (ADR-126) and loads configuration.
 import tldw_chatbook.app as app_module
-from tldw_chatbook import app_entry, config
+from tldw_chatbook import app_entry
 
-config.load_cli_config_and_ensure_existence()
-settings: dict[str, dict[str, object]] = {
-    "first_run": {"setup_completed": True},
-    "splash_screen": {"enabled": False},
-    "api_settings.llama_cpp": {"api_url": args.provider_url, "model": args.model,
-                               "streaming": True},
-    "chat_defaults": {"provider": "llama_cpp", "model": args.model, "streaming": True},
-}
-for item in args.set:
-    target, _, value = item.partition("=")
-    section, _, key = target.rpartition(":")
-    settings.setdefault(section, {})[key] = json.loads(value)
-saved = config.save_settings_to_cli_config(settings)
-log(kind="config_saved", ok=bool(saved), sections=sorted(settings))
+saved, sections = private_profile.save_settings(args.provider_url, args.model, args.set)
+log(kind="config_saved", ok=saved, sections=sections)
 
 from textual.binding import Binding
 
