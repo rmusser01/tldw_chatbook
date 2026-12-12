@@ -74,7 +74,7 @@ def _import_run():
 
     The listings go by clearing ``sys.path_importer_cache``, which imports
     nothing. ``importlib.invalidate_caches()`` would load ``importlib.metadata``
-    and with it ``tempfile`` and about a hundred other modules this helper
+    and with it ``tempfile`` and about 110 other modules this helper
     must not load, and an import failing inside this handler would end the
     retries early.
     """
