@@ -106,6 +106,10 @@ def test_ambiguous_transport_never_falls_back_to_http_root(arguments, environmen
 async def test_start_freezes_target_and_environment_for_exact_process(
     monkeypatch, tmp_path, raw, expected
 ):
+    monkeypatch.setattr(
+        "tldw_chatbook.config.get_user_data_dir",
+        lambda: tmp_path,
+    )
     window, app = _start_fixture(tmp_path, raw=raw)
     environment = {"OTHER": "original"}
     monkeypatch.setattr(events.os, "environ", environment)

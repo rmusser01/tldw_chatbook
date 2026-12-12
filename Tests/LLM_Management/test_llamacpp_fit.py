@@ -277,6 +277,10 @@ def test_requested_settings_ignore_expert_secret_values_and_ambiguous_amounts():
 async def test_start_consumes_only_admitted_fit_and_rechecks_help_on_worker(
     tmp_path, monkeypatch, action
 ):
+    monkeypatch.setattr(
+        "tldw_chatbook.config.get_user_data_dir",
+        lambda: tmp_path,
+    )
     repository = RuntimeRepository(tmp_path / "runtimes")
     target = tmp_path / "llama-server"
     help_enabled = tmp_path / "help-present"

@@ -294,6 +294,10 @@ async def test_start_matches_preview_errors_before_source_checks_or_worker(
 async def test_start_freezes_safe_actual_launch_after_snapshot_admission(
     monkeypatch, tmp_path, snapshot_active
 ):
+    monkeypatch.setattr(
+        "tldw_chatbook.config.get_user_data_dir",
+        lambda: tmp_path,
+    )
     preview = _preview_module()
     tuning = LlamaCppTuning(context_size=4096)
     raw = '--api-key=SECRET_TOKEN --mmproj="/private/projector path.gguf"'
@@ -470,6 +474,10 @@ def test_runtime_aware_tuning_distinguishes_absence_from_unknown():
 async def test_start_rechecks_selected_device_before_handing_off_to_server(
     monkeypatch, tmp_path, still_available
 ):
+    monkeypatch.setattr(
+        "tldw_chatbook.config.get_user_data_dir",
+        lambda: tmp_path,
+    )
     import sys
     from threading import Event
 
