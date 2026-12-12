@@ -82,9 +82,7 @@ wheel built outside the fixture and installed outside the private test root
 came back Partial again; the same installed tree copied under the test root
 passed. Separately, a live Console with no send-ready provider shows the setup
 modal, which takes the composer's key presses: configure one, as
-`_configure_native_ready_console` does. An `app.export_screenshot()` taken
-right after the screen's poll updated a `Static` showed the old layout (a
-three-line status in a one-row box): `await pilot.pause()` first.
+`_configure_native_ready_console` does.
 
 ## "Seen in 7 of 7 probes" pinned one side of a race that Linux CI took the other way, and the test's setup was undone by its own next line (TASK-45537, 2026-12-07)
 
@@ -7090,6 +7088,23 @@ painted over it — outlines, overlays, tooltips, sibling z-order.
 Before declaring a live-vs-harness divergence, confirm both sides were asked
 the SAME question at the same oracle level; here the "divergence" was one
 side being read at the style level and the other at the pixel level.
+
+---
+
+## A screenshot taken right after a poll updates a widget can show the old layout (TASK-43700, 2026-12-12)
+
+**Incident.** TASK-43700's end-to-end test waited until the Backup screen's
+5 Hz poll had put a three-line refusal into `#backup-status`
+(`screen._last_terminal` matched the operation), then asserted the issue line
+was in `app.export_screenshot()`. It failed: the frame still had the one-row
+status box from before the update. `Static.update` only asks for a layout
+pass, and the screenshot was taken before it ran. One `await pilot.pause()`
+before the screenshot gave a three-row box with the line in it.
+
+**What to do.** After waiting on a widget's content, `await pilot.pause()`
+before `export_screenshot()` or a `region` check. The pause waits for queued
+messages, then applies layout, so it cannot hide real clipping: a pass after
+it means the frame shows the text.
 
 ---
 

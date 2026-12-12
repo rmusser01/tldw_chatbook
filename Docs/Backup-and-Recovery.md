@@ -165,7 +165,8 @@ Choose **Replace selected stored data** and identify the existing local profile
 configuration. From the normal application, **Continue in recovery mode** closes
 Chatbook before replacement review. While a screen holds unsaved work, as under
 **Create a backup**, it only names that work and asks you to save or discard it
-first. Enter
+first. If it only found screens it could not check, it names them and asks you
+to check them for unsaved work. Enter
 passwords and inspect the archive again in the fresh recovery screen; approval
 does not carry across the restart.
 

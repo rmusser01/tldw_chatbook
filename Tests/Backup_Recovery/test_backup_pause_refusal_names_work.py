@@ -100,8 +100,8 @@ async def main():
  async def no_local_discovery(_config):return ()
  app.console_local_server_discovery=no_local_discovery
  try:
-  # The speech case runs at 80x24, where the status box clips at 5 lines.
-  async with app.run_test(size=(160,50) if case=='draft' else (80,24)) as pilot:
+  # 80x24: the status box clips at 5 lines of 76 columns there.
+  async with app.run_test(size=(80,24)) as pilot:
    await until(lambda:app._ui_ready,120)
    await until(lambda:app._boot_worker_gate is not None and app._boot_worker_gate.is_drained,120)
    await until(lambda:isinstance(app.screen,ChatScreen) and len(app.screen.query(ConsoleComposerBar))==1,120)
@@ -122,6 +122,8 @@ async def main():
     text=status(screen)
     assert named in text and 'Save or discard' in text,text
     assert TIMEOUT_COPY not in text,text
+    # The issue is the status box's last line: shown means nothing is clipped.
+    assert 'needs_user_save_discard)' in app.export_screenshot(),text
     refused_quickly(finished)
     await back_to(app,pilot,screen,chat)
     assert composer.draft_text()=='unsaved draft'

@@ -117,7 +117,7 @@ class LifecycleMixin:
     ) -> Worker[None] | None:
         """Use ordinary guarded shutdown before the CLI starts recovery alone."""
         from .Backup_Recovery.recovery_restart import RecoveryRestart
-        from .Backup_Recovery.runtime_maintenance import RuntimeMaintenance, unsaved_work_detail
+        from .Backup_Recovery.runtime_maintenance import RuntimeMaintenance, recovery_restart_notice
 
         if not getattr(self, "_recovery_restart_available", False) or self._quit_in_progress:
             self.notify("Open Chatbook from its CLI to continue in recovery mode.", severity="warning")
@@ -127,7 +127,7 @@ class LifecycleMixin:
             if current is not None and current["state"] == "running":
                 raise ValueError("recovery_operation_running")
             if unsaved := RuntimeMaintenance(self).unsaved_editors():  # TASK-43700: name it
-                self.notify(f"Save or discard unsaved work before continuing in recovery mode. {unsaved_work_detail(unsaved)}".strip(), severity="warning", markup=False)
+                self.notify(recovery_restart_notice(unsaved), severity="warning", markup=False)
                 return
             request = RecoveryRestart(archive, target, recovery_copies=recovery_copies)
         except (OSError, ValueError, RuntimeError):

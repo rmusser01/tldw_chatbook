@@ -195,7 +195,7 @@ _ISSUE_MESSAGES = {
     ),
     "admission_timeout": "The application could not pause background work in time. Review the recovery status, let active work finish, then retry.",
     # TASK-43700: the app refused to pause; the line above names what it is.
-    "needs_user_save_discard": "Chatbook cannot pause while you have unsaved work, or work it cannot check yet. Save or discard it, or close any open dialog, then try again.",
+    "needs_user_save_discard": "Chatbook cannot pause while work may be unsaved. Save or discard it, or close any open dialog, then try again.",
     "speech_model_in_use": "Chatbook could not pause a speech model in use.",
     "capture_source_outside_scope": (
         "The backup stopped: a configuration or data file it selected is outside "
