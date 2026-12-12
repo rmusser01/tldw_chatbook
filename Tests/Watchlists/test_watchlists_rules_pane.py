@@ -1,5 +1,7 @@
 """Tests for the Watchlists alert rules pane."""
 
+import time
+
 import pytest
 from textual.app import App, ComposeResult
 from textual.widgets import Button, DataTable, Input, Select, Static, Switch
@@ -11,6 +13,19 @@ from tldw_chatbook.UI.Watchlists_Modules.rules_pane import (
     RulesPane,
     SaveRuleRequested,
 )
+
+
+async def _until(pilot, predicate, what: str, *, timeout: float = 20.0) -> None:
+    """Pause until ``predicate()`` holds, or fail naming ``what``.
+
+    A press reaches the pane a message hop later and the form mounts on a
+    recompose after that, so one pause is not enough under load (TASK-45545).
+    """
+    deadline = time.monotonic() + timeout
+    while not predicate():
+        if time.monotonic() >= deadline:
+            raise AssertionError(f"timed out waiting for {what}")
+        await pilot.pause(0.02)
 
 
 class RulesPaneHarness(App):
@@ -109,7 +124,7 @@ async def test_rules_pane_refresh_posts_request():
     async with app.run_test(size=(120, 40)) as pilot:
         pane = app.query_one(RulesPane)
         pane.query_one("#rules-refresh-button", Button).press()
-        await pilot.pause()
+        await _until(pilot, lambda: app.captured_messages, "the refresh request")
 
         assert app.captured_messages == [("refresh_rules_requested", None)]
 
@@ -135,7 +150,7 @@ async def test_rules_pane_new_rule_form_posts_request():
     async with app.run_test(size=(120, 40)) as pilot:
         pane = app.query_one(RulesPane)
         pane.query_one("#rules-new-button", Button).press()
-        await pilot.pause()
+        await _until(pilot, lambda: pane.query("#rules-create-form"), "the rule form")
 
         assert pane.query_one("#rules-create-form")
         pane.query_one("#rules-create-name", Input).value = "High error rate"
@@ -144,7 +159,12 @@ async def test_rules_pane_new_rule_form_posts_request():
         pane.query_one("#rules-create-severity", Select).value = "critical"
         pane.query_one("#rules-create-enabled", Switch).value = True
         pane.query_one("#rules-create-submit", Button).press()
-        await pilot.pause()
+        await _until(
+            pilot,
+            lambda: not pane.query("#rules-create-form")
+            and any(m[0] == "save_rule_requested" for m in app.captured_messages),
+            "the submit to close the form",
+        )
 
         assert not pane.query("#rules-create-form")
         # Fix round 2, Finding 4: the pane now also posts
@@ -175,7 +195,7 @@ async def test_condition_and_severity_selects_each_carry_a_visible_label():
     async with app.run_test(size=(120, 40)) as pilot:
         pane = app.query_one(RulesPane)
         pane.query_one("#rules-new-button", Button).press()
-        await pilot.pause()
+        await _until(pilot, lambda: pane.query("#rules-create-form"), "the rule form")
 
         form = pane.query_one("#rules-create-form")
         children = list(form.children)
@@ -207,7 +227,7 @@ async def test_threshold_field_explains_its_unit_and_updates_with_condition():
     async with app.run_test(size=(120, 40)) as pilot:
         pane = app.query_one(RulesPane)
         pane.query_one("#rules-new-button", Button).press()
-        await pilot.pause()
+        await _until(pilot, lambda: pane.query("#rules-create-form"), "the rule form")
 
         name_input = pane.query_one("#rules-create-name", Input)
         name_input.value = "In-progress edit"
@@ -252,7 +272,12 @@ async def test_rules_pane_edit_rule_posts_form_visibility_with_the_rule(sample_r
         await pilot.pause()
 
         pane.edit_rule(sample_rules[1])
-        await pilot.pause()
+        await _until(
+            pilot,
+            lambda: ("rule_form_visibility_changed", True, sample_rules[1])
+            in app.captured_messages,
+            "the form-opened message",
+        )
 
         assert (
             "rule_form_visibility_changed",
@@ -267,7 +292,12 @@ async def test_rules_pane_new_rule_button_posts_form_visibility_without_a_rule()
     async with app.run_test(size=(120, 40)) as pilot:
         pane = app.query_one(RulesPane)
         pane.query_one("#rules-new-button", Button).press()
-        await pilot.pause()
+        await _until(
+            pilot,
+            lambda: ("rule_form_visibility_changed", True, None)
+            in app.captured_messages,
+            "the form-opened message",
+        )
 
         assert ("rule_form_visibility_changed", True, None) in app.captured_messages
 
@@ -281,9 +311,18 @@ async def test_rules_pane_cancel_posts_form_closed(sample_rules):
         await pilot.pause()
 
         pane.edit_rule(sample_rules[0])
-        await pilot.pause()
+        await _until(pilot, lambda: pane.query("#rules-create-cancel"), "the rule form")
         pane.query_one("#rules-create-cancel", Button).press()
-        await pilot.pause()
+        await _until(
+            pilot,
+            lambda: [
+                m[1]
+                for m in app.captured_messages
+                if m[0] == "rule_form_visibility_changed"
+            ][-1:]
+            == [False],
+            "the form-closed message",
+        )
 
         visibility_events = [
             message

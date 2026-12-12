@@ -1854,6 +1854,8 @@ async def test_changing_mode_writes_off_loop_and_does_not_rebuild_the_screen():
         assert select.value == "auto_featured"
 
         select.value = "curated"
+        # The change reaches the screen a message hop later (TASK-45545).
+        await _until(pilot, lambda: write_thread_ids, "the mode write")
         await pilot.pause()
         await _settle_workers(host)
         await pilot.pause()
@@ -1905,6 +1907,16 @@ async def test_preset_select_lists_presets_and_persists_a_choice():
             preset_select.value = preset_id + 999_999
 
         preset_select.value = preset_id
+
+        def preset_stored() -> bool:
+            stored = db.conn.execute(
+                "SELECT default_briefing_preset_id FROM watchlists WHERE id = ?",
+                (watchlist_id,),
+            ).fetchone()
+            return stored["default_briefing_preset_id"] == preset_id
+
+        # The change reaches the screen a message hop later (TASK-45545).
+        await _until(pilot, preset_stored, "the preset write")
         await pilot.pause()
         await _settle_workers(host)
         await pilot.pause()
@@ -1988,6 +2000,12 @@ async def test_setting_curated_via_the_picker_then_generating_records_it_on_the_
         assert select.value == "auto_featured"
 
         select.value = "curated"
+        # The change reaches the screen a message hop later (TASK-45545).
+        await _until(
+            pilot,
+            lambda: screen._briefing_selection_mode == "curated",
+            "the mode change",
+        )
         await pilot.pause()
         await _settle_workers(host)
         await pilot.pause()
@@ -2194,6 +2212,8 @@ async def test_changing_cadence_writes_off_loop_and_does_not_rebuild_the_screen(
         assert option_labels[86_400] == "Every 24 hours"
 
         select.value = 86_400
+        # The change reaches the screen a message hop later (TASK-45545).
+        await _until(pilot, lambda: write_thread_ids, "the cadence write")
         await pilot.pause()
         await _settle_workers(host)
         await pilot.pause()
@@ -2332,6 +2352,13 @@ async def test_the_scope_label_states_on_request_or_the_actual_schedule_honestly
 
         select = pane.query_one("#artifacts-cadence-select", Select)
         select.value = 43_200  # "Every 12h"
+        # The change reaches the screen a message hop later (TASK-45545).
+        await _until(
+            pilot,
+            lambda: "scheduled every 12 hours"
+            in screen.query_one("#watchlists-artifacts-pane", ArtifactsPane).scope_label,
+            "the scope label to follow the cadence",
+        )
         await pilot.pause()
         await _settle_workers(host)
         await pilot.pause()
@@ -3162,10 +3189,24 @@ async def test_a_failed_cast_leaves_the_briefing_detail_unchanged(monkeypatch):
         after = dict(db.get_briefing(briefing_id))
         assert before == after, "casting a script must never touch the briefing row"
 
-        pane = screen.query_one("#watchlists-artifacts-pane", ArtifactsPane)
-        detail = pane.query_one("#artifacts-detail", Static)
-        plain, _ansi = _render_to_console(detail.renderable, width=detail.region.width)
-        assert "Acme shipped a thing" in plain
+        def detail_plain() -> str:
+            found = screen.query("#artifacts-detail")
+            if not found:
+                return ""
+            detail = found.first(Static)
+            plain, _ansi = _render_to_console(
+                detail.renderable, width=detail.region.width
+            )
+            return plain
+
+        # The cast's script change rebuilds the detail region; a real clear
+        # would still time out here (TASK-45545).
+        await _until(
+            pilot,
+            lambda: "Acme shipped a thing" in detail_plain(),
+            "the briefing detail to repaint",
+        )
+        assert "Acme shipped a thing" in detail_plain()
 
 
 @pytest.mark.asyncio

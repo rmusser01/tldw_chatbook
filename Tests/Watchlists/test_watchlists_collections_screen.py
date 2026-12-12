@@ -460,6 +460,10 @@ async def test_read_snapshot_count_and_arrivals_fit_the_feed_items_pane(size):
     async with host.run_test(size=size) as pilot:
         await pilot.pause(0.5)
         screen = host.screen_stack[-1]
+        # The mount-time items and tree loads recompute the arrivals count
+        # when they land; let them land first (TASK-45545).
+        await _settle_mount_items_load(screen, pilot)
+        await screen._load_tree_data().wait()
         screen._items_snapshot_count = 50
         screen._items_pending_arrivals = 3
         screen._push_items_pager_state()
@@ -505,6 +509,12 @@ async def test_read_snapshot_count_and_arrivals_fit_the_feed_items_pane(size):
                 assert left.region.right <= right.region.x
 
         assert search.region.width >= max(8, search_row.region.width - 2)
+        await _wait_until(
+            pilot,
+            lambda: composited_text(pill).strip() == "3 new items",
+            ticks=250,
+            delay=0.02,
+        )
         assert composited_text(count).strip() == "50 items in snapshot"
         assert composited_text(pill).strip() == "3 new items"
 
@@ -2971,7 +2981,9 @@ async def test_selecting_a_pane_row_keeps_the_header_summary_on_the_tree_scope()
         a = db.add_subscription(name="ArXiv", type="rss", source="https://a.example/f")
         db.add_subscription(name="Loose", type="rss", source="https://c.example/f")
         service.add_source(morning["id"], a)
-        screen._tree_watchlists = [{"id": morning["id"], "name": "Morning AI Brief"}]
+        # Publish a tree that has it: a stale mount-time tree landing after the
+        # move would reconcile the scope back to All (TASK-45545).
+        await screen._load_tree_data().wait()
 
         screen.post_message(
             TreeScopeChanged(TreeScope(kind="watchlist", watchlist_id=morning["id"]))
@@ -3014,6 +3026,10 @@ async def test_pane_row_selection_still_claims_no_inspector_ancestry():
     async with host.run_test(size=(180, 50)) as pilot:
         await pilot.pause(0.1)
         screen = host.screen_stack[-1]
+        # Replace the mount-time tree load before hand-seeding: landing later,
+        # it would reconcile the fictional watchlist's scope back to All
+        # (TASK-45545).
+        await screen._load_tree_data().wait()
         screen._tree_watchlists = [{"id": 1, "name": "Morning AI Brief"}]
 
         source_scope = TreeScope(kind="source", watchlist_id=1, source_id=10)
@@ -3729,6 +3745,9 @@ async def test_creating_a_watchlist_from_the_tree_shows_it_without_a_refresh():
         service = app.watchlist_bundle_service
         assert service.list_watchlists() == []
 
+        assert await _wait_until(
+            pilot, lambda: bool(screen.query("#wl-tree-new")), ticks=250, delay=0.02
+        )
         screen.query_one("#wl-tree-new", Button).press()
         dialog = await _wait_for_dialog(host, WatchlistNameDialog, pilot)
         dialog.query_one("#watchlist-name-input", Input).value = "Morning AI Brief"
@@ -3753,6 +3772,9 @@ async def test_an_empty_name_is_rejected_with_a_visible_reason():
         await pilot.pause(0.1)
         screen = host.screen_stack[-1]
 
+        assert await _wait_until(
+            pilot, lambda: bool(screen.query("#wl-tree-new")), ticks=250, delay=0.02
+        )
         screen.query_one("#wl-tree-new", Button).press()
         dialog = await _wait_for_dialog(host, WatchlistNameDialog, pilot)
         dialog.query_one("#watchlist-name-input", Input).value = "   "
@@ -4471,10 +4493,12 @@ async def test_search_keeps_the_open_item_pinned():
         pane = screen.query_one("#watchlists-items-pane", ArticleListPane)
         await _wait_for_items(pilot, pane)
 
-        pane.select_item_by_id(
-            str(next(i["id"] for i in pane.items if "aaa" in str(i.get("title"))))
+        await _open_item(
+            pilot,
+            screen,
+            pane,
+            next(i["id"] for i in pane.items if "aaa" in str(i.get("title"))),
         )
-        await pilot.pause(0.3)
         assert "aaa" in str(screen._selected_content_item.get("title")), "precondition"
 
         screen.query_one("#items-search-input", Input).value = "bbb"

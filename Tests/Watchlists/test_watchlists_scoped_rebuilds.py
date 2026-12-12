@@ -200,6 +200,8 @@ _MOUNT_LOAD_GROUPS = frozenset(
         "wc_sources",
         "wc_rules",
         "wc_surface_refresh",
+        "wc_notifications",
+        "wl-briefings-load",
     }
 )
 
