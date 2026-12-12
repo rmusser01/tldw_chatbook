@@ -150,6 +150,13 @@ Status 2026-12-12. Branch arch/bl-br-reds, rebased onto dev 02768d14b8 (the earl
 - red, TASK-46502: `test_workspace_shadow_roundtrip.py::test_native_workspace_shadow_history_restores_with_fresh_passive_reads`
 - green: `Tests/DB/test_private_sqlite_lock_preservation.py::test_copy_borrows_one_two_slot_envelope_for_sequential_preparations`
 
+**Verification after the review fixes** (HEAD 0ac634f4fa, 2026-12-12):
+- **Changed test files (23) at -n 4:** 349 passed, 3 failed. The 3 hit EPERM and pass serially.
+- **The 61 ids at -n 4:** 18 failed, exactly the 18 listed with tasks.
+- **Dev smoke selection (28 targets):** 399 passed, 6 failed. The 6 hit EPERM and pass serially.
+- **Tests/Architecture serially:** 17 failed. 16 also fail with origin/dev's product files (10 size ratchets, 6 others); 1 was an EPERM in a child and passes serially. app_lifecycle.py is 2167 lines against its 2167 budget.
+- **Static checks:** ruff F is clean on all 29 changed .py files; ruff format drift is identical to dev; ruff_gate.py is OK; preflight passes.
+
 **Other dev reds seen while verifying (not this branch's):**
 - the module-size ratchet for 10 modules (agent_runtime, agent_service, local_tool_provider, console_chat_controller and 6 more): their line counts are identical on origin/dev;
 - 7 Chat/Tools/UI nodes (agent swap/diff, document expansion gate, settings tools section), red with origin/dev's product files.
