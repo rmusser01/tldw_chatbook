@@ -606,7 +606,8 @@ class ConsoleLeftRail(Vertical):
             return f"Character · {current.character_label} · {current.total} chats"
         scope = state.scope_fingerprint
         if scope is not None and scope.current_character_id is not None:
-            # A deleted or foreign current card has no group; name it as the body does.
+            # A soft-deleted or missing current card has no group; name it as
+            # the body does.
             label = scope.current_character_label or "Current character"
             return f"Character · {label} · unavailable"
         # TASK-33792: other characters' groups; naming one claimed it current.
