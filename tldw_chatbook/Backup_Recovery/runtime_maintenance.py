@@ -110,8 +110,8 @@ def _app_hook(app, prefix):
 _SAVE_DISCARD_REASONS = frozenset({"needs-user-save-discard", "needs_user_save_discard"})
 
 
-def unsaved_work_detail(issues) -> str:
-    """Name what kept the app from pausing (TASK-43700); labels are app-owned.
+def _unsaved_and_unchecked(issues):
+    """Split probe issues into unsaved and not-checked labels (TASK-43700).
 
     Only a save-or-discard reason is unsaved work. Any other reason (an owner
     whose state is unknown, an unqualified RAG source) may hold nothing to
@@ -123,13 +123,29 @@ def unsaved_work_detail(issues) -> str:
         if isinstance(label, str):
             reason = getattr(issue, "reason", None)
             (unsaved if reason in _SAVE_DISCARD_REASONS else unchecked)[label] = None
-    unchecked = [label for label in unchecked if label not in unsaved]
+    return list(unsaved), [label for label in unchecked if label not in unsaved]
+
+
+def unsaved_work_detail(issues) -> str:
+    """Name what kept the app from pausing (TASK-43700); labels are app-owned."""
+    unsaved, unchecked = _unsaved_and_unchecked(issues)
     parts = []
     if unsaved:
         parts.append("Unsaved work: " + ", ".join(unsaved) + ".")
     if unchecked:
         parts.append("Could not check for unsaved work in: " + ", ".join(unchecked) + ".")
     return " ".join(parts)
+
+
+def recovery_restart_notice(issues) -> str:
+    """The recovery-restart pre-check's warning (TASK-43700).
+
+    It asks the user to save or discard only when unsaved work was found;
+    with only unchecked owners it asks them to check.
+    """
+    unsaved, unchecked = _unsaved_and_unchecked(issues)
+    action = "Check for" if unchecked and not unsaved else "Save or discard"
+    return f"{action} unsaved work before continuing in recovery mode. {unsaved_work_detail(issues)}".strip()
 
 
 def _unsaved_refusal(issues):

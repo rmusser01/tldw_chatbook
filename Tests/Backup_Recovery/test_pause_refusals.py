@@ -207,7 +207,10 @@ def test_the_service_keeps_the_refusal_and_its_detail(tmp_path, code, detail, co
 
 
 def test_unsaved_work_detail_names_only_save_or_discard_work_as_unsaved() -> None:
-    from tldw_chatbook.Backup_Recovery.runtime_maintenance import unsaved_work_detail
+    from tldw_chatbook.Backup_Recovery.runtime_maintenance import (
+        recovery_restart_notice,
+        unsaved_work_detail,
+    )
     from tldw_chatbook.Backup_Recovery.unsaved_editors import UnsavedEditor
 
     issues = (
@@ -232,3 +235,16 @@ def test_unsaved_work_detail_names_only_save_or_discard_work_as_unsaved() -> Non
     )
     # Nothing to name: no detail, so the issue copy stands alone.
     assert unsaved_work_detail(("unlabelled",)) == ""
+    # The recovery-restart notice asks to save or discard only when unsaved
+    # work was found; with only unchecked owners it asks for a check.
+    assert recovery_restart_notice(issues) == (
+        "Save or discard unsaved work before continuing in recovery mode. "
+        + unsaved_work_detail(issues)
+    )
+    assert recovery_restart_notice((UnsavedEditor("Console", "unknown-editor-state"),)) == (
+        "Check for unsaved work before continuing in recovery mode. "
+        "Could not check for unsaved work in: Console."
+    )
+    assert recovery_restart_notice(("unlabelled",)) == (
+        "Save or discard unsaved work before continuing in recovery mode."
+    )
