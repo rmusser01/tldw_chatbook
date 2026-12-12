@@ -211,10 +211,11 @@ def _restamp_auto_chunking_config(
     the method/chunk_size/chunk_overlap continuity keys carry what actually
     governed. Both readers match the top-level ``template`` key through
     ``json_extract`` (TASK-19645), so only valid JSON with that key at the
-    top level is load-bearing, not the dump's spelling; the UPDATE bumps ``last_modified``/``version`` for the Media table's
-    sync-validation triggers, the same shape every other ``Media`` UPDATE
-    here uses. The stored-NAME path never passes through here: it re-runs
-    the same name, so its config stays truthful by construction.
+    top level is load-bearing, not the dump's spelling; the UPDATE bumps
+    ``last_modified``/``version`` for the Media table's sync-validation
+    triggers, the same shape every other ``Media`` UPDATE here uses. The
+    stored-NAME path never passes through here: it re-runs the same name,
+    so its config stays truthful by construction.
     """
     config: Dict[str, Any] = {
         "mode": "auto",

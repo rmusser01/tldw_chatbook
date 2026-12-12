@@ -78,7 +78,9 @@ def test_whitespace_and_key_order_do_not_change_the_match(media_db, service):
     )
     spaced = _add_media(media_db, "spaced", '{ "template" :  "general" , "x": 1 }')
     pretty = _add_media(
-        media_db, "pretty", json.dumps({"method": "words", "template": "general"}, indent=2)
+        media_db,
+        "pretty",
+        json.dumps({"method": "words", "template": "general"}, indent=2),
     )
 
     assert _ids(service, "general") == sorted(
@@ -112,9 +114,7 @@ def test_only_the_top_level_template_key_counts(media_db, service):
     """A nested ``template`` key is not the item's template (the statistics
     reader reads ``$.template`` only, so the usage reader must too)."""
     top = _add_media(media_db, "top", json.dumps({"template": "general"}))
-    _add_media(
-        media_db, "nested", json.dumps({"options": {"template": "general"}})
-    )
+    _add_media(media_db, "nested", json.dumps({"options": {"template": "general"}}))
     _add_media(media_db, "auto-plan", json.dumps({"mode": "auto", "auto_tier": "plan"}))
 
     assert _ids(service, "general") == [top]
@@ -147,6 +147,30 @@ def test_non_json_config_row_is_skipped_by_both_readers(media_db, service):
     stats = service.get_template_statistics()
     assert stats["configured_documents"] == 3
     assert stats["most_used_templates"] == [{"template": "general", "count": 1}]
+
+
+def test_rows_without_a_template_never_take_a_top_five_slot(media_db, service):
+    """Rows with no top-level ``template`` (an auto plan row, a method-only
+    config, a non-JSON row) group as NULL. That group used to be ranked inside
+    SQL's ``LIMIT 5`` and dropped in Python afterwards, so a NULL group larger
+    than the named ones left four templates in the top five."""
+    for count, name in enumerate(["t1", "t2", "t3", "t4", "t5"], start=1):
+        for copy in range(count):
+            _add_media(media_db, f"{name}-{copy}", json.dumps({"template": name}))
+    no_template = [
+        json.dumps({"mode": "auto", "auto_tier": "plan"}),
+        json.dumps({"method": "words", "chunk_size": 3}),
+        "{not json",
+    ]
+    for index, config in enumerate(no_template * 3):
+        _add_media(media_db, f"none-{index}", config)
+
+    stats = service.get_template_statistics()
+    assert stats["configured_documents"] == 15 + 9
+    assert stats["most_used_templates"] == [
+        {"template": name, "count": count}
+        for name, count in [("t5", 5), ("t4", 4), ("t3", 3), ("t2", 2), ("t1", 1)]
+    ]
 
 
 def test_both_readers_agree_on_every_stored_shape(media_db, service):
