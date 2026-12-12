@@ -34,6 +34,7 @@ from __future__ import annotations
 import json
 import os
 import pathlib
+import shutil
 import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
@@ -224,19 +225,19 @@ def test_a_crafted_member_name_is_refused_by_preview_and_import_before_any_write
     before = sorted(os.listdir(temp_root))
     attempts = _guard_writes(monkeypatch, temp_root)
 
-    with pytest.raises(ValueError, match="Unsafe archive member path"):
-        importer._preflight_archive(bundle)
-
     manifest, preview_error = importer.preview_chatbook(bundle)
-    assert manifest is None
-    assert preview_error is not None and "Unsafe archive member path" in preview_error
-
     status = ImportStatus()
     ok, message = importer.import_chatbook(bundle, import_status=status)
+
+    # Before the fix the drive rows reached the guard here with a target on
+    # the other drive (``Q:dir``), and the device rows with ``.../NUL``.
+    assert attempts == []
+    assert manifest is None
+    assert preview_error is not None and "Unsafe archive member path" in preview_error
     assert ok is False
     assert "Unsafe archive member path" in message, message
-
-    assert attempts == []
+    with pytest.raises(ValueError, match="Unsafe archive member path"):
+        importer._preflight_archive(bundle)
     assert sorted(os.listdir(temp_root)) == before
 
 
@@ -265,7 +266,7 @@ def test_extraction_checks_the_joined_target_by_name_even_if_the_name_rule_misse
         assert attempts == []
         assert os.listdir(extract_dir) == []
     finally:
-        os.rmdir(extract_dir)
+        shutil.rmtree(extract_dir, ignore_errors=True)
 
 
 def test_a_real_export_with_a_dotted_and_colon_title_still_previews_and_imports(
