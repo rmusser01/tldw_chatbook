@@ -637,7 +637,12 @@ An entry that opens a dialog (Provider, Model, System prompt, Assistant,
 Scope, the cost figure, and the composer menu's **Library access…**) opens
 one dialog however fast it is pressed: presses that arrive while its dialog
 is opening or open are ignored, and once the dialog closes the next press
-opens it again. Closing a dialog opened from the status row returns focus to
+opens it again. The composer menu (☰) and its **Prompts…** and **Improve
+current draft** rows, Chat settings (Ctrl+O), the session switcher (Ctrl+K),
+the workspace switcher (Alt+W), a workspace's **Files**, the image-style
+picker and the prompt picker that `/system <name>` opens when no saved prompt
+matches follow the same rule, and none of them opens over another dialog.
+Closing a dialog opened from the status row returns focus to
 the row, so if you go on typing there, each Space or Enter presses that
 entry again.
 

@@ -717,7 +717,7 @@ def _open_switcher(
     )
     from ...Widgets.Console.console_model_popover import ConsoleModelPopover
 
-    if not screen._owns_console_screen_stack():
+    if not screen._console_may_open_dialog():
         # A second press of a card action before the first one's Switch model
         # had the screen: a second dialog would sit over it on stale state.
         # Likewise a burst of Provider/Model segment keys (TASK-34720).

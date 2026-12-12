@@ -419,7 +419,11 @@ _BUDGETS: dict[str, tuple[str, int, int]] = {
     # exact measurement; the hold moved into the raw-CLI branch.
     # 2026-12-07, TASK-33621.4 / TASK-33620.1 (PR #3739 rebased onto dev 6c52973283):
     # 24682 -> 24686 (+4), exact measurement.
-    "tldw_chatbook/UI/Screens/chat_screen.py": ("ChatScreen", 24686, 744),
+    # 2026-12-11, TASK-35902 (owner rule: exact; dev 2ea33145bc measures
+    # 24678/744): the one-dialog rule's shared helper (+1 method) and its
+    # checks before four more pushes add 14 lines:
+    # 24686/744 -> 24692/745, exact measurement.
+    "tldw_chatbook/UI/Screens/chat_screen.py": ("ChatScreen", 24692, 745),
     #: Added 2026-09 by the Library decomposition plan (PR 0b): this row was
     #: missing for the entire month in which library_screen.py tripled from
     #: 15,819 to 46,109 lines while chat_screen.py shrank under its budget.
