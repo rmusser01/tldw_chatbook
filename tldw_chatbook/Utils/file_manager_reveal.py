@@ -69,6 +69,14 @@ def existing_regular_file(candidates: Iterable[str]) -> str:
     return ""
 
 
+#: What a caller says after ``reveal_opens_folder_instead`` held: the Reader's
+#: toast and Local Files' status line (fix round 2, N-2) read the same.
+REVEAL_FOLDER_INSTEAD_COPY = (
+    "Opened the original's folder: Windows can't select a file whose path "
+    "has a comma."
+)
+
+
 def reveal_opens_folder_instead(path: Path) -> bool:
     """Whether this host can only open ``path``'s folder, not select it.
 

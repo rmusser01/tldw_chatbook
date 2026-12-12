@@ -836,9 +836,9 @@ Global navigation keys live in the [guide index](../index.md).
   TASK-22660.
 - **More has no separate "manager" action.** **Open original** opens a web
   source in your browser. A local import's original is offered as **Show in
-  Finder** / **Show in folder** only while its file exists on a local drive
+  Finder** / **Show in folder** only while its file exists on this computer
   and answers within about a second, so a file on an unreachable mount shows
-  no button; on Windows a network-share path is never offered. On Windows a
+  no button; on Windows a `\\server\share` path is never offered. On Windows a
   path that contains a comma opens its folder instead of selecting the file,
   and the Reader says so. A web address with control characters is not
   opened, and the Reader says why.

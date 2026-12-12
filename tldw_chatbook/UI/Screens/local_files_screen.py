@@ -76,6 +76,21 @@ def _reveal_file(path: Path) -> bool:
         return False
 
 
+def _reveal_folder_note(path: Path) -> str:
+    """The status line when a reveal opened ``path``'s folder instead, or "".
+
+    TASK-34000.32 fix round 2 (N-2): on Windows a path with a comma opens its
+    folder (explorer's ``/select,`` would pick the wrong item), and the
+    Reader says so; this screen says the same. Imported here (ADR-097).
+    """
+    from ...Utils.file_manager_reveal import (
+        REVEAL_FOLDER_INSTEAD_COPY,
+        reveal_opens_folder_instead,
+    )
+
+    return REVEAL_FOLDER_INSTEAD_COPY if reveal_opens_folder_instead(path) else ""
+
+
 def _location(hit: ProjectIndexHit) -> str:
     if not hit.line_start:
         return hit.relative_path
@@ -746,12 +761,11 @@ class LocalFilesScreen(BaseAppScreen):
                 opened = await asyncio.to_thread(_reveal_file, paths[0])
             except (OSError, subprocess.SubprocessError):
                 opened = False
-            if (
-                self._is_current(request)
-                and serial == self._action_serial
-                and not opened
-            ):
-                self._status("File manager unavailable on this host.")
+            if self._is_current(request) and serial == self._action_serial:
+                if not opened:
+                    self._status("File manager unavailable on this host.")
+                elif note := _reveal_folder_note(paths[0]):
+                    self._status(note)
             return
         preview.update(
             Text(

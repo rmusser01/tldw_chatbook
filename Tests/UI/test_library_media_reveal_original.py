@@ -27,6 +27,10 @@ control characters is refused with copy (m-4); a browser that does not open
 says so (m-5); a reveal label is only ever a host label (m-9). The module
 tests patch the reveal module's own ``sys``/``subprocess``/``shutil`` names,
 never the process-global ones (m-10).
+
+Fix round 2: the probe runs on its own daemon thread, never the shared
+default executor, and a reopen of an item whose probe still hangs joins it
+(N-1); Local Files says when it opened the folder instead (N-2).
 """
 
 from __future__ import annotations
@@ -656,6 +660,93 @@ async def test_a_probe_that_raises_never_fails_the_detail_load(monkeypatch, tmp_
     assert result is detail
 
 
+async def test_a_reopen_joins_the_probe_that_still_hangs(monkeypatch, tmp_path):
+    """N-1 (fix round 2): opening the same item again while its first probe
+    still hangs waits on that probe -- one thread, not one per open -- and
+    neither wait touches the shared default executor."""
+    from tldw_chatbook.UI.Library_Modules import library_media_controller as module
+    from tldw_chatbook.Utils import file_manager_reveal
+
+    monkeypatch.setattr(module, "_MEDIA_ORIGINAL_PROBE_TIMEOUT_S", 0.05)
+    release = threading.Event()
+    probe_threads: list[threading.Thread] = []
+
+    def hung(_candidates):
+        probe_threads.append(threading.current_thread())
+        release.wait(60)
+        return ""
+
+    monkeypatch.setattr(file_manager_reveal, "existing_regular_file", hung)
+    detail = {"id": 1, "url": f"file://{tmp_path / 'paper.pdf'}"}
+    fake, _toasts, _workers = _stand_in()
+    try:
+        for _ in range(2):
+            result = await module.LibraryMediaController._annotate_library_media_original_file(
+                fake, detail
+            )
+            assert result is detail
+    finally:
+        release.set()
+        for thread in probe_threads:
+            thread.join(5)
+
+    assert [(t.name, t.daemon) for t in probe_threads] == [
+        ("library-original-probe", True)
+    ], probe_threads
+
+
+def _local_files_stand_in(target: Path):
+    """A stand-in Local Files screen for ``_inspect_hit``'s reveal branch."""
+    statuses: list[str] = []
+    widget = SimpleNamespace(
+        update=lambda *_a: None, display=False, disabled=True, scroll_visible=lambda: None
+    )
+    request = object()
+    fake = SimpleNamespace(
+        query_one=lambda *_a: widget,
+        _is_current=lambda current: current is request,
+        _action_serial=7,
+        _clear_request=lambda: None,
+        _status=statuses.append,
+    )
+    service = SimpleNamespace(validate_binding_hits=lambda _search, _hits: (target,))
+    return fake, (request, service, object()), statuses
+
+
+@pytest.mark.parametrize("platform", ["win32", "darwin"])
+async def test_local_files_says_when_it_opened_the_folder_instead(
+    monkeypatch, tmp_path, platform
+):
+    """N-2 (fix round 2): Local Files shares the reveal module, so on
+    Windows a path with a comma opens its folder there too; its status line
+    now says so, in the Reader's words. Elsewhere a successful reveal still
+    prints nothing."""
+    from tldw_chatbook.UI.Screens import local_files_screen
+    from tldw_chatbook.Utils import file_manager_reveal as reveal
+
+    _host_seam(monkeypatch, reveal, platform)
+    target = tmp_path / "a,b.txt"
+    revealed: list[Path] = []
+    monkeypatch.setattr(
+        local_files_screen, "_reveal_file", lambda path: revealed.append(path) or True
+    )
+    fake, published, statuses = _local_files_stand_in(target)
+
+    await local_files_screen.LocalFilesScreen._inspect_hit(
+        fake, published, object(), 7, True
+    )
+
+    assert revealed == [target]
+    assert statuses == (
+        [
+            "Opened the original's folder: Windows can't select a file whose "
+            "path has a comma."
+        ]
+        if platform == "win32"
+        else []
+    )
+
+
 def _press_open_original(fake) -> None:
     from tldw_chatbook.UI.Library_Modules.library_media_controller import (
         LibraryMediaController,
@@ -913,8 +1004,10 @@ async def test_a_hung_original_probe_never_holds_the_items_content(
     original.write_bytes(b"%PDF-1.4\n")
     _patch_host(monkeypatch)
     entered, release = threading.Event(), threading.Event()
+    probe_threads: list[threading.Thread] = []
 
     def hung(_candidates):
+        probe_threads.append(threading.current_thread())
         entered.set()
         release.wait(60)
         return ""
@@ -927,6 +1020,12 @@ async def test_a_hung_original_probe_never_holds_the_items_content(
             await _wait_for_library_shell(screen, pilot)
             labels = await _open_more(screen, pilot)
             assert entered.is_set() and not release.is_set()
+            # Fix round 2 (N-1): the hung probe holds its own daemon thread,
+            # never one of the shared default executor's workers (named
+            # ``asyncio_N``, joined at exit -- so a hung one held quit).
+            assert [(t.name, t.daemon) for t in probe_threads] == [
+                ("library-original-probe", True)
+            ], probe_threads
             assert labels == ["Edit metadata", "Move to trash"], labels
             content = screen.query_one("#library-media-viewer-content")
             await _wait_for_condition(

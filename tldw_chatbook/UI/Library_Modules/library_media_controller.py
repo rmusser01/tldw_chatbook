@@ -649,9 +649,11 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
+import threading
 import time
 import webbrowser
 from collections.abc import Callable, Coroutine, Iterable, Mapping, Sequence
+from concurrent.futures import Future
 from contextlib import suppress
 from functools import partial
 from typing import TYPE_CHECKING, Any, Literal, Protocol
@@ -826,6 +828,52 @@ _MEDIA_FORM_CONTAINER: dict[str, str] = {
 #: for the local-original probe (one ``stat``) before it shows the item
 #: without a reveal action. A dead network mount can hang that ``stat``.
 _MEDIA_ORIGINAL_PROBE_TIMEOUT_S = 1.0
+#: Fix round 2 (N-1): original-file probes still running, by candidates.
+_PENDING_ORIGINAL_PROBES: dict[tuple[str, ...], Future[tuple[str, str]]] = {}
+_PENDING_ORIGINAL_PROBES_LOCK = threading.Lock()
+
+
+def _probe_original_file(
+    candidates: tuple[str, ...], resolve: Callable[[], tuple[str, str]]
+) -> Future[tuple[str, str]]:
+    """Run ``resolve`` on its own daemon thread, or join the one still running.
+
+    TASK-34000.32 fix round 2 (N-1). A ``stat`` on a dead network mount can
+    hang for minutes. On the shared default executor each hung probe held a
+    worker -- about a dozen starve the app's other ``to_thread`` work -- and
+    the executor joins its workers at exit, so one could hold quit. A daemon
+    thread is abandoned at exit, and reopening an item whose probe still
+    hangs waits on that same thread instead of starting another. The caller
+    awaits ``asyncio.wrap_future`` of the result, which the loop receives
+    through ``call_soon_threadsafe``.
+
+    Args:
+        candidates: The source's candidate paths: the probe's identity.
+        resolve: The blocking probe.
+
+    Returns:
+        A future already marked running, so a waiter that times out cannot
+        cancel it from under the next one; the thread resolves it.
+    """
+    with _PENDING_ORIGINAL_PROBES_LOCK:
+        pending = _PENDING_ORIGINAL_PROBES.get(candidates)
+        if pending is not None:
+            return pending
+        future: Future[tuple[str, str]] = Future()
+        future.set_running_or_notify_cancel()
+        _PENDING_ORIGINAL_PROBES[candidates] = future
+
+    def run() -> None:
+        try:
+            future.set_result(resolve())
+        except Exception as exc:  # the waiter fails closed on it
+            future.set_exception(exc)
+        finally:
+            with _PENDING_ORIGINAL_PROBES_LOCK:
+                _PENDING_ORIGINAL_PROBES.pop(candidates, None)
+
+    threading.Thread(target=run, name="library-original-probe", daemon=True).start()
+    return future
 
 
 # TASK-41757 (owner ruling 2026-11-22: "the screen implements protocols"):
@@ -5094,6 +5142,7 @@ class LibraryMediaController:
 
         # Imported here (ADR-097): no new pre-imported module.
         from ...Utils.file_manager_reveal import (
+            REVEAL_FOLDER_INSTEAD_COPY,
             existing_regular_file,
             reveal_in_file_manager,
             reveal_opens_folder_instead,
@@ -5108,10 +5157,7 @@ class LibraryMediaController:
                     message = "Couldn't open your file manager."
                 elif reveal_opens_folder_instead(Path(path)):
                     # Fix round 1 (m-3): the folder opened, not the file.
-                    message = (
-                        "Opened the original's folder: Windows can't select "
-                        "a file whose path has a comma."
-                    )
+                    message = REVEAL_FOLDER_INSTEAD_COPY
                     severity = "information"
             except Exception as exc:
                 # The type only: a timed-out ``gdbus`` call's message carries
@@ -5886,8 +5932,9 @@ class LibraryMediaController:
         sanitized copy (I-3: ``_safe_text`` deleted a NUL, ``<`` and ``>``
         and so named a different file). The probe is bounded (I-2): past
         ``_MEDIA_ORIGINAL_PROBE_TIMEOUT_S``, or on any error, the item shows
-        with no reveal action. A probe that times out keeps its executor
-        thread until the ``stat`` returns -- at most one per item open.
+        with no reveal action. Fix round 2 (N-1): the probe runs on its own
+        daemon thread (``_probe_original_file``), never the shared default
+        executor, and a reopen joins a probe that still hangs.
 
         Args:
             detail: A local detail mapping, as the service returned it.
@@ -5911,7 +5958,8 @@ class LibraryMediaController:
 
         try:
             path, label = await asyncio.wait_for(
-                asyncio.to_thread(resolve), timeout=_MEDIA_ORIGINAL_PROBE_TIMEOUT_S
+                asyncio.wrap_future(_probe_original_file(candidates, resolve)),
+                timeout=_MEDIA_ORIGINAL_PROBE_TIMEOUT_S,
             )
         except Exception:
             # Fail closed (no button); never fail the detail load itself.

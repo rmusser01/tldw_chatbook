@@ -663,7 +663,10 @@ _BUDGETS: dict[str, int] = {
     # a web address with control characters is refused with copy, a browser
     # that does not open says so, and a folder-only reveal says so (+57/-10):
     # 11579 -> 11626 (measured).
-    "tldw_chatbook/UI/Library_Modules/library_media_controller.py": 11626,
+    # 2026-12-11, same task and owner decision, fix round 2 (N-1): the
+    # original-file probe runs on its own daemon thread, and a reopen joins
+    # a probe that still hangs (+55/-7): 11626 -> 11674 (measured).
+    "tldw_chatbook/UI/Library_Modules/library_media_controller.py": 11674,
     # 2026-09-08, wave-8 task 2 (notes controller PR, notes series 2/N):
     # born governed. 185 moved methods carrying 3,934 source lines of body,
     # plus the module docstring, imports, the constructor's 93 keyword-only
