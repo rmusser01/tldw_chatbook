@@ -109,7 +109,11 @@ class InspectorSectionRow:
             (``ConsoleInspectorSectionRow``), never here; caller text (a
             branch, file, check, task or agent name) paints literally in
             ASCII mode too, and so does an undeclared row (TASK-34675).
-            Callers building
+            A row that draws an app glyph must declare it (``app_text`` or a
+            marker) or the glyph stops converting; a new row kind also gets
+            a state in ``_review_states`` in
+            ``Tests/UI/test_console_glyph_fallback_user_text.py``. Callers
+            building
             this value (including every pure projection, e.g.
             ``console_environment_state.py``) stay free of the
             ``appearance.ascii_glyphs`` global, so they stay testable
