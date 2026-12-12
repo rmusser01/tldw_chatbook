@@ -1653,24 +1653,24 @@ def provider_settings_for_key(
 #: `<PROVIDER>_API_KEY` environment variable both follow the plain
 #: `_normalize_legacy_provider_api_key` convention, keyed by the SAME
 #: normalized provider key `Chat/provider_readiness.provider_config_key`
-#: would derive (e.g. `"anthropic"`, not `"anthropic_api"`) -- this is what
-#: lets the bridge below write into `api_settings.<provider_key>`, the
-#: table `get_provider_readiness` actually reads.
+#: would derive (e.g. `"anthropic"`, not `"anthropic_api"`). The bridge
+#: below reads and fills the table `get_provider_readiness` reads: the
+#: first whose normalized name is that key, which is `api_settings.
+#: <provider_key>` unless a hand-edited alias such as `[api_settings.
+#: Mistral]` comes first (TASK-2523; exact-key handlers then miss it, see
+#: the function's docstring).
 #:
 #: `mistral` IS included, deliberately, even though the shipped default
 #: config's own decorative table is `[api_settings.mistralai]` (matching
-#: `[providers]`'s `MistralAI` listing): `LLM_Calls/LLM_API_Calls.py`'s
-#: `chat_with_mistral` (~4617-4621) reads `api_settings.mistral` -- NOT
-#: `api_settings.mistralai` -- so `"mistral"` (what `provider_config_key
-#: ("Mistral")` computes, and what this bridge writes into) IS the live
-#: table the spend path already reads. An earlier revision of this comment
-#: claimed bridging under `"mistral"` would create "a second, disconnected
-#: table" -- that was backwards: `[api_settings.mistralai]` is the
-#: disconnected one; `api_settings.mistral` was simply absent from the
-#: shipped defaults, not wrong to write into. (Whether `MistralAI`-display
-#: users should also read `[api_settings.mistralai]`, and whether that
-#: default table should be renamed, is a separate, pre-existing question
-#: out of scope for this task.)
+#: `[providers]`'s `MistralAI` listing): `LLM_Calls/mistral.py`'s
+#: `chat_with_mistral` reads `api_settings.mistral` -- NOT `api_settings.
+#: mistralai` -- so `"mistral"` (what `provider_config_key("Mistral")`
+#: computes) is the table this bridge creates when none matches, and the
+#: one that handler reads. An earlier revision of this comment called it
+#: "a second, disconnected table" -- backwards: `[api_settings.mistralai]`
+#: is the disconnected one. (Whether `MistralAI`-display users should also
+#: read `[api_settings.mistralai]`, and whether that default table should
+#: be renamed, is a separate, pre-existing question out of scope here.)
 _LEGACY_PROVIDER_API_KEY_BRIDGE: tuple[tuple[str, str, str], ...] = (
     ("openai", "openai_api_key", "OPENAI_API_KEY"),
     ("anthropic", "anthropic_api_key", "ANTHROPIC_API_KEY"),
@@ -1708,17 +1708,20 @@ def _normalize_legacy_provider_api_key(
 
     Which of the two a handler reads varies by provider, and the bridge is
     only as true as the table the handler actually opens: `chat_with_
-    anthropic` reads the legacy dict, `chat_with_mistral` reads
-    `api_settings.mistral`, and `chat_with_google` reads `api_settings.
-    google` -- the last only since PR-T2 review round 3 (finding I4), which
-    found it reading `api_settings.google_api`, a table nothing in this app
-    has ever produced. Google was therefore the one provider for which
-    this docstring's claim was FALSE for a bridged `[API] google_api_key`:
-    it could not reach the spend path at all while readiness reported
-    ready. Pinned by `Tests/Chat/test_google_native_tools.py::test_google_
-    api_key_comes_from_the_api_settings_google_table` (handler half) and
-    `Tests/Chat/test_provider_readiness.py::test_legacy_only_google_key_
-    lands_in_the_table_chat_with_google_reads` (config half).
+    anthropic` reads the legacy dict; `chat_with_mistral`, the deepseek,
+    groq and openrouter handlers, `chat_with_openai`'s overlay and
+    `chat_with_google` read `api_settings.<provider>` by EXACT key -- google
+    only since PR-T2 review round 3 (finding I4): it read a never-produced
+    `api_settings.google_api`, so a bridged key could not reach the spend
+    while readiness reported ready. Pinned by `Tests/Chat/test_google_
+    native_tools.py::test_google_api_key_comes_from_the_api_settings_google_
+    table` and `Tests/Chat/test_provider_readiness.py::test_legacy_only_
+    google_key_lands_in_the_table_chat_with_google_reads`. TASK-2523 limit:
+    this bridge reads and fills readiness's table, the FIRST whose
+    normalized name matches, so beside a hand-edited `[api_settings.Mistral]`
+    and no `mistral` table an exact-key handler finds no key unless the
+    caller passes one. Only mistral reaches this: the shipped template
+    puts every other bridged provider's lowercase table first.
 
     **Scope of the "both readers agree" guarantee: the two CONFIG sources
     only** -- the modern `api_settings.<provider>.api_key` table and the
@@ -1816,15 +1819,22 @@ def _normalize_legacy_provider_api_key(
             `"anthropic_api_key"`.
         env_var: The conventional environment variable, e.g.
             `"ANTHROPIC_API_KEY"`.
-        bridged_from_legacy: When given, `provider_key` is added to it if
-            the TOML-sourced fallback filled the table (TASK-33001.15).
+        bridged_from_legacy: When given, the name of the table the
+            TOML-sourced fallback filled is added to it (TASK-33001.15).
 
     Returns:
         The normalized credential (feeds the legacy `<provider>_api` dict
         built just below each call site), or `None` when no source
         resolves one.
     """
-    provider_table = api_settings_section.get(provider_key)
+    # TASK-2523: the table readiness reads -- `provider_settings_for_key`'s
+    # first normalized match, the branch all nine bridged providers take -- so
+    # `[api_settings.OpenAI]` is read and filled, not shadowed by a lowercase copy.
+    table_name = next(
+        (name for name in api_settings_section if normalize_provider_config_key(name) == provider_key),
+        provider_key,
+    )
+    provider_table = api_settings_section.get(table_name)
     # EVERY source goes through `resolve_provider_api_key` -- the same
     # function `get_provider_readiness` runs each of its own candidates
     # through -- and what this function returns is that resolved (stripped,
@@ -1873,10 +1883,10 @@ def _normalize_legacy_provider_api_key(
     if legacy_value:
         if not isinstance(provider_table, dict):
             provider_table = {}
-            api_settings_section[provider_key] = provider_table
+            api_settings_section[table_name] = provider_table
         provider_table["api_key"] = legacy_value
         if bridged_from_legacy is not None:
-            bridged_from_legacy.add(provider_key)
+            bridged_from_legacy.add(table_name)
         return legacy_value
 
     return None
