@@ -17,6 +17,7 @@ Scenarios:
 from __future__ import annotations
 
 import argparse
+import re
 import subprocess
 import sys
 import time
@@ -28,7 +29,13 @@ from harness_conpty import SPIKE, Harness, StepFailed, load, summarize
 from profile_window import ProfileWindows
 
 SENTINEL = "STREAM-END-7F3A"
+FIRST_WORD = re.compile(r"\bw0\b")
 KEYS = {"enter": "\r", "tab": "\t", "alt+a": "\x1ba"}
+
+
+def first_words(text: str) -> int:
+    """How many replies on screen show their first word."""
+    return len(FIRST_WORD.findall(text))
 
 
 class LiveHarness(Harness):
@@ -260,6 +267,7 @@ class LiveHarness(Harness):
                 phases["type"] = windows.close()
                 windows.open("send", self.child_pid)
 
+        shown_before = first_words(self.screen_text())
         if windows:
             windows.open("type", self.child_pid)
         self.results["send"] = self.send_prompt("long reply please", before_enter=at_enter)
@@ -296,6 +304,14 @@ class LiveHarness(Harness):
                 t_last_hide = time.time_ns()
         if windows:
             windows.open("stream", self.child_pid, stacks=True)
+        if not hide:
+            try:
+                t_first = self.wait(lambda: first_words(self.screen_text()) > shown_before
+                                    and time.time_ns(), 30, "the reply's first word on screen")
+                self.results["provider_first_to_screen_ms"] = round(
+                    (t_first - first["t"]) / 1e6, 1)
+            except StepFailed:
+                self.results["provider_first_to_screen_ms"] = None
         done = self.wait(lambda: self.provider_done(request_no), 180,
                          "the provider to finish the reply")
         if t_last_hide:

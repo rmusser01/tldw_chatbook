@@ -15,11 +15,14 @@ half of the UI thread's time went to the Console screen's own 0.2 s sync,
 which runs whether or not the screen is shown
 ([the profile](#where-the-hidden-applications-cpu-goes)). With that sync paused
 while hidden, the hidden reply cost about what the headless engine's does
-([the paused runs](#a-hidden-turn-with-the-console-poll-paused)).
+([the paused runs](#a-hidden-turn-with-the-console-poll-paused)). A small
+ratatui client drawing the same reply from the headless engine used 0.00 to
+0.22 CPU-seconds of its own for it
+([the client](#a-ratatui-client-drawing-the-same-reply)).
 
 Environment: Windows 10 19045, Python 3.12.10, Textual 8.2.8, Rust 1.100.1,
 ratatui 0.30.2, crossterm 0.29.0, driven through a pseudo-terminal
-(pywinpty 3.1.2, pyte 0.8.2). Other work kept the machine at 48 to 99% CPU.
+(pywinpty 3.1.2, pyte 0.8.2). Other work kept the machine at 17 to 99% CPU; each section says what it was.
 The runs in the next two sections never started the Chatbook application; the
 [section after them](#the-full-application-with-a-live-turn) does.
 
@@ -191,8 +194,9 @@ What this adds:
   `get_current_datetime` but not `ask_user`, and it dispatches no project
   instructions.
 - **This is a floor for the host, not a figure for a client.** A ratatui
-  client adds its own drawing and the protocol between the two; neither was
-  measured.
+  client adds its own drawing and the protocol between the two;
+  [a later section](#a-ratatui-client-drawing-the-same-reply) measures a
+  small one.
 - **The headless child still imported Textual** (136 modules, `textual.app`
   among them), because the engine's modules do. No application object ran.
 - **The engine reports a streamed reply in steps of half a second** (40 or 41
@@ -362,9 +366,124 @@ CPU-seconds, one figure per run (`paused-try`, `paused-1` to `paused-4`;
 - Five paused runs, three with the poll running, two headless; one Windows
   machine; a stand-in provider.
 
+## A ratatui client drawing the same reply
+
+What a client adds on top of the engine. `shell-rs/src/console.rs` is a
+small ratatui Console view: a session rail, a transcript of plain wrapped
+text, a composer and a status line. It owns the terminal for the whole
+session and starts `child_host.py`, the engine of
+[the floor](#the-same-turn-with-no-terminal-ui) behind a loopback channel: a
+per-launch token, then frames of a 4-byte length and a JSON body, as
+`Canvas/control_protocol.py` frames them. No Textual application runs.
+`client_turn.py` types the same two prompts into the client through the
+pseudo-terminal and measures as `live_turn.py` does.
+
+Client runs alternated with Textual on screen (`tvis-1` to `tvis-4`) and
+headless runs (`cfloor-1` to `cfloor-3`), in two batches at 17 to 29% and 25
+to 44% machine CPU. That is less load than for any section above, and every
+arm used less CPU than it did there, so compare within this section only.
+
+The engine's delta pump scans the turn every 0.5 s in the product. The
+client runs used 0.5 s (`client-05-1` to `-3`), 0.2 s, which is the Textual
+Console's own poll (`client-02-1` to `-5`), and 0.05 s (`client-005-1` to
+`-4`).
+
+### Times per action
+
+| Action | ratatui client (12 runs) | Textual on screen (4 runs) |
+| --- | --- | --- |
+| Launch until the first frame is drawn | 57 to 252 ms (median 66) | 19.4 to 21.3 s, until the shell draws with the app ready behind it |
+| Launch until ready for a turn, new profile | 7.5 to 11.0 s | those 19.4 to 21.3 s, then 0.7 to 1.6 s to show the app |
+| First send: Enter until the request reaches the provider | 1.8 to 2.9 s | 2.1 to 2.6 s |
+| Second send: Enter until the request reaches the provider | 352 to 615 ms (median 397) | 559, 597, 625, 1,621 ms |
+| Provider's first word until it is on screen | 351 to 412 ms at a 0.05 s scan, 434 to 499 at 0.2 s, 309 to 778 at 0.5 s | 405, 497, 541, 569 ms |
+| Provider's last word until the last line is on screen | 77 to 194 ms (median 108) | 413, 422, 449, 629 ms |
+| Host sends a piece of the reply until it is on a drawn frame | mean 1.3 to 2.9 ms; longest 2 to 90 ms (the 6 runs of the second batch) | does not apply |
+
+The headless runs sent in 358, 442 and 512 ms (first send 1.8 to 2.3 s),
+were ready 8.3 to 11.4 s after launch, and reported the turn finished 152
+to 184 ms after the provider's last word. No time per key was taken in the
+client.
+
+### What it costs
+
+CPU-seconds for the 20 s reply, one figure per run. The client's figures
+are grouped by scan interval: 0.5 s / 0.2 s / 0.05 s.
+
+| | First batch (17 to 29% CPU) | Second batch (25 to 44% CPU) |
+| --- | --- | --- |
+| ratatui client: the host process | 0.58 / 0.56, 0.73, 0.59 / 0.66, 0.72 | 0.62, 1.03 / 0.77, 0.75 / 0.95, 0.89 |
+| ratatui client: the client process | 0.00 / 0.05, 0.08, 0.09 / 0.06, 0.06 | 0.03, 0.08 / 0.08, 0.08 / 0.22, 0.08 |
+| ratatui client: both processes | 0.58 / 0.61, 0.81, 0.68 / 0.72, 0.78 | 0.65, 1.11 / 0.85, 0.83 / 1.17, 0.97 |
+| Textual on screen | 4.81, 3.98, 4.25 | 6.91 |
+| No terminal UI | 0.66, 0.50 | 0.86 |
+
+| Cost | ratatui client (12 runs) | Textual on screen (4 runs) | No terminal UI (3 runs) |
+| --- | --- | --- | --- |
+| CPU-seconds, typing the prompt | host 0.00, client 0.00 | 0.12 to 0.30 | nothing typed |
+| CPU-seconds, Enter until the request reaches the provider | host 0.28 to 0.55, client 0.00 to 0.02 | 0.56, 0.58, 0.62, 1.50 | 0.30, 0.36, 0.38 |
+| CPU-seconds for 20 s with no turn | host 0.00 to 0.03, client 0.00 to 0.06 | not run in these batches | 0.00 (a 2 s hold) |
+| Resident memory after the turn | host 222 to 224 MB, client 7.1 to 7.2 MB | 476 to 485 MB | 223 to 224 MB |
+| Bytes written to the terminal, whole session | 20.7 to 28.3 KB | 803 to 861 KB | none |
+| Pieces of the reply (deltas) and frames drawn for it | 40 to 41 and 42 to 43 at 0.5 s; 98 to 100 and 100 to 102 at 0.2 s; 153 to 164 and 156 to 168 at 0.05 s | not counted | 40 deltas |
+
+Windows counts a process's CPU time in steps of 1/64 s, so 0.00 means under
+0.02.
+
+- **The client's own process used 0.00 to 0.22 CPU-seconds for the 20 s
+  reply** (median 0.08; eleven of the twelve runs used 0.09 or less). Its
+  draws for the reply took 26 to 351 ms of wall time in all.
+- **The host with a client attached cost about what the headless engine
+  costs:** 0.56 to 0.73 against 0.50 and 0.66 in the first batch, 0.62 to
+  1.03 against 0.86 in the second. The host sent 54 to 184 frames and 12 to
+  38 KB in a session.
+- **Client and host together used 0.58 to 0.81 CPU-seconds against 3.98 to
+  4.81 for Textual on screen in the first batch, and 0.65 to 1.17 against
+  6.91 in the second.**
+- **A faster scan did not stand out in the CPU figures.** Both processes
+  together: 0.58 to 1.11 at 0.5 s, 0.61 to 0.85 at 0.2 s, 0.72 to 1.17 at
+  0.05 s.
+- **The last line was on screen sooner:** 77 to 194 ms after the provider's
+  last word against 413 to 629 ms.
+- **The first word was not, and the delay is the engine's.** In the six
+  runs that timed it, the host sent the reply's first words 307 to 770 ms
+  after the provider sent them (347 and 348 ms at a 0.05 s scan), and the
+  client had them on a drawn frame 0.8 to 1.8 ms later. In five of the six
+  the engine first sent the single character `w`, 220 to 265 ms after the
+  provider's first word, and the words came with a later scan. Where the
+  engine holds the first words was not looked into.
+- **The engine hands text over in steps however often it is scanned.** At a
+  0.05 s scan it sent 153 to 164 pieces for 400 words in 20 s, about 8 a
+  second, while the stand-in sent 20 words a second.
+- **Some single draws were slow.** A draw took 0.55 to 2.1 ms on average,
+  but four of the twelve runs had one of 16 ms or more during the reply,
+  the longest 87 ms. A draw here includes the write to the pseudo-terminal;
+  which part was slow was not looked into. The client draws at most once in
+  16 ms.
+- **Nothing was lost in these runs.** Every run had the reply's last word
+  and last line on screen, saved the whole reply (1,909 characters), and
+  ended with both processes at exit code 0 and no host process left. None
+  of the host's own output (about 105 KB of log lines a run, sent to a
+  file) reached the screen.
+- **This client is not a Console view.** It shows plain text: no Markdown,
+  no tool or approval cards, no session list, no scrolling, one session. It
+  wraps the whole transcript again for every frame, so its cost grows with
+  the transcript, and nothing longer than the 1,909-character reply was
+  drawn. A real Console view will cost more; how much was not measured.
+- **The messages are the spike's own:** the engine's mobile events, a send
+  command and a receipt. ADR-244's `console_remote_*` projection and the
+  checks of the Canvas envelope were not used, and the host is in the mobile
+  posture described under the floor (no `ask_user`, no project
+  instructions).
+- Twelve client runs, four Textual, three headless; one Windows machine; a
+  stand-in provider. `client-try`, the first check, ran alone before the
+  batches and is not counted (host 1.06, client 0.11).
+
 ## Not tested
 
-- What a ratatui client adds on top of the headless engine.
+- A ratatui Console view with Markdown, tool and approval cards, several
+  sessions or a long transcript: the client measured here has none of them.
+  Time per key in it.
 - A product version of the poll pause, and the cases the paused runs left
   out (listed in that section).
 - A real provider, more than one tool call in a turn, several chats or agents
@@ -386,7 +505,8 @@ CPU-seconds, one figure per run (`paused-try`, `paused-1` to `paused-4`;
 
 | File | Role |
 | --- | --- |
-| `shell-rs/` | The ratatui shell. Spawns the child on the same console; loopback control channel with a per-launch token. Windows only. |
+| `shell-rs/` | The ratatui shell (binary `shell-rs`). Spawns the child on the same console; loopback control channel with a per-launch token. Windows only. |
+| `shell-rs/src/console.rs` | A small ratatui Console view (binary `console`). Owns the terminal, starts `child_host.py` and draws what it streams. |
 | `shell_stub.py` | Python stand-in for the shell, written before Rust was installed. Same protocol and log format. |
 | `handoff_child.py` | The Textual side: suspend, hold, resume, guards, counters. A mixin. |
 | `child_min.py` | Minimal Textual app using the mixin. |
@@ -395,6 +515,8 @@ CPU-seconds, one figure per run (`paused-try`, `paused-1` to `paused-4`;
 | `child_full.py` | The real application in a private profile, with the mixin added. Counts the Console poll's ticks; with `HANDOFF_PAUSE_POLL=1` it pauses that poll while hidden. |
 | `child_headless.py` | The app's own Console engine (`MobileChatService`) in a private profile, with no Textual application. Takes `send` and `quit` on stdin. |
 | `floor_turn.py` | Drives `child_headless.py` through the same two turns and measures them. No pseudo-terminal. |
+| `child_host.py` | The same engine behind the ratatui client's loopback channel, in a private profile. |
+| `client_turn.py` | Drives the ratatui client through the same two turns and measures both processes. |
 | `profile_window.py` | CPU per thread for a stretch of a run, and py-spy for the stacks. Used by `live_turn.py` and `floor_turn.py`. |
 | `stack_summary.py` | Turns a profiled run into CPU-seconds per kind of work. Wrote `results/profile-*.json`. |
 | `stub_provider.py` | Loopback stand-in for a llama.cpp server: a paced streamed reply, or one tool call. Logs every request. |
@@ -465,4 +587,12 @@ environment), and `stack_summary.py <run folder>` reads the result:
 
 ```powershell
 C:\path\to\hvenv\Scripts\python.exe qa\ratatui-terminal-handoff-2026-12-11\floor_turn.py --python .venv\Scripts\python.exe --profile C:\path\to\private\profile --out C:\path\to\runs --label floor-1
+```
+
+The ratatui client is the `console` binary of the same build.
+`--delta-interval` sets how often the host scans the turn (0.5 s without
+it); Ctrl+Q quits the client by hand:
+
+```powershell
+C:\path\to\hvenv\Scripts\python.exe qa\ratatui-terminal-handoff-2026-12-11\client_turn.py --python .venv\Scripts\python.exe --client-exe qa\ratatui-terminal-handoff-2026-12-11\shell-rs\target\release\console.exe --profile C:\path\to\private\profile --out C:\path\to\runs --label client-1 --delta-interval 0.2
 ```
