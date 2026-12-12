@@ -926,11 +926,20 @@ class MCPPermissionStore:
         Callers can therefore use its immutable payload and generation token for
         review or concurrency checks without an inspection changing disk state.
 
+        A store still awaiting its recovery review reads as missing, as
+        :meth:`load` reads it as defaults: never its unreviewed policy.
+
         Raises:
             PermissionStoreSnapshotError: If the store cannot be read as an
                 exact, schema-1 permission payload.
         """
+        from .recovery_activation import readable
+
         try:
+            if not readable(self, "mcp.permissions"):
+                # TASK-46190: workflow effects, session approvals and Tool
+                # Packs decide on this snapshot without an activation gate.
+                raise FileNotFoundError("mcp_permissions_inactive")
             if mcp_sources.binding(self)[2]:
                 with mcp_sources.reader(self) as handle:
                     raw_bytes = handle.buffer.read()

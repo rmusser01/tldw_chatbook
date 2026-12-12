@@ -586,12 +586,16 @@ def test_actual_unbound_fresh_root_never_selects_foreign_context(tmp_path):
 service=plane();fresh=service.local_service.store.path.parent
 fresh.mkdir(mode=0o700)
 (fresh/'unified_mcp_context.json').write_text(json.dumps({'selected_source':'server'}))
-(fresh/'mcp_permissions.json').write_text(json.dumps({'schema_version':1,'profiles':{'default':{'global_default':'allow'}}}))
-try:
- service=plane()
- assert service.selected_source=='local','foreign unbound context selected remote mode'
- assert service.permission_store.get_global_default()=='ask'
-except PermissionError:pass
+(fresh/'mcp_permissions.json').write_text(json.dumps({'schema_version':1,'kill_switch':False,'profiles':{'default':{'global_default':'allow','servers':{}}}}))
+# No refusal escape: every reader below must run and answer (TASK-46190).
+service=plane();store=service.permission_store
+assert store.path.parent==fresh,'the permission store did not select the unbound fresh root'
+assert service.selected_source=='local','foreign unbound context selected remote mode'
+assert store.get_global_default()=='ask' and store.load()['profiles']['default']['global_default']=='ask'
+# Workflow effects, session approvals and Tool Packs decide on the strict readers.
+for name in ('read_snapshot_strict','read_profile_inventory_snapshot'):
+ snapshot=getattr(store,name)()
+ assert not snapshot.file_exists and snapshot.payload['profiles']['default']['global_default']=='ask',name
 assert (fresh/'unified_mcp_context.json').exists()
 assert all((user/name).read_bytes()==value for name,value in history.items())
 assert not blocked_attempts()
