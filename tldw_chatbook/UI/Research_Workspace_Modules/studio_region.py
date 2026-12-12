@@ -87,6 +87,10 @@ class ResearchStudioRegion(VerticalScroll):
     def _current(self, capture: ResearchRequestContext) -> bool:
         return (
             self.is_mounted
+            and self.is_attached
+            and self.is_parent_active
+            # A worker can finish after child teardown while the region still reports mounted.
+            and bool(self.query("#research-studio-list"))
             and self._capture is capture
             and self._controller is not None
             and self._controller.is_current_request(capture)

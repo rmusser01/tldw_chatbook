@@ -91,7 +91,9 @@ def test_conditional_retry_is_immutable_after_local_edits_and_reopen(tmp_path):
         sync.acknowledge(first, "first")
         sync.acknowledge(first, "first")
         second = sync.outgoing(uid)
-        assert second["record"] == snapshot(workspace, title="Changed")
+        assert second["record"] == dict(
+            snapshot(workspace, title="Changed"), history=[first["record"]["artifact"]]
+        )
         assert second["expected_head"] == "first"
         sync.acknowledge(second, "second")
         assert sync.outgoing(uid) is None
@@ -230,7 +232,10 @@ def test_keep_local_against_home_removal_creates_an_independent_output(tmp_path)
         (fresh,) = set(sync.local_page("")) - {uid}
         outgoing = sync.outgoing(fresh)
         assert outgoing["expected_head"] is None
-        assert outgoing["record"] == snapshot(workspace, content="New local text")
+        assert outgoing["record"] == dict(
+            snapshot(workspace, content="New local text"),
+            history=[snapshot(workspace)["artifact"]],
+        )
 
 
 def test_studio_holds_unacknowledged_parent_and_rejects_an_in_place_type_change(

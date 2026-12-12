@@ -6,6 +6,7 @@ import io
 import json
 import struct
 import wave
+import zipfile
 import zlib
 
 import pytest
@@ -45,6 +46,21 @@ def _chunk(key, body):
         + body
         + struct.pack(">I", zlib.crc32(key + body))
     )
+
+
+def presentation_files(seed):
+    stream = io.BytesIO()
+    with zipfile.ZipFile(stream, "w") as archive:
+        for name in (
+            "[Content_Types].xml",
+            "ppt/presentation.xml",
+            "ppt/slides/slide1.xml",
+        ):
+            archive.writestr(name, f"<test>{seed}</test>")
+    return {
+        "PDF": (f"Review {seed}.pdf", f"%PDF-1.7\n% revision {seed}\n%%EOF".encode()),
+        "PPTX": (f"Review {seed}.pptx", stream.getvalue()),
+    }
 
 
 def originals(seed):
@@ -229,7 +245,30 @@ async def test_saved_originals_transfer_in_both_directions(
                     }
                     expected[title] = actual
 
+        # Include non-project presentations, which use Studio card history.
+        first, second = presentation_files(1), presentation_files(2)
+        for title, (name, data) in first.items():
+            store.create(
+                wid,
+                artifact_type="slides",
+                title=title,
+                source_ids=(sid,),
+                file_name=name,
+                file_bytes=data,
+            )
         result = await studio.exchange(device)
+        after = rows()
+        pptx = saved()["PPTX"]
+        store.update(
+            wid,
+            pptx.id,
+            expected_version=pptx.version,
+            file_name=second["PPTX"][0],
+            file_bytes=second["PPTX"][1],
+        )
+        put(after["PDF"], second["PDF"])
+        expected.update({title: data for title, (_, data) in second.items()})
+        await studio.exchange(device)
         after = rows()
         for title, row in saved().items():
             assert read(after[title]) == expected[title], (result, title)
@@ -239,6 +278,40 @@ async def test_saved_originals_transfer_in_both_directions(
             ), (result, title)
         await studio.exchange(device)
         assert after == rows()
+        # Download both timelines, then restore in each direction, including older bytes.
+        previous = {title: data for title, (_, data) in first.items()}
+        for kind in ("audio_overview", "video_overview", "infographic"):
+            previous["Home " + kind] = remote[kind][1]
+            previous["Local " + kind] = local[kind][1]
+        here = saved()
+        for title in previous:
+            row = here[title]
+            history = store.versions(wid, row.id, expected_version=row.version)
+            native = studio.versions(home, path, after[title])
+            assert len(native) == len(history) == 2
+            assert [v.file for v in history] == [v["file"] for v in native]
+            if title.startswith("Home ") or title == "PPTX":
+                studio.restore(home, path, after[title], 1)
+            else:
+                store.restore_version(wid, row.id, 1, expected_version=row.version)
+        result = await studio.exchange(device)
+        after, here = rows(), saved()
+        for title, data in previous.items():
+            row = here[title]
+            assert store.read_file(wid, row.id, expected_version=row.version) == data, (
+                result,
+                title,
+            )
+            assert read(after[title]) == data
+            history = store.versions(wid, row.id, expected_version=row.version)
+            native = studio.versions(home, path, after[title])
+            assert len(history) == len(native) == 3 and native[0] == native[2]
+            assert [v.file for v in history] == [v["file"] for v in native]
+            assert history[1].file != history[0].file
+            assert all(v.source_ids == (sid,) for v in history)
+        expected.update(previous)
+        await studio.exchange(device)
+        assert rows() == after
         home.delete(path + "/" + after["Local slides"]["id"]).raise_for_status()
         remove = saved()["Home video_overview"]
         store.delete(wid, remove.id, expected_version=remove.version)
@@ -260,7 +333,7 @@ async def test_saved_originals_transfer_in_both_directions(
     ):
         reopened = ResearchStudioStore(registry)
         page, count = reopened.list(wid)
-        assert count == 6
+        assert count == 8
         for row in page:
             assert (
                 reopened.read_file(wid, row.id, expected_version=row.version)

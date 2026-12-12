@@ -44,7 +44,7 @@ Tool history records completed calls, including failed results. Sync never invok
 
 1. On each device enroll **Owned workspaces** with the same personal home and sync them. For outputs with sources, run Media file sync followed by Research workspace source sync.
 2. From Default choose **Settings → Overview → Research Studio artifacts…** and enable that selection. Open the same control again to exchange completed outputs. Run it again after changes on either side.
-3. Open **Research → Workspace → Local → Studio** in Chatbook and refresh the list, or reopen the original workspace on the server. Summary, report, source comparison, flashcards and quiz snapshots include their rendered content and supported structured data. Generating a draft in Chatbook stays local until Save. Sync never schedules a learner or creates a second Study deck.
+3. Open **Research → Workspace → Local → Studio** in Chatbook and refresh the list, or reopen the original workspace on the server. Summary, report, source comparison, mind map, timeline, data table, flashcard and quiz snapshots include their rendered content and supported structured data. Generating a draft in Chatbook stays local until Save. Sync never schedules a learner or creates a second Study deck.
 4. If both copies changed, use **Review Studio artifact changes…**. Compare the versions, choose one and sync again. Keeping a local edit after home removal creates a new copy. To edit a reviewed output, first reopen it as a draft on the server and sync again. Removing a saved item leaves the sources and separately published records alone.
 
 The home must advertise `research_workspace_studio_v1`. The exchange checks workspace ownership, including workspaces the owner shares. It holds incomplete, redacted, unsupported or oversized snapshots and unresolved references. Verify source membership and Media sync before retrying. The 4 MiB limit applies to the complete encoded snapshot. Source text in saved outputs can be sensitive.
@@ -62,7 +62,15 @@ On a home advertising `research_workspace_studio_files_v2`, enable **Research St
 | Presentation | PPTX without macros, PDF, structured Studio deck JSON |
 | Generated image | PNG, JPEG, WebP |
 
-Each saved output carries one original up to 128 MiB. Studio deck JSON allows 4 MiB for structure and text. The complete encoded file including media must fit the same 128 MiB limit. Chatbook copies the original into WorkspaceDB and can save a copy to an existing local folder even while offline. Open received files only if you trust their source. The server resolves its stored audio and generated video and image outputs under the owner account. Native structured presentations export the referenced version as JSON with slide text, speaker notes, images and narration. The saved Studio rendering travels alongside it. Generator jobs, specialist IDs and external asset references stay with their owner.
+Each saved version can reference one original up to 128 MiB. Studio deck JSON allows 4 MiB for structure and text. The complete encoded file including media must fit the same 128 MiB limit. Chatbook copies the original into WorkspaceDB and can save a copy to an existing local folder even while offline. Open received files only if you trust their source. The server resolves its stored audio and generated video and image outputs under the owner account. Native structured presentations export the referenced version as JSON with slide text, speaker notes, images and narration. The saved Studio rendering travels alongside it. Generator jobs, specialist IDs and external asset references stay with their owner.
+
+### Saved versions and restore
+
+[Browse and restore saved outputs](../User_Guide/research_workspace.md#saved-output-history) on both products. Upgrade both before syncing edits. All eight text types use the Studio artifact selection, including [mind maps, timelines and data tables](../../backlog/decisions/391-studio-text-history.md). Audio, video, generated images and file presentations use the Studio file selection. A conflict decision applies to the whole history, including earlier files. Save any copies you need from the other side before resolving it.
+
+The current snapshot and up to 4,096 prior versions share the 4 MiB record limit. Distinct originals share a 256 MiB transfer budget per card. Identical bytes transfer once per exchange of that card. Save a separate output if the next version would exceed the limit. If a source, Media association or original is missing, recover that dependency before retrying sync. Removing a card sends a tombstone without prior content.
+
+[Decision](../../backlog/decisions/390-studio-artifact-history.md) · [Text and Study verification](../../Tests/Sync_Interop/test_research_studio_live.py) · [Original file verification](../../Tests/Sync_Interop/test_research_studio_files_live.py)
 
 ### Editable projects
 

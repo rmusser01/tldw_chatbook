@@ -2,9 +2,11 @@
 
 import asyncio
 import base64
+import io
 import json
 from types import SimpleNamespace
 import wave
+import zipfile
 
 import pytest
 from textual.widgets import Button, Input, Select, Static, TextArea
@@ -59,6 +61,8 @@ def studio(tmp_path):
     finally:
         media.close()
         registry.db.close()
+        # close() releases only this thread's handle. Retire the workspace readers too.
+        assert registry.db.close_idle_connections()
 
 
 @pytest.mark.parametrize("kind", ["summary", "report", "flashcards", "quiz"])
@@ -181,6 +185,22 @@ async def press(pilot, selector):
             pilot, lambda: bool(list(app.screen.query("#research-studio-title")))
         )
     await pilot.pause()
+
+
+async def test_studio_refresh_ignores_completion_after_the_list_is_removed(studio):
+    from tldw_chatbook.UI.Research_Workspace_Modules.studio_region import (
+        ResearchStudioRegion,
+    )
+
+    app = StudioApp(studio)
+    async with app.run_test() as pilot:
+        await press(pilot, "#research-pane-mode-studio")
+        region = app.workspace.query_one(ResearchStudioRegion)
+        capture, store = region._capture, region._store
+        assert region._current(capture)
+        await region.query_one("#research-studio-list").remove()
+        assert not region._current(capture)
+        await region._read(store, capture, 0, None).wait()
 
 
 async def test_generate_review_save_edit_and_remove_a_quiz_from_studio(studio):
@@ -443,19 +463,252 @@ def deck(studio, tmp_path):
     return SimpleNamespace(store=store, saved=saved, image=image, audio=audio)
 
 
-async def open_deck(pilot, deck):
+async def open_saved_output(pilot, saved):
     await press(pilot, "#research-pane-mode-studio")
     picker = pilot.app.screen.query_one("#research-studio-list", Select)
     await wait_for(pilot, lambda: not picker.disabled)
-    picker.value = deck.saved.id
+    picker.value = saved.id
     await press(pilot, "#research-studio-open")
-    editor = pilot.app.screen
+    return pilot.app.screen
+
+
+async def open_deck(pilot, deck):
+    editor = await open_saved_output(pilot, deck.saved)
     assert list(editor.query("#research-studio-slide")), (
         "No slide controls for a saved deck"
     )
     slide = editor.query_one("#research-studio-slide", Input)
     await wait_for(pilot, lambda: slide.focusable and slide.value == "1")
     return editor
+
+
+@pytest.mark.parametrize(
+    ("kind", "data", "detail"),
+    [
+        ("summary", {}, "Original text"),
+        ("report", {}, "Original text"),
+        ("compare_sources", {}, "Original text"),
+        ("timeline", {}, "Original text"),
+        ("mindmap", {"mermaid": "mindmap\n  Earth"}, "Earth"),
+        ("data_table", {"table": {"headers": ["Country"], "rows": [["Peru"]]}}, "Peru"),
+        ("quiz", {"questions": [{"question": "City?", "answer": "Lima"}]}, "Lima"),
+        ("flashcards", {"flashcards": [{"front": "Sky", "back": "Blue"}]}, "Blue"),
+    ],
+)
+async def test_output_versions_preview_and_confirm_restoring_a_saved_card(
+    studio, kind, data, detail
+):
+    from tldw_chatbook.Workspaces.research_studio import ResearchStudioStore
+
+    store = ResearchStudioStore(studio.registry)
+    source = studio.attach("Atlas", "Map of the world.")
+    original = store.create(
+        "a",
+        artifact_type=kind,
+        title="First [/b]",
+        content="Original text",
+        data=data,
+        source_ids=(source.membership_id,),
+        metadata={"sourceDetails": [{"title": "Atlas"}]},
+    )
+    current = store.update(
+        "a",
+        original.id,
+        expected_version=original.version,
+        title="Latest",
+        content="Updated text",
+        data={},
+        source_ids=(),
+        metadata={},
+    )
+    # Saving the same state changes the card revision without adding a third snapshot.
+    current = store.update(
+        "a", original.id, expected_version=current.version, title="Latest"
+    )
+    assert current.version == 3
+    app = StudioApp(studio)
+    async with app.run_test(size=(80, 24)) as pilot:
+        editor = await open_saved_output(pilot, current)
+
+        def frame():
+            return "\n".join(strip.text for strip in editor._compositor.render_strips())
+
+        assert "Versions" in frame(), frame()
+        await press(pilot, "#research-studio-versions")
+        picker = editor.query_one("#research-studio-version", Select)
+        preview = editor.query_one("#research-studio-version-preview", TextArea)
+        restore = editor.query_one("#research-studio-restore", Button)
+        await wait_for(pilot, lambda: picker.focusable and picker.value == 2)
+        assert preview.read_only and "Updated text" in preview.text
+        assert restore.disabled and "Atlas" not in preview.text
+        picker.focus()
+        await pilot.press("enter", "down", "enter")
+        await wait_for(pilot, lambda: restore.focusable)
+        assert picker.value == 1
+        for part in ("First [/b]", "Original text", detail, "Atlas", "Restore"):
+            assert part in frame(), frame()
+        await press(pilot, "#research-studio-restore")
+        await press(pilot, "#cancel-button")
+        await wait_for(pilot, lambda: app.screen is editor)
+        assert store.get("a", current.id) == current
+        await press(pilot, "#research-studio-restore")
+        await press(pilot, "#confirm-button")
+        await wait_for(pilot, lambda: app.screen is app.workspace)
+        restored = store.get("a", current.id)
+        assert restored.version == current.version + 1
+        assert restored.data == data and restored.source_ids == (source.membership_id,)
+        await press(pilot, "#research-studio-open")
+        editor = app.screen
+        assert editor.query_one("#research-studio-title", Input).value == "First [/b]"
+        assert (
+            editor.query_one("#research-studio-content", TextArea).text
+            == "Original text"
+        )
+        await press(pilot, "#research-studio-versions")
+        picker = editor.query_one("#research-studio-version", Select)
+        await wait_for(pilot, lambda: picker.focusable and picker.value == 3)
+        picker.value = 2
+        await wait_for(pilot, lambda: "Updated text" in frame())
+
+
+async def test_stale_output_version_read_clears_preview_and_restore_target(studio):
+    from tldw_chatbook.Workspaces.research_studio import ResearchStudioStore
+
+    store = ResearchStudioStore(studio.registry)
+    old = store.create("a", artifact_type="summary", title="Atlas", content="First")
+    current = store.update("a", old.id, expected_version=old.version, content="Second")
+    app = StudioApp(studio)
+    async with app.run_test(size=(80, 24)) as pilot:
+        editor = await open_saved_output(pilot, current)
+        await press(pilot, "#research-studio-versions")
+        picker = editor.query_one("#research-studio-version", Select)
+        preview = editor.query_one("#research-studio-version-preview", TextArea)
+        restore = editor.query_one("#research-studio-restore", Button)
+        status = editor.query_one("#research-studio-status", Static)
+        await wait_for(pilot, lambda: picker.focusable and picker.value == 2)
+        picker.value = 1
+        await wait_for(pilot, lambda: restore.focusable and "First" in preview.text)
+        newer = store.update(
+            "a", old.id, expected_version=current.version, content="Third"
+        )
+        picker.value = 2
+        await wait_for(pilot, lambda: "reopen" in str(status.render()).lower())
+        assert not preview.text and restore.disabled
+        assert store.get("a", old.id) == newer
+
+
+async def test_output_versions_preserve_unsaved_text_and_file_path(studio):
+    from tldw_chatbook.Workspaces.research_studio import ResearchStudioStore
+
+    store = ResearchStudioStore(studio.registry)
+    old = store.create(
+        "a",
+        artifact_type="slides",
+        title="Tour",
+        file_name="Day.pdf",
+        file_bytes=b"%PDF-1.4 Day",
+    )
+    current = store.update(
+        "a",
+        old.id,
+        expected_version=old.version,
+        file_name="Night.pdf",
+        file_bytes=b"%PDF-1.4 Night",
+    )
+    app = StudioApp(studio)
+    async with app.run_test(size=(80, 24)) as pilot:
+        editor = await open_saved_output(pilot, current)
+        title = editor.query_one("#research-studio-title", Input)
+        path = editor.query_one("#research-studio-import", Input)
+        picker = editor.query_one("#research-studio-version", Select)
+        preview = editor.query_one("#research-studio-version-preview", TextArea)
+        status = editor.query_one("#research-studio-status", Static)
+        for field, draft in ((title, "New label"), (path, "/pending.pdf")):
+            initial = field.value
+            field.value = draft
+            await press(pilot, "#research-studio-versions")
+            await wait_for(pilot, lambda: picker.focusable and picker.value == 2)
+            picker.value = 1
+            await wait_for(pilot, lambda: "Day.pdf" in preview.text)
+            assert editor.query_one("#research-studio-restore").disabled
+            assert "save" in str(status.render()).lower()
+            await pilot.press("escape")
+            await wait_for(pilot, lambda: title.focusable)
+            assert field.value == draft and store.get("a", current.id) == current
+            field.value = initial
+
+
+def _file_original(filename, revision):
+    """Vary the original while keeping the display name and size identical."""
+    if filename == "Tour.pptx":
+        stream = io.BytesIO()
+        with zipfile.ZipFile(stream, "w") as archive:
+            for name in (
+                "[Content_Types].xml",
+                "ppt/presentation.xml",
+                "ppt/slides/slide1.xml",
+            ):
+                archive.writestr(name, b"<xml>" + revision + b"</xml>")
+        return stream.getvalue()
+    header = {
+        "Tour.pdf": b"%PDF-1.4 ",
+        "Tour.wav": b"RIFF" + bytes(4) + b"WAVE",
+        "Tour.mp4": bytes(4) + b"ftypisom",
+        "Tour.png": b"\x89PNG\r\n\x1a\n",
+    }[filename]
+    return header + revision
+
+
+@pytest.mark.parametrize(
+    ("kind", "filename"),
+    [
+        ("slides", "Tour.pdf"),
+        ("slides", "Tour.pptx"),
+        ("audio_overview", "Tour.wav"),
+        ("video_overview", "Tour.mp4"),
+        ("infographic", "Tour.png"),
+    ],
+)
+async def test_file_versions_identify_and_restore_an_earlier_original(
+    studio, kind, filename
+):
+    from tldw_chatbook.Workspaces.research_studio import ResearchStudioStore
+
+    store = ResearchStudioStore(studio.registry)
+    first = _file_original(filename, b"one")
+    second = _file_original(filename, b"two")
+    old = store.create(
+        "a",
+        artifact_type=kind,
+        title="Tour",
+        file_name=filename,
+        file_bytes=first,
+    )
+    current = store.update(
+        "a",
+        old.id,
+        expected_version=old.version,
+        file_name=filename,
+        file_bytes=second,
+    )
+    app = StudioApp(studio)
+    async with app.run_test(size=(80, 24)) as pilot:
+        editor = await open_saved_output(pilot, current)
+        await press(pilot, "#research-studio-versions")
+        picker = editor.query_one("#research-studio-version", Select)
+        preview = editor.query_one("#research-studio-version-preview", TextArea)
+        await wait_for(pilot, lambda: picker.focusable and picker.value == 2)
+        assert current.file["sha256"] in preview.text
+        picker.value = 1
+        await wait_for(pilot, lambda: old.file["sha256"] in preview.text)
+        assert filename in preview.text and old.file["mime_type"] in preview.text
+        assert f"{len(first)} bytes" in preview.text
+        await press(pilot, "#research-studio-restore")
+        await press(pilot, "#confirm-button")
+        await wait_for(pilot, lambda: app.screen is app.workspace)
+        restored = store.get("a", old.id)
+        assert restored.file == old.file
+        assert store.read_file("a", old.id, expected_version=restored.version) == first
 
 
 def saved_project(store, uid):
@@ -547,16 +800,21 @@ async def test_restore_previewed_deck_preserves_card_draft_and_intervening_save(
 
 
 @pytest.mark.parametrize("switch_workspace", [False, True])
+@pytest.mark.parametrize("presentation", [False, True])
 async def test_restore_rechecks_open_revision_and_workspace_after_confirmation(
-    studio, deck, switch_workspace
+    studio, deck, switch_workspace, presentation
 ):
     from tldw_chatbook.Research_Workspace.studio_deck import DeckProject
 
     store = deck.store
-    saved = DeckProject(store, "a", deck.saved).remove(0)
+    if presentation:
+        saved = DeckProject(store, "a", deck.saved).remove(0)
+    else:
+        old = store.create("a", artifact_type="report", title="Maps", content="Old")
+        saved = store.update("a", old.id, expected_version=old.version, content="New")
     app = StudioApp(studio)
     async with app.run_test(size=(80, 24)) as pilot:
-        editor = await open_deck(pilot, deck)
+        editor = await open_saved_output(pilot, saved)
         assert list(editor.query("#research-studio-versions"))
         await press(pilot, "#research-studio-versions")
         picker = editor.query_one("#research-studio-version", Select)

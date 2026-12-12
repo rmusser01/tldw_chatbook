@@ -17,7 +17,15 @@ from tldw_chatbook.Workspaces.research_studio import ResearchStudioStore
 
 pytestmark = sources.pytestmark
 reading_home = sources.reading_home
-KINDS = ("summary", "report", "flashcards", "quiz")
+EXTRA = {
+    "timeline": ("- 2024 — Observations", {}),
+    "mindmap": ("Field diagram", {"mermaid": "mindmap\n  root((Granite))\n    Quartz"}),
+    "data_table": (
+        "| Rock |\n| --- |\n| Granite |",
+        {"table": {"headers": ["Rock"], "rows": [["Granite"]]}},
+    ),
+}
+KINDS = ("summary", "report", "flashcards", "quiz", *EXTRA, "compare_sources")
 
 
 async def exchange(device, *, review=False, decision=None):
@@ -28,10 +36,28 @@ async def exchange(device, *, review=False, decision=None):
     return await asyncio.to_thread(_run, screen, action, decision)
 
 
+def versions(home, path, row):
+    response = home.get(
+        f"{path}/{row['id']}/studio-history", params={"version": row["version"]}
+    ).raise_for_status()
+    assert "no-store" in response.headers["cache-control"]
+    return response.json()["versions"]
+
+
+def restore(home, path, row, number):
+    url = f"{path}/{row['id']}/studio-history/{number}/restore"
+    params = {"version": row["version"]}
+    result = home.post(url, params=params).raise_for_status().json()
+    assert result["version"] == row["version"] + 1
+    assert home.post(url, params=params).status_code == 409
+    return result
+
+
 def _generated(kind, source, workspace):
     """Use the native Studio client's generated draft format with home-only Study handles."""
     sid, media = source["id"], source["media_id"]
-    data = {}
+    content, data = EXTRA.get(kind, ("# Granite – " + kind + "\n\nFindings 🪨", {}))
+    data = dict(data)
     if kind == "flashcards":
         data = dict(flashcards=[dict(front="Rock?", back="Granite")], deckId=19)
     if kind == "quiz":
@@ -62,7 +88,7 @@ def _generated(kind, source, workspace):
         id=uid,
         artifact_type=kind,
         title="Home " + kind,
-        content="# Granite – " + kind + "\n\nFindings 🪨",
+        content=content,
         status="completed",
         preview_text="Findings",
         summary="Stone",
@@ -104,7 +130,26 @@ async def test_generated_studio_outputs_between_native_libraries(
             controller.select_workspace(ref)
             local = {}
             for kind in KINDS:
-                draft = await generate_studio_draft(controller, kind)
+                if kind == "compare_sources":
+                    comparison = sources.create_local_media(
+                        device,
+                        desktop,
+                        "other.txt",
+                        b"Basalt crystals form rapidly.",
+                        "Basalt",
+                    )
+                    await sources.attach(research, ref, comparison)
+                if kind in EXTRA:
+                    content, data = EXTRA[kind]
+                    draft = dict(
+                        artifact_type=kind,
+                        title="Local " + kind,
+                        content=content,
+                        data=data,
+                        source_ids=(sid,),
+                    )
+                else:
+                    draft = await generate_studio_draft(controller, kind)
                 local[kind] = store.create(wid, **draft)
         await sources.enroll_workspaces(device)
         await sources.settings(
@@ -115,7 +160,9 @@ async def test_generated_studio_outputs_between_native_libraries(
         await sources.exchange(device)
         home_id = sources.workspaces.home_rows(home)["Field survey"]["id"]
         path = f"{sources.WORKSPACES}/{home_id}"
-        [(_, source)] = sources.originals(home, path + "/sources")
+        attached = sources.originals(home, path + "/sources")
+        assert len(attached) == 2
+        source = next(row for body, row in attached if b"Granite crystals" in body)
         assert source["id"] != sid and source["media_id"] != int(media)
         path += "/artifacts"
 
@@ -140,10 +187,14 @@ async def test_generated_studio_outputs_between_native_libraries(
             _capture, SettingsScreen(device.app), "research-studio"
         )
         assert action.selected
-        assert len(rows()) == len(saved()) == 4
+        assert len(rows()) == len(saved()) == len(KINDS)
         result = await exchange(device)
         here, there = saved(), rows()
-        assert len(here) == len(there) == 8, (result, here.keys(), there.keys())
+        assert len(here) == len(there) == 2 * len(KINDS), (
+            result,
+            here.keys(),
+            there.keys(),
+        )
         assert await exchange(device, review=True) == []
         for kind in KINDS:
             original = local[kind]
@@ -152,7 +203,9 @@ async def test_generated_studio_outputs_between_native_libraries(
                 uploaded["content"] == original.content
                 and uploaded["artifact_type"] == kind
             )
-            [ref_home] = uploaded["source_lineage"]["sources"]
+            refs = uploaded["source_lineage"]["sources"]
+            assert len(refs) == (2 if kind == "compare_sources" else 1)
+            ref_home = next(ref for ref in refs if ref["sourceId"] == source["id"])
             assert (ref_home["sourceId"], ref_home["mediaId"]) == (
                 source["id"],
                 source["media_id"],
@@ -167,6 +220,13 @@ async def test_generated_studio_outputs_between_native_libraries(
             )
             assert restored.metadata["sourceCoverage"]["selectedSourceIds"] == [sid]
             client_data = uploaded["version_metadata"]["workspaceClient"]["data"]
+            if kind in EXTRA:
+                assert client_data == EXTRA[kind][1]
+                assert restored.data == (
+                    {**client_data, "sourceMediaIds": [int(media)]}
+                    if client_data
+                    else {}
+                )
             if kind == "quiz":
                 assert client_data["questions"] == [
                     dict(
@@ -197,11 +257,17 @@ async def test_generated_studio_outputs_between_native_libraries(
                     version=uploaded["version"], content="Edited on server " + kind
                 ),
             ).raise_for_status()
+            data = dict(restored.data)
+            if kind == "mindmap":
+                data["mermaid"] = "mindmap\n  Basalt"
+            elif kind == "data_table":
+                data["table"] = {"headers": ["Rock"], "rows": [["Basalt"]]}
             store.update(
                 wid,
                 restored.id,
                 expected_version=restored.version,
                 content="Edited offline " + kind,
+                data=data,
             )
         await exchange(device)
         assert await exchange(device, review=True) == []
@@ -209,6 +275,44 @@ async def test_generated_studio_outputs_between_native_libraries(
         for kind in KINDS:
             assert after["Home " + kind]["content"] == "Edited offline " + kind
             assert store.get(wid, local[kind].id).content == "Edited on server " + kind
+        assert (
+            after["Home quiz"]["version_metadata"]["workspaceClient"]["data"]["quizId"]
+            == 53
+        )
+        await exchange(device)
+        assert rows() == after
+        # Restore each v1 from the opposite product, retaining the v2 edit.
+        edited = saved()
+        for kind in KINDS:
+            title = local[kind].title
+            card = edited[title]
+            prior = store.versions(wid, card.id, expected_version=card.version)
+            assert [v.content for v in prior] == [local[kind].content, card.content]
+            store.restore_version(wid, card.id, 1, expected_version=card.version)
+            restore(home, path, after["Home " + kind], 1)
+        await exchange(device)
+        after = rows()
+        for title, card in saved().items():
+            timeline = store.versions(wid, card.id, expected_version=card.version)
+            remote = versions(home, path, after[title])
+            contents = [here[title].content, edited[title].content, here[title].content]
+            assert [v.content for v in timeline] == contents
+            assert [v["content"] for v in remote] == contents
+            if title in ("Home mindmap", "Home data_table"):
+                key = "mermaid" if title == "Home mindmap" else "table"
+                assert (
+                    remote[1]["data"][key]
+                    == edited[title].data[key]
+                    != remote[0]["data"][key]
+                )
+            assert (
+                card.data == here[title].data
+                and card.source_ids == here[title].source_ids
+            )
+            assert remote[0] == remote[2] and remote[0]["source_ids"] == [
+                s["sourceId"] for s in there[title]["source_lineage"]["sources"]
+            ]
+            assert card.content == after[title]["content"] == contents[-1]
         assert (
             after["Home quiz"]["version_metadata"]["workspaceClient"]["data"]["quizId"]
             == 53
@@ -229,7 +333,7 @@ async def test_generated_studio_outputs_between_native_libraries(
         )
         assert store.get(wid, local["summary"].id) is None
         expected = saved()
-        assert len(expected) == 6
+        assert len(expected) == 2 * len(KINDS) - 2
     async with sources.workspaces.chatbook(desktop, url, key, monkeypatch) as (
         _,
         registry,
@@ -237,4 +341,9 @@ async def test_generated_studio_outputs_between_native_libraries(
     ):
         reopened = ResearchStudioStore(registry)
         page, n = reopened.list(wid)
-        assert n == 6 and {a.title: a for a in page} == expected
+        assert n == len(expected) and {a.title: a for a in page} == expected
+        for card in page:
+            timeline = reopened.versions(wid, card.id, expected_version=card.version)
+            assert (
+                len(timeline) == 3 and timeline[1].content == edited[card.title].content
+            )

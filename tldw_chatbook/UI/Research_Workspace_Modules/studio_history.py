@@ -1,26 +1,73 @@
-"""Read-only versions of a saved Studio presentation."""
+"""Read-only versions of a saved Studio output or presentation project."""
+
+from collections.abc import Iterable
 
 from rich.text import Text
 from textual.app import ComposeResult
 from textual.containers import Vertical
 from textual.widgets import Select, Static, TextArea
 
+from ...Workspaces.research_studio import StudioArtifact
 
-def _label(version: dict, current: int) -> Text:
+
+def _label(number: int, current: int, description: str) -> Text:
     """Keep user text literal and the version number visible on narrow terminals."""
-    number = version["number"]
-    count = version["slide_count"]
-    title = " ".join(version["title"][:100].split())
-    first = " ".join(version["first_slide"][:100].split())
     return Text(
         f"Version {number}{' (current)' if number == current else ''} · "
-        f"{count} {'slide' if count == 1 else 'slides'} · {title} · {first}",
+        + " ".join(description.split()),
         no_wrap=True,
         overflow="ellipsis",
     )
 
 
-class PresentationHistory(Vertical):
+def _deck_description(version: dict) -> str:
+    count = version["slide_count"]
+    return (
+        f"{count} {'slide' if count == 1 else 'slides'} · "
+        f"{version['title'][:100]} · {version['first_slide'][:100]}"
+    )
+
+
+def _output_preview(output: StudioArtifact) -> str:
+    """Show saved text, study items and original file details without rendering markup."""
+    lines = [output.title]
+    if file := output.file:
+        lines.append(
+            f"{file['display_name']} · {file['size_bytes']:,} bytes · {file['mime_type']}"
+        )
+        lines.append(f"SHA-256 · {file['sha256']}")
+    if output.source_ids:
+        details = output.metadata.get("sourceDetails")
+        sources = (
+            [
+                details[i].get("title") or details[i].get("label") or source_id
+                for i, source_id in enumerate(output.source_ids)
+            ]
+            if details
+            else output.source_ids
+        )
+        lines.append(f"Linked sources ({len(sources)}) · " + ", ".join(sources))
+    for text in dict.fromkeys((output.content, output.summary, output.preview_text)):
+        if text:
+            lines.extend(("", text))
+    if diagram := output.data.get("mermaid"):
+        if diagram != output.content:
+            lines.extend(("", diagram))
+    if table := output.data.get("table"):
+        lines.extend(("", " | ".join(table["headers"])))
+        lines.extend(" | ".join(row) for row in table["rows"])
+    for index, card in enumerate(output.data.get("flashcards", ()), 1):
+        lines.extend(("", f"{index}. {card['front']}", card["back"]))
+    for index, question in enumerate(output.data.get("questions", ()), 1):
+        lines.extend(("", f"{index}. {question['question']}"))
+        lines.extend(f"• {option}" for option in question.get("options", ()))
+        lines.append(f"Answer · {question['answer']}")
+        if explanation := question.get("explanation"):
+            lines.append(explanation)
+    return "\n".join(lines)
+
+
+class StudioHistory(Vertical):
     """Bind restore to a completed preview, never a pending picker change."""
 
     def __init__(self) -> None:
@@ -47,18 +94,42 @@ class PresentationHistory(Vertical):
         yield self._preview
         yield Static("Restore keeps all versions and saves changes as a new version.")
 
-    def begin(self, versions: list[dict], title: str, slides: list[dict]) -> None:
-        """Start at the saved project already loaded in the editor."""
-        self._current = versions[-1]["number"]
+    def _begin(self, current: int, descriptions: Iterable[tuple[int, str]]) -> None:
+        self._current = current
         with self.picker.prevent(Select.Changed):
             self.picker.set_options(
-                (_label(version, self._current), version["number"])
-                for version in reversed(versions)
+                (_label(number, current, description), number)
+                for number, description in descriptions
             )
+
+    def begin(self, versions: list[dict], title: str, slides: list[dict]) -> None:
+        """Start at the saved project already loaded in the editor."""
+        self._begin(
+            versions[-1]["number"],
+            ((row["number"], _deck_description(row)) for row in reversed(versions)),
+        )
         self.show_version(self._current, title, slides)
 
+    def show_output(self, versions: list[StudioArtifact], number: int | None) -> None:
+        """Number snapshots by their position, independently of the card revision."""
+        if not versions:
+            raise ValueError("No saved Studio versions")
+        if number is None:
+            number = len(versions)
+            self._begin(
+                number,
+                (
+                    (index, versions[index - 1].title[:100])
+                    for index in range(number, 0, -1)
+                ),
+            )
+        if not 1 <= number <= len(versions):
+            raise ValueError("Studio version unavailable")
+        self._preview.load_text(_output_preview(versions[number - 1]))
+        self._previewed = number
+
     def clear_preview(self) -> None:
-        """A failed or pending read must not leave the previous slide text visible."""
+        """A failed or pending read must not leave the previous text visible."""
         self._previewed = None
         self._preview.load_text("")
 

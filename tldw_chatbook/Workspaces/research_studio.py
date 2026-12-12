@@ -13,7 +13,8 @@ from uuid import uuid4
 from tldw_chatbook.DB.base_db import operation_owned_connection
 from tldw_chatbook.Sync_Interop.research_studio_contract import (
     encoded,
-    validate_artifact,
+    supports_history,
+    validate_history,
 )
 from tldw_chatbook.Sync_Interop.research_studio_deck import current_copy, revise_deck
 from tldw_chatbook.Sync_Interop.research_studio_files import describe_file, verify_file
@@ -59,8 +60,18 @@ class _Edits(TypedDict, total=False):
     file_bytes: bytes
 
 
-def _snapshot(row: sqlite3.Row) -> StudioArtifact:
-    payload = validate_artifact(json.loads(row["artifact_json"]))
+def _saved_states(row: sqlite3.Row) -> tuple[dict, list[dict]]:
+    """Split the private stored timeline from the current artifact."""
+    current = json.loads(row["artifact_json"])
+    history = current.pop("history", [])
+    validate_history(current, history)
+    return current, history
+
+
+def _snapshot(row: sqlite3.Row, payload: dict | None = None) -> StudioArtifact:
+    if payload is None:
+        payload, _ = _saved_states(row)
+    payload = dict(payload)
     payload["source_ids"] = tuple(payload["source_ids"])
     return StudioArtifact(
         id=row["id"],
@@ -76,7 +87,8 @@ def _payload(conn: sqlite3.Connection, workspace_id: str, artifact: dict) -> str
     """Check local references in the same transaction that saves the snapshot."""
     if isinstance(artifact["source_ids"], tuple):
         artifact["source_ids"] = list(artifact["source_ids"])
-    validate_artifact(artifact)
+    history = artifact.get("history", [])
+    validate_history({k: v for k, v in artifact.items() if k != "history"}, history)
     refs = artifact["source_ids"]
     if refs:
         links = dict(
@@ -153,13 +165,17 @@ def _store_file(conn: sqlite3.Connection, uid: str, digest: str, data: bytes) ->
 
 
 def _prune_files(conn: sqlite3.Connection, uid: str) -> None:
-    """Retain at most the current original and the exact staged upload."""
+    """Keep all originals needed by the live timeline or a pending immutable upload."""
     conn.execute(
         """DELETE FROM research_studio_file_bytes WHERE uid=?
            AND sha256 IS NOT (SELECT json_extract(artifact_json,'$.file.sha256')
                               FROM research_studio_artifacts WHERE uid=?)
            AND sha256 IS NOT (SELECT json_extract(pending_json,'$.artifact.file.sha256')
-                              FROM studio_sync_state WHERE uid=?)""",
+                              FROM studio_sync_state WHERE uid=?)
+           AND NOT EXISTS (SELECT 1 FROM research_studio_artifacts AS a, json_each(a.artifact_json,'$.history') AS h
+                           WHERE a.uid=research_studio_file_bytes.uid AND json_extract(h.value,'$.file.sha256')=research_studio_file_bytes.sha256)
+           AND NOT EXISTS (SELECT 1 FROM studio_sync_state AS s, json_each(s.pending_json,'$.history') AS h
+                           WHERE s.uid=research_studio_file_bytes.uid AND json_extract(h.value,'$.file.sha256')=research_studio_file_bytes.sha256)""",
         (uid, uid, uid),
     )
 
@@ -172,7 +188,7 @@ def _write(
     now: str,
     previous: sqlite3.Row | None,
     *,
-    file_bytes: bytes | None = None,
+    file_bytes: bytes | dict[str, bytes] | None = None,
 ) -> sqlite3.Row:
     """Write a new version or retain a content-free tombstone under both identities."""
     payload = None if artifact is None else _payload(conn, workspace_id, artifact)
@@ -204,6 +220,9 @@ def _write(
         if file_bytes is None:
             # Metadata-only edits still require an intact original.
             _file_bytes(conn, uid, artifact)
+        elif isinstance(file_bytes, dict):
+            for digest, data in file_bytes.items():
+                _store_file(conn, uid, digest, data)
         else:
             _store_file(conn, uid, artifact["file"]["sha256"], file_bytes)
     if previous and (artifact is None or file_bytes is not None):
@@ -221,6 +240,19 @@ def _live(
            WHERE workspace_id=? AND id=? AND artifact_json IS NOT NULL""",
         (workspace_id, artifact_id),
     ).fetchone()
+
+
+def _pinned(
+    conn: sqlite3.Connection, workspace_id: str, artifact_id: str, expected_version: int
+) -> sqlite3.Row:
+    row = _live(conn, workspace_id, artifact_id)
+    if (
+        type(expected_version) is not int
+        or not row
+        or row["version"] != expected_version
+    ):
+        raise ValueError("Studio artifact changed or was removed")
+    return row
 
 
 class ResearchStudioStore:
@@ -296,6 +328,42 @@ class ResearchStudioStore:
             row = _live(conn, workspace_id, artifact_id)
             return _snapshot(row) if row else None
 
+    def versions(
+        self, workspace_id: str, artifact_id: str, *, expected_version: int
+    ) -> list[StudioArtifact]:
+        """Read passive snapshots oldest first. The card revision pins every preview."""
+        with self._workspace(workspace_id) as conn:
+            row = _pinned(conn, workspace_id, artifact_id, expected_version)
+            current, history = _saved_states(row)
+            if not supports_history(current):
+                raise ValueError("Use the presentation project history")
+            return [_snapshot(row, item) for item in [*history, current]]
+
+    def restore_version(
+        self, workspace_id: str, artifact_id: str, number: int, *, expected_version: int
+    ) -> StudioArtifact:
+        """Restore a prior saved state on the current card, preserving later versions."""
+        with self._workspace(workspace_id, write=True) as conn:
+            row = _pinned(conn, workspace_id, artifact_id, expected_version)
+            current, history = _saved_states(row)
+            if type(number) is not int or not 1 <= number <= len(history):
+                raise ValueError("Select an earlier saved version")
+            chosen = history[number - 1]
+            if chosen == current:
+                return _snapshot(row, current)
+            if "file" in chosen:
+                _file_bytes(conn, row["uid"], current)
+            return _snapshot(
+                _write(
+                    conn,
+                    workspace_id,
+                    row["uid"],
+                    {**chosen, "history": [*history, current]},
+                    self.registry._now_factory(),
+                    row,
+                )
+            )
+
     def read_file(
         self,
         workspace_id: str,
@@ -306,14 +374,8 @@ class ResearchStudioStore:
     ) -> bytes:
         """Read a verified original from the selected live workspace revision."""
         with self._workspace(workspace_id) as conn:
-            row = _live(conn, workspace_id, artifact_id)
-            if (
-                type(expected_version) is not int
-                or not row
-                or row["version"] != expected_version
-            ):
-                raise ValueError("Studio artifact changed or was removed")
-            artifact = validate_artifact(json.loads(row["artifact_json"]))
+            row = _pinned(conn, workspace_id, artifact_id, expected_version)
+            artifact, _ = _saved_states(row)
             data = _file_bytes(conn, row["uid"], artifact)
             if (
                 current_only
@@ -357,20 +419,15 @@ class ResearchStudioStore:
         workspace_id: str,
         artifact_id: str,
         expected_version: int,
-        changes: dict | None,
+        changes: _Edits | None,
     ) -> sqlite3.Row:
         with self._workspace(workspace_id, write=True) as conn:
-            row = _live(conn, workspace_id, artifact_id)
-            if (
-                type(expected_version) is not int
-                or not row
-                or row["version"] != expected_version
-            ):
-                raise ValueError("Studio artifact changed or was removed")
+            row = _pinned(conn, workspace_id, artifact_id, expected_version)
             artifact = None
             file_bytes = None
             if changes is not None:
-                artifact = json.loads(row["artifact_json"])
+                prior, history = _saved_states(row)
+                artifact = dict(prior)
                 if "file_name" in changes or "file_bytes" in changes:
                     name = changes.pop("file_name", None)
                     file_bytes = changes.pop("file_bytes", None)
@@ -390,10 +447,25 @@ class ResearchStudioStore:
                         if revised is not file_bytes:
                             file_bytes = revised
                             descriptor = describe_file("slides", name, file_bytes)
+                    elif (
+                        artifact["artifact_type"] == "slides"
+                        and descriptor["mime_type"] == "application/json"
+                    ):
+                        raise ValueError("Start an editable project on a separate card")
+                    if descriptor["sha256"] != prior["file"][
+                        "sha256"
+                    ] and supports_history(prior):
+                        _file_bytes(conn, row["uid"], prior)
                     if artifact["content_type"] == artifact["file"]["mime_type"]:
                         artifact["content_type"] = descriptor["mime_type"]
                     artifact["file"] = descriptor
                 artifact.update(changes)
+                if isinstance(artifact["source_ids"], tuple):
+                    artifact["source_ids"] = list(artifact["source_ids"])
+                if supports_history(prior) and artifact != prior:
+                    history.append(prior)
+                if history:
+                    artifact["history"] = history
             return _write(
                 conn,
                 workspace_id,
