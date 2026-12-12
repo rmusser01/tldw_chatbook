@@ -423,7 +423,10 @@ _BUDGETS: dict[str, tuple[str, int, int]] = {
     # 24678/744): the one-dialog rule's shared helper (+1 method) and its
     # checks before four more pushes add 14 lines:
     # 24686/744 -> 24692/745, exact measurement.
-    "tldw_chatbook/UI/Screens/chat_screen.py": ("ChatScreen", 24692, 745),
+    # 2026-12-12, TASK-35902 PR #4159 review (dev 87e7233194 measures 24678/744):
+    # a dialog's own opener names the dialog it opens over, and a refused
+    # Switch model hand-off says so: 24692 -> 24714 (+22), exact measurement.
+    "tldw_chatbook/UI/Screens/chat_screen.py": ("ChatScreen", 24714, 745),
     #: Added 2026-09 by the Library decomposition plan (PR 0b): this row was
     #: missing for the entire month in which library_screen.py tripled from
     #: 15,819 to 46,109 lines while chat_screen.py shrank under its budget.

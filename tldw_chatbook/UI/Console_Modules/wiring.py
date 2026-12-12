@@ -2970,13 +2970,13 @@ def build_console_controllers(
         # active run) so that behavior does not depend on blocker-copy
         # internals.
         console_run_active=(lambda: screen._console_run_active()),
-        # A bare-attribute READ, not a call: the modal opener hands
-        # this straight to `ConsolePromptsModal(configure_provider=...)`
-        # without calling it, so the accessor must return the screen's
-        # current attribute rather than a wrapper around it -- that is
-        # what keeps `test_console_workbench_contract.py`'s
+        # A bare-attribute READ, not a call: the Prompts modal's
+        # `configure_provider` calls it when pressed (TASK-35902), so the
+        # accessor must return the screen's current attribute rather than
+        # a wrapper around it -- that is what keeps
+        # `test_console_workbench_contract.py`'s
         # `console._open_console_provider_recovery = AsyncMock()`
-        # reaching the modal exactly as it did pre-move.
+        # receiving the modal's call.
         open_console_provider_recovery_accessor=(
             lambda: screen._open_console_provider_recovery
         ),

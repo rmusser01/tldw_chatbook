@@ -10,6 +10,8 @@ again once its dialog is closed.
 
 from __future__ import annotations
 
+import asyncio
+import inspect
 import threading
 from dataclasses import dataclass
 from pathlib import Path
@@ -31,6 +33,8 @@ from Tests.UI.test_product_maturity_gate1_core_loop_screen_adaptation import (
 )
 from tldw_chatbook.UI.Console_Modules import workspace as workspace_module
 from tldw_chatbook.UI.Console_Modules.command_handoff import run_console_command
+from tldw_chatbook.UI.Console_Modules.prompts import ConsolePromptsController
+from tldw_chatbook.UI.Screens.chat_screen import ChatScreen
 from tldw_chatbook.Widgets.Console.console_composer_menu_modal import (
     ACTION_PROMPTS,
     ConsoleComposerMenuModal,
@@ -120,10 +124,10 @@ def _request_workspace_files(console) -> None:
 class _Opener:
     fire: Callable[[Any], None]
     dialog: type
-    #: ``(module, name)`` of a blocking call the opener makes after its own
-    #: early covered-Console check and before its push. The covered case holds
-    #: it there and covers the Console meanwhile, so only a check right
-    #: before the push can refuse.
+    #: ``(owner, name)`` of a call the opener awaits after its own early
+    #: covered-Console check and before its push. The covered case holds it
+    #: there and covers the Console meanwhile, so only a check right before
+    #: the push can refuse.
     hold: tuple[Any, str] | None = None
     needs_files_workspace: bool = False
 
@@ -131,7 +135,11 @@ class _Opener:
 _OPENERS = {
     "composer-menu": _Opener(_press_composer_menu, ConsoleComposerMenuModal),
     "prompts": _Opener(_choose_prompts, ConsolePromptsModal),
-    "system-args-picker": _Opener(_send_system_with_args, ConsolePromptPickerModal),
+    "system-args-picker": _Opener(
+        _send_system_with_args,
+        ConsolePromptPickerModal,
+        hold=(ConsolePromptsController, "_resolve_console_prompt_by_name"),
+    ),
     "style-picker": _Opener(_open_style_picker, ConsoleStylePickerModal),
     "session-switcher": _Opener(_open_session_switcher, ConsoleSessionSwitcherModal),
     "workspace-switcher": _Opener(
@@ -143,28 +151,42 @@ _OPENERS = {
     "workspace-files": _Opener(
         _request_workspace_files,
         ConsoleWorkspaceFilesModal,
+        hold=(
+            workspace_module.ConsoleWorkspaceController,
+            "_resolve_workspace_files_visit",
+        ),
         needs_files_workspace=True,
     ),
 }
 
 
 def _hold_call(
-    monkeypatch: pytest.MonkeyPatch, module: Any, name: str
+    monkeypatch: pytest.MonkeyPatch, owner: Any, name: str
 ) -> tuple[threading.Event, threading.Event]:
-    """Make ``module.name`` wait for ``release`` once it has been entered.
+    """Make ``owner.name`` wait for ``release`` once it has been entered.
 
-    The real function still runs after the wait; only its timing changes.
+    The real function still runs after the wait; only its timing changes. A
+    coroutine function waits off the event loop, so the app keeps running.
     """
-    real = getattr(module, name)
+    real = getattr(owner, name)
     entered = threading.Event()
     release = threading.Event()
 
-    def held(*args, **kwargs):
-        entered.set()
-        release.wait(timeout=30)
-        return real(*args, **kwargs)
+    if inspect.iscoroutinefunction(real):
 
-    monkeypatch.setattr(module, name, held)
+        async def held(*args, **kwargs):
+            entered.set()
+            await asyncio.to_thread(release.wait, 30)
+            return await real(*args, **kwargs)
+
+    else:
+
+        def held(*args, **kwargs):
+            entered.set()
+            release.wait(timeout=30)
+            return real(*args, **kwargs)
+
+    monkeypatch.setattr(owner, name, held)
     return entered, release
 
 
@@ -232,11 +254,15 @@ async def test_a_burst_of_one_console_dialog_trigger_opens_one_dialog(
                 opener.fire(console)
         else:
             entered, release = _hold_call(monkeypatch, *opener.hold)
-            for _ in range(4):
-                opener.fire(console)
-            await _wait_for(pilot, entered.is_set, f"{name} to pass its early check")
-            await host.push_screen(cover)
-            release.set()
+            try:
+                for _ in range(4):
+                    opener.fire(console)
+                await _wait_for(
+                    pilot, entered.is_set, f"{name} to pass its early check"
+                )
+                await host.push_screen(cover)
+            finally:  # a failed wait must not leave a thread blocked
+                release.set()
         await _settle(pilot)
         covered = _dialogs_over(host, console)
         assert covered == [cover], f"{name} opened over a dialog: {_types(covered)}"
@@ -253,3 +279,101 @@ async def test_a_burst_of_one_console_dialog_trigger_opens_one_dialog(
         reopened = _dialogs_over(host, console)
         assert len(reopened) == 1, _types(reopened)
         assert isinstance(reopened[0], opener.dialog), _types(reopened)
+
+
+def _blocked_provider_copy(*, settings_readiness=None) -> str:
+    return "No active provider or model is configured."
+
+
+@pytest.mark.asyncio
+async def test_prompts_configure_provider_opens_chat_settings_over_prompts() -> None:
+    """PR 4159 review: a dialog's own opener still opens over that dialog.
+
+    The Prompts dialog's "Configure provider / model" opens Chat settings
+    while Prompts stays open beneath it (Docs/User_Guide/console/
+    chat-basics.md). The one-dialog rule refuses Chat settings over another
+    dialog, so Prompts names itself as the dialog it opens over.
+    """
+    app = _build_test_app()
+    _configure_native_ready_console(app)
+    host = ConsoleHarness(app)
+
+    async with host.run_test(size=(160, 45)) as pilot:
+        console = host.screen_stack[-1]
+        await _wait_for_selector(console, pilot, "#console-status-text")
+        console._console_provider_blocker_copy = _blocked_provider_copy
+        console._open_console_prompts_modal()
+        await _wait_for(
+            pilot,
+            lambda: isinstance(host.screen_stack[-1], ConsolePromptsModal),
+            "Prompts to open",
+        )
+        prompts = host.screen_stack[-1]
+        await _wait_for(
+            pilot,
+            lambda: bool(prompts.query("#console-prompts-configure-provider")),
+            "Configure provider / model",
+        )
+
+        prompts.query_one("#console-prompts-configure-provider", Button).press()
+        await _wait_for(
+            pilot,
+            lambda: isinstance(host.screen_stack[-1], ConsoleSettingsModal),
+            "Chat settings to open over Prompts",
+        )
+        await _settle(pilot)
+        dialogs = _dialogs_over(host, console)
+        assert _types(dialogs) == ["ConsolePromptsModal", "ConsoleSettingsModal"]
+        assert dialogs[0] is prompts
+
+
+_TRANSFER_REFUSED = "Chat settings didn't open; your Switch model changes"
+
+
+@pytest.mark.asyncio
+async def test_a_refused_switch_model_hand_off_says_the_changes_were_not_applied(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """PR 4159 review: "More settings…" is never dropped without a word.
+
+    Switch model closes, then Chat settings opens after its model discovery.
+    A dialog that covers the Console meanwhile refuses Chat settings (the
+    one-dialog rule), which discards the unsaved Switch model draft; the
+    user is told so instead of seeing nothing happen.
+    """
+    app = _build_test_app()
+    _configure_native_ready_console(app)
+    notices: list[str] = []
+    monkeypatch.setattr(app, "notify", lambda message, **_: notices.append(message))
+    host = ConsoleHarness(app)
+
+    async with host.run_test(size=(160, 45)) as pilot:
+        console = host.screen_stack[-1]
+        await _wait_for_selector(console, pilot, "#console-status-text")
+        await console.action_open_console_model_popover()
+        await _wait_for(
+            pilot,
+            lambda: bool(host.screen_stack[-1].query("#console-popover-full-settings")),
+            "Switch model to open",
+        )
+        switch_model = host.screen_stack[-1]
+        switch_model.query_one("#console-popover-temperature").value = "0.23"
+        await pilot.pause()
+
+        cover = _Cover()
+        entered, release = _hold_call(
+            monkeypatch, ChatScreen, "_providers_models_for_console_settings"
+        )
+        try:
+            switch_model.query_one("#console-popover-full-settings", Button).press()
+            await _wait_for(pilot, entered.is_set, "Chat settings discovery")
+            await host.push_screen(cover)
+        finally:
+            release.set()
+        await _wait_for(
+            pilot,
+            lambda: any(_TRANSFER_REFUSED in notice for notice in notices),
+            "the refused hand-off notice",
+        )
+        await _settle(pilot)
+        assert _dialogs_over(host, console) == [cover]
