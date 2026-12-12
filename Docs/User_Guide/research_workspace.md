@@ -232,10 +232,29 @@ pending transfers and backups. You can read or save a copy offline after sync.
 
 [Supported formats and transfer limits](../Development/Owned-workspace-sync.md#research-studio-files)
 
+### Images and narration on individual slides
+
+Open a saved **Studio deck JSON** presentation in **Local → Studio**. Choose
+a slide by number or use **Previous** and **Next**. Enter an absolute path
+in the image or narration field and choose **Link file**. Each image joins
+the end of the slide’s image list. An audio file replaces that slide’s
+narration. These changes save immediately. Save any title or text edits
+separately. If you entered a replacement deck path, save or clear it first.
+
+Select an image or recording to **Unlink** it from that slide. Other slides
+keep their copies. To listen or view outside Chatbook, enter an existing
+folder and choose **Save media copy**. Chatbook won't overwrite an existing
+file. **Save a copy** exports the complete presentation with its media.
+
+Run Studio sync again after editing. The server’s Studio viewer displays
+the images and plays narration on request. Changing slides stops playback.
+Links travel inside the saved deck, so you can remove the original local
+files after successfully saving. PDF and PPTX files transfer as whole files.
+
 ## Current limitations
 
 - The Workspace Chat pane previews saved messages, filenames, recorded tool activity and cited passages. Use Chat for original attachments and new messages.
-- Generator jobs, live presentation editing and decks requiring separate linked media stay in the originating product.
+- Generator jobs and the live Slides project stay in the originating product. Editing a synced copy changes the saved Studio output.
 - Cross-authority Move/Copy is not implemented in this phase.
 - Server web search availability appears beside the control.
 

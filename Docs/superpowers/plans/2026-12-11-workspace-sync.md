@@ -105,3 +105,21 @@ Reason: Separately enroll original file transfer and commit a verified copy with
 The server verification used both the authenticated native file endpoint and the original specialist stores. It registered a local WAV in generated audio storage, saved a versioned presentation and persisted the clip and image through the workspace output writer. No external generation services ran. The web client's native hydration and serialization functions reproduced the six remaining types and file hashes. This exposed the native job status `complete` in rows without body text or a completion timestamp. Regression tests now cover both video and images.
 
 Chatbook checks exercised separate consent, revoked grants, interruption, stale revisions, independent edits, corruption, failed part writes, detached recovery and exclusive local export. The server checks exercised SQLite and PostgreSQL owner isolation, expired staging, conditional receipt rollback, identifier reuse and the web client's authenticated file handling. Scope checks now compare all three parent and device selections in the same fresh profile read at each transfer boundary.
+
+## Linked Studio presentation media
+
+ADR required: yes
+ADR path: backlog/decisions/385-studio-linked-presentations.md
+Reason: Preserve image and audio links within the existing file transfer and owner transaction.
+
+1. Test strict linked deck validation, size limits and reuse of shared content. Retain existing deck behavior.
+2. Resolve server-owned assets from exact slide versions, add Chatbook media editing and verify authenticated web reads.
+3. Compare bytes and slide links after two-way exchange, replacements, repeated sync and offline reopen. Check invalid references and documentation.
+
+### Linked deck verification
+
+[ADR-385](../../../backlog/decisions/385-studio-linked-presentations.md) and the [paired test](../../../Tests/Sync_Interop/test_research_studio_deck_live.py) cover two distinct two-slide decks in an authenticated SQLite home. Chatbook linked a PNG to both slides and a WAV to the first. Server Slides referenced private saved outputs for an image on both slides and narration on the second. The first exchange preserved the original files, source links, image reuse and narration placement. Attempting to replace an uploaded deck with a private output handle returned HTTP 422 and left the earlier version readable.
+
+The home replaced the Chatbook copy and Chatbook replaced the narration on the home copy. Repeating sync left both revisions unchanged. A fresh Chatbook session reopened the local workspace and read every linked file without a download. The web client decoded both resulting server records with a shared image, two different WAV digests and manual timing intact. This exposed a runtime that appends a UTF-8 charset to JSON blobs. The viewer now accepts that parameter. The separate Chrome playback check used a test transport and verified that navigating slides stops narration.
+
+The mounted Chatbook editor tests cover immediate media edits, draft text, confirmation, exclusive offline export and stale versions. The server projection tests cover exact version selection, owner isolation, inline images, repeated references, inconsistent details, missing originals and plain deck compatibility.

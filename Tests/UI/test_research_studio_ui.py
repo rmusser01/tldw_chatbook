@@ -1,8 +1,10 @@
 """Native Research Studio drafts and mounted owner interactions."""
 
 import asyncio
+import base64
 import json
 from types import SimpleNamespace
+import wave
 
 import pytest
 from textual.widgets import Button, Input, Select, Static, TextArea
@@ -140,12 +142,22 @@ async def wait_for(pilot, condition):
 
 async def press(pilot, selector):
     app = pilot.app
+    if selector == "#research-pane-mode-studio":
+        # The mode strip mounts before the workspace catalog changes the layout.
+        # The first Studio read enables New even while its pane is still hidden.
+        await wait_for(
+            pilot,
+            lambda: any(
+                not button.disabled
+                for button in app.screen.query("#research-studio-new")
+            ),
+        )
     await wait_for(
         pilot,
         lambda: any(
             button.is_mounted
             and button.region.area > 0
-            and not button.disabled
+            and not button.is_disabled
             and not button.has_class("-active")
             for button in app.screen.query(selector)
         ),
@@ -395,3 +407,188 @@ async def test_file_output_import_save_copy_and_update_title(studio, tmp_path):
         await wait_for(pilot, lambda: app.screen is app.workspace)
         (edited,), _ = store.list("a")
         assert edited.title == "Edited" and edited.file == saved.file
+
+
+@pytest.fixture
+def deck(studio, tmp_path):
+    from tldw_chatbook.Workspaces.research_studio import ResearchStudioStore
+
+    store = ResearchStudioStore(studio.registry)
+    saved = store.create(
+        "a",
+        artifact_type="slides",
+        title="Survey",
+        file_name="Survey.json",
+        file_bytes=json.dumps(
+            {
+                "title": "Survey",
+                "slides": [
+                    {"title": "Overview", "content": "Survey area"},
+                    {"title": "Map [/b]", "content": "Field notes"},
+                ],
+            }
+        ).encode(),
+    )
+    image = tmp_path / "Map.png"
+    image.write_bytes(
+        base64.b64decode(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk"
+            "+A8AAQUBAScY42YAAAAASUVORK5CYII="
+        )
+    )
+    audio = tmp_path / "Walk.wav"
+    with wave.open(str(audio), "wb") as stream:
+        stream.setparams((1, 2, 44100, 0, "NONE", ""))
+        stream.writeframes(bytes(1200))
+    return SimpleNamespace(store=store, saved=saved, image=image, audio=audio)
+
+
+async def open_deck(pilot, deck):
+    await press(pilot, "#research-pane-mode-studio")
+    picker = pilot.app.screen.query_one("#research-studio-list", Select)
+    await wait_for(pilot, lambda: not picker.disabled)
+    picker.value = deck.saved.id
+    await press(pilot, "#research-studio-open")
+    editor = pilot.app.screen
+    assert list(editor.query("#research-studio-slide")), (
+        "No slide controls for a saved deck"
+    )
+    slide = editor.query_one("#research-studio-slide", Input)
+    await wait_for(pilot, lambda: slide.focusable and slide.value == "1")
+    return editor
+
+
+async def test_link_reopen_export_and_unlink_slide_media_offline(
+    studio, deck, tmp_path
+):
+    app = StudioApp(studio)
+    async with app.run_test(size=(80, 24)) as pilot:
+        editor = await open_deck(pilot, deck)
+        frame = "\n".join(strip.text for strip in editor._compositor.render_strips())
+        assert (
+            "Overview" in frame and "Link file" in frame and "Save media copy" in frame
+        )
+        title = editor.query_one("#research-studio-title", Input)
+        title.value = "Draft title"
+        await press(pilot, "#research-studio-slide-next")
+        assert "Map [/b]" in str(
+            editor.query_one("#research-studio-slide-title", Static).render()
+        )
+        path = editor.query_one("#research-studio-media-path", Input)
+        originals = {}
+        for file in (deck.image, deck.audio):
+            originals[file.suffix] = file.read_bytes()
+            path.value = str(file)
+            await press(pilot, "#research-studio-media-link")
+            await wait_for(pilot, lambda: not path.is_disabled)
+            assert not path.value, str(
+                editor.query_one("#research-studio-status", Static).render()
+            )
+            assert title.value == "Draft title"
+            assert deck.store.get("a", deck.saved.id).title == "Survey"
+            file.unlink()
+        await press(pilot, "#research-studio-save")
+        await wait_for(pilot, lambda: app.screen is app.workspace)
+        assert deck.store.get("a", deck.saved.id).title == "Draft title"
+
+        await press(pilot, "#research-studio-open")
+        editor = app.screen
+        slide = editor.query_one("#research-studio-slide", Input)
+        await wait_for(pilot, lambda: slide.focusable and slide.value == "1")
+        assert editor.query_one("#research-studio-media-export", Button).disabled
+        await press(pilot, "#research-studio-slide-next")
+        media = editor.query_one("#research-studio-media", Select)
+        editor.query_one("#research-studio-folder", Input).value = str(tmp_path)
+        for position, suffix in enumerate((".png", ".wav"), 1):
+            if suffix == ".wav":
+                media.focus()
+                await pilot.press("enter", "end", "enter")
+            label = "\n".join(
+                strip.text for strip in editor._compositor.render_strips()
+            )
+            assert suffix in label and f"{position}/2" in label
+            await press(pilot, "#research-studio-media-export")
+            await wait_for(
+                pilot, lambda suffix=suffix: bool(list(tmp_path.glob(f"*{suffix}")))
+            )
+            (copy,) = tmp_path.glob(f"*{suffix}")
+            assert copy.name in label and copy.read_bytes() == originals[suffix]
+        copy.write_bytes(b"unrelated")
+        await press(pilot, "#research-studio-media-export")
+        status = editor.query_one("#research-studio-status", Static)
+        await wait_for(pilot, lambda: "exists" in str(status.render()))
+        assert copy.read_bytes() == b"unrelated"
+        await press(pilot, "#research-studio-media-remove")
+        await press(pilot, "#confirm-button")
+        await wait_for(pilot, lambda: "saved" in str(status.render()).lower())
+        await press(pilot, "#research-studio-cancel")
+        await wait_for(pilot, lambda: app.screen is app.workspace)
+        changed = deck.store.get("a", deck.saved.id)
+        slides = json.loads(
+            deck.store.read_file("a", changed.id, expected_version=changed.version)
+        )["slides"]
+        assert not slides[0].get("metadata")
+        assert slides[1]["metadata"]["images"]
+        assert "audio" not in slides[1]["metadata"].get("studio", {})
+
+
+async def test_slide_media_cannot_replace_newer_deck_or_cross_workspaces(studio, deck):
+    app = StudioApp(studio)
+    async with app.run_test(size=(100, 30)) as pilot:
+        editor = await open_deck(pilot, deck)
+        newer = deck.store.update(
+            "a", deck.saved.id, title="Received", expected_version=deck.saved.version
+        )
+        path = editor.query_one("#research-studio-media-path", Input)
+        path.value = str(deck.image)
+        await press(pilot, "#research-studio-media-link")
+        status = editor.query_one("#research-studio-status", Static)
+        await wait_for(pilot, lambda: "reopen" in str(status.render()).lower())
+        assert path.value == str(deck.image)
+        assert deck.store.get("a", newer.id) == newer
+        studio.controller.select_workspace(
+            QualifiedWorkspaceRef(WorkspaceDataSource.LOCAL, "b")
+        )
+        await press(pilot, "#research-studio-media-link")
+        assert "workspace changed" in str(status.render()).lower()
+        assert deck.store.list("b") == ((), 0)
+
+
+async def test_slide_media_and_whole_deck_changes_stay_separate(studio, deck):
+    app = StudioApp(studio)
+    async with app.run_test(size=(100, 30)) as pilot:
+        editor = await open_deck(pilot, deck)
+        status = editor.query_one("#research-studio-status", Static)
+        path = editor.query_one("#research-studio-media-path", Input)
+        number = editor.query_one("#research-studio-slide", Input)
+        number.value = "3"
+        await wait_for(
+            pilot, lambda: editor.query_one("#research-studio-media-link").disabled
+        )
+        number.value = "2"
+        await wait_for(
+            pilot, lambda: not editor.query_one("#research-studio-media-link").disabled
+        )
+        path.value = str(deck.image)
+        await press(pilot, "#research-studio-save")
+        assert "link" in str(status.render()).lower()
+        replacement = editor.query_one("#research-studio-import", Input)
+        replacement.value = "/pending.json"
+        await press(pilot, "#research-studio-media-link")
+        assert "replacement" in str(status.render()).lower()
+        assert deck.store.get("a", deck.saved.id) == deck.saved
+        assert path.value == str(deck.image) and replacement.value == "/pending.json"
+        replacement.value = ""
+        await press(pilot, "#research-studio-cancel")
+        await press(pilot, "#cancel-button")
+        assert path.value == str(deck.image)
+
+
+async def test_slide_import_bounds_are_applied_before_reading_the_deck(deck):
+    from tldw_chatbook.Research_Workspace.studio_files import read_import
+
+    for path, cap in ((deck.image, 5), (deck.audio, 50)):
+        with path.open("r+b") as stream:
+            stream.truncate(cap * 1024 * 1024 + 1)
+        with pytest.raises(ValueError):
+            read_import(str(path), slide_media=True)

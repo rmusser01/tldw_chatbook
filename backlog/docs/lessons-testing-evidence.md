@@ -1,5 +1,9 @@
 # Lessons: what counts as evidence a change works
 
+## The Research mode strip can mount before its first workspace read finishes (TASK-1602.16.7, 2026-12-11)
+
+The Studio import test passed in isolation and timed out waiting for **New** at 80×24 during a concurrent sync run. The mode button was already mounted and clickable while the initial workspace catalog was still changing the layout. The Studio list reads even when hidden. Wait for that read to enable **New** before clicking the mode strip, then check the target’s actual visible region and inherited disabled state. The mounted suite exercised the same sequence again without increasing the timeout.
+
 ## A Settings confirmation can reach the top of the screen stack while its buttons are still mounting (TASK-1602.16, 2026-12-11)
 
 During the workspace sync qualification, two personal-library Settings tests reached a `ConfirmationDialog` and then raised `NoMatches` for its Cancel or Confirm button. Individual reruns passed. The private-profile child logs showed the failure at the button query. Wait until the intended control is mounted on the expected dialog before pressing it, and wait for dismissal before starting another action. [Mounted Settings tests](../../Tests/UI/test_settings_reading_sync.py)
