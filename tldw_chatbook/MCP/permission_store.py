@@ -220,10 +220,11 @@ class _PermissionPathFence:
             return
         if self.uncertain:
             # TASK-38593: ``load()`` calls this only after ``_load_locked``
-            # returned, so the store was re-read with no write in flight; an
-            # unreadable store raises before reaching here and stays fenced.
-            # Recovery always publishes a FRESH token: a grant captured before
-            # the failed write must re-check the policy that is on disk now.
+            # returned an answer (the parsed file or a documented fallback)
+            # with no write in flight; an unreadable store raises before
+            # reaching here and stays fenced. Recovery always publishes a
+            # FRESH token: a grant captured before the failed write must
+            # re-check the policy that ``load()`` returns now.
             self.uncertain = False
             self.observed = None
         observed = hashlib.sha256(
@@ -1181,9 +1182,11 @@ class MCPPermissionStore:
         require_store_write(self, "mcp.permissions")
         publication = self._permission_publication
         mcp_sources.permission_mutation(self)
-        # TASK-38593: the same pairing as ``_save_locked``. The OSError is the
-        # expected best-effort failure and completes normally; anything else
-        # leaves the publication uncertain rather than stuck pending.
+        # TASK-38593: an exception other than the expected OSError leaves the
+        # publication uncertain and completed, never stuck pending. Success
+        # and the OSError keep ``pending`` until the native close, so the load
+        # that reset a corrupt file publishes no token over the defaults (and
+        # none at all while the backup keeps failing).
         try:
             mcp_sources.backup_corrupt(self)
         except OSError as exc:
@@ -1192,9 +1195,8 @@ class MCPPermissionStore:
             )
         except BaseException:
             publication.fail()
-            raise
-        finally:
             publication.complete()
+            raise
 
     # -- profile helpers -----------------------------------------------------
 

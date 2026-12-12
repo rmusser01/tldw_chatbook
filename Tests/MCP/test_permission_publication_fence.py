@@ -13,10 +13,14 @@ and an unreadable re-read keeps the fence closed. Only a later ``load()`` that
 completes publishes a FRESH token, so every grant re-checks the policy that is
 actually on disk before it is used again.
 
-Every test runs on a real store file under ``tmp_path``. The write fault is an
-injected ENOSPC from ``json.dump``; the read fault is real (the store path
-replaced by a directory); the grant holders around the real
-``MCPHookPermission`` are fakes whose check re-reads the real store.
+Every test runs on a real store file under ``tmp_path``. Where a test needs a
+fault: a failed write is an injected ENOSPC from the store module's
+``json.dump``; a failed read and a failed corrupt-file backup are real (a
+directory where the file or its ``.bak`` should be). One test drives
+``begin()``/``fail()``/``complete()`` by hand and injects nothing. The grant
+holders around the real ``MCPHookPermission`` are fakes whose check re-reads
+the real store. Tests on the bound (native participant) store are in
+``Tests/Backup_Recovery/test_mcp_source_lifetimes.py``.
 """
 
 from __future__ import annotations
@@ -40,7 +44,11 @@ def _store(tmp_path) -> MCPPermissionStore:
 
 
 def _fail_next_json_dump(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Make exactly one ``json.dump`` raise ENOSPC, as a full disk would."""
+    """Make the store module's next ``json.dump`` raise ENOSPC, as a full disk would.
+
+    Only ``permission_store``'s own ``json`` binding is replaced, never the
+    process-wide module.
+    """
     real_dump = json.dump
     calls = {"count": 0}
 
@@ -50,7 +58,11 @@ def _fail_next_json_dump(monkeypatch: pytest.MonkeyPatch) -> None:
             raise OSError(28, "No space left on device")
         return real_dump(*args, **kwargs)
 
-    monkeypatch.setattr(store_module.json, "dump", dump_failing_once)
+    monkeypatch.setattr(
+        store_module,
+        "json",
+        SimpleNamespace(**{**vars(json), "dump": dump_failing_once}),
+    )
 
 
 def _allow(store: MCPPermissionStore) -> None:
@@ -151,6 +163,47 @@ def test_unreadable_reread_keeps_the_fence_closed(
     assert _tool_state(store) == "allow"
     assert publication.uncertain is False
     assert publication.token is not None
+
+
+def _write_corrupt_store(store: MCPPermissionStore) -> None:
+    store.path.write_text("{not json", encoding="utf-8")
+
+
+def test_corrupt_file_reset_publishes_only_after_the_backup_landed(tmp_path):
+    """The load that resets a corrupt file publishes no token over the defaults."""
+    store = _store(tmp_path)
+    _write_corrupt_store(store)
+    publication = store._permission_publication
+
+    payload = store.load()
+    assert payload["profiles"]["default"]["servers"] == {}
+    assert store.path.with_suffix(".json.bak").read_text(encoding="utf-8") == (
+        "{not json"
+    )
+    assert publication.token is None
+    assert publication.pending is False
+
+    # The backup landed, so the next load sees no file: a known state.
+    store.load()
+    assert publication.token is not None
+
+
+def test_corrupt_file_publishes_no_token_while_its_backup_keeps_failing(tmp_path):
+    """A real OSError from the backup (``.bak`` is a non-empty directory)."""
+    store = _store(tmp_path)
+    _write_corrupt_store(store)
+    backup = store.path.with_suffix(".json.bak")
+    backup.mkdir()
+    (backup / "occupied").write_text("x", encoding="utf-8")
+    publication = store._permission_publication
+
+    for _ in range(2):
+        payload = store.load()
+        assert payload["profiles"]["default"]["servers"] == {}
+        assert store.path.read_text(encoding="utf-8") == "{not json"
+        assert publication.token is None
+        assert publication.pending is False
+        assert publication.uncertain is False
 
 
 def _hook_permission(store: MCPPermissionStore):
