@@ -2652,12 +2652,16 @@ class ChatbookImporter:
             The resolved path, inside ``base_dir``.
 
         Raises:
-            ValueError: The path is absolute, has a ``..`` component (or, with
+            ValueError: The path has an anchor (a root, a drive, a UNC or
+                device prefix), has a ``..`` component (or, with
                 ``strict_names``, an unsafe name), or resolves outside
-                ``base_dir``.
+                ``base_dir``. The message never names either path.
         """
         path = Path(relative_path)
-        if path.is_absolute():
+        # Refuse any anchor before the filesystem is touched: ``resolve()``
+        # opens the target, and for ``\\host\share`` that is a network host
+        # the bundle named. No real export writes an anchored path.
+        if path.is_absolute() or path.drive or path.root:
             raise ValueError("Chatbook manifest file paths must be relative")
         for part in path.parts:
             if strict_names:
@@ -2669,7 +2673,14 @@ class ChatbookImporter:
                 )
         resolved_base = base_dir.resolve()
         resolved_path = (resolved_base / path).resolve()
-        resolved_path.relative_to(resolved_base)
+        try:
+            resolved_path.relative_to(resolved_base)
+        except ValueError:
+            # Fixed text: the default message names the profile path and the
+            # bundle-chosen target, and it lands in the import's errors.
+            raise ValueError(
+                "Chatbook manifest file path resolves outside the chatbook"
+            ) from None
         return resolved_path
 
     @staticmethod
@@ -2758,13 +2769,16 @@ class ChatbookImporter:
                 # Load note file. The manifest path is bundle text: contain it
                 # in the extracted bundle as the conversation path does; an
                 # escaping path raises into this item's except (TASK-46240).
+                # The read below checks ``is_file()``, not ``exists()``: a
+                # Windows device name (``NUL``, ``CON``, ``COM1``) resolves
+                # inside the bundle and exists, but it is no file.
                 note_file = self._safe_manifest_relative_path(
                     extract_dir, note_item.file_path, strict_names=False
                 )
                 logger.debug(
                     f"ChatbookImporter._import_notes: Loading note file from {note_file}"
                 )
-                if not note_file.exists():
+                if not note_file.is_file():
                     logger.warning(
                         f"ChatbookImporter._import_notes: Note file not found: {note_file}"
                     )
@@ -2850,7 +2864,9 @@ class ChatbookImporter:
 
             except Exception as e:
                 status.record_failure(ContentType.NOTE)
-                status.add_error(f"Error importing note {note_id}: {str(e)}")
+                status.add_error(
+                    f"Error importing note {note_id}: {_bounded_error_text(e)}"
+                )
                 logger.opt(exception=True).error(
                     "ChatbookImporter._import_notes: Error importing note {}",
                     note_id,

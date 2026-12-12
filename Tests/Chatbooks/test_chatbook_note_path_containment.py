@@ -96,22 +96,47 @@ def _escaping_path(kind: str, secret: Path, importer: ChatbookImporter) -> str:
 
     The importer extracts into a fresh ``<temp_dir>/import_*`` directory, so
     one ``..`` lands in ``temp_dir`` and the rest is the ordinary relative
-    path from there to the secret. ``rooted_without_drive`` (Windows only) is
-    neither absolute nor ``..``-bearing, so only the resolved containment
-    check stands between it and the secret.
+    path from there to the secret. ``rooted_without_drive`` (Windows only)
+    carries no drive, so it names the secret only on the temp root's drive.
     """
     if kind == "absolute":
         return secret.as_posix()
+    if Path(importer.temp_dir).drive != secret.drive:
+        pytest.skip("the profile temp root and tmp_path are on different drives")
     if kind == "rooted_without_drive":
         return str(secret)[len(secret.drive) :]
     relative = Path(os.path.relpath(secret, importer.temp_dir)).as_posix()
+    if kind == "mid_path_traversal":
+        return f"content/../../{relative}"
     return f"../{relative}"
+
+
+def _dest_db_paths(tmp_path: Path) -> dict[str, str]:
+    dest_dir = tmp_path / "dest"
+    dest_dir.mkdir()
+    return {
+        "ChaChaNotes": str(dest_dir / "ChaChaNotes.db"),
+        "Media": str(dest_dir / "Client_Media_DB.db"),
+        "Prompts": str(dest_dir / "Prompts_DB.db"),
+    }
+
+
+def _note_rows(db_paths: dict[str, str]) -> list[dict]:
+    db = CharactersRAGDB(db_paths["ChaChaNotes"], "containment-check")
+    try:
+        return [
+            dict(row)
+            for row in db.execute_query("SELECT title, content FROM notes").fetchall()
+        ]
+    finally:
+        db.close_connection()
 
 
 @pytest.mark.parametrize(
     "kind",
     [
         "relative_traversal",
+        "mid_path_traversal",
         "absolute",
         pytest.param(
             "rooted_without_drive",
@@ -129,13 +154,7 @@ def test_a_note_file_path_outside_the_bundle_is_refused_and_never_read(tmp_path,
         encoding="utf-8",
     )
 
-    dest_dir = tmp_path / "dest"
-    dest_dir.mkdir()
-    db_paths = {
-        "ChaChaNotes": str(dest_dir / "ChaChaNotes.db"),
-        "Media": str(dest_dir / "Client_Media_DB.db"),
-        "Prompts": str(dest_dir / "Prompts_DB.db"),
-    }
+    db_paths = _dest_db_paths(tmp_path)
     importer = ChatbookImporter(db_paths)
     escaping = _escaping_path(kind, secret, importer)
     # Negative control: the crafted path really does name the secret from an
@@ -150,14 +169,7 @@ def test_a_note_file_path_outside_the_bundle_is_refused_and_never_read(tmp_path,
     status = ImportStatus()
     ok, message = importer.import_chatbook(bundle, import_status=status)
 
-    db = CharactersRAGDB(db_paths["ChaChaNotes"], "containment-check")
-    try:
-        rows = [
-            dict(row)
-            for row in db.execute_query("SELECT title, content FROM notes").fetchall()
-        ]
-    finally:
-        db.close_connection()
+    rows = _note_rows(db_paths)
 
     # The outside file's contents reached no note row.
     assert not any(SECRET_MARKER in (row["content"] or "") for row in rows), rows
@@ -168,9 +180,77 @@ def test_a_note_file_path_outside_the_bundle_is_refused_and_never_read(tmp_path,
     note_result = status.result_for(ContentType.NOTE)
     assert (note_result.successful, note_result.failed) == (1, 1)
     assert any("escaping-note" in error for error in status.errors), status.errors
-    # Nothing the importer reports carries the outside file's contents.
+    # Nothing the importer reports carries the outside file's contents, and
+    # the refusal names neither the profile path nor the crafted target.
+    named_paths = _path_forms(importer.temp_dir) | _path_forms(secret)
     for reported in [message, *status.errors, *status.warnings]:
         assert SECRET_MARKER not in reported, reported
+        assert not any(form in reported for form in named_paths), reported
+
+
+def _path_forms(path: Path) -> set[str]:
+    """``path`` as plain text, as a ``repr`` writes it, and with ``/``."""
+    resolved = Path(path).resolve()
+    text = str(resolved)
+    return {text, text.replace("\\", "\\\\"), resolved.as_posix()}
+
+
+def _unused_drive_letter(*taken: str) -> str:
+    """A drive letter that is neither ``taken`` nor mounted here."""
+    for letter in "QRSTUVWXYZ":
+        if f"{letter}:" not in taken and not os.path.exists(f"{letter}:\\"):
+            return letter
+    pytest.skip("no unused drive letter on this machine")
+
+
+@pytest.mark.skipif(os.name != "nt", reason="drive letters are Windows-only")
+def test_a_drive_qualified_note_path_is_refused_as_not_relative(tmp_path):
+    """``D:x`` names a file relative to another drive's working directory. It
+    is neither absolute nor ``..``-bearing, and it must be refused for its
+    anchor before anything resolves it: ``resolve()`` would open the target,
+    and for ``\\\\host\\share`` that is a network host the bundle named."""
+    db_paths = _dest_db_paths(tmp_path)
+    importer = ChatbookImporter(db_paths)
+    letter = _unused_drive_letter(Path(importer.temp_dir).drive)
+    bundle = tmp_path / "crafted.zip"
+    _write_bundle(bundle, f"{letter}:outside-46240.txt")
+
+    status = ImportStatus()
+    ok, message = importer.import_chatbook(bundle, import_status=status)
+
+    assert ok is True, message
+    assert [row["title"] for row in _note_rows(db_paths)] == ["Inside Note"]
+    note_result = status.result_for(ContentType.NOTE)
+    assert (note_result.successful, note_result.failed) == (1, 1)
+    assert any(
+        "escaping-note" in error and "must be relative" in error
+        for error in status.errors
+    ), status.errors
+
+
+@pytest.mark.skipif(os.name != "nt", reason="device names are Windows-only")
+def test_a_windows_device_name_is_not_read_as_a_note(tmp_path):
+    """Windows maps ``NUL``, ``CON``, ``COM1``... to a device in any existing
+    directory: ``content/notes/NUL`` resolves inside the bundle and exists,
+    and reading ``CON`` would wait on console input. Only ``NUL`` is used
+    here, because it never blocks."""
+    db_paths = _dest_db_paths(tmp_path)
+    importer = ChatbookImporter(db_paths)
+    bundle = tmp_path / "crafted.zip"
+    _write_bundle(bundle, "content/notes/NUL")
+    # Negative control: the device really sits inside an extracted bundle and
+    # exists there (the stat only; nothing opens it).
+    probe = tmp_path / "probe" / "content" / "notes"
+    probe.mkdir(parents=True)
+    assert (probe / "NUL").exists() and not (probe / "NUL").is_file()
+
+    status = ImportStatus()
+    ok, message = importer.import_chatbook(bundle, import_status=status)
+
+    assert ok is True, message
+    assert [row["title"] for row in _note_rows(db_paths)] == ["Inside Note"]
+    note_result = status.result_for(ContentType.NOTE)
+    assert (note_result.successful, note_result.failed) == (1, 1)
 
 
 def test_a_note_whose_title_holds_dots_still_round_trips(tmp_path):
