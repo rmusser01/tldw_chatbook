@@ -382,7 +382,9 @@ def _with_status_glyph(text: str, status: str) -> str:
     TASK-32334: section-row status is otherwise colour-class only; the
     leading glyph keeps the row readable in low-colour terminals, matching
     the fleet panel's row convention. The glyph resolves to its ASCII
-    fallback at the render seam like any other composed label text.
+    fallback at the render seam because the row declares it, as its
+    ``leading_marker`` (``text`` then paints literally) or as part of an
+    ``app_text`` line (TASK-34675).
     """
     glyph = status_glyph(status)
     return f"{glyph} {text}" if glyph else text
@@ -437,6 +439,11 @@ ENV_MARKER_OPENS_SURFACE = "…"
 ENV_MARKER_COMPOSER_INSERT = "+ "
 
 
+def _expand_marker(row_id: str, expanded: frozenset[str]) -> str:
+    """The chevron for ``row_id``'s expand state (also its ``trailing_marker``)."""
+    return ENV_MARKER_EXPAND_OPEN if row_id in expanded else ENV_MARKER_EXPAND_COLLAPSED
+
+
 def _with_expand_marker(
     label: str,
     row_id: str,
@@ -462,7 +469,7 @@ def _with_expand_marker(
         ``label`` (ellipsized if needed) plus a trailing space and the
         chevron matching this row's current expand state.
     """
-    marker = ENV_MARKER_EXPAND_OPEN if row_id in expanded else ENV_MARKER_EXPAND_COLLAPSED
+    marker = _expand_marker(row_id, expanded)
     room = budget - cell_len(marker) - 1  # M4: cells -- see `_ellipsize`
     if room <= 0:
         return marker
@@ -621,6 +628,7 @@ def project_environment_section(
         return ConsoleInspectorSectionState(
             rows=(InspectorSectionRow(
                 row_id=ENV_ROW_PENDING, primary_text=ENV_PENDING_TEXT,
+                app_text=True,
             ),),
             summary="",
         )
@@ -632,9 +640,11 @@ def project_environment_section(
             rows=(
                 InspectorSectionRow(
                     row_id=ENV_ROW_UNKNOWN, primary_text=ENV_UNKNOWN_TEXT,
+                    app_text=True,
                 ),
                 InspectorSectionRow(
                     row_id=ENV_ROW_UNKNOWN_NOTE, primary_text=ENV_UNKNOWN_NOTE_TEXT,
+                    app_text=True,
                 ),
             ),
             summary="",
@@ -648,9 +658,12 @@ def project_environment_section(
             rows=(
                 InspectorSectionRow(
                     row_id=ENV_ROW_UNBOUND, primary_text=ENV_UNBOUND_TEXT,
+                    app_text=True,
                 ),
                 InspectorSectionRow(
+                    # "Settings ▸ Workspaces" is the app's own chevron.
                     row_id=ENV_ROW_UNBOUND_NOTE, primary_text=ENV_UNBOUND_NOTE_TEXT,
+                    app_text=True,
                 ),
             ),
             summary="",
@@ -667,13 +680,16 @@ def project_environment_section(
                 primary_text=_with_status_glyph(
                     "Environment unavailable — Refresh to retry", "blocked"
                 ),
+                app_text=True,
                 status="blocked",
             ),),
             summary="",
         )
     if git.availability is not EnvSourceAvailability.OK:
         return ConsoleInspectorSectionState(
-            rows=(InspectorSectionRow(row_id=ENV_ROW_EMPTY, primary_text="No git workspace"),),
+            rows=(InspectorSectionRow(
+                row_id=ENV_ROW_EMPTY, primary_text="No git workspace", app_text=True,
+            ),),
             summary="",
         )
     status = _git_status_class(git.stale)
@@ -684,6 +700,7 @@ def project_environment_section(
         primary_text=_with_status_glyph_and_expand_marker(
             "Changes", status, ENV_ROW_CHANGES, expanded
         ),
+        app_text=True,
         secondary_text=_with_stale_marker(
             signed_change_counts(git.adds, git.dels), git.stale
         ),
@@ -704,6 +721,7 @@ def project_environment_section(
                 # activating opens Change Review on the working tree (same
                 # destination as the "Review in Change Review" row below).
                 primary_text=f"… {len(git.files) - _MAX_FILE_ROWS} more — Review opens all",
+                app_text=True,
                 clickable=True,
                 indent=1,
             ))
@@ -712,6 +730,7 @@ def project_environment_section(
             primary_text=_with_surface_marker(
                 "Review in Change Review", budget=_CHILD_ROW_BUDGET
             ),
+            app_text=True,
             clickable=True,
             indent=1,
         ))
@@ -719,16 +738,19 @@ def project_environment_section(
     rows.append(InspectorSectionRow(
         row_id=ENV_ROW_LOCAL,
         primary_text=_with_expand_marker("Local", ENV_ROW_LOCAL, expanded),
+        app_text=True,
         clickable=True,
     ))
     if ENV_ROW_LOCAL in expanded:
         rows.append(InspectorSectionRow(
             row_id="env-local-current", primary_text="Local instance ✓",
+            app_text=True,
             indent=1,
         ))
         rows.append(InspectorSectionRow(
             row_id="env-local-remote",
             primary_text="Remote tldw_server — not configured",
+            app_text=True,
             indent=1,
         ))
 
@@ -737,6 +759,8 @@ def project_environment_section(
         primary_text=_with_status_glyph_and_expand_marker(
             _branch_primary(git), status, ENV_ROW_BRANCH, expanded
         ),
+        leading_marker=status_glyph(status),
+        trailing_marker=_expand_marker(ENV_ROW_BRANCH, expanded),
         secondary_text=_with_stale_marker(_branch_secondary(git), git.stale),
         status=status, clickable=True,
     ))
@@ -773,7 +797,8 @@ def project_environment_section(
         else:
             label = f"Push ↑{git.ahead}…"
         rows.append(InspectorSectionRow(
-            row_id=ENV_ROW_COMMIT_PUSH, primary_text=label, clickable=True,
+            row_id=ENV_ROW_COMMIT_PUSH, primary_text=label, app_text=True,
+            clickable=True,
         ))
 
     pr = snapshot.pr
@@ -790,6 +815,7 @@ def project_environment_section(
                 ),
                 "blocked" if pr.stale else "",
             ),
+            app_text=True,  # the number and GitHub's state word are not user text
             secondary_text=_with_stale_marker(secondary, pr.stale),
             status="blocked" if pr.stale else "",
             clickable=True,
@@ -805,12 +831,14 @@ def project_environment_section(
                 primary_text=_with_surface_marker(
                     "Open in browser", budget=_CHILD_ROW_BUDGET
                 ),
+                app_text=True,
                 clickable=True,
                 indent=1,
             ))
             rows.append(InspectorSectionRow(
                 row_id=ENV_ROW_PR_ADD,
                 primary_text=_with_insert_marker("Add to chat"),
+                app_text=True,
                 clickable=True,
                 indent=1,
             ))
@@ -831,6 +859,7 @@ def project_environment_section(
                 primary_text=_with_status_glyph_and_expand_marker(
                     checks_primary, checks_status, ENV_ROW_CHECKS, expanded
                 ),
+                app_text=True,
                 secondary_text=(
                     f"{pr.passing_count} passed · {pending} pending" if failing else ""
                 ),
@@ -841,6 +870,7 @@ def project_environment_section(
                     rows.append(InspectorSectionRow(
                         row_id=f"env-check-{index}",
                         primary_text=_with_status_glyph(check.name, "error"),
+                        leading_marker=status_glyph("error"),
                         status="error",
                         indent=1,
                     ))
@@ -850,6 +880,7 @@ def project_environment_section(
                         primary_text=_with_insert_marker(
                             "Fix — add failure summary to chat"
                         ),
+                        app_text=True,
                         clickable=True,
                         indent=1,
                     ))
@@ -936,7 +967,8 @@ def project_tasks_section(
     if tasks.scanning and not tasks.entries and tasks.branch_task is None:
         return ConsoleInspectorSectionState(
             rows=(InspectorSectionRow(row_id="task-scanning",
-                                      primary_text="Scanning backlog…"),),
+                                      primary_text="Scanning backlog…",
+                                      app_text=True),),
             summary="",
         )
     rows: list[InspectorSectionRow] = []
@@ -951,6 +983,8 @@ def project_tasks_section(
                 TASKS_ROW_HEAD,
                 expanded,
             ),
+            leading_marker=status_glyph(_STATUS_ROW_CLASS.get(bt.status, "")),
+            trailing_marker=_expand_marker(TASKS_ROW_HEAD, expanded),
             secondary_text=f"{ac}{bt.title}",
             status=_STATUS_ROW_CLASS.get(bt.status, ""),
             clickable=True,
@@ -970,6 +1004,7 @@ def project_tasks_section(
         rows.append(InspectorSectionRow(
             row_id=TASKS_ROW_HEAD,
             primary_text=_with_expand_marker("Backlog", TASKS_ROW_HEAD, expanded),
+            app_text=True,
             secondary_text=f"{count} task" + ("s" if count != 1 else ""),
             clickable=True,
         ))
@@ -985,6 +1020,7 @@ def project_tasks_section(
                     f"task-{entry.task_id} · {entry.title}",
                     _STATUS_ROW_CLASS.get(entry.status, ""),
                 ),
+                leading_marker=status_glyph(_STATUS_ROW_CLASS.get(entry.status, "")),
                 secondary_text=entry.status,
                 status=_STATUS_ROW_CLASS.get(entry.status, ""),
                 indent=1,
@@ -993,12 +1029,14 @@ def project_tasks_section(
             rows.append(InspectorSectionRow(
                 row_id="task-entry-more",
                 primary_text=f"… {len(tasks.entries) - MAX_TASK_LIST_ROWS} more",
+                app_text=True,
                 indent=1,
             ))
         if tasks.branch_task is not None:
             rows.append(InspectorSectionRow(
                 row_id=TASKS_ROW_ADD,
                 primary_text=_with_insert_marker("Add task to chat"),
+                app_text=True,
                 clickable=True,
                 indent=1,
             ))

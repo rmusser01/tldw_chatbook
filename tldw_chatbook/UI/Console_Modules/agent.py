@@ -955,6 +955,7 @@ def _fleet_row_from_handle(
     return InspectorSectionRow(
         row_id=handle.handle_id,
         primary_text=primary,
+        leading_marker=glyph,  # TASK-34675: the agent's name stays literal
         secondary_text=secondary,
         wrap_secondary=True,
         status=status,
@@ -1011,6 +1012,7 @@ def _fleet_row_from_summary(
     return InspectorSectionRow(
         row_id=row_id,
         primary_text=primary.strip(),
+        leading_marker=glyph,  # TASK-34675: the saved text stays literal
         secondary_text=secondary,
         wrap_secondary=True,
         status=status,

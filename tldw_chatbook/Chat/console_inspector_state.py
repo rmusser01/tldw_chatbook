@@ -100,10 +100,20 @@ class InspectorSectionRow:
             patch in place (same ``row_id``s in the same order) or requires
             a recompose (rows added/removed/reordered).
         primary_text: First (non-dimmed) line, e.g. "glyph + name + elapsed".
-            Any glyph embedded here (a status marker, a row's own trailing
-            "▸"/"▾" affordance marker -- TASK-31664 I3) is resolved through
-            ``glyph_fallback.resolve_glyph_text`` at RENDER time
-            (``ConsoleInspectorSectionRow``), never here: callers building
+            The row says which of its characters are the app's: ``app_text``
+            for a line that is wholly app copy, else ``leading_marker``/
+            ``trailing_marker`` for the glyphs composed onto the ends of
+            caller text (a status marker, a row's own trailing "▸"/"▾"
+            affordance marker -- TASK-31664 I3). Those resolve through
+            ``glyph_fallback`` at RENDER time
+            (``ConsoleInspectorSectionRow``), never here; caller text (a
+            branch, file, check, task or agent name) paints literally in
+            ASCII mode too, and so does an undeclared row (TASK-34675).
+            A row that draws an app glyph must declare it (``app_text`` or a
+            marker) or the glyph stops converting; a new row kind also gets
+            a state in ``_review_states`` in
+            ``Tests/UI/test_console_glyph_fallback_user_text.py``. Callers
+            building
             this value (including every pure projection, e.g.
             ``console_environment_state.py``) stay free of the
             ``appearance.ascii_glyphs`` global, so they stay testable
@@ -149,6 +159,19 @@ class InspectorSectionRow:
             row above it was the blank line the old two-line row shape
             happened to leave -- a cue TASK-31662 removed when it made
             rows one line tall.
+        leading_marker: The app-authored glyph ``primary_text`` starts with
+            (a status marker such as "✓"), or ``""``. Only the declared ends
+            resolve to their ASCII substitutes in ``appearance.ascii_glyphs``
+            (TASK-34675): the composed text cannot say which of its
+            characters are the app's, and running all of it through the
+            fallback table rewrote a user's own "✓" or "▸" inside a name.
+        trailing_marker: The app-authored glyph ``primary_text`` ends with
+            (the "▸"/"▾" expand chevron), or ``""``.
+        app_text: The whole of ``primary_text`` is app copy (fixed labels,
+            counts and the app's own glyphs, such as "Local instance ✓" or
+            "Settings ▸ Workspaces"), so all of it resolves in ASCII mode.
+            Exclusive with the markers, which exist for lines that also
+            hold caller text.
     """
 
     row_id: str
@@ -159,6 +182,27 @@ class InspectorSectionRow:
     cancellable: bool = False
     indent: int = 0
     wrap_secondary: bool = False
+    leading_marker: str = ""
+    trailing_marker: str = ""
+    app_text: bool = False
+
+    def __post_init__(self) -> None:
+        """Refuse markers that are not where ``primary_text`` has them."""
+        text = self.primary_text
+        if self.app_text and (self.leading_marker or self.trailing_marker):
+            raise ValueError(
+                f"row {self.row_id!r}: app_text already resolves the whole "
+                "line; declare markers only on a line holding caller text"
+            )
+        if (
+            not text.startswith(self.leading_marker)
+            or not text.endswith(self.trailing_marker)
+            or len(self.leading_marker) + len(self.trailing_marker) > len(text)
+        ):
+            raise ValueError(
+                f"row {self.row_id!r}: markers {self.leading_marker!r}/"
+                f"{self.trailing_marker!r} are not the ends of {text!r}"
+            )
 
 
 @dataclass(frozen=True)
