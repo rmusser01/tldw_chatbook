@@ -39,7 +39,7 @@ Survey of `dev` at b29d18c84f, 2026-12-11:
 
 ## Evidence
 
-A spike on 2026-12-11 ran a ratatui 0.30.2 / crossterm 0.29.0 shell that spawned a Textual child on the same console and traded the terminal with it. Environment: Windows 10 19045, Python 3.12.10, Textual 8.2.8, Rust 1.100.1, driven through a pseudo-terminal (pywinpty 3.1.2). The child was either a minimal app or production parts: the `TextualAppGuards` driver adapter, the full application CSS and `LogsScreen`, in a private profile. The full application was not started. The freeze, guard and 180 s runs used a Python stand-in for the shell; in alternating runs the stand-in measured the same as the ratatui shell (17 to 24 ms and 109 to 111 ms).
+A spike on 2026-12-11 ran a ratatui 0.30.2 / crossterm 0.29.0 shell that spawned a Textual child on the same console and traded the terminal with it. Environment: Windows 10 19045, Python 3.12.10, Textual 8.2.8, Rust 1.100.1, driven through a pseudo-terminal (pywinpty 3.1.2). The child was either a minimal app or production parts: the `TextualAppGuards` driver adapter, the full application CSS and `LogsScreen`, in a private profile. The full application was not started in these runs; the end of this section covers it. The freeze, guard and 180 s runs used a Python stand-in for the shell; in alternating runs the stand-in measured the same as the ratatui shell (17 to 24 ms and 109 to 111 ms).
 
 | Action | Median | Worst | Conditions |
 | --- | --- | --- | --- |
@@ -59,7 +59,24 @@ A spike on 2026-12-11 ran a ratatui 0.30.2 / crossterm 0.29.0 shell that spawned
 - **The spike child painted once at boot** before its first hide.
 - **The first return after a window resize took about 0.62 s** in all three ratatui runs examined. The extra half second was inside the Textual suspend in one run and inside the shell's take-over in the other two. The console host under the pseudo-terminal is the suspect; this was not confirmed.
 
-Not tested: the full application with a live streaming turn across a hide; Linux and macOS (Textual's Linux driver uses the same writer thread, by reading only); mouse input (the pseudo-terminal on this Windows build delivered typed mouse reports as key presses); a hand-driven terminal window; killing either process mid-switch.
+**The full application, the same day.** A second set of runs started the real `TldwCli` through its own entry point under the ratatui shell, in a new private profile per run, against a loopback stand-in for a llama.cpp server that streamed 400 words in 20 s. `dev` at 647f3e6484, both guards, 51 to 84% CPU from other work.
+
+| Action | Time | Conditions |
+| --- | --- | --- |
+| Shell to application visible, while a reply streams | median 102 ms, worst 204 ms | 8 switches in 2 runs |
+| Application to shell visible, while a reply streams | median 126 ms, worst 388 ms | 9 switches in the same runs |
+| Shell to application visible after the reply ended hidden | 62 to 103 ms | 3 runs; the reply's last line was on screen 154 to 529 ms after the key |
+| Shell to application visible with an approval waiting | 95 to 356 ms | 3 runs; the card was on screen 162 to 471 ms after the key |
+| First show after the hidden start | 1.4 to 4.2 s | 14 runs; the Console is drawn for the first time then |
+| Launch until the host attaches | 28 to 45 s | 13 runs, existing and new profiles; this is the application's own start, and the plain application was not timed under the same load |
+
+- **A turn ran to its end with Textual hidden.** In every streamed run the whole reply was saved in the profile database and was on screen after the return, with no streaming status left.
+- **An approval raised while hidden waited.** The user left for the shell before the tool call arrived; 30 s later the run had not moved on. After the return the card was allowed from the keyboard, the tool ran and its note was saved. The approval timeout was the default, which waits for ever.
+- **Hiding Textual removed about a third of the turn's CPU cost.** From typing the prompt to the provider's last word the application used 11.7 and 13.0 CPU-seconds on screen and 7.6 and 8.3 hidden; idle is about 1 per 20 s either way. The hidden runs had less other load, and two runs a side is a small sample. What remains is host work plus Textual widget work that is not painting; the runs do not split the two.
+- **The application's own report slipped less while hidden:** a 250 ms report was at most 307 ms apart hidden and up to 723 ms on screen.
+- **The spike shell gave no sign of the waiting approval.** Rule 3 requires one.
+
+Not tested: a real provider, several tool calls or chats at once, voice, a finite approval timeout, and a hide longer than 30 s during a turn; Linux and macOS (Textual's Linux driver uses the same writer thread, by reading only); mouse input (the pseudo-terminal on this Windows build delivered typed mouse reports as key presses); a hand-driven terminal window; killing either process mid-switch.
 
 The spike code, its run instructions and one result summary per run are in [`qa/ratatui-terminal-handoff-2026-12-11/`](../../qa/ratatui-terminal-handoff-2026-12-11/README.md).
 
@@ -74,14 +91,14 @@ The spike code, its run instructions and one result summary per run are in [`qa/
 ### 2. The shell is the parent
 
 - **The Rust shell owns the terminal and spawns the host** as a child on the same terminal.
-- **The shell can draw before Python has imported anything.** The spike shell did not; a real one should show its frame at once and fill it when the host attaches.
+- **The shell draws before Python has imported anything.** The spike shell did not, and with the full application its first frame came 28 to 45 s after launch on a loaded machine. A real shell shows its frame at once and fills it when the host attaches.
 - **Lifetimes.** Host exit ends the session: the shell restores the terminal and reports the exit code. Shell loss is parent loss to the host: it restores the terminal as far as it can and begins the bounded shutdown it already has. Neither side outlives the other. A host that keeps running with no UI attached is not decided here.
 
 ### 3. Two UIs share the terminal by handoff
 
 - **One reader at a time.** The side that gives up the terminal stops reading input and undoes the terminal modes it set before it signals the other side.
 - **Shell side.** Take: raw mode, alternate screen, mouse capture, clear. Release: the reverse. After the key that hands over, the shell reads nothing more, so later keys stay queued for Textual.
-- **Textual side.** Hidden means the guarded hold from "Evidence", both halves. The host starts hidden, so Textual does not paint before the shell's first frame.
+- **Textual side.** Hidden means the guarded hold from "Evidence", both halves. The host starts hidden, so Textual does not paint before the shell's first frame. The first show of a Textual destination then pays for its first paint (1.4 to 4.2 s for Console in the spike); whether the host should draw once while hidden to avoid that is not decided here.
 - **Late keys.** Keys that Textual reads after the user asked to return to the shell must never act on a hidden widget. Whether they are forwarded to the shell or dropped is Q3.
 - **Mode repair.** The shell re-asserts its terminal modes whenever the host exits. The host can exit from the hidden state without resuming first.
 - **Work continues while hidden.** A turn that is streaming, an approval that is pending and a run that ends must all make progress with Textual hidden. Code on those paths must not wait for a layout pass or for a widget to be mounted.
@@ -169,7 +186,7 @@ The spike code, its run instructions and one result summary per run are in [`qa/
 
 | # | Question | Recommendation |
 | --- | --- | --- |
-| Q1 | Is the purpose lower latency and CPU cost, or something else such as a single binary? | Confirm latency and CPU. Another purpose changes the order and reopens the PyO3 alternative. |
+| Q1 | Is the purpose lower latency and CPU cost, or something else such as a single binary? | Confirm latency and CPU. Another purpose changes the order and reopens the PyO3 alternative. If CPU is the purpose, first measure the same turn with no UI at all (`MobileChatService`): hiding Textual saved about a third in the spike, and that measurement is the floor a new client can reach. |
 | Q2 | When a destination's Textual screen is deleted, what does served mode show for it? Keep the Textual screen, serve the shell through a web terminal, or retire the served terminal in favour of `/m`? | Decide before the first deletion, not now. Logs and Console can be built and flipped without it. |
 | Q3 | Keys typed in the about 110 ms after "return to shell": forward them to the shell, or drop them? | Forward, in order. Dropping loses keystrokes for a fast typist. The spike only proved dropping. |
 | Q4 | Will PR #3345 land in its present form? | If not, say so: rule 4's Console clause then needs its remote modules extracted on their own. |
@@ -180,7 +197,7 @@ The spike code, its run instructions and one result summary per run are in [`qa/
 These are TASK-46013's open criteria.
 
 - The owner's answers to Q1 to Q5 are recorded here.
-- The remaining handoff checks are run and recorded: the full application with a streaming turn and a pending approval across a hide; Linux; a hand-driven terminal with mouse and paste; killing each process in the middle of a switch.
+- The remaining handoff checks are run and recorded: Linux; a hand-driven terminal with mouse and paste; killing each process in the middle of a switch. The full application with a streaming turn and a pending approval across a hide was run on Windows on 2026-12-11 (see "Evidence").
 - The number is re-verified against `origin/dev` and open branches at merge time. On 2026-12-11 the highest number on `dev` was 375 and open branches claimed up to 382.
 
 ## Links

@@ -1,0 +1,233 @@
+{
+  "label": "stream-2",
+  "scenario": "stream",
+  "guard": "both",
+  "quit_mode": "resume",
+  "child": "full-app",
+  "boot_to_shell_ms": 42938.1,
+  "hello": {
+    "boot_ms": 42804.5993,
+    "guard": "both",
+    "quit_mode": "resume",
+    "textual": "8.2.8",
+    "driver": "WindowsResizeDriver/WindowsDriver",
+    "app": "HandoffTldwCli",
+    "pid": 30392
+  },
+  "shell": "ratatui",
+  "console_modes": {
+    "orig_in": 503,
+    "orig_out": 7,
+    "raw_in": 152,
+    "raw_out": 7
+  },
+  "machine_cpu_percent_at_boot": 70.2,
+  "first_show": {
+    "internal_ms": 2427.7983,
+    "resume_ms": 2077.6091,
+    "observed_ms": 2864.9,
+    "size": [
+      120,
+      40
+    ]
+  },
+  "warmup_send": {
+    "enter_to_request_ms": 4805.5,
+    "stream": true,
+    "tools": [],
+    "messages": 2
+  },
+  "warmup_done_to_last_line_ms": 163.3,
+  "send": {
+    "enter_to_request_ms": 2836.6,
+    "stream": true,
+    "tools": [
+      "calculator",
+      "get_current_datetime",
+      "ask_user"
+    ],
+    "messages": 4
+  },
+  "hidden_until_stream_end": {
+    "records": 27,
+    "seconds": 6.6,
+    "ticks": 130,
+    "max_report_gap_ms": 349.9,
+    "writes_held_back": 0,
+    "after_refresh_callbacks": 130,
+    "rss_mb": 451.6
+  },
+  "stream": {
+    "provider_seconds": 20.34,
+    "words": 400,
+    "app_cpu_seconds": 12.7,
+    "machine_cpu_percent": 68.8,
+    "app_window": {
+      "records": 76,
+      "seconds": 20.2,
+      "ticks": 375,
+      "max_report_gap_ms": 661.3,
+      "writes_held_back": 0,
+      "after_refresh_callbacks": 259,
+      "rss_mb": 451.6
+    }
+  },
+  "cycles": [
+    {
+      "hide": {
+        "internal_ms": 11.8947,
+        "suspend_ms": 3.9849,
+        "observed_ms": 43.4458
+      },
+      "hidden": {
+        "records": 8,
+        "seconds": 1.75,
+        "ticks": 35,
+        "max_report_gap_ms": 271.8,
+        "writes_held_back": 0,
+        "after_refresh_callbacks": 35,
+        "rss_mb": 444.7
+      },
+      "show": {
+        "internal_ms": 89.7928,
+        "resume_ms": 86.03,
+        "observed_ms": 96.5,
+        "size": [
+          120,
+          40
+        ]
+      }
+    },
+    {
+      "hide": {
+        "internal_ms": 117.8947,
+        "suspend_ms": 108.3736,
+        "observed_ms": 122.7077
+      },
+      "hidden": {
+        "records": 8,
+        "seconds": 1.73,
+        "ticks": 35,
+        "max_report_gap_ms": 272.0,
+        "writes_held_back": 0,
+        "after_refresh_callbacks": 35,
+        "rss_mb": 446.1
+      },
+      "show": {
+        "internal_ms": 142.824,
+        "resume_ms": 118.6501,
+        "observed_ms": 125.2,
+        "size": [
+          120,
+          40
+        ]
+      }
+    },
+    {
+      "hide": {
+        "internal_ms": 121.6971,
+        "suspend_ms": 110.7156,
+        "observed_ms": 388.0534
+      },
+      "hidden": {
+        "records": 8,
+        "seconds": 1.75,
+        "ticks": 35,
+        "max_report_gap_ms": 261.7,
+        "writes_held_back": 0,
+        "after_refresh_callbacks": 35,
+        "rss_mb": 446.9
+      },
+      "show": {
+        "internal_ms": 90.2883,
+        "resume_ms": 72.9235,
+        "observed_ms": 102.3,
+        "size": [
+          120,
+          40
+        ]
+      }
+    },
+    {
+      "hide": {
+        "internal_ms": 120.205,
+        "suspend_ms": 109.4087,
+        "observed_ms": 130.5294
+      }
+    }
+  ],
+  "hidden_when_stream_ended": true,
+  "handoffs_during_stream": {
+    "to_shell_ms": {
+      "n": 4,
+      "median_ms": 126.6,
+      "p95_ms": 388.1,
+      "max_ms": 388.1,
+      "min_ms": 43.4
+    },
+    "to_app_ms": {
+      "n": 3,
+      "median_ms": 102.3,
+      "p95_ms": 125.2,
+      "max_ms": 125.2,
+      "min_ms": 96.5
+    }
+  },
+  "hidden_after_stream_end": {
+    "records": 12,
+    "seconds": 2.74,
+    "ticks": 55,
+    "max_report_gap_ms": 278.8,
+    "writes_held_back": 0,
+    "after_refresh_callbacks": 55,
+    "rss_mb": 469.2
+  },
+  "show_after_stream_end": {
+    "internal_ms": 99.1301,
+    "resume_ms": 98.9918,
+    "observed_ms": 103.0,
+    "size": [
+      120,
+      40
+    ]
+  },
+  "return_to_last_line_ms": 528.9,
+  "final_screen": {
+    "last_word": true,
+    "last_line": true,
+    "still_says_streaming": false
+  },
+  "hide_before_quit": {
+    "internal_ms": 126.6093,
+    "suspend_ms": 114.4046,
+    "observed_ms": 134.874
+  },
+  "exit": {
+    "shell_alive_after": false,
+    "shell_exit_status": 0,
+    "shell_code_logged": 0,
+    "child_code": 0,
+    "modes_after_child_exit": [
+      152,
+      7
+    ],
+    "final_modes": [
+      503,
+      7
+    ],
+    "final_modes_equal_original": true,
+    "child_exit_logged": true,
+    "child_process_left_running": false
+  },
+  "saved": {
+    "messages": 4,
+    "replies_with_last_line": 2,
+    "longest_reply_chars": 1909,
+    "reply_has_needle": true,
+    "notes": []
+  },
+  "bytes_out": 624857,
+  "pyte_feed_errors": 0,
+  "shell_ticks_stopped_records": 1,
+  "shell_max_tick_gap_ms": 2714.5025
+}

@@ -1,0 +1,466 @@
+"""Drive the real Chatbook app through a streaming turn across terminal handoffs.
+
+Run with the interpreter that has pywinpty and pyte:
+
+    python live_turn.py --python <project python> --shell-exe <shell-rs.exe> \
+        --profile <private profile dir> --out <dir> --label <name> --scenario stream
+
+Scenarios:
+    look      boot, show the app, send one short turn, print the screens (no handoff)
+    idle      no turn running: the app's CPU use on screen and hidden
+    visible   one streamed turn with the app on screen throughout (the control)
+    stream    one streamed turn; the app is hidden and shown again while it streams,
+              and is hidden when the stream ends
+    approval  a turn whose tool call needs approval; the app is hidden while it waits
+"""
+
+from __future__ import annotations
+
+import argparse
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import psutil
+
+from harness_conpty import SPIKE, Harness, StepFailed, load, summarize
+
+SENTINEL = "STREAM-END-7F3A"
+KEYS = {"enter": "\r", "tab": "\t", "alt+a": "\x1ba"}
+
+
+class LiveHarness(Harness):
+    def __init__(self, args: argparse.Namespace) -> None:
+        super().__init__(args)
+        self.stub_log = self.dir / "provider.jsonl"
+        self.port_file = self.dir / "provider.port"
+        for path in (self.stub_log, self.port_file):
+            if path.exists():
+                path.unlink()
+        self.stub: subprocess.Popen | None = None
+        self.shots: list[dict] = []
+
+    # -- provider stand-in
+    def start_provider(self) -> str:
+        argv = [sys.executable, "-u", str(SPIKE / "stub_provider.py"), "--log", str(self.stub_log),
+                "--port-file", str(self.port_file), "--tokens", str(self.args.tokens),
+                "--interval", str(self.args.interval)]
+        if self.args.tool_name:
+            argv += ["--tool-name", self.args.tool_name, "--tool-args", self.args.tool_args,
+                     "--tool-delay", str(self.args.tool_delay)]
+        self.stub = subprocess.Popen(argv, stdin=subprocess.DEVNULL)
+        deadline = time.monotonic() + 15
+        while time.monotonic() < deadline:
+            if self.port_file.exists() and self.port_file.read_text().strip():
+                return f"http://127.0.0.1:{self.port_file.read_text().strip()}"
+            time.sleep(0.05)
+        raise StepFailed("the provider stand-in did not start")
+
+    def provider(self, kind: str) -> list[dict]:
+        return [record for record in load(self.stub_log) if record.get("kind") == kind]
+
+    def stop_provider(self) -> None:
+        if self.stub is not None and self.stub.poll() is None:
+            self.stub.kill()
+
+    # -- observations
+    def shot(self, name: str) -> str:
+        text = self.screen_text()
+        self.shots.append({"name": name, "t": time.time_ns(), "text": text})
+        (self.dir / f"screen-{len(self.shots):02d}-{name}.txt").write_text(text, encoding="utf-8")
+        return text
+
+    def child_cpu(self) -> float | None:
+        try:
+            times = psutil.Process(self.child_pid).cpu_times()
+        except (psutil.Error, TypeError):
+            return None
+        return times.user + times.system
+
+    def show_app(self) -> dict:
+        """Ask the shell for the legacy UI; do not rely on a text marker."""
+        before = len(self.shell("handoff_to_legacy"))
+        sent = time.time_ns()
+        self.type("l", pace=0)
+        record = self.wait(lambda: len(self.shell("handoff_to_legacy")) > before
+                           and self.shell("handoff_to_legacy")[before],
+                           self.args.step_timeout, "the app to report shown")
+        seen = self.wait(lambda: self.first_after(self.legacy_text, sent), 30,
+                         "the app's own text in the terminal output")
+        return {"sent": sent, "internal_ms": record["total_ms"],
+                "resume_ms": record["child_resume_ms"],
+                "observed_ms": round((seen - sent) / 1e6, 1), "size": record.get("size")}
+
+    def child_window(self, start: int, end: int) -> dict:
+        """What the app's own log says about a stretch of time (nanosecond stamps)."""
+        stats = [r for r in load(self.child_log) if r.get("kind") == "stats"]
+        inside = [r for r in stats if start <= r["t"] <= end]
+        gaps = [(b["t"] - a["t"]) / 1e6 for a, b in zip(inside, inside[1:])]
+        if not inside:
+            return {"records": 0}
+        first, last = inside[0], inside[-1]
+        return {
+            "records": len(inside),
+            "seconds": round((last["t"] - first["t"]) / 1e9, 2),
+            "ticks": last["n"] - first["n"],
+            "max_report_gap_ms": round(max(gaps), 1) if gaps else None,  # nominal 250
+            "writes_held_back": last["dropped_writes"] - first["dropped_writes"],
+            "after_refresh_callbacks": (last["after_refresh_while_hidden"]
+                                        - first["after_refresh_while_hidden"]),
+            "rss_mb": last.get("rss_mb"),
+        }
+
+    def focused_after(self, stamp: int) -> str | None:
+        """The app's focused widget id, from a report made after ``stamp``."""
+        def newer() -> dict | None:
+            stats = self.child_stats()
+            return stats if stats and stats["t"] > stamp + 150_000_000 else None
+
+        return self.wait(newer, 15, "a fresh report from the app").get("focus")
+
+    def focus_control(self, widget_id: str) -> list[str | None]:
+        """Alt+A opens the pending approval; Tab until the wanted control has focus."""
+        stamp = time.time_ns()
+        self.type(KEYS["alt+a"], pace=0)
+        trail = [self.focused_after(stamp)]
+        while not str(trail[-1] or "").startswith(widget_id):
+            if len(trail) > 8:
+                raise StepFailed(f"could not reach {widget_id} by Tab; focus went {trail}")
+            stamp = time.time_ns()
+            self.type(KEYS["tab"], pace=0)
+            trail.append(self.focused_after(stamp))
+        return trail
+
+    def provider_done(self, request_no: int) -> dict | None:
+        return next((r for r in self.provider("done") if r.get("n") == request_no), None)
+
+    def words_sent(self, request_no: int) -> int:
+        return max((r["sent"] for r in self.provider("progress") if r.get("n") == request_no),
+                   default=0)
+
+    def provider_first(self, request_no: int) -> dict | None:
+        return next((r for r in self.provider("first_chunk") if r.get("n") == request_no), None)
+
+    def warm_up(self) -> None:
+        """One short turn first: the first send on a new profile pays one-time costs."""
+        before = len(self.provider("post"))
+        self.results["warmup_send"] = self.send_prompt("[short] warm up")
+        done = self.wait(lambda: self.provider_done(before + 1), 120,
+                         "the provider to finish the warm-up reply")
+        self.wait_screen(f"{SENTINEL}-{before + 1}", 120,
+                         "the warm-up reply's last line on screen")
+        self.results["warmup_done_to_last_line_ms"] = round((time.time_ns() - done["t"]) / 1e6, 1)
+        time.sleep(3.0)
+        self.shot("after-warmup")
+
+    def check_database(self, needle: str) -> dict:
+        """After the app has exited, read what it saved (read-only)."""
+        import sqlite3
+
+        root = Path(self.args.profile)
+        found = list(root.rglob("tldw_chatbook_ChaChaNotes.db"))
+        if not found:
+            return {"database": None}
+        connection = sqlite3.connect(f"file:{found[0].as_posix()}?mode=ro", uri=True)
+        try:
+            rows = connection.execute(
+                "select sender, length(content), content from messages order by rowid").fetchall()
+            notes = connection.execute("select title from notes where deleted = 0").fetchall()
+        finally:
+            connection.close()
+        replies = [row for row in rows if row[0] != "user"]
+        return {
+            "messages": len(rows),
+            "replies_with_last_line": sum(1 for row in replies if SENTINEL in (row[2] or "")),
+            "longest_reply_chars": max((row[1] or 0 for row in replies), default=0),
+            "reply_has_needle": any(needle in (row[2] or "") for row in replies),
+            "notes": [title for (title,) in notes],
+        }
+
+    def hide_app(self) -> dict:
+        step = self.to_shell()
+        return {"sent": step["sent"], "internal_ms": step["internal_ms"],
+                "suspend_ms": step["suspend_ms"], "observed_ms": step["observed_ms"]}
+
+    def wait_screen(self, needle: str, timeout: float, what: str) -> str:
+        self.wait(lambda: needle in self.screen_text(), timeout, what)
+        return self.screen_text()
+
+    def send_prompt(self, text: str) -> dict:
+        """Type a prompt, press Enter, and wait until the provider has the request."""
+        before = len(self.provider("post"))
+        self.type(text, pace=0.01)
+        time.sleep(0.5)
+        self.shot("typed")
+        sent = time.time_ns()
+        self.type("\r", pace=0)
+        post = self.wait(lambda: len(self.provider("post")) > before
+                         and self.provider("post")[before],
+                         self.args.send_timeout, "the provider to receive the request")
+        return {"sent": sent, "enter_to_request_ms": round((post["t"] - sent) / 1e6, 1),
+                "stream": post["stream"], "tools": post["tools"], "messages": post["messages"]}
+
+    def boot_app(self) -> None:
+        url = self.start_provider()
+        self.args.child_args = "|".join([str(SPIKE / "child_full.py"), "--profile",
+                                         self.args.profile, "--provider-url", url,
+                                         *sum((["--set", item] for item in self.args.set), [])])
+        self.results["child"] = "full-app"
+        self.boot()
+        self.results["boot_to_shell_ms_note"] = "spawn to the shell owning the terminal"
+
+    def quit_from_shell(self) -> None:
+        self.type("q", pace=0)
+        self.finish()
+
+    # -- scenarios
+    def scenario_look(self) -> None:
+        self.boot_app()
+        self.results["show"] = self.show_app()
+        time.sleep(self.args.settle)
+        self.shot("shown")
+        self.results["send"] = self.send_prompt("hello there")
+        time.sleep(2.0)
+        self.shot("streaming")
+        self.wait(lambda: self.provider("done"), 120, "the provider to finish the stream")
+        time.sleep(2.0)
+        self.shot("after-stream")
+        self.results["sentinel_on_screen"] = SENTINEL in self.screen_text()
+        self.results["hide"] = self.hide_app()
+        self.quit_from_shell()
+
+    def _start(self) -> None:
+        self.boot_app()
+        self.results["machine_cpu_percent_at_boot"] = psutil.cpu_percent(interval=1.0)
+        self.results["first_show"] = self.show_app()
+        time.sleep(self.args.settle)
+        self.shot("shown")
+        self.warm_up()
+
+    def _streamed_turn(self, hide: bool) -> None:
+        self._start()
+        last_word = f"w{self.args.tokens - 1} "
+        request_no = len(self.provider("post")) + 1
+        last_line = f"{SENTINEL}-{request_no}"
+        psutil.cpu_percent(interval=None)
+        cpu_before = self.child_cpu()
+        self.results["send"] = self.send_prompt("long reply please")
+        first = self.wait(lambda: self.provider_first(request_no), 60,
+                          "the provider to start the reply")
+        cycles: list[dict] = []
+        visible = True
+        t_last_hide = 0
+        if hide:
+            if self.args.max_cycles:
+                time.sleep(self.args.visible_hold)
+            # Come and go for the first part of the reply, then leave and stay
+            # away, so that the reply ends while the app is hidden.
+            while (self.provider_done(request_no) is None and len(cycles) < self.args.max_cycles
+                   and self.words_sent(request_no) < self.args.cycle_until * self.args.tokens):
+                away = self.hide_app()
+                visible = False
+                t_hidden = time.time_ns()
+                time.sleep(self.args.hidden_hold)
+                if self.provider_done(request_no) is not None:
+                    cycles.append({"hide": away,
+                                   "hidden": self.child_window(t_hidden, time.time_ns())})
+                    break
+                hidden = self.child_window(t_hidden, time.time_ns())
+                back = self.show_app()
+                visible = True
+                cycles.append({"hide": away, "hidden": hidden, "show": back})
+                time.sleep(self.args.visible_hold)
+            if visible and self.provider_done(request_no) is None:
+                cycles.append({"hide": self.hide_app()})
+                visible = False
+                t_last_hide = time.time_ns()
+        done = self.wait(lambda: self.provider_done(request_no), 180,
+                         "the provider to finish the reply")
+        if t_last_hide:
+            self.results["hidden_until_stream_end"] = self.child_window(t_last_hide, done["t"])
+        cpu_after = self.child_cpu()
+        stream_s = (done["t"] - first["t"]) / 1e9
+        self.results["stream"] = {
+            "provider_seconds": round(stream_s, 2),
+            "words": self.args.tokens,
+            "app_cpu_seconds": (round(cpu_after - cpu_before, 2)
+                                if cpu_before is not None and cpu_after is not None else None),
+            "machine_cpu_percent": psutil.cpu_percent(interval=None),
+            "app_window": self.child_window(first["t"], done["t"]),
+        }
+        self.results["cycles"] = cycles
+        if hide:
+            self.results["hidden_when_stream_ended"] = not visible
+            self.results["handoffs_during_stream"] = {
+                "to_shell_ms": summarize([c["hide"]["observed_ms"] for c in cycles]),
+                "to_app_ms": summarize([c["show"]["observed_ms"] for c in cycles if "show" in c]),
+            }
+            if not visible:
+                t_wait = time.time_ns()
+                time.sleep(self.args.after_done_hold)
+                self.results["hidden_after_stream_end"] = self.child_window(t_wait, time.time_ns())
+                back = self.show_app()
+                self.results["show_after_stream_end"] = back
+                t_last = self.wait(lambda: (last_line in self.screen_text() and last_word in
+                                            self.screen_text()) and time.time_ns(), 120,
+                                   "the reply's last line on screen after the return")
+                self.results["return_to_last_line_ms"] = round((t_last - back["sent"]) / 1e6, 1)
+                visible = True
+        else:
+            t_last = self.wait(lambda: (last_line in self.screen_text() and last_word in
+                                        self.screen_text()) and time.time_ns(), 120,
+                               "the reply's last line on screen")
+            self.results["provider_done_to_last_line_ms"] = round((t_last - done["t"]) / 1e6, 1)
+        time.sleep(3.0)
+        text = self.shot("final")
+        self.results["final_screen"] = {
+            "last_word": last_word.strip() in text, "last_line": last_line in text,
+            "still_says_streaming": "Streaming" in text,
+        }
+        self.results["hide_before_quit"] = self.hide_app()
+        self.quit_from_shell()
+        self.results["saved"] = self.check_database(last_word.strip())
+
+    def scenario_idle(self) -> None:
+        """The app's own cost with no turn running: on screen, hidden, on screen."""
+        self._start()
+        idle: dict[str, dict] = {}
+        for name, hidden in (("visible", False), ("hidden", True), ("visible_again", False)):
+            if hidden:
+                self.hide_app()
+            start = time.time_ns()
+            cpu_before = self.child_cpu()
+            psutil.cpu_percent(interval=None)
+            time.sleep(self.args.idle_hold)
+            cpu_after = self.child_cpu()
+            idle[name] = {
+                "seconds": self.args.idle_hold,
+                "app_cpu_seconds": (round(cpu_after - cpu_before, 2)
+                                    if cpu_before is not None and cpu_after is not None else None),
+                "machine_cpu_percent": psutil.cpu_percent(interval=None),
+                "app": self.child_window(start, time.time_ns()),
+            }
+            if hidden:
+                self.show_app()
+        self.results["idle"] = idle
+        self.results["hide_before_quit"] = self.hide_app()
+        self.quit_from_shell()
+
+    def scenario_visible(self) -> None:
+        self._streamed_turn(hide=False)
+
+    def scenario_stream(self) -> None:
+        self._streamed_turn(hide=True)
+
+    def scenario_approval(self) -> None:
+        self._start()
+        request_no = len(self.provider("post")) + 1
+        self.results["send"] = self.send_prompt("please save a note")
+        self.results["tool_offered"] = self.args.tool_name in self.results["send"]["tools"]
+        if self.args.hide_first:
+            # Leave before the call arrives: the approval is raised while hidden.
+            self.results["hide"] = self.hide_app()
+        called = self.wait(lambda: self.provider_done(request_no), 120,
+                           "the provider to send the tool call")
+        if not self.args.hide_first:
+            time.sleep(4.0)
+            text = self.shot("card-before-hide")
+            self.results["card_before_hide"] = self.args.card_text in text
+            self.results["hide"] = self.hide_app()
+        t_hidden = time.time_ns()
+        time.sleep(self.args.pending_hold)
+        self.results["pending_while_hidden"] = {
+            "seconds_since_call": round((time.time_ns() - called["t"]) / 1e9, 1),
+            "provider_requests": len(self.provider("post")),
+            "run_still_waiting": len(self.provider("post")) == request_no,
+            "app": self.child_window(t_hidden, time.time_ns()),
+        }
+        back = self.show_app()
+        self.results["show"] = back
+        t_card = self.wait(lambda: self.args.card_text in self.screen_text() and time.time_ns(),
+                           60, "the approval card on screen after the return")
+        self.results["return_to_card_ms"] = round((t_card - back["sent"]) / 1e6, 1)
+        time.sleep(1.0)
+        self.shot("card-after-return")
+        if self.args.approve:
+            trail = self.focus_control(self.args.approve_id)
+            sent = time.time_ns()
+            self.type(KEYS["enter"], pace=0)
+            answer = self.wait(lambda: len(self.provider("post")) > request_no
+                               and self.provider("post")[request_no], 60,
+                               "the provider to receive the tool result")
+            self.results["approve"] = {
+                "focus_trail": trail,
+                "approve_to_next_request_ms": round((answer["t"] - sent) / 1e6, 1),
+                "tool_result_sent": answer["has_tool_result"],
+            }
+            self.wait(lambda: self.provider_done(request_no + 1), 60,
+                      "the provider to finish the closing reply")
+            self.wait_screen(f"{SENTINEL}-{request_no + 1}", 60,
+                             "the closing reply's last line on screen")
+        time.sleep(2.0)
+        self.shot("final")
+        self.results["hide_before_quit"] = self.hide_app()
+        self.quit_from_shell()
+        self.results["saved"] = self.check_database(SENTINEL)
+
+    def run(self) -> int:
+        try:
+            code = super().run()
+        finally:
+            self.stop_provider()
+        return code
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--python", required=True)
+    parser.add_argument("--shell-exe", default=None)
+    parser.add_argument("--profile", required=True)
+    parser.add_argument("--out", required=True)
+    parser.add_argument("--label", required=True)
+    parser.add_argument("--scenario", default="look",
+                        choices=["look", "idle", "visible", "stream", "approval"])
+    parser.add_argument("--idle-hold", type=float, default=20.0)
+    parser.add_argument("--guard", default="both", choices=["none", "batch", "driver", "both"])
+    parser.add_argument("--quit-mode", default="resume", choices=["resume", "direct"])
+    parser.add_argument("--tokens", type=int, default=400)
+    parser.add_argument("--interval", type=float, default=0.05)
+    parser.add_argument("--tool-name", default="")
+    parser.add_argument("--tool-args", default="{}")
+    parser.add_argument("--tool-delay", type=float, default=0.0)
+    parser.add_argument("--hide-first", action="store_true",
+                        help="approval: leave for the shell before the tool call arrives")
+    parser.add_argument("--pending-hold", type=float, default=30.0)
+    parser.add_argument("--card-text", default="Allow once")
+    parser.add_argument("--approve", action="store_true",
+                        help="approval: after the return, allow the call from the keyboard")
+    parser.add_argument("--approve-id", default="approval-fast-approve",
+                        help="start of the widget id of the card's Allow once button")
+    parser.add_argument("--visible-hold", type=float, default=1.5)
+    parser.add_argument("--hidden-hold", type=float, default=2.0)
+    parser.add_argument("--after-done-hold", type=float, default=3.0)
+    parser.add_argument("--max-cycles", type=int, default=12,
+                        help="stream: 0 hides the app for the whole reply")
+    parser.add_argument("--cycle-until", type=float, default=0.55,
+                        help="stream: share of the reply during which the app comes and goes")
+    parser.add_argument("--set", action="append", default=[])
+    parser.add_argument("--env", action="append")
+    parser.add_argument("--settle", type=float, default=6.0)
+    parser.add_argument("--boot-timeout", type=float, default=240.0)
+    parser.add_argument("--step-timeout", type=float, default=60.0)
+    parser.add_argument("--send-timeout", type=float, default=60.0)
+    args = parser.parse_args()
+    args.allow_exit = False
+    args.child = "full-app"
+    args.child_args = ""
+    args.cwd = None
+    args.real_marker = "Console"  # on the app's tab bar and header, never in the shell's frame
+    args.resize_on_resume = False
+    harness = LiveHarness(args)
+    return harness.run()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
