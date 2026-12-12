@@ -1,7 +1,7 @@
 ---
 id: task-32927
 title: Shell metacharacter blacklist rejects legitimate user filenames
-status: Done
+status: To Do
 assignee: []
 labels:
   - bug
@@ -35,7 +35,7 @@ user-selected ones, so they are lower priority.
 
 - [x] A file whose name contains `;`, `|`, `` ` ``, `&`, or `${` can be
       selected for snippet import and for results export
-- [x] Traversal (`../..`), NUL bytes and `~` expansion are still refused on
+- [ ] Traversal (`../..`), NUL bytes and `~` expansion are still refused on
       every one of those paths — verified by a test that is **seen red** with
       the guard removed
 - [x] A decision is recorded on whether the shell patterns should remain in
@@ -47,7 +47,11 @@ user-selected ones, so they are lower priority.
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-**Closed 2026-12-11: already fixed on dev; no code change.** Duplicate of TASK-38227 (Done), fixed by `94b6cf0713` "fix(security): validate_path_simple admits legal file names with shell metacharacters". Owner ruling 2026-11-05 ("Allow by default", after the one shell sink was fixed by TASK-39040 / PR #3426): `reject_shell_metacharacters` defaults to False and stays an explicit opt-in; NUL, `../..`, `..\..`, `~/`, `~\` are still refused, each pinned in `Tests/Utils/test_security_enhancements.py` (`test_legal_names_with_shell_metacharacters_pass`, `test_shell_metacharacter_opt_in_still_refuses`, the kept-refusal tests; TASK-38227 mutated every new assertion). The default changed only after TASK-38227's sink audit of every caller (no validated path reaches a shell; no caller keeps the strict list), which is what AC#4 asked for. The snippet import and results export callers pass no opt-in.
+**Re-checked 2026-12-11; left open: AC#1, AC#3 and AC#4 are met on dev, AC#2 is not.** The fix is TASK-38227 (Done), `94b6cf0713` "fix(security): validate_path_simple admits legal file names with shell metacharacters". Owner ruling 2026-11-05 ("Allow by default", after the one shell sink was fixed by TASK-39040 / PR #3426): `reject_shell_metacharacters` defaults to False and stays an explicit opt-in.
+- AC#1: the snippet import (`UI/Evals/snippet_editor.py`, `validate_path_simple(path, require_exists=True)`) and the results export (`UI/Evals/results_grid.py`, `validate_path_simple(selected_path, require_exists=False)`) pass no opt-in, so names with `;`, `|`, `` ` ``, `&` or `${` pass. Pinned at the function by `test_legal_names_with_shell_metacharacters_pass` in `Tests/Utils/test_security_enhancements.py`.
+- AC#3: the decision is the owner ruling above. The shell patterns stay only behind the opt-in, and the reason is written next to the list in `validate_path_simple` (docstring and the `if reject_shell_metacharacters:` comment). Pinned by `test_shell_metacharacter_opt_in_still_refuses`.
+- AC#4: the default changed only after TASK-38227's sink audit of every caller (no validated path reaches a shell; no caller keeps the strict list).
+- AC#2 (open): `validate_path_simple` still refuses NUL, `../..`, `..\..`, `~/` and `~\`, pinned by `test_kept_refusals_still_refuse` and `test_dangerous_patterns_rejected` in `Tests/Utils/test_security_enhancements.py` (TASK-38227 mutated every new assertion). Those tests call `validate_path_simple` directly. No test drives the snippet import or the results export with a traversal, NUL or `~` path (`Tests/UI/test_evals_snippet_editor.py` drives a nonexistent path only), so nothing goes red if either caller drops the guard. AC#2 needs a caller-level test for each of the two paths, seen red with the guard removed, or an owner waiver.
 
-Re-checked: private-profile runner on Windows, dev `82280a724f`, 2026-12-11: `Tests/Utils/test_security_enhancements.py` passed except `TestValidatePathSimple::test_valid_paths`, which compares `/tmp/test.txt` with Windows' `\tmp\test.txt` (a separator assertion unrelated to these criteria). All 4 open acceptance criteria are met by the change and tests named above.
+Re-checked: private-profile runner on Windows, dev `82280a724f`, 2026-12-11: `Tests/Utils/test_security_enhancements.py` passed except `TestValidatePathSimple::test_valid_paths`, which compares `/tmp/test.txt` with Windows' `\tmp\test.txt` (a separator assertion unrelated to these criteria).
 <!-- SECTION:NOTES:END -->
