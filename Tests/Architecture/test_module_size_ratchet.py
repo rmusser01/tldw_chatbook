@@ -1737,7 +1737,8 @@ _BUDGETS: dict[str, int] = {
     # write to the agent bridge.
     # 2026-12-05, dev ratchet catch-up (PR #3973, rebased onto dev
     # 93a831b28e): 8,458 -> 8,459, dev's exact measurement.
-    "tldw_chatbook/Chat/console_provider_gateway.py": 8459,
+    # 2026-12-07, PR #3326 / TASK-37237 (filter SSE keep-alive comment frames): +44 -> 8,503.
+    "tldw_chatbook/Chat/console_provider_gateway.py": 8503,
     # 2026-10-27, TASK-33620.15.22 (owner decision: a fix over a size ratchet
     # raises the row with a dated comment; never squeeze code to fit):
     # 7024 -> 7043 (+19). Send's readiness gets one owner,
@@ -2146,7 +2147,8 @@ _BUDGETS: dict[str, int] = {
     # #3763 removed one line here: 5,239 -> 5,238, exact.
     # 2026-12-05, dev ratchet catch-up (PR #3973, rebased onto dev
     # 93a831b28e): 5,238 -> 5,244, dev's exact measurement.
-    "tldw_chatbook/LLM_Calls/LLM_API_Calls.py": 5244,
+    # 2026-12-07, PR #3326 / TASK-37237 (filter SSE keep-alive comment frames): +2 -> 5,246.
+    "tldw_chatbook/LLM_Calls/LLM_API_Calls.py": 5246,
     # 2026-11-05, rebased onto dev 29592ecc9b: 5167 -> 5220 (polish-1b's
     # own +53; same owner decision: expand limits, don't contort code).
     # 2026-11-06, rebased onto dev 2684e5453f: 5167 -> 5220 (polish-1b's

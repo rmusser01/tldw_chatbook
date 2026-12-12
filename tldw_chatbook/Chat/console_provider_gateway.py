@@ -270,6 +270,43 @@ def _max_trace_accumulated_bytes() -> int:
 
 _UNSUPPORTED_RESPONSE = object()
 _EMPTY_RESPONSE = object()
+
+#: SSE fields that are transport framing, never payload (data is handled
+#: separately, before this set is consulted).
+_SSE_CONTROL_FIELDS = frozenset({"event", "id", "retry"})
+
+
+def _is_sse_transport_frame(item: str) -> bool:
+    """True for Server-Sent Events transport frames (``": keep-alive"``).
+
+    SSE comments (column-0 ``:`` carrying comment text or a line terminator)
+    and exact lowercase ``event:``/``id:``/``retry:`` control fields are
+    connection heartbeats and framing injected between records. Plain-text
+    tokens without a colon, bare/operator punctuation (``":"``, ``": "``,
+    ``":="``, ``"://"``), and multi-word prose lines are preserved verbatim.
+    """
+    if not item:
+        return False
+    if item.startswith(":"):
+        tail = item[1:]
+        if tail in {"\n", "\r\n"}:
+            return True
+        if not tail or "\n" in tail.rstrip("\r\n"):
+            return False
+        if tail[0] == " ":
+            return bool(tail.strip())
+        return tail[0].isalnum()
+    field, sep, rest = item.partition(":")
+    if not sep or field not in _SSE_CONTROL_FIELDS:
+        return False
+    if "\n" in rest.rstrip("\r\n"):
+        return False
+    value = rest.strip()
+    if field == "retry":
+        return value.isdigit()
+    return bool(value) and not any(ch.isspace() for ch in value)
+
+
 # ADR-179 Phase 2 Task 6: the whole custom execution family (including the
 # swapped engine key) decides credentials at the gateway and passes
 # ``api_key_resolved`` -- without membership here the swapped key's
@@ -7561,7 +7598,9 @@ class ConsoleProviderGateway:
             if _is_iterable_response(response):
                 emitted = False
                 for item in response:
-                    item_content = _content_from_provider_item(item, signals=signals)
+                    item_content = _content_from_provider_item(
+                        item, signals=signals, allow_sse_transport=True
+                    )
                     if isinstance(item_content, str):
                         if item_content:
                             emitted = True
@@ -8304,15 +8343,20 @@ def _content_from_provider_item(
     item: Any,
     *,
     signals: "_ProviderStreamSignals | None" = None,
+    allow_sse_transport: bool = False,
 ) -> str | object:
     if isinstance(item, str):
         if item.startswith("data:"):
             return _content_from_sse_data(item, signals=signals)
+        if allow_sse_transport and _is_sse_transport_frame(item):
+            return _EMPTY_RESPONSE
         return item
     if isinstance(item, bytes):
         decoded = item.decode("utf-8", errors="replace")
         if decoded.startswith("data:"):
             return _content_from_sse_data(decoded, signals=signals)
+        if allow_sse_transport and _is_sse_transport_frame(decoded):
+            return _EMPTY_RESPONSE
         return decoded
     if isinstance(item, Mapping):
         _maybe_record_usage(item, signals)
