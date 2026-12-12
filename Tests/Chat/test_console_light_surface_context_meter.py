@@ -1673,14 +1673,19 @@ def _widen_shared_registry(bridge) -> dict:
 
 
 @pytest.mark.parametrize("widened", [False, True], ids=["fresh-registry", "widened-registry"])
-def test_before_any_full_send_the_meter_counts_the_light_rung(tmp_path, widened):
-    """AC#3: before the first full send the meter plans over the shared
-    registry (``shared_registry_plan_inputs``). Its light rung is sized with
-    the workspace note the send's rung carries, the one built for the rung's
-    own tools in the default workspace, so where the estimate counts the
-    rung the send carries it too, in the same request. Ask a question is
-    off here (leg 1's profile), so the light set is calculator and date/time.
-    Sized fenced (llama.cpp, a verified 8,192 window).
+def test_before_any_full_send_the_fenced_estimate_sizes_the_rung_as_the_send_does(
+    tmp_path, widened
+):
+    """Before the app's first full send the meter plans over the shared
+    registry (``shared_registry_plan_inputs``): a qualified estimate
+    (ADR-104, 2026-10-31) whose ordinary shapes still differ from the send
+    (TASK-34100.5.3.1.1). This pins one property of it, fenced only (llama.cpp,
+    a verified 8,192 window): its light rung is sized with the workspace note
+    the send's rung carries, the one built for the rung's own tools in the
+    default workspace. So where the estimate counts the rung the send carries
+    it too, in the same request, and past it neither carries tools. Ask a
+    question is off here (leg 1's profile), so the light set is calculator and
+    date/time.
 
     Review round 2 (G22-CR2-1): sized without that note, the estimate's rung
     fit about one note longer than the send's. In that band the meter
@@ -1690,10 +1695,10 @@ def test_before_any_full_send_the_meter_counts_the_light_rung(tmp_path, widened)
     compare:
 
     * ``fresh-registry``: a fresh profile's shared compact discovery outlasts
-      the rung with its note (measured fenced: compact to 3,279 words, the
-      send's rung to 3,219), so at the shared compact boundary -- where the
-      unfixed estimate counted the rung -- the estimate counts what the send
-      carries: no tools.
+      the rung with its note (measured: compact to about 3,270 words, the
+      send's rung to about 3,210), so at the shared compact boundary -- where
+      the unfixed estimate counted the rung -- the estimate counts what the
+      send carries: no tools.
     * ``widened-registry``: with ``_FILLER_TOOLS`` compact discovery stops
       first, the estimate counts the rung, and at the longest message it
       still counts it for, the send carries exactly that set in exactly

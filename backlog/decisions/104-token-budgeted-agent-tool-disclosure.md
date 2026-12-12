@@ -206,8 +206,11 @@ for the session, or whose own gate is off (`ask_user`), is not carried.
 **Which sends.** Ordinary full-surface sends only. A `$skill` turn, a goal iteration,
 a review-bound run and a workflow child keep ADR-253's fallback to plain chat. Light
 mode keeps its own ladder (the 2026-10-31 amendment and its safe-set rule). The
-context meter and the request preview re-plan with the same inputs, so they count
-the rung's tools and never add the progress reader to it.
+request preview, and the context meter after a full send (from that send's
+remembered inputs), re-plan with the same inputs, so they count the rung's tools and
+never add the progress reader to it. Before the app's first full send the meter's
+shared-registry estimate sizes the rung as the send does, but its other shapes, and
+the pre-send Request estimate, stay a qualified estimate (TASK-34100.5.3.1.1).
 
 **When it fires.** Measured on 2026-12-11 on dev 647f3e6484 with
 `catalog_schema_tokens`, the planner's own measure (fenced: the Qwen2.5-0.5B GGUF id
