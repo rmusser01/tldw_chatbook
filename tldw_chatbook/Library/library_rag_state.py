@@ -378,6 +378,23 @@ def searching_status_line(source_types: Sequence[str]) -> str:
     return f"searching · {labels}…" if labels else "searching…"
 
 
+def library_rag_history_row_fills(mode: Any) -> bool:
+    """Return whether a Recent searches row fills the query instead of running.
+
+    TASK-34000.34 L-27 (AC#7, AC#8): in RAG Answer a run is a paid provider
+    call, so a row only fills the question box, ready or not; Search re-runs
+    at once. The row handler and the row copy both ask this, so the copy can
+    never say "Re-runs" for a row that only fills (coordinator ruling 4).
+
+    Args:
+        mode: The current Search/RAG mode (normalized as `from_values` does).
+
+    Returns:
+        `True` in RAG Answer mode, `False` in Search mode.
+    """
+    return _normalize_mode(mode) == "rag"
+
+
 def library_rag_answer_target_label(provider: str, model: str | None = None) -> str:
     """Return "<provider> · <model>" for the RAG Answer call Run would make.
 
@@ -1300,7 +1317,7 @@ class LibraryRagQueryState:
     #: the box (empty or unsafe) may hold Run back. The row copy reads it: a
     #: row then lands on Run, which asks this target. `""` in Search mode and
     #: whenever a blocker the fill cannot clear keeps Run disabled (pre-flight
-    #: D7; coordinator ruling 3) -- there a row keeps its run-again copy (R1).
+    #: D7; coordinator ruling 3) -- there the row's fill copy names no model.
     answer_target: str = ""
 
     @property

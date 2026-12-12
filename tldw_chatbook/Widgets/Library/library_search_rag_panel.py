@@ -32,6 +32,7 @@ from ...Library.library_rag_state import (
     LibraryRagSourceOption,
     library_rag_answer_display_text,
     library_rag_empty_state_quiet_copy,
+    library_rag_history_row_fills,
     library_rag_paid_mode_notice,
     library_rag_score_suffix,
     library_rag_scope_summary,
@@ -1313,12 +1314,12 @@ def library_rag_results_body_children(state: LibraryRagPanelState) -> list[Widge
 def library_rag_history_replay_copy(state: LibraryRagPanelState) -> tuple[str, str]:
     """Return the Recent searches hint and per-row tooltip for the current mode.
 
-    TASK-34000.34 L-27 (AC#7). In RAG Answer mode with a ready provider a row
-    no longer runs: it fills the query and focuses Run, so the copy says that
-    and names the model Run will ask. Search mode re-runs at once (AC#8), and
-    RAG Answer without a ready provider keeps today's result (the row fills
-    the query and the run gate says why nothing can run), so both keep their
-    copy.
+    TASK-34000.34 L-27 (AC#7, AC#8; coordinator ruling 4). Whether a row
+    fills or runs comes from `library_rag_history_row_fills`, the predicate
+    the row handler uses. Search re-runs at once and says so. In RAG Answer
+    every row only fills the question box, so its copy says that and names
+    the mode; when the fill leaves Run able to ask, it also names the model
+    Run will ask (`answer_target`).
 
     Args:
         state: Current Library Search/RAG panel display state.
@@ -1328,17 +1329,21 @@ def library_rag_history_replay_copy(state: LibraryRagPanelState) -> tuple[str, s
         escapes the config-sourced target (TASK-1513).
     """
     query_state = state.query_state
-    target = query_state.answer_target if query_state.mode == "rag" else ""
-    if target:
+    if not library_rag_history_row_fills(query_state.mode):
         return (
-            "Select an entry to put it back in the query, then press Run to "
-            f"ask {target}.",
-            "Puts this query back in the query box. Press Run to ask "
-            f"{escape_markup(target)}.",
+            "Select an entry to run it again.",
+            f"Re-runs under the current mode ({query_state.mode_label}).",
         )
+    hint = "Select an entry to put it back in the question box"
+    fills = (
+        f"Fills the question box under the current mode ({query_state.mode_label})."
+    )
+    target = query_state.answer_target
+    if not target:
+        return f"{hint}.", fills
     return (
-        "Select an entry to run it again.",
-        f"Re-runs under the current mode ({query_state.mode_label}).",
+        f"{hint}, then press Run to ask {target}.",
+        f"{fills} Press Run to ask {escape_markup(target)}.",
     )
 
 
@@ -1393,9 +1398,8 @@ def library_rag_history_children(state: LibraryRagPanelState) -> list[Widget]:
             # not necessarily the one it first ran under. The tooltip says
             # what that mode does and stays truthful across a mode flip
             # because it is rebuilt from `state` on every build.
-            # TASK-34000.34 L-27: in RAG Answer with a ready provider the
-            # row fills the query instead of running (see
-            # `library_rag_history_replay_copy`).
+            # TASK-34000.34 L-27: in RAG Answer the row fills the query
+            # instead of running (see `library_rag_history_replay_copy`).
             tooltip=row_tooltip,
         )
         for index, entry in enumerate(state.history)

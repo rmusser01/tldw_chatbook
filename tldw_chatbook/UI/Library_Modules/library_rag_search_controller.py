@@ -358,6 +358,7 @@ from ...Library.library_rag_state import (
     LIBRARY_RAG_SCOPE_TOGGLE_SOURCE_TYPES,
     LIBRARY_RAG_USE_IN_CONSOLE_LOCKED_NOTICE,
     LibraryRagPanelState,
+    library_rag_history_row_fills,
     library_rag_scope_summary,
     update_search_history,
 )
@@ -1065,11 +1066,11 @@ class LibraryRagSearchController:
             pass
         # The equal-value Changed guard above also skips sibling synchronization.
         self._patch_sibling_library_search_input("#library-search-input", query)
-        if self._library_rag_mode == "rag":
+        if library_rag_history_row_fills(self._library_rag_mode):
             # TASK-34000.34 L-27 (AC#7): a RAG Answer replay is a paid call,
             # so the row only fills the query. Reverses TASK-32716's
             # replay-answers rule on purpose (the spec wins); Search still
-            # re-runs at once (AC#8).
+            # re-runs at once (AC#8). The row copy asks the same predicate.
             await self._fill_library_rag_query_from_history()
             return
         await self._start_library_rag_query()

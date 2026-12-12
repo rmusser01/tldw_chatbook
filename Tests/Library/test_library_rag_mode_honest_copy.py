@@ -62,13 +62,13 @@ def test_answer_target_names_the_ready_rag_provider_before_the_box_is_filled():
 def test_rag_history_rows_say_they_fill_the_query_and_name_the_model():
     rows = _rows(_state(mode="rag", provider_name="openai", provider_model="gpt-4.1-mini"))
     assert str(rows["library-rag-history-hint"].renderable) == (
-        "Select an entry to put it back in the query, then press Run to ask "
-        "openai · gpt-4.1-mini."
+        "Select an entry to put it back in the question box, then press Run to "
+        "ask openai · gpt-4.1-mini."
     )
     for row_id in ("library-rag-history-0", "library-rag-history-1"):
         assert rows[row_id].tooltip == (
-            "Puts this query back in the query box. Press Run to ask "
-            "openai · gpt-4.1-mini."
+            "Fills the question box under the current mode (RAG Answer). "
+            "Press Run to ask openai · gpt-4.1-mini."
         )
 
 
@@ -81,29 +81,49 @@ def test_rag_history_copy_names_the_model_before_the_box_holds_a_query():
     )
 
 
+_FILLS = "Fills the question box under the current mode (RAG Answer)."
+
+
 @pytest.mark.parametrize(
-    ("overrides", "tooltip"),
+    ("overrides", "hint", "tooltip"),
     [
         (
             dict(mode="search", provider_name="openai", provider_model="gpt-4.1-mini"),
+            "Select an entry to run it again.",
             "Re-runs under the current mode (Search).",
         ),
-        (dict(mode="rag"), "Re-runs under the current mode (RAG Answer)."),
+        (
+            dict(mode="rag"),
+            "Select an entry to put it back in the question box.",
+            _FILLS,
+        ),
         (
             dict(mode="rag", provider_name="openai", selected_source_types=()),
-            "Re-runs under the current mode (RAG Answer).",
+            "Select an entry to put it back in the question box.",
+            _FILLS,
         ),
     ],
+    ids=["search", "rag-no-provider", "rag-no-scope"],
 )
-def test_search_and_unready_rag_history_copy_is_unchanged(overrides, tooltip):
-    """Guard (AC#8, R1, D7): Search re-runs at once, and a RAG Answer that
-    cannot ask after the fill (no ready provider, or no source in scope)
-    keeps its copy -- gate16's RAG-38 pin builds exactly the second state."""
+def test_search_rows_re_run_and_every_rag_row_says_it_fills(overrides, hint, tooltip):
+    """Coordinator ruling 4 (TASK-34000.34 AC#7, AC#8): Search re-runs at
+    once and says so. In RAG Answer a row only fills -- ready or not -- so
+    its copy says it fills and names the mode; it names no model when Run
+    cannot ask after the fill (no ready provider, or no source in scope)."""
     rows = _rows(_state(**overrides))
-    assert str(rows["library-rag-history-hint"].renderable) == (
-        "Select an entry to run it again."
-    )
+    assert str(rows["library-rag-history-hint"].renderable) == hint
     assert rows["library-rag-history-0"].tooltip == tooltip
+
+
+@pytest.mark.parametrize("mode", ["rag", "search"])
+def test_row_copy_and_row_handler_share_one_fill_predicate(mode):
+    """Ruling 4: the copy is derived from the predicate the row handler uses
+    to choose fill over run, so the two cannot disagree."""
+    from tldw_chatbook.Library.library_rag_state import library_rag_history_row_fills
+
+    assert library_rag_history_row_fills(mode) is (mode == "rag")
+    tooltip = _rows(_state(mode=mode))["library-rag-history-0"].tooltip
+    assert tooltip.startswith("Fills ") is library_rag_history_row_fills(mode)
 
 
 def test_history_copy_escapes_a_markup_shaped_model():

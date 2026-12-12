@@ -158,6 +158,13 @@ async def test_keyboard_replay_uses_current_mode_scope_and_visible_focus(
             lambda focused: getattr(focused, "id", None) == "library-rag-history-1",
         )
         assert str(row.label) == "alpha [/archive]"
+        # Ruling 4: the row says what it is about to do.
+        assert row.tooltip == (
+            "Fills the question box under the current mode (RAG Answer). "
+            "Press Run to ask openai · gpt-4.1-mini."
+            if mode == "rag"
+            else "Re-runs under the current mode (Search)."
+        )
         writes = _record_focus_writes(monkeypatch, screen)
         await pilot.press("enter")
         await _settle(screen, pilot)
@@ -381,6 +388,9 @@ async def test_rag_replay_without_a_ready_provider_fills_the_query_and_says_why(
             lambda focused: getattr(focused, "id", None) == "library-rag-history-1",
         )
         assert str(row.label) == "alpha"
+        assert row.tooltip == (
+            "Fills the question box under the current mode (RAG Answer)."
+        )
         await pilot.press("enter")
         await _settle(screen, pilot)
         field = screen.query_one("#library-rag-query-input", Input)
