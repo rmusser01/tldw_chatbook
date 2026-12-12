@@ -378,6 +378,8 @@ def test_permission_failure_after_native_publication_recovers_fence_not_instance
     assert not publication.uncertain
     assert publication.token is not None and publication.token is not before
     # 4. A hook grant held through this instance is still refused.
+    # check_memory() would refuse on the new token alone; only refresh() (which
+    # adopts the new token, then re-checks) proves _mcp_persistence_error refuses.
     with pytest.raises(PermissionError, match="hook_mcp_original_permission_changed"):
         permission.check_memory()
     with pytest.raises(PermissionError, match="hook_mcp_original_permission_changed"):
