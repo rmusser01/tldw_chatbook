@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-12-11 09:18'
-updated_date: '2026-12-12 08:10'
+updated_date: '2026-12-12 18:40'
 labels:
   - follow-up
   - architecture-review-2026-10-25
@@ -338,7 +338,7 @@ Not enrolled, same run (before -> after, of nodes):
 
 **Reds only the branch has.** 30 nodes, red on the branch side and green on dev, all in directory entries: Workspaces 22, Tools 3, and 1 each in LLM_Calls, MCP, ProductionApp, Scheduling and Widgets. All 30 passed when their 17 files ran again on the branch at `-n 4` (657 passed; that run's one failure, `ProductionApp/test_backup_restore_end_to_end.py::test_f9_created_archive_restores_and_opens_through_actual_controls[selected_encrypted]`, is red in the dev run too, and its one error was `private_sqlite_helper_timeout`). A scratch fd probe logged each worker's open file count after every test. By cause:
 - Load timing (19): the Workspaces native change review files (`test_native_change_review_git`, `_git_custody`, `_initialization`, `_ownership`), at 307 to 514 open fds. These files are timing-bound on dev as well: run as a group on dev at load 35 they gave 64 failed and 26 errors; on the branch, at a lower load, 24 failed.
-- Worker past 1,000 open files (6): `MCP/test_control_plane_tool_execute.py` (1), `Tools/test_workspace_tool_executor.py` (1), `Tools/test_workspace_worker_test_support.py` (1, `filedescriptor out of range in select()`), `Workspaces/test_native_confirmed_undo.py` (2) and `Workspaces/test_project_semantic_search.py` (1). Three workers reached 1,251 to 1,524 fds. `select()` cannot watch an fd above 1023, and admission checks that catch the `ValueError` refuse quietly. The open fds are SQLite files under other tests' `tmp_path` that are never closed (top: Chatbooks import tests, `Notes/test_note_import_executor.py`, `MCP/test_character_authoring.py`, `Library/test_media_chunk_tool_service.py`). Those tests pass on dev but fail early there with the signature, so on dev they never open the files; enrolled, they run and leak. A serial run of the top leakers gave 1,438 fds on dev and 1,286 on the branch, so enrollment adds no leak of its own. An earlier fd-probed branch run (before the restore fixture) had 123 nodes of this kind, mostly MCP streamable HTTP and Tools remote sessions; the final one had 6. Proposed follow-up: close those connections (or the caches holding them) in the leaking tests, then re-check MCP and Tools in one worker.
+- Worker past 1,000 open files (6): `MCP/test_control_plane_tool_execute.py` (1), `Tools/test_workspace_tool_executor.py` (1), `Tools/test_workspace_worker_test_support.py` (1, `filedescriptor out of range in select()`), `Workspaces/test_native_confirmed_undo.py` (2) and `Workspaces/test_project_semantic_search.py` (1). Three workers reached 1,251 to 1,524 fds. `select()` cannot watch an fd above 1023, and admission checks that catch the `ValueError` refuse quietly. The open fds are SQLite files under other tests' `tmp_path` that are never closed (top: Chatbooks import tests, `Notes/test_note_import_executor.py`, `MCP/test_character_authoring.py`, `Library/test_media_chunk_tool_service.py`). The leak is on dev too, not added by the branch. In the same-order dev run the workers peaked at 963, 1,324, 1,793 and 2,168 open files (branch: 526, 1,251, 1,512 and 1,524). A serial run of nine of the top leakers gave 1,438 on dev and 1,286 on the branch. An earlier fd-probed branch run (before the restore fixture) had 123 nodes of this kind, mostly MCP streamable HTTP and Tools remote sessions; the final one had 6. Filed as TASK-45985.
 - One-off flakes (5): `LLM_Calls/test_llamacpp_bounded.py` (6 different nodes fail in each of two dev runs of that file), `Scheduling/test_scheduler_loop.py::test_reload_request_during_tick_is_not_erased_before_sleep` (red in the earlier dev run and in a dev file run), `ProductionApp/test_backup_restore_end_to_end.py` `[encrypted_credentials]` (its sibling is red in this dev run), `Tools/test_remote_transport_call.py::test_no_marker_exit_127_is_interpreter_missing` and `Widgets/test_console_endpoint_template_modal.py::test_template_modal_llama_url_placeholder_explains_both_defaults`. Each passed in both earlier branch runs, as well as alone.
 Neither the RuntimePolicy cache red nor any profile-state red recurred in the final run. The profile probe over the final branch run reported only the app log and the instance lock (31 and 6 changes).
 
@@ -351,8 +351,6 @@ Neither the RuntimePolicy cache red nor any profile-state red recurred in the fi
   - `test_database_path_privacy.py::test_explicit_root_does_not_create_a_default_selection_lock`: the explicit root's admission creates `~/.config` in the test's HOME (`[...'/home/.config'] == []`).
   - `test_database_path_privacy.py::test_two_default_roots_require_explicit_selection`: `PrivatePathError: operation_failed: ambiguous_default_data_root` comes out of `Backup_Recovery/raw_participants.py:999-1000` instead of the refusal the test expects.
   - `TTS/test_tts_app_ownership.py::test_app_captures_profile_repository_path_without_constructing_owner`: the captured repository path is the bootstrap profile's, not the path the test expects.
-  - `QA/test_console_notes_workspace_uat.py`: no local provider is composed (`assert None is not None`).
-  - `Live/test_library_media_trash_paging_closeout.py`: TASK-31971 (`'fresh' == 'stale'`).
   - `integration/test_first_run_pocket_tts_flow.py`: `_VoiceFlowApp` has no `audio_output`.
 
 **Different cause (AC #4 still open).** 1037 node entries are listed in `.worktrees/_arch-sdd/unlaned2-different-cause.md`: 353 from the 41 directories and root files, 637 from the 12 later directories, and 47 in Tools. Each entry gives the E line, whether the node failed alone, and a cause marked EVIDENCE or GUESS. That list was made against the shuffled runs; the same-order run above is the current count. None were filed or fixed here.
@@ -375,5 +373,52 @@ Neither the RuntimePolicy cache red nor any profile-state red recurred in the fi
   - `Skills/test_skill_script_service.py::test_workflow_script_refuses_before_retained_scratch_creation`: `SimpleNamespace` has no `attempt`.
   - `Live/test_library_media_trash_paging_closeout.py::test_live_real_database_media_trash_walkthrough`: TASK-31971.
 
-  The PR smoke stays red on these 4 until they are fixed elsewhere.
+  All 4 are fixed in the round below.
+
+### Rebase and PR smoke round (2026-12-12)
+
+**Rebases.** The branch was rebased twice, onto dev 87e7233194 and then onto cc43a46197, with no conflicts. The only file both sides changed is `Tests/conftest.py`: dev added `_REAL_SQLITE_CONNECT` (TASK-45923), which is outside this block. The commits named above are from before the rebases. Their new SHAs:
+
+| Before | Now |
+|---|---|
+| 1f92c5fa1f | d29d50a166 |
+| fdc3570e43 | 9a007d9da0 |
+| c69329db2b | b2bcf4e4c3 |
+| 459226abd7 | fe7266c37e |
+| 7d25484947 | 3b884bbbe9 |
+| b02b43138d | e486b73d80 |
+
+**What dev changed, and the block.** Most of dev's new tests are in directories that are not enrolled: Watchlists, Backup_Recovery, Chat, UI, DB, Wizards and CI. `Tests/QA`, `Tests/Watchlists` and `Tests/UI` stay out (#4134 and #4153 own them).
+- The tests of dev's changed Subscriptions briefing code are the 21 enrolled Subscriptions files plus `Scheduling/test_briefing_handler.py`. After the first rebase, all 484 of their nodes gave the same outcome as in the final same-order run.
+- #4079 added two test files to enrolled directories and changed a third:
+  - `Workspaces/test_local_folder_binding_admission.py` (new) and `Workspaces/test_worktree_activity.py` (changed) pass enrolled.
+  - `Tools/test_external_file_scan.py` (new) has 11 of 19 nodes red with `worker_crashed`. They are the same 11 on dev cc43a46197, where the file is not enrolled, at `-n 4` and serially, so the cause is not the signature.
+
+**PR smoke.** `tier_policy.select_changes` over `git diff --name-status origin/dev...HEAD` selects the same 23 files after each rebase. On the first rebased tree, the 4 reds were the only reds. Each was traced to a shipped product change the test had not followed, which the signature had hidden:
+
+| Node | Cause | Fix | Negative control |
+|---|---|---|---|
+| `Skills/test_skill_script_service.py::test_workflow_script_refuses_before_retained_scratch_creation` | 03a5b2a69b (native bounded planning): the task-scope check reads `workflow.attempt.purpose` | the fake workflow carries an execution attempt, as `Agents/test_workflow_policy.py`'s does | task-scope check patched out: DID NOT RAISE |
+| `TTS/test_stts_settings_reconfiguration.py::test_mixed_provider_save_retires_only_effectively_changed_provider` | 742d7aff31: stored TTS keys outrank the env var (ADR-012), so a stored-key change is effective | ElevenLabs is now pinned at revision 2 with its host closed; the effective key must be the stored one | stored key left unchanged: `assert 1 == 2` |
+| `QA/test_console_notes_workspace_uat.py::test_console_agent_reads_then_updates_configured_workspace_note` | 180fefc29d: file tools root at the chat's selected folder or its scratch, never at `[console] workspace_root` (pinned by `test_default_chat_local_provider_uses_scratch_not_config_or_cwd`) | composes with `project_root=workspace`; the config keeps a decoy root that must stay unused and empty | tools rooted at the configured value: the root assertion fails |
+| `Live/test_library_media_trash_paging_closeout.py::test_live_real_database_media_trash_walkthrough` | 99aad792d2 (task-31275) and 92540a6542 (TASK-45400.2), plus two waits that raced | see TASK-31971, now Done | Restore without the re-read: "Restore never re-read the normal Media page." |
+
+All four tests keep their assertions. Each changed pin cites the commit that changed the behaviour.
+
+Not fixed here, and needs an owner's call: `[console] workspace_root` is still edited in the MCP hub's Tools mode and still read by the change-review banner. That banner describes the setting as the root of the agent's file tools, which it has not been since 180fefc29d.
+
+**Verification (rebased tree, dev cc43a46197).** The final tree's runs saw EPERM bursts, and the rules for those reds were:
+- Every red that came with EPERM, or with a conftest `ImportError` caused by one, passed on a serial re-run.
+- One serial smoke run had a single `private_sqlite_helper_unavailable` red, in `Chat/test_console_approval_scope_journeys.py`. It passed on the next serial run.
+
+| Check | Branch | Dev cc43a46197 |
+|---|---|---|
+| PR smoke, one process per file, `-n 4` | 18 files green on the first run; the other 5 hit EPERM and passed serially; 766 passed | |
+| PR smoke, serial like the light job | 19 files green on the first run; 3 hit EPERM and 1 helper-unavailable, and all 4 passed on a second serial run; 766 passed | |
+| Live walkthrough, serial | 4 of 4 green on the first rebased tree; the whole file green in every smoke run since | |
+| `Tests/CI` `-n 4` | 2451 passed, 2 skipped; 8 failed in an EPERM burst, and all 8 passed serially | |
+| `Tests/Architecture`, serial | 14 reds after EPERM-free serial re-runs, all also red on dev: `test_module_size_ratchet` 8 (modules #4079 and #4143 grew), `test_app_string_lookup_census` 3, `test_agents_chat_boundary` 1, `test_backup_owner_inventory` 1, `test_recovery_entrypoints` 1 (`Tools/external_file_scan.py` is unclassified). None is red only on the branch; every other red came with EPERM or EINTR and passed on a serial re-run (up to three tries) | the same 14 |
+| `ruff check --select F`, 32 changed files | 8 | the same 8 |
+| `ruff_gate.py` | RATCHET OK, 1065 (baseline 1099) | |
+| preflight | all checks pass | |
 <!-- SECTION:NOTES:END -->
