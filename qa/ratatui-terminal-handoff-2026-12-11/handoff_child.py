@@ -255,11 +255,14 @@ class HandoffMixin:
                 self._hidden_count += 1
                 self._send(event="hidden", reason=reason, t_req=self._t_hide_req, t=time.time_ns())
                 log(kind="hidden", reason=reason)
+                self.handoff_hidden()
                 try:
                     await self._show.wait()
                 finally:
                     self._handoff_suspended = False
                     t_resume = time.time_ns()
+                    if not self._quit_requested:
+                        self.handoff_showing()
         except SuspendNotSupported as error:
             log(kind="suspend_not_supported", error=repr(error))
         finally:
@@ -274,6 +277,12 @@ class HandoffMixin:
             self.post_message(events.Resize((columns, lines), (columns, lines)))  # type: ignore[attr-defined]
         self.refresh(layout=True)  # type: ignore[attr-defined]
         self.call_after_refresh(self._announce_shown, t_resume)  # type: ignore[attr-defined]
+
+    def handoff_hidden(self) -> None:
+        """Hook: the app has just been hidden. Runs on the UI thread."""
+
+    def handoff_showing(self) -> None:
+        """Hook: the app is about to be shown again. Not called for a quit."""
 
     def _announce_shown(self, t_resume: int) -> None:
         self._send(event="shown", t_resume=t_resume, t=time.time_ns(), **self._stats())

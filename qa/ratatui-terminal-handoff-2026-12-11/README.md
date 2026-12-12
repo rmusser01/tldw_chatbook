@@ -13,7 +13,9 @@ no terminal UI at all cost about a sixth of the CPU it cost on screen
 ([the floor](#the-same-turn-with-no-terminal-ui)). During a hidden reply over
 half of the UI thread's time went to the Console screen's own 0.2 s sync,
 which runs whether or not the screen is shown
-([the profile](#where-the-hidden-applications-cpu-goes)).
+([the profile](#where-the-hidden-applications-cpu-goes)). With that sync paused
+while hidden, the hidden reply cost about what the headless engine's does
+([the paused runs](#a-hidden-turn-with-the-console-poll-paused)).
 
 Environment: Windows 10 19045, Python 3.12.10, Textual 8.2.8, Rust 1.100.1,
 ratatui 0.30.2, crossterm 0.29.0, driven through a pseudo-terminal
@@ -253,7 +255,9 @@ holds the interpreter lock, as a check on the method.
   (0.5 to 1.2; they already skip ticks where nothing they read moved), and
   smaller parts for readiness, rail visibility, workspace and character
   context and session tabs. At five ticks a second that is roughly 25 to
-  40 ms of CPU a tick; the ticks were not counted.
+  40 ms of CPU a tick. The ticks were not counted here;
+  [later runs](#a-hidden-turn-with-the-console-poll-paused) counted 99 to
+  100 a reply.
 - **The poll runs whether or not the screen can be seen.** It cost about as
   much on screen (2.3 and 2.5) as hidden.
 - **What hiding removes is Textual's screen update.** On screen it took 3.4
@@ -290,13 +294,79 @@ About the method:
   were not kept.
 - Two to five runs a column, one Windows machine, a stand-in provider.
 
+## A hidden turn with the Console poll paused
+
+The profile says the Console screen's run poll is most of what a hidden
+application spends on a reply. These runs test that: the same turn, with the
+poll's timer paused while the app is hidden and one tick run at once when the
+app comes back. The pause is the spike's, made from outside
+(`HANDOFF_PAUSE_POLL=1`, see `child_full.py`): it pauses Textual's timer
+object and wraps no product function. Paused runs, runs with the poll
+running and headless runs were alternated. The machine was at 48 to 52% CPU,
+less than for the sections above, and every arm used less CPU than it did
+there, so compare within this section only.
+
+### Times per action
+
+| Action | Poll paused while hidden (5 runs) | Poll running (3 runs) |
+| --- | --- | --- |
+| Shell to app visible after the reply ended hidden | 26 to 64 ms (median 28) | 59, 69, 114 ms |
+| Return key until the reply's last line is on screen | 259 to 384 ms (median 309) | 134, 166, 200 ms |
+| Approval raised while hidden: return key until the card is on screen | 151 ms (1 run) | not run in this batch |
+| Approve key until the provider has the tool result | 159 ms (1 run) | not run in this batch |
+
+### What it costs
+
+CPU-seconds, one figure per run (`paused-try`, `paused-1` to `paused-4`;
+`unpaused-1` to `unpaused-3`; `pfloor-1`, `pfloor-2`):
+
+| | Poll paused while hidden | Poll running | No terminal UI |
+| --- | --- | --- | --- |
+| The 20 s reply, whole process | 1.11, 0.69, 0.61, 0.58, 0.77 | 5.17, 3.73, 4.19 | 0.91, 1.17 |
+| The 20 s reply, UI thread | 0.33, 0.09, 0.16, 0.16, 0.31 | 3.72, 2.80, 2.88 | 0.02, 0.00 |
+| The 20 s reply, all other threads | 0.78, 0.60, 0.45, 0.42, 0.46 | 1.45, 0.93, 1.32 | 0.89, 1.17 |
+| The whole turn; typing and send were on screen | 3.3, 2.7, 1.8, 2.5, 1.7 | 6.6, 5.0, 5.6 | 1.3, 2.1 (nothing typed) |
+| Poll ticks while hidden | 0 in every run | 99, 99, 100 | none |
+
+- **With the poll paused, the hidden reply cost about what the headless
+  engine's does:** 0.58 to 1.11 CPU-seconds against 3.73 to 5.17 with the
+  poll running, and 0.91 and 1.17 with no terminal UI.
+- **More went than the poll's own share.** The UI thread fell from 2.8 to
+  3.7 CPU-seconds to 0.1 to 0.3, and the other threads from 0.9 to 1.5 to
+  0.4 to 0.8. In the one paused run sampled with py-spy (`paused-pyspy-1`,
+  UI thread 0.27) what was left there was other timers (0.08), the spike's
+  own beat (0.06) and smaller items.
+- **The poll ticked 99 to 100 times in a 20 s reply.** The UI thread's
+  difference in this batch, 2.5 to 3.6 CPU-seconds, makes that roughly 25
+  to 36 ms a tick, counting what a tick sets off.
+- **The return costs a little more.** The app was visible sooner, but the
+  reply's last line was on screen 0.26 to 0.38 s after the key against 0.13
+  to 0.20 s: the whole reply is laid out at once.
+- **Nothing was lost in these runs.** Every run saved the whole reply (1,909
+  characters) and exited with code 0. Three runs looked for loss on purpose:
+
+| Run | What happened |
+| --- | --- |
+| `paused-noreturn-1` | The reply ended while hidden and the session was quit from the shell. The app was never shown again and the poll never resumed. The whole reply was saved. |
+| `paused-cycles-1` | The app came and went three times during the reply, then left. No tick in any hidden stretch; back on screen in 28 to 37 ms each time; the whole reply was there at the end. |
+| `paused-approve-1` | The approval was raised while hidden and waited 30 s with no tick; the run did not move on. After the return the card was on screen in 151 ms, the approve key sent the tool result in 159 ms, and the note was written. |
+
+- **The headless figure is not a lower bound for the reply.** The engine's
+  per-chunk guard costs more in the headless child than in the application
+  (see the section above); the cause was not looked into.
+- **This is not a product change.** It pauses one timer on the one Console
+  screen. Not covered: several chats or sub-agents at once (the poll also
+  keeps the tab marks and the Agent rail current for other sessions), a wake
+  delivery or a review publication while hidden, other screens, and anything
+  outside the Textual screen that reads state the poll keeps current.
+- Five paused runs, three with the poll running, two headless; one Windows
+  machine; a stand-in provider.
+
 ## Not tested
 
 - What a ratatui client adds on top of the headless engine.
-- A hidden run with the Console poll paused. That poll is the only thing
-  that repaints a live turn, its last rows included, and it keeps the tab
-  marks and the Agent rail current, so a paused poll owes a full sync when
-  the screen comes back.
+- A product version of the poll pause, and the cases the paused runs left
+  out (listed in that section).
 - A real provider, more than one tool call in a turn, several chats or agents
   at once, voice, and a hide longer than 30 s during a turn.
 - A finite approval timeout. The default (`[mcp] approval_timeout_seconds = 0`)
@@ -322,7 +392,7 @@ About the method:
 | `child_min.py` | Minimal Textual app using the mixin. |
 | `child_prod.py` | Production `TextualAppGuards`, full app CSS and `LogsScreen` in a private profile, isolated as `qa/windows-terminal-resize-2026-10-28/native_probe.py` is. |
 | `private_profile.py` | Puts a child in a private profile and saves the few settings the runs need. Refuses to go on if any profile path resolves outside that profile. |
-| `child_full.py` | The real application in a private profile, with the mixin added. |
+| `child_full.py` | The real application in a private profile, with the mixin added. Counts the Console poll's ticks; with `HANDOFF_PAUSE_POLL=1` it pauses that poll while hidden. |
 | `child_headless.py` | The app's own Console engine (`MobileChatService`) in a private profile, with no Textual application. Takes `send` and `quit` on stdin. |
 | `floor_turn.py` | Drives `child_headless.py` through the same two turns and measures them. No pseudo-terminal. |
 | `profile_window.py` | CPU per thread for a stretch of a run, and py-spy for the stacks. Used by `live_turn.py` and `floor_turn.py`. |
@@ -382,6 +452,9 @@ C:\path\to\hvenv\Scripts\python.exe qa\ratatui-terminal-handoff-2026-12-11\live_
   the app for the whole reply; `--scenario idle` runs no turn.
 - The approval run: `--scenario approval --tool-name create_note --tool-args "{\"title\":\"handoff spike\",\"content\":\"written after approval\"}" --set tools:create_note_enabled=true --tool-delay 6 --hide-first --approve`.
 - Add `--set console:exchange_capture=false` for the capture-off run.
+- Add `--env HANDOFF_PAUSE_POLL=1` to pause the Console poll while the app is
+  hidden, and `--no-return` to quit from the shell without showing the app
+  again.
 - Use a new profile directory for each run, and delete it afterwards. Nothing
   leaves the machine: the provider stand-in listens on 127.0.0.1 only.
 

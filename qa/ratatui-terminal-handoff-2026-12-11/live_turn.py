@@ -107,6 +107,8 @@ class LiveHarness(Harness):
             "records": len(inside),
             "seconds": round((last["t"] - first["t"]) / 1e9, 2),
             "ticks": last["n"] - first["n"],
+            "poll_ticks": (last["poll_ticks"] - first["poll_ticks"]
+                           if "poll_ticks" in first else None),
             "max_report_gap_ms": round(max(gaps), 1) if gaps else None,  # nominal 250
             "writes_held_back": last["dropped_writes"] - first["dropped_writes"],
             "after_refresh_callbacks": (last["after_refresh_while_hidden"]
@@ -321,6 +323,14 @@ class LiveHarness(Harness):
                 "to_shell_ms": summarize([c["hide"]["observed_ms"] for c in cycles]),
                 "to_app_ms": summarize([c["show"]["observed_ms"] for c in cycles if "show" in c]),
             }
+            if not visible and self.args.no_return:
+                # Never show the app again: quit from the shell while hidden.
+                time.sleep(self.args.after_done_hold)
+                self.results["poll"] = [r for r in load(self.child_log) if r.get("kind") == "poll"]
+                self.results["returned"] = False
+                self.quit_from_shell()
+                self.results["saved"] = self.check_database(last_word.strip())
+                return
             if not visible:
                 t_wait = time.time_ns()
                 time.sleep(self.args.after_done_hold)
@@ -343,6 +353,7 @@ class LiveHarness(Harness):
             "last_word": last_word.strip() in text, "last_line": last_line in text,
             "still_says_streaming": "Streaming" in text,
         }
+        self.results["poll"] = [r for r in load(self.child_log) if r.get("kind") == "poll"]
         self.results["hide_before_quit"] = self.hide_app()
         self.quit_from_shell()
         self.results["saved"] = self.check_database(last_word.strip())
@@ -426,6 +437,7 @@ class LiveHarness(Harness):
                              "the closing reply's last line on screen")
         time.sleep(2.0)
         self.shot("final")
+        self.results["poll"] = [r for r in load(self.child_log) if r.get("kind") == "poll"]
         self.results["hide_before_quit"] = self.hide_app()
         self.quit_from_shell()
         self.results["saved"] = self.check_database(SENTINEL)
@@ -471,6 +483,8 @@ def main() -> int:
     parser.add_argument("--cycle-until", type=float, default=0.55,
                         help="stream: share of the reply during which the app comes and goes")
     parser.add_argument("--set", action="append", default=[])
+    parser.add_argument("--no-return", action="store_true",
+                        help="after a reply that ended hidden, quit without showing the app")
     parser.add_argument("--phases", action="store_true",
                         help="record CPU per phase and per thread for the long turn")
     parser.add_argument("--py-spy", default=None,
