@@ -2026,17 +2026,12 @@ def _persist_chunking_template_columns(
     * ``Media.chunking_config`` -- the per-media stored choice the re-chunk
       resolution order (§9.1) reads first.
 
-    The ``chunking_config`` JSON shape is dictated by BOTH existing readers
-    and must round-trip them:
-
-    * ``ChunkingTemplateLibrary.get_documents_using_template`` matches
-      ``chunking_config LIKE '%"template": "<name>"%'`` -- so the JSON MUST
-      keep ``json.dumps``' DEFAULT separators (``", "`` / ``": "``). A
-      compact-separator dump would satisfy the ``json_extract`` reader while
-      silently never matching the LIKE (a name that queries as unused).
-    * ``ChunkingTemplateLibrary.get_template_statistics`` groups by
-      ``json_extract(chunking_config, '$.template')`` -- so ``template`` must
-      be a TOP-LEVEL string key.
+    The ``chunking_config`` JSON shape is dictated by its one reader
+    expression: both ``ChunkingInteropService.get_documents_using_template``
+    and ``get_template_statistics`` read ``json_extract(chunking_config,
+    '$.template')`` (guarded by ``json_valid``; TASK-19645) -- so the config
+    MUST be valid JSON and ``template`` must be a TOP-LEVEL string key.
+    Separators, key order and escaping do not affect the match.
 
     (task 4, auto-selection spec §4.4) When ``auto_decision`` is present
     (``{"tier": ..., "rationale": [...]}`` -- the parse seam's ticket), the
@@ -2068,12 +2063,9 @@ def _persist_chunking_template_columns(
         config["chunk_size"] = params["size"]
     if "overlap" in params:
         config["chunk_overlap"] = params["overlap"]
-    # DEFAULT separators are load-bearing (see docstring) -- never pass
-    # ``separators=`` here. ``ensure_ascii=False`` is load-bearing the same
-    # way: with the default escaping, a non-ASCII template name would be
-    # stored as ``\uXXXX`` escapes, which the LIKE reader (matching the
-    # literal name) silently never matches -- the name would query as
-    # unused (task-14 carried minor from the task-11 review).
+    # ``ensure_ascii=False`` keeps a non-ASCII template name readable in the
+    # stored JSON. Matching no longer depends on the spelling: the readers
+    # use ``json_extract``, which decodes ``\uXXXX`` escapes (TASK-19645).
     chunking_config_json = json.dumps(config, ensure_ascii=False)
     # Sync-validation triggers on both tables require version to increment
     # by exactly 1 on UPDATE (and client_id/uuid to survive unchanged);

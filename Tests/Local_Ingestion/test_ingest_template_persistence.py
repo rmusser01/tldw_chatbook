@@ -3,19 +3,16 @@
 Spec §9.2 tail: persisted chunks fill the ``chunking_template`` /
 ``chunking_params`` columns that migration v1->v2 added and nothing has ever
 written, alongside the ``chunk_engine_version`` stamp; ``Media.chunking_config``
-is written by the SAME persist seam in a shape BOTH existing readers
-understand:
-
-* ``ChunkingTemplateLibrary.get_documents_using_template`` matches
-  ``chunking_config LIKE '%"template": "<name>"%'`` (default ``json.dumps``
-  separators -- ``": "`` -- are load-bearing; a compact separator would break
-  the LIKE while satisfying ``json_extract``);
-* ``ChunkingTemplateLibrary.get_template_statistics`` groups by
-  ``json_extract(chunking_config, '$.template')``.
+is written by the SAME persist seam in the shape both readers understand:
+``ChunkingInteropService.get_documents_using_template`` and
+``get_template_statistics`` both read the top-level ``template`` key through
+``json_extract(chunking_config, '$.template')`` (one shared, ``json_valid``
+-guarded expression since TASK-19645).
 
 The tests prove the round-trip against the real readers (not just raw SQL)
-plus the raw LIKE/json_extract spelling, and pin that the no-template path
-writes NOTHING (byte-identical to today).
+plus the readers' shared expression (``_STORED_TEMPLATE_NAME_SQL``) queried
+raw, and pin that the no-template path writes NOTHING (byte-identical to
+today).
 """
 
 from __future__ import annotations
@@ -31,6 +28,13 @@ from tldw_chatbook.Local_Ingestion.local_file_ingestion import (
     parse_local_file_for_ingest,
     persist_parsed_media,
 )
+
+# The chunking path reads config through the guarded readers; under the
+# per-test TLDW_CONFIG_PATH redirect the first read fails closed with
+# RecoveryRequired("raw_source_selection_changed") (TASK-45970's cause), which
+# the chunker reports as a chunking error. The databases stay tmp_path-owned
+# and no test selects a config of its own.
+pytestmark = pytest.mark.bootstrap_profile
 
 TEMPLATE_TINY: Dict[str, Any] = {
     "name": "tiny-words",
@@ -119,11 +123,12 @@ def test_template_ingest_fills_chunk_columns_and_config(
     assert parsed["template"] == "tiny-words"
 
 
-def test_chunking_config_satisfies_like_reader(
+def test_chunking_config_satisfies_usage_reader(
     media_db: MediaDatabase, tmp_path: Path
 ) -> None:
-    """Reader 1: ``get_documents_using_template``'s LIKE pattern matches."""
+    """Reader 1: ``get_documents_using_template``'s ``$.template`` match."""
     from tldw_chatbook.Chunking.chunking_interop_library import (
+        _STORED_TEMPLATE_NAME_SQL,
         get_chunking_service,
     )
 
@@ -131,11 +136,11 @@ def test_chunking_config_satisfies_like_reader(
     source.write_text(_FIXTURE_TEXT, encoding="utf-8")
     media_id = _ingest(media_db, source, {"template": dict(TEMPLATE_TINY)})
 
-    # The reader's own SQL spelling, executed raw: proves the WRITER's JSON
-    # separators (": ") match what the LIKE expects.
+    # The readers' own expression, queried raw: proves the WRITER stores
+    # valid JSON with ``template`` as a top-level key (TASK-19645).
     cursor = media_db.execute_query(
-        "SELECT id FROM Media WHERE chunking_config LIKE ? AND deleted = 0",
-        (f'%"template": "{TEMPLATE_TINY["name"]}"%',),
+        f"SELECT id FROM Media WHERE {_STORED_TEMPLATE_NAME_SQL} = ? AND deleted = 0",
+        (TEMPLATE_TINY["name"],),
     )
     assert [row["id"] for row in cursor.fetchall()] == [media_id]
 
@@ -150,6 +155,7 @@ def test_chunking_config_satisfies_json_extract_reader(
 ) -> None:
     """Reader 2: ``get_template_statistics``' json_extract grouping sees it."""
     from tldw_chatbook.Chunking.chunking_interop_library import (
+        _STORED_TEMPLATE_NAME_SQL,
         get_chunking_service,
     )
 
@@ -158,7 +164,7 @@ def test_chunking_config_satisfies_json_extract_reader(
     _ingest(media_db, source, {"template": dict(TEMPLATE_TINY)})
 
     cursor = media_db.execute_query(
-        "SELECT json_extract(chunking_config, '$.template') AS t FROM Media "
+        f"SELECT {_STORED_TEMPLATE_NAME_SQL} AS t FROM Media "
         "WHERE chunking_config IS NOT NULL AND deleted = 0"
     )
     assert [row["t"] for row in cursor.fetchall()] == ["tiny-words"]
@@ -173,12 +179,12 @@ def test_non_ascii_template_name_still_satisfies_both_readers(
 ) -> None:
     """task-14 carried minor: ``ensure_ascii=False`` on the writer.
 
-    With default ``json.dumps`` escaping, a non-ASCII template name would be
-    stored as ``\\uXXXX`` escapes -- the LIKE reader (matching the LITERAL
-    name) silently never matches, so the document queries as "not using the
-    template" while ``json_extract`` still sees it. The raw name must be
-    stored for both readers to agree."""
+    The writer stores the raw (readable) name, not ``\\uXXXX`` escapes. Since
+    TASK-19645 both readers decode the JSON (``json_extract``), so they agree
+    on a non-ASCII name either way; this pins the stored spelling and the
+    readers' agreement."""
     from tldw_chatbook.Chunking.chunking_interop_library import (
+        _STORED_TEMPLATE_NAME_SQL,
         get_chunking_service,
     )
 
@@ -192,10 +198,10 @@ def test_non_ascii_template_name_still_satisfies_both_readers(
     assert config_json is not None
     assert name in config_json, "stored JSON must carry the raw name, not \\u escapes"
 
-    # Reader 1 (LIKE): the reader's own SQL spelling with the literal name.
+    # The readers' own expression, queried raw with the literal name.
     cursor = media_db.execute_query(
-        "SELECT id FROM Media WHERE chunking_config LIKE ? AND deleted = 0",
-        (f'%"template": "{name}"%',),
+        f"SELECT id FROM Media WHERE {_STORED_TEMPLATE_NAME_SQL} = ? AND deleted = 0",
+        (name,),
     )
     assert [row["id"] for row in cursor.fetchall()] == [media_id]
 
