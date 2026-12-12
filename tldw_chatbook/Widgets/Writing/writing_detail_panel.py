@@ -31,7 +31,9 @@ class WritingDetailPanel(Vertical):
 
     def compose(self) -> ComposeResult:
         yield Label("Writing Detail")
-        yield Static(self.title, id="writing-detail-title")
+        # Titles, version bodies and trashed titles are user text: paint them
+        # literally (TASK-34781.2). The version list is app copy (v<int>).
+        yield Static(self.title, id="writing-detail-title", markup=False)
         yield TextArea(
             self.detail_text,
             id="writing-detail-editor",
@@ -47,8 +49,8 @@ class WritingDetailPanel(Vertical):
                 "Restore To Working Draft", id="writing-restore-version", disabled=True
             )
         yield Static("", id="writing-version-list")
-        yield Static("", id="writing-version-preview")
-        yield Static("", id="writing-trash-list")
+        yield Static("", id="writing-version-preview", markup=False)
+        yield Static("", id="writing-trash-list", markup=False)
 
     def clear(self) -> None:
         self.selected_node = None
