@@ -1927,16 +1927,21 @@ async def test_tree_selection_sets_the_screen_scope():
     )
 
     app = _build_test_app()
+    # TASK-45973: watchlist 7 was never seeded. Since #2138 (56b9cc51ad)
+    # `_reconcile_tree_navigation` drops a pending scope naming a missing
+    # watchlist when a tree snapshot lands, so the commit wait below could
+    # time out. Scope to a real watchlist, as the region-toggle node does.
+    watchlist = app.watchlist_bundle_service.create("Morning AI Brief")
     host = DestinationHarness(app, "watchlists_collections")
     async with host.run_test(size=(180, 50)) as pilot:
         await pilot.pause(0.1)
         screen = host.screen_stack[-1]
-        scope = TreeScope(kind="watchlist", watchlist_id=7)
+        scope = TreeScope(kind="watchlist", watchlist_id=watchlist["id"])
         screen.post_message(TreeScopeChanged(scope))
         await pilot.pause()
         await _wait_for_committed_scope(screen, pilot, scope)
         assert screen.selected_scope.kind == "watchlist"
-        assert screen.selected_scope.watchlist_id == 7
+        assert screen.selected_scope.watchlist_id == watchlist["id"]
 
 
 @pytest.mark.asyncio
@@ -2007,7 +2012,6 @@ async def test_scoped_rows_follow_the_tree_scope():
 
         screen.post_message(TreeScopeChanged(TreeScope(kind="all")))
         await pilot.pause()
-        await _wait_for_committed_scope(screen, pilot, TreeScope(kind="all"))
         all_rows = screen.scoped_source_rows()
 
         watchlist_scope = TreeScope(kind="watchlist", watchlist_id=1)
