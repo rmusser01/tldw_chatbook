@@ -1,7 +1,6 @@
 # Research Workspace
 
-Research is Chatbook's authority-explicit workspace for collecting sources and
-taking canonical Quick Notes. It is a separate screen from the durable Research
+Use Research to collect sources, take Quick Notes and save Studio outputs. It is a separate screen from the durable Research
 Runs operator.
 
 ## Open Research
@@ -192,12 +191,33 @@ for the same home, then enable **Settings → Overview → Research Quick Notes�
 Use the Notes sync control for titles and bodies and the Quick Notes control for
 workspace links, tags and message references. [Setup and recovery](../Development/Owned-workspace-sync.md#research-quick-notes)
 
+## Saved Studio outputs
+
+In **Research → Workspace → Local**, choose a named workspace and select the
+sources to use. Open **Studio → New output**. Choose Summary, Report, Source
+comparison, Flashcards or Quiz. Paste your text or choose **Generate draft**.
+
+Chatbook builds an extractive draft on this device from the first 20 selected,
+ready sources. It reads up to 3,000 characters from each. Comparisons require at
+least two sources. Study drafts turn words from the excerpts into practice
+questions. Review the draft and choose **Save**. For quizzes and flashcards,
+the rendered text and structured **Study data (JSON)** are edited separately.
+
+Choose a saved output and **Open** to read or edit it offline. Use **Refresh**
+after syncing. **Remove** takes an item out of Studio on linked devices after
+the next exchange. Your sources, published decks and Study progress stay intact.
+
+To exchange outputs with your personal home, sync **Owned workspaces** first.
+For generated items, also sync **Media files** and **Research workspace sources**.
+In Default, open **Settings → Overview → Research Studio artifacts…**. Enable it
+on each device, then open it again and choose **Sync**. Changes to workspaces
+you own and share may be visible to collaborators.
+[Setup and conflict review](../Development/Owned-workspace-sync.md#research-studio-artifacts)
+
 ## Current limitations
 
 - The Workspace Chat pane previews saved messages, filenames, recorded tool activity and cited passages. Use Chat for original attachments and new messages.
-- Studio output generators are not yet available. Summary, Flashcards, Quiz,
-  Report, Compare Sources, and the extended output set remain future phases;
-  this screen does not advertise working generation buttons.
+- Audio, video, slides and other specialist outputs remain in their originating product.
 - Cross-authority Move/Copy is not implemented in this phase.
 - Server web search availability appears beside the control.
 

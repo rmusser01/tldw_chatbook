@@ -282,7 +282,8 @@ class PersonalCollectionsEditor(SafeModalDismissMixin, ModalScreen[None]):
         self._members = list(self._base["record"]["members"]) if self._base else []
         self._mode, self._notice, self._stale = "edit", "", False
         await self.recompose()
-        self.query_one("#pc-name").focus()
+        if self.is_mounted:
+            self.query_one("#pc-name").focus()
 
     @on(OptionList.OptionHighlighted, "#pc-list")
     def select_collection(self, event: OptionList.OptionHighlighted) -> None:
@@ -433,6 +434,8 @@ class PersonalCollectionsEditor(SafeModalDismissMixin, ModalScreen[None]):
         try:
             await self._act(event.button.id.removeprefix("pc-"))
         except PersonalCollectionChanged:
+            if not self.is_mounted:
+                return
             if self._mode == "edit":
                 self._stale = True
                 self.query_one("#pc-save", Button).disabled = True

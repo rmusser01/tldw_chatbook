@@ -40,6 +40,17 @@ Each message supports 16 ordered files, with up to 5 MiB per image and 32 MiB of
 
 Tool history records completed calls, including failed results. Sync never invokes a tool. Provider reasoning, credentials for replay, assistant settings, grants, local trajectory records and protected Console citation traces stay on the originating device. Unsupported details, unfinished calls and incomplete source references hold the affected history. [Wire validation](../../tldw_chatbook/Sync_Interop/research_chat_contract.py) · [Paired verification](../../Tests/Sync_Interop/test_research_chat_details_live.py)
 
+## Research Studio artifacts
+
+1. On each device enroll **Owned workspaces** with the same personal home and sync them. For outputs with sources, run Media file sync followed by Research workspace source sync.
+2. From Default choose **Settings → Overview → Research Studio artifacts…** and enable that selection. Open the same control again to exchange completed outputs. Run it again after changes on either side.
+3. Open **Research → Workspace → Local → Studio** in Chatbook and refresh the list, or reopen the original workspace on the server. Summary, report, source comparison, flashcards and quiz snapshots include their rendered content and supported structured data. Generating a draft in Chatbook stays local until Save. Sync never schedules a learner or creates a second Study deck.
+4. If both copies changed, use **Review Studio artifact changes…**. Compare the versions, choose one and sync again. Keeping a local edit after home removal creates a new copy. To edit a reviewed output, first reopen it as a draft on the server and sync again. Removing a saved item leaves the sources and separately published records alone.
+
+The home must advertise `research_workspace_studio_v1`. The exchange checks workspace ownership, including workspaces the owner shares. It holds incomplete, redacted, unsupported or oversized snapshots and unresolved references. Verify source membership and Media sync before retrying. The 4 MiB limit applies to the complete encoded snapshot. Source text in saved outputs can be sensitive.
+
+[Studio decision](../../backlog/decisions/383-research-studio-snapshot-sync.md) · [Paired test](../../Tests/Sync_Interop/test_research_studio_live.py)
+
 ## Research Quick Notes
 
 Enable and sync **Database Notes** and **Owned workspaces** with the same personal home on each Chatbook. In the Default workspace, open **Settings → Overview → Research Quick Notes…** and enable it. Run Database Notes sync for text and Quick Notes sync for workspace links and tags. When first linking populated libraries, run both controls again so each can see the Notes imported by the other.

@@ -31,6 +31,9 @@ tldw_chatbook/UI/Library_Modules/library_character_repair_controller.py::_apply_
 tldw_chatbook/UI/Library_Modules/library_character_repair_controller.py::_refresh_owned	5
 tldw_chatbook/UI/Library_Modules/library_prompts_controller.py::_refresh_library_prompt_detail	2
 tldw_chatbook/UI/Library_Modules/library_prompts_controller.py::handle_library_prompt_editor_mode	4
+tldw_chatbook/UI/Library_Modules/personal_collections_editor.py::_edit	1	REVIEWED TASK-1602.16.5: Mounted editor checked after recompose before focusing its own input.
+tldw_chatbook/UI/Library_Modules/personal_collections_editor.py::handle_action	2	REVIEWED TASK-1602.16.5: Mounted edit mode and the busy guard keep Save in the conflict toolbar.
+tldw_chatbook/UI/Library_Modules/prompt_save_ack.py::acknowledge_prompt_save	1	REVIEWED TASK-1602.16.5: The pane is reacquired after the outcome with QueryError handling. No yield before querying its fixed keyword input.
 tldw_chatbook/UI/MCP_Modules/mcp_inspector.py::_hide_advanced	1
 tldw_chatbook/UI/MCP_Modules/mcp_inspector.py::_mount_test_tool_panel	1
 tldw_chatbook/UI/MCP_Modules/mcp_inspector.py::_reveal_advanced	1
@@ -56,6 +59,9 @@ tldw_chatbook/UI/MCP_Modules/mcp_workbench.py::on_mcp_rail_scope_changed	1
 tldw_chatbook/UI/MCP_Modules/mcp_workbench.py::select_tool_policy_profile	1
 tldw_chatbook/UI/Persona_Modules/persona_save_completion.py::finish_profile_save	2
 tldw_chatbook/UI/Research_Workspace_Modules/add_source_modal.py::_search_catalog	4
+tldw_chatbook/UI/Research_Workspace_Modules/chat_region.py::_read	5	REVIEWED TASK-1602.16.5: Mounted region and current workspace guard the fixed history controls.
+tldw_chatbook/UI/Research_Workspace_Modules/studio_editor.py::_generate	8	REVIEWED TASK-1602.16.5: Mounted editor and request revision checked before publishing into fixed fields.
+tldw_chatbook/UI/Research_Workspace_Modules/studio_region.py::_read	7	REVIEWED TASK-1602.16.5: Mounted pane, owner and request revision checked before publishing a page.
 tldw_chatbook/UI/STTS_Window.py::_import_from_conversation_worker	1
 tldw_chatbook/UI/STTS_Window.py::_import_from_notes_worker	1
 tldw_chatbook/UI/Screens/backup_restore_screen.py::_list_ready	4
@@ -91,11 +97,12 @@ tldw_chatbook/UI/Screens/personas_screen.py::_select_profile	2
 tldw_chatbook/UI/Screens/personas_screen.py::_toggle_dictionary_enabled	2
 tldw_chatbook/UI/Screens/plugins_screen.py::_load	3	REVIEWED PR3148: running/generation fences and shared publication methods cover navigation; real held-child prune success/error regressions; renew if shell/callers change.
 tldw_chatbook/UI/Screens/plugins_screen.py::_perform	3	REVIEWED PR3148: running/generation fences and shared publication methods cover navigation; real held-child prune success/error regressions; renew if shell/callers change.
-tldw_chatbook/UI/Screens/research_workspace_screen.py::_apply_catalog_state	8
+tldw_chatbook/UI/Screens/research_workspace_screen.py::_apply_catalog_state	15	REVIEWED TASK-1602.16.5: Catalog revision and mount checked after flushing the Quick Note. Pane controls stay mounted across selection changes.
 tldw_chatbook/UI/Screens/research_workspace_screen.py::_delete_quick_note	1
 tldw_chatbook/UI/Screens/research_workspace_screen.py::_download_quick_note	3
 tldw_chatbook/UI/Screens/research_workspace_screen.py::_guard_quick_note_action	3
 tldw_chatbook/UI/Screens/research_workspace_screen.py::_load_quick_note_after_flush	1
+tldw_chatbook/UI/Screens/research_workspace_screen.py::_refresh_source_workbench	1	REVIEWED TASK-1602.16.5: Region attachment and current request checked before painting readiness.
 tldw_chatbook/UI/Screens/research_workspace_screen.py::apply	1
 tldw_chatbook/UI/Screens/scheduling/schedules_workbench.py::action_move_owner	2
 tldw_chatbook/UI/Screens/workflows_screen.py::_activate_issue	1

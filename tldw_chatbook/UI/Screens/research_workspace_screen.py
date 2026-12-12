@@ -17,7 +17,7 @@ from textual import on
 from textual.app import ComposeResult
 from textual.containers import Horizontal, Vertical
 from textual.events import Resize
-from textual.widgets import Button, Static
+from textual.widgets import Button, Select, Static
 
 from ...Library.library_ingest_jobs import IngestJobState
 from ...DB.ChaChaNotes_DB import CharactersRAGDBError
@@ -61,6 +61,7 @@ from ..Research_Workspace_Modules import (
     ResearchHeaderRegion,
     ResearchPaneHandle,
     ResearchPaneModeStrip,
+    ResearchWorkspaceMenu,
     ResearchOverlayConflictModal,
     ResearchSourcesRegion,
     ResearchAddSourceModal,
@@ -329,6 +330,7 @@ class ResearchWorkspaceScreen(BaseAppScreen):
         self._apply_pane_layout(max(1, self.size.width), relocate_hidden_focus=True)
         header = self.query_one("#research-workspace-header", ResearchHeaderRegion)
         header.sync_data_source(data_source)
+        self.query_one(ResearchWorkspaceMenu).sync_choices()
         self.query_one("#research-workspace-selection", Static).update(
             f"Loading {data_source.value.title()} research workspaces..."
         )
@@ -339,6 +341,7 @@ class ResearchWorkspaceScreen(BaseAppScreen):
         notes = self.query_one(ResearchQuickNotesSection)
         notes.sync_workspace(None)
         self.query_one(ResearchChatRegion).sync_workspace(None, None)
+        self.query_one(ResearchStudioRegion).sync_workspace(None)
         notes.show_recovery(f"Loading {data_source.value.title()} workspace notes...")
         self._start_catalog_refresh()
 
@@ -478,10 +481,50 @@ class ResearchWorkspaceScreen(BaseAppScreen):
             return
         await self._apply_catalog_state(state)
 
-    async def _apply_catalog_state(self, state: ResearchWorkspaceCatalogState) -> None:
+    @on(Select.Changed, "#research-workspace-picker")
+    def select_local_workspace(self, event: Select.Changed) -> None:
+        """Use the same owner transition and dirty-note checks as catalog refresh."""
+        event.stop()
+        current = self.controller.selected_ref
+        picker = event.select
+        if current is None or event.value != picker.value or event.value == current:
+            return
+        with picker.prevent(Select.Changed):
+            picker.value = current
+        if (
+            not self._quick_note_switch_running
+            and isinstance(event.value, QualifiedWorkspaceRef)
+            and current.data_source
+            is event.value.data_source
+            is WorkspaceDataSource.LOCAL
+        ):
+            self.run_worker(
+                self._select_local_workspace(event.value),
+                group="research-workspace-catalog",
+                exclusive=True,
+                exit_on_error=False,
+            )
+
+    async def _select_local_workspace(self, ref: QualifiedWorkspaceRef) -> None:
+        state = await self.controller.refresh_workspace_catalog()
+        if self.controller.is_current_catalog_state(state):
+            if not any(row.ref == ref for row in state.workspaces):
+                self.notify(
+                    "Workspace unavailable. Reopen Research to refresh the list.",
+                    severity="warning",
+                )
+                return
+            await self._apply_catalog_state(state, requested=ref)
+
+    async def _apply_catalog_state(
+        self,
+        state: ResearchWorkspaceCatalogState,
+        *,
+        requested: QualifiedWorkspaceRef | None = None,
+    ) -> None:
         if not self.controller.is_current_catalog_state(state):
             return
-        intended_ref = self.controller.selected_ref
+        intended_ref = requested or self.controller.selected_ref
         target_ref = None
         if state.recovery is None and state.workspaces:
             target_ref = next(
@@ -497,10 +540,17 @@ class ResearchWorkspaceScreen(BaseAppScreen):
             async with self._quick_note_lock:
                 if not await self._flush_quick_note_before_owner_switch():
                     return
-            if not self.controller.is_current_catalog_state(state):
+            if not self.is_mounted or not self.controller.is_current_catalog_state(state):
                 return
         header = self.query_one("#research-workspace-header", ResearchHeaderRegion)
         header.sync_catalog_state(state)
+        if target_ref and target_ref.data_source is WorkspaceDataSource.LOCAL:
+            self.query_one(ResearchWorkspaceMenu).sync_choices(
+                state.workspaces, target_ref
+            )
+        else:
+            self.query_one(ResearchWorkspaceMenu).sync_choices()
+            self.query_one(ResearchStudioRegion).sync_workspace(None)
         selection = self.query_one("#research-workspace-selection", Static)
         status = self.query_one("#research-workspace-status", Static)
         if state.recovery is not None:
@@ -575,6 +625,10 @@ class ResearchWorkspaceScreen(BaseAppScreen):
         self.query_one(ResearchQuickNotesSection).sync_workspace(workspace.ref)
         self.query_one(ResearchChatRegion).sync_workspace(
             workspace.ref, getattr(self.app_instance, "chachanotes_db", None)
+        )
+        self.query_one(ResearchStudioRegion).sync_workspace(
+            self.controller,
+            getattr(self.app_instance, "workspace_registry_service", None),
         )
         self._start_sources_refresh()
         self._start_quick_notes_refresh()
@@ -1010,7 +1064,9 @@ class ResearchWorkspaceScreen(BaseAppScreen):
             self._start_quick_notes_refresh()
 
     @on(ResearchChatRegion.SelectionChanged)
-    def select_quick_note_message(self, message: ResearchChatRegion.SelectionChanged) -> None:
+    def select_quick_note_message(
+        self, message: ResearchChatRegion.SelectionChanged
+    ) -> None:
         section = self.query_one(ResearchQuickNotesSection)
         if message.ref == section.editor_ref == self.controller.selected_ref:
             section.select_message(message.message_id)
@@ -1163,7 +1219,7 @@ class ResearchWorkspaceScreen(BaseAppScreen):
                     "Recent source receipts could not be loaded; owner sources can still refresh.",
                     severity="warning",
                 )
-        if not self.controller.is_current_request(capture):
+        if not region.is_attached or not self.controller.is_current_request(capture):
             return
         region.sync_receipts(operations, incomplete=len(operations) == 20)
         try:
@@ -1196,8 +1252,11 @@ class ResearchWorkspaceScreen(BaseAppScreen):
                     ),
                 )
             return
-        if not self.controller.is_current_request(capture):
+        if not region.is_attached or not self.controller.is_current_request(capture):
             return
+        self.query_one("#research-readiness-summary", Static).update(
+            f"Sources: {len(page.desired_source_ids)} selected"
+        )
         region.sync_workspace(
             page,
             readiness=self.controller.visible_readiness,

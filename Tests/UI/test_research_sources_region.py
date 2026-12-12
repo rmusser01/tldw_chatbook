@@ -558,7 +558,7 @@ async def test_filters_sort_and_folder_focus_update_stable_rows_without_recompos
         catalog_item_id="2",
         title="Zulu",
         source_type="pdf",
-        updated_at="2026-08-24T00:00:00Z",
+        updated_at=(datetime.now(UTC) - timedelta(days=1)).isoformat(),
     )
     older = ResearchSourceSummary(
         ref=ref,

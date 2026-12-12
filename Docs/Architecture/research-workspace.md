@@ -16,6 +16,7 @@ The shell destination id is `research`, but its **primary route is `research_wor
 | Surface state | `Research_Workspace/controller.py` | `ResearchWorkspaceController` — data-source selection, catalog staleness generations, capability gating, source attach/remove/reorder, canonical result validation |
 | Authorities | `Research_Workspace/local_adapter.py`, `server_adapter.py` | `LocalResearchWorkspaceAdapter` (workspaces registry + notes scope + media reading scope), `ServerResearchWorkspaceAdapter` (server notes workspace service + context provider) |
 | Source operations | `Research_Workspace/source_operations.py`, `source_operation_store.py`, `source_association.py`, `source_readiness.py` | the durable receipt contract (see below), the SQLite store (optimistic revisions, idempotency-key dedup), the association coordinator + scheduler, the readiness coordinator |
+| Studio outputs | `Research_Workspace/studio_drafts.py`, `Workspaces/research_studio.py`, `UI/Research_Workspace_Modules/studio_editor.py` | Local excerpt generation, explicit save, conditional edits, removal and paged reads in WorkspaceDB |
 | Quick notes | `Research_Workspace/quick_notes.py` | save requests with app-minted operation ids, receipt validation at the authority boundary, provenance-as-keywords encoding, conflict errors |
 | Presentation | `Research_Workspace/overlay_store.py`, `paste_staging.py`, `layout_state.py`, `source_urls.py` | per-user overlay JSON (folders/annotations/pane prefs); private paste staging (2 MiB/artifact, 100 artifacts); pane layout; http/https-only URL admission |
 | Runs engine | `Research_Interop/` | `LocalResearchService` (SQLite sessions/runs/events/artifacts/checkpoints; lease + fencing per ADR-070), `LocalResearchEngine` (phases planning→collecting→synthesizing→packaging; reuses the deep-search pipeline), `ResearchScopeService` (LOCAL\|SERVER routing on a single-worker executor to preserve read-check-write ordering), budget ledger, chat handoff |
@@ -40,6 +41,10 @@ Startup reconciliation fans out three workers: held-job linking/dispatch, associ
 The [local history reader](../../tldw_chatbook/Research_Workspace/chat_history.py) pages live messages under the selected native workspace. The screen clears its selection on authority changes. Capture passes the stable message ID to the Quick Note editor. When syncing links, both owners verify the same workspace, message and acknowledged conversation revision. [Chat owner](../../tldw_chatbook/Workspaces/research_chat_sync.py)
 
 The history preview reads passive tool results and citation snapshots as plain text. It lists native attachment names without loading originals. A [recorded workspace citation](../../tldw_chatbook/Workspaces/research_chat_citations.py) resolves through acknowledged source associations and Media identities. It cannot grant access to a governed Console trace. The Chat details selection is separate from workspace Chat and from global Chat. [Setup](../Development/Owned-workspace-sync.md#include-research-chat-details)
+
+## Studio outputs
+
+[ADR-383](../../backlog/decisions/383-research-studio-snapshot-sync.md) extends the workspace owner to saved snapshots. Generation reads selected, ready local previews through the controller. The editor binds a draft to that workspace and saves through `ResearchStudioStore` with version checks. An arriving snapshot has no generation, publishing or scheduling side effects. See [Studio exchange](server-sync.md#research-studio-artifacts).
 
 ## Quick notes (write path)
 

@@ -28,6 +28,14 @@ def research_quick_note_migration() -> tuple[str, ...]:
     )
 
 
+def research_studio_migration() -> tuple[str, ...]:
+    """Read the Studio snapshot and conditional exchange declarations."""
+    return _migration(
+        Path(__file__).with_name("migrations")
+        / "workspaces_v13_to_v14_research_studio.sql"
+    )
+
+
 def _migration(sql: Path) -> tuple[str, ...]:
     return tuple(
         part.strip().removesuffix(";")

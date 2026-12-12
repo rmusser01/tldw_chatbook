@@ -19116,7 +19116,7 @@ class SettingsScreen(BaseAppScreen):
                             ("Research workspace Chat", "research-workspace-chat", "workspace Chat"),
                             ("Research Chat details", "research-workspace-chat-details", "Chat detail"),
                             ("Research Quick Notes", "research-quick-notes", "Quick Note"),
-                        ):
+                            ("Research Studio artifacts", "research-studio", "Studio artifact")):
                             with Horizontal(classes="settings-action-row"):
                                 yield Button(f"{subject}…", id=f"settings-{key}", classes="workspace-sync-action")
                                 yield Button(f"Review {review} changes…", id=f"settings-{key}-review", classes="workspace-sync-action")

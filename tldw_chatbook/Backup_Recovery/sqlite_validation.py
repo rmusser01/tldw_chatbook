@@ -1050,6 +1050,11 @@ class _Restrictions:
                     "quick_note_sync_receipts",
                     "quick_note_sync_reviews",
                     "quick_note_sync_installs",
+                    "research_studio_artifacts",
+                    "studio_sync_selections",
+                    "studio_sync_state",
+                    "studio_sync_receipts",
+                    "studio_sync_reviews",
                 }
                 allowed = (
                     action == sqlite3.SQLITE_ALTER_TABLE
@@ -1065,12 +1070,30 @@ class _Restrictions:
                         and first.startswith(f"sqlite_autoindex_{second}_")
                         or action == sqlite3.SQLITE_CREATE_TRIGGER
                         and (first, second)
-                        in {("workspace_sync_metadata_changed", "workspace_records"),
-                            ("research_source_append", "workspace_memberships")}
-                        or action == sqlite3.SQLITE_CREATE_VIEW and first == "research_workspace_sources"
+                        in {
+                            ("workspace_sync_metadata_changed", "workspace_records"),
+                            ("research_source_append", "workspace_memberships"),
+                        }
+                        or action == sqlite3.SQLITE_CREATE_VIEW
+                        and first == "research_workspace_sources"
                         or action == sqlite3.SQLITE_CREATE_INDEX
-                        and (first, second) == ("idx_research_source_positions", "research_source_positions")
-                        or action == sqlite3.SQLITE_REINDEX and first == "idx_research_source_positions"
+                        and (first, second)
+                        in {
+                            (
+                                "idx_research_source_positions",
+                                "research_source_positions",
+                            ),
+                            (
+                                "idx_research_studio_workspace",
+                                "research_studio_artifacts",
+                            ),
+                        }
+                        or action == sqlite3.SQLITE_REINDEX
+                        and first
+                        in {
+                            "idx_research_source_positions",
+                            "idx_research_studio_workspace",
+                        }
                         or action == sqlite3.SQLITE_UPDATE
                         and first == "sqlite_master"
                         and second in {"type", "name", "tbl_name", "rootpage", "sql"}

@@ -24,7 +24,8 @@ the package):
    the ``ChaChaNotes_DB`` method can delegate to a module-level function of
    the same name in a sibling ``DB/chachanotes_*.py`` module, so every
    definition of that name in those files counts, and their reads are
-   joined.
+   joined. The installed-history bridge after the merge uses script
+   constants. Its calls are checked directly against the same manifest.
 
 Rule 3 is not "every step reads exactly one script": fifteen steps read none,
 by design, and are left alone. v4 to v16 and v41 to v42 run inline SQL
@@ -279,7 +280,7 @@ def test_the_step_rule_catches_two_scripts_for_one_version():
     ]
 
 
-def test_each_chachanotes_script_is_read_by_its_own_step_and_no_other():
+def test_each_chachanotes_script_is_read_by_its_own_step_and_no_other(monkeypatch):
     steps, _problems = migration_steps(_db_names())
     scripts = {
         start: name for name, (db, start) in steps.items() if db == "chachanotes"
@@ -301,6 +302,22 @@ def test_each_chachanotes_script_is_read_by_its_own_step_and_no_other():
         )
     ]
     reads = chachanotes_step_reads(sources)
+    # Observe actual bridge dispatch. Counting constant declarations would
+    # miss swapped, duplicated or skipped scripts.
+    from unittest.mock import Mock
+    from tldw_chatbook.DB import chachanotes_history as history
+
+    monkeypatch.setattr(history, "installed_history", lambda conn, version: "merged")
+    for start in range(
+        history.CHACHANOTES_MERGED_VERSION, history.CHACHANOTES_CURRENT_VERSION
+    ):
+        assert start not in reads
+        db, conn = Mock(), object()
+        history.migrate_installed_history(db, conn, start, start + 1)
+        db._run_sql_step.assert_called_once_with(
+            conn, start, MIGRATIONS_DIR / scripts[start]
+        )
+        reads[start] = {db._run_sql_step.call_args.args[2].name}
     assert len(reads) > 80
     assert chachanotes_read_problems(scripts, reads, CHACHANOTES_SCRIPTLESS_STEPS) == []
 

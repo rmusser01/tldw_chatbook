@@ -27686,3 +27686,7 @@ The first Research Chat test transferred both conversations but got HTTP 409 whe
 ### Test the immediately preceding installed catalog during recovery
 
 TASK-1602.16.4 upgraded Chatbook to ChaChaNotes v100. Fresh construction and detached upgrades from both older migration histories passed. A detached v99 library with text Chat already enabled still failed with `unsupported_schema_migration`. The initial recovery check omitted the merged history even though the locked migration step recognized it. [The regression test](../../Tests/Workspaces/test_research_chat_details.py) opens an actual v99 library, upgrades its backup and verifies that the existing selection survives without enabling file sharing.
+
+### Assert the product selection after a Settings confirmation
+
+TASK-1602.16.5 received HTTP 200 from the Studio enable route but the paired test stopped because the Settings helper checked the global Manual Sync status. The disposable home supported Media and workspaces and its separate Database Notes preview was blocked. Allow that unrelated hold only when the test also checks the captured Studio selection, verifies that enabling moves no records, and reads both native libraries after exchanging them.

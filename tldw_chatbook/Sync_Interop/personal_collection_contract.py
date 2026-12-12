@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime
 from hashlib import sha256
 import json
 import re
 from uuid import UUID, uuid4
+
+from ..Utils.timestamps import utc_now_iso
 
 FEATURE = "personal_collections_v1"
 ROUTE = "/api/v1/sync/personal-collections"
@@ -130,7 +132,7 @@ def new_record(name: str, description: str = "") -> dict:
             "v": 1,
             "name": name,
             "description": description,
-            "created_at": datetime.now(timezone.utc).isoformat(),
+            "created_at": utc_now_iso(),
             "archived": False,
             "members": [],
         }
@@ -143,7 +145,7 @@ def new_member(source_type: str, title: str, target: dict | None = None) -> dict
         "id": str(uuid4()),
         "source_type": source_type,
         "title": title,
-        "created_at": datetime.now(timezone.utc).isoformat(),
+        "created_at": utc_now_iso(),
         "target": target,
     }
     _validate_member(member)

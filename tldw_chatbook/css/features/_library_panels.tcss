@@ -3000,7 +3000,7 @@ PersonalCollectionsEditor #pc-dialog {
     border: round $ds-control-edge;
 }
 PersonalCollectionsEditor #pc-body {
-    height: 1fr;
+    height: $ds-height-fill;
 }
 PersonalCollectionsEditor #pc-list {
     height: $ds-size-10;
