@@ -864,6 +864,41 @@ async def test_status_then_search_ends_on_the_final_query_whichever_reload_runs(
 
 
 @pytest.mark.asyncio
+async def test_a_whitespace_or_case_only_search_edit_keeps_the_committed_results():
+    """TASK-45982 review: the query's own normalisation decides a term change.
+
+    Backend search results can match on text the client-side filter does
+    not see. An edit that only adds whitespace or changes case leaves the
+    query, and those results, as they were: no re-query, and the authority
+    the pane dropped on the keystroke comes back.
+    """
+    controller = AsyncMock()
+    controller.list_reader_items_page.return_value = _page(
+        [4, 3, 2], high_water=4, snapshot_count=3
+    )
+
+    async with _open_screen(controller) as (screen, pilot):
+        assert await screen._replace_items_snapshot(reason="initial") is True
+        pane = screen.query_one("#watchlists-items-pane", ArticleListPane)
+        search = pane.query_one("#items-search-input", Input)
+        search.value = "Item Body"
+        await _wait_until(pilot, lambda: screen._items_search_query == "Item Body")
+        await _wait_until(pilot, lambda: not screen._items_page_loading)
+        assert pane.search_results_authoritative is True
+        assert [row["item_id"] for row in pane.displayed_items()] == [4, 3, 2], (
+            "precondition: the backend matched rows the substring filter would hide"
+        )
+
+        search.value = "item body "
+        await _wait_until(pilot, lambda: screen._items_search_query == "item body ")
+
+        assert screen._items_page_loading is False, "the query did not change"
+        assert screen._items_search_results_authoritative is True
+        assert pane.search_results_authoritative is True
+        assert [row["item_id"] for row in pane.displayed_items()] == [4, 3, 2]
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("status_filter", "search", "reason"),
     [("unread", "", "filter"), ("all", "needle", "search")],

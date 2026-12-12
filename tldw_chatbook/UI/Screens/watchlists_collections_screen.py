@@ -364,6 +364,11 @@ def _normalize_items_status_filter(value: Any) -> str:
     return "unread" if text in {"unread", "new"} else "all"
 
 
+def _normalize_items_search(value: str) -> str:
+    """The search term as the Reader query sees it: stripped and casefolded."""
+    return value.strip().casefold()
+
+
 @dataclass(frozen=True)
 class _ItemStatusIntent:
     """One desired item-status write, captured at the moment it is dispatched.
@@ -11584,7 +11589,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
             scope.watchlist_id,
             scope.source_id,
             _normalize_items_status_filter(status),
-            search.strip().casefold(),
+            _normalize_items_search(search),
         )
 
     def _items_scope_query(self, scope: TreeScope | None = None) -> dict[str, Any]:
@@ -12760,7 +12765,10 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         status_changed = not forced and incoming != _normalize_items_status_filter(
             self._items_status_filter
         )
-        query_changed = event.search_query != self._items_search_query
+        previous_search = self._items_search_query
+        query_changed = _normalize_items_search(
+            event.search_query
+        ) != _normalize_items_search(previous_search)
         if not forced:
             self._items_status_filter = incoming
         self._items_search_query = event.search_query
@@ -12786,6 +12794,11 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
             # query per character is exactly what the debounce timer shape
             # (`_request_tree_counts_refresh`) already exists to avoid.
             self._request_items_search_reload()
+        elif event.search_query != previous_search:
+            # A whitespace- or case-only edit leaves the query as it was, and
+            # the parked rows still answer it: no re-query, and the pane gets
+            # back the authority it dropped on the keystroke (TASK-45982).
+            self._push_items_pager_state()
 
     #: Debounce for the search-driven items reload (TASK-3791): one corpus
     #: query per typing pause, not one per keystroke.
