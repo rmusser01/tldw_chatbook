@@ -102,7 +102,7 @@ def _card_paint_state(app) -> str:
     """One-line summary quoted by every failure message."""
     painted = _painted(app)
     return (
-        f"title_painted={'Approval required' in painted} "
+        f"title_painted={'~~ Approval Required ~~' in painted} "
         f"tool_painted={'write_file' in painted} "
         f"controls_painted={'Allow once' in painted}"
     )
@@ -151,7 +151,7 @@ async def _assert_card_paints_answerable(app, pilot, chat_screen, box) -> None:
     """The shared verdict: rendered on the frame, then answerable by press."""
     deadline_msg = _card_paint_state(app)
     painted = _painted(app)
-    assert "Approval required" in painted, (
+    assert "~~ Approval Required ~~" in painted, (
         f"the approval card is not painted at all ({deadline_msg}); the round "
         "is invisible and unanswerable"
     )
@@ -192,7 +192,7 @@ async def test_first_open_paints_an_answerable_card_nav_away_path(
     the FIRST open must paint the full card -- no session switch.
 
     RED before the fix: after the deferred mount work lands (as it does
-    last on a real terminal), the frame shows 'Approval required' and
+    last on a real terminal), the frame shows '~~ Approval Required ~~' and
     nothing else, exactly the close-out pane.
 
     TASK-45820: since fed0b7257a (TASK-31520) a plain return resumes the
@@ -433,7 +433,7 @@ async def test_a_mounted_but_never_synced_surface_paints_nothing():
         ), "harness precondition: the card's children must be attached"
         await pilot.pause()
         painted = _painted(app)
-        assert "Approval required" not in painted and "Allow once" not in painted, (
+        assert "~~ Approval Required ~~" not in painted and "Allow once" not in painted, (
             f"an empty task surface painted card chrome: {painted!r}"
         )
         assert app.query_one("#approval-batch-body").display is False
