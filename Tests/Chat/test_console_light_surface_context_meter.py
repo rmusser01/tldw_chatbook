@@ -1650,8 +1650,20 @@ def test_the_meter_rebuilds_the_rung_prompt_from_the_current_session_prompt(
     CURRENT prompt, in the meter's re-plan as in the send. After a send under
     one session prompt, the user changes it; at the rung's length the
     request the meter counts is the request the send then makes, row for
-    row."""
+    row.
+
+    The scratch-file built-ins are on (review round r1, G22-TE-2), so the
+    full surface's workspace note names them and the rung's own note does
+    not: a meter that composed the rung with the full note would differ
+    from the send by those lines."""
+    from Tests.Chat.test_console_light_tool_surface import (
+        _SCRATCH_GATES,
+        _SCRATCH_TOOLS,
+    )
+
     assert save_setting_to_cli_config("tools", "full_agent_tools_enabled", True)
+    for key in _SCRATCH_GATES:
+        assert save_setting_to_cli_config("tools", key, True)
     bridge, gateway, session, assistant = _production_bridge(tmp_path, [["hi"], ["hi"]])
     providers = _no_ask_user()
     _send(bridge, session, assistant, _roomy_native(), **providers)
@@ -1687,3 +1699,9 @@ def test_the_meter_rebuilds_the_rung_prompt_from_the_current_session_prompt(
     assert rows[0]["content"].startswith(
         prompt + "\n\nAnswer directly; call a tool only when the request needs one."
     ), rows[0]["content"][:200]
+    # Control: one word shorter (compact discovery) the full note names the
+    # scratch-file tools; the rung's request names none of them.
+    compact_system = str(capacity(words - 1)[0][0]["content"])
+    assert all(name in compact_system for name in _SCRATCH_TOOLS), compact_system[-600:]
+    for name in _SCRATCH_TOOLS:
+        assert name not in str(rows[0]["content"]), (name, rows[0]["content"][-600:])
