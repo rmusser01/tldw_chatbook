@@ -351,3 +351,47 @@ async def test_saved_study_data_survives_invalid_edit_and_workspace_change(studi
             ),
         )
         assert app.screen.query_one("#research-studio-new", Button).disabled
+
+
+async def test_file_output_import_save_copy_and_update_title(studio, tmp_path):
+    from tldw_chatbook.Workspaces.research_studio import ResearchStudioStore
+
+    original = tmp_path / "Lecture.wav"
+    original.write_bytes(b"RIFF" + bytes(4) + b"WAVE" + bytes(100))
+    destination = tmp_path / "export"
+    destination.mkdir()
+    store = ResearchStudioStore(studio.registry)
+    app = StudioApp(studio)
+    async with app.run_test(size=(80, 24)) as pilot:
+        await press(pilot, "#research-pane-mode-studio")
+        await press(pilot, "#research-studio-new")
+        app.screen.query_one("#research-studio-kind", Select).value = "audio_overview"
+        await pilot.pause()
+        assert not app.screen.query_one("#research-studio-generate").display
+        app.screen.query_one("#research-studio-title", Input).value = "New talk"
+        app.screen.query_one("#research-studio-import", Input).value = str(original)
+        await press(pilot, "#research-studio-save")
+        await wait_for(pilot, lambda: app.screen is app.workspace)
+        (saved,), _ = store.list("a")
+        assert saved.file["display_name"] == original.name
+        await press(pilot, "#research-studio-open")
+        app.screen.query_one("#research-studio-folder", Input).value = str(destination)
+        await press(pilot, "#research-studio-export")
+        exported = destination / original.name
+        await wait_for(pilot, exported.exists)
+        assert exported.read_bytes() == original.read_bytes()
+        exported.write_bytes(b"existing")
+        await press(pilot, "#research-studio-export")
+        await wait_for(
+            pilot,
+            lambda: (
+                "exists"
+                in str(app.screen.query_one("#research-studio-status", Static).render())
+            ),
+        )
+        assert exported.read_bytes() == b"existing"
+        app.screen.query_one("#research-studio-title", Input).value = "Edited"
+        await press(pilot, "#research-studio-save")
+        await wait_for(pilot, lambda: app.screen is app.workspace)
+        (edited,), _ = store.list("a")
+        assert edited.title == "Edited" and edited.file == saved.file

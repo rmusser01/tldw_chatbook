@@ -12,6 +12,17 @@ from ...Sync_Interop.reading_control import ReadingUnavailable
 from ...Widgets.confirmation_dialog import ConfirmationDialog
 
 
+WORKSPACE_SYNC_ACTIONS = (
+    ("Owned workspaces", "owned-workspaces", "workspace"),
+    ("Research workspace sources", "research-workspace-sources", "source"),
+    ("Research workspace Chat", "research-workspace-chat", "workspace Chat"),
+    ("Research Chat details", "research-workspace-chat-details", "Chat detail"),
+    ("Research Quick Notes", "research-quick-notes", "Quick Note"),
+    ("Research Studio artifacts", "research-studio", "Studio artifact"),
+    ("Research Studio files", "research-studio-files", "Studio file"),
+)
+
+
 @contextmanager
 def _worker_connections(screen, *, content=False, prompts=False):
     from ..Screens.settings_screen import _workspace_worker_connection
@@ -61,6 +72,8 @@ def _capture(screen, purpose="bookmarks"):
     quick_notes = purpose.removesuffix("-review") == "research-quick-notes"
     with _worker_connections(screen, prompts=prompts, content=sources or quick_notes or chat):
         control = screen.app_instance.reading_bookmark_sync
+        if purpose.removesuffix("-review") == "research-studio-files":
+            return control.capture_research_studio_files(review=purpose.endswith("-review"))
         if purpose.removesuffix("-review") == "research-studio":
             return control.capture_research_studio(review=purpose.endswith("-review"))
         if details:
@@ -118,9 +131,11 @@ async def open_reading_dialog(screen, purpose="bookmarks"):
     details = purpose.removesuffix("-review") == "research-workspace-chat-details"
     chat = details or purpose.removesuffix("-review") == "research-workspace-chat"
     quick_notes = purpose.removesuffix("-review") == "research-quick-notes"
-    studio = purpose.removesuffix("-review") == "research-studio"
+    files = purpose.removesuffix("-review") == "research-studio-files"
+    studio = files or purpose.removesuffix("-review") == "research-studio"
     subject = {
         "research-studio": "Studio artifact",
+        "research-studio-files": "Studio artifact",
         "research-workspace-chat": "workspace conversation",
         "research-workspace-chat-details": "workspace conversation",
         "research-quick-notes": "workspace Quick Notes",
@@ -156,6 +171,7 @@ async def open_reading_dialog(screen, purpose="bookmarks"):
     enable = not action.selected
     what = {
         "research-studio": "Research Studio artifacts",
+        "research-studio-files": "Research Studio files",
         "research-workspace-chat": "Research workspace Chat",
         "research-workspace-chat-details": "Research Chat details",
         "research-quick-notes": "Research Quick Notes",
@@ -168,7 +184,14 @@ async def open_reading_dialog(screen, purpose="bookmarks"):
     }[purpose]
     label = f"Enable {what}" if enable else f"Sync {what}"
     home = escape(action.server)
-    if studio:
+    if files or (studio and getattr(action, "base", None) is not None):
+        message = (
+            f"Include saved audio overviews, video, presentations and images in Studio sync with {home}? "
+            "This includes workspaces you own and share. Files up to 128 MiB each transfer on the next Studio sync."
+            if enable else f"Exchange Studio text and files with {home}, including edits and removals? "
+            "This includes shared workspaces you own. Sync Media and workspace sources first for linked outputs."
+        )
+    elif studio:
         message = (
             f"Share saved summaries, reports, source comparisons, flashcards and quizzes with {home}? "
             "This includes workspaces you own and share. Study progress stays separate. Transfer starts on the next sync."
