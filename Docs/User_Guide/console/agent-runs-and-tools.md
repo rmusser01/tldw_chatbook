@@ -156,10 +156,17 @@ with about 8,000 tokens (for example a llama.cpp server started with
 `-c 8192`) neither its tools nor its full find-tools fallback fit, so a send
 carries only a compact fallback: `find_tools` and `load_tools`, which must
 look a tool up and load it before the model can call it, and the reader for
-sub-agent reports. When even those do not fit, it carries no tools. With the
-switch off, the same model gets the light set directly. Leave Full agent
-tools off for such a model; the setup Summary says "gets fewer tools, or
-none" when it is on.
+sub-agent reports. When even those do not fit beside a long conversation,
+the send carries the light set instead, if that fits — with plain chat's
+short prompt, and no sub-agents, skills or chat forks, so a model that names
+one anyway runs nothing — and otherwise no tools. With ask-you-a-question
+(`ask_user`) on, the light set is larger than that compact fallback, so a
+send with no room for one has no room for the other either: in practice the
+light set takes over only when `ask_user` is off (its own
+`[tools] ask_user_enabled` switch, or switched off for the session). With
+Full agent tools off, the same model gets the light set directly. Leave Full
+agent tools off for such a model; the setup Summary says "gets fewer tools,
+or none" when it is on.
 
 The tools a send carries count toward the context meter: the status strip's
 **Context N%**, the model tab's **Request estimate**, and **Next request** and
