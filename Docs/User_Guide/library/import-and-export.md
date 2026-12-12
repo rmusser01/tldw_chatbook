@@ -245,9 +245,13 @@ to fit a file name, and a title that is a Windows device name (`CON`,
 macOS kept only one of two such notes' text: importing it restores that
 text to the note it belongs to and counts the other note as failed, rather
 than giving it the wrong text; the rest of the bundle still imports. A
-bundle written before the fix on Linux whose note titles differ only in
-case is refused whole ("Unsafe or duplicate archive member path."). A
-failed note's reason is in the log, not in the import wizard.
+bundle written before the fix is refused whole ("Unsafe or duplicate
+archive member path.") when it holds two note files the importer counts
+as one name but the exporting system kept apart: titles differing only in
+case, written on Linux, or titles differing only in Unicode form (`Café`
+typed two ways) or only under full case folding (`Straße` and `STRASSE`),
+written on Windows or Linux. A failed note's reason is in the log, not in
+the import wizard.
 
 ## Features & controls
 
