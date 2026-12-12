@@ -19,6 +19,8 @@ pins what a custom-capture press does now.
 
 from __future__ import annotations
 
+import sys
+
 import pytest
 
 from Tests.UI.test_console_approval_compact_layout import (
@@ -45,6 +47,10 @@ from Tests.UI.test_console_send_resend_guard import _idle
 from Tests.UI.test_console_turn_resend_ui import _select_ready_llamacpp_console
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.bootstrap_profile]
+
+#: The admission read the pressed cases hold: ``read_sources`` inside
+#: ``console_snapshot._capture_console_definition_selection``.
+ADMISSION_READ = "_capture_console_definition_selection.<locals>.read_sources"
 
 
 async def _ready_draft(host, pilot, *, hidden_owner: bool):
@@ -95,7 +101,10 @@ async def test_a_pressed_send_keeps_an_identically_reauthored_draft(
     accepted turn must not commit it as sent; ``[hidden]`` switches to tab B
     before the turn is accepted.
     """
-    from tldw_chatbook.MCP.console_snapshot import standard_console_sources
+    from tldw_chatbook.MCP.console_snapshot import (
+        _CapturedSources,
+        standard_console_sources,
+    )
 
     host, gateway, _timeline = build()
     async with host.run_test(size=(160, 45)) as pilot:
@@ -109,16 +118,32 @@ async def test_a_pressed_send_keeps_an_identically_reauthored_draft(
                 notices = _record_notices(host)
                 service = host.app_instance.unified_mcp_service
                 hold = HeldNativeMcpRead(service, monkeypatch)
-                # The hold is patched on the class: the press takes the stock
+                # The hold takes the first permission read of this service from
+                # any caller (console_tool_inventory reads it too), so record
+                # whose read that is.
+                held = _CapturedSources.read_permission_payload
+                callers: list[str] = []
+
+                def recording(capture):
+                    if capture.service is service and not callers:
+                        callers.append(sys._getframe(1).f_code.co_qualname)
+                    return held(capture)
+
+                monkeypatch.setattr(
+                    _CapturedSources, "read_permission_payload", recording
+                )
+                # Both are patched on the class: the press takes the stock
                 # route the app takes.
                 assert standard_console_sources(service)
                 gateway.validation_release.set()
                 try:
                     press(host, "enter", "\r")
                     await hold.wait_entered()
-                    # The hold takes the first permission read from any caller;
-                    # admission's is the one made while the pressed draft still
-                    # shows, before the send is accepted.
+                    # The held read is admission's: another caller's read that
+                    # landed first fails here, naming that caller.
+                    assert callers == [ADMISSION_READ], callers
+                    # And it was made before the send was accepted: a hold that
+                    # armed only after acceptance finds the draft committed.
                     assert composer.draft_text() == DRAFT
                     assert not hold.timed_out
                     assert gateway.stream_calls == 0
