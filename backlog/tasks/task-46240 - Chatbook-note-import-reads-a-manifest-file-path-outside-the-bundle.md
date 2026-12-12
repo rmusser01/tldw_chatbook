@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-11 23:50'
-updated_date: '2026-12-12 01:50'
+updated_date: '2026-12-12 03:40'
 labels:
   - chatbooks
   - notes
@@ -28,10 +28,11 @@ Found by a code reviewer reading PR #4116 (TASK-34000.81, which edits the same n
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [x] #1 Importing a chatbook whose manifest gives a note a `file_path` that resolves outside the extracted bundle (a `..` traversal or an absolute path) reads no file outside the bundle and writes none of its contents to the notes database
+- [x] #1 Importing a chatbook whose manifest gives a note a `file_path` that resolves outside the extracted bundle (a `..` traversal anywhere in the path, an absolute, rooted or drive-qualified path, or a Windows device name such as `NUL`, which counts as outside the bundle) reads nothing outside the bundle and writes none of it to the notes database
 - [x] #2 Only the offending note is refused, counted as a failed note with an error naming the item, the same way the conversation import refuses an escaping path; the bundle's other notes still import
-- [x] #3 No error, warning or result message from the import carries the outside file's contents
+- [x] #3 No error, warning or result message from the import carries the outside file's contents, and the refusal error names neither the profile path nor the bundle-chosen target
 - [x] #4 A regression test imports a real crafted bundle through `ChatbookImporter.import_chatbook` into file-backed SQLite and fails on the code before the fix
+- [x] #5 A path with any anchor (a root, a drive, a UNC or device prefix) is refused before anything resolves it, so the import never opens a target the bundle named
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -65,4 +66,13 @@ Verified on Windows, base `87e7233194`, private-profile runner:
 - `Tests/Architecture/test_module_size_ratchet.py` plus `test_application_services_bundle.py`: 233 passed, 2 failed. The ratchet row for `watchlists_collections_screen.py` (+74 over budget) fails the same way on dev; this change does not touch that file. `test_every_alias_is_still_the_bundle_field_after_mount` errored once at teardown under load, then passed alone with the fix and on dev.
 - Pinned ruff 0.16.6 gate: passed. Preflight: every check passed except "Canvas Mermaid generated assets", which is expected here (Python 3.12.10, and stale CRLF copies of `-text` Canvas assets in this worktree). The diagnostic inventory is unchanged, since no logger call changed.
 - `git merge-tree --write-tree origin/fix/task-34000.81-chatbook-note-name-collision HEAD` (PR #4116 head `196c1ea8a8`): clean, no conflicts.
+
+**Review round 1 (PR #4157, 2026-12-12).** AC1 and AC3 widened and AC5 added for these findings.
+- Windows device names: `content/notes/NUL` (or `CON`, `COM1`, `CONIN$`) passes containment. On Windows 10 with Python 3.12, `resolve()` returns the lexical path inside the bundle, `exists()` is True in any existing directory, and `open()` reads the device. `NUL` imported an empty note, and `CON` would wait on console input. The reviewer's stat-only probe here showed `NUL`, `CON`, `AUX`, `COM1`, `LPT1`, `NUL.md`, `CON.md`, `CONIN$` and `CONOUT$` as `exists() True`, `is_file() False`, mode `c---------` (`NUL`, `CON` and `NUL.md` also checked under an existing `content/notes`). `COM0`, `LPT0`, `COM¹` and `LPT²` do not exist. The note reader now checks `is_file()`, as the attachment reader does, so a device reads as "Note file not found".
+- Anchors: the helper now refuses `path.is_absolute() or path.drive or path.root` in both modes, before `resolve()`. Before, a drive-relative path (`D:x`), a rooted one, or a `\\host\share` path reached `resolve()`, which opens the target before `relative_to` refused it. No real export writes an anchored path.
+- Error text: the helper re-raises a containment failure as a fixed "resolves outside the chatbook" (the `relative_to` text named the profile path and the target), and the note `except` uses `_bounded_error_text(e)`, as the conversation import does.
+- Tests: the relative rows skip when the profile temp root and `tmp_path` are on different drives (`os.path.relpath` raised there). New rows: a mid-path `content/../../<path>`, an other-drive `Q:outside-46240.txt` (Windows; the letter is an unmounted one, so no run touches a real drive), and `content/notes/NUL` (Windows; never `CON`). The secret row now also checks that no reported text names the profile temp root or the secret, in plain, `repr` or `/` form.
+- Red runs with the round-1 test file. With dev's importer, 6 failed and 1 passed (the dotted title): the traversal rows (mid-path included), absolute and rooted read the secret, `Q:` produced no error, and `NUL` imported an empty note. With the importer at `80a4da5ec5`, 3 failed: rooted (its error named the secret's path), `Q:` (error named the profile path, not "must be relative"), and `NUL` (empty note imported). The mid-path row passed there, because round 0 already refused any `..` component. With the fix, 7 passed.
+- `Tests/Chatbooks/ -n 2` with round 1: 682 passed, 8 skipped, 60 failed, 31 errors. All 80 nodes of the earlier dev failure set fail again. The 11 others are in `test_note_frontmatter_round_trip.py`: the Notes vault discovery raised `ImportSelectionError: selection_changed` under load (no chatbook importer in those tests; dev's set already held one from that file), and the file passes 67/67 alone with the fix. Pinned ruff gate: passed. Preflight: only "Canvas Mermaid generated assets" fails, as before.
+- Merge with #4116: #4116 has since added a fallback `if not note_file.exists():` immediately above the not-found check, so this one-line change to that check is an adjacent-hunk conflict. Resolution: keep #4116's fallback block and change only the second check (the "Note file not found" one) to `is_file()`.
 <!-- SECTION:NOTES:END -->
