@@ -7,7 +7,7 @@ status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-12 02:30'
-updated_date: '2026-12-12 07:30'
+updated_date: '2026-12-12 13:10'
 labels:
   - chatbooks
   - security
@@ -71,19 +71,21 @@ A refused id raises into the item's existing `except`, which records one failure
 **Non-file readers (PR #4157 review).** On Windows a device name resolves inside any directory and `exists()`. `validate_filename` accepts `CONIN$`, `CONOUT$`, `COM0`, the superscript ports and trailing-space forms (`NUL .json`). So the conversation and kept-briefing readers, and the Canvas same-identity compare that reads the conversation file through the same helper, could have opened the console. Now:
 - The character, media, conversation and kept-briefing readers check `is_file()`.
 - The Canvas compare raises `same_identity_conflict` for a non-file conversation file or attachment.
-- The strict helper refuses a device-named component by name (`_is_windows_device_name`), so `resolve()` never opens a handle to it. Strict names come from ids, so no real export is refused. The note path (non-strict, named from titles) keeps #4157's `is_file()` rule.
+- The strict helper refuses a device-named component by name (`is_windows_device_name`), so `resolve()` never opens a handle to it. Strict names come from ids, so no real export is refused. The note path (non-strict, named from titles) keeps #4157's `is_file()` rule.
 - The prompt reader keeps `exists()`: its id must match `_PROMPT_ARCHIVE_ITEM_ID`.
 
 **Error text.**
 - Before the stack, a drive-relative manifest path (`Q:x`) passed `validate_filename` and was not `is_absolute()`. The conversation and kept-briefing errors then carried `relative_to`'s message naming the profile path (the kept one unbounded). After the stack it is refused as "must be relative".
 - The kept-briefing `except` now uses `_bounded_error_text`, which the notes for the previous round wrongly said it did not need.
-- Character, media and kept-briefing errors quote at most the first 120 characters of an id (`_bounded_item_id`). `ContentItem.from_dict` checks neither the type nor the length of an id.
+- Character, media and kept-briefing errors quote at most the first 120 characters of an id (`bounded_item_id`). `ContentItem.from_dict` checks neither the type nor the length of an id.
 
 **Canvas same-identity attachment compare.** The path is built from the local message id, which a bundle cannot set: graph messages get `uuid5(...)` under the new conversation, and the others get a generated id. A missing or directory member used to surface as a fatal error naming the extraction path; it is now a conflict. `ChatSyncSource.append_chat_message` keeps a Sync-supplied message id unchecked, and that is being judged on PR #4160 separately.
 
 **Out of scope (separate security PR).** Archive extraction through a `D:` component, and the attachment reader resolving UNC paths. This rebase did not touch those lines.
 
-Files: `tldw_chatbook/Chatbooks/chatbook_importer.py`, `Tests/Chatbooks/test_chatbook_item_id_containment.py` (new), `backlog/docs/lessons-testing-evidence.md` (two entries).
+**Name rules module.** The two name-level helpers live in a new stdlib-only module, `tldw_chatbook/Chatbooks/bundle_names.py`: `is_windows_device_name` (with `WINDOWS_DEVICE_STEMS`) and `bounded_item_id` (with `MAX_REPORTED_ITEM_ID_CHARS`). They need no importer state, and the importer imports them. The move keeps `chatbook_importer.py` under the 4,000-line row; behaviour is unchanged.
+
+Files: `tldw_chatbook/Chatbooks/chatbook_importer.py`, `tldw_chatbook/Chatbooks/bundle_names.py` (new), `Tests/Chatbooks/test_chatbook_item_id_containment.py` (new), `backlog/docs/lessons-testing-evidence.md` (two entries).
 
 Verified on Windows, private-profile runner:
 - Rounds 0 and 1, base `87e7233194`. Dev's importer failed all 12 tests: the crafted ids read the secret, the non-file rows opened directories, and the Canvas compare raised `PermissionError`. `728d6396a0` failed the six non-file rows. With the fix: 12 passed.
@@ -97,5 +99,9 @@ Verified on Windows, private-profile runner:
   - With the fix: 57 passed, and the TASK-46240 file passed 9.
 - `Tests/Chatbooks/ -n 2`: 732 passed, 8 skipped, 69 failed, 31 errors. All 80 nodes of the dev failure set fail. The 20 others are in `test_note_frontmatter_round_trip.py`, where the Notes vault discovery raised `ImportSelectionError` under load. That file passes 67/67 alone on this branch. None is in either new file.
 - Pinned ruff 0.16.6 gate: passed. Preflight: only "Canvas Mermaid generated assets" fails, as on every branch here. The diagnostic inventory verifies, since no logger call changed.
-- Size: `chatbook_importer.py` is 3,851 lines on dev, 3,907 with #4157, and 4,025 on this branch (#4157 plus #4160). With #4116 as well it is 4,157. `test_every_module_of_the_guard_size_has_a_row` requires a `_BUDGETS` row at 4,000 lines (`_ROW_REQUIRED_AT_LINES`), so this branch needs the row (or a split) when it lands, whatever the order. The light tier (`run_light.py` / `tier_policy.py`) never selects `test_module_size_ratchet.py` for this file, so the PR's own check stays green and dev turns red. The row is not added here; the owner decides when it lands.
+- Round 3 (the helper move into `bundle_names.py`):
+  - The item-id file now has 62 tests (a 5-row `bounded_item_id` table added; the device table imports from `bundle_names`). It passed 62, and the TASK-46240 file passed 9.
+  - All of `Tests/Architecture/` at `-n 2`: 62 failed, 1546 passed, 6 skipped. The same 12 files at `1e280210d1` (pre-move) failed 63: the same 62 plus `test_every_module_of_the_guard_size_has_a_row`, which named `chatbook_importer.py` there and passes after the move. None of the 62 mentions Chatbooks: they are the local recovery-entrypoint, backup-inventory, cp1252 decode and source-census failures, and the pre-existing `watchlists_collections_screen.py` budget row.
+  - No census needs a row for the new module. It imports only `re`, logs nothing, holds no path or timestamp, and is not a package export. The tier policy treats an added file as an ordinary change.
+- Size: `chatbook_importer.py` is 3,851 lines on dev, 3,907 with #4157, and 3,979 on this branch (4,025 before the move). With #4116 as well it is 4,111 (`git merge-tree` against `b97441e214`, the one note-check conflict resolved as #4157 describes). `test_every_module_of_the_guard_size_has_a_row` requires a `_BUDGETS` row at 4,000 lines (`_ROW_REQUIRED_AT_LINES`). This branch is under it, but #4116 plus this branch is not, so whichever lands second needs a row or a further split. The light tier (`run_light.py` / `tier_policy.py`) never selects that test for this file, so that PR's own check stays green and dev turns red. No row is added here; the owner decides.
 <!-- SECTION:NOTES:END -->

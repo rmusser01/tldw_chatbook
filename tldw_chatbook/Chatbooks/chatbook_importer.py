@@ -74,6 +74,7 @@ from ..Prompt_Management.prompt_chatbook_record import (
 from ..Utils.path_validation import validate_filename, validate_path_simple
 from ..Utils.paths import get_user_data_dir
 from ..Utils.private_paths import secure_private_directory
+from .bundle_names import bounded_item_id, is_windows_device_name
 from .chatbook_models import ChatbookManifest, ChatbookVersion, ContentType
 from .conflict_resolver import ConflictResolution, ConflictResolver
 from tldw_chatbook.Utils.timestamps import utc_now_iso
@@ -107,19 +108,6 @@ _MAX_V2_TOTAL_PRIVATE_BYTES = 16 * 1024 * 1024
 _MAX_V2_TOTAL_THINKING_BYTES = 16 * 1024 * 1024
 _MAX_V2_GRAPH_DEPTH = 2_048
 _MAX_IMPORT_ERROR_CHARS = 512
-# A manifest item id is bundle text with no length limit; status messages
-# quote at most this much of it (TASK-46457).
-_MAX_REPORTED_ITEM_ID_CHARS = 120
-# Base names Windows maps to a device in any directory, whatever follows the
-# first dot: ``NUL.json`` and ``CONIN$ .json`` are devices too (TASK-46457).
-_WINDOWS_DEVICE_STEMS = frozenset(
-    {"CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"}
-    | {
-        f"{port}{digit}"
-        for port in ("COM", "LPT")
-        for digit in "0123456789\u00b9\u00b2\u00b3"
-    }
-)
 
 
 class _SameIdentityConversationEnvelope(BaseModel):
@@ -136,40 +124,6 @@ def _bounded_error_text(error: BaseException) -> str:
     if len(value) <= _MAX_IMPORT_ERROR_CHARS:
         return value
     return value[: _MAX_IMPORT_ERROR_CHARS - 3] + "..."
-
-
-def _bounded_item_id(item_id: object) -> str:
-    """Return a manifest item id cut to a length a status message can quote.
-
-    Args:
-        item_id: The id as the manifest gave it (untrusted bundle text).
-
-    Returns:
-        The id, or its first characters followed by ``...``.
-    """
-    value = str(item_id)
-    if len(value) <= _MAX_REPORTED_ITEM_ID_CHARS:
-        return value
-    return value[: _MAX_REPORTED_ITEM_ID_CHARS - 3] + "..."
-
-
-def _is_windows_device_name(name: str) -> bool:
-    """Return whether Windows would open ``name`` as a device.
-
-    Windows ignores trailing dots and spaces, then maps the part before the
-    first ``.`` or ``:`` (trailing spaces dropped) to a device when it is a
-    reserved name, in any case: ``nul``, ``NUL.json``, ``CON .json`` and
-    ``CONIN$`` all name devices. ``validate_filename`` misses ``CONIN$``,
-    ``CONOUT$``, ``COM0``, the superscript ports and a trailing space.
-
-    Args:
-        name: One path component.
-
-    Returns:
-        True when the component names a Windows device.
-    """
-    stem = re.split(r"[.:]", name.rstrip(". "), maxsplit=1)[0].rstrip(" ")
-    return stem.upper() in _WINDOWS_DEVICE_STEMS
 
 
 # Outcome vocabulary shared by ``ImportTypeResult`` and ``ImportStatus``
@@ -2732,7 +2686,7 @@ class ChatbookImporter:
                 validate_filename(part)
                 # By name, before ``resolve()`` opens a handle to it. Strict
                 # names come from ids, so no real export names a device.
-                if _is_windows_device_name(part):
+                if is_windows_device_name(part):
                     raise ValueError(
                         "Chatbook manifest file paths cannot name a device"
                     )
@@ -3202,7 +3156,7 @@ class ChatbookImporter:
                         f"ChatbookImporter._import_characters: Failed to parse character card for {char_id} (format: {format_name})"
                     )
                     status.add_error(
-                        f"Failed to parse character card for {_bounded_item_id(char_id)} (format: {format_name})"
+                        f"Failed to parse character card for {bounded_item_id(char_id)} (format: {format_name})"
                     )
                     status.record_failure(ContentType.CHARACTER)
                     continue
@@ -3332,7 +3286,7 @@ class ChatbookImporter:
             except Exception as e:
                 status.record_failure(ContentType.CHARACTER)
                 status.add_error(
-                    f"Error importing character {_bounded_item_id(char_id)}: "
+                    f"Error importing character {bounded_item_id(char_id)}: "
                     f"{_bounded_error_text(e)}"
                 )
                 logger.opt(exception=True).error(
@@ -3600,7 +3554,7 @@ class ChatbookImporter:
             except Exception as e:
                 status.record_failure(ContentType.MEDIA)
                 status.add_error(
-                    f"Error importing media {_bounded_item_id(media_id)}: "
+                    f"Error importing media {bounded_item_id(media_id)}: "
                     f"{_bounded_error_text(e)}"
                 )
                 logger.error(f"Error importing media {media_id}: {e}")
@@ -3882,7 +3836,7 @@ class ChatbookImporter:
             except Exception as e:
                 status.record_failure(ContentType.KEPT_BRIEFING)
                 status.add_error(
-                    f"Error importing kept briefing {_bounded_item_id(kept_id)}: "
+                    f"Error importing kept briefing {bounded_item_id(kept_id)}: "
                     f"{_bounded_error_text(e)}"
                 )
                 logger.opt(exception=True).error(

@@ -773,6 +773,22 @@ def test_a_strict_manifest_path_naming_a_device_is_refused_by_name(
     ],
 )
 def test_windows_device_names_are_recognised_by_name(name, is_device):
-    from tldw_chatbook.Chatbooks.chatbook_importer import _is_windows_device_name
+    from tldw_chatbook.Chatbooks.bundle_names import is_windows_device_name
 
-    assert _is_windows_device_name(name) is is_device
+    assert is_windows_device_name(name) is is_device
+
+
+@pytest.mark.parametrize(
+    ("item_id", "expected"),
+    [
+        ("character_1", "character_1"),
+        (7, "7"),
+        ("x" * 120, "x" * 120),
+        ("x" * 121, "x" * 117 + "..."),
+        ("y" * 5000, "y" * 117 + "..."),
+    ],
+)
+def test_bounded_item_id_quotes_at_most_120_characters(item_id, expected):
+    from tldw_chatbook.Chatbooks.bundle_names import bounded_item_id
+
+    assert bounded_item_id(item_id) == expected
