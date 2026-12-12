@@ -22,12 +22,12 @@ The failing tests are `test_owned_import_and_file_audit_stays_inside_installed_l
 
 `Utils/private_paths.py` has imported `platform_files` since b5251e9a6e (TASK-32628, 2026-09-16). Every helper therefore loads it. The test's hand-kept `PRIVATE_HELPER_CLOSURE` never gained that file.
 
-The wheel ships the whole package, so installs are not affected. But the audit cannot catch a real forbidden import while it fails on every run. It stayed red for nearly three months because no CI workflow runs this file.
+The wheel ships the whole package, so installs are not affected. But the audit cannot catch a real forbidden import while it fails on every run. It stayed red for nearly three months because no PR or routine dev lane runs this file. Only `test.yml`'s full `pytest Tests --ignore=Tests/UI` runs it, and that workflow is reached only through `release-qualification.yml`, `publish-pypi.yml` (pushes to main) and manual dispatch.
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
 - [ ] #1 The audit's helper closure matches what the installed helper actually imports, and `platform_files` is reviewed as a helper dependency: it imports nothing outside the standard library or the approved closure
 - [ ] #2 The file passes on macOS and Linux
-- [ ] #3 Some CI lane runs the file, or a recorded decision says why none does
+- [ ] #3 A PR or routine dev lane runs the file, or a recorded decision says why only release qualification does
 <!-- AC:END -->

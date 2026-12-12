@@ -1,11 +1,11 @@
 ---
 id: TASK-45990
 title: Private SQLite helper closes without a reply under parallel test load
-status: In Progress
+status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-11 22:12'
-updated_date: '2026-12-12 05:02'
+updated_date: '2026-12-12 08:42'
 labels:
   - sqlite
   - tests
@@ -58,9 +58,13 @@ A lead to check first: on 12-11 between about 21:59 and 22:35Z, macOS refused so
 - **Burst length:** a sampler read the package folder every 5 ms for 10 minutes. It saw 3 refusal bursts of 6 to 15 ms, all EPERM. One of them, at 05:18:20.855, matched two helper failures 15 ms later.
 - **Why so short a burst kills a helper:** CPython's `FileFinder` treats a `PermissionError` from `listdir` as an empty folder and caches that until the folder's mtime changes or `importlib.invalidate_caches()` runs. A 10 ms refusal therefore fails the import, and every later import in that process.
 
-**Fix.** The entry imports its serving loop through `_import_run()`. After a failed attempt (`ImportError` or `OSError`), it drops the cached listings and retries, pausing 0.05, 0.1, 0.2, 0.4 and 0.8 s, for 1.55 s at most. It does this before it reads its request, and the parent's five-second budget bounds the whole wait. If the last attempt still fails, the helper ends as before. The shared helper uses the same entry, so the app benefits too. The protocol, the parent and ADR-125's fallback rules are unchanged.
+**Fix.** The entry imports its serving loop through `_import_run()`. After a failed attempt (`ImportError` or `OSError`), it drops the cached listings by clearing `sys.path_importer_cache` and retries, pausing 0.05, 0.1, 0.2, 0.4 and 0.8 s, for 1.55 s at most. It does this before it reads its request, and the parent's five-second budget bounds the whole wait. If the last attempt still fails, the helper ends as before. The shared helper uses the same entry, so the app benefits too. The protocol, the parent and ADR-125's fallback rules are unchanged.
 
-**Tests.** Two new tests in `Tests/DB/test_private_sqlite_helper_launch.py` launch the real entry with its first listing of `tldw_chatbook/DB` refused through `posix.listdir`:
+The review caught the first version calling `importlib.invalidate_caches()` instead. In Python 3.12 that call imports `importlib.metadata`, which loads `tempfile` and about 110 other modules the read helper must not load (`test_read_helper_does_not_load_atomic_write_dependencies` pins `tempfile`). Because the import ran inside the `except` clause, an import failure there would also have ended the retries. `sys.path_importer_cache.clear()` imports nothing.
+
+**Cost under a lasting refusal or a broken install.** When the bootstrap import cannot succeed at all, for example while `~/Documents` access is lost or a DB/Utils leaf is missing, each connect now takes about 1.6 s to be refused by a one-shot helper. A shared attempt plus its fallback takes about 3.2 s, instead of about 50 ms. The shared helper's lock or a transient slot is held throughout, so queued connects can come back as `HelperTimeoutError` rather than `HelperUnavailableError`. All of this stays within ADR-125's single five-second budget.
+
+**Tests.** Two new tests in `Tests/DB/test_private_sqlite_helper_launch.py` launch the real entry with its first listing of `tldw_chatbook/DB` refused through `posix.listdir`. The child also refuses `tempfile`, so the retry path keeps the read helper's import rule. With `importlib.invalidate_caches()` back in place, the first test fails.
 - A single refusal: the helper still answers `close` with `ok`. On origin/dev's entry this fails, with reply `None`.
 - Refusals throughout: the helper ends without a reply, with exit 1, in under 5 s.
 
@@ -79,5 +83,11 @@ A lead to check first: on 12-11 between about 21:59 and 22:35Z, macOS refused so
 - **Comparison:** the 340 failed nodes were rerun side by side on dev's own code (a detached worktree at 3a9adfec6a) and on the fix. dev had 119 failed and 15 errors; the fix had 118 and 15.
 - **Differences:** three nodes failed only on the fix. Each was rerun 4 times on both trees with identical results (two fail every time on both, one passes every time on both).
 - **The rest is dev's own:** these Backup_Recovery reds are dev's on this machine.
-- **Packaging:** `Tests/Packaging/test_private_sqlite_helper_distribution.py` fails the same 13 tests on dev, filed as TASK-46110. Its missing-module case, where a wheel lacks a required leaf, still passes; such a helper now gives up after the retries, about 1.55 s, instead of at once.
+- **Packaging:** `Tests/Packaging/test_private_sqlite_helper_distribution.py` fails the same 13 tests on dev, filed as TASK-46110. Its missing-leaf case still passes and is unaffected. It deletes `TTS/profile_validation.py`, which `run()` imports lazily, so the helper still answers `helper_unavailable` at once. Only a missing bootstrap leaf (DB/Utils) takes the 1.55 s retry path, and the refused-throughout launch test is its closest check.
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+The helper's silent exits were macOS refusing reads under `~/Documents` for 6 to 15 ms. CPython's import system cached each refused listing of the package folder as empty, so one refusal failed the helper's bootstrap import. The entry now clears `sys.path_importer_cache` and retries that import, for 1.55 s at most, before it reads its request. Under the same load afterwards, 32,962 spawns lost no helper, and the scheduler race test passed 1024 of 1024. Two launch tests pin the fix, and the helper's import rule on the retry path. The local review's seven findings are fixed. Follow-ups: TASK-46080 (five Watchlists races at load 18 to 47) and TASK-46110 (the stale distribution audit).
+<!-- SECTION:FINAL_SUMMARY:END -->
