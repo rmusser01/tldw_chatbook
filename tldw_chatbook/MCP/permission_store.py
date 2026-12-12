@@ -216,8 +216,17 @@ class _PermissionPathFence:
         self.uncertain = False
 
     def observe(self, payload):
-        if self.pending or self.uncertain:
+        if self.pending:
             return
+        if self.uncertain:
+            # TASK-38593: ``load()`` calls this only after ``_load_locked``
+            # returned an answer (the parsed file or a documented fallback)
+            # with no write in flight; an unreadable store raises before
+            # reaching here and stays fenced. Recovery always publishes a
+            # FRESH token: a grant captured before the failed write must
+            # re-check the policy that ``load()`` returns now.
+            self.uncertain = False
+            self.observed = None
         observed = hashlib.sha256(
             json.dumps(payload, sort_keys=True, allow_nan=False).encode("utf-8")
         ).digest()
@@ -1102,46 +1111,59 @@ class MCPPermissionStore:
         from .recovery_activation import require_store_write
 
         require_store_write(self, "mcp.permissions")
+        publication = self._permission_publication
         mcp_sources.permission_mutation(self)
-        stamp = _iso_utc_now()
-        persisted = dict(payload, updated_at=stamp)
-        if mcp_sources.binding(self)[2]:
-            mcp_sources.write_json(self, persisted)
-            mcp_sources.stamp_payload(self, payload, stamp)
-            return
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        # Hand-rolled rather than Utils.atomic_file_ops. The reason given by
-        # task-32808.5 AC#3 -- that only this store fsynced BOTH the file and
-        # the parent directory -- no longer holds: since task-32896 the shared
-        # helper makes both guarantees, and also issues the Darwin F_FULLFSYNC
-        # barrier that the bare os.fsync below does not. What still keeps this
-        # path hand-rolled is the recovery-gated structure around it
-        # (require_store_write / mcp_sources binding), not durability.
-        temp_fd, raw_temp_path = tempfile.mkstemp(
-            prefix=f".{self.path.name}.",
-            suffix=".tmp",
-            dir=self.path.parent,
-        )
-        temp_path = Path(raw_temp_path)
+        # TASK-38593: ``begin()`` (above) is paired with ``fail()`` and
+        # ``complete()`` on every path out of this write. A failure (mkstemp,
+        # disk full in json.dump, replace) leaves the publication uncertain,
+        # so no token is published until the next ``load()`` re-reads the
+        # store; without the pairing one transient failure left ``pending``
+        # set and refused passive-hook MCP grants until restart.
         try:
-            handle = os.fdopen(temp_fd, "w", encoding="utf-8")
-            temp_fd = -1
-            with handle:
-                json.dump(persisted, handle, indent=2, sort_keys=True)
-                handle.flush()
-                os.fsync(handle.fileno())
-            os.replace(temp_path, self.path)
-        except BaseException:
-            if temp_fd >= 0:
-                os.close(temp_fd)
+            stamp = _iso_utc_now()
+            persisted = dict(payload, updated_at=stamp)
+            if mcp_sources.binding(self)[2]:
+                mcp_sources.write_json(self, persisted)
+                mcp_sources.stamp_payload(self, payload, stamp)
+                return
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            # Hand-rolled rather than Utils.atomic_file_ops. The reason given by
+            # task-32808.5 AC#3 -- that only this store fsynced BOTH the file and
+            # the parent directory -- no longer holds: since task-32896 the shared
+            # helper makes both guarantees, and also issues the Darwin F_FULLFSYNC
+            # barrier that the bare os.fsync below does not. What still keeps this
+            # path hand-rolled is the recovery-gated structure around it
+            # (require_store_write / mcp_sources binding), not durability.
+            temp_fd, raw_temp_path = tempfile.mkstemp(
+                prefix=f".{self.path.name}.",
+                suffix=".tmp",
+                dir=self.path.parent,
+            )
+            temp_path = Path(raw_temp_path)
             try:
-                temp_path.unlink()
-            except FileNotFoundError:
-                pass
-            raise
+                handle = os.fdopen(temp_fd, "w", encoding="utf-8")
+                temp_fd = -1
+                with handle:
+                    json.dump(persisted, handle, indent=2, sort_keys=True)
+                    handle.flush()
+                    os.fsync(handle.fileno())
+                os.replace(temp_path, self.path)
+            except BaseException:
+                if temp_fd >= 0:
+                    os.close(temp_fd)
+                try:
+                    temp_path.unlink()
+                except FileNotFoundError:
+                    pass
+                raise
 
-        _fsync_parent_directory(self.path.parent)
-        payload["updated_at"] = stamp
+            _fsync_parent_directory(self.path.parent)
+            payload["updated_at"] = stamp
+        except BaseException:
+            publication.fail()
+            raise
+        finally:
+            publication.complete()
 
     @mcp_sources.guarded
     def _mutate_locked(self, change: Callable[[dict[str, Any]], bool]) -> bool:
@@ -1158,13 +1180,23 @@ class MCPPermissionStore:
         from .recovery_activation import require_store_write
 
         require_store_write(self, "mcp.permissions")
+        publication = self._permission_publication
         mcp_sources.permission_mutation(self)
+        # TASK-38593: an exception other than the expected OSError leaves the
+        # publication uncertain and completed, never stuck pending. Success
+        # and the OSError keep ``pending`` until the native close, so the load
+        # that reset a corrupt file publishes no token over the defaults (and
+        # none at all while the backup keeps failing).
         try:
             mcp_sources.backup_corrupt(self)
         except OSError as exc:
             logger.warning(
                 f"Failed to back up corrupt MCP permission store at '{self.path}': {exc}"
             )
+        except BaseException:
+            publication.fail()
+            publication.complete()
+            raise
 
     # -- profile helpers -----------------------------------------------------
 
