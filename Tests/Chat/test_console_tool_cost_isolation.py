@@ -128,3 +128,39 @@ async def test_tool_cost_pending_max_merge_and_repaint_on_load(
     assert publications == [
         (screen._sync_native_console_chat_ui, "console-context-publication")
     ]
+
+
+@pytest.mark.asyncio
+async def test_console_asks_the_app_accessors_not_its_flags_by_name(monkeypatch) -> None:
+    """TASK-46180: TldwCli answers for its quit and boot flags; the Console asks it."""
+    import asyncio
+    from types import SimpleNamespace
+
+    from tldw_chatbook.app import TldwCli
+    from tldw_chatbook.UI.Console_Modules.context_spend import (
+        ConsoleContextSpendController,
+    )
+
+    app = object.__new__(TldwCli)  # flags unset: not quitting, boot settled
+    assert not app.exit_started()
+    assert not app.hold_console_tool_cost_load(print)
+    app._exit = True
+    assert app.exit_started()
+    app._exit, app._shutting_down = False, True
+    assert app.exit_started()
+    app._ui_ready, app._post_mount_failed = False, False
+    assert app.hold_console_tool_cost_load(print)
+    assert app._deferred_console_tool_cost_loads == [print]
+    app._post_mount_failed = True
+    assert not app.hold_console_tool_cost_load(print)
+
+    loop = asyncio.get_running_loop()
+    submissions = []
+    monkeypatch.setattr(loop, "run_in_executor", lambda *args: submissions.append(args))
+    ctrl = object.__new__(ConsoleContextSpendController)
+    ctrl._screen = SimpleNamespace(app_instance=app)
+    ctrl._console_tool_costs_busy = False
+    ctrl._console_tool_costs_dirty = False
+    ctrl._console_tool_costs_io("load")  # the app is quitting: no load starts
+    assert submissions == [] and not ctrl._console_tool_costs_busy
+    assert app._deferred_console_tool_cost_loads == [print]
