@@ -2628,9 +2628,9 @@ class ChatbookImporter:
             if not isinstance(entry, dict):
                 continue
             # ``\`` as ``/``, as the members were extracted (TASK-46458): no
-            # extracted file holds a ``\``. The limits measure the stored
-            # text, where Linux would read ``a\b`` as one component, and the
-            # warnings echo it.
+            # extracted file holds a ``\``. The limits measure the stored text
+            # under both readings, deliberately conservative: any reading of
+            # it past the member limits is skipped. The warnings echo it.
             stored = str(entry.get("file") or "")
             relative = stored.replace("\\", "/")
             shown = bundle_text_for_warning(stored)

@@ -320,7 +320,7 @@ class FileSelectionStep(WizardStep):
                 f"FileSelectionStep._browse_for_file: Error selecting file: {e}"
             )
             self.wizard.app_instance.notify(
-                f"Error selecting file: {str(e)}", severity="error"
+                f"Error selecting file: {str(e)}", severity="error", markup=False
             )
 
     def _on_file_dialog_dismissed(self, file_path: object) -> None:
@@ -343,7 +343,7 @@ class FileSelectionStep(WizardStep):
             container.remove_class("hidden")
 
             path_display = self.query_one("#selected-path", Static)
-            path_display.update(str(self.selected_file))
+            path_display.update(escape_markup(str(self.selected_file)))
 
     def get_step_data(self) -> Dict[str, Any]:
         """Get selected file path."""
@@ -780,10 +780,13 @@ class ConflictResolutionStep(WizardStep):
             conflict_list = self.query_one("#conflict-list", Container)
             for finding in findings:
                 label = self._TYPE_LABELS.get(finding.content_type, "Item")
+                # Both names are bundle or database text (TASK-46458).
+                title = escape_markup(finding.title)
+                existing = escape_markup(finding.existing_name)
                 conflict_list.mount(
                     Static(
-                        f"• {label} \"{finding.title}\" — already present as "
-                        f"\"{finding.existing_name}\"",
+                        f"• {label} \"{title}\" — already present as "
+                        f"\"{existing}\"",
                         classes="conflict-item",
                     )
                 )
@@ -969,7 +972,7 @@ class ImportOptionsStep(WizardStep):
                 self.query_one("#mode-local", RadioButton).value = True
             warning.update(
                 "Server import unavailable for this selection. Unsupported content: "
-                + ", ".join(blockers)
+                + escape_markup(", ".join(blockers))
             )
         else:
             server_radio.disabled = False
@@ -1344,14 +1347,19 @@ class ImportProgressStep(WizardStep):
                 await self._show_completion()
             else:
                 # Import failed
+                # The message can quote bundle text (TASK-46458).
                 self._update_status(
-                    "status-finalize", "error", f"✗ Import failed: {message}"
+                    "status-finalize",
+                    "error",
+                    f"✗ Import failed: {escape_markup(message)}",
                 )
                 await self._show_error(message)
 
         except Exception as e:
             logger.error(f"Import error: {e}")
-            self._update_status("status-finalize", "error", f"✗ Error: {str(e)}")
+            self._update_status(
+                "status-finalize", "error", f"✗ Error: {escape_markup(str(e))}"
+            )
             await self._show_error(str(e))
 
     def _update_progress(self, value: int) -> None:
@@ -1562,7 +1570,9 @@ class ImportProgressStep(WizardStep):
         type (including unknown), and shows the counts recorded before the
         failure (task-19869).
         """
-        self._update_status("status-finalize", "error", f"✗ Error: {error_message}")
+        self._update_status(
+            "status-finalize", "error", f"✗ Error: {escape_markup(error_message)}"
+        )
         self.query_one("#progress-title", Static).update("❌ Import Failed")
 
         for status_id, content_type, noun in PER_TYPE_STATUS_ROWS:

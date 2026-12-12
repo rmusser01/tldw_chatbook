@@ -1150,3 +1150,116 @@ async def test_the_import_wizard_shows_bundle_text_holding_markup_as_written(
             "#chatbook-author": "a [i]b",
         }
         assert not any(text.startswith("❌") for text in listed), listed
+
+
+def _wizard_step(monkeypatch, step_class, step_id, importer, **wizard_data):
+    """A wizard step wired to a stub importer, its worker left unstarted."""
+    from Tests.Chatbooks.test_chatbook_wizard_blocking_work_off_event_loop import (
+        _FakeWizard,
+    )
+    from tldw_chatbook.UI.Wizards import ChatbookImportWizard as wizard_module
+    from tldw_chatbook.UI.Wizards.BaseWizard import WizardStepConfig
+
+    monkeypatch.setattr(wizard_module, "ChatbookImporter", importer)
+    monkeypatch.setattr(wizard_module, "get_chatbook_database_paths", lambda: {})
+    step = getattr(wizard_module, step_class)(
+        wizard=_FakeWizard(**wizard_data),
+        config=WizardStepConfig(id=step_id, title="S", step_number=3),
+    )
+    step.run_worker = lambda work, **kwargs: None  # type: ignore[method-assign]
+    return step
+
+
+def _plain_manifest():
+    from tldw_chatbook.Chatbooks.chatbook_models import ChatbookManifest
+
+    return ChatbookManifest(version=ChatbookVersion.V1, name="B", description="d")
+
+
+@pytest.mark.asyncio
+async def test_the_import_wizard_lists_a_conflict_whose_names_hold_markup_as_written(
+    monkeypatch,
+):
+    """Re-importing a bundle with a note titled ``x [/] y`` lists the
+    conflict as written; the title used to raise MarkupError."""
+    from Tests.Chatbooks.test_chatbook_wizard_blocking_work_off_event_loop import (
+        _StepHost,
+    )
+    from tldw_chatbook.Chatbooks.chatbook_importer import ImportConflict
+    from textual.widgets import Static
+
+    class _Importer:
+        def __init__(self, db_paths):
+            pass
+
+        def scan_conflicts(self, path):
+            return [ImportConflict(ContentType.NOTE, "x [/] y", "x [/] y")], None
+
+    step = _wizard_step(
+        monkeypatch,
+        "ConflictResolutionStep",
+        "conflict-resolution",
+        _Importer,
+        **{
+            "file-selection": {"file_path": "b.zip"},
+            "preview-validation": {"manifest": _plain_manifest()},
+        },
+    )
+    async with _StepHost(step).run_test(size=(120, 60)) as pilot:
+        await step._scan_conflicts()
+        await pilot.pause()
+        listed = [
+            str(item.render())
+            for item in step.query("#conflict-list Static").results(Static)
+        ]
+    assert listed == ['• Note "x [/] y" — already present as "x [/] y"'], listed
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failure", ["returned", "raised"])
+async def test_the_import_wizard_shows_a_failure_message_holding_markup_as_written(
+    monkeypatch, failure
+):
+    """An import failure whose message quotes bundle text is shown as
+    written, whether the importer returns it or raises it; it used to raise
+    MarkupError in the status row."""
+    from Tests.Chatbooks.test_chatbook_wizard_blocking_work_off_event_loop import (
+        _StepHost,
+    )
+    from tldw_chatbook.Chatbooks.conflict_resolver import ConflictResolution
+    from textual.widgets import Static
+
+    message = 'Note "x [/] y" could not be imported'
+
+    class _Importer:
+        def __init__(self, db_paths):
+            pass
+
+        def import_chatbook(self, **kwargs):
+            if failure == "raised":
+                raise ValueError(message)
+            return False, message
+
+    step = _wizard_step(
+        monkeypatch,
+        "ImportProgressStep",
+        "import-progress",
+        _Importer,
+        **{
+            "file-selection": {"file_path": "b.zip"},
+            "preview-validation": {"manifest": _plain_manifest()},
+            "conflict-resolution": {"resolution_strategy": ConflictResolution.SKIP},
+            "import-options": {
+                "execution_mode": "local",
+                "import_media": True,
+                "prefix_imported": False,
+            },
+        },
+    )
+    async with _StepHost(step).run_test(size=(120, 60)) as pilot:
+        await step._import_chatbook()
+        await pilot.pause()
+        finalize = str(step.query_one("#status-finalize", Static).render())
+        title = str(step.query_one("#progress-title", Static).render())
+    assert finalize == f"✗ Error: {message}"
+    assert title == "❌ Import Failed"
