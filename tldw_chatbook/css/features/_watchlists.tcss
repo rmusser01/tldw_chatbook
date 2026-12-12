@@ -487,6 +487,9 @@
  * itself (`align` has to be set on the parent of the box being centred),
  * and the id rules below size the box.
  */
+BriefingPresetModal,
+KeptBriefingsModal,
+SnapshotViewModal,
 SourceSettingsDialog,
 WatchlistNameDialog,
 WatchlistSourcePickerDialog,
@@ -494,7 +497,7 @@ WatchlistPickerDialog {
     align: center middle;
 }
 
-#source-settings-dialog,
+#sources-settings-dialog,
 #watchlist-name-dialog,
 #watchlist-add-source-dialog,
 #watchlist-pick-dialog {
@@ -1370,9 +1373,6 @@ WatchlistPickerDialog {
  * find that test and update it, rather than trip over it as a mystery
  * failure.
  */
-BriefingPresetModal {
-    align: center middle;
-}
 
 #bpm-dialog {
     width: $ds-size-96;
@@ -1540,9 +1540,6 @@ BriefingPresetModal {
  * sibling test's own `#kbm-dialog` pin and update it deliberately, not trip
  * over it as a mystery failure.
  */
-KeptBriefingsModal {
-    align: center middle;
-}
 
 #kbm-dialog {
     width: $ds-size-104;
@@ -1695,9 +1692,6 @@ KeptBriefingsModal {
  * both siblings' (96/104) -- see `#kbm-dialog`'s own comment on why a
  * shared width would let a geometry test pass against the wrong modal.
  */
-SnapshotViewModal {
-    align: center middle;
-}
 
 #svm-dialog {
     width: $ds-size-90;
@@ -1764,7 +1758,7 @@ SnapshotViewModal {
 }
 .wl-no-sources .watchlists-read-mode #items-empty-state,
 .wl-no-sources .watchlists-read-mode #items-snapshot-count,
-.wl-no-sources .watchlists-read-mode #content-empty {
+.wl-no-sources .watchlists-read-mode .wl-content-placeholder {
     display: none !important;
 }
 .wl-briefings #watchlists-daily-report-banner,

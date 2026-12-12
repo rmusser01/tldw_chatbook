@@ -72,6 +72,17 @@ The main reproduction files are [reader and transfer journeys](../../Tests/UI/te
 
 The cursor fix passed the 21-case reader and filtering run. The final transfer, help and draft run passed eight checks. Counts overlap earlier runs.
 
+## December 12 follow-up
+
+Three LLM agents exercised the following paths in a separate checkout based on dev. They could inspect and change the implementation. This round measures deterministic behavior with synthetic data. It provides no human completion rates.
+
+| Finding | Exercise and evidence |
+|---|---|
+| WL03, WL13 | [Return journeys](../../Tests/UI/test_watchlists_return_journeys.py) open a real SQLite article, return by keyboard and pointer at 100 and 80 columns, and resize repeatedly across the split threshold. The receipt-date fixture includes a late old article exactly at midnight UTC and excludes one a second earlier. A missing anchor leaves the next article unread. Switching to server recovery and back clears local selection and the old cutoff. |
+| WL05, WL11 | [Source intent](../../Tests/UI/test_watchlists_source_intent.py) delays creation by 120 ms. Cold and warm **n** and the empty-state button preserve focus and cancellation. Preview, Check and Edit target the third row. Group targets two checked identities, including a hidden one. Clearing works with zero visible rows. The test observes dispatched identities without starting a remote check. |
+| WL10, WL14 | [Activity evidence](../../Tests/Watchlists/test_activity_evidence.py) compares seven retained out of ten found against a 25% threshold. Disabled and foreign rules cannot produce a match. The first briefing preview changes after an arrival. A simulated failure leaves both inputs eligible. The retry selects two and cites one. An overlapping 41-item queue exercises the cap and group boundaries. |
+| WL15 | The same tests check a failed attempt with no prior success, missing defaults, a stopped scheduler and the Settings route. [Cadence tests](../../Tests/Watchlists/test_watchlists_artifacts_pane.py) cover the disabled gate, clearing stored cadence and an unacknowledged reload at 100×30 and 180×50. No external model or unattended schedule was started. |
+
 ## Interpretation
 
 These results support continued iteration. They do not establish release readiness. Prioritize observed interaction failures over agent preferences. For a human round use the original neutral instructions, time limits and separate measures for user actions and system wait. Record irreversible errors independently of task success.

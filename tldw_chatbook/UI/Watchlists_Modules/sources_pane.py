@@ -508,11 +508,7 @@ class SourcesPane(RecomposeCaptureGuard, Vertical):
             create_selected = self.query_one(
                 "#sources-create-watchlist-selected", Button
             )
-            create_selected.label = (
-                "Create Watchlist from selected…"
-                if local_backend
-                else "Create Watchlist from selected (Local only)"
-            )
+            create_selected.label = self._group_label()
             create_selected.disabled = (
                 not local_backend
                 or not 1 <= len(self._multi_selection.selected_ids) <= 100
@@ -707,11 +703,7 @@ class SourcesPane(RecomposeCaptureGuard, Vertical):
                         id="sources-selection-status",
                     )
                     yield Button(
-                        (
-                            "Create Watchlist from selected…"
-                            if self.create_runtime_backend == "local"
-                            else "Create Watchlist from selected (Local only)"
-                        ),
+                        self._group_label(),
                         id="sources-create-watchlist-selected",
                         disabled=(
                             self.create_runtime_backend != "local"
@@ -1990,7 +1982,14 @@ class SourcesPane(RecomposeCaptureGuard, Vertical):
             table = self.query_one("#sources-table", DataTable)
         except NoMatches:
             return False
-        if not table.has_focus or table.row_count == 0 or table.cursor_row < 0:
+        if not table.has_focus:
+            return False
+        # A filter can hide every checked source. Clearing needs no row cursor.
+        if command == "x":
+            self._multi_selection.clear()
+            self._update_multi_selection_ui()
+            return True
+        if table.row_count == 0 or table.cursor_row < 0:
             return False
         row_key, _column_key = table.coordinate_to_cell_key((table.cursor_row, 0))
         source_id = str(row_key.value)
@@ -2006,8 +2005,6 @@ class SourcesPane(RecomposeCaptureGuard, Vertical):
             )
         elif command == "v":
             self._multi_selection.toggle_visible()
-        elif command == "x":
-            self._multi_selection.clear()
         else:
             return False
         self._update_multi_selection_ui()
@@ -2041,13 +2038,7 @@ class SourcesPane(RecomposeCaptureGuard, Vertical):
             )
             self._update_action_buttons()
             group_button = self.query_one("#sources-create-watchlist-selected", Button)
-            count = len(self._multi_selection.selected_ids)
-            if self.create_runtime_backend == "local":
-                group_button.label = (
-                    f"Group {count} selected…"
-                    if count
-                    else "Create Watchlist from selected…"
-                )
+            group_button.label = self._group_label()
             group_button.disabled = (
                 self.create_runtime_backend != "local"
                 or not 1 <= len(self._multi_selection.selected_ids) <= 100
@@ -2058,6 +2049,14 @@ class SourcesPane(RecomposeCaptureGuard, Vertical):
             self.post_message(
                 SourceSelectionChanged(self._ordered_selected_source_ids())
             )
+
+    def _group_label(self) -> str:
+        if self.create_runtime_backend != "local":
+            return "Create Watchlist from selected (Local only)"
+        count = len(self._multi_selection.selected_ids)
+        return (
+            f"Group {count} selected…" if count else "Create Watchlist from selected…"
+        )
 
     def _selection_status_text(self) -> str:
         count = len(self._multi_selection.selected_ids)
@@ -2127,7 +2126,7 @@ class SourceSettingsDialog(ModalScreen[dict[str, Any] | None]):
         options = list(SourcesPane._FREQUENCY_OPTIONS)
         if self.frequency not in dict(options).values():
             options.append((f"Every {self.frequency}s", self.frequency))
-        with Vertical(id="source-settings-dialog", classes="opml-dialog"):
+        with Vertical(id="sources-settings-dialog", classes="opml-dialog"):
             yield Static("Edit local source", classes="dialog-title")
             yield Static("Name and check interval")
             yield Input(self.source_name, id="source-settings-name", compact=True)

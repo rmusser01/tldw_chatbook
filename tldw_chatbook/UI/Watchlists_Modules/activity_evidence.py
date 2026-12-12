@@ -27,13 +27,16 @@ def briefing_inputs(
             "curated": "Queue only. This does not advance automatic coverage.",
             "auto_featured": "Queue first, then automatic window (first run: seven days).",
         }[mode],
-        "Queued items already covered here are excluded from the queue. Stars do not affect selection.",
+        f"Window starts at {selection.covers_from_ts} UTC."
+        if mode != "curated"
+        else "Window dates do not limit this selection.",
+        "Previously covered items in this Watchlist are excluded from its queue. Stars do not affect selection.",
         "Membership and arrivals can change before generation. Failed attempts do not advance coverage.",
     ]
     for item in selection.items:
         reason = "Queued" if item["item_id"] in selection.featured_ids else "Window"
         lines.append(
-            f"{reason} · {_label(item['source_name'])} · {_label(item['title'])}"
+            f"{reason} · #{item['item_id']} · {_label(item['source_name'])} · {_label(item['title'])}"
         )
     if briefing_id is not None:
         row = db.get_briefing(briefing_id)
@@ -49,12 +52,17 @@ def briefing_inputs(
                 f"Saved briefing #{briefing_id} · {len(selected)} selected · {cited} cited"
                 + (" (first 50 only)" if actual["selected_has_more"] else "")
             )
+            lines.append(
+                "Saved inputs reflect what generation used then. The next preview uses current membership and coverage."
+            )
             for item in selected:
                 state = "Cited" if item["cited"] else "Uncited"
+                if item["featured"]:
+                    state += " · Featured"
                 if item["live_item_id"] is None:
                     state += " · original unavailable"
                 lines.append(
-                    f"{state} · {_label(item['source_name'])} · {_label(item['item_title'])}"
+                    f"{state} · #{item['item_id']} · {_label(item['source_name'])} · {_label(item['item_title'])}"
                 )
     return "\n".join(lines)
 

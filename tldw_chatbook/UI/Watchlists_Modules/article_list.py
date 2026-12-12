@@ -134,7 +134,7 @@ def _render_row(item: dict[str, Any], *, now: datetime | None = None) -> Text:
     # shared dict, and `content_preview` -- itself already >= any 160-char
     # snippet's worth of text -- is left as whichever the query supplied).
     snippet = body_snippet(
-        item.get("content_preview") or item.get("content"), max_chars=34
+        item.get("content_preview") or item.get("content"), max_chars=160
     )
     if snippet:
         out.append("\n")
@@ -207,7 +207,14 @@ class _ArticleRow(ListItem):
         self.set_row_visible(visible)
 
     def render(self) -> Text:
-        return self._content
+        # Keep the full preview projection and clip only its painted cells.
+        # Rich truncation handles wide characters without wrapping a row.
+        lines = self._content.split("\n")
+        if self.highlighted and self.parent is not None and self.parent.has_focus:
+            lines[0] = Text("> ") + lines[0]
+        for line in lines:
+            line.truncate(self.size.width or 40, overflow="ellipsis")
+        return Text("\n").join(lines)
 
     def update_content(self, content: Text) -> None:
         """Swap the rendered `Text` in place (`_repaint_row`'s sink).
@@ -338,6 +345,11 @@ class ArticleListPane(RecomposeCaptureGuard, Vertical):
     has_previous = reactive(False)
     has_next = reactive(False)
     page_loading = reactive(False)
+    sources_unchecked = reactive(False)
+
+    def watch_sources_unchecked(self) -> None:
+        self._update_empty_state()
+
     search_results_authoritative = reactive(False)
     suppress_empty_state = reactive(False)
 
@@ -376,13 +388,30 @@ class ArticleListPane(RecomposeCaptureGuard, Vertical):
             text = f"{count} {noun} · {self.snapshot_unread} unread at load"
         return text
 
+    def on_descendant_focus(self) -> None:
+        self.watch_snapshot_count(self.snapshot_count)
+
+    def on_descendant_blur(self) -> None:
+        self.watch_snapshot_count(self.snapshot_count)
+
     def watch_snapshot_count(self, count: int) -> None:
         """Update the frozen snapshot total without rebuilding the pane."""
         try:
             label = self.query_one("#items-snapshot-count", Static)
         except NoMatches:
             return
-        label.update(self._count_text(count))
+        text = self._count_text(count)
+        for table in self.query("#items-table").results(ListView):
+            cursor = table.highlighted_child
+            if cursor is not None:
+                cursor.refresh()
+            if table.has_focus and count:
+                # A wrapping focus hint would move the row under a pointer
+                # between mouse-down and activation in the split layout.
+                hint = "List · Enter open · / search · "
+                if label.size.width >= len(hint) + len(text):
+                    text = hint + text
+        label.update(text)
 
     def show_new_items_pill(self, count: int) -> None:
         """Format the screen-owned arrival count as pill copy.
@@ -544,6 +573,18 @@ class ArticleListPane(RecomposeCaptureGuard, Vertical):
         empty_state = Static(self._empty_text(), id="items-empty-state")
         empty_state.display = not self._rendered_items and not self.suppress_empty_state
         yield empty_state
+        clear = Button(
+            "Clear search",
+            id="items-clear-search",
+            compact=True,
+            tooltip="Remove this search and show articles in the same filter.",
+        )
+        clear.display = (
+            empty_state.display
+            and bool(self.search_query.strip())
+            and not self.page_loading
+        )
+        yield clear
         # `initial_index=None`: no opening row-0 highlight announcement for
         # a rebuilt list to fire -- the rebuilt-table highlight is exactly
         # what `ItemsPane`'s focus gate existed to filter.
@@ -735,6 +776,12 @@ class ArticleListPane(RecomposeCaptureGuard, Vertical):
             return
         empty_state.update(self._empty_text())
         empty_state.display = not self._rendered_items and not self.suppress_empty_state
+        for clear in self.query("#items-clear-search"):
+            clear.display = (
+                empty_state.display
+                and bool(self.search_query.strip())
+                and not self.page_loading
+            )
 
     def _empty_text(self) -> str:
         """What the list says when there is nothing to show."""
@@ -742,6 +789,10 @@ class ArticleListPane(RecomposeCaptureGuard, Vertical):
             return "Loading articles…"
         if self.search_query.strip():
             return "No matching items. Clear search to see more."
+        if self.sources_unchecked and not self.items:
+            return (
+                "Sources have not been checked yet. Open Sources and choose Check now."
+            )
         if self.status_filter == "unread":
             return "No unread articles on this page. Try All."
         if self.status_filter == "dismissed":
@@ -1005,7 +1056,11 @@ class ArticleListPane(RecomposeCaptureGuard, Vertical):
                 reach the screen's own `Button.Pressed` handlers.
         """
         button_id = str(event.button.id)
-        if button_id == "items-restore-ignored":
+        if button_id == "items-clear-search":
+            search = self.query_one("#items-search-input", Input)
+            search.value = ""
+            search.focus()
+        elif button_id == "items-restore-ignored":
             self.post_message(RestoreIgnoredRequested())
         elif button_id == "items-refresh-button":
             self.post_message(RefreshItemsRequested())
@@ -1045,6 +1100,7 @@ class ArticleListPane(RecomposeCaptureGuard, Vertical):
         event.stop()
         if not isinstance(event.item, _ArticleRow):
             return
+        self.watch_snapshot_count(self.snapshot_count)
         if event.item.item_id_key == self._suppressed_highlight_item_id:
             self._suppressed_highlight_item_id = None
             return

@@ -123,10 +123,6 @@ from ..Watchlists_Modules.inspector_pane import (
     ToggleBriefingQueueRequested,
     ViewSnapshotRequested,
 )
-from ..Watchlists_Modules.activity_evidence import (
-    briefing_inputs,
-    notification_evidence,
-)
 from ..Watchlists_Modules.artifacts_pane import (
     ArtifactsPane,
     BriefingCadenceChanged,
@@ -634,7 +630,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         ("6", "switch_section('artifacts')", "Briefings"),
         ("escape", "reader_back", "Back to articles"),
         ("7", "switch_section('overview')", "Overview"),
-        ("question", "show_help", "Help"),
+        ("question,question_mark", "show_help", "Help"),
         ("n", "new_source", "New source"),
         # Round 2, O3: the label names BOTH verbs because the key performs
         # both. On a source/run/rule it deletes, after a confirmation dialog;
@@ -1426,6 +1422,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         self._wc_loaded = False
         self._request_surface_refresh(self._SURFACE_HEADER)
         self._refresh_local_wc_snapshot()
+        self._load_tree_data()
 
     @work(exclusive=True, group="wc_snapshot")
     async def _refresh_local_wc_snapshot(self) -> None:
@@ -1692,6 +1689,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         # navigates away and back. `_apply_tree_data_to_live_surfaces` below
         # pushes the resolved labels into the mounted Inspector.
         self._breadcrumb_labels = self._resolve_breadcrumb_labels(self.selected_scope)
+        self._sync_reader_empty_state()
         self._apply_tree_data_to_live_surfaces()
         await self._refresh_items_pending_arrivals()
 
@@ -1889,9 +1887,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         self._wc_lookup_error = lookup_error
         self._wc_lookup_recovery_state = recovery_state
         self._wc_loaded = True
-        self.set_class(
-            not lookup_error and not self._has_local_wc_context(), "wl-no-sources"
-        )
+        self._sync_reader_empty_state()
         self._apply_snapshot_to_live_surfaces()
 
     def _apply_snapshot_to_live_surfaces(self) -> None:
@@ -2027,6 +2023,39 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
             watchlist_total_known,
             None,
             None,
+        )
+
+    def _sync_reader_empty_state(self) -> None:
+        """Reconcile independently arriving summary, tree and article snapshots."""
+        empty = (
+            self.runtime_backend == "local"
+            and self._wc_loaded
+            and not self._wc_lookup_error
+            and not self._local_watchlist_count
+            and not self._tree_all_source_rows
+            and not self._loaded_items
+            and not self._items_snapshot_count
+        )
+        self.set_class(empty, "wl-no-sources")
+        if self._dom_is_live:
+            if not empty:
+                # The asynchronous header replacement may land a frame later.
+                for marker in self.query("#wc-empty-state, #wc-empty-actions"):
+                    marker.display = False
+            for pane in self.query("#watchlists-items-pane").results(ArticleListPane):
+                pane.sources_unchecked = self._sources_unchecked()
+
+    def _sources_unchecked(self) -> bool:
+        rows = self._tree_all_source_rows
+        return (
+            bool(rows)
+            and self.tree_scope.kind == "all"
+            and all(
+                "last_checked" in row
+                and not row.get("last_checked")
+                and not row.get("last_successful_check")
+                for row in rows
+            )
         )
 
     def _has_local_wc_context(self) -> bool:
@@ -2606,7 +2635,26 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
                     ),
                 )
             ]
-        if not self._has_local_wc_context():
+        if (
+            not self._local_watchlist_count
+            and not self._tree_all_source_rows
+            and not scoped_rows
+            and (self._loaded_items or self._items_snapshot_count)
+            and self.runtime_backend == "local"
+        ):
+            return [
+                Static(
+                    "Articles loaded. Source summary unavailable.",
+                    id="wc-summary-unavailable",
+                ),
+                Button(
+                    "Retry summary",
+                    id="wl-retry-summary",
+                    compact=True,
+                    tooltip="Reload local sources and their summary.",
+                ),
+            ]
+        if not self._tree_all_source_rows and not self._has_local_wc_context():
             # TASK-2312, AC#3: this marker renders in the shared header on
             # EVERY section (it is genuinely global -- "is there any local
             # Watchlists data at all" -- not a Sources-tab fact), so its
@@ -2844,6 +2892,8 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
             # status until a manual refresh) -- and none of the four is
             # `recompose=True`, so none of them costs the extra rebuild this
             # task removes.
+            if self.runtime_backend == "local":
+                runs_pane.set_reactive(RunsPane.check_rules, self._loaded_rules)
             runs_pane.set_reactive(RunsPane.runs, self._loaded_runs)
             runs_pane.selected_run = self.selected_run
             # After `selected_run`, never before: setting the selection clears
@@ -3000,18 +3050,31 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
 
     def _push_items_pager_state(self) -> None:
         """Push screen-owned snapshot presentation into the mounted Read pane."""
+        if (
+            self._wc_loaded
+            and not self._local_watchlist_count
+            and not self._tree_all_source_rows
+        ):
+            was_empty = self.has_class("wl-no-sources")
+            self._sync_reader_empty_state()
+            if was_empty != self.has_class("wl-no-sources"):
+                self._request_surface_refresh(self._SURFACE_HEADER)
         for pane in self.query("#watchlists-items-pane").results(ArticleListPane):
             self._seed_items_pager(pane)
 
     def _seed_items_pager(self, pane: ArticleListPane) -> None:
         """The Read pane's snapshot presentation: its factory and pushes."""
+        pane.sources_unchecked = self._sources_unchecked()
         pane.page_number = self._items_page_index + 1
         pane.has_previous = self._items_page_index > 0
         pane.has_next = self._items_has_next
         pane.page_loading = self._items_page_loading
         pane.snapshot_count = self._items_snapshot_count
         pane.snapshot_unread = (
-            self._items_snapshot.snapshot_unread if self._items_snapshot else None
+            self._items_snapshot.snapshot_unread
+            if self._items_snapshot
+            and self._items_snapshot.snapshot_count == self._items_snapshot_count
+            else None
         )
         boundary = (
             self._items_snapshot.query.as_kwargs().get("arrived_since")
@@ -3788,6 +3851,28 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
                     pane._suppressed_highlight_item_id = self._items_view_anchor_id
                     table.index = index
                     break
+            else:
+                # A vanished article must not leave stale actions enabled or
+                # silently mark its neighbour read.
+                self._items_view_scroll_y = 0
+                if (
+                    str((self._selected_content_item or {}).get("id"))
+                    == self._items_view_anchor_id
+                ):
+                    self._item_detail_generation += 1
+                    self._selected_content_item = None
+                    self._selected_content_page_key = None
+                    pane.selected_item = None
+                    for content in self.query("#watchlists-content-pane").results(
+                        ContentPane
+                    ):
+                        content.item = None
+                        content.position = ""
+                    self._batch_feedback(
+                        "Previous article no longer in this list. Choose another article or change the filter."
+                    )
+                    if self.has_class("wl-show-content"):
+                        self.action_reader_back()
         table.scroll_to(y=self._items_view_scroll_y, animate=False)
         focus_id = self._items_view_focus_id
         restored_focus = False
@@ -5704,6 +5789,8 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
             self.run_worker(self._load_rules(), exclusive=True, group="wc_rules")
         elif self.active_section == "runs":
             self.run_worker(self._load_runs(), exclusive=True, group="wc_runs")
+            if self.runtime_backend == "local":
+                self.run_worker(self._load_rules(), exclusive=True, group="wc_rules")
         elif self.active_section == "sources":
             self.run_worker(self._load_sources(), exclusive=True, group="wc_sources")
         elif self.active_section == "notifications":
@@ -5731,6 +5818,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         self.app.push_screen(OpmlImportDialog(), callback=self._on_opml_import_complete)
 
     def watch_runtime_backend(self) -> None:
+        self._loaded_rules = []
         self._item_detail_generation += 1
         # Backend identity is part of every Runs/detail publication. Advance
         # the monotonic owners even for an A -> B -> A transition, where a
@@ -8377,6 +8465,8 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
     async def _inspect_notification(self, row: dict[str, Any]) -> None:
         backend = self.runtime_backend
         try:
+            from ..Watchlists_Modules.activity_evidence import notification_evidence
+
             detail = await notification_evidence(
                 row, backend, self._controller, self._briefings_db()
             )
@@ -8511,7 +8601,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
             try:
                 provider_key = default_briefing_provider()
             except (RuntimeError, ValueError, OSError):
-                return "no saved provider/model · configure in Settings first"
+                return ArtifactsPane.MISSING_PROVIDER
         return provider_display_name(provider_key)
 
     #: UAT batch-5 review, m3. `briefing_service._error_text` already caps
@@ -9237,6 +9327,8 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
                 "briefing_cadence_seconds, "
                 "(SELECT MAX(created_at) FROM briefings "
                 " WHERE watchlist_id = watchlists.id) AS last_attempt_at, "
+                "(SELECT status FROM briefings WHERE watchlist_id = watchlists.id "
+                " ORDER BY created_at DESC, id DESC LIMIT 1) AS last_attempt_status, "
                 "(SELECT MAX(created_at) FROM briefings "
                 " WHERE watchlist_id = watchlists.id "
                 " AND status IN ('complete', 'empty')) AS last_success_at "
@@ -9513,6 +9605,14 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         if same:
             items_pane.post_message(ItemSelected(item))
 
+    @on(Button.Pressed, "#artifacts-schedule-settings")
+    def handle_open_schedule_settings(self, event: Button.Pressed) -> None:
+        """Open the owner of the global schedule gate without changing it."""
+        from ...Constants import TAB_SETTINGS
+
+        event.stop()
+        self.post_message(NavigateToScreen(TAB_SETTINGS, {"category": "schedules"}))
+
     @on(ReviewBriefingInputs)
     def handle_review_briefing_inputs(self, event: ReviewBriefingInputs) -> None:
         """Preview only, with no generation claim or provider call."""
@@ -9536,6 +9636,8 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
     async def _inspect_briefing_inputs(
         self, db: Any, scope: int, mode: str, briefing_id: int | None
     ) -> None:
+        from ..Watchlists_Modules.activity_evidence import briefing_inputs
+
         captured = datetime.now(timezone.utc).isoformat()
         try:
             body = await asyncio.to_thread(
@@ -10686,7 +10788,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
                 )
             )
         )
-        if not gate_enabled:
+        if not gate_enabled and cadence != "off":
             return (
                 f"Automation: {'saved ' if saved else ''}{cadence_label}, but scheduled briefings are turned off "
                 f"in Settings; the stored cadence is inactive. {limitation}"
@@ -10706,15 +10808,15 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
                 f"Automation: {cadence_label} · {attention}. {limitation} "
                 f"{eligibility} {history}"
             )
-        if payload.get("reload_acknowledged"):
-            return (
-                f"Automation: saved {cadence_label}; scheduler reloaded. "
-                f"{limitation} {eligibility} {history}"
-            )
         if not scheduler_running:
             return (
                 f"Automation: saved {cadence_label}; the scheduler is stopped and will load "
                 f"it when Chatbook next runs. {limitation} {eligibility} {history}"
+            )
+        if payload.get("reload_acknowledged"):
+            return (
+                f"Automation: saved {cadence_label}; scheduler reloaded. "
+                f"{limitation} {eligibility} {history}"
             )
         if payload.get("reload_requested"):
             return (
@@ -10746,8 +10848,14 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
     @classmethod
     def _schedule_history_copy(cls, payload: Mapping[str, Any]) -> str:
         """Return bounded local-time attempt/success receipt fields."""
+        status = payload.get("last_attempt_status")
+        outcome = (
+            f" ({status})"
+            if status in ("failed", "empty", "complete", "generating")
+            else ""
+        )
         return (
-            f"Last attempt: {cls._local_schedule_time(payload.get('last_attempt_at'))}. "
+            f"Last attempt: {cls._local_schedule_time(payload.get('last_attempt_at'))}{outcome}. "
             f"Last success: {cls._local_schedule_time(payload.get('last_success_at'))}."
         )
 
@@ -12774,13 +12882,18 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
                 and self._items_page_index == page_index
             )
 
-        self.run_worker(
-            self._load_item_content(
+        async def load_detail() -> None:
+            # Highlight and Enter can arrive in one frame. Create the
+            # coroutine only after its exclusive worker actually starts.
+            await self._load_item_content(
                 event.item,
                 runtime_backend=backend,
                 selection_page_key=selection_page_key,
                 is_current=current,
-            ),
+            )
+
+        self.run_worker(
+            load_detail,
             name="watchlists-item-detail",
             exclusive=True,
             group="wc_item_detail",
@@ -13427,13 +13540,17 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
     async def _load_rules(self) -> None:
         notify = getattr(self.app_instance, "notify", None)
         try:
-            rules = await self._controller.list_alert_rules(
-                runtime_backend=self.runtime_backend,
-            )
+            backend = self.runtime_backend
+            rules = await self._controller.list_alert_rules(runtime_backend=backend)
+            if self.runtime_backend != backend:
+                return
             # Mirror to screen state (Finding 2, fix round 2) — see the note
             # on `_loaded_sources` in `_load_sources` above; same rebuild,
             # same gap, same fix.
             self._loaded_rules = [dict(rule) for rule in rules]
+            if self._dom_is_live and backend == "local":
+                for runs in self.query("#watchlists-runs-pane").results(RunsPane):
+                    runs.check_rules = self._loaded_rules
             if self._dom_is_live:
                 try:
                     rules_pane = self.query_one("#watchlists-rules-pane", RulesPane)
@@ -14388,8 +14505,6 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
             keys.extend(
                 [
                     ("j / k", "Next / previous article"),
-                    ("m / s / o", "Toggle read / star / open web"),
-                    ("d", "Ignore article"),
                     ("/", "Search articles"),
                     ("r", "Refresh all active sources"),
                     ("a / u", "Mark matching articles read / undo last batch"),
@@ -14403,8 +14518,17 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
                 )
             )
             if focus == "items-table":
-                keys.append(("Space", "Next unread"))
-            if self.has_class("wl-single"):
+                keys.extend(
+                    [("Enter", "Open highlighted article"), ("Space", "Next unread")]
+                )
+            if self._selected_content_item is not None:
+                keys.extend(
+                    [
+                        ("m / s / o", "Toggle read / star / open web"),
+                        ("d", "Ignore article"),
+                    ]
+                )
+            if self.has_class("wl-single") and self._compact_target != Region.ITEMS:
                 keys.append(("Esc", "Back to article list"))
         elif self.active_section == "sources":
             keys.extend(

@@ -350,6 +350,7 @@ class ContentPane(RecomposeCaptureGuard, Vertical):
             yield Static(
                 "Choose an article to read. Opening it marks it read.",
                 id="content-empty",
+                classes="wl-content-placeholder",
             )
             return
         # Task 5: the reader marks an item read on open (see the screen's

@@ -798,6 +798,9 @@ class ArtifactsPane(RecomposeCaptureGuard, Vertical):
     #: app default) -- screen-supplied via `WatchlistsCollectionsScreen.
     #: _briefing_provider_display`, so it stays visible BEFORE the user
     #: presses Generate, not just after in the finished row's `model_used`.
+    MISSING_PROVIDER = (
+        "No saved provider/model. Configure one in Settings before generating."
+    )
     default_provider_display = reactive("", recompose=True)
     #: The watchlist's stored `briefing_selection_mode` (spec #2 phase 2a,
     #: Task 4). Defaults to the same fallback `briefing_service.
@@ -1239,9 +1242,12 @@ class ArtifactsPane(RecomposeCaptureGuard, Vertical):
             or "Briefings are written on this device from the local watchlist store."
         )
         if self.can_generate and self.default_provider_display:
-            scope_text = (
-                f"{scope_text} Generate will use {self.default_provider_display}."
-            )
+            if self.default_provider_display == self.MISSING_PROVIDER:
+                scope_text = f"{scope_text} {self.MISSING_PROVIDER}"
+            else:
+                scope_text = (
+                    f"{scope_text} Generate will use {self.default_provider_display}."
+                )
         yield Static(
             Text(
                 self.automation_receipt
@@ -1296,6 +1302,13 @@ class ArtifactsPane(RecomposeCaptureGuard, Vertical):
                         compact=True,
                         tooltip="Clear this Watchlist's stored cadence.",
                     )
+            if self.can_generate and not self.briefing_schedules_enabled:
+                yield Button(
+                    "Settings",
+                    id="artifacts-schedule-settings",
+                    compact=True,
+                    tooltip="Open Settings → Schedules to review the app-wide gate.",
+                )
             yield Button(
                 "Refresh",
                 id="artifacts-refresh-button",
@@ -2296,6 +2309,8 @@ class ArtifactsPane(RecomposeCaptureGuard, Vertical):
             self.post_message(GenerateBriefingRequested())
         elif button_id == "artifacts-inputs":
             self.post_message(ReviewBriefingInputs())
+        elif button_id == "artifacts-schedule-settings":
+            return
         elif button_id == "artifacts-off":
             self.post_message(BriefingCadenceChanged(None))
         elif button_id == "artifacts-refresh-button":

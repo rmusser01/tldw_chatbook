@@ -525,13 +525,23 @@ class WatchlistBundleService:
         reasoning `list_source_rows` documents for a single watchlist.
 
         Returns:
-            One dict per source with ``id``, ``name`` and ``type``, ordered
-            case-insensitively by name then id.
+            One dict per source with identity, name, type and check times,
+            ordered case-insensitively by name then id.
         """
         rows = self._db.conn.execute(
-            "SELECT id, name, type FROM subscriptions ORDER BY LOWER(name), id"
+            "SELECT id, name, type, last_checked, last_successful_check "
+            "FROM subscriptions ORDER BY LOWER(name), id"
         ).fetchall()
-        return [{"id": row[0], "name": row[1], "type": row[2]} for row in rows]
+        return [
+            {
+                "id": row[0],
+                "name": row[1],
+                "type": row[2],
+                "last_checked": row[3],
+                "last_successful_check": row[4],
+            }
+            for row in rows
+        ]
 
     def list_unassigned_source_rows(self) -> list[dict[str, Any]]:
         """Sources belonging to no watchlist.
