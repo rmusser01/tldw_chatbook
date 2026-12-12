@@ -1059,7 +1059,7 @@ SOURCE_PREP_WORKBENCHES = {
         # the dead id silently shrank this guard by one action rather than
         # failing.
         "actions": (
-            "#wl-tab-overview",
+            "#wl-tab-activity",
             "#wc-empty-create-source",
             "#wc-open-watchlists",
             "#wc-attach-to-console",
@@ -2855,7 +2855,7 @@ COMPACT_DESTINATION_CONTRACTS = {
         # `#nav-overview` retired with the left-rail navigator -- see the
         # note on the same key in SOURCE_PREP_WORKBENCHES above.
         "actions": (
-            "#wl-tab-overview",
+            "#wl-tab-activity",
             "#wc-empty-create-source",
             "#wc-open-watchlists",
             "#watchlists-follow-in-console",

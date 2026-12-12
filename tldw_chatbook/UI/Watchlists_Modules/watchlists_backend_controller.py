@@ -514,6 +514,15 @@ class WatchlistsBackendController:
         )
         return [int(item_id) for item_id in list(result or [])]
 
+    async def restore_ignored_item(self, *, runtime_backend: str, item_id: Any) -> bool:
+        """Restore an ignored article through the authorized local service."""
+        return await self._maybe_await(
+            self.scope_service.restore_ignored_item(
+                runtime_backend=self._normalize_backend(runtime_backend),
+                item_id=item_id,
+            )
+        )
+
     async def restore_items_new(
         self, *, runtime_backend: str | None = None, item_ids: list[Any]
     ) -> int:

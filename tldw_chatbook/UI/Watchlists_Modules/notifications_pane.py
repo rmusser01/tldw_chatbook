@@ -25,6 +25,14 @@ class NotificationSelected(Message):
         super().__init__()
 
 
+class OpenNotificationEvidence(Message):
+    """Inspect the exact local target without navigating away from the inbox."""
+
+    def __init__(self, row: dict[str, Any]) -> None:
+        self.row = dict(row)
+        super().__init__()
+
+
 class RefreshNotificationsRequested(Message):
     """Posted when the user requests an inbox refresh."""
 
@@ -66,6 +74,12 @@ class NotificationsPane(RecomposeCaptureGuard, Vertical):
             id="notifications-local-ownership",
         )
         with Horizontal(id="notifications-toolbar", classes="destination-filter-strip"):
+            yield Button(
+                "Open evidence",
+                id="notifications-open-evidence",
+                disabled=self.selected_notification is None,
+                compact=True,
+            )
             yield Button(
                 "Refresh",
                 id="notifications-refresh-button",
@@ -202,7 +216,9 @@ class NotificationsPane(RecomposeCaptureGuard, Vertical):
     def on_button_pressed(self, event: Button.Pressed) -> None:
         button_id = str(event.button.id)
         selected = self.selected_notification
-        if button_id == "notifications-refresh-button":
+        if button_id == "notifications-open-evidence" and selected:
+            self.post_message(OpenNotificationEvidence(selected))
+        elif button_id == "notifications-refresh-button":
             self.post_message(RefreshNotificationsRequested())
         elif button_id == "notifications-mark-read-button" and selected:
             notification_id = selected.get("id")

@@ -23,6 +23,32 @@ def db(tmp_path: Path):
         owner.close()
 
 
+def test_mark_read_matches_frozen_search_arrivals_and_starred_scope(db):
+    source = _source(db, "field")
+    stale = _item(db, source, "ice-old", flagged=True, created="2025-01-01")
+    late = _item(db, source, "ice-late", flagged=True, published="2023-01-01")
+    unrelated = _item(db, source, "water", flagged=True)
+    plain = _item(db, source, "ice-plain")
+    scope = dict(search="ice", is_flagged=True, arrived_since="2026-01-01")
+    page = db.get_reader_items_page(**scope)
+    assert page.snapshot_count == 1
+    assert page.snapshot_unread == 1
+    arrived = _item(db, source, "ice-new", flagged=True)
+    boundary = page.snapshot_max_item_id
+    assert db.count_reader_item_arrivals(snapshot_max_item_id=boundary, **scope) == 1
+    assert db.mark_all_read(snapshot_max_item_id=boundary, **scope) == [late]
+    assert db.mark_all_read(snapshot_max_item_id=boundary, **scope) == []
+    for item_id in stale, unrelated, plain, arrived:
+        assert db.get_item_status(item_id) == "new"
+    db.mark_item_status(late, "ignored")
+    assert db.restore_items_new([late]) == 0
+    assert db.restore_ignored_item(late)
+    assert db.get_item_status(late) == "new"
+    db.mark_item_status(late, "ingested")
+    assert not db.restore_ignored_item(late)
+    assert db.get_item_status(late) == "ingested"
+
+
 def _source(db: SubscriptionsDB, name: str) -> int:
     return db.add_subscription(name=name, type="rss", source=f"https://{name}.test")
 
@@ -168,7 +194,7 @@ def test_reader_first_page_metadata_and_rows_share_one_wal_read_snapshot(
 
         def writer() -> None:
             try:
-                writer_db.conn
+                _ = writer_db.conn
                 writer_ready.set()
                 assert high_water_seen.wait(1), "reader never captured a high-water"
                 with writer_db.transaction() as connection:

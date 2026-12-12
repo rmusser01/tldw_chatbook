@@ -9,7 +9,6 @@ in-place row repaints, open-item pinning).
 from __future__ import annotations
 
 from datetime import datetime, timedelta
-from pathlib import Path
 
 import pytest
 from rich.text import Text
@@ -143,6 +142,21 @@ def _header_texts(pane: ArticleListPane) -> list[str]:
     return [str(node.render()) for node in list_view.children if node.disabled]
 
 
+async def test_mixed_width_headline_is_bounded_only_in_the_list():
+    from rich.cells import cell_len
+
+    app = ArticleListHarness()
+    async with app.run_test(size=(120, 40)) as pilot:
+        pane = app.query_one(ArticleListPane)
+        title = "Field report 19998 " + "東京 🌎 coastal flooding " * 8
+        pane.items = [_item(1, title=title)]
+        await pilot.pause()
+        headline = pane.query_one(".article-row").render().plain.splitlines()[1]
+        assert headline.startswith("Field report 19998") and headline.endswith("…")
+        assert cell_len(headline) <= 40
+        assert pane.items[0]["title"] == title
+
+
 async def test_unread_row_is_bold_with_dot_and_read_row_is_plain():
     app = ArticleListHarness()
     async with app.run_test(size=(120, 40)) as pilot:
@@ -159,6 +173,8 @@ async def test_unread_row_is_bold_with_dot_and_read_row_is_plain():
 
         assert isinstance(unread_renderable, Text)
         assert pane._UNREAD_DOT in str(unread_renderable)
+        assert "Unread" in str(unread_renderable)
+        assert "Read" in str(read_renderable)
         bold_spans = [
             str(unread_renderable)[span.start : span.end]
             for span in unread_renderable.spans
@@ -745,7 +761,7 @@ async def test_space_posts_next_unread_requested():
         assert any(m[0] == "next_unread_requested" for m in app.captured_messages)
 
 
-async def test_unread_filter_with_nothing_unread_says_all_caught_up():
+async def test_unread_filter_with_nothing_unread_limits_claim_to_current_page():
     app = ArticleListHarness()
     async with app.run_test(size=(120, 40)) as pilot:
         pane = app.query_one(ArticleListPane)
@@ -755,7 +771,7 @@ async def test_unread_filter_with_nothing_unread_says_all_caught_up():
         await pilot.pause()
 
         assert pane.query_one("#items-empty-state", Static)
-        assert "caught up" in str(
+        assert "No unread articles on this page" in str(
             pane.query_one("#items-empty-state", Static).renderable
         )
 

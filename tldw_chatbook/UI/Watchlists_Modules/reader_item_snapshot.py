@@ -129,6 +129,7 @@ class ReaderItemSnapshot:
     has_more: bool
     pending_items: tuple[Mapping[str, Any], ...] = ()
     pending_arrivals: int = 0
+    snapshot_unread: int | None = None
 
     @classmethod
     def start(
@@ -153,6 +154,7 @@ class ReaderItemSnapshot:
             query=query,
             watermark=page.snapshot_max_item_id,
             snapshot_count=page.snapshot_count,
+            snapshot_unread=page.snapshot_unread,
             pages=(_frozen_rows(items),),
             seen_ids=seen,
             cursor=page.next_cursor,
@@ -219,6 +221,7 @@ class ReaderItemSnapshot:
         return replace(
             self,
             snapshot_count=sum(len(page) for page in self.pages),
+            snapshot_unread=None,
             cursor=None,
             has_more=False,
             pending_items=(),

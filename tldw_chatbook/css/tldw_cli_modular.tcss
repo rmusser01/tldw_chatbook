@@ -16819,21 +16819,13 @@ CodingWindow {
     outline: none;
 }
 
+BriefingPresetModal,
+KeptBriefingsModal,
+SnapshotViewModal,
+SourceSettingsDialog,
 WatchlistNameDialog,
 WatchlistSourcePickerDialog,
 WatchlistPickerDialog {
-    align: center middle;
-}
-
-BriefingPresetModal {
-    align: center middle;
-}
-
-KeptBriefingsModal {
-    align: center middle;
-}
-
-SnapshotViewModal {
     align: center middle;
 }
 

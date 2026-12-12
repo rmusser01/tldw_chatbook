@@ -151,6 +151,10 @@ class GenerateBriefingRequested(Message):
     """
 
 
+class ReviewBriefingInputs(Message):
+    """Compare the next selection with the highlighted briefing's inputs."""
+
+
 class RefreshBriefingsRequested(Message):
     """Posted when the user asks to re-read the briefing list."""
 
@@ -794,6 +798,9 @@ class ArtifactsPane(RecomposeCaptureGuard, Vertical):
     #: app default) -- screen-supplied via `WatchlistsCollectionsScreen.
     #: _briefing_provider_display`, so it stays visible BEFORE the user
     #: presses Generate, not just after in the finished row's `model_used`.
+    MISSING_PROVIDER = (
+        "No saved provider/model. Configure one in Settings before generating."
+    )
     default_provider_display = reactive("", recompose=True)
     #: The watchlist's stored `briefing_selection_mode` (spec #2 phase 2a,
     #: Task 4). Defaults to the same fallback `briefing_service.
@@ -1235,9 +1242,12 @@ class ArtifactsPane(RecomposeCaptureGuard, Vertical):
             or "Briefings are written on this device from the local watchlist store."
         )
         if self.can_generate and self.default_provider_display:
-            scope_text = (
-                f"{scope_text} Generate will use {self.default_provider_display}."
-            )
+            if self.default_provider_display == self.MISSING_PROVIDER:
+                scope_text = f"{scope_text} {self.MISSING_PROVIDER}"
+            else:
+                scope_text = (
+                    f"{scope_text} Generate will use {self.default_provider_display}."
+                )
         yield Static(
             Text(
                 self.automation_receipt
@@ -1275,6 +1285,30 @@ class ArtifactsPane(RecomposeCaptureGuard, Vertical):
                     else "Select a watchlist in the rail to brief it."
                 ),
             )
+            if self.can_generate:
+                yield Button(
+                    "Inputs",
+                    id="artifacts-inputs",
+                    compact=True,
+                    tooltip="Preview next inputs and inspect saved sources and citations.",
+                )
+                if (
+                    not self.briefing_schedules_enabled
+                    and self.briefing_cadence_seconds
+                ):
+                    yield Button(
+                        "Turn off",
+                        id="artifacts-off",
+                        compact=True,
+                        tooltip="Clear this Watchlist's stored cadence.",
+                    )
+            if self.can_generate and not self.briefing_schedules_enabled:
+                yield Button(
+                    "Settings",
+                    id="artifacts-schedule-settings",
+                    compact=True,
+                    tooltip="Open Settings → Schedules to review the app-wide gate.",
+                )
             yield Button(
                 "Refresh",
                 id="artifacts-refresh-button",
@@ -1329,14 +1363,8 @@ class ArtifactsPane(RecomposeCaptureGuard, Vertical):
                 # see `cadence_scope_phrase`'s own AC #1 note for the scope
                 # label's half of the same fix.
                 #
-                # Whole-branch review (`chore/briefings-residuals-1810-
-                # 1812`), Minor 4: the Select stays disabled ON PURPOSE --
-                # its "Off" option is unreachable too, so a stored cadence
-                # cannot be cleared from the UI while the flag is off. That
-                # is deliberate (a stored value is never silently cleared),
-                # but the disabled tooltip must say so plainly: a stored
-                # cadence is not merely inert here, it SURVIVES and will
-                # resume firing the moment the flag is turned back on.
+                # Keep scheduling disabled, but expose the separate opt-out
+                # above so enabling the gate cannot revive unwanted work.
                 schedules_disabled = not self.briefing_schedules_enabled
                 # TASK-2310: this is the Select the UAT flagged specifically
                 # -- "Off ▾" with no clue what is off. "Cadence" names the
@@ -1352,10 +1380,9 @@ class ArtifactsPane(RecomposeCaptureGuard, Vertical):
                     tooltip=(
                         "Scheduled briefings are turned off for this app "
                         "([scheduling] briefing_schedules_enabled is "
-                        "false); a stored cadence stays saved here and "
-                        "cannot be changed while this control is disabled "
-                        "-- it will resume firing as soon as scheduling is "
-                        "turned back on."
+                        "false). An interval stays saved and will resume firing "
+                        "when scheduling is turned back on. "
+                        "Use Turn off to remove a saved interval."
                         if schedules_disabled
                         else "How often this watchlist writes a new briefing "
                         "on its own, while the app is open. Off by default. "
@@ -1861,7 +1888,7 @@ class ArtifactsPane(RecomposeCaptureGuard, Vertical):
         if row is None:
             return
         cells = self._briefing_row_cells(row, style)
-        for column_key, cell in zip(self._briefings_column_keys, cells):
+        for column_key, cell in zip(self._briefings_column_keys, cells, strict=False):
             try:
                 table.update_cell(row_key, column_key, cell)
             except CellDoesNotExist:
@@ -1935,7 +1962,7 @@ class ArtifactsPane(RecomposeCaptureGuard, Vertical):
         if row is None:
             return
         cells = self._script_row_cells(row, style)
-        for column_key, cell in zip(self._scripts_column_keys, cells):
+        for column_key, cell in zip(self._scripts_column_keys, cells, strict=False):
             try:
                 table.update_cell(row_key, column_key, cell)
             except CellDoesNotExist:
@@ -2280,6 +2307,12 @@ class ArtifactsPane(RecomposeCaptureGuard, Vertical):
             self.post_message(InspectArtifactRecoveryRequested("runs"))
         elif button_id == "artifacts-generate-button":
             self.post_message(GenerateBriefingRequested())
+        elif button_id == "artifacts-inputs":
+            self.post_message(ReviewBriefingInputs())
+        elif button_id == "artifacts-schedule-settings":
+            return
+        elif button_id == "artifacts-off":
+            self.post_message(BriefingCadenceChanged(None))
         elif button_id == "artifacts-refresh-button":
             self.post_message(RefreshBriefingsRequested())
         elif button_id == "artifacts-export-button":

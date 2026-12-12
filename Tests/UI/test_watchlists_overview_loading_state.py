@@ -75,6 +75,8 @@ async def test_the_overview_shows_a_loading_state_while_the_request_is_in_flight
         # The default section is Read since task-2513; the Overview pane
         # lives behind its own tab now.
         await _wait_for_watchlists_tab(screen, pilot, "overview")
+        await pilot.click("#wl-tab-activity")
+        await pilot.pause()
         await pilot.click("#wl-tab-overview")
         await _wait_for_section_settlement(screen, pilot, "overview")
         overview = await _wait_for_overview_pane(screen, pilot)

@@ -3,6 +3,7 @@ from textual.app import App, ComposeResult
 
 from tldw_chatbook.UI.Watchlists_Modules.watchlists_tab_strip import (
     SECTIONS,
+    ActivityTabs,
     SectionSelected,
     WatchlistsTabStrip,
 )
@@ -16,6 +17,8 @@ class _StripApp(App):
 
     def compose(self) -> ComposeResult:
         yield WatchlistsTabStrip(active_section=self._active, id="wl-tabs")
+        if self._active in {"runs", "rules", "notifications", "overview"}:
+            yield ActivityTabs(self._active)
 
     def on_section_selected(self, message: SectionSelected) -> None:
         self.selected.append(message.section_id)
@@ -37,8 +40,8 @@ def test_read_is_the_first_section():
 
 
 @pytest.mark.asyncio
-async def test_every_section_has_a_tab():
-    app = _StripApp()
+async def test_every_section_has_a_tab_inside_activity():
+    app = _StripApp(active="runs")
     async with app.run_test():
         for section in (
             "items",
@@ -65,7 +68,9 @@ async def test_clicking_the_first_tab_posts_section_selected_for_items():
 async def test_clicking_a_tab_posts_section_selected():
     app = _StripApp()
     async with app.run_test() as pilot:
-        await pilot.click("#wl-tab-runs")
+        assert not app.query("#wl-tab-overview")
+        assert str(app.query_one("#wl-tab-artifacts").label) == "Briefings"
+        await pilot.click("#wl-tab-activity")
         await pilot.pause()
         assert app.selected == ["runs"]
 

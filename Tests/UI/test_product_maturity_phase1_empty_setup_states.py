@@ -228,7 +228,7 @@ async def test_clean_run_setup_and_runtime_blockers_expose_recovery_copy(
         (
             "watchlists_collections",
             "#wc-attach-to-console",
-            "Watchlists services unavailable; retry Watchlists later.",
+            "Source summary unavailable.",
             "wc-error",
         ),
     ],

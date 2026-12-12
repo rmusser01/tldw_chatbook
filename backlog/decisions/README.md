@@ -169,6 +169,7 @@ ADRs explain why significant architectural decisions were made. Backlog tasks, S
 | [ADR-356](356-native-phase-orchestration-runtime-ownership.md) | Accepted; implementation in progress | Rebuild PR3411 orchestration on native lifecycle owners, injected restrictions and supported recovery reconciliation, without Python implementation attestation. |
 
 | [ADR-366](366-tiered-development-and-release-ci.md) | Proposed; activation awaits live qualification | Bound development smoke with conservative broad fallback, immutable nightly regression and exact-candidate release gates on hosted runners. |
+| [ADR-402](402-watchlists-goal-navigation-and-safety.md) | Accepted | Group Watchlists by reader goals, preserve scoped writes and preview transfers. |
 
 ## Historical Decision Material
 

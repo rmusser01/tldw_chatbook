@@ -21,6 +21,50 @@ from .humane_time import humane_timestamp
 from .table_selection import highlight_is_user_driven, row_with_id
 
 
+def _rule_comparison(
+    run: dict[str, Any], rules: list[dict[str, Any]], kept: int, ratio: float
+) -> str:
+    """Describe loaded conditions against saved counts, never infer delivery."""
+    source = run.get("job_id") or run.get("source_id")
+    lines = []
+    for rule in rules:
+        owner = rule.get("job_id") or rule.get("source_id")
+        if rule.get("backend") != "local" or (
+            owner is not None and str(owner) != str(source)
+        ):
+            continue
+        name = strip_control_characters(str(rule.get("name") or "Unnamed")).split()
+        label = " ".join(name)[:60]
+        condition = rule.get("condition_type")
+        threshold = (rule.get("condition_value") or {}).get("threshold")
+        if not rule.get("enabled"):
+            lines.append(f"{label} · disabled")
+            continue
+        try:
+            if condition == "no_items":
+                formula, matches = "retained = 0", kept == 0
+            elif condition == "run_failed":
+                formula, matches = "status = failed", run.get("status") == "failed"
+            elif condition == "error_rate_above":
+                limit = 0.5 if threshold is None else float(threshold)
+                formula, matches = f"rate {ratio!r} > {limit!r}", ratio > limit
+            elif condition in {"items_below", "items_above"}:
+                below = condition == "items_below"
+                bound = (1 if below else 1000) if threshold is None else int(threshold)
+                formula = f"retained {'<' if below else '>'} {bound}"
+                matches = kept < bound if below else kept > bound
+            else:
+                continue
+        except (TypeError, ValueError, OverflowError):
+            lines.append(f"{label} · invalid threshold")
+            continue
+        outcome = "Match" if matches else "No match"
+        lines.append(f"{label} · {formula} · {outcome}")
+    if not lines:
+        return ""
+    return "\nLoaded rules now (not historical alerts)\n" + "\n".join(lines)
+
+
 class RunSelected(Message):
     """Posted when the user selects a run in the runs table."""
 
@@ -75,6 +119,7 @@ class RunsPane(RecomposeCaptureGuard, Vertical):
     #: `SourcesPane._SELECTED_ROW_STYLE` -- see that attribute's docstring.
     _SELECTED_ROW_STYLE = "reverse bold"
 
+    check_rules = reactive[list[dict[str, Any]]](list)
     runs = reactive[list[dict[str, Any]]](list, recompose=True)
     selected_run = reactive[dict[str, Any] | None](None)
     #: task-2306. Deliberately NOT `recompose=True`, unlike `runs`: both are
@@ -181,7 +226,7 @@ class RunsPane(RecomposeCaptureGuard, Vertical):
             # renders it as console markup; fixed failure recovery copy is
             # intentionally inert too.
             yield Static(
-                Text(self._stats_text(selected_run)),
+                Text(self._stats_text(selected_run, self.check_rules)),
                 id="runs-detail-stats",
             )
             yield Static("Items", classes="pane-title")
@@ -282,7 +327,9 @@ class RunsPane(RecomposeCaptureGuard, Vertical):
         return f"{source} · {suffix}"
 
     @staticmethod
-    def _stats_text(run: dict[str, Any] | None) -> str:
+    def _stats_text(
+        run: dict[str, Any] | None, rules: list[dict[str, Any]] | None = None
+    ) -> str:
         if not run:
             return "No run selected."
         # task-2305: the detail block names the run's source outright, and
@@ -355,6 +402,19 @@ class RunsPane(RecomposeCaptureGuard, Vertical):
             skipped = dispositions.get("skipped", 0)
             if skipped:
                 base += f" | {skipped} skipped (check already running)"
+        if run.get("backend") == "local" and run.get("status") not in {
+            "queued",
+            "running",
+        }:
+            found = run.get("found_count") or 0
+            kept = run.get("processed_count") or 0
+            ratio = 1 - kept / found if found else 0
+            base += (
+                f"\nRule inputs: {kept} retained of {found} found · "
+                f"error rate {ratio:.2%} (includes filtered items)"
+                + (" · 1 − retained/found" if found else " · zero found gives 0")
+                + _rule_comparison(run, rules or [], kept, ratio)
+            )
         recovery = project_watchlist_failure(
             run,
             failed=str(run.get("status") or "").lower()
@@ -492,11 +552,15 @@ class RunsPane(RecomposeCaptureGuard, Vertical):
         except Exception:
             return
 
+    def watch_check_rules(self) -> None:
+        if self.is_mounted:
+            self._update_detail_stats(self.selected_run)
+
     def _update_detail_stats(self, run: dict[str, Any] | None) -> None:
         """Repaint the run-detail stats block for `run`."""
         try:
             self.query_one("#runs-detail-stats", Static).update(
-                Text(self._stats_text(run))
+                Text(self._stats_text(run, self.check_rules))
             )
         except Exception:
             return
@@ -530,7 +594,7 @@ class RunsPane(RecomposeCaptureGuard, Vertical):
             if candidate is None:
                 continue
             cells = self._run_row_cells(candidate, highlighted)
-            for column_key, value in zip(column_keys, cells):
+            for column_key, value in zip(column_keys, cells, strict=False):
                 try:
                     table.update_cell(row_key, column_key, value, update_width=False)
                 except Exception:
@@ -715,7 +779,7 @@ class RunsPane(RecomposeCaptureGuard, Vertical):
         except Exception:
             return
         cells = self._run_row_cells(run, key == self._highlighted_run_key)
-        for column_key, value in zip(column_keys, cells):
+        for column_key, value in zip(column_keys, cells, strict=False):
             try:
                 table.update_cell(key, column_key, value, update_width=False)
             except Exception:

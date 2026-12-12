@@ -239,21 +239,24 @@ async def test_help_advertises_source_selection_keys_only_for_the_focused_table(
         pane.query_one("#sources-table", DataTable).focus()
         await pilot.pause()
         screen.action_show_help()
-        focused_copy = app_instance.notify.call_args.args[0]
-        assert "Space=toggle source" in focused_copy
-        assert "space=next-unread" not in focused_copy.casefold()
-        assert "Shift+Up/Down=range" in focused_copy
-        assert "v=visible" in focused_copy
-        assert "x=clear selected" in focused_copy
+        await pilot.pause()
+        focused_copy = host.screen.state.render_text()
+        assert "Space: Toggle highlighted source" in focused_copy
+        assert "Shift+Up/Down: Extend range" in focused_copy
+        assert "Toggle visible / clear all including hidden" in focused_copy
+        assert "Next unread" not in focused_copy
+        await pilot.press("escape")
+        assert host.focused.id == "sources-table"
 
-        app_instance.notify.reset_mock()
         pane.query_one("#sources-search-input").focus()
         await pilot.pause()
         screen.action_show_help()
-        typing_copy = app_instance.notify.call_args.args[0]
-        assert "Space=toggle source" not in typing_copy
-        assert "space=next-unread" in typing_copy.casefold()
-        assert "v=visible" not in typing_copy
+        await pilot.pause()
+        typing_copy = host.screen.state.render_text()
+        assert "Toggle highlighted source" not in typing_copy
+        assert "Next unread" not in typing_copy
+        assert "Toggle visible" not in typing_copy
+        await pilot.press("escape")
 
 
 @pytest.mark.asyncio

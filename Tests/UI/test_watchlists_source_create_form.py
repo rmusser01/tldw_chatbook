@@ -68,6 +68,7 @@ CREATE_FIELD_ORDER = [
     "sources-create-watchlist",
     "sources-create-tags",
     "sources-create-frequency",
+    "sources-create-check",
     "sources-create-submit",
     "sources-create-cancel",
 ]
@@ -86,6 +87,7 @@ URL_FAMILY_FIELD_ORDER = [
     "sources-create-tags",
     "sources-create-frequency",
     "sources-create-ignore-selectors",
+    "sources-create-check",
     "sources-create-submit",
     "sources-create-cancel",
 ]
@@ -112,6 +114,27 @@ def _watchlists_host():
     app = _build_test_app()
     app.watchlist_scope_service = StaticWatchlistsScopeService([])
     return _visual_destination_harness(app, "watchlists_collections")
+
+
+@pytest.mark.asyncio
+@pytest.mark.bootstrap_profile
+async def test_new_source_shortcut_from_read_opens_and_restores_focus():
+    host = _watchlists_host()
+    async with host.run_test(size=(120, 40)) as pilot:
+        async with asyncio.timeout(15):
+            while not host.app.screen.query("#wc-empty-create-source"):
+                await pilot.pause(0.05)
+        host.app.screen.query_one("#wc-empty-create-source").focus()
+        await pilot.pause()
+        assert host.app.focused.id == "wc-empty-create-source"
+        await pilot.press("n")
+        async with asyncio.timeout(15):
+            while getattr(host.app.focused, "id", None) != "sources-create-name":
+                await pilot.pause(0.1)
+        assert await pilot.click("#sources-create-cancel")
+        async with asyncio.timeout(15):
+            while getattr(host.app.focused, "id", None) != "wc-empty-create-source":
+                await pilot.pause(0.1)
 
 
 async def _settled_sources_pane(screen, pilot, timeout: float = 5.0) -> SourcesPane:
@@ -1095,7 +1118,7 @@ async def test_a_background_refresh_does_not_tear_down_an_open_create_form():
             (),
             0,
             True,
-            "Watchlists services unavailable; retry Watchlists later.",
+            "Source summary unavailable.",
             None,
         )
         screen._load_tree_data()

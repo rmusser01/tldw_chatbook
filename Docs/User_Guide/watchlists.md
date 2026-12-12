@@ -22,14 +22,23 @@ Watchlists, Settings, and Console project the same durable local records. A sour
 
 This workflow ends at briefing consumption. It does not send a briefing into a threat-hunting framework or create a hunt document.
 
-> 🚧 **This page is a stub.** The full write-up is planned; the sections
-> below cover orientation only. See the [guide index](index.md).
+## Read your first article
 
-## What this screen is for
+Open **Watchlists** with Ctrl+5. Press **n** or choose **New source**. Give the feed a name and URL. Leave RSS and Unassigned selected, then choose **Add and check** to contact that feed or **Create** to save without checking now. Check progress in **3 Runs**. Open **1 Read** and press Enter on a story. On a narrow screen, **Esc** or **Back** returns to the same list. **Scope** shows feeds and groups. **Details** shows the Inspector.
 
-Watchlists tracks monitored sources, their runs, alerts, and recovery. The
-header shows "Watchlists | Monitored sources, runs, alerts, recovery |
-Mixed | Local/Server". This screen was previously called "Subscriptions."
+**Activity** opens Runs and groups **4 Rules**, **5 Notifications** and **7 Overview**. **6 Briefings** is the former Artifacts section. Press **?** outside a text field for persistent shortcuts.
+
+The **>** marker shows which article has keyboard focus. **Enter** opens it. On a narrow terminal, **Escape** returns to the same row. If a refresh removes the open article, choose a new one. No neighboring article is opened automatically.
+
+Search with **/**. If nothing matches, choose **Clear search** to keep the current filter. **Retry summary** reloads the source list when articles arrive before the summary. Leave the field to use commands. **a** marks unread items in the committed result across pages. **u** reverses the latest batch in this session. **d** ignores an article. To recover it, select the Ignored filter, open the article and choose Restore in the list. The **Arrivals** filter starts with the last 30 days of receipt time, including older stories that reached you late. Enter a date in **YYYY-MM-DD** format to start at midnight UTC on that day. Submit a blank date to return to 30 days. The label shows the applied boundary. Stories remain in publication order.
+
+A star bookmarks a source-owned article. **Mark as ingested** changes status only. **Save note** previews an excerpt for a separate local Library note. **Console** stages an excerpt after confirmation. It does not send a message.
+
+Use **Edit row** to change the interval or pause a local source across its groups. Use a new source for a different address. Remove membership to retain a source. Deleting a source can delete its articles. Deleting a group retains its sources but can delete its working briefings, scripts and audio. Use **Keep** or export needed results beforehand.
+
+In **Activity → Runs**, compare the selected check with the current local rules. A match tells you how the rule evaluates against saved counts. Check **Notifications** for actual alerts. The error-rate calculation includes items filtered out before retention.
+
+In **Briefings**, **Inputs** shows the current preview and the articles selected and cited by the saved briefing. A later run can include new arrivals. A failed run leaves the coverage window open. **Settings** opens the app-wide scheduling control when it is off. Use **Turn off** to remove a stored interval while that control is off. The scheduler only runs while Chatbook is open.
 
 ## Getting there
 
@@ -149,7 +158,7 @@ machine, which is exactly the risky case. List only hosts you trust.
 
 ## Exporting briefings and podcast feeds
 
-The **Artifacts** section of a watchlist holds its briefings — text digests
+The **Briefings** section of a watchlist holds its briefings — text digests
 of what its sources did — along with any scripts cast from them and any
 audio synthesized from those scripts. **Generate briefing**, **Refresh**, and
 the generation/schedule controls stay in the primary workflow. Export, Keep,

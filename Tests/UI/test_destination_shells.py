@@ -1,13 +1,12 @@
 """Master shell destination wrapper tests."""
 
 import asyncio
-import inspect
 import logging
 import time
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import Mock
 
 import pytest
 from textual.app import ComposeResult
@@ -1383,12 +1382,14 @@ async def test_watchlists_collections_service_failure_uses_recovery_copy():
         await _wait_for_wc_snapshot(screen, pilot)
         button = screen.query_one("#wc-attach-to-console", Button)
 
-        assert (
-            "Watchlists services unavailable; retry Watchlists later."
-            in _visible_text(screen)
-        )
+        assert "Source summary unavailable." in _visible_text(screen)
         assert button.disabled is True
-        assert "Watchlists services are unavailable" in str(button.tooltip)
+        assert "Retry the source summary" in str(button.tooltip)
+        app.watchlist_scope_service = StaticWatchlistsScopeService([])
+        screen.query_one("#wl-retry-summary", Button).press()
+        await _wait_for_selector(screen, pilot, "#wc-empty-state")
+        assert not screen.query("#wc-service-error")
+        assert not screen.query("#wl-retry-summary")
 
 
 @pytest.mark.asyncio
@@ -1402,10 +1403,7 @@ async def test_watchlists_collections_loading_times_out_to_recovery_copy():
         await _wait_for_selector(screen, pilot, "#wc-service-error", timeout=3.0)
         button = screen.query_one("#wc-attach-to-console", Button)
 
-        assert (
-            "Watchlists services unavailable; retry Watchlists later."
-            in _visible_text(screen)
-        )
+        assert "Source summary unavailable." in _visible_text(screen)
         assert button.disabled is True
 
 
@@ -1424,7 +1422,7 @@ async def test_watchlists_collections_initial_load_uses_distinct_loading_copy(
 
         text = _visible_text(screen)
         assert "Loading local Watchlists snapshot..." in text
-        assert "Watchlists services unavailable; retry Watchlists later." not in text
+        assert "Source summary unavailable." not in text
 
 
 @pytest.mark.asyncio
