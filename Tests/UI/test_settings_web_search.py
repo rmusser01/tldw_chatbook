@@ -374,3 +374,27 @@ async def test_still_encrypted_saved_key_reads_as_not_configured(request, setup)
         assert screen.query_one("#web-search-test", Button).disabled
         assert blocker in _static_text(screen.query_one("#web-search-setup"))
         assert blocker in _static_text(screen.query_one("#web-search-default-status"))
+
+
+@pytest.mark.asyncio
+@private_profile_test
+async def test_staged_change_to_a_still_encrypted_key_drops_the_re_enter_hint(
+    request, setup
+):
+    # Review r1 (F5): once Replace or Clear is staged, "— re-enter or clear
+    # it." told the user to do what they had just done.
+    model, path = setup
+    raw = tomllib.loads(path.read_text())
+    raw["SearchEngines"] = {"serper_search_api_key": "enc:fake-stranded-ciphertext"}
+    path.write_text(toml.dumps(raw), encoding="utf-8")
+    model.revert()
+    field = catalog.BACKENDS["serper"].fields[0]
+
+    model.edit("serper_search_api_key", "replacement-key")
+    assert model.field_status(field) == (
+        "Replacement staged. Saved API key is still encrypted."
+    )
+    model.clear("serper_search_api_key")
+    assert model.field_status(field) == (
+        "Local value will be cleared. Saved API key is still encrypted."
+    )
