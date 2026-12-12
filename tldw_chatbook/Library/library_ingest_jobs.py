@@ -60,7 +60,7 @@ from copy import deepcopy
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from enum import Enum
-from typing import Any, Callable, Iterable, Iterator, Protocol
+from typing import Any, Callable, Collection, Iterable, Iterator, Protocol
 from urllib.parse import urlsplit, urlunsplit
 
 from loguru import logger
@@ -73,6 +73,7 @@ from tldw_chatbook.STT.persistence import (
     dump_failed_transcription_attempt,
     load_failed_transcription_attempt,
 )
+from tldw_chatbook.Utils.timestamps import utc_now_iso
 
 # The default chunk size (in words) used whenever a caller doesn't supply
 # one -- the lowest-level pure module in the Library ingest stack, so
@@ -531,6 +532,57 @@ def count_duplicate_done_jobs(jobs: "Iterable[LibraryIngestJob]") -> int:
     )
 
 
+#: TASK-34000.33 (L-30b): what a batch-cancelled job's row says about it.
+INGEST_BATCH_CANCELLED_REASON = "Cancelled before it started."
+
+
+def is_cancellable_queued_member(job: LibraryIngestJob, batch_id: str | None) -> bool:
+    """True for a job "Cancel remaining" may stop: queued, local, in ``batch_id``.
+
+    Running jobs finish (nothing is left half-written), finished ones keep
+    their outcome, and held Research operations and server jobs belong to
+    their own owners.
+    """
+    return (
+        batch_id is not None
+        and job.batch_id == batch_id
+        and job.state is IngestJobState.QUEUED
+        and job.origin == "local"
+        and not job.superseded
+        and not job.dismissed
+        and not job.dispatch_held
+        and not job.research_source_operation_id
+    )
+
+
+def index_preparation_notifier(app: Any) -> Callable[[str | None], None]:
+    """Build the indexer-thread callback that shows ``app``'s preparation line.
+
+    TASK-34000.33 (L-33c). The RAG indexer runs on its own thread and the
+    registry is UI-thread only, so the line is marshalled through
+    ``app.call_from_thread``. With no running app loop (not started yet, or
+    shutting down) the line is dropped: the log records the download.
+
+    Args:
+        app: The running application (it owns ``library_ingest_jobs``).
+
+    Returns:
+        A callable taking the line, or ``None`` to clear it.
+    """
+
+    def notify(line: str | None) -> None:
+        registry = getattr(app, "library_ingest_jobs", None)
+        set_line = getattr(registry, "set_index_preparation", None)
+        if not callable(set_line):
+            return
+        try:
+            app.call_from_thread(set_line, line)
+        except Exception as exc:
+            logger.debug(f"Index preparation line not shown: {type(exc).__name__}")
+
+    return notify
+
+
 class LibraryIngestJobRegistry:
     """In-memory, UI-thread-only registry for Library ingest jobs.
 
@@ -553,6 +605,11 @@ class LibraryIngestJobRegistry:
         # default so a registry with no ``attach_store`` call stays 100%
         # pure/in-memory -- every pre-existing test's behavior is unchanged.
         self._store: IngestJobStore | None = None
+        # TASK-34000.33 (L-33c): the queue's "Preparing search index" line --
+        # queue state, not a job (the import is DONE when indexing starts),
+        # and never persisted.
+        self._index_preparation: str = ""
+        self._notifying_preparation_only = False
 
     # -- id allocation -----------------------------------------------------
 
@@ -684,6 +741,36 @@ class LibraryIngestJobRegistry:
         for job in live:
             self._persist(job)
         self._notify_listeners()
+
+    @property
+    def index_preparation(self) -> str:
+        """The current search-index preparation line, ``""`` when none."""
+        return self._index_preparation
+
+    @property
+    def notifying_preparation_only(self) -> bool:
+        """True while listeners run for a preparation-line change alone.
+
+        A listener that reacts to QUEUE changes (the "Clear finished"
+        two-press disarm) skips this one; nothing about any job changed.
+        """
+        return self._notifying_preparation_only
+
+    def set_index_preparation(self, line: str | None) -> None:
+        """Show (or clear, with ``None``) the search-index preparation line.
+
+        UI-thread only, like every mutator; the indexer's thread reaches it
+        through ``index_preparation_notifier``. A no-op change notifies nobody.
+        """
+        value = (line or "").strip()
+        if value == self._index_preparation:
+            return
+        self._index_preparation = value
+        self._notifying_preparation_only = True
+        try:
+            self._notify_listeners()
+        finally:
+            self._notifying_preparation_only = False
 
     # -- listeners -----------------------------------------------------
 
@@ -1348,6 +1435,55 @@ class LibraryIngestJobRegistry:
             self._persist(updated)
         self._notify_listeners()
         return _copy_job(updated)
+
+    def cancel_queued_batch(
+        self,
+        batch_id: str,
+        *,
+        reason: str = INGEST_BATCH_CANCELLED_REASON,
+        dispatching: Collection[str] = (),
+    ) -> int:
+        """Cancel the files of a local batch that have not started.
+
+        TASK-34000.33 (L-30b): "Cancel remaining (N)" on a batch header.
+        Only ``is_cancellable_queued_member`` jobs change; ``next_queued`` and
+        ``mark_parsing`` then pass them by. One listener notification for the
+        whole batch. UI-thread only, like every mutator.
+
+        Args:
+            batch_id: The batch whose waiting files to cancel.
+            reason: Stored in each cancelled job's ``error`` (its row shows it).
+            dispatching: Job ids a dispatcher has already handed off although
+                their rows still read ``QUEUED`` (a local transcription's
+                executor hand-off). They have started, so they are left to
+                run like a parsing file: cancelling one would orphan its
+                transcription and let a late dispatch failure overwrite the
+                cancel.
+
+        Returns:
+            How many jobs were cancelled; ``0`` changes and notifies nothing.
+        """
+        finished_at = time.monotonic()
+        finished_at_wall = utc_now_iso()
+        cancelled = 0
+        for index, current in enumerate(self._jobs):
+            if current.job_id in dispatching or not is_cancellable_queued_member(
+                current, batch_id
+            ):
+                continue
+            updated = replace(
+                current,
+                state=IngestJobState.CANCELLED,
+                error=reason,
+                finished_at=finished_at,
+                finished_at_wall=finished_at_wall,
+            )
+            self._jobs[index] = updated
+            self._persist(updated)
+            cancelled += 1
+        if cancelled:
+            self._notify_listeners()
+        return cancelled
 
     def mark_skipped(
         self,

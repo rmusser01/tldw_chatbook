@@ -467,15 +467,22 @@ from ...Library.library_ingest_jobs import (
     normalize_active_ingest_source,
 )
 from ...Library.library_ingest_state import (
+    INGEST_CANCEL_BATCH_ID_PREFIX,
     INGEST_UNAVAILABLE_COPY,
     IngestOutcomeGroup,
     LibraryIngestCanvasState,
     LibraryIngestFormState,
     build_ingest_forecast,
+    folder_import_count,
+    folder_verdict_unchanged,
+    forecast_import_is_ceiling,
     format_ingest_progress_line,
     group_ingest_queue_rows,
+    ingest_enter_hint,
+    ingest_gate_shut_by_the_precheck,
+    ingest_precheck_is_current,
     ingest_progress_action_signature,
-    library_ingest_retry_available,
+    ingest_verdict_is_path_problem,
     library_ingest_retry_label,
     parse_keywords,
 )
@@ -486,7 +493,9 @@ from ...Widgets.Library import (
     LibraryIngestQueuePanel,
 )
 from ...Widgets.Library.library_ingest_canvas import (
+    LibraryIngestPreflightSummary,
     build_type_group_title,
+    ingest_summary_lines,
 )
 from .canvas_sync import _sync_library_canvas
 from .library_ingest_state import LibraryIngestState
@@ -732,6 +741,24 @@ class LibraryIngestController:
     def register_footer_shortcuts(self) -> Any:
         return self._screen.register_footer_shortcuts
 
+    #: The state ``_resync_library_ingest_footer`` already built, lent to the
+    #: Import set while the screen's footer pipeline asks for it.
+    _footer_state_hint: Any = None
+
+    #: A rail re-read held back while an Import batch runs (structural fix).
+    _library_ingest_snapshot_owed: bool = False
+
+    @property
+    def _library_footer_shortcuts(self) -> Any:
+        """The screen's whole footer pipeline (TASK-34000.33 L-30b live fix).
+
+        The one ``_register_footer_shortcuts`` registers: the Notes
+        dispatcher, then the route's set with its typing-field form. Read
+        live off the screen like the services above; ``library_screen.py``
+        is frozen for this change, so it is not a constructor dependency.
+        """
+        return self._screen._library_notes_footer_shortcuts
+
     @property
     def run_worker(self) -> Any:
         return self._screen.run_worker
@@ -962,11 +989,43 @@ class LibraryIngestController:
             **kwargs: Forwarded unchanged.
 
         Returns:
-            Whatever the screen's repaint returns.
+            Whatever the screen's repaint returns; ``None`` when skipped.
         """
         result = self._update_library_ingest_dynamic_regions_fn(*args, **kwargs)
         self._resync_library_ingest_footer()
         return result
+
+    def _paint_library_ingest_tick(self) -> None:
+        """Paint one registry tick, in place (TASK-34000.33 structural fix).
+
+        Owner ruling 2026-12-10: a progress tick updates only the queue rows
+        in place. It never rebuilds the canvas (no screen fallback), never
+        runs the entry reconcile, and writes neither focus nor scroll. Each
+        canvas takes the new state -- one still composing builds its queue
+        from it -- and its queue panel reconciles its rows by job id. The
+        controls the registry decides outside the queue (Retry this batch,
+        the Start gate) update in place; the pre-flight summary is form
+        state and repaints only if its lines changed. The footer
+        re-registers only when its set of actions changed.
+        """
+        state = self._build_library_ingest_state()
+        for canvas in self.query(LibraryIngestCanvas):
+            previous = canvas.state
+            canvas.state = state
+            for queue in canvas.query(LibraryIngestQueuePanel):
+                queue.state = state
+                queue.refresh(recompose=True)
+            if ingest_summary_lines(previous) != ingest_summary_lines(state):
+                for summary in canvas.query(LibraryIngestPreflightSummary):
+                    summary.state = state
+                    summary.refresh(recompose=True)
+            for retry_last in canvas.query("#library-ingest-retry-last"):
+                retry_last.display = state.show_retry_last
+                label = library_ingest_retry_label(state.retry_confirm_armed)
+                if str(retry_last.label) != str(label):
+                    retry_last.label = label
+        self._update_library_ingest_gate(state)
+        self._resync_library_ingest_footer(state)
 
     @property
     def _update_library_ingest_gate(self) -> Any:
@@ -974,41 +1033,44 @@ class LibraryIngestController:
 
     # -- moved cluster methods (56), byte-for-byte, original file order ---
     def _library_ingest_shortcuts_for_current_state(
-        self,
+        self, state: Any = None
     ) -> tuple[tuple[str, str], ...]:
-        """Return prioritized Ingest hints, including Retry only when live."""
+        """Return prioritized Ingest hints, including Retry only when live.
+
+        TASK-34000.33 (L-30a): the Enter chip names what THIS press does for
+        the field's current text, from the SAME predicates a submit obeys
+        (``_library_ingest_preflight_is_current``,
+        ``_library_ingest_gate_is_shut_by_the_precheck``), and is left out
+        when Enter has nothing to do. ``state`` lets a caller that has just
+        built the canvas state skip a second build; Retry reads the state's
+        ``show_retry_last`` (the same ``library_ingest_retry_available``
+        answer) instead of copying the job list on every keystroke.
+        """
         shortcuts = list(self.LIBRARY_INGEST_SHORTCUTS)
-        # task-32364 AC#3: the first Enter validates the path and the second
-        # runs the queue; one label for two different actions taught the
-        # wrong thing at exactly the moment the user commits. The gate this
-        # reads is the SAME one Enter itself obeys
-        # (``handle_library_ingest_path_submitted``), so the footer can
-        # never promise an import the keypress will decline.
-        state_fn = getattr(self, "_build_library_ingest_state", None)
-        start_enabled = bool(
-            getattr(state_fn(), "start_enabled", False) if callable(state_fn) else False
-        )
-        shortcuts[0] = (
-            "enter",
-            "start import" if start_enabled else "check this path",
+        if state is None:
+            state = self._footer_state_hint or self._build_library_ingest_state()
+        form = self._library_ingest_form
+        enter = ingest_enter_hint(
+            path=form.path,
+            precheck_current=self._library_ingest_preflight_is_current(),
+            rechecks=ingest_verdict_is_path_problem(form)
+            or self._library_ingest_gate_is_shut_by_the_precheck(state),
+            start_enabled=state.start_enabled,
+            source_is_folder=bool(getattr(form.preflight, "source_is_folder", False)),
+            import_count=folder_import_count(state.forecast, form.preflight),
+            import_is_ceiling=forecast_import_is_ceiling(state.forecast),
         )
         if getattr(self, "_library_ingest_start_consent", None) is not None:
             shortcuts[1] = ("esc", "cancel")
-        registry = getattr(
-            getattr(self, "app_instance", None), "library_ingest_jobs", None
-        )
-        jobs_fn = getattr(registry, "jobs", None)
-        jobs = jobs_fn() if callable(jobs_fn) else ()
-        if library_ingest_retry_available(
-            jobs,
-            last_submission_available=(
-                getattr(self, "_library_ingest_last_submission", None) is not None
-            ),
-        ):
+        if state.show_retry_last:
             shortcuts.insert(2, ("r", "retry"))
+        if enter is None:
+            shortcuts.pop(0)
+        else:
+            shortcuts[0] = ("enter", enter)
         return tuple(shortcuts)
 
-    def _resync_library_ingest_footer(self) -> None:
+    def _resync_library_ingest_footer(self, state: Any = None) -> None:
         """Re-register the Ingest footer when its state-derived set changed.
 
         task-32364 AC#3 (fix round 1): every other entry in this set turns on
@@ -1028,6 +1090,8 @@ class LibraryIngestController:
         has to remember it.
 
         Deduped on the registration tuple, so an unchanged set costs nothing.
+        TASK-34000.33: also called on every path keystroke, with the state
+        that keystroke just built.
         """
         if self._library_selected_row_id != LIBRARY_ROW_INGEST_MEDIA:
             return
@@ -1040,7 +1104,16 @@ class LibraryIngestController:
             # previous step's action.
             self._library_ingest_suspended_activity = True
             return
-        shortcuts = self._library_ingest_shortcuts_for_current_state()
+        # TASK-34000.33 (L-30b live fix): through the screen's own footer
+        # pipeline, so a focused text field gets its typing form. The raw
+        # Import set advertised "/ search" and "r retry" while the path field
+        # had focus, and the field types both. The state already built for
+        # this keystroke or tick is reused for the Import set.
+        self._footer_state_hint = state
+        try:
+            shortcuts = self._library_footer_shortcuts()
+        finally:
+            self._footer_state_hint = None
         registration = ("library", tuple(shortcuts))
         if self._footer_shortcut_registration != registration:
             self.register_footer_shortcuts(source="library", shortcuts=shortcuts)
@@ -1217,13 +1290,15 @@ class LibraryIngestController:
             if self._library_screen_suspended:
                 self._library_ingest_suspended_activity = True
             else:
-                self._update_library_ingest_dynamic_regions()
+                self._paint_library_ingest_tick()
         registry = self._library_ingest_registry()
         counts_fn = getattr(registry, "counts", None)
         counts = counts_fn() if callable(counts_fn) else {}
         # (task-2015) Any registry mutation disarms a pending two-press
         # "Clear finished": the queue the user armed against just changed.
-        self._library_ingest_clear_finished_armed = False
+        # TASK-34000.33: the search-index line is not a queue change.
+        if not getattr(registry, "notifying_preparation_only", False):
+            self._library_ingest_clear_finished_armed = False
         # (task-2015) Batch-settle toast: when the active-job count crosses
         # 0 -> N a baseline of (done, failed) is captured; on N -> 0 one
         # summary toast reports the deltas -- the only above-the-fold
@@ -1238,6 +1313,7 @@ class LibraryIngestController:
         done_now = counts.get("done", 0)
         failed_now = counts.get("failed", 0)
         skipped_now = counts.get("skipped", 0)
+        cancelled_now = counts.get("cancelled", 0)
         # (task-2041) A dedup match reaches DONE without importing anything;
         # counting it as "imported" made the toast contradict the row copy.
         # Matches are recognised by the writer's progress-message prefix
@@ -1258,12 +1334,14 @@ class LibraryIngestController:
             baseline_failed,
             baseline_matched,
             baseline_skipped,
+            baseline_cancelled,
         ) = self._library_ingest_batch_baseline
         if (
             done_now < baseline_done
             or failed_now < baseline_failed
             or matched_now < baseline_matched
             or skipped_now < baseline_skipped
+            or cancelled_now < baseline_cancelled
         ):
             # (task-2015 review) Clear/dismiss mid-batch shrinks DONE/FAILED
             # below the baseline; without re-anchoring, the settle deltas go
@@ -1273,11 +1351,13 @@ class LibraryIngestController:
             baseline_failed = min(baseline_failed, failed_now)
             baseline_matched = min(baseline_matched, matched_now)
             baseline_skipped = min(baseline_skipped, skipped_now)
+            baseline_cancelled = min(baseline_cancelled, cancelled_now)
             self._library_ingest_batch_baseline = (
                 baseline_done,
                 baseline_failed,
                 baseline_matched,
                 baseline_skipped,
+                baseline_cancelled,
             )
         if previous_active == 0 and active_count > 0:
             # (task-32054) ...unless a settle is still waiting to report.
@@ -1290,6 +1370,7 @@ class LibraryIngestController:
                     failed_now,
                     matched_now,
                     skipped_now,
+                    cancelled_now,
                 )
         elif previous_active > 0 and active_count == 0:
             # (task-32054) Report one turn of the event loop later: the
@@ -1306,7 +1387,25 @@ class LibraryIngestController:
             # multi-source DB work per completed job); resume's own
             # unconditional `_refresh_local_source_snapshot()` covers it.
             if grew and not self._library_screen_suspended:
-                self._refresh_local_source_snapshot()
+                # TASK-34000.33 (structural tick fix): while an Import batch
+                # runs, the rail's count waits for the batch to settle -- the
+                # snapshot re-read starts the entry reconcile, which takes
+                # focus off the Import form and back (live: every ~0.65 s,
+                # scrolling the canvas to the path field and dropping Tab to
+                # the rail).
+                if (
+                    self._library_selected_row_id == LIBRARY_ROW_INGEST_MEDIA
+                    and active_count > 0
+                ):
+                    self._library_ingest_snapshot_owed = True
+                else:
+                    self._library_ingest_snapshot_owed = False
+                    self._refresh_local_source_snapshot()
+        if (
+            active_count == 0
+            or self._library_selected_row_id != LIBRARY_ROW_INGEST_MEDIA
+        ):
+            self._pay_library_ingest_snapshot_if_owed()
         attention = self._library_landing_attention_action()
         if attention != self._library_landing_attention_signature:
             self._library_landing_attention_signature = attention
@@ -1315,6 +1414,69 @@ class LibraryIngestController:
                 and not self._library_screen_suspended
             ):
                 self._sync_library_landing_lifecycle_presentation()
+
+    #: The Import control focus belongs on, held while the form is busy.
+    _library_ingest_focus_owed: str | None = None
+
+    def _hold_library_ingest_focus_while_busy(self, previous: str | None) -> bool:
+        """Keep focus's place on a busy Import form instead of the rail.
+
+        TASK-34000.33 (PR #4085 CI; live r5 on a 300-file submit). After
+        Enter imports a folder, the readiness check walks it while the form
+        is busy (its controls disabled). A whole-screen recompose's restore
+        found the path field disabled and fell back to the first control in
+        the content -- the rail's collapse button -- which the next recompose
+        then restored, and from the rail Tab never reaches the Import form.
+        Instead the control is owed: nothing takes focus while the form is
+        busy, and the recompose that ends the busy state restores it.
+
+        Args:
+            previous: The identity the screen's recompose captured.
+
+        Returns:
+            True when the restore is held for the busy form.
+        """
+        screen = self._screen
+        focused = screen.focused
+        if previous is None or (focused is not None and focused.is_attached):
+            return False
+        try:
+            target = screen.query_one(previous)
+        except QueryError:
+            return False
+        if target.focusable:
+            self._library_ingest_focus_owed = None
+            return False
+        canvas = next(iter(screen.query(LibraryIngestCanvas)), None)
+        if (
+            canvas is None
+            or canvas not in target.ancestors
+            or not getattr(canvas, "external_busy", False)
+        ):
+            return False
+        self._library_ingest_focus_owed = previous
+        return True
+
+    def _library_ingest_focus_identity(self) -> str | None:
+        """The owed Import control, while nothing else has taken focus.
+
+        A newer focus choice drops it: the user's own move wins.
+        """
+        if self._library_ingest_focus_owed is not None and self._screen.focused is None:
+            return self._library_ingest_focus_owed
+        self._library_ingest_focus_owed = None
+        return None
+
+    def _pay_library_ingest_snapshot_if_owed(self) -> None:
+        """Run the rail re-read an Import batch held back, once.
+
+        Paid when the batch settles, and when the user leaves Import mid-batch
+        (TASK-34000.33 round 5, M3) -- a long single file may not make another
+        registry change for minutes, and the rail's counts waited for one.
+        """
+        if self._library_ingest_snapshot_owed and not self._library_screen_suspended:
+            self._library_ingest_snapshot_owed = False
+            self._refresh_local_source_snapshot()
 
     def _report_library_ingest_batch_settle(self) -> None:
         """Report ONE completion toast for a batch that has gone idle.
@@ -1351,14 +1513,18 @@ class LibraryIngestController:
             baseline_failed,
             baseline_matched,
             baseline_skipped,
+            baseline_cancelled,
         ) = self._library_ingest_batch_baseline
         matched = max(0, matched_now - baseline_matched)
         imported = (counts.get("done", 0) - baseline_done) - matched
         failed = counts.get("failed", 0) - baseline_failed
         skipped = max(0, counts.get("skipped", 0) - baseline_skipped)
+        cancelled = max(0, counts.get("cancelled", 0) - baseline_cancelled)
         parts = []
-        if imported > 0:
-            parts.append(f"{imported} imported")
+        # TASK-34000.33 (AC#5): once anything was cancelled the receipt
+        # states the imported count too, "0 imported" included.
+        if imported > 0 or cancelled > 0:
+            parts.append(f"{max(0, imported)} imported")
         if matched > 0:
             # (task-2837) The forecast says "will match"; the toast
             # answers in the same word.
@@ -1367,6 +1533,10 @@ class LibraryIngestController:
             parts.append(f"{failed} failed")
         if skipped > 0:
             parts.append(f"{skipped} skipped")
+        if cancelled > 0:
+            # TASK-34000.33 (L-30b): the receipt says what stopped as well
+            # as what landed.
+            parts.append(f"{cancelled} cancelled")
         if not parts:
             return
         notify = getattr(self.app_instance, "notify", None)
@@ -1415,7 +1585,7 @@ class LibraryIngestController:
         if ingest_progress_action_signature(before) != ingest_progress_action_signature(
             after
         ):
-            self._update_library_ingest_dynamic_regions()
+            self._paint_library_ingest_tick()
             return
         try:
             progress_widget = self.query_one(
@@ -1489,7 +1659,17 @@ class LibraryIngestController:
             widget = self.query_one(f"#{focused_id}")
         except (NoMatches, QueryError):
             return
-        widget.focus(scroll_visible=False)
+        try:
+            canvas = self.query_one(LibraryIngestCanvas)
+        except (NoMatches, QueryError):
+            canvas = None
+        if focused_id == "library-ingest-path" and canvas is not None:
+            # TASK-34000.33 (L-30b live fix r3): the screen restored either
+            # the top (the field was in view) or the user's own scroll (they
+            # had scrolled down to the queue); the canvas must not reveal it.
+            canvas.restore_focus_keeping_scroll(widget)
+        else:
+            widget.focus(scroll_visible=False)
         if cursor is not None and isinstance(widget, Input):
             widget.cursor_position = min(cursor, len(widget.value))
 
@@ -1694,7 +1874,11 @@ class LibraryIngestController:
             pass
         else:
             clear_button.display = bool(event.value.strip())
-        self._update_library_ingest_gate(self._build_library_ingest_state())
+        state = self._build_library_ingest_state()
+        self._update_library_ingest_gate(state)
+        # TASK-34000.33 (L-30a): the Enter chip follows every keystroke; it
+        # named the previous text's action until the debounced check landed.
+        self._resync_library_ingest_footer(state)
 
     @on(Input.Blurred, "#library-ingest-path")
     def handle_library_ingest_path_blurred(self, event: Input.Blurred) -> None:
@@ -2167,6 +2351,10 @@ class LibraryIngestController:
         """
         if generation != self._library_ingest_preflight_generation:
             return
+        form = self._library_ingest_form
+        # TASK-34000.33 fix round 1 (I1): the verdict this result replaces when
+        # it was for the same text -- the folder count a press was made on.
+        seen = form.preflight if form.preflight_path == path.strip() else None
         self._library_ingest_form.preflight = result
         self._library_ingest_form.preflight_checking = False
         self._library_ingest_form.preflight_path = path.strip()
@@ -2186,6 +2374,15 @@ class LibraryIngestController:
         if armed is None:
             return
         fire = armed == generation and self._library_ingest_submit_may_fire()
+        # Owner ruling 2026-12-03 (TASK-34000.33, folders two-step): a folder
+        # is never imported by the press -- Enter or Start -- that FIRST
+        # checked it; that press shows the file count and the next one
+        # imports. A click from the path field re-checks on blur, so that
+        # next press imports when the re-check finds the same folder (I1).
+        fire = fire and (
+            not getattr(result, "source_is_folder", False)
+            or folder_verdict_unchanged(seen, result)
+        )
         # One-shot either way: a press that no longer describes what is on
         # screen is dropped, never deferred (fix round 1, C1 rule 3).
         self._disarm_library_ingest_submit()
@@ -2434,23 +2631,20 @@ class LibraryIngestController:
         (TASK-34000.20 AC#3) ``start_enabled`` reads the STORED result and
         knows nothing about whether a check is running or which text the
         result was for; this is the one predicate a submit consults.
+        TASK-34000.33: the footer's Enter chip and the Start label use the
+        same test (``ingest_precheck_is_current``).
         """
-        form = self._library_ingest_form
-        return (
-            not form.preflight_checking
-            and form.preflight is not None
-            and form.preflight_path == form.path.strip()
-        )
+        return ingest_precheck_is_current(self._library_ingest_form)
 
     def _library_ingest_preflight_worker_is_live(self) -> bool:
         """True while a pre-check worker for this form is actually running."""
         worker = self._library_ingest_preflight_worker
         return worker is not None and not worker.is_finished
 
-    def _library_ingest_gate_is_shut_by_the_precheck(self) -> bool:
+    def _library_ingest_gate_is_shut_by_the_precheck(self, state: Any = None) -> bool:
         """True when Start is shut on what the pre-check FOUND in the selection.
 
-        (TASK-34000.20, P1-C final fix round I-B) The footer reads "enter
+        (TASK-34000.20, P1-C final fix round I-B) The footer read "enter
         check this path" for every shut gate, and the fix-round-1 re-check
         covered only ``path_invalid``: an empty folder that had since gained
         a file, an all-unsupported folder, a lone 0-byte file or a selection
@@ -2461,12 +2655,12 @@ class LibraryIngestController:
         check can lift. A gate shut for another reason -- a bad option
         value, a missing runtime, no registry or media DB, a consent waiting
         -- is left to the toast below: checking the path again cannot open it.
+
+        ``state``: a just-built canvas state (the footer's keystroke path
+        passes one); built here when omitted.
         """
-        state = self._build_library_ingest_state()
-        return (
-            state.selection_has_nothing_importable is True
-            and not state.start_enabled
-            and not state.unavailable_line
+        return ingest_gate_shut_by_the_precheck(
+            state if state is not None else self._build_library_ingest_state()
         )
 
     def _submit_library_ingest_form(self, *, from_armed: bool = False) -> None:
@@ -2502,11 +2696,7 @@ class LibraryIngestController:
             # Unchanged: the blank-path notice is ``_resolve_ingest_source``'s.
             self._resolve_ingest_source(raw_path)
             return
-        stale_path_problem = (
-            not from_armed
-            and form.preflight is not None
-            and getattr(form.preflight, "path_invalid", False)
-        )
+        stale_path_problem = not from_armed and ingest_verdict_is_path_problem(form)
         precheck_is_current = self._library_ingest_preflight_is_current()
         # (P1-C final fix round, I-B) ...and a press on a CURRENT verdict that
         # shut the gate for what the check found -- an empty folder, nothing
@@ -2526,8 +2716,8 @@ class LibraryIngestController:
             # The trigger bumps the generation BEFORE the arm reads it, so
             # the arm names the check that will land.
             # (fix round 1, I3) A press on a CURRENT "can't find that path"
-            # verdict re-checks too -- the footer promises "enter check this
-            # path", and the file may exist by now -- and the re-check's
+            # verdict re-checks too -- the footer promises "enter check again,
+            # then import", the file may exist by now -- and the re-check's
             # result decides. (fix round 1, C1 rule 5) The trigger is gated
             # on a LIVE worker, not on the flag, so a fenced check never
             # leaves Enter dead.
@@ -2747,6 +2937,13 @@ class LibraryIngestController:
             event: Button press event emitted by a row's "Cancel" action.
         """
         event.stop()
+        button_id = event.button.id or ""
+        if button_id.startswith(INGEST_CANCEL_BATCH_ID_PREFIX):
+            # TASK-34000.33 (L-30b): a local batch header's "Cancel remaining".
+            self._cancel_library_ingest_batch_remaining(
+                button_id[len(INGEST_CANCEL_BATCH_ID_PREFIX):]
+            )
+            return
         job_id = self._ingest_job_id_from_button(
             event.button.id, "library-ingest-cancel-"
         )
@@ -2776,6 +2973,21 @@ class LibraryIngestController:
             )
             return
         request_cancel(job.batch_id)
+
+    def _cancel_library_ingest_batch_remaining(self, batch_id: str) -> None:
+        """Cancel a local batch's files that have not started; keep the rest.
+
+        Files already parsing or writing finish and are kept, so nothing is
+        left half-written; the registry listener repaints the queue, and the
+        settle receipt counts what was cancelled. A transcription whose
+        executor hand-off is in flight still reads queued, but the app's
+        dispatch thread owns it (``_ingest_local_stt_jobs``), so it is left
+        to start like a parsing file.
+        """
+        cancel = getattr(self._library_ingest_registry(), "cancel_queued_batch", None)
+        if callable(cancel):
+            handed_off = getattr(self.app_instance, "_ingest_local_stt_jobs", None)
+            cancel(batch_id, dispatching=tuple(handed_off or ()))
 
     @on(Button.Pressed, ".library-ingest-force-stop")
     def handle_library_ingest_force_stop(self, event: Button.Pressed) -> None:

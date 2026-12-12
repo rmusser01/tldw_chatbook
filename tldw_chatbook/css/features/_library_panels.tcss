@@ -1789,9 +1789,16 @@
     margin: $ds-space-1 $ds-space-0 $ds-space-1 $ds-space-0;
 }
 
+/* TASK-34000.33 (round 5): the status lines above the batch headers stay
+   one line at narrow widths, so they never change height mid-batch and move
+   "Cancel remaining" under the pointer. Not the index-preparation line
+   (round 6): it names the model and its source, which must stay readable,
+   and it changes only when the download starts or ends. */
 #library-ingest-queue-counts {
     width: $ds-width-full;
-    height: auto;
+    height: $ds-size-1;
+    text-wrap: nowrap;
+    text-overflow: ellipsis;
     color: $ds-text-muted;
     margin: $ds-space-0 $ds-space-0 $ds-space-1 $ds-space-0;
 }
@@ -2968,13 +2975,25 @@ LibraryIngestCanvas .library-ingest-recent-path {
 }
 
 /* task-2221: per-submission batch group headers + the latest-batch tally
-   line that leads the queue section. */
-LibraryIngestCanvas .library-ingest-batch-header {
+   line that leads the queue section. TASK-34000.33 (L-30b live fix): the
+   header sits in a row with its "Cancel remaining" button, on the header's
+   first line, so a wrapping header never moves the button. */
+LibraryIngestCanvas .library-ingest-batch-header-row {
     height: auto;
-    text-style: bold;
     margin: $ds-space-1 $ds-space-0 $ds-space-0 $ds-space-0;
 }
-LibraryIngestCanvas #library-ingest-latest-batch {
+LibraryIngestCanvas .library-ingest-batch-header {
+    width: $ds-width-fill;
     height: auto;
+    text-style: bold;
+}
+LibraryIngestCanvas .library-ingest-batch-header-row Button {
+    margin: $ds-space-0 $ds-space-0 $ds-space-0 $ds-space-1;
+}
+LibraryIngestCanvas #library-ingest-latest-batch {
+    width: $ds-width-full;
+    height: $ds-size-1;
+    text-wrap: nowrap;
+    text-overflow: ellipsis;
     text-style: bold;
 }

@@ -33,6 +33,16 @@ from tldw_chatbook.Local_Ingestion.local_file_ingestion import (
     persist_parsed_media,
 )
 
+# parse_local_file_for_ingest reads the media-ingestion defaults (and the
+# chunker its [Chunking] table) through the guarded config loader; under the
+# per-test sandbox redirect that read fails closed with
+# RecoveryRequired("raw_source_selection_changed") before any assertion runs.
+# CI-shaped (TLDW_CONFIG_PATH unset, no test plugin) 79 of 89 nodes failed
+# that way, identically on dev 6d60c2b7b1 (TASK-34000.33 final review I-2c).
+# This file never re-selects a config, so it keeps the bootstrap profile
+# (Tests/conftest.py), as Tests/Local_Ingestion/test_html_article_text.py does.
+pytestmark = pytest.mark.bootstrap_profile
+
 
 # ---------------------------------------------------------------------------
 # Signature guards: the stubs below must only ever be called with keyword
@@ -226,11 +236,8 @@ class TestEncodingSelection:
         payload = parse_local_file_for_ingest(str(source), {"encoding": "latin-1"})
 
         assert "café société" in payload["content"]
-        # NOTE: the payload title is the file stem, not the <title> tag --
-        # pre-existing behavior (the branch's title-tag extraction only
-        # fires when no title was defaulted, and the stem default always
-        # runs first). Pinned here as-is; out of task-3301's scope.
-        assert payload["title"] == "latin1"
+        # TASK-34000.33 (L-20): with Title blank, the page's own <title>.
+        assert payload["title"] == "Résumé"
 
     def test_html_latin1_under_utf8_selection_does_not_crash(self, tmp_path: Path):
         """An explicit wrong choice degrades to replacement chars, not a crash.

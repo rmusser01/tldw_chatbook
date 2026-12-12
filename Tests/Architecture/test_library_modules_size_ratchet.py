@@ -306,7 +306,51 @@ _BUDGETS: dict[str, int] = {
     # (empty folder, nothing importable, nothing the server takes) re-checks
     # like the path problem does (`_library_ingest_gate_is_shut_by_the_
     # precheck`, I-B): 3247 -> 3281 (measured).
-    "tldw_chatbook/UI/Library_Modules/library_ingest_controller.py": 3281,
+    # 2026-12-03, TASK-34000.33 L-30a (owner decision: expand limits, don't
+    # contort code; owner ruling that day: folders two-step): the Enter chip
+    # follows each path keystroke and names what this press does from the
+    # submit's own predicates (now delegating to `library_ingest_state`),
+    # and a folder's armed press never fires: 3281 -> 3285 (measured; the
+    # file was 3276 before this change, so +9).
+    # 2026-12-03, TASK-34000.33 L-30a fix round 1 (same owner decision): a
+    # click from the path field re-checks on blur, and its press imports when
+    # that re-check finds the same folder whose count was on the button
+    # (`_apply_library_ingest_preflight_result`, I1); fix round 2: the chip
+    # hedges a capped duplicate probe's count as "up to N" (N2) and states a
+    # capped scan's count exactly (N1): 3285 -> 3297 (measured).
+    # 2026-12-03, TASK-34000.33 L-30b (same owner decision): a local batch's
+    # header "Cancel remaining (N)" is routed to the registry
+    # (`_cancel_library_ingest_batch_remaining`, which leaves a transcription
+    # whose executor hand-off is in flight to start) and the settle receipt
+    # counts cancelled files: 3297 -> 3332 (measured). Fix round 1 (review
+    # Minor 4): a receipt with cancellations also states "0 imported" (AC#5):
+    # 3332 -> 3334 (measured).
+    # 2026-12-03, TASK-34000.33 L-33c (same owner decision): a preparation-line
+    # change does not disarm "Clear finished": 3334 -> 3336 (measured).
+    # 2026-12-03, TASK-34000.33 L-30b live fix (same owner decision): the
+    # Import footer's resync goes through the screen's own footer pipeline
+    # (`_library_footer_shortcuts`), so a focused path field never advertises
+    # "/ search" or "r retry", which it types: 3336 -> 3360 (measured).
+    # 2026-12-10, TASK-34000.33 L-30b live fix r3 (same owner decision): a
+    # whole-canvas rebuild hands the path field's focus back without
+    # scrolling to it, its restore waits for the rebuilt canvas, and a tick
+    # during the rebuild -- including the moment between the old canvas's
+    # removal and the new one's mount -- no longer starts a second one:
+    # 3360 -> 3415 (measured).
+    # 2026-12-10, TASK-34000.33 review round 4 N-1 (same owner decision): a
+    # repaint skipped during a rebuild is owed and paid once, in place, after
+    # the rebuilt canvas lands: 3415 -> 3452 (measured).
+    # 2026-12-10, TASK-34000.33 structural tick fix (owner ruling 2026-12-10:
+    # a progress tick updates only the queue rows in place): a tick has its
+    # own in-place paint; the r3 rebuild guard, the owed repaint and the
+    # restore's wait are gone: 3452 -> 3426 (measured).
+    # 2026-12-11, TASK-34000.33 review round 5 M3 (same owner decision): the
+    # held-back rail re-read is paid by one method, also on leaving Import:
+    # 3426 -> 3436 (measured).
+    # 2026-12-11, TASK-34000.33 PR #4085 CI (same owner decision): a busy
+    # Import form holds focus's place for the recompose that ends the busy
+    # state, instead of the rail taking it: 3436 -> 3488 (measured).
+    "tldw_chatbook/UI/Library_Modules/library_ingest_controller.py": 3488,
     # Re-pinned to the measured value 2026-09-19 by the core-review ratchet
     # re-baseline (TASK-32809.1), which SUPERSEDES the prior Library-wave
     # stance of holding this row at 371. That stance was correct FOR A

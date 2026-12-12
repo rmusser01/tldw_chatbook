@@ -44,6 +44,7 @@ from tldw_chatbook.Library.library_ingest_jobs import (
     INGEST_DUPLICATE_PROGRESS_PREFIX,
     IngestJobState,
     LibraryIngestJob,
+    is_cancellable_queued_member,
 )
 from tldw_chatbook.Library.server_ingest_request import server_ingest_refusal
 from tldw_chatbook.Utils.input_validation import validate_batch_transcription_provider
@@ -1122,6 +1123,22 @@ def server_nothing_sendable_line(forecast: IngestForecast | None) -> str:
     return line
 
 
+def forecast_import_is_ceiling(forecast: IngestForecast | None) -> bool:
+    """True when ``will_import`` is a ceiling, not a count.
+
+    A capped duplicate probe makes ``will_match`` a floor and so its
+    complement a ceiling. The summary line ("at most N will import") and,
+    since TASK-34000.33, the Import chip and Start label ("up to N files")
+    hedge on this one test.
+    """
+    return bool(
+        forecast is not None
+        and forecast.match_capped
+        and forecast.will_match
+        and forecast.will_import
+    )
+
+
 def forecast_summary_line(forecast: IngestForecast | None) -> str:
     """Render the commit-point forecast line from :func:`build_ingest_forecast`.
 
@@ -1146,9 +1163,7 @@ def forecast_summary_line(forecast: IngestForecast | None) -> str:
     """
     if forecast is None:
         return ""
-    hedged_import = bool(
-        forecast.match_capped and forecast.will_match and forecast.will_import
-    )
+    hedged_import = forecast_import_is_ceiling(forecast)
     if forecast.targets_server:
         lead = f"{forecast.will_import} will be sent to the server"
     else:
@@ -1678,6 +1693,12 @@ def group_ingest_queue_rows(
     return tuple(groups)
 
 
+#: TASK-34000.33 (L-30a): the Start button's label until a folder's verdict
+#: says how many files (``LibraryIngestCanvasState.start_label``'s default,
+#: so it is defined before the class).
+START_IMPORT_LABEL = "Start import"
+
+
 @dataclass(frozen=True)
 class LibraryIngestCanvasState:
     """Full display state for the Library ingest canvas.
@@ -1888,6 +1909,14 @@ class LibraryIngestCanvasState:
     #: run (this one or Select mode's) is already in flight. Meaningless
     #: when ``show_analyze_skipped`` is False.
     analyze_skipped_running: bool = False
+    #: TASK-34000.33 (owner ruling 2026-12-03, ruling Q4): the Start
+    #: button's label -- "Import N files" once a folder's verdict for the
+    #: field's text is in and the gate is open, else "Start import".
+    start_label: str = START_IMPORT_LABEL
+    #: TASK-34000.33 (L-33c): "Preparing search index — one-time model
+    #: download: <model> from <source>…" while a first import's indexing
+    #: downloads the embedding model; ``""`` otherwise.
+    index_preparation_line: str = ""
 
 
 def _basename(source_path: str) -> str:
@@ -2652,6 +2681,15 @@ def ingest_retry_advice(
     return ""
 
 
+#: TASK-34000.33 (L-30b): id prefix of a local batch header's "Cancel
+#: remaining (N)" button; the rest of the id is the batch id.
+INGEST_CANCEL_BATCH_ID_PREFIX = "library-ingest-cancel-batch-"
+#: Only a batch id that is already a valid widget-id fragment gets the
+#: button (local folder imports use ``local-<hex>``); any other gets none
+#: rather than an id Textual would reject.
+_ID_SAFE_BATCH = re.compile(r"[A-Za-z0-9_-]+")
+
+
 @dataclass(frozen=True)
 class IngestQueueGroup:
     """One per-submission run of queue rows (task-2221 owner ruling).
@@ -2661,11 +2699,22 @@ class IngestQueueGroup:
             single-file submission (rendered without a header).
         header_line: Ready-to-render group header, ``""`` for singletons.
         job_ids: The member rows' job ids, in render order.
+        cancel_remaining: Files of a LOCAL batch that have not started
+            (TASK-34000.33); 0 for singletons, server and Research batches,
+            and a batch with nothing waiting. Counted over the whole batch
+            (what the press cancels) and carried by its first run only, so
+            a batch the queue shows as two runs gets one button.
     """
 
     batch_id: str | None
     header_line: str
     job_ids: tuple[str, ...]
+    cancel_remaining: int = 0
+
+    @property
+    def cancel_label(self) -> str:
+        """The header action's label, e.g. ``"Cancel remaining (54)"``."""
+        return f"Cancel remaining ({self.cancel_remaining})"
 
 
 def _batch_outcome_parts(members: "Sequence[LibraryIngestJob]") -> list[str]:
@@ -2724,6 +2773,18 @@ def build_ingest_queue_groups(
     groups: list[IngestQueueGroup] = []
     run: list[LibraryIngestJob] = []
     run_batch: str | None = None
+    # TASK-34000.33 (L-30b): "Cancel remaining" cancels the whole batch, and
+    # a retry queued after a newer submission splits a batch into two runs;
+    # ``_flush`` pops the count, so only the batch's first run carries it.
+    cancellable: dict[str, int] = {}
+    for job in jobs:
+        batch = getattr(job, "batch_id", None)
+        if (
+            isinstance(batch, str)
+            and _ID_SAFE_BATCH.fullmatch(batch)
+            and is_cancellable_queued_member(job, batch)
+        ):
+            cancellable[batch] = cancellable.get(batch, 0) + 1
 
     def _flush() -> None:
         if not run:
@@ -2790,6 +2851,7 @@ def build_ingest_queue_groups(
                 batch_id=run_batch,
                 header_line=header,
                 job_ids=tuple(job.job_id for job in members),
+                cancel_remaining=cancellable.pop(run_batch, 0),
             )
         )
 
@@ -2880,6 +2942,164 @@ def _transcription_summary_line(
     return f"Transcription: transcribe.cpp · {label}"
 
 
+#: TASK-34000.33 (L-30a) -- what Enter does on the Import field, as the
+#: footer's Enter chip says it (owner ruling 2026-12-03, folders two-step,
+#: amending TASK-34000.20's AC#3 for folders). No verdict yet for the text in
+#: the field: a file or URL is checked and then imported by the same press;
+#: a folder's press only checks (the owner's copy covers both).
+ENTER_CHECK_THEN_IMPORT = "check, then import"
+#: The check refused the path or found nothing importable: Enter re-checks,
+#: and a file that now passes imports.
+ENTER_CHECK_AGAIN_THEN_IMPORT = "check again, then import"
+#: The same for a folder, whose re-check only shows the new count.
+ENTER_CHECK_FOLDER_AGAIN = "check again"
+ENTER_START_IMPORT = "start import"
+
+
+def _files_phrase(count: int, ceiling: bool = False) -> str:
+    # A truncated scan's count is exact: the submit walks the folder with the
+    # same ``collect_directory_files`` and scan cap. A capped duplicate probe
+    # makes it a ceiling (``forecast_import_is_ceiling``).
+    return ("up to " if ceiling else "") + f"{count} file" + ("" if count == 1 else "s")
+
+
+def enter_import_files_label(count: int, *, ceiling: bool = False) -> str:
+    """The folder Enter chip: ``"import N files"`` / ``"import up to N files"``."""
+    return f"import {_files_phrase(count, ceiling)}"
+
+
+def start_import_files_label(count: int, *, ceiling: bool = False) -> str:
+    """The folder Start label: ``"Import N files"`` / ``"Import up to N files"``."""
+    return f"Import {_files_phrase(count, ceiling)}"
+
+
+def folder_import_count(
+    forecast: IngestForecast | None, preflight: PreflightResult | None
+) -> int:
+    """How many files a folder import brings in: the forecast's, else the scan's.
+
+    Fix round 1 (I2): the forecast's ``will_import`` whenever there is a
+    forecast, even when it is 0 -- every file a predicted duplicate, or every
+    file needing missing tooling -- and the callers then keep the generic
+    "start import" copy, because the line beside Start already says what
+    starting does. ``total_files`` (which counts unsupported and 0-byte files
+    too) only without a forecast.
+    """
+    if forecast is not None:
+        return int(forecast.will_import)
+    return int(getattr(preflight, "total_files", 0) or 0)
+
+
+def folder_verdict_unchanged(
+    seen: PreflightResult | None, fresh: PreflightResult
+) -> bool:
+    """True when a re-check found the same folder whose count was on screen.
+
+    Fix round 1 (I1): a click on "Import N files" made with the caret in the
+    path field blurs it, the blur re-checks the same text, and the press
+    waits on that re-check. The press may import when the verdict the
+    re-check replaces -- ``seen``, the stored verdict for the SAME text --
+    was a folder with this same file set: the user pressed on that count. A
+    first press (nothing seen) or a folder that changed between the presses
+    only shows the new forecast (owner ruling 2026-12-03, folders two-step).
+    """
+    return (
+        seen is not None
+        and bool(getattr(seen, "source_is_folder", False))
+        and bool(getattr(fresh, "source_is_folder", False))
+        and seen.type_groups == fresh.type_groups
+        and seen.total_files == fresh.total_files
+        and tuple(seen.empty_files) == tuple(fresh.empty_files)
+        and seen.already_in_library == fresh.already_in_library
+    )
+
+
+def ingest_precheck_is_current(form: LibraryIngestFormState) -> bool:
+    """True when the stored pre-check describes the text in the field right now.
+
+    (TASK-34000.20 AC#3) The one test a submit, the footer's Enter chip and
+    the Start label all use: the controller's
+    ``_library_ingest_preflight_is_current`` delegates here (TASK-34000.33).
+    """
+    return (
+        not form.preflight_checking
+        and form.preflight is not None
+        and form.preflight_path == form.path.strip()
+    )
+
+
+def ingest_verdict_is_path_problem(form: LibraryIngestFormState) -> bool:
+    """True when the stored verdict says the PATH itself is wrong.
+
+    (TASK-34000.20 fix round 1, I3) Enter on such a verdict re-checks the
+    path; the submit and the footer's Enter chip read this same test.
+    """
+    return form.preflight is not None and bool(
+        getattr(form.preflight, "path_invalid", False)
+    )
+
+
+def ingest_gate_shut_by_the_precheck(state: LibraryIngestCanvasState) -> bool:
+    """True when Start is shut on what the pre-check FOUND in the selection.
+
+    (TASK-34000.20, P1-C final fix round I-B) The controller's
+    ``_library_ingest_gate_is_shut_by_the_precheck`` delegates here; its
+    docstring says why exactly these refusals are the ones a fresh check
+    can lift.
+    """
+    return (
+        state.selection_has_nothing_importable is True
+        and not state.start_enabled
+        and not state.unavailable_line
+    )
+
+
+def ingest_enter_hint(
+    *,
+    path: str,
+    precheck_current: bool,
+    rechecks: bool,
+    start_enabled: bool,
+    source_is_folder: bool,
+    import_count: int,
+    import_is_ceiling: bool = False,
+) -> str | None:
+    """Return the Enter chip's description, or ``None`` for no Enter chip.
+
+    Args:
+        path: The field's text.
+        precheck_current: ``ingest_precheck_is_current`` for the form.
+        rechecks: Whether Enter re-checks a stored refusal
+            (``ingest_verdict_is_path_problem`` or
+            ``ingest_gate_shut_by_the_precheck``).
+        start_enabled: The Start gate.
+        source_is_folder: The verdict is for a folder.
+        import_count: ``folder_import_count`` for the verdict; at 0 (nothing
+            new to import) a folder keeps "start import".
+        import_is_ceiling: ``forecast_import_is_ceiling`` for the verdict
+            ("import up to N files").
+
+    Returns:
+        What this press does for the field's current text; ``None`` when it
+        does nothing an import chip could name (blank field, or a gate shut
+        by something a check cannot change -- Enter then repeats the gate
+        line's reason). With tooling warnings outstanding the first press
+        arms the inline "Press Start again" consent, which is part of
+        starting the import, so the chip still reads "start import".
+    """
+    if not path.strip():
+        return None
+    if not precheck_current:
+        return ENTER_CHECK_THEN_IMPORT
+    if rechecks:
+        return ENTER_CHECK_FOLDER_AGAIN if source_is_folder else ENTER_CHECK_AGAIN_THEN_IMPORT
+    if not start_enabled:
+        return None
+    if source_is_folder and import_count > 0:
+        return enter_import_files_label(import_count, ceiling=import_is_ceiling)
+    return ENTER_START_IMPORT
+
+
 def build_library_ingest_state(
     jobs: Sequence[LibraryIngestJob],
     *,
@@ -2906,6 +3126,7 @@ def build_library_ingest_state(
     analyze_skipped_media_ids: tuple[str, ...] | None = None,
     analysis_action_ready: bool = False,
     analyze_running: bool = False,
+    index_preparation_line: str = "",
 ) -> LibraryIngestCanvasState:
     """Build the ingest canvas's full display state.
 
@@ -2932,6 +3153,8 @@ def build_library_ingest_state(
             by the caller (it can do I/O) -- never per row.
         analyze_running: Whether a bulk-Analyze run is already in flight,
             so the run-summary action should render disabled.
+        index_preparation_line: (TASK-34000.33) The registry's preparation
+            line; non-text is treated as none.
         runtime_source: The Library's active runtime scope (``"local"`` or
             ``"server"``); only affects ``server_quiet_line``, since local
             ingest always targets the local media store regardless of
@@ -3269,6 +3492,20 @@ def build_library_ingest_state(
         and missing_transcription_runtime is None
         and not errors_are_path_problem
     )
+    # TASK-34000.33 (folders two-step): Start names the folder's count once
+    # the verdict for the field's text is in; a press before that only checks.
+    # Nothing new to import (fix round 1, I2) keeps "Start import".
+    folder_count = folder_import_count(forecast, active_preflight)
+    start_label = (
+        start_import_files_label(
+            folder_count, ceiling=forecast_import_is_ceiling(forecast)
+        )
+        if start_enabled
+        and folder_count > 0
+        and ingest_precheck_is_current(form)
+        and getattr(active_preflight, "source_is_folder", False)
+        else START_IMPORT_LABEL
+    )
     # (L3b AB wave, A4) At most one gate line ever renders at once: the
     # unavailable line wins, then the guaranteed-failure explanation, then
     # the blank-path nudge.
@@ -3561,6 +3798,10 @@ def build_library_ingest_state(
         analyze_skipped_media_ids=analyze_skipped_media_ids,
         show_analyze_skipped=show_analyze_skipped,
         analyze_skipped_running=bool(analyze_running),
+        start_label=start_label,
+        index_preparation_line=(
+            index_preparation_line if isinstance(index_preparation_line, str) else ""
+        ),
     )
 
 

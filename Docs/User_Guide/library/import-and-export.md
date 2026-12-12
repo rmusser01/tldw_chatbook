@@ -64,15 +64,32 @@ From another screen, press **Ctrl+P** and choose **Library: Import…** or
   with `~` (`~/Documents/paper.pdf` is read as your home folder's
   `Documents/paper.pdf`). A path that cannot be found shows one line under
   the field — "Can't find that path — check it, or use Browse… to pick a
-  file or folder." — with a "Choose a file…" button. Enter (and Start
-  import) start an import only once the pre-check for what is in the field
-  has finished; pressing Enter while "Checking…" is shown starts the import
-  when the check lands, and never when the check says the path is wrong.
-  When the check has refused what is in the field — it could not find the
-  path, or the folder is empty or holds nothing it can import — the footer
-  reads "enter check this path": Enter re-runs the check (so a file you
-  have just created or added to the folder is picked up) and imports if it
-  now passes. Leaving the Import canvas, picking a different file with
+  file or folder." — with a "Choose a file…" button.
+  The footer's Enter hint always says what Enter will do for what is in
+  the field, and an empty field shows none. Before the pre-check has a
+  verdict it reads "enter check, then import": for a file or URL, Enter
+  (or Start import) waits for the check and imports when it lands —
+  never when the check says the path is wrong. For a folder that press
+  only checks: the summary shows how many files the folder holds, the
+  hint becomes "enter import N files", the button reads
+  "Import N files" (N is the "will import" count in the summary), and the
+  next press imports them (with the folder's summary already on screen,
+  one press imports). Clicking "Import N files" while
+  the caret is still in the path field checks the folder once more: the
+  click imports when the folder is unchanged, and shows the new count if
+  files were added or removed since. A folder with nothing new to import
+  (every file already in your Library, say) keeps "enter start import" and
+  "Start import": the line beside Start says what starting does. When the
+  duplicate check hit its candidate cap, the count is a ceiling and reads
+  "Import up to N files", as the summary reads "at most N will import".
+  A folder bigger than the folder scan (1,000 files unless
+  `[library] ingest_directory_scan_limit` says otherwise) imports only the
+  files the scan reached, and the count says how many. When the check has
+  refused what is in the field — it could not find the path, or the folder is empty or
+  holds nothing it can import — the hint reads "enter check again, then
+  import" ("enter check again" for a folder): Enter re-runs the check, so
+  a file you have just created or added to the folder is picked up.
+  Leaving the Import canvas, picking a different file with
   Browse…, or any screen that opens over the Library — F1 help, the Ctrl+P
   palette, any dialog, and the Browse… picker even when you cancel it —
   cancels a waiting Enter: nothing imports until you press again.
@@ -112,7 +129,16 @@ From another screen, press **Ctrl+P** and choose **Library: Import…** or
 - **Metadata** — three persistently labeled fields: "Title (optional)",
   "Author (optional)", and "Keywords (optional)". Example/default guidance
   remains in the placeholders while the labels survive entered values.
-  These apply to everything in the import.
+  These apply to everything in the import. Leave Title or Author blank
+  (spaces alone count as blank) and each file supplies its own: a PDF's,
+  e-book's or Word document's title and author from its metadata, a web
+  page's `<title>` (or its og:title, or its first heading) and its
+  `<meta name="author">`, a Markdown file's front-matter title and author,
+  or its first `#` heading. A placeholder such as "Untitled Document" or
+  "Document" counts as no title, so a page with that `<title>` takes its
+  first heading. A title taken from the document is cut at 300
+  characters, the Title field's own limit. The file name is used only when
+  the document has no title, and a Title or Author you type always wins.
 - **Start** — a forecast line, a quiet gate line ("Enter a file path or
   URL to start.") and the "Start import" button, kept together in a pinned
   review bar so a long pre-check cannot push the decision below the fold.
@@ -160,17 +186,41 @@ From another screen, press **Ctrl+P** and choose **Library: Import…** or
   `inbox — 6 files` for an import of `inbox/`, whatever order the scan
   walked its subfolders in — then `active` plus exact state counts
   (`1 queued · 1 done · 1 failed`) rather than adding a contradictory
-  `running` synonym. Empty state: "No import jobs yet."
+  `running` synonym.
+  While a folder import on this machine still has files waiting, its header
+  carries **"Cancel remaining (N)"** on its first line: it stops the N files
+  that have not started (their rows read "⊘ cancelled"); files already
+  importing finish and are kept, and finished ones stay as they are. The
+  button stays put while the batch runs, so it can be clicked mid-import,
+  and the Import pane keeps your scroll position as the queue changes.
+  The first import on a profile with no search model yet also downloads
+  one — once, from Hugging Face. While it does, a line under the queue's
+  "Latest run" line reads "Preparing search index — one-time model
+  download: sentence-transformers/all-MiniLM-L6-v2 from Hugging Face…"
+  (the model your settings name, and a mirror if the `HF_ENDPOINT`
+  environment variable sets one); it goes away once the model is ready
+  and the first file is indexed. The import itself has already finished
+  by then. If that download fails, the next import tries again and shows
+  the line again.
+  Empty state: "No import jobs yet."
   When a batch settles, one notification sums it up ("Import finished —
-  3 imported · 1 failed"), not one per file.
+  3 imported · 1 failed", or "… · 54 cancelled" after a Cancel remaining),
+  not one per file. Cancelled files count however they were stopped — by
+  Cancel remaining, a row's Cancel, or on the server — and once anything
+  was cancelled the notification also says how many were imported, even
+  none ("Import finished — 0 imported · 3 cancelled").
   When jobs are left needing attention, the Library landing's card names
   the counts rather than just flagging them: "Last import: 4 files
   failed, 2 skipped." with a **Review** button back to the queue.
   Pressing "Start import" scrolls the Queue heading into view, so the
   freshly queued rows are the first thing you see after a submit. Queue
-  updates keep keyboard focus on the current action. If that action disappears
-  or becomes unavailable, focus returns to the source field; a newer focus
-  choice takes precedence.
+  updates keep keyboard focus on the current action; a newer focus choice
+  takes precedence. When a row's control disappears — "Cancel remaining" once
+  nothing is left to cancel, a row's Cancel as its file finishes, a Retry
+  folded into a group of identical failures — focus moves to the next control
+  at or below it, so the pane does not jump back to the top. Only queue-level
+  actions (Clear finished, Analyze N skipped) and controls that become
+  unavailable return focus to the source field.
 - **Fold indicator** — while the form is taller than the pane, a pinned
   "▼ more — scroll for the rest" row holds the bottom edge; it disappears
   once everything fits. Tab and Shift+Tab reveal focused controls above both
@@ -283,6 +333,7 @@ checkpoint before any tool is allowed to run, as required by
 | Inert (grayed) options | Any option whose precondition isn't met renders dimmed on a darker field AND says why at its label — "Local Parakeet model folder — needs the parakeet-onnx provider", "Maximum pages — single-page fetch selected", "Chunk size — needs Chunk content on", "OCR language — needs Enable OCR on"; a missing optional package reads "— needs <package> installed". Flip the named gate and the field wakes up. |
 | "Translate to English" | Transcribes audio/video into English regardless of the spoken language. Runs via faster-whisper — the toggle is inert under parakeet-onnx and transcribe-cpp, which cannot translate. |
 | Image imports | An image's imported content is the text OCR finds in it, so OCR needs a backend installed (any one of docling, tesseract, easyocr, paddleocr, or docext — the pre-check "⚠" warning carries an install command when none is present). PaddleOCR counts only with `paddle` installed beside it, and docext only with one of `gradio_client`, `transformers` or `openai`. An image with OCR off, or in which OCR finds no text, fails its row honestly ("No text was found in …") instead of storing an empty, unsearchable entry. Images import locally only — a server-mode submission refuses them, since the server's ingest API has no image type. The Images fold applies to image FILES: a link to an image (`https://…/chart.png`) is pre-checked and imported as a web page, because the URL pipeline fetches and clips pages and has no image-download step. |
+| HTML files and web pages | A local `.html` file and a fetched web page are imported the same way: as the page's article text, in Markdown. Site navigation, the page-level header and footer, and sidebars are left out (a header inside an article, or inside one of several side-by-side sections of the content, is not treated as page chrome; a single section wrapped around the whole page does not count), as are short standalone lines such as "Sign up now" (a paragraph that merely starts with those words stays); the main heading appears once; each table row stays on one line (`\| Interval \| Days \|`). The same page imported from a file and from its URL reads the same. With the `websearch` extra installed this uses trafilatura; without it a built-in reader strips the same page chrome (URL imports still need the extra). |
 | E-book "Chunking method" | "chapters" (the default) stores one retrieval chunk per chapter; sentences / words / paragraphs chunk by that unit using the Chunk size/overlap values. Chapter chunking now works for PDFs and other documents too, not just e-book files — the same engine method underlies both, so a PDF imported with the chapter scheme is split by its headings/chapters rather than rejected or silently re-split. |
 | Web "What to fetch" on a local import | The multi-page methods (sitemap / url_level / recursive_scraping) run only on the server. Selecting one while importing on this machine shows "Multi-page fetch runs on the server — this local import fetches one page." right under the control. |
 | "Analyze after import" | Runs an LLM summary of each imported item, stored alongside it (visible in the Reader's **Analysis** mode). The whole `[analysis_defaults]` section travels — provider, model, temperature, top_p, min_p, max_tokens, system_prompt — so the stored analysis matches what the Reader's Generate would produce under the same config; the key comes from `[api_settings.<provider>]` or the provider's usual environment variable. While `[analysis_defaults]` still names the shipped provider and model (OpenAI · gpt-4o), analysis uses your chat provider and model from `[chat_defaults]` instead, so a provider you connected in setup also runs analysis (here and in the Reader's Generate). A provider or model you set under `[analysis_defaults]` is always used as written, and nothing is rewritten. When that provider is not ready, the line above Start says where it came from, for example "Analyze after import is on, but analysis uses its own default (OpenAI · gpt-4.1, set under [analysis_defaults]), and OpenAI is not ready (…)" or "… analysis uses your chat model (Anthropic · …) …". The toggle's state rides the collapsed **"Import behavior"** panel's own title even while the fold is closed — "Import behavior · analysis on" / "· analysis off" — so the setting is not hidden inside a fold you have to open to check. When the option is on but no provider is callable — including a configured provider the analysis pipeline cannot dispatch ("provider 'X' is not supported for ingest analysis") — a line above Start says so ("Analyze after import is on, but … Imports will run without analysis.") and finished rows read "Imported name — analysis skipped: <reason>". If the analysis call itself fails (provider error), the import still succeeds and the row reads "Imported name — analysis failed: <reason>" instead of silently storing nothing (or worse, the error text). Once a provider IS configured, an **"Analyze N skipped"** button appears above the queue — one action, over every analysis-skipped id currently in the queue (not per batch), so a 40-item run left skipped by a missing provider does not mean 40 manual Reader visits. Pressing it runs the same Select-mode Analyze worker; each fixed row's line updates in place to "✓ analyzed · name" or "✗ analysis failed · name · reason". If one of the ids turns out to already carry an analysis (fixed some other way since the import completed), that id is skipped automatically and a notice says how many ("2 already analyzed · skipped") rather than silently overwriting it or arming a choice on a canvas you are not viewing; if every id already has one, the press says "Nothing left to analyze" and runs nothing. The button stays absent while no provider is callable, and disables for the duration of a run; leaving Library mid-run reports where it stopped and how to continue it. |
@@ -291,7 +342,7 @@ checkpoint before any tool is allowed to run, as required by
 | "Chunking template" — "Auto" | The picker's other choice, listed right after "None (manual settings)": let the app pick the chunking scheme per item. Auto decides in three steps and always lands somewhere: (1) if one of your templates carries a **classifier block** that matches the item (its `media_types`, plus optional `filename_regex` / `title_regex` / `url_regex`, cleared its `min_score`), the highest-scoring match wins and runs in full — preprocessing, chunking and postprocessing, indistinguishable from picking it by hand; (2) otherwise a media-type-aware plan from the same auto planner the server uses derives the method/size/overlap; (3) if that declines too, today's plain defaults apply — Auto never fails an import, it can only explain why it declined. Templates opt in by carrying a classifier block: a template without one is never auto-picked (the built-ins ship without blocks, so nothing changes until you author one), and blocks are added through the template authoring path in RAG Admin / the service layer. The name "auto" is reserved — you cannot create or rename a template to it — so the choice can never be shadowed by a row. The decision is recorded per item and **re-decided, not replayed**: a later re-chunk re-runs the selection against the current template store (add, delete or re-score classifier blocks and the re-chunk follows the new outcome), and the item's stored record is re-stamped to say what the re-chunk actually used. Auto is exclusively this picker choice — the `[chunking] default_template` config key never triggers it (a configured default is an ordinary template name). |
 | "Encoding" | How plain text and HTML files are decoded: "Auto-detect (UTF-8 first)" (strict UTF-8, then detection) or an explicit UTF-8 / UTF-16 / "Latin-1 (ISO-8859-1)" / "Windows-1252 (Western)". A wrong explicit choice shows up as replacement characters rather than failing the import. |
 | "Install verified Parakeet v2 INT8 (630.6 MiB)…" | In the Audio & video fold, enabled when the provider is parakeet-onnx (under any other provider the button is inert and its label ends "— needs the parakeet-onnx provider"). Opens a consent dialog listing Source, Revision, License, Download size, and Destination, ending "All four files are checked against pinned sizes and SHA-256 digests before the bundle becomes usable." Buttons: "Cancel" / "Install". |
-| "Start import" | Queues everything the pre-check found. If overridable "⚠" tooling warnings are outstanding, the first press doesn't submit — the line beside Start turns into "⚠ Press Start again to import anyway — N files will fail without more tooling." (or "… N files may fail." when the missing package is only an optional enhancement) and a second press (or a second Enter in the path field) starts the import. See "Consent for risky imports" below. Missing selected transcription runtimes block Start; unavailable model files or VAD block queue creation with a repair instruction. These requirements cannot be overridden by a second Start press. Start is unavailable, with the reason stated at the button, when the selection has nothing importable: "This folder is empty — there's nothing to import. Choose a folder with files, or a single file." for a folder that really is empty, "Nothing in this folder could be scanned — 2 entries were skipped: folder imports pass over hidden files, links, and folders they can't read. Import a file directly, or choose another folder." for a folder whose entries the scan passed over, and "Nothing in this selection can be imported — N unsupported files." when nothing in it has a handler. Importing on the server adds one more: a selection this machine reads perfectly well but that backend will not take at all (a folder of nothing but images) gates Start with "Nothing in this selection can be sent to the server — 3 files unsupported by the server. Switch to importing on this machine, or choose video, audio, document, PDF or e-book files." — a different sentence from the one above, because the files are fine and the destination is the problem. None of these leaves a failed row behind: the import never starts. |
+| "Start import" | Queues everything the pre-check found. For a folder, a press made before its pre-check has finished only checks: the summary shows the file count, the button then reads "Import N files", and the next press imports. If overridable "⚠" tooling warnings are outstanding, the first press doesn't submit — the line beside Start turns into "⚠ Press Start again to import anyway — N files will fail without more tooling." (or "… N files may fail." when the missing package is only an optional enhancement) and a second press (or a second Enter in the path field) starts the import. See "Consent for risky imports" below. Missing selected transcription runtimes block Start; unavailable model files or VAD block queue creation with a repair instruction. These requirements cannot be overridden by a second Start press. Start is unavailable, with the reason stated at the button, when the selection has nothing importable: "This folder is empty — there's nothing to import. Choose a folder with files, or a single file." for a folder that really is empty, "Nothing in this folder could be scanned — 2 entries were skipped: folder imports pass over hidden files, links, and folders they can't read. Import a file directly, or choose another folder." for a folder whose entries the scan passed over, and "Nothing in this selection can be imported — N unsupported files." when nothing in it has a handler. Importing on the server adds one more: a selection this machine reads perfectly well but that backend will not take at all (a folder of nothing but images) gates Start with "Nothing in this selection can be sent to the server — 3 files unsupported by the server. Switch to importing on this machine, or choose video, audio, document, PDF or e-book files." — a different sentence from the one above, because the files are fine and the destination is the problem. None of these leaves a failed row behind: the import never starts. |
 | Queue rows | "● queued / parsing / writing · name" while working, "✓ done · name · 4s" on success, "✗ failed · name · reason" (plus " · retry 1" after a retry) on failure, "– skipped · name · reason" for a file the pipeline never attempted (an unsupported type), "⊘ cancelled · name" when stopped on purpose. The reason is always plain language and carries its next step on the same line where one exists — a worker that cannot start on this machine reads "The import worker couldn't start on this machine (system resource limit) · Restart the app, then Retry", never a raw errno. Server jobs carry an " · on server" suffix. |
 | Row actions | "Open in Library" (done, local) jumps to the new media item; "View on server" (done, server); "Show details" shows the full error — offered on **every** failed row that has one, including failures with no structured reason; "Retry" re-queues a failed job; "Cancel" stops an in-flight server job; "Dismiss" removes a failed row. A skipped row is never offered Retry: the file would be skipped again. |
 | "Show details" | Opens inline under the row: a plain-language reason ("Reason: No text could be extracted." / "The file couldn't be read." / "The file is empty." / "The Library couldn't be written to."), the full message when it says more than the row line, the underlying tool output once (never repeated between the message and the chain), and — only when a retry could actually change the outcome — one line of advice derived from that same reason. A deterministic failure whose text actually named a remedy says so ("Retrying now will fail the same way — install the tooling named above first, then Retry."); when nothing on screen named one, the advice states the determinism without inventing a remedy ("Retrying now will fail the same way — this file's content, or the tooling for it, has to change first."); a named missing package is named ("Missing dependency: pymupdf. Install it, then Retry."); and a cause we can't classify says nothing rather than encouraging a retry that would repeat itself. When a failure carries no structured reason at all, the expansion shows the underlying text verbatim — that is where an errno, a spawn error, or a tool's own output lives, out of the row line but one press away. Pressing it keeps the keyboard on the button you pressed — it toggles to "Hide details" under your finger and Tab from there walks on into the queue, never back up to the "Keywords (optional)" field of the next import. The same holds for a grouped row's "Show the N files". |
@@ -451,11 +502,14 @@ destination, or leaving the Import canvas cancels pending consent.
 Library screen (not just the landing — though never while you're typing in
 a text field, where `i` stays a letter), and entering the form always
 parks the caret in the path field, so you can type or paste a path
-immediately. **Enter** in the path field takes two different actions
-depending on where you are, and the footer names the one it will take: on a
-path that has not been checked yet it runs the pre-check and the footer
-reads **`enter check this path`**; once the gate line clears the footer
-reads **`enter start import`** and Enter starts the import. With "⚠"
+immediately.
+**Enter** in the path field does what the footer's Enter hint says, and
+the hint follows every keystroke: **`enter check, then import`** before
+the pre-check has a verdict (for a folder, that press only checks and
+shows its file count); **`enter start import`** — **`enter import N
+files`** for a folder — once the gate line clears; **`enter check again,
+then import`** (**`enter check again`** for a folder) when the check
+refused the path. An empty field shows no Enter hint. With "⚠"
 warnings outstanding, Enter,Enter carries the same two-press consent as the
 Start button. **r** re-stages your last import of the session ("Retry this
 batch") when the queue has settled — inside a
@@ -465,8 +519,7 @@ to the Library landing (a half-filled form is kept, same as switching
 rail rows). At narrow widths the navigation rail collapses to its reachable
 **Nav** handle so the form keeps working width. The footer preserves primary
 and recovery actions first, and F1 lists the same state-derived set:
-`enter check this path` / `enter start import`, `esc back`, and, when
-available, `r retry`.
+the current Enter hint, `esc back`, and, when available, `r retry`.
 
 The Export form has no screen-specific shortcuts. **Escape** there returns
 to the canvas whose export action opened it, or to the Library landing when you

@@ -1828,8 +1828,8 @@
       "reason": "remaining Chatbook production diagnostic owner"
     },
     {
-      "call_count": 8,
-      "diagnostic_digest": "bce4343c4574c5dd4e58",
+      "call_count": 9,
+      "diagnostic_digest": "964a46c85c989049f653",
       "owner": "TASK-494",
       "path": "tldw_chatbook/Library/library_ingest_jobs.py",
       "reason": "remaining Chatbook production diagnostic owner"
@@ -1951,6 +1951,13 @@
       "diagnostic_digest": "ee7daccfca14ca6796d3",
       "owner": "TASK-494",
       "path": "tldw_chatbook/Local_Ingestion/diarization_service.py",
+      "reason": "remaining Chatbook production diagnostic owner"
+    },
+    {
+      "call_count": 1,
+      "diagnostic_digest": "1e48d2c10e82d5b62698",
+      "owner": "TASK-494",
+      "path": "tldw_chatbook/Local_Ingestion/html_article_text.py",
       "reason": "remaining Chatbook production diagnostic owner"
     },
     {
@@ -2290,10 +2297,17 @@
       "reason": "remaining Chatbook production diagnostic owner"
     },
     {
-      "call_count": 47,
-      "diagnostic_digest": "32af2eab5e4153e52626",
+      "call_count": 50,
+      "diagnostic_digest": "ca4e57a7674f91ecffd7",
       "owner": "TASK-494",
       "path": "tldw_chatbook/RAG_Search/ingestion_indexing.py",
+      "reason": "remaining Chatbook production diagnostic owner"
+    },
+    {
+      "call_count": 1,
+      "diagnostic_digest": "e6a43c72c9b3b677d725",
+      "owner": "TASK-494",
+      "path": "tldw_chatbook/RAG_Search/model_download_disclosure.py",
       "reason": "remaining Chatbook production diagnostic owner"
     },
     {
@@ -4422,6 +4436,13 @@
       "diagnostic_digest": "a588b00ee09271441ef7",
       "owner": "TASK-494",
       "path": "tldw_chatbook/Utils/egress.py",
+      "reason": "remaining Chatbook production diagnostic owner"
+    },
+    {
+      "call_count": 1,
+      "diagnostic_digest": "5e23f6a0bc74ed7e841e",
+      "owner": "TASK-494",
+      "path": "tldw_chatbook/Utils/fd_protection.py",
       "reason": "remaining Chatbook production diagnostic owner"
     },
     {

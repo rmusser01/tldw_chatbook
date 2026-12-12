@@ -242,7 +242,10 @@ _BUDGETS: dict[str, int] = {
     # exact measurement; the hold also covers first paint to _ui_ready.
     # 2026-12-04, TASK-43755 review round 4 (growth only): 5757 -> 5761 (+4),
     # exact measurement; a failed no-splash setup ends the pre-ready hold.
-    "tldw_chatbook/app.py": 5761,
+    # 2026-12-03, TASK-34000.33 L-33c (owner decision: expand limits, don't
+    # contort code): the indexing hook gets the queue's model-download
+    # notifier: +2 lines; rebased onto dev 2fc70869d4, 5,761 -> 5,763.
+    "tldw_chatbook/app.py": 5763,
     # TASK-34406.5: unchanged startup/footer wiring, born governed.
     "tldw_chatbook/app_startup.py": 176,
     # TASK-34406.7: app-owned served control and relay bodies, born governed.

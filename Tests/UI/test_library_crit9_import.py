@@ -51,6 +51,14 @@ from tldw_chatbook.Widgets.Library.library_ingest_canvas import (
     LibraryIngestQueuePanel,
 )
 
+# TASK-34000.33: nine of these tests boot the Library through
+# `_LibraryIngestCanvasHarness`, whose config read the per-test
+# TLDW_CONFIG_PATH redirect refuses when this file runs on its own
+# (RecoveryRequired raw_source_selection_changed; 9 of 11 failed CI-shaped on
+# dev 2bb0e6277d). No test here saves config or writes into `app.app_config`,
+# so keep the collection-time profile, as the sibling Library ingest files do.
+pytestmark = pytest.mark.bootstrap_profile
+
 
 async def _seed_failed_jobs(harness, pilot, paths):
     """Submit one job per missing path and wait for every one to fail."""
@@ -264,8 +272,14 @@ async def test_show_the_files_expands_the_members_and_collapses_again(tmp_path):
             for node in screen.query(".library-ingest-batch-header")
         ]
         assert len(headers) == len(set(headers)) == 1, headers
-        # task-32216's discipline applies to the group toggle too.
-        assert getattr(screen.focused, "id", None) == expand_id, screen.focused
+        # task-32216's discipline applies to the group toggle too. (The
+        # TASK-34000.33 structural tick fix keeps the queue's widgets, so the
+        # members show before the toggle's parked focus lands: wait for it.)
+        await _wait_for_condition(
+            pilot,
+            lambda: getattr(screen.focused, "id", None) == expand_id,
+            message=lambda: f"the toggle's focus never landed: {screen.focused!r}",
+        )
 
         screen.query_one(f"#{expand_id}", Button).press()
         await _wait_for_condition(

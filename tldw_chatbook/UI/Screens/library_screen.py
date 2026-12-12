@@ -1483,10 +1483,10 @@ class LibraryScreen(BaseAppScreen):
     #: F1 via ``_library_footer_shortcuts_for_current_state``, the
     #: task-2858 single-source rule.
     #:
-    #: task-32364 AC#3: the Enter row here is the OPEN-gate wording only.
-    #: ``_library_ingest_shortcuts_for_current_state`` replaces it with
-    #: "check this path" while the gate is shut, because the first Enter on
-    #: an unvalidated path validates rather than imports.
+    #: task-32364 AC#3, TASK-34000.33: the Enter row here is the open-gate
+    #: default; ``_library_ingest_shortcuts_for_current_state`` replaces it
+    #: with what THIS press does (``ingest_enter_hint``), or drops it on a
+    #: blank field.
     LIBRARY_INGEST_SHORTCUTS = (
         ("enter", "start import"),
         ("esc", "back"),
@@ -8246,6 +8246,10 @@ class LibraryScreen(BaseAppScreen):
         """
         if self._library_selected_row_id == LIBRARY_ROW_BROWSE_MEDIA:
             return self._capture_library_media_focus_identity()
+        if self._library_selected_row_id == LIBRARY_ROW_INGEST_MEDIA:
+            owed = self._ingest_controller._library_ingest_focus_identity()
+            if owed is not None:
+                return owed
         return super()._focus_identity_for_recompose()
 
     def restore_focus_after_recompose(self, previous: str | None) -> None:
@@ -8285,6 +8289,10 @@ class LibraryScreen(BaseAppScreen):
             return
         if self._library_selected_row_id == LIBRARY_ROW_BROWSE_MEDIA:
             self._restore_library_media_focus(previous)
+        if self._library_selected_row_id == LIBRARY_ROW_INGEST_MEDIA and (
+            self._ingest_controller._hold_library_ingest_focus_while_busy(previous)
+        ):
+            return
         super().restore_focus_after_recompose(previous)
 
     def _library_focus_channel_owns_this_window(self) -> bool:
@@ -12116,7 +12124,15 @@ class LibraryScreen(BaseAppScreen):
                 self._library_entry_focus_capture = None
             return False
         if target is not None and not getattr(target, "disabled", False):
-            self.set_focus(target, scroll_visible=False)
+            # TASK-34000.33 round 5 ruling 3: the Import canvas reveals a focused
+            # control, which undid the scroll put back below (the batch-settle reconcile).
+            keeper = next(
+                (a for a in target.ancestors if hasattr(a, "restore_focus_keeping_scroll")), None
+            )
+            if keeper is not None:
+                keeper.restore_focus_keeping_scroll(target)
+            else:
+                self.set_focus(target, scroll_visible=False)
         if identity.scroll_offset is not None and hasattr(owner, "scroll_to"):
             owner.scroll_to(
                 x=identity.scroll_offset[0],
@@ -16394,7 +16410,11 @@ class LibraryScreen(BaseAppScreen):
         ):
             self._invalidate_library_conversation_reader_authority()
             self._library_unavailable_browse_scope = None
+        leaving_import = self._library_selected_row_id == LIBRARY_ROW_INGEST_MEDIA
         self._library_selected_row_id = row_id
+        if leaving_import and row_id != LIBRARY_ROW_INGEST_MEDIA:
+            # TASK-34000.33 round 5 M3: the rail re-read an Import batch held.
+            self._ingest_controller._pay_library_ingest_snapshot_if_owed()
 
     def _ensure_library_conversation_reader_selection(self) -> None:
         return self._conversation_reader_controller._ensure_library_conversation_reader_selection()
@@ -19799,7 +19819,12 @@ class LibraryScreen(BaseAppScreen):
             scroll_y = canvas.scroll_offset.y
         except (NoMatches, QueryError):
             pass
-        if focused_id == "library-ingest-path":
+        # TASK-34000.33 (L-30b live fix r3): back to the top only while the
+        # path field is in view -- after Enter focus stays there while the
+        # user scrolls down to the queue, and that scroll is theirs to keep.
+        if focused_id == "library-ingest-path" and (
+            scroll_y is None or canvas.region.contains_region(focused.region)
+        ):
             scroll_y = 0
         # (task-3311, second half) ``refresh(recompose=True)`` is DEFERRED:
         # the path Input below stays mounted, focused, and typeable until
@@ -19861,6 +19886,7 @@ class LibraryScreen(BaseAppScreen):
         except (NoMatches, QueryError):
             return
         start_button.disabled = not new_state.start_enabled
+        start_button.label = new_state.start_label  # TASK-34000.33: "Import N files" for a counted folder
         # Option edits revoke retry consent as well as Start consent.
         for retry in self.query("#library-ingest-retry-last"):
             retry.label = library_ingest_retry_label(new_state.retry_confirm_armed)
@@ -20188,6 +20214,7 @@ class LibraryScreen(BaseAppScreen):
             analyze_outcomes=analyze_outcomes,
             analysis_action_ready=analysis_action_ready,
             analyze_running=getattr(self._media_state, "analyze_running", False),
+            index_preparation_line=getattr(registry, "index_preparation", ""),
         )
 
     # ----- Notes editor: save, autosave, conflict policy -----------------
