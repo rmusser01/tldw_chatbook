@@ -67,6 +67,62 @@ def test_readers_share_but_any_writer_conflicts(
     ) is allowed
 
 
+def test_each_finite_read_scope_releases_independently(tmp_path, native):
+    _, begin = native
+    activity = WorktreeActivity()
+    project = tmp_path / "project"
+    outside = tmp_path / "outside"
+    project.mkdir()
+    outside.mkdir()
+    own_write = WorktreeFootprint(writes=(_scope(tmp_path, "project", subtree=True),))
+    outside_write = WorktreeFootprint(
+        writes=(_scope(tmp_path, "outside", subtree=True),)
+    )
+    owner = begin()
+    claim = activity.try_acquire(owner=owner, footprint=own_write)
+    assert claim is not None
+    reads = (_scope(tmp_path, subtree=True),)
+
+    with activity.reserve_read_scope(
+        claim=claim, owner=owner, footprint=own_write, reads=reads
+    ) as first:
+        assert first
+        with activity.reserve_read_scope(
+            claim=claim, owner=owner, footprint=own_write, reads=reads
+        ) as second:
+            assert second
+        with activity.prelaunch(footprint=outside_write) as blocked:
+            assert blocked is None
+        activity.validate_claim(claim, owner=owner, footprint=own_write)
+    with activity.prelaunch(footprint=outside_write) as admitted:
+        assert admitted is not None
+
+
+def test_finite_read_refuses_a_recovery_writer(tmp_path, native):
+    _, begin = native
+    activity = WorktreeActivity()
+    project = tmp_path / "project"
+    protected = tmp_path / "protected"
+    project.mkdir()
+    protected.mkdir()
+    own_write = WorktreeFootprint(writes=(_scope(tmp_path, "project", subtree=True),))
+    owner = begin()
+    claim = activity.try_acquire(owner=owner, footprint=own_write)
+    assert claim is not None
+    activity.protect_recovery(
+        "recovery",
+        WorktreeFootprint(writes=(_scope(tmp_path, "protected", subtree=True),)),
+    )
+
+    with activity.reserve_read_scope(
+        claim=claim,
+        owner=owner,
+        footprint=own_write,
+        reads=(_scope(tmp_path, subtree=True),),
+    ) as admitted:
+        assert not admitted
+
+
 @pytest.mark.parametrize(
     "relative,conflict", [("new", True), ("child/new", True), ("../other", False)]
 )

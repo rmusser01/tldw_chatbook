@@ -633,6 +633,7 @@ def _compose_local_provider(
     # demand confirmation. No path here can raise a state or add a tool.
     # Lazy import (boot budget, ADR-097): per-run provider gate only.
     from tldw_chatbook.Agents.persona_policy import (
+        evaluate_tool_policy,
         parse_persona_policy_from_rules,
         persona_floor_state,
     )
@@ -649,8 +650,14 @@ def _compose_local_provider(
         return persona_floor_state(state, persona_policy, hub.name)
 
     from tldw_chatbook.Chat.approval_presentation import profile_authority
+    from tldw_chatbook.Chat.console_external_file_search import compose_external_files
 
+    def persona_verdict(name: str):
+        return evaluate_tool_policy(persona_policy, rule_kind="mcp_tool", tool_name=name)
+
+    external_files = compose_external_files(ordinary, service, persona_verdict)
     provider = LocalToolProvider(
+        external_files=external_files,
         presentation_authority=profile_authority("local", profile_id, str(root), "call"),
         workspace_root=root,
         allow_write=allow_write,

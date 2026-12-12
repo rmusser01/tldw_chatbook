@@ -16,7 +16,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath, PureWindowsPath
-from typing import Any, BinaryIO, Callable
+from typing import TYPE_CHECKING, Any, BinaryIO, Callable
 
 from tldw_chatbook.STT.executor_process_tree import (
     ExecutorProcessTree,
@@ -53,6 +53,9 @@ from tldw_chatbook.Utils.sensitive_paths import (
     resolve_sensitive_context,
     sensitive_exclusions_under,
 )
+
+if TYPE_CHECKING:
+    from tldw_chatbook.Tools.external_file_scan import _LocalScanRequest
 
 WORKSPACE_HELPER_TIMEOUT_SECONDS = 300
 DIAGNOSTIC_STDERR_MAX_BYTES = 8 * 1024
@@ -194,10 +197,17 @@ def _worker_argv() -> list[str]:
     return [sys.executable, "-I", "-m", _FIXED_WORKER_MODULE]
 
 
-def _spawn_worker(environment: dict[str, str]) -> subprocess.Popen[bytes]:
+def _spawn_worker(
+    environment: dict[str, str], *, external_read: bool = False
+) -> subprocess.Popen[bytes]:
     """Start one worker process; it blocks reading its request from stdin."""
+    argv = (
+        [sys.executable, "-I", "-B", "-m", "tldw_chatbook.Tools.external_file_scan"]
+        if external_read
+        else _worker_argv()
+    )
     return subprocess.Popen(
-        _worker_argv(),
+        argv,
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
@@ -504,6 +514,21 @@ class WorkspaceToolExecutor:
                 "(use the ssh transport executor)"
             )
         request = self._build_request(operation, arguments, intent=intent)
+        return self._execute_local_request(request)
+
+    def _execute_local_request(
+        self,
+        request: WorkspaceToolRequest | _LocalScanRequest,
+        *,
+        external_tool: str | None = None,
+    ) -> str:
+        if self._remote_root is not None:
+            raise WorkspaceToolExecutionError("invalid_request")
+        operation = None
+        if external_tool is not None:
+            from tldw_chatbook.Agents.execution_capacity import current_tool_operation
+
+            operation = current_tool_operation()
         deadline = time.monotonic() + request.timeout_seconds
         process: subprocess.Popen[bytes] | None = None
         tree: ExecutorProcessTree | None = None
@@ -515,14 +540,19 @@ class WorkspaceToolExecutor:
         stderr_thread: threading.Thread | None = None
         cleanup_supervisor: _CleanupSupervisor | None = None
         cleanup_attempted = False
+        cleanup_proven = False
         try:
             environment = workspace_worker_environment(self._workspace_root)
-            spares = _spares_usable()
+            spares = external_tool is None and _spares_usable()
             key = _spare_key(environment) if spares else None
             if key is not None:
                 process = _take_spare(key)
             if process is None:
-                process = _spawn_worker(environment)
+                process = (
+                    _spawn_worker(environment, external_read=True)
+                    if external_tool is not None
+                    else _spawn_worker(environment)
+                )
             if key is not None:
                 _start_spare(key, environment)
             adapter = _PopenProcessAdapter(process)
@@ -565,7 +595,7 @@ class WorkspaceToolExecutor:
                 process.wait(timeout=_remaining_seconds(operation_deadline))
             except subprocess.TimeoutExpired:
                 cleanup_attempted = True
-                cleanup = _settle_after_spawn(
+                cleanup_proven = _settle_after_spawn(
                     cleanup_supervisor,
                     tree,
                     process,
@@ -574,7 +604,7 @@ class WorkspaceToolExecutor:
                 _join_threads_until(
                     deadline, writer_thread, stdout_thread, stderr_thread
                 )
-                if not cleanup:
+                if not cleanup_proven:
                     raise WorkspaceToolExecutionError("cleanup_unproven") from None
                 raise WorkspaceToolExecutionError("worker_timed_out") from None
 
@@ -586,13 +616,13 @@ class WorkspaceToolExecutor:
             ):
                 raise WorkspaceToolExecutionError("worker_timed_out")
             cleanup_attempted = True
-            cleanup = _settle_after_spawn(
+            cleanup_proven = _settle_after_spawn(
                 cleanup_supervisor,
                 tree,
                 process,
                 deadline,
             )
-            if not cleanup:
+            if not cleanup_proven:
                 raise WorkspaceToolExecutionError("cleanup_unproven")
             if writer_errors:
                 raise WorkspaceToolExecutionError("worker_crashed")
@@ -606,6 +636,7 @@ class WorkspaceToolExecutor:
                     raise WorkspaceToolExecutionError("worker_crashed") from None
                 raise
             if not response.cleanup_proven:
+                cleanup_proven = False
                 raise WorkspaceToolExecutionError("cleanup_unproven")
             if response.outcome == "failure":
                 raise WorkspaceToolExecutionError(response.code, response.error)
@@ -617,51 +648,51 @@ class WorkspaceToolExecutor:
         except WorkspaceToolExecutionError:
             if process is not None and not cleanup_attempted:
                 cleanup_attempted = True
-                cleanup = _settle_after_spawn(
+                cleanup_proven = _settle_after_spawn(
                     cleanup_supervisor,
                     tree,
                     process,
                     deadline,
                 )
-                if not cleanup:
+                if not cleanup_proven:
                     raise WorkspaceToolExecutionError("cleanup_unproven") from None
             raise
         except ProcessContainmentError:
             cleanup_attempted = True
-            cleanup = _settle_after_spawn(
+            cleanup_proven = _settle_after_spawn(
                 cleanup_supervisor,
                 tree,
                 process,
                 deadline,
             )
-            if not cleanup:
+            if not cleanup_proven:
                 raise WorkspaceToolExecutionError("cleanup_unproven") from None
             raise WorkspaceToolExecutionError("containment_unavailable") from None
         except (OSError, ValueError):
             cleanup_attempted = True
-            cleanup = _settle_after_spawn(
+            cleanup_proven = _settle_after_spawn(
                 cleanup_supervisor,
                 tree,
                 process,
                 deadline,
             )
-            if not cleanup:
+            if not cleanup_proven:
                 raise WorkspaceToolExecutionError("cleanup_unproven") from None
             raise WorkspaceToolExecutionError("spawn_failed") from None
         except Exception:
             cleanup_attempted = True
-            cleanup = _settle_after_spawn(
+            cleanup_proven = _settle_after_spawn(
                 cleanup_supervisor,
                 tree,
                 process,
                 deadline,
             )
-            if not cleanup:
+            if not cleanup_proven:
                 raise WorkspaceToolExecutionError("cleanup_unproven") from None
             raise WorkspaceToolExecutionError("worker_failure") from None
         except BaseException:
             cleanup_attempted = True
-            _settle_after_spawn(
+            cleanup_proven = _settle_after_spawn(
                 cleanup_supervisor,
                 tree,
                 process,
@@ -688,6 +719,15 @@ class WorkspaceToolExecutor:
             writer_errors.clear()
             stdout_capture.clear()
             stderr_capture.clear()
+            if (
+                external_tool is not None
+                and operation is not None
+                and process is not None
+                and (not cleanup_proven or not pipes_closed or not threads_joined)
+            ):
+                # The daemon still owns the process, containment and surrounding
+                # read claim. Release returns capacity only (ADR-285).
+                operation.retain_unproven(external_tool).hold()
             active_cancellation = active_error is not None and not isinstance(
                 active_error, Exception
             )

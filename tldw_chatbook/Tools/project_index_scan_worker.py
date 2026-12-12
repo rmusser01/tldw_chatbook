@@ -3,14 +3,14 @@
 from __future__ import annotations
 
 from contextlib import contextmanager
-from dataclasses import asdict
+from dataclasses import asdict, dataclass
 import hashlib
 import json
 import os
 from pathlib import Path
 import stat
 import sys
-from typing import BinaryIO
+from typing import BinaryIO, Callable
 
 from tldw_chatbook.Tools.local_tool_impls import _is_relative_sensitive_path
 from tldw_chatbook.Tools.project_index_scan_protocol import (
@@ -58,6 +58,19 @@ class UnsafeCapture(ValueError):
     """The candidate changed or cannot be safely accessed."""
 
 
+def literal_posix_relative_path(value: str, *, root: bool = False) -> str:
+    """Validate a native POSIX relative name without interpreting its spelling."""
+    if root and value == "":
+        return ""
+    if (
+        not isinstance(value, str)
+        or "\x00" in value
+        or any(part in {"", ".", ".."} for part in value.split("/"))
+    ):
+        raise ValueError("invalid_relative_path")
+    return value
+
+
 def _safe_stat(value, *, directory=False):
     if stat.S_ISLNK(value.st_mode) or (
         os.name == "nt" and getattr(value, "st_file_attributes", 0x400) & 0x400
@@ -70,6 +83,11 @@ def _safe_stat(value, *, directory=False):
 
 def _state(value):
     return (value.st_dev, value.st_ino, value.st_mode, value.st_size, value.st_mtime_ns)
+
+
+def file_revision(value: os.stat_result) -> tuple[int, ...]:
+    """The exact file metadata seen through a no-follow lookup."""
+    return (*_state(value), value.st_ctime_ns)
 
 
 def _allowed(path, exclusions, *, directory, policy=None):
@@ -133,9 +151,10 @@ def _windows_open(path, *, directory):
 
 
 @contextmanager
-def _directory(path, exclusions):
+def _directory(path, exclusions, *, literal_posix: bool = False):
     """Retain each ancestor; POSIX child opens are relative to retained fds."""
-    path = relative_path(path, root=True)
+    validator = literal_posix_relative_path if literal_posix else relative_path
+    path = validator(path, root=True)
     if not _allowed(path, exclusions, directory=True):
         raise UnsafeCapture("excluded_directory")
     descriptors = []
@@ -196,7 +215,12 @@ def _directory(path, exclusions):
 
 
 def capture_candidate(
-    path: str, exclusions: tuple[SensitiveExclusion, ...]
+    path: str,
+    exclusions: tuple[SensitiveExclusion, ...],
+    *,
+    max_bytes: int = MAX_FILE_BYTES,
+    expected_revision: tuple[int, ...] | None = None,
+    on_bytes: Callable[[int], None] | None = None,
 ) -> FileCapture | None:
     """Capture strict UTF-8, identity and digest from one bounded descriptor read.
 
@@ -207,6 +231,44 @@ def capture_candidate(
         Immutable capture, or None for an ineligible/unsafe file.
     """
     path = relative_path(path)
+    captured = _capture_candidate_text(
+        path,
+        exclusions,
+        max_bytes=max_bytes,
+        expected_revision=expected_revision,
+        on_bytes=on_bytes,
+    )
+    if captured is None:
+        return None
+    return FileCapture(
+        path,
+        _identity(captured.metadata),
+        captured.metadata.st_mtime_ns,
+        captured.metadata.st_size,
+        captured.content_sha256,
+        captured.text,
+    )
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class _CandidateText:
+    metadata: os.stat_result
+    content_sha256: str
+    text: str
+
+
+def _capture_candidate_text(
+    path: str,
+    exclusions: tuple[SensitiveExclusion, ...],
+    *,
+    max_bytes: int,
+    expected_revision: tuple[int, ...] | None = None,
+    on_bytes: Callable[[int], None] | None = None,
+    literal_posix: bool = False,
+) -> _CandidateText | None:
+    """Read bounded text for the index or a literal external POSIX path."""
+    if literal_posix:
+        path = literal_posix_relative_path(path)
     if not _allowed(path, exclusions, directory=False):
         return None
     candidate = Path(path)
@@ -214,11 +276,14 @@ def capture_candidate(
         with _directory(
             candidate.parent.as_posix() if candidate.parent != Path(".") else "",
             exclusions,
+            literal_posix=literal_posix,
         ) as (base, parent_fd):
             kwargs = {} if os.name == "nt" else {"dir_fd": parent_fd}
             target = base / candidate.name if os.name == "nt" else candidate.name
             before = _safe_stat(os.stat(target, follow_symlinks=False, **kwargs))
-            if before.st_size > MAX_FILE_BYTES:
+            if expected_revision is not None and file_revision(before) != expected_revision:
+                raise UnsafeCapture("file_changed")
+            if before.st_size > min(MAX_FILE_BYTES, max_bytes):
                 return None
             flags = (
                 os.O_RDONLY
@@ -235,14 +300,13 @@ def capture_candidate(
                 opened = _safe_stat(os.fstat(fd))
                 if _state(before) != _state(opened):
                     raise UnsafeCapture("file_changed")
-                # A regular file may still yield short reads; never read past 1MiB+1.
                 raw = bytearray()
-                while len(raw) <= MAX_FILE_BYTES:
-                    part = os.read(
-                        fd, min(TEXT_PART_BYTES, MAX_FILE_BYTES + 1 - len(raw))
-                    )
+                while len(raw) < before.st_size:
+                    part = os.read(fd, min(TEXT_PART_BYTES, before.st_size - len(raw)))
                     if not part:
                         break
+                    if on_bytes is not None:
+                        on_bytes(len(part))
                     raw.extend(part)
                 finished = _safe_stat(os.fstat(fd))
             finally:
@@ -264,16 +328,7 @@ def capture_candidate(
             ):
                 return None
             text = raw.decode("utf-8", errors="strict")
-            digest = hashlib.sha256(raw).hexdigest()
-            del raw
-            return FileCapture(
-                path,
-                _identity(before),
-                before.st_mtime_ns,
-                before.st_size,
-                digest,
-                text,
-            )
+            return _CandidateText(before, hashlib.sha256(raw).hexdigest(), text)
     except UnicodeDecodeError:
         return None
 

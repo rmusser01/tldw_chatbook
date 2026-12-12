@@ -101,7 +101,7 @@ def _served_relay_decide(self: Any, round_id: Any, decisions: Any) -> bool:
         # guessing; the child's own timeout semantics still govern.
         return False
     state = rounds.get(round_id)
-    if state is None or state.get("settled"):
+    if state is None or state.get("settled") or state.get("folder_review") is not None:
         return False
     controller.resolve_pending_approval(dict(decisions), round_id=round_id)
     return True

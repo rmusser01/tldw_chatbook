@@ -12,7 +12,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from math import isfinite
 from time import monotonic
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 
 _SENSITIVE_LLM_REQUEST: ContextVar[bool] = ContextVar(
@@ -20,6 +20,9 @@ _SENSITIVE_LLM_REQUEST: ContextVar[bool] = ContextVar(
 )
 _NATIVE_RULE_DEADLINE: ContextVar[float | None] = ContextVar(
     "native_rule_transport_deadline", default=None
+)
+_SCOPED_PROVIDER_ENDPOINT: ContextVar[str | None] = ContextVar(
+    "scoped_provider_endpoint", default=None
 )
 SENSITIVE_CONTENT_REDACTION = "<sensitive-content-redacted>"
 SENSITIVE_ERROR_REDACTION = "<sensitive-error-detail-redacted>"
@@ -66,6 +69,57 @@ def sensitive_llm_request() -> Iterator[None]:
         yield
     finally:
         _SENSITIVE_LLM_REQUEST.reset(token)
+
+
+class ScopedProviderTransportError(RuntimeError):
+    """The transport cannot send evidence to its reviewed destination."""
+
+
+def scoped_provider_endpoint() -> str | None:
+    return _SCOPED_PROVIDER_ENDPOINT.get()
+
+
+@contextmanager
+def scoped_provider_transport(endpoint: str) -> Iterator[None]:
+    """Keep scoped evidence out of diagnostic logging and off other routes."""
+    token = _SCOPED_PROVIDER_ENDPOINT.set(endpoint)
+    try:
+        with sensitive_llm_request():
+            yield
+    finally:
+        _SCOPED_PROVIDER_ENDPOINT.reset(token)
+
+
+def check_scoped_provider_url(url: str) -> bool:
+    """Verify the actual HTTP target before admitting a scoped payload."""
+    endpoint = scoped_provider_endpoint()
+    if endpoint is None:
+        return False
+    try:
+        origin, path = _scoped_http_target(str(url))
+        approved_origin, approved_path = _scoped_http_target(endpoint)
+    except ValueError:
+        raise ScopedProviderTransportError(
+            "External file evidence requires its reviewed HTTP destination."
+        ) from None
+    if origin != approved_origin or not (
+        path == approved_path or path.startswith(approved_path + "/")
+    ):
+        raise ScopedProviderTransportError(
+            "External file evidence was withheld because the model destination changed."
+        )
+    return True
+
+
+def _scoped_http_target(url: str) -> tuple[tuple[str, str, int], str]:
+    parsed = urlsplit(url)
+    if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+        raise ValueError("invalid provider destination")
+    path = unquote(parsed.path, errors="strict").rstrip("/")
+    if "\\" in path or any(part in {".", ".."} for part in path.split("/")):
+        raise ValueError("invalid provider path")
+    port = parsed.port or (443 if parsed.scheme == "https" else 80)
+    return (parsed.scheme, parsed.hostname.rstrip("."), port), path
 
 
 @contextmanager

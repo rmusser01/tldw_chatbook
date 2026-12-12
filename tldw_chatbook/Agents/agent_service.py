@@ -47,6 +47,7 @@ if TYPE_CHECKING:
     from .fleet_coordinator import PeerMessenger
     from .fleet_messages import MessageInbox, MessageReader, MessageSender
     from .local_tool_provider import RunAdmittedWorkspaceRoot
+    from .ordinary_tree import OrdinaryTurn
     from .run_log import RunLogWriter
     from .workflow_models import WorkflowTaskSpec
     from .workflow_task_scope import WorkflowTaskAuthorization
@@ -97,6 +98,7 @@ from .agent_models import (
     RUN_ERROR,
     RUN_STUCK,
     RUN_SUPERSEDED,
+    SCOPED_FOLDER_TOOL_NAMES,
     SPAWN_TOOL_NAME,
     STEP_ERROR,
     STEP_AGENT_RUN_CANCELLED,
@@ -1431,7 +1433,7 @@ def _safe_exception_type(exc: Exception) -> str:
     return name if isinstance(name, str) and name else "Exception"
 
 
-_FILE_CONTENT_TOOL_NAMES = frozenset(
+_FILE_CONTENT_TOOL_NAMES = SCOPED_FOLDER_TOOL_NAMES | frozenset(
     {
         "read_file",
         "write_file",
@@ -1508,7 +1510,8 @@ def _safe_agent_step_record(
         summary = step.summary
         uppered_summary = summary.upper()
         if (
-            contains_local_path(summary)
+            states.get("summary") == "omitted"
+            or contains_local_path(summary)
             or _contains_hidden_reasoning(summary)
             or (
                 "-----BEGIN " in uppered_summary
@@ -1529,20 +1532,22 @@ def _safe_agent_step_record(
         states["args"] = "omitted"
     if step.result:
         result = step.result
-        file_result = _is_file_content_tool(step.tool_name)
         contains_private_key = (
             "-----BEGIN " in result.upper() and "PRIVATE KEY-----" in result.upper()
         )
-        hidden_reasoning = _contains_hidden_reasoning(result)
-        path_result = contains_local_path(result)
-        scrubbed = redact_log_line(result)
-        if file_result or hidden_reasoning or path_result:
+        if (
+            states.get("result") == "omitted"
+            or _is_file_content_tool(step.tool_name)
+            or _contains_hidden_reasoning(result)
+            or contains_local_path(result)
+        ):
             record["result"] = ""
             states["result"] = "omitted"
         elif contains_private_key:
             record["result"] = REDACTION_MARKER
             states["result"] = "redacted"
         else:
+            scrubbed = redact_log_line(result)
             durable_result = _replace_process_handles(scrubbed, durable_handles or {})
             record["result"] = durable_result
             if durable_result != result:
@@ -1806,9 +1811,11 @@ def _safe_run_log_content(
     )
 
 
-def _safe_agent_task_summary(task: str | None) -> str | None:
+def _safe_agent_task_summary(
+    task: str | None, *, tree: OrdinaryTurn | None = None
+) -> str | None:
     """Return a bounded durable task label without private task content."""
-    if not task:
+    if not task or (tree is not None and tree.external_file_route is not None):
         return None
     if contains_local_path(task) or _contains_hidden_reasoning(task):
         return "Sub-agent task withheld for privacy"
@@ -2019,24 +2026,26 @@ _CANCEL_POLL_SECONDS = 0.5
 # worker to die, exactly as a run-wide Stop does -- but the run's own
 # `should_cancel` stays False, so the loop hands the failed result back to
 # the model and the turn continues. A request with no call in flight is
-# refused (never queued against a future call), and the flag is cleared
-# with the in-flight mark when the call ends.
+# refused (never queued against a future call). A worker can retain its
+# exact signal after the run removes the call from the in-flight map.
 _TOOL_CALL_ABANDON_LOCK = threading.Lock()
-_INFLIGHT_TOOL_CALLS: dict[str, tuple[str, str]] = {}
-_TOOL_CALL_ABANDON_REQUESTS: set[str] = set()
+_INFLIGHT_TOOL_CALLS: dict[str, tuple[str, str, threading.Event]] = {}
 
 
-def _mark_tool_call_inflight(run_id: str, call_key: str, tool_name: str) -> None:
-    """Record ``run_id``'s in-flight tool call for ``request_tool_call_abandon``."""
+def _mark_tool_call_inflight(
+    run_id: str, call_key: str, tool_name: str
+) -> threading.Event:
+    """Record this call and return its signal for Abandon."""
+    abandon_event = threading.Event()
     with _TOOL_CALL_ABANDON_LOCK:
-        _INFLIGHT_TOOL_CALLS[run_id] = (call_key, tool_name)
+        _INFLIGHT_TOOL_CALLS[run_id] = (call_key, tool_name, abandon_event)
+    return abandon_event
 
 
 def _clear_tool_call_inflight(run_id: str) -> None:
     """Forget ``run_id``'s in-flight call and any abandon request against it."""
     with _TOOL_CALL_ABANDON_LOCK:
         _INFLIGHT_TOOL_CALLS.pop(run_id, None)
-        _TOOL_CALL_ABANDON_REQUESTS.discard(run_id)
 
 
 def inflight_tool_call(run_id: str) -> tuple[str, str] | None:
@@ -2051,7 +2060,8 @@ def inflight_tool_call(run_id: str) -> tuple[str, str] | None:
         after-start tool) are never registered and never abandonable.
     """
     with _TOOL_CALL_ABANDON_LOCK:
-        return _INFLIGHT_TOOL_CALLS.get(run_id)
+        call = _INFLIGHT_TOOL_CALLS.get(run_id)
+        return (call[0], call[1]) if call is not None else None
 
 
 def tool_call_abandon_requested(run_id: str) -> bool:
@@ -2064,7 +2074,8 @@ def tool_call_abandon_requested(run_id: str) -> bool:
         True while an abandon request is pending for the run's current call.
     """
     with _TOOL_CALL_ABANDON_LOCK:
-        return run_id in _TOOL_CALL_ABANDON_REQUESTS
+        call = _INFLIGHT_TOOL_CALLS.get(run_id)
+        return call is not None and call[2].is_set()
 
 
 def request_tool_call_abandon(run_id: str) -> str | None:
@@ -2081,7 +2092,7 @@ def request_tool_call_abandon(run_id: str) -> str | None:
         inflight = _INFLIGHT_TOOL_CALLS.get(run_id)
         if inflight is None:
             return None
-        _TOOL_CALL_ABANDON_REQUESTS.add(run_id)
+        inflight[2].set()
         return inflight[1]
 
 
@@ -2138,6 +2149,7 @@ def _call_with_timeout(
     owner: ExecutionOwner | None = None,
     raw_cli_call=None,
     ssh_call=None,
+    abandon_event: threading.Event | None = None,
 ) -> ToolResult:
     """Run ``fn`` on a daemon thread, bounded by ``seconds`` of EXECUTION time.
 
@@ -2265,9 +2277,10 @@ def _call_with_timeout(
 
     @worker_guard(execution_owner)
     def _admitted_call() -> None:
-        from .execution_capacity import bind_ordinary_tree
+        from .execution_capacity import bind_ordinary_tree, bind_tool_operation
 
         with (
+            bind_tool_operation(operation, abandon_event=abandon_event),
             bind_ordinary_tree(ordinary),
             owner.activate() if source_scope is not None else contextlib.nullcontext(),
         ):
@@ -2421,6 +2434,16 @@ def _call_with_timeout(
             error=f"tool worker could not start: {exc}",
             dispatch_state="not_started",
         )
+    def cancelled_result() -> ToolResult:
+        if operation is not None:
+            operation.mark_stopping()
+        return ToolResult(
+            ok=False,
+            error=f"tool call cancelled: {tool_name}",
+            outcome=TOOL_OUTCOME_CANCELLED,
+            dispatch_state="uncertain",
+        )
+
     deadline = time.monotonic() + seconds
     while worker.is_alive() and time.monotonic() < deadline:
         worker.join(min(_CANCEL_POLL_SECONDS, max(deadline - time.monotonic(), 0)))
@@ -2430,18 +2453,13 @@ def _call_with_timeout(
             should_cancel()
             or (automatic_work is not None and automatic_work.should_cancel())
         ):
-            if operation is not None:
-                operation.mark_stopping()
-            return ToolResult(
-                ok=False,
-                error=f"tool call cancelled: {tool_name}",
-                outcome=TOOL_OUTCOME_CANCELLED,
-                dispatch_state="uncertain",
-            )
+            return cancelled_result()
         if worker.is_alive() and pauses_deadline():
             deadline = time.monotonic() + seconds
     if operation is not None and operation.retention is not None:
         return cleanup_unproven_result(tool_name)
+    if abandon_event is not None and abandon_event.is_set():
+        return cancelled_result()
     if worker.is_alive():
         if operation is not None:
             operation.mark_stopping()
@@ -4705,6 +4723,7 @@ class AgentService:
         *,
         budget_tokens_known: bool = True,
     ) -> None:
+        tree = getattr(self, "_ordinary_tree", None)
         try:
             step_dicts = []
             for step in outcome.steps:
@@ -4723,7 +4742,6 @@ class AgentService:
                     )
                 )
         except Exception as exc:  # noqa: BLE001 — trace capture is best-effort
-            tree = getattr(self, "_ordinary_tree", None)
             if tree is not None:
                 tree.required_steps(run_id, None)
             step_dicts = []
@@ -4733,7 +4751,6 @@ class AgentService:
                 _safe_exception_type(exc),
             )
         else:
-            tree = getattr(self, "_ordinary_tree", None)
             if tree is not None:
                 tree.required_steps(run_id, step_dicts)
             try:
@@ -4814,6 +4831,7 @@ class AgentService:
         durable_result = (
             ""
             if review_capture is not None
+            or (tree is not None and tree.external_file_route is not None)
             else _safe_terminal_result(outcome.final_text)
         )
         if durable_result is not None:
@@ -5290,18 +5308,23 @@ class AgentService:
         from .execution_capacity import CapacityRefused, current_execution_owner
 
         writer = run_log_writer if run_log_writer is not None else self.run_log_writer
+        tree = getattr(self, "_ordinary_tree", None)
+
+        def has_scoped_file_evidence() -> bool:
+            # Keep the originating attempt even when a worker uses another context.
+            return tree is not None and tree.external_file_route is not None
+
         trusted_guidance_role: Literal["primary", "subagent"] = (
             "subagent" if agent_kind == AGENT_KIND_SUBAGENT else "primary"
         )
         if precreated_run_id is None:
             requested_run_id = requested_run_id or uuid.uuid4().hex
-            tree = getattr(self, "_ordinary_tree", None)
             if tree is not None:
                 tree.row_started(current_execution_owner(), requested_run_id)
             run_id = self.db.create_run(
                 conversation_id=conversation_id,
                 agent_kind=agent_kind,
-                task=_safe_agent_task_summary(task),
+                task=_safe_agent_task_summary(task, tree=tree),
                 parent_run_id=parent_run_id,
                 budget=dataclasses.asdict(config.budget),
                 assistant_message_id=assistant_message_id,
@@ -6189,11 +6212,17 @@ class AgentService:
             """
             if config.review_binding is not None:
                 return None
-            content = str(payload.get("content", ""))
             tool_name = str(payload.get("tool", ""))
-            safe_content, altered = _safe_run_log_content(
-                record_type, content, tool_name
-            )
+            if has_scoped_file_evidence() and record_type in {
+                "model",
+                "tool_call",
+                "tool_result",
+            }:
+                safe_content, altered = "[external file evidence withheld]", True
+            else:
+                safe_content, altered = _safe_run_log_content(
+                    record_type, str(payload.get("content", "")), tool_name
+                )
             durable_content = _replace_process_handles(
                 safe_content, run_tools.durable_handle_ids
             )
@@ -6433,6 +6462,11 @@ class AgentService:
                 )
 
         def observe_step(step: AgentStep) -> None:
+            if has_scoped_file_evidence():
+                # Keep each step's projection stable for terminal reconciliation.
+                for field in ("summary", "result"):
+                    if getattr(step, field):
+                        step.field_states[field] = "omitted"
             try:
                 if not step.created_at:
                     step.created_at = safe_utc_timestamp(self.wall_clock)
@@ -7099,6 +7133,11 @@ class AgentService:
                 # TASK-335: raw str(exc) is httpx's status line + MDN boilerplate;
                 # the classified copy carries the provider's response-body message
                 # instead — this summary becomes user-facing failure copy.
+                error_step = self._service_error_step(
+                    run_id, describe_stream_failure(exc)[:FAILURE_SUMMARY_MAX_CHARS]
+                )
+                if has_scoped_file_evidence():
+                    error_step.field_states["summary"] = "omitted"
                 outcome = RunOutcome(
                     status=RUN_ERROR,
                     termination_reason=(
@@ -7108,12 +7147,7 @@ class AgentService:
                         if isinstance(exc, PreEffectPermanentError)
                         else RunTerminationReason.UNKNOWN_EFFECT
                     ),
-                    steps=[
-                        self._service_error_step(
-                            run_id,
-                            describe_stream_failure(exc)[:FAILURE_SUMMARY_MAX_CHARS],
-                        )
-                    ],
+                    steps=[error_step],
                     console_copy=(
                         exc.console_copy if isinstance(exc, ChatAPIError) else None
                     ),

@@ -1141,7 +1141,9 @@ def _launch_prepared_child_result(
                 run_id=child_run_id,
                 conversation_id=child_kwargs["conversation_id"],
                 agent_kind=child_kwargs["agent_kind"],
-                task=native_host._safe_agent_task_summary(child_kwargs.get("task")),
+                task=native_host._safe_agent_task_summary(
+                    child_kwargs.get("task"), tree=tree
+                ),
                 parent_run_id=child_kwargs.get("parent_run_id"),
                 budget=native_host.dataclasses.asdict(child_kwargs["config"].budget),
                 agent_definition=child_kwargs.get("agent_definition"),

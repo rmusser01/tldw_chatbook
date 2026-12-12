@@ -3542,6 +3542,18 @@ MCPSchemaForm Checkbox.-on > .toggle--button {
 
 .approval-row-decision{width:$ds-approval-decision-width;}
 
+.folder-access-button {
+  min-width: $ds-size-0;
+}
+
+.folder-access-stacked {
+  layout: grid;
+  grid-size: $ds-size-2;
+}
+#folder-access-remove {
+  column-span: $ds-size-2;
+}
+
 .approval-row-fast-approve,.approval-row-fast-deny{width:$ds-size-14;min-width:$ds-size-14;}
 
 .approval-compact {

@@ -2524,6 +2524,45 @@ async def _run_agent_citation_repair(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("destination_changed", [False, True])
+async def test_citation_repair_uses_the_reviewed_destination(monkeypatch, destination_changed):
+    from contextlib import nullcontext
+    from dataclasses import replace
+
+    from tldw_chatbook.Agents.execution_capacity import bind_ordinary_tree
+    from tldw_chatbook.Chat.console_external_file_search import ScopedProviderRoute
+
+    original = ConsoleChatController._select_post_generation_body
+    initial = "Result from the approved fixture without a marker"
+
+    async def select(controller, **kwargs):
+        resolution = kwargs["repair_session"].resolution
+        route = ScopedProviderRoute()
+        approved = (
+            replace(resolution, base_url="https://fixture.invalid/approved")
+            if destination_changed
+            else resolution
+        )
+        route.before_send(approved, primary=True)
+        route.mark_evidence()
+        tree = SimpleNamespace(
+            controller=controller,
+            external_file_route=route,
+            owner=SimpleNamespace(activate=nullcontext),
+        )
+        with bind_ordinary_tree(tree):
+            return await original(controller, **kwargs)
+
+    monkeypatch.setattr(ConsoleChatController, "_select_post_generation_body", select)
+    result, _, store, gateway, _, _ = await _run_agent_citation_repair(
+        initial_body=initial, repair_scripts=((initial + " [S1]",),)
+    )
+    assert len(gateway.calls) == (0 if destination_changed else 1)
+    expected = initial if destination_changed else initial + " [S1]"
+    assert result.visible_copy == _assistant(store).content == expected
+
+
+@pytest.mark.asyncio
 async def test_citation_repair_agent_run_done_selects_exact_store_body_before_completion_and_anchor():
     initial_body = "Store-owned claim without a marker"
     repaired_body = f"{initial_body} [S1]"
