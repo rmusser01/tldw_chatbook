@@ -645,8 +645,9 @@ _BUDGETS: dict[str, int] = {
     # (and stands down while a Reader rebuild is in flight), a stale
     # captured target is dropped, both Saves pass the item they wrote, and
     # Escape closes the visible analysis form first: 11438 -> 11477
-    # (measured).
-    "tldw_chatbook/UI/Library_Modules/library_media_controller.py": 11477,
+    # (measured). Re-review: the predicate's docstring says what its
+    # container test covers after a tab switch: 11477 -> 11478 (measured).
+    "tldw_chatbook/UI/Library_Modules/library_media_controller.py": 11478,
     # 2026-09-08, wave-8 task 2 (notes controller PR, notes series 2/N):
     # born governed. 185 moved methods carrying 3,934 source lines of body,
     # plus the module docstring, imports, the constructor's 93 keyword-only

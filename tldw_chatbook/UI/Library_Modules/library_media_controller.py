@@ -5164,8 +5164,9 @@ class LibraryMediaController:
         Review I1 (fix round 1): any other control -- including the other
         form, a Reader tab, More or the document body -- is one the user
         moved to while the write ran, and a late Save must leave it there.
-        The saved form is still mounted when this runs (its rebuild is the
-        post-save sync this guards), so its container still answers. Focus
+        Focus can only be inside the saved form while that form is still
+        composed; after a Reader tab switch it is not, focus sits on another
+        control, and the container test is False, as it should be. Focus
         parked while a rebuild is in flight is that rebuild's to restore --
         measured: a More press handled as the write landed had parked focus
         on a grip with More's own follow-up still queued.

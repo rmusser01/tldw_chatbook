@@ -1205,10 +1205,15 @@ async def test_a_parked_focus_is_the_forms_only_with_no_rebuild_in_flight():
     grip = node("library-browse-items-grip", grip=True)
 
     class _Host:
-        def __init__(self, focused, *, in_flight: bool = False) -> None:
+        def __init__(
+            self, focused, *, in_flight: bool = False, pending: bool = False
+        ) -> None:
             self.focused = focused
+            # ``in_flight``: a rebuild requested but not started; ``pending``:
+            # one under way with its post-recompose follow-up still queued
+            # (the measured More-press case). Each half of the rule is pinned.
             self.viewer = SimpleNamespace(
-                _recompose_required=in_flight, has_pending_recompose_callback=False
+                _recompose_required=in_flight, has_pending_recompose_callback=pending
             )
 
         def _mounted_library_media_viewer(self):
@@ -1224,3 +1229,5 @@ async def test_a_parked_focus_is_the_forms_only_with_no_rebuild_in_flight():
     assert holds(_Host(grip), "analysis") is True
     assert holds(_Host(grip, in_flight=True), "analysis") is False
     assert holds(_Host(None, in_flight=True), "edit") is False
+    assert holds(_Host(grip, pending=True), "analysis") is False
+    assert holds(_Host(None, pending=True), "edit") is False
