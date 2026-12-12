@@ -1411,18 +1411,33 @@ async def test_a_workbench_rebuild_keeps_the_items_filter_search_and_selection()
     async with host.run_test(size=(180, 50)) as pilot:
         screen, pane = await _mount_items_screen(pilot, host)
 
+        # TASK-45973: since #2113 (0bde972ca8) the filter re-pages from the
+        # backend, and a selection made before the final page commits is
+        # dropped (its hydrate worker is no longer current). Fixed pauses
+        # (0.4 s, then 0.5 s) lost to that once at -n 4. The two writes below
+        # post two `ItemsFilterChanged`: the first starts a "filter" reload,
+        # the second arms the 0.3 s search debounce. If the filter worker
+        # builds its query after the second message it commits the final
+        # page, yet the debounced reload still runs later and bumps the
+        # snapshot generation. So wait, bounded, for the debounced search
+        # reload's own commit, then for the reader to take the item.
+        search_reloads: list[bool] = []
+        real_replace = screen._replace_items_snapshot
+
+        async def recording_replace(**kwargs):
+            result = await real_replace(**kwargs)
+            if kwargs.get("reason") == "search":
+                search_reloads.append(result)
+            return result
+
+        screen._replace_items_snapshot = recording_replace
         pane.status_filter = "unread"
         pane.search_query = "Nav item"
-        # TASK-45973: since #2113 (0bde972ca8) the filter re-pages from the
-        # backend, and a selection made before that page commits is dropped
-        # (its hydrate worker is no longer current). Fixed pauses (0.4 s,
-        # then 0.5 s) lost to that once at -n 4, so wait, bounded, for the
-        # filtered page to commit and then for the reader to take the item.
         for _ in range(100):
             await pilot.pause(0.05)
             if (
-                screen._items_status_filter == "unread"
-                and screen._items_search_query == "Nav item"
+                search_reloads
+                and search_reloads[-1]
                 and not screen._items_page_loading
                 and [row["id"] for row in pane.items]
                 == [row["id"] for row in screen._loaded_items]
