@@ -1,0 +1,52 @@
+{
+ "case": "kill-launcher-textual-shown",
+ "label": "hand-pty-2-kill-launcher-textual-shown",
+ "kill_helper_said": [
+  "ended launcher at once",
+  "  3 s later: host is gone",
+  "  3 s later: launcher is gone",
+  "  3 s later: shell is gone"
+ ],
+ "wrapper_ended": true,
+ "shell_exit_code": 0,
+ "console_modes_before": [
+  503,
+  7
+ ],
+ "console_modes_after": [
+  520,
+  7
+ ],
+ "console_modes_same": false,
+ "terminal_modes_last_switched": {
+  "focus_reports": true,
+  "alternate_screen": true,
+  "mouse_1000": true,
+  "mouse_1003": true,
+  "mouse_1015": true,
+  "mouse_1006": true,
+  "cursor_shown": false,
+  "bracketed_paste": true
+ },
+ "left_running_8s_after_shell_ended": [],
+ "ctrl_c_signals_at_wrapper": 0,
+ "shell_log_end": [
+  "handoff_to_legacy",
+  "child_exited:LEGACY",
+  "after_child_exit",
+  "exit"
+ ],
+ "host_log_end": [
+  "start",
+  "hidden",
+  "shown"
+ ],
+ "kill": {
+  "target": "launcher",
+  "when": "now",
+  "detail": "at once",
+  "mid_switch": null
+ },
+ "made_by": "hand_check_pty.py",
+ "date": "2026-12-12"
+}

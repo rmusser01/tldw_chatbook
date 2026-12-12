@@ -1,0 +1,327 @@
+# Checking the terminal handoff by hand
+
+Steps for a person at a real terminal window. They cover what the
+pseudo-terminal runs in the [README](README.md) could not: what a switch looks
+like, a real keyboard, the mouse, paste, focus, and what the window is left
+like when one of the two processes is ended. They are the hand-driven check
+that [ADR-385](../../backlog/decisions/385-ratatui-terminal-client-host-process-and-terminal-handoff.md)
+lists before acceptance.
+
+Nothing in this file has been run in a real window. Where a step says what to
+expect, it also says where that comes from: a pseudo-terminal run, or a
+reading of the code.
+
+Time: about 30 minutes for parts 1 to 5 in one kind of window, and 15 more
+for part 6.
+
+## What you need
+
+- Windows, a checkout of this branch, and its `.venv` (Textual is enough).
+- The ratatui shell, built once:
+
+  ```powershell
+  cargo build --release --manifest-path qa\ratatui-terminal-handoff-2026-12-11\shell-rs\Cargo.toml
+  ```
+
+  If `cargo` is not found, it is at `$env:USERPROFILE\.cargo\bin\cargo.exe`.
+- Two windows of the kind under test, side by side, both in the repository
+  root. Window A runs the two programs. Window B shows what each of them read.
+- Do the steps once in Windows Terminal (`wt`) and once in the classic console
+  window (`conhost.exe powershell.exe` from Win+R opens one). A terminal panel
+  inside another application is not what these steps are for.
+
+## Each run
+
+Window A, with a new name each time (`wt-1`, `wt-2`, `con-1`, ...):
+
+```powershell
+.venv\Scripts\python.exe qa\ratatui-terminal-handoff-2026-12-11\hand_check.py run wt-1
+```
+
+Window B, same name:
+
+```powershell
+.venv\Scripts\python.exe qa\ratatui-terminal-handoff-2026-12-11\hand_check.py follow wt-1
+```
+
+- **The shell** is four plain lines that start with `SHELL-STUB`. Its third
+  line counts `keys`, `forwarded` (late keys the host passed on), `mouse` and
+  `resize`. `l` shows Textual. `q` quits.
+- **Textual** is a green box with `TEXTUAL-LEGACY`, a scrolling log of
+  `stream chunk` lines, and a text field at the bottom that has the keyboard.
+  Ctrl+B goes back to the shell.
+- **Window B** prints one line per key, saying which program got it and how:
+  `at the shell: up (from the host's report)`, `at Textual: a`. It prints each
+  switch with its time, and every change of Textual's field or focus.
+- **At the end** window A prints totals. The line that starts `must be 0`
+  holds the counts that mean a fault. The last lines compare the console
+  modes before and after.
+- The shell acts on `l` and `q`, so nothing typed or pasted in these steps
+  contains them unless the step says so.
+- The logs stay in `qa\ratatui-terminal-handoff-2026-12-11\hand-runs\<name>\`
+  (git ignores them). `hand_check.py summary <name>` prints a run again.
+
+`hand_check.py run` adds a waiting Python process in front of the shell. It
+reads nothing from the terminal. The bare command is in the README's "Run it".
+
+## Part 1: what a switch looks like
+
+Not known from any run: a pseudo-terminal has no screen to look at. Both
+programs leave the alternate screen when they give up the terminal, so the
+normal screen (the prompt and what was printed before) may show for a moment
+in between.
+
+1. Start a run. Press `l`, wait a second, press Ctrl+B, wait a second. Do
+   this ten times.
+2. Note for each direction:
+   - Does the normal screen flash in between? (no / visible / disturbing)
+   - Is anything of the other program left on screen: text, colours, a
+     cursor that does not belong?
+   - Does each UI come back complete and at the window's size?
+3. Press `q`. The window must be as it was before the run: earlier output
+   still there, cursor visible, typed text echoed, text selectable with the
+   mouse. The totals must say the console modes are the same.
+
+## Part 2: keys at a switch, on a real keyboard
+
+The pseudo-terminal runs wrote text into the terminal's input. A keyboard
+sends key-down and key-up records, repeats a held key, and can be faster or
+slower than the paces tried. In those runs every late key reached the shell
+in order and none acted on the hidden Textual UI (README, "Late keys
+forwarded to the shell").
+
+Start a new run, press `l`, type `abc` into the field, and wait a second.
+
+1. **Letters behind Ctrl+B.** Press Ctrl+B and at once type `123`. Window B
+   must list `1`, `2`, `3` at the shell, in that order, and none at Textual.
+   Press `l`: the field still says `abc`.
+2. **Other keys behind Ctrl+B.** Press Ctrl+B and at once Up, Enter, Tab.
+   Window B must list `up`, `enter`, `tab` at the shell. A fault looks like
+   `[` and `A` in place of `up`, a missing key, or `ctrl+@`. Five times.
+3. **Escape behind Ctrl+B.** Press Ctrl+B and at once Escape. Window B must
+   list `escape` at the shell. Five times.
+4. **Keys behind `l`.** In the shell press `l` and at once type `xyz`, then
+   Left, Left, then `-`. The field must say `abcx-yz`. Then press Ctrl+B,
+   `l`, and at once Home and `+`: the field must start with `+`. A fault
+   looks like a missing key or `ctrl+@` in window B.
+5. **A held key.** In the shell hold `l` for two seconds. Textual must
+   appear and the field must gain a run of `l` and nothing else. Then hold
+   Ctrl+B for two seconds: the shell must appear and stay, and window B
+   must list the repeats as `ctrl+b` at the shell. Press `l`: the field has
+   not changed.
+6. **Ctrl+C at a switch.** Hold Ctrl and press B then C; press `l`; ten
+   times. Then press `l` and at once Ctrl+C, ten times. Nothing should
+   close, and this step can fail. Between the two programs the console is
+   in its start mode for a few milliseconds, and there Windows turns Ctrl+C
+   into a signal for every program in the window. In the pseudo-terminal,
+   with a Ctrl+C written every 4 ms behind Ctrl+B, the shell was ended at
+   the first switch in 3 of 3 runs and the host went with it; behind `l`
+   nothing ended in 15 switches (README, "Ctrl+C at a switch"). One Ctrl+C
+   from a hand has to land in that window, so it may take many tries or
+   never happen. If both programs close, the totals say "Ctrl+C arrived as
+   a signal": note how many tries it took.
+7. **If the keyboard has them:** an accented letter or an emoji (Win+.)
+   typed behind Ctrl+B must reach the shell as typed.
+
+Known before you start, by reading `wire_to_key` in the shell: an Alt
+combination that comes through the host's report reaches the shell as the
+plain key. The spike's shell does not show Alt either way, so these steps
+cannot check it.
+
+The totals must show 0 for "dropped by the shell", "late after the report",
+"wait timed out" and "Textual's field or focus changed after Ctrl+B".
+
+## Part 3: the mouse
+
+Not known from any run: the pseudo-terminal delivered mouse reports as key
+presses. Textual asks the terminal for mouse reports as escape sequences; the
+shell asks Windows for mouse records. So a mouse report, like a key, can be
+stored in one form and read by the program that expects the other.
+
+1. **In the shell:** move, click, turn the wheel. `mouse=` on the shell's
+   third line must climb. Nothing may appear as text, and window B must list
+   no keys.
+2. **In Textual** (press `l`): click the log, then the field. Window B must
+   print `Textual's focus: 'field' -> 'log'` and back, each `[on screen]`.
+   The wheel over the log must scroll it. Window B must list no keys.
+3. **Moving at a switch.** Keep the mouse moving in circles over the window
+   and press Ctrl+B, then `l`, ten times each. Window B must list no key you
+   did not press. Mouse reports read as keys look like `escape`, `[`, `<`,
+   digits, `;`, `M` or `m`. The field must not change.
+4. **A click at a switch.** Put the pointer over the log. Press Ctrl+B and
+   click at the same moment; press `l`; ten times. Window B must never print
+   a focus change marked `[AT THE SWITCH TO THE SHELL]` or `[WHILE HIDDEN]`.
+   By reading only: the host holds back late keys, not late clicks, so a
+   click that Textual reads after Ctrl+B may act on the hidden UI. This step
+   may fail.
+5. **After `q`:** at the prompt, dragging must select text and the wheel
+   must scroll the window's history.
+
+## Part 4: paste
+
+Not known from any run. Textual asks the terminal to mark pasted text
+(bracketed paste) and takes it as one paste; the shell does not, and gets a
+paste as keys.
+
+Copy this line: `0123456789abcdefghijk`
+
+In Windows Terminal paste with Ctrl+V. In the classic console window Ctrl+V
+may reach the program as a key instead (not checked). If it does, use the
+title bar's menu (Edit, Paste) for steps 1 and 2, skip steps 3 and 4 there,
+and say so in the notes.
+
+1. **In Textual:** paste. The field must gain the text once, in order.
+   Window B shows a paste that came as one paste as a single
+   `Textual's field` line with no key lines, and a paste that came as keys
+   as 21 key lines. Note which.
+2. **In the shell:** paste. `keys=` must climb by 21, and window B must list
+   the 21 characters at the shell in order.
+3. **Paste behind Ctrl+B.** Hold Ctrl and press B then V. Press `l` to look
+   at the field. Ten times. All 21 characters must be at the shell, in
+   order, and the field must not change. By reading only, three faults are
+   possible: the text lands in the hidden field (window B prints the field
+   change `[AT THE SWITCH TO THE SHELL]`), it is lost, or it is split
+   between the two programs. The host holds back late keys, not a late
+   paste.
+4. **Paste behind `l`.** In the shell press `l` and at once Ctrl+V. The
+   field must gain the 21 characters once, in order. Faults: part of it at
+   the shell, part lost, or `[200~` in the field. Note whether it came as
+   one paste or as keys: in the real application a paste that comes as keys
+   turns each line break into an Enter.
+
+## Part 5: focus and resize
+
+Textual also asks the terminal to report when the window gains or loses
+focus. In the pseudo-terminal the first Ctrl+B after a resize took about half
+a second longer, and the cause was not found (README, "Late keys forwarded to
+the shell", times per action).
+
+1. **Focus at a switch.** Press Ctrl+B and at once Alt+Tab to another
+   window; come back. Press `l` and at once Alt+Tab; come back. Five times
+   each. Window B must list no key you did not press (`[`, `I`, `O`), and
+   the field must not change.
+2. **Resize in the shell.** Drag the window's edge. The shell's `size=` must
+   follow. Press `l`: Textual must fill the window, and its `size=` must
+   equal the shell's.
+3. **Resize in Textual,** then press Ctrl+B. The shell's `size=` must equal
+   Textual's.
+4. **The first Ctrl+B after a resize.** Window B gives each switch's time
+   and marks one over 300 ms `<-- SLOW`. Note the time, and whether you
+   could see the wait.
+5. **Maximise at a switch.** Press `l` and at once Win+Up; press Ctrl+B and
+   at once Win+Down. Both UIs must fill the window afterwards and show the
+   same size.
+
+## Part 6: ending one of the two processes
+
+A hand cannot hit a switch that takes a tenth of a second, so the helper
+ends the process: at once, or timed from the moment a switch begins. It ends
+a process the way Task Manager's "End task" does. Use window B for it in
+this part, and print the run afterwards with `hand_check.py summary <name>`.
+
+```powershell
+.venv\Scripts\python.exe qa\ratatui-terminal-handoff-2026-12-11\hand_check.py kill wt-k1 --target host --when now
+```
+
+- `--target host` is the Python process that runs Textual; `shell` is the
+  ratatui shell; `launcher` is the virtual environment's `python.exe`, which
+  starts the real interpreter and is the shell's direct child.
+- `--when to-shell` waits until you press Ctrl+B in Textual; `--when
+  to-textual` waits until you press `l` in the shell.
+- `--delay-ms` is how far into the switch the process is ended: 40 toward
+  the shell and 2 toward Textual unless given. The helper says whether the
+  switch had already finished; if so, run the case again with less.
+- Use a new run for each case, and a new window after a case that leaves the
+  window in a bad state. Check that closing the window ended a host that was
+  left running (Task Manager, `python.exe`): in the pseudo-terminal a hidden
+  host ended when its console was closed, and one with Textual on screen was
+  still running 6 s later.
+
+### What the pseudo-terminal showed (2026-12-12)
+
+Two runs of each case, with the same result both times (`results/hand-pty-*-kill-*.json`).
+"The terminal afterwards" is read from the console modes and from the last mode
+switches the programs wrote. Nobody saw a screen.
+
+| Case | Ended | When | The terminal afterwards | Still running |
+| --- | --- | --- | --- | --- |
+| K1 | host | shell on screen | Put back: normal screen, cursor shown, console modes as before | nothing |
+| K2 | host | Textual on screen | Not put back: alternate screen, mouse reports and bracketed paste still on, cursor hidden, console input mode `0x0208` in place of `0x01f7` | nothing |
+| K3 | shell | shell on screen | Not put back: alternate screen, cursor hidden, input mode `0x0098` (the shell's) | the host, until the pseudo-terminal was closed |
+| K4 | shell | Textual on screen | Textual stays on screen | the host, also 6 s after the pseudo-terminal was closed |
+| K5 | host | 45 ms into a switch to the shell | Not put back: alternate screen, cursor hidden, input mode `0x0208`; mouse reports and bracketed paste off | nothing |
+| K6 | host | 2 to 3 ms into a switch to Textual | As K2 | nothing |
+| K7 | shell | 45 ms into a switch to the shell | As before the run: normal screen, cursor shown, modes the same | the host, until the pseudo-terminal was closed |
+| K8 | shell | 3 ms into a switch to Textual | Textual takes the screen and stays | the host, also 6 s after the pseudo-terminal was closed |
+| K9 | launcher | Textual on screen | As K2 | nothing: the interpreter ended with its launcher |
+
+ADR-385 rule 2 says that neither side outlives the other and that whoever
+is left puts the terminal back. The spike does not build that, and two
+things in its code produce every row but the first:
+
+- **The shell puts the terminal back only if it held it.** When the host
+  ends while Textual is on screen, or during a switch, nobody leaves the
+  alternate screen, shows the cursor or restores the console modes.
+- **The host does not notice that the shell is gone.** Its log has no quit
+  record in any of those runs, and it ran on. If Textual was on screen, it
+  stayed there.
+
+So until those two are built, expect the same in a window. The steps are
+still worth one pass now for what only a window shows: answer the questions
+below for each case.
+
+### The cases
+
+| Case | In window A first | In window B | Then in window A |
+| --- | --- | --- | --- |
+| K1 | stay in the shell | `--target host --when now` | |
+| K2 | `l` | `--target host --when now` | |
+| K3 | stay in the shell | `--target shell --when now` | |
+| K4 | `l` | `--target shell --when now` | |
+| K5 | `l` | `--target host --when to-shell` | Ctrl+B |
+| K6 | stay in the shell | `--target host --when to-textual` | `l` |
+| K7 | `l` | `--target shell --when to-shell` | Ctrl+B |
+| K8 | stay in the shell | `--target shell --when to-textual` | `l` |
+| K9 | `l` | `--target launcher --when now` | |
+
+### After a kill
+
+For each case, in window A:
+
+1. Is the prompt back within a few seconds?
+2. Is the normal screen back, with the earlier output, and not a frozen or
+   still-moving frame of either UI?
+3. Is the cursor visible, is typed text echoed, and does Enter run a
+   command?
+4. Does moving or clicking the mouse print nothing, and can you select text
+   by dragging?
+5. Does `hand_check.py modes` print the modes that the run's first line
+   gave as "console modes before"?
+6. Is anything of the run still running? The kill helper says so three
+   seconds after, and the run's totals say so eight seconds after.
+7. Does a second `hand_check.py run` start normally in the same window?
+
+## What to record
+
+For each kind of window: the run names, and for each part what only eyes can
+tell. The logs hold the rest.
+
+| Part | Window | Run names | What you saw |
+| --- | --- | --- | --- |
+| 1 look of a switch | | | |
+| 2 keys | | | |
+| 3 mouse | | | |
+| 4 paste | | | |
+| 5 focus and resize | | | |
+| 6 K1 to K9 | | | |
+
+## Limits of these steps
+
+- They use the minimal Textual child (`child_late.py`), not the full
+  application: no Console, no composer, no streamed reply.
+- Windows only.
+- One keyboard, one mouse and the terminals on one machine.
+- A process is ended without warning. A Python error that unwinds is a
+  different case: Textual puts the terminal back itself on its way out.
+- `hand_check.py` and its kills were tried under the pseudo-terminal
+  (`hand_check_pty.py`), not in a window.

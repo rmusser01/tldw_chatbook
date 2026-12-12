@@ -1,0 +1,692 @@
+"""Helper for checking the terminal handoff by hand in a real terminal window.
+
+    python hand_check.py run <name>      start the shell and the Textual child in THIS window
+    python hand_check.py follow <name>   in a second window: print, live, what each side reads
+    python hand_check.py summary <name>  the same after the run
+    python hand_check.py kill <name> --target host|shell|launcher --when now|to-shell|to-textual
+    python hand_check.py modes           the console modes of this window
+
+Logs go to hand-runs/<name>/ beside this file (git ignores them). Standard
+library only; Windows only. The steps are in HAND_CHECKS.md.
+
+``run`` adds nothing to the handoff: it notes the console modes, starts the
+shell exactly as the README's by-hand command does (with the key logs on),
+waits, and notes the modes again. It also counts Ctrl+C signals that reach
+this window, which only happens while the console is in its start mode. If a
+parent had told the console's programs to ignore Ctrl+C, it undoes that, so
+that a run under a test harness behaves like a window started by hand
+(HAND_CHECK_KEEP_CTRL_C_IGNORED=1 leaves it).
+
+``kill`` ends one process of a run, either at once or timed to land in the
+middle of a switch (a hand cannot hit a tenth of a second). It ends only a
+process that the run's own logs name and that was started with the run.
+"""
+
+from __future__ import annotations
+
+import argparse
+import ctypes
+import json
+import os
+import signal
+import statistics
+import subprocess
+import sys
+import time
+from ctypes import wintypes
+from pathlib import Path
+
+SPIKE = Path(__file__).resolve().parent
+# HAND_CHECK_RUNS moves the logs elsewhere (used to try this helper under a pseudo-terminal).
+RUNS = Path(os.environ.get("HAND_CHECK_RUNS") or SPIKE / "hand-runs")
+SHELL_EXE = SPIKE / "shell-rs" / "target" / "release" / "shell-rs.exe"
+CHILDREN = {"late": "child_late.py", "min": "child_min.py"}
+SLOW_SWITCH_MS = 300.0
+
+IN_FLAGS = {0x1: "PROCESSED_INPUT", 0x2: "LINE_INPUT", 0x4: "ECHO_INPUT", 0x8: "WINDOW_INPUT",
+            0x10: "MOUSE_INPUT", 0x20: "INSERT_MODE", 0x40: "QUICK_EDIT", 0x80: "EXTENDED_FLAGS",
+            0x100: "AUTO_POSITION", 0x200: "VIRTUAL_TERMINAL_INPUT"}
+OUT_FLAGS = {0x1: "PROCESSED_OUTPUT", 0x2: "WRAP_AT_EOL", 0x4: "VIRTUAL_TERMINAL_PROCESSING",
+             0x8: "DISABLE_NEWLINE_AUTO_RETURN", 0x10: "LVB_GRID_WORLDWIDE"}
+
+KERNEL32 = ctypes.WinDLL("kernel32", use_last_error=True) if sys.platform == "win32" else None
+
+
+# -- Windows: console modes and processes ------------------------------------
+
+def _console_mode(name: str) -> int | None:
+    """The mode of this window's input ("CONIN$") or output ("CONOUT$") buffer."""
+    KERNEL32.CreateFileW.restype = wintypes.HANDLE
+    KERNEL32.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD,
+                                     ctypes.c_void_p, wintypes.DWORD, wintypes.DWORD,
+                                     wintypes.HANDLE]
+    handle = KERNEL32.CreateFileW(name, 0x80000000 | 0x40000000, 0x1 | 0x2, None, 3, 0, None)
+    if handle in (None, wintypes.HANDLE(-1).value):
+        return None
+    try:
+        mode = wintypes.DWORD()
+        if not KERNEL32.GetConsoleMode(wintypes.HANDLE(handle), ctypes.byref(mode)):
+            return None
+        return mode.value
+    finally:
+        KERNEL32.CloseHandle(wintypes.HANDLE(handle))
+
+
+def console_modes() -> list[int | None]:
+    return [_console_mode("CONIN$"), _console_mode("CONOUT$")]
+
+
+def mode_text(modes: list[int | None] | None) -> str:
+    if not modes or len(modes) != 2:
+        return "unknown"
+    return " ".join(f"{label}={'none' if value is None else f'0x{value:04x}'}"
+                    for label, value in zip(("in", "out"), modes))
+
+
+def flag_names(value: int | None, names: dict[int, str]) -> str:
+    if value is None:
+        return "no console"
+    return ", ".join(name for bit, name in names.items() if value & bit) or "none"
+
+
+class _ProcessEntry(ctypes.Structure):
+    _fields_ = [("dwSize", wintypes.DWORD), ("cntUsage", wintypes.DWORD),
+                ("th32ProcessID", wintypes.DWORD), ("th32DefaultHeapID", ctypes.c_size_t),
+                ("th32ModuleID", wintypes.DWORD), ("cntThreads", wintypes.DWORD),
+                ("th32ParentProcessID", wintypes.DWORD), ("pcPriClassBase", wintypes.LONG),
+                ("dwFlags", wintypes.DWORD), ("szExeFile", wintypes.WCHAR * 260)]
+
+
+def processes() -> dict[int, tuple[int, str]]:
+    """Every process now: pid -> (parent pid, program name)."""
+    KERNEL32.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
+    snapshot = KERNEL32.CreateToolhelp32Snapshot(0x2, 0)
+    found: dict[int, tuple[int, str]] = {}
+    entry = _ProcessEntry()
+    entry.dwSize = ctypes.sizeof(_ProcessEntry)
+    more = KERNEL32.Process32FirstW(wintypes.HANDLE(snapshot), ctypes.byref(entry))
+    while more:
+        found[entry.th32ProcessID] = (entry.th32ParentProcessID, entry.szExeFile)
+        more = KERNEL32.Process32NextW(wintypes.HANDLE(snapshot), ctypes.byref(entry))
+    KERNEL32.CloseHandle(wintypes.HANDLE(snapshot))
+    return found
+
+
+def created_ns(pid: int) -> int | None:
+    """When a process was started (Unix time, ns), or None if it cannot be read."""
+    KERNEL32.OpenProcess.restype = wintypes.HANDLE
+    handle = KERNEL32.OpenProcess(0x1000, False, pid)
+    if not handle:
+        return None
+    try:
+        times = [wintypes.FILETIME() for _ in range(4)]
+        if not KERNEL32.GetProcessTimes(wintypes.HANDLE(handle), *map(ctypes.byref, times)):
+            return None
+        ticks = (times[0].dwHighDateTime << 32) | times[0].dwLowDateTime
+        return (ticks - 116444736000000000) * 100
+    finally:
+        KERNEL32.CloseHandle(wintypes.HANDLE(handle))
+
+
+def terminate(pid: int) -> bool:
+    """End a process the way Task Manager's "End task" does: no warning to it."""
+    KERNEL32.OpenProcess.restype = wintypes.HANDLE
+    handle = KERNEL32.OpenProcess(0x0001, False, pid)
+    if not handle:
+        return False
+    try:
+        return bool(KERNEL32.TerminateProcess(wintypes.HANDLE(handle), 1))
+    finally:
+        KERNEL32.CloseHandle(wintypes.HANDLE(handle))
+
+
+# -- logs ---------------------------------------------------------------------
+
+class Tail:
+    """New complete JSON lines of a log file since the last call."""
+
+    def __init__(self, path: Path, source: str, from_end: bool = False) -> None:
+        self.path, self.source, self.rest = path, source, b""
+        self.pos = path.stat().st_size if from_end and path.exists() else 0
+
+    def read(self) -> list[dict]:
+        try:
+            with open(self.path, "rb") as handle:
+                handle.seek(self.pos)
+                data = handle.read()
+        except OSError:
+            return []
+        self.pos += len(data)
+        *lines, self.rest = (self.rest + data).split(b"\n")
+        records = []
+        for line in lines:
+            try:
+                record = json.loads(line)
+            except ValueError:
+                continue
+            record["_from"] = self.source
+            records.append(record)
+        return records
+
+
+def run_dir(name: str) -> Path:
+    return RUNS / name
+
+
+def tails(run: Path) -> list[Tail]:
+    return [Tail(run / "shell.jsonl", "shell"), Tail(run / "child.jsonl", "host"),
+            Tail(run / "run.jsonl", "run")]
+
+
+def note(run: Path, **record: object) -> None:
+    record["t"] = time.time_ns()
+    with open(run / "run.jsonl", "a", encoding="utf-8") as handle:
+        handle.write(json.dumps(record) + "\n")
+
+
+class Story:
+    """Turns the two programs' log records into lines a person can check."""
+
+    def __init__(self, out=print) -> None:  # type: ignore[no-untyped-def]
+        self.out = out
+        self.t0: int | None = None
+        self.start_modes: list[int] | None = None
+        self.end_modes: list[int] | None = None
+        self.shell_code: object = None
+        self.host_pid: int | None = None
+        self.to_shell_ms: list[float] = []
+        self.to_textual_ms: list[float] = []
+        self.keys = {"console": 0, "forwarded": 0, "ui": 0, "returned": 0,
+                     "late": 0, "drained": 0, "held": 0}
+        self.dropped = 0
+        self.stragglers = 0
+        self.marker_timeouts = 0
+        self.trouble: list[str] = []
+        self.hidden_changes: list[str] = []
+        self.shell_stats: dict = {}
+        self.host_stats: dict = {}
+        self.typed_since_stats = 0
+        self.mouse_line_at = {"shell": 0.0, "host": 0.0}
+        self.mouse_printed = {"shell": 0, "host": 0}
+        self.wrapper_end: dict | None = None
+        self.wrapper_start: dict | None = None
+
+    def line(self, record: dict, who: str, text: str) -> None:
+        stamp = record.get("t", 0)
+        if self.t0 is None:
+            self.t0 = stamp
+        self.out(f"{(stamp - self.t0) / 1e9:8.3f}  {who:<8} {text}")
+
+    def feed(self, records: list[dict]) -> None:
+        for record in sorted(records, key=lambda item: item.get("t", 0)):
+            handler = {"shell": self._shell, "host": self._host, "run": self._run}[record["_from"]]
+            handler(record, record.get("kind"))
+
+    # -- the wrapper's own notes
+    def _run(self, record: dict, kind: str | None) -> None:
+        if kind == "wrapper_start":
+            self.wrapper_start = record
+        elif kind == "wrapper_end":
+            self.wrapper_end = record
+        elif kind == "killed":
+            self.line(record, "KILL", f"{record.get('target')} pid {record.get('pid')} ended "
+                      f"({record.get('when')}; {record.get('detail')})")
+
+    # -- the shell's log
+    def _shell(self, record: dict, kind: str | None) -> None:
+        if kind == "start":
+            self.start_modes = [record.get("orig_in"), record.get("orig_out")]
+            width, height = record.get("size", [0, 0])
+            self.line(record, "shell", f"started; console modes {mode_text(self.start_modes)}; "
+                      f"window {width}x{height}")
+        elif kind == "hello":
+            text = (f"connected: pid {record.get('pid')}, Textual {record.get('textual')}, "
+                    f"{record.get('boot_ms', 0):.0f} ms after it was started")
+            self.line(record, "host", text if record.get("ok") else text + "  TOKEN REFUSED")
+        elif kind == "handoff_to_shell":
+            late = record.get("late_keys") or 0
+            if record.get("reason") == "boot":
+                self.line(record, "SWITCH", "shell on screen (start)")
+                return
+            total = float(record.get("total_ms") or 0.0)
+            self.to_shell_ms.append(total)
+            text = (f"shell on screen {total:.0f} ms after Ctrl+B"
+                    f" (late keys in the host's report: {late}")
+            if record.get("late_wait_ms") is not None:
+                text += f"; it waited {record['late_wait_ms']} ms for them"
+            text += ")"
+            if record.get("late_timed_out"):
+                self.marker_timeouts += 1
+                text += "  THE HOST'S WAIT TIMED OUT"
+            self.line(record, "SWITCH", text + self._slow(total))
+        elif kind == "released_terminal":
+            if record.get("reason") == "to_legacy":
+                self.line(record, "shell", "gave up the terminal (l)")
+            else:
+                self.line(record, "shell", "put the terminal back (exit)")
+        elif kind == "handoff_to_legacy":
+            total = float(record.get("total_ms") or 0.0)
+            self.to_textual_ms.append(total)
+            size = record.get("size") or [0, 0]
+            self.line(record, "SWITCH", f"Textual on screen {total:.0f} ms after l; "
+                      f"size {size[0]}x{size[1]}" + self._slow(total))
+        elif kind == "key":
+            source = record.get("src")
+            self.keys["forwarded" if source == "forwarded" else "console"] += 1
+            where = "from the host's report" if source == "forwarded" else "read from the console"
+            self.line(record, "key", f"at the shell:  {str(record.get('key')):<12} ({where})")
+        elif kind == "unmapped_key":
+            self.dropped += 1
+            self.line(record, "key", f"DROPPED: the shell has no name for {record.get('entry')}")
+        elif kind == "late_keys_after_hidden":
+            self.stragglers += int(record.get("count") or 0)
+            self.line(record, "key", f"{record.get('count')} late key(s) AFTER the host's report")
+        elif kind == "child_ticks_stopped":
+            self._trouble(record, "shell", f"the host stopped ticking for "
+                          f"{record.get('silent_s', 0):.1f} s (shell state {record.get('state')})")
+        elif kind == "channel_closed":
+            self.line(record, "shell", f"control channel closed (shell state {record.get('state')})")
+        elif kind == "child_exited":
+            self.line(record, "shell", f"its child exited with code {record.get('code')} "
+                      f"(shell state {record.get('state')})")
+        elif kind in ("child_quit_timeout", "child_never_connected"):
+            self._trouble(record, "shell", kind.replace("_", " "))
+        elif kind == "quit_requested":
+            self.line(record, "shell", "quit asked (q)")
+        elif kind == "after_child_exit":
+            owned = "had" if record.get("owns_terminal") else "did NOT have"
+            self.line(record, "shell", f"after its child exited: console modes "
+                      f"{mode_text(record.get('modes'))}; the shell {owned} the terminal")
+        elif kind == "exit":
+            self.end_modes = record.get("modes")
+            self.shell_code = record.get("code")
+            same = "same as at the start" if self.end_modes == self.start_modes else \
+                "DIFFERENT from the start"
+            self.line(record, "shell", f"exit code {record.get('code')}; console modes "
+                      f"{mode_text(self.end_modes)}: {same}")
+        elif kind == "stats":
+            previous, self.shell_stats = self.shell_stats, record
+            if previous and record.get("size") != previous.get("size"):
+                width, height = record.get("size", [0, 0])
+                self.line(record, "shell", f"window is now {width}x{height}")
+            self._mouse(record, "shell", int(record.get("mouse") or 0))
+
+    # -- the Textual host's log
+    def _host(self, record: dict, kind: str | None) -> None:
+        if kind == "start":
+            self.host_pid = record.get("pid")
+            self.line(record, "host", f"started: pid {record.get('pid')}, "
+                      f"late keys: {record.get('late', 'forward')}")
+        elif kind == "key":
+            where, key = record.get("where"), str(record.get("key"))
+            if where in self.keys:
+                self.keys[str(where)] += 1
+            if where == "ui":
+                if key != "ctrl+b":
+                    self.typed_since_stats += 1
+                self.line(record, "key", f"at Textual:    {key}")
+            elif where == "returned":
+                self.typed_since_stats += 1
+                self.line(record, "key", f"at Textual:    {key:<12} (given back by the shell)")
+            else:
+                how = {"late": "read by Textual after Ctrl+B",
+                       "drained": "was in the console's buffer when Textual stopped",
+                       "held": "an Escape Textual was still holding"}.get(str(where), str(where))
+                self.line(record, "", f"   host kept for the shell: {key:<12} ({how})")
+        elif kind == "hidden":
+            self.line(record, "", f"   host hidden ({record.get('reason')})")
+        elif kind == "shown":
+            pass  # the shell's handoff_to_legacy line says it
+        elif kind == "quit":
+            hidden = "hidden" if record.get("suspended") else "on screen"
+            self.line(record, "host", f"asked to quit while {hidden}")
+        elif kind == "exit":
+            self.line(record, "host", "left its run loop (a normal exit)")
+        elif kind == "loop_stalled":
+            self._trouble(record, "host", f"event loop stalled for {record.get('stalled_s')} s")
+        elif kind in ("drain_failed", "held_keys_failed", "suspend_not_supported"):
+            self._trouble(record, "host", f"{kind.replace('_', ' ')}: {record.get('error')}")
+        elif kind == "stats":
+            self._host_stats(record)
+
+    def _host_stats(self, record: dict) -> None:
+        previous, self.host_stats = self.host_stats, record
+        typed, self.typed_since_stats = self.typed_since_stats, 0
+        if not previous:
+            return
+        was_hidden, hidden = bool(previous.get("suspended")), bool(record.get("suspended"))
+        if hidden and was_hidden:
+            when, counts = "WHILE HIDDEN", True
+        elif hidden:
+            # Up to a quarter second before Ctrl+B is in this window too.
+            when, counts = "AT THE SWITCH TO THE SHELL", typed == 0
+            if not counts:
+                when += " (keys typed just before Ctrl+B explain it)"
+        elif was_hidden:
+            when, counts = "at the switch to Textual", False
+        else:
+            when, counts = "on screen", False
+        for name, label in (("field", "Textual's field"), ("focus", "Textual's focus")):
+            if name in record and record.get(name) != previous.get(name):
+                text = f"{label}: {previous.get(name)!r} -> {record.get(name)!r}  [{when}]"
+                self.line(record, "host", text)
+                if counts:
+                    self.hidden_changes.append(text)
+        if record.get("size") != previous.get("size"):
+            width, height = record.get("size", [0, 0])
+            self.line(record, "host", f"Textual's size is now {width}x{height}")
+        self._mouse(record, "host", int(record.get("mouse") or 0))
+
+    # -- shared
+    def _slow(self, total_ms: float) -> str:
+        return "  <-- SLOW" if total_ms > SLOW_SWITCH_MS else ""
+
+    def _trouble(self, record: dict, who: str, text: str) -> None:
+        self.trouble.append(text)
+        self.line(record, who, "TROUBLE: " + text)
+
+    def _mouse(self, record: dict, who: str, total: int) -> None:
+        """Mouse reports seen, at most one line a second."""
+        if total == self.mouse_printed[who]:
+            return
+        stamp = record.get("t", 0) / 1e9
+        if stamp - self.mouse_line_at[who] < 1.0:
+            return
+        side = "the shell" if who == "shell" else "Textual"
+        self.line(record, "mouse", f"{side} has now seen {total} mouse reports "
+                  f"(+{total - self.mouse_printed[who]})")
+        self.mouse_line_at[who], self.mouse_printed[who] = stamp, total
+
+    def summary(self) -> list[str]:
+        def times(values: list[float]) -> str:
+            if not values:
+                return "none"
+            slow = [f"{value:.0f}" for value in values if value > SLOW_SWITCH_MS]
+            text = (f"{len(values)}; median {statistics.median(values):.0f} ms, "
+                    f"slowest {max(values):.0f} ms")
+            return text + (f"; over {SLOW_SWITCH_MS:.0f} ms: {', '.join(slow)}" if slow else "")
+
+        keys = self.keys
+        lines = [
+            "Summary",
+            f"  switches to the shell:  {times(self.to_shell_ms)}",
+            f"  switches to Textual:    {times(self.to_textual_ms)}",
+            f"  keys at the shell:      {keys['console']} read from the console, "
+            f"{keys['forwarded']} from the host's report",
+            f"  keys at Textual:        {keys['ui']} typed there, "
+            f"{keys['returned']} given back by the shell",
+            f"  late keys the host kept for the shell: {keys['late']} read by Textual, "
+            f"{keys['drained']} from the console's buffer, {keys['held']} held Escape",
+            f"  must be 0:  dropped by the shell {self.dropped};  late after the report "
+            f"{self.stragglers};  wait timed out {self.marker_timeouts};  "
+            f"Textual's field or focus changed after Ctrl+B {len(self.hidden_changes)}",
+        ]
+        lines += [f"      {text}" for text in self.hidden_changes]
+        shell_mouse = int(self.shell_stats.get("mouse") or 0)
+        host_mouse = int(self.host_stats.get("mouse") or 0)
+        lines.append(f"  mouse reports:          the shell {shell_mouse}, Textual {host_mouse};  "
+                     f"resizes: the shell {self.shell_stats.get('resize', 0)}, "
+                     f"Textual {self.host_stats.get('resizes', 0)}")
+        if self.start_modes is None:
+            lines.append("  console modes:          no start record from the shell")
+        elif self.end_modes is None:
+            lines.append(f"  console modes:          start {mode_text(self.start_modes)}; the shell "
+                         "wrote no exit record (it was ended, or is still running)")
+        else:
+            same = "the same" if self.end_modes == self.start_modes else "DIFFERENT"
+            lines.append(f"  console modes (shell):  start {mode_text(self.start_modes)}; "
+                         f"at its exit {mode_text(self.end_modes)}: {same}")
+        if self.wrapper_start and self.wrapper_end:
+            before, after = self.wrapper_start.get("modes"), self.wrapper_end.get("modes")
+            same = "the same" if before == after else "DIFFERENT"
+            lines.append(f"  console modes (window): before {mode_text(before)}; "
+                         f"after {mode_text(after)}: {same}")
+            signals = self.wrapper_end.get("ctrl_c_signals", 0)
+            if signals:
+                lines.append(f"  Ctrl+C arrived as a signal {signals} time(s): the console was in "
+                             "its start mode when it was typed")
+            left = self.wrapper_end.get("left_running") or []
+            lines.append("  still running after the shell ended: "
+                         + (", ".join(left) if left else "nothing"))
+        for text in self.trouble:
+            lines.append(f"  TROUBLE: {text}")
+        return lines
+
+
+# -- commands -----------------------------------------------------------------
+
+def run_tree(run: Path) -> dict[str, int]:
+    """The run's processes that are alive now: host, launcher and shell, by the logs."""
+    host = None
+    for record in Tail(run / "child.jsonl", "host").read():
+        if record.get("kind") == "start":
+            host = record.get("pid")
+    if not isinstance(host, int):
+        return {}
+    table = processes()
+    if host not in table or not table[host][1].lower().startswith("python"):
+        return {}
+    started = None
+    for record in Tail(run / "shell.jsonl", "shell").read():
+        if record.get("kind") == "start":
+            started = record.get("t")
+    born = created_ns(host)
+    if started is None or born is None or not started - 5e9 < born < started + 300e9:
+        return {}  # another process has this number now
+    tree = {"host": host}
+    pid = host
+    for _ in range(3):
+        parent = table.get(pid, (0, ""))[0]
+        name = table.get(parent, (0, ""))[1].lower()
+        if name == "shell-rs.exe":
+            tree["shell"] = parent
+            break
+        if name.startswith("python") and pid == host:
+            tree["launcher"] = parent  # the virtual environment's python.exe starts the real one
+        pid = parent
+    return tree
+
+
+def cmd_run(args: argparse.Namespace) -> int:
+    run = run_dir(args.name)
+    if run.exists() and any(run.iterdir()):
+        print(f"{run} already has files. Use a new name for each run.")
+        return 2
+    shell_exe = Path(args.shell_exe) if args.shell_exe else SHELL_EXE
+    if not shell_exe.exists():
+        print(f"{shell_exe} is missing. Build it first:\n  cargo build --release --manifest-path "
+              f"{SPIKE / 'shell-rs' / 'Cargo.toml'}")
+        return 2
+    run.mkdir(parents=True, exist_ok=True)
+    env = dict(os.environ)
+    env.update(HANDOFF_KEYLOG="1", HANDOFF_CHILD_LOG=str(run / "child.jsonl"), PYTHONUTF8="1")
+    if args.late:
+        env["HANDOFF_LATE"] = args.late
+    for item in args.env or []:
+        key, _, value = item.partition("=")
+        env[key] = value
+    argv = [str(shell_exe), str(run / "shell.jsonl"), "--", sys.executable, "-u",
+            str(SPIKE / CHILDREN[args.child])]
+    before = console_modes()
+    settings = {key: value for key, value in env.items()
+                if key.startswith("HANDOFF_") and key not in ("HANDOFF_TOKEN", "HANDOFF_CHILD_LOG")}
+    note(run, kind="wrapper_start", modes=before, child=args.child, settings=settings)
+    print(f"run {args.name}: console modes before: {mode_text(before)}")
+    print("l = Textual, Ctrl+B = back to the shell, q (in the shell) = quit")
+    signals: list[int] = []
+    signal.signal(signal.SIGINT, lambda *_: signals.append(time.time_ns()))
+    if os.environ.get("HAND_CHECK_KEEP_CTRL_C_IGNORED") != "1":
+        # A parent can tell every program on its console to ignore Ctrl+C, and
+        # test harnesses do. A window started by hand has not; behave like it.
+        KERNEL32.SetConsoleCtrlHandler(None, False)
+    process = subprocess.Popen(argv, env=env)
+    tree: dict[str, int] = {}
+    while process.poll() is None:
+        if "shell" not in tree:
+            tree = run_tree(run) or tree
+        time.sleep(0.05)
+    # The host may outlive the shell for a moment (it puts the terminal back).
+    deadline = time.monotonic() + 8.0
+    left: list[str] = []
+    while time.monotonic() < deadline:
+        table = processes()
+        left = [f"{role} pid {pid}" for role, pid in tree.items()
+                if role != "shell" and pid in table and table[pid][1].lower().startswith("python")]
+        if not left:
+            break
+        time.sleep(0.1)
+    after = console_modes()
+    note(run, kind="wrapper_end", shell_code=process.returncode, modes=after,
+         ctrl_c_signals=len(signals), left_running=left)
+    print()
+    print(f"run {args.name}: the shell ended with code {process.returncode}")
+    print(f"console modes after:  {mode_text(after)}  "
+          f"({'the same as before' if after == before else 'DIFFERENT from before'})")
+    story = Story(out=lambda _line: None)
+    for tail in tails(run):
+        story.feed(tail.read())
+    print("\n".join(story.summary()))
+    return 0
+
+
+def cmd_follow(args: argparse.Namespace) -> int:
+    run = run_dir(args.name)
+    story = Story()
+    sources = tails(run)
+    print(f"following {run}  (Ctrl+C stops)")
+    try:
+        while True:
+            batch: list[dict] = []
+            for tail in sources:
+                batch.extend(tail.read())
+            story.feed(batch)
+            if story.wrapper_end is not None and not args.keep:
+                break
+            time.sleep(0.05)
+    except KeyboardInterrupt:
+        pass
+    print("\n".join(story.summary()))
+    return 0
+
+
+def cmd_summary(args: argparse.Namespace) -> int:
+    run = run_dir(args.name)
+    if not run.exists():
+        print(f"{run} does not exist")
+        return 2
+    story = Story(out=(lambda _line: None) if args.short else print)
+    batch: list[dict] = []
+    for tail in tails(run):
+        batch.extend(tail.read())
+    story.feed(batch)
+    print("\n".join(story.summary()))
+    return 0
+
+
+def cmd_modes(_args: argparse.Namespace) -> int:
+    mode_in, mode_out = console_modes()
+    print(f"console modes: {mode_text([mode_in, mode_out])}")
+    print(f"  in:  {flag_names(mode_in, IN_FLAGS)}")
+    print(f"  out: {flag_names(mode_out, OUT_FLAGS)}")
+    return 0
+
+
+def cmd_kill(args: argparse.Namespace) -> int:
+    run = run_dir(args.name)
+    tree = run_tree(run)
+    if args.target not in tree:
+        print(f"no running {args.target} found for run {args.name}: {tree or 'the run is not up'}")
+        return 2
+    pid = tree[args.target]
+    print(f"run {args.name}: " + ", ".join(f"{role} pid {number}" for role, number in tree.items()))
+    delay_ms = 0.0 if args.when == "now" else args.delay_ms
+    shell_log = Tail(run / "shell.jsonl", "shell", from_end=True)
+    done_kind = "took_terminal" if args.when == "to-shell" else "handoff_to_legacy"
+    seen = None  # when this helper saw the switch begin
+    finished = False
+    if args.when != "now":
+        if delay_ms is None:
+            delay_ms = 40.0 if args.when == "to-shell" else 2.0
+        host_log = Tail(run / "child.jsonl", "host", from_end=True)
+        what = "press Ctrl+B in Textual" if args.when == "to-shell" else "press l in the shell"
+        print(f"armed: {what}; {args.target} pid {pid} is ended {delay_ms:g} ms into that switch "
+              "(Ctrl+C here cancels)")
+        try:
+            while seen is None:
+                if args.when == "to-shell":
+                    begun = any((record.get("kind"), record.get("where"), record.get("key"))
+                                == ("key", "ui", "ctrl+b") for record in host_log.read())
+                else:
+                    begun = any((record.get("kind"), record.get("reason"))
+                                == ("released_terminal", "to_legacy")
+                                for record in shell_log.read())
+                if begun:
+                    seen = time.perf_counter()
+                else:
+                    time.sleep(0.001)
+        except KeyboardInterrupt:
+            print("cancelled; nothing was ended")
+            return 1
+        while time.perf_counter() < seen + delay_ms / 1000.0:
+            time.sleep(0.0005)
+        # Had the switch already been logged as finished? Read just before the end.
+        finished = any(record.get("kind") == done_kind for record in shell_log.read())
+    ended = terminate(pid)
+    if not ended:
+        print(f"could not end pid {pid} (already gone?)")
+        return 1
+    detail = "at once"
+    if seen is not None:
+        detail = (f"{(time.perf_counter() - seen) * 1000.0:.1f} ms after this helper saw the "
+                  "switch begin")
+        detail += ("; THE SWITCH HAD ALREADY FINISHED, so this was not mid-switch"
+                   if finished else "; the switch had not finished")
+    time.sleep(1.5)
+    note(run, kind="killed", target=args.target, pid=pid, when=args.when, detail=detail,
+         mid_switch=None if seen is None else not finished)
+    print(f"ended {args.target} pid {pid} {detail}")
+    time.sleep(1.5)
+    table = processes()
+    for role, number in tree.items():
+        alive = number in table and table[number][1].lower() in ("python.exe", "shell-rs.exe")
+        print(f"  3 s later: {role} pid {number} is {'STILL RUNNING' if alive else 'gone'}")
+    print("Now look at the first window and answer the questions under 'After a kill'.")
+    return 0
+
+
+def main() -> int:
+    if sys.platform != "win32":
+        print("hand_check.py is for Windows: it reads the Windows console.")
+        return 2
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    commands = parser.add_subparsers(dest="command", required=True)
+    run = commands.add_parser("run", help="start the shell and the Textual child in this window")
+    run.add_argument("name", help="a new name for this run, such as wt-1")
+    run.add_argument("--child", default="late", choices=sorted(CHILDREN))
+    run.add_argument("--late", default=None, choices=["forward", "drop", "deliver"])
+    run.add_argument("--env", action="append", help="NAME=value for both programs")
+    run.add_argument("--shell-exe", default=None)
+    run.set_defaults(call=cmd_run)
+    follow = commands.add_parser("follow", help="print what each side reads, live")
+    follow.add_argument("name")
+    follow.add_argument("--keep", action="store_true", help="do not stop when the run ends")
+    follow.set_defaults(call=cmd_follow)
+    summary = commands.add_parser("summary", help="the same, after the run")
+    summary.add_argument("name")
+    summary.add_argument("--short", action="store_true", help="only the totals")
+    summary.set_defaults(call=cmd_summary)
+    kill = commands.add_parser("kill", help="end one process of a run")
+    kill.add_argument("name")
+    kill.add_argument("--target", required=True, choices=["host", "shell", "launcher"])
+    kill.add_argument("--when", required=True, choices=["now", "to-shell", "to-textual"])
+    kill.add_argument("--delay-ms", type=float, default=None,
+                      help="how far into the switch (default 40 toward the shell, 2 toward Textual)")
+    kill.set_defaults(call=cmd_kill)
+    modes = commands.add_parser("modes", help="the console modes of this window")
+    modes.set_defaults(call=cmd_modes)
+    args = parser.parse_args()
+    return args.call(args)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

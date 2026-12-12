@@ -2,3 +2,4 @@
 shell-rs/target/
 bin/
 *.jsonl
+hand-runs/

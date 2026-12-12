@@ -1,0 +1,56 @@
+{
+ "case": "ctrlc-behind-ctrlb",
+ "label": "hand-pty-sig2-ctrlc-behind-ctrlb",
+ "stopped_by": "Pty is closed",
+ "ctrl_c_sent": 12,
+ "switches_survived": 0,
+ "ended_in_switch": 1,
+ "ctrl_c_ignored": false,
+ "wrapper_ended": true,
+ "shell_exit_code": 3221225786,
+ "console_modes_before": [
+  503,
+  7
+ ],
+ "console_modes_after": [
+  503,
+  7
+ ],
+ "console_modes_same": true,
+ "terminal_modes_last_switched": {
+  "focus_reports": true,
+  "alternate_screen": false,
+  "mouse_1000": false,
+  "mouse_1003": false,
+  "mouse_1015": false,
+  "mouse_1006": false,
+  "cursor_shown": true,
+  "bracketed_paste": false
+ },
+ "left_running_8s_after_shell_ended": [],
+ "ctrl_c_signals_at_wrapper": 6,
+ "shell_log_end": [
+  "took_terminal",
+  "handoff_to_shell",
+  "released_terminal",
+  "handoff_to_legacy"
+ ],
+ "host_log_end": [
+  "shown",
+  "hidden",
+  "exit"
+ ],
+ "helper_summary": [
+  "switches to the shell:  none",
+  "switches to Textual:    1; median 18 ms, slowest 18 ms",
+  "keys at the shell:      1 read from the console, 0 from the host's report",
+  "keys at Textual:        1 typed there, 0 given back by the shell",
+  "late keys the host kept for the shell: 2 read by Textual, 0 from the console's buffer, 0 held Escape",
+  "must be 0:  dropped by the shell 0;  late after the report 0;  wait timed out 0;  Textual's field or focus changed after Ctrl+B 0",
+  "mouse reports:          the shell 0, Textual 0;  resizes: the shell 1, Textual 3",
+  "Ctrl+C arrived as a signal 6 time(s): the console was in its start mode when it was typed",
+  "still running after the shell ended: nothing"
+ ],
+ "made_by": "hand_check_pty.py",
+ "date": "2026-12-12"
+}

@@ -1,0 +1,55 @@
+{
+ "case": "kill-shell-shell-shown",
+ "label": "hand-pty-2-kill-shell-shell-shown",
+ "kill_helper_said": [
+  "ended shell at once",
+  "  3 s later: host is STILL RUNNING",
+  "  3 s later: launcher is STILL RUNNING",
+  "  3 s later: shell is gone"
+ ],
+ "wrapper_ended": true,
+ "shell_exit_code": 1,
+ "console_modes_before": [
+  503,
+  7
+ ],
+ "console_modes_after": [
+  152,
+  7
+ ],
+ "console_modes_same": false,
+ "terminal_modes_last_switched": {
+  "focus_reports": true,
+  "alternate_screen": true,
+  "mouse_1000": false,
+  "mouse_1003": false,
+  "mouse_1015": false,
+  "mouse_1006": false,
+  "cursor_shown": false,
+  "bracketed_paste": false
+ },
+ "left_running_8s_after_shell_ended": [
+  "host",
+  "launcher"
+ ],
+ "ctrl_c_signals_at_wrapper": 0,
+ "shell_log_end": [
+  "start",
+  "hello",
+  "took_terminal",
+  "handoff_to_shell"
+ ],
+ "host_log_end": [
+  "start",
+  "hidden"
+ ],
+ "kill": {
+  "target": "shell",
+  "when": "now",
+  "detail": "at once",
+  "mid_switch": null
+ },
+ "host_ended_when_console_closed": true,
+ "made_by": "hand_check_pty.py",
+ "date": "2026-12-12"
+}
