@@ -20,6 +20,9 @@ from tldw_chatbook.Widgets.Console import (
     ConsoleWorkspaceRenameModal,
     ConsoleWorkspaceSwitcherModal,
 )
+from tldw_chatbook.Widgets.Console.console_workspace_switcher_modal import (
+    WorkspaceArchiveReceiptModal,
+)
 from tldw_chatbook.Workspaces import DEFAULT_WORKSPACE_ID
 
 # These tests mount the real app through app_factory. Under the per-test
@@ -59,9 +62,10 @@ async def _wait_for_modal(host, pilot, screen_type, what, *, ready=lambda _: Tru
 async def _wait_for_archive_confirmation(host, pilot, pause: float):
     """Keep the test's old pause, then wait for the confirmation's button.
 
-    The pause is pacing, not the wait: answering the dialog sooner than the
-    old pause made the Console tray's archive recompose collide with an
-    earlier one (``DuplicateIds``) far more often (TASK-39072 notes).
+    The pause is pacing, not the wait. Answering sooner left the archive's
+    queued tray rebuilds running into teardown, where they raise a test-only
+    ``DuplicateIds``: ``run_test`` stops the app without ``exit()``
+    (TASK-39072.1 / PR #4142). Drop the pause once #4142 lands.
     """
     await pilot.pause(pause)
     return await _wait_for_modal(
@@ -70,6 +74,22 @@ async def _wait_for_archive_confirmation(host, pilot, pause: float):
         ConfirmationDialog,
         "the archive confirmation",
         ready=lambda dialog: bool(dialog.query("#confirm-button")),
+    )
+
+
+async def _wait_for_archive_receipt(host, pilot):
+    """Wait for the receipt, which appears only after the archive committed.
+
+    The archive runs off-loop from the confirmation's callback; the receipt
+    is pushed after the write, the active-workspace fallback and the
+    "stay saved" notice, so waiting for it replaces a fixed pause.
+    """
+    return await _wait_for_modal(
+        host,
+        pilot,
+        WorkspaceArchiveReceiptModal,
+        "the archive receipt",
+        ready=lambda receipt: bool(receipt.query("#workspace-archive-undo")),
     )
 
 
@@ -109,14 +129,26 @@ async def test_rename_flow_renames_workspace() -> None:
         ]
         assert rename_buttons, "expected a Rename button for the non-default row"
         rename_buttons[0].press()
-        await pilot.pause(0.3)
-
-        rename_modal = host.screen_stack[-1]
-        assert isinstance(rename_modal, ConsoleWorkspaceRenameModal)
+        rename_modal = await _wait_for_modal(
+            host,
+            pilot,
+            ConsoleWorkspaceRenameModal,
+            "the rename modal",
+            ready=lambda modal: bool(modal.query("#console-workspace-rename-save")),
+        )
         name_input = rename_modal.query_one("#console-workspace-rename-input", Input)
         name_input.value = "Client A"
         rename_modal.query_one("#console-workspace-rename-save", Button).press()
-        await pilot.pause(0.4)
+        # The rename is applied from the modal's dismiss callback, which
+        # announces it; a fixed pause missed it on a loaded runner.
+        assert await until(
+            lambda: any("Client A" in message for message in notifications),
+            _SETTLE_SECONDS,
+        ), (
+            f"the rename never finished; notices: {notifications}, name: "
+            f"{registry.get_workspace('ws-a').name}, top screen: "
+            f"{type(host.screen_stack[-1]).__name__}"
+        )
 
         record = registry.get_workspace("ws-a")
         assert record is not None and record.name == "Client A"
@@ -146,7 +178,7 @@ async def test_archive_flow_confirms_and_falls_back_to_default() -> None:
         archive_buttons[0].press()
         confirm = await _wait_for_archive_confirmation(host, pilot, 0.3)
         confirm.query_one("#confirm-button", Button).press()
-        await pilot.pause(0.4)
+        await _wait_for_archive_receipt(host, pilot)
 
         record = registry.get_workspace("ws-a")
         assert record is not None and record.archived is True
@@ -344,16 +376,29 @@ async def test_switcher_shows_archived_and_restores_as_without_switching(
         button = next(b for b in modal.query(Button) if str(b.label) == "Restore as…")
         button.focus()
         await pilot.press("enter")
-        await pilot.pause(0.2)
-        rename = host.screen
+        # Restore as reads the record on a worker before it pushes the modal.
+        rename = await _wait_for_modal(
+            host,
+            pilot,
+            ConsoleWorkspaceRenameModal,
+            "the Restore as rename modal",
+            ready=lambda modal: bool(modal.query("#console-workspace-rename-save")),
+        )
         rename.query_one("#console-workspace-rename-input", Input).value = "Recovered A"
         rename.query_one("#console-workspace-rename-save", Button).press()
-        await pilot.pause(0.4)
+        # The restore writes on a worker and announces itself after the write.
+        assert await until(
+            lambda: any("Restored Recovered A" in message for message in notices),
+            _SETTLE_SECONDS,
+        ), (
+            f"the restore never finished; notices: {notices}, archived: "
+            f"{registry.get_workspace('ws-old').archived}, top screen: "
+            f"{type(host.screen_stack[-1]).__name__}"
+        )
         assert registry.get_workspace("ws-old").name == "Recovered A"
         assert not registry.get_workspace("ws-old").archived
         assert registry.get_active_workspace().workspace_id == active_id
         assert any("Restored Recovered A" in message for message in notices)
-
 
 
 @pytest.mark.asyncio
@@ -365,22 +410,28 @@ async def test_archive_receipt_undo_restores_without_activation() -> None:
     host = ConsoleHarness(app)
     async with host.run_test(size=(100, 30)) as pilot:
         await pilot.pause(0.2)
+        notices: list[str] = []
+        app.notify = lambda message, **kwargs: notices.append(str(message))
         modal = await _open_switcher(host, pilot)
         next(b for b in modal.query(Button) if str(b.label) == "Archive").press()
         await _wait_for_archive_confirmation(host, pilot, 0.2)
         host.screen.query_one("#confirm-button", Button).press()
-        await pilot.pause(0.4)
+        receipt = await _wait_for_archive_receipt(host, pilot)
         assert registry.get_workspace("ws-receipt").archived
         assert "View archived" in host.export_screenshot().replace("&#160;", " ")
-        host.screen.query_one("#workspace-archive-undo", Button).press()
-        await pilot.pause(0.4)
-        # Undo restores on a worker; wait for its write, bounded.
+        receipt.query_one("#workspace-archive-undo", Button).press()
+        # Undo restores on a worker and announces itself after the write, so
+        # the notice (not the record alone) marks the end of the flow.
         assert await until(
-            lambda: not registry.get_workspace("ws-receipt").archived,
+            lambda: any("Restored Receipt" in message for message in notices),
             _SETTLE_SECONDS,
-        ), "Undo never restored the archived workspace"
+        ), (
+            "Undo never restored the archived workspace; archived: "
+            f"{registry.get_workspace('ws-receipt').archived}, notices: "
+            f"{notices}, top screen: {type(host.screen_stack[-1]).__name__}"
+        )
+        assert not registry.get_workspace("ws-receipt").archived
         assert registry.get_active_workspace().workspace_id == DEFAULT_WORKSPACE_ID
-
 
 
 @pytest.mark.asyncio
@@ -392,6 +443,8 @@ async def test_workspace_archive_rechecks_draft_after_confirmation() -> None:
     host = ConsoleHarness(app)
     async with host.run_test(size=(160, 44)) as pilot:
         await pilot.pause(0.2)
+        notices: list[str] = []
+        app.notify = lambda message, **kwargs: notices.append(str(message))
         console = host.screen
         store = console._ensure_console_chat_store()
         modal = await _open_switcher(host, pilot)
@@ -400,6 +453,16 @@ async def test_workspace_archive_rechecks_draft_after_confirmation() -> None:
         session = next(s for s in store.sessions() if s.workspace_id == "ws-draft")
         console._console_composer_or_none().load_draft("Keep this draft")
         host.screen.query_one("#confirm-button", Button).press()
-        await pilot.pause(0.3)
+        # A late archive would also leave the record unarchived for a while;
+        # the refusal notice is what proves the recheck ran and said no.
+        assert await until(
+            lambda: any("before archiving" in message for message in notices),
+            _SETTLE_SECONDS,
+        ), (
+            f"the archive was never refused; notices: {notices}, archived: "
+            f"{registry.get_workspace('ws-draft').archived}, top screen: "
+            f"{type(host.screen_stack[-1]).__name__}"
+        )
+        assert any("Send or clear the draft" in message for message in notices), notices
         assert not registry.get_workspace("ws-draft").archived
         assert store.session_draft(session.id) == "Keep this draft"
