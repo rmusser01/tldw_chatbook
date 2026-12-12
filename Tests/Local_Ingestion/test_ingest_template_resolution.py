@@ -73,6 +73,13 @@ from tldw_chatbook.Chunking.auto_selection import AUTO_SENTINEL  # noqa: E402
 AUTO_SENTINEL_VALUE = AUTO_SENTINEL
 assert AUTO_SENTINEL_VALUE == "auto"
 
+# The chunking path reads config through the guarded readers; under the
+# per-test TLDW_CONFIG_PATH redirect the first read fails closed with
+# RecoveryRequired("raw_source_selection_changed") (TASK-45970's cause), which
+# the chunker reports as a chunking error. The databases stay tmp_path-owned
+# and no test selects a config of its own.
+pytestmark = pytest.mark.bootstrap_profile
+
 
 @pytest.fixture()
 def media_db(tmp_path: Path) -> MediaDatabase:
