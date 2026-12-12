@@ -456,8 +456,9 @@ async def test_buddy_settings_and_workspace_errors_notify_literally():
 async def test_roleplay_file_picker_titles_paint_untrusted_text_literally(
     text, monkeypatch
 ):
-    """The shared picker paints ``title`` as a border title, which parses
-    markup; Roleplay builds three titles from user or imported text."""
+    """Roleplay builds three picker titles from user or imported text. The
+    shared picker paints its title literally (TASK-34401), so the titles must
+    arrive unescaped: a pre-escaped title would show its backslash."""
     import tldw_chatbook.Widgets.enhanced_file_picker as picker_module
 
     titles: list[str] = []
@@ -484,12 +485,18 @@ async def test_roleplay_file_picker_titles_paint_untrusted_text_literally(
         await screen._visual_identity_replace_dialog(asset)
         await screen._persona_visual_replace_dialog(text)
         await screen._expression_upload_dialog_worker(1, text)
-    assert len(titles) == 3
+    assert titles == [
+        f"Replace {text} reaction",
+        f"Replace {text} Persona Visual",
+        f"Upload {text.capitalize()} Expression Image",
+    ]
 
     framed = [Static("x") for _ in titles]
     for widget, title in zip(framed, titles):
         widget.styles.border = ("round", "white")
-        widget.border_title = title
+        # As `EnhancedFileDialog.compose` paints it; the picker's own surfaces
+        # are pinned in `test_file_picker_markup_names.py`.
+        widget.border_title = Text(title)
     app = ConsolidatedCSSApp()
     async with app.run_test(size=SIZE) as pilot:
         await app.mount_all(framed)

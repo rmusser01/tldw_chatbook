@@ -39,6 +39,7 @@ from ..Third_Party.textual_fspicker.parts.progressive_directory_navigation impor
 )
 from ..Third_Party.textual_fspicker.path_maker import MakePath
 from ..Third_Party.textual_fspicker.safe_tests import is_dir
+from ..Utils.input_validation import escape_markup
 from ..Utils.path_validation import validate_path_simple
 from ..config import (
     get_cli_setting,
@@ -365,7 +366,9 @@ class PathBreadcrumbs(Horizontal):
             partial_path = Path(*parts[: i + 1])
 
             # Create button for each part
-            btn = Button(part, variant="default", classes="breadcrumb-button")
+            btn = Button(
+                escape_markup(part), variant="default", classes="breadcrumb-button"
+            )
             btn.data = partial_path  # Store the path in the button
             self.mount(btn)
 
@@ -1424,7 +1427,9 @@ class EnhancedFileDialog(BaseFileDialog):
         from ..Third_Party.textual_fspicker.parts import DriveNavigation
 
         with Dialog(id="enhanced-file-dialog") as dialog:
-            dialog.border_title = self._title
+            # TASK-34401: a str border title parses as markup; the caller's
+            # title can quote a user or imported name, so paint it literally.
+            dialog.border_title = Text(str(self._title))
 
             with Horizontal(id="dialog-body"):
                 # Sidebar for bookmarks/recent (hidden by default)
@@ -1443,7 +1448,7 @@ class EnhancedFileDialog(BaseFileDialog):
 
                 with Vertical(id="filepicker-main"):
                     # Path display (kept for base on_mount, hidden visually)
-                    yield Label(id="current_path_display")
+                    yield Label(id="current_path_display", markup=False)
                     with Horizontal(id="path-breadcrumbs"):
                         pass
 
@@ -1489,7 +1494,8 @@ class EnhancedFileDialog(BaseFileDialog):
                     )
 
                     # Dedicated error line above the input bar.
-                    yield Static("", id="error-line")
+                    # Literal: errors quote typed paths and OS error text.
+                    yield Static("", id="error-line", markup=False)
 
                     # Input bar with buttons
                     with InputBar():
@@ -1662,7 +1668,12 @@ class EnhancedFileDialog(BaseFileDialog):
                 path_container.styles.display = "none"
                 self.query_one(SearchableDirectoryNavigation).focus()
         except Exception as e:
-            self.notify(f"Error toggling path input: {e}", severity="error", timeout=2)
+            self.notify(
+                f"Error toggling path input: {e}",
+                severity="error",
+                timeout=2,
+                markup=False,
+            )
 
     @on(Button.Pressed, "#go-to-path")
     @on(Input.Submitted, "#path-input")
@@ -1711,7 +1722,12 @@ class EnhancedFileDialog(BaseFileDialog):
             path = path.resolve()
 
             if not path.exists():
-                self.notify(f"Path does not exist: {path}", severity="error", timeout=3)
+                self.notify(
+                    f"Path does not exist: {path}",
+                    severity="error",
+                    timeout=3,
+                    markup=False,
+                )
                 return
 
             if path.is_dir():
@@ -1736,7 +1752,12 @@ class EnhancedFileDialog(BaseFileDialog):
             self._confirm_single()
 
         except Exception as e:
-            self.notify(f"Error navigating to path: {e}", severity="error", timeout=3)
+            self.notify(
+                f"Error navigating to path: {e}",
+                severity="error",
+                timeout=3,
+                markup=False,
+            )
 
     def action_smart_dismiss(self) -> None:
         """Close the topmost open overlay; dismiss the picker only when none
@@ -2057,8 +2078,11 @@ class EnhancedFileDialog(BaseFileDialog):
                         Label("…", classes="breadcrumb-separator breadcrumb-ellipsis")
                     )
 
-                btn = Button(label, variant="default", classes="breadcrumb-btn")
-                btn.tooltip = str(partial_path)
+                # TASK-34401: labels and tooltips parse markup; names are not ours.
+                btn = Button(
+                    escape_markup(label), variant="default", classes="breadcrumb-btn"
+                )
+                btn.tooltip = escape_markup(str(partial_path))
                 btn.data = partial_path
                 breadcrumb_container.mount(btn)
 
@@ -2103,7 +2127,11 @@ class EnhancedFileDialog(BaseFileDialog):
                 file_type = item.get("type", "file")
                 icon = "📁" if file_type == "directory" else "📄"
                 list_item = ListItem(
-                    Label(f"{icon} {name} - {path_str}", classes="recent-item")
+                    Label(
+                        f"{icon} {name} - {path_str}",
+                        classes="recent-item",
+                        markup=False,
+                    )
                 )
                 list_item.data = path_str
                 recent_list.append(list_item)
@@ -2142,8 +2170,8 @@ class EnhancedFileDialog(BaseFileDialog):
                     name = name[:12] + "..."
                 list_item = ListItem(
                     Horizontal(
-                        Label(icon, classes="bookmark-item-icon"),
-                        Label(name, classes="bookmark-item"),
+                        Label(icon, classes="bookmark-item-icon", markup=False),
+                        Label(name, classes="bookmark-item", markup=False),
                         classes="bookmark-container",
                     )
                 )
@@ -2209,10 +2237,12 @@ class EnhancedFileDialog(BaseFileDialog):
 
         if self.bookmarks_manager.is_bookmarked(current_path):
             self.bookmarks_manager.remove(current_path)
-            self.notify(f"Removed bookmark: {current_path.name}", timeout=2)
+            self.notify(
+                f"Removed bookmark: {current_path.name}", timeout=2, markup=False
+            )
         else:
             self.bookmarks_manager.add(current_path)
-            self.notify(f"Added bookmark: {current_path.name}", timeout=2)
+            self.notify(f"Added bookmark: {current_path.name}", timeout=2, markup=False)
 
         self._update_bookmarks_list()
         self._update_bookmark_button_state(current_path)
@@ -2233,12 +2263,16 @@ class EnhancedFileDialog(BaseFileDialog):
             try:
                 path = validate_path_simple(raw_path, require_exists=True)
             except ValueError as exc:
-                self.notify(f"Invalid bookmark path: {exc}", severity="warning")
+                self.notify(
+                    f"Invalid bookmark path: {exc}", severity="warning", markup=False
+                )
                 return
             dir_nav = self.query_one(SearchableDirectoryNavigation)
             dir_nav.location = path
             self._update_bookmark_button_state(path)
-            self.notify(f"Jumped to: {bookmarks[index]['name']}", timeout=1)
+            self.notify(
+                f"Jumped to: {bookmarks[index]['name']}", timeout=1, markup=False
+            )
 
     def action_jump_bookmark(self, index: str) -> None:
         """Jump to the bookmark at the 1-based index supplied by the binding."""
@@ -2297,7 +2331,9 @@ class EnhancedFileDialog(BaseFileDialog):
                 self.show_bookmarks = False
                 self._update_bookmark_button_state(path)
             else:
-                self.notify(f"Path no longer exists: {path}", severity="warning")
+                self.notify(
+                    f"Path no longer exists: {path}", severity="warning", markup=False
+                )
 
     @on(Button.Pressed, "#add-bookmark")
     def handle_bookmark_button(self, event: Button.Pressed):
