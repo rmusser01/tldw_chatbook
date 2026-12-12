@@ -101,12 +101,13 @@ async def test_header_pruned_before_its_compose_mounts_without_raising():
 
 
 async def test_state_pushed_before_compose_shows_once_mounted():
-    """Only the ``NoMatches`` raise tells the unguarded code from the fix here.
+    """Against the unguarded code this fails by raising ``NoMatches``.
 
-    The header's ``compose()`` builds its Statics from ``self.state``, so the
-    display assertions below would also pass if ``sync_state`` recorded the
-    state on its early return; the RecoveryCallout twin below cannot (its
-    ``compose()`` builds empty Statics).
+    It also guards the early return. Had ``sync_state`` recorded the state
+    there, the text assertions below would still pass (``compose()`` builds the
+    Statics from ``self.state``), but the class assertions catch it:
+    ``compose()`` never sets the status, density or empty-subtitle classes,
+    and the ``on_mount`` sync would be skipped as equal.
     """
     app = _HostApp()
     async with app.run_test() as pilot:
