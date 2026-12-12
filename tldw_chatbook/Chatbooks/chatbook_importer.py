@@ -2633,12 +2633,40 @@ class ChatbookImporter:
         return conv_dir / fallback_filename
 
     @staticmethod
-    def _safe_manifest_relative_path(base_dir: Path, relative_path: str) -> Path:
+    def _safe_manifest_relative_path(
+        base_dir: Path, relative_path: str, *, strict_names: bool = True
+    ) -> Path:
+        """Resolve a manifest ``file_path`` inside the extracted bundle.
+
+        Args:
+            base_dir: The bundle's extraction directory.
+            relative_path: The manifest's ``file_path`` (untrusted bundle text).
+            strict_names: Run every component through ``validate_filename``.
+                Conversation and kept-briefing files are named from ids, so
+                that costs nothing there. A note file is named from its title
+                and that check refuses any ``..`` substring
+                (``Ideas... for later.md``), so notes pass ``False`` and keep
+                the ``..``-component and containment checks (TASK-46240).
+
+        Returns:
+            The resolved path, inside ``base_dir``.
+
+        Raises:
+            ValueError: The path is absolute, has a ``..`` component (or, with
+                ``strict_names``, an unsafe name), or resolves outside
+                ``base_dir``.
+        """
         path = Path(relative_path)
         if path.is_absolute():
             raise ValueError("Chatbook manifest file paths must be relative")
         for part in path.parts:
-            validate_filename(part)
+            if strict_names:
+                validate_filename(part)
+            elif part == "..":
+                raise ValueError(
+                    "Chatbook manifest file paths cannot contain parent "
+                    "directory references"
+                )
         resolved_base = base_dir.resolve()
         resolved_path = (resolved_base / path).resolve()
         resolved_path.relative_to(resolved_base)
@@ -2727,8 +2755,12 @@ class ChatbookImporter:
                     status.record_failure(ContentType.NOTE)
                     continue
 
-                # Load note file
-                note_file = extract_dir / note_item.file_path
+                # Load note file. The manifest path is bundle text: contain it
+                # in the extracted bundle as the conversation path does; an
+                # escaping path raises into this item's except (TASK-46240).
+                note_file = self._safe_manifest_relative_path(
+                    extract_dir, note_item.file_path, strict_names=False
+                )
                 logger.debug(
                     f"ChatbookImporter._import_notes: Loading note file from {note_file}"
                 )
