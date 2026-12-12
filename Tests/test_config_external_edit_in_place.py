@@ -280,6 +280,72 @@ assert repaired == ['repaired', 'fixture', 'fixture'], 'repair_not_read: ' + rep
 assert config.get_config_load_failure() is None, 'failure_kept: ' + report
 """ + _DONE
 
+_REWRITE = r"""
+def rewrite(text):
+    with open(selected, 'r+', encoding='utf-8') as handle:
+        handle.write(text)
+        handle.truncate()
+"""
+
+_SAVED_WHILE_IT_WAS_READ = _PROFILE + _REWRITE + r"""
+edit_in_place('edited-in-place')
+read_text = selected.read_text(encoding='utf-8')
+real_merge = config._merge_user_config_over_shipped_defaults
+pending = [read_text.replace('"edited-in-place"', '"saved-during-the-read"')]
+
+def merge_then_the_next_save_lands(raw):
+    merged = real_merge(raw)
+    if pending:
+        # The editor's next save lands after the read took the file and
+        # before the read stamped it (review r2: the stamp was taken there).
+        rewrite(pending.pop())
+    return merged
+
+config._merge_user_config_over_shipped_defaults = merge_then_the_next_save_lands
+time.sleep(WINDOW)
+first = cli()
+injected = not pending
+config._merge_user_config_over_shipped_defaults = real_merge
+time.sleep(WINDOW)
+later = [cli(), settings()]
+report = f'first={first!r} injected={injected} later={later}'
+print(report)
+assert injected, 'save_not_injected: ' + report
+assert first == 'edited-in-place', 'not_read_before_the_save: ' + report
+assert later == ['saved-during-the-read'] * 2, 'edit_missed_for_good: ' + report
+""" + _DONE
+
+_FINISHED_WHILE_IT_FAILED = _PROFILE + _REWRITE + r"""
+good = selected.read_text(encoding='utf-8')
+real_aside = config._preserve_corrupt_config_aside
+pending = [good.replace('"fixture"', '"finished"')]
+
+def aside_then_the_save_finishes(path):
+    kept = real_aside(path)
+    if pending:
+        # The editor completes its save after the parse failed and before
+        # the failure was stamped (review r2: the failed-parse stamp).
+        rewrite(pending.pop())
+    return kept
+
+config._preserve_corrupt_config_aside = aside_then_the_save_finishes
+rewrite(good.replace('[general]', '[general'))  # half-way through the save
+time.sleep(WINDOW)
+first = cli()
+injected = not pending
+config._preserve_corrupt_config_aside = real_aside
+time.sleep(WINDOW)
+later = [cli(), settings()]
+failure = config.get_config_load_failure()
+report = f'first={first!r} injected={injected} later={later} failure={failure}'
+print(report)
+assert injected, 'save_not_injected: ' + report
+assert first == 'fixture', 'last_good_not_served: ' + report
+assert later == ['finished', 'finished'] and failure is None, (
+    'finished_save_never_read: ' + report
+)
+""" + _DONE
+
 _NO_NEW_STATS = _PROFILE + r"""
 settings()
 counts = {'stat': 0}
@@ -396,6 +462,22 @@ def test_a_broken_save_while_running_keeps_the_running_config(tmp_path):
     (one error, one aside copy), and the repair is read when the file next
     changes."""
     _run(tmp_path, "throttle", "broken-running", script=_BROKEN_SAVE_WHILE_RUNNING, timeout=60)
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        pytest.param(_SAVED_WHILE_IT_WAS_READ, id="saved_after_a_good_read"),
+        pytest.param(_FINISHED_WHILE_IT_FAILED, id="finished_after_a_failed_parse"),
+    ],
+)
+def test_a_save_that_lands_during_a_read_is_read_in_the_next_window(tmp_path, case):
+    """Review r2 (g20-r2-A): the stamp describes the file as it was before it
+    was read. Stamped after the read, a save that landed meanwhile was
+    recorded as already read, so the cache kept the earlier content, or kept
+    serving the last good config and reporting a failure for a file that had
+    since become valid, until some other edit."""
+    _run(tmp_path, "throttle", "stamp-race", script=case, timeout=60)
 
 
 def test_an_in_app_save_is_not_read_back_as_an_external_edit(tmp_path, monkeypatch):

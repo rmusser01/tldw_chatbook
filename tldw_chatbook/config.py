@@ -4499,12 +4499,17 @@ def _load_cli_config_bootstrap_unlocked(
     ):
         return _ConfigBootstrapResult(_CONFIG_CACHE, True)
     failed = _CONFIG_FAILED_PARSE
+    # TASK-34700 review r2: stamped before anything is read, as the settings
+    # posture is. A save that lands during the read then leaves a stamp that
+    # no longer matches, so the next window reads it; stamped after the read,
+    # that save looked read already and was missed until some other edit.
+    read_stamp = _current_config_file_stamp(config_path)
     if (
         not force_reload
         and failed is not None
         and failed[0] == config_path
         and _LAST_CONFIG_LOAD_FAILURE is not None
-        and _current_config_file_stamp(config_path) == failed[1]
+        and read_stamp == failed[1]
     ):
         # Review r1: the file is as it was when it failed to parse, so it
         # would fail the same way. One stat, no open, parse or traceback.
@@ -4631,13 +4636,12 @@ def _load_cli_config_bootstrap_unlocked(
                 + ")"
             ),
         )
-        failed_stamp = _current_config_file_stamp(config_path)
         _CONFIG_FAILED_PARSE = (
-            (config_path, failed_stamp, loaded_config) if failed_stamp is not None else None
+            (config_path, read_stamp, loaded_config) if read_stamp is not None else None
         )
-        if refused and failed_stamp is not None:
+        if refused and read_stamp is not None:
             # Read the file again when it next changes, not in every window.
-            _CONFIG_FILE_STAMP = failed_stamp
+            _CONFIG_FILE_STAMP = read_stamp
             _CONFIG_STAT_CHECKED_MONOTONIC = time.monotonic()
     except Exception as e:
         logger.opt(exception=True).error(
@@ -4655,7 +4659,11 @@ def _load_cli_config_bootstrap_unlocked(
         _CONFIG_CACHE_INSTALLS = next(_CONFIG_CACHE_INSTALL_NUMBERS)
         # TASK-26038: stamp the file we just loaded so a later external edit
         # is detected, and reset the throttle so the next read re-checks.
-        _CONFIG_FILE_STAMP = _current_config_file_stamp(config_path)
+        # Review r2: as it was before it was read; a file this load created,
+        # as written.
+        _CONFIG_FILE_STAMP = (
+            read_stamp if read_stamp is not None else _current_config_file_stamp(config_path)
+        )
         _CONFIG_MIGRATION_SETTLED[config_path] = _CONFIG_FILE_STAMP if migration_settled else None
         _CONFIG_STAT_CHECKED_MONOTONIC = time.monotonic()
         # A later successful load (e.g. the user or the app repaired the
