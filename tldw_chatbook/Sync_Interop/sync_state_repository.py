@@ -2386,9 +2386,11 @@ class SyncStateRepository(BaseDB):
                 )
             return row[0]
 
-    def has_automatic_product(self, product: Literal["database_notes", "chat"]) -> bool:
+    def has_automatic_product(
+        self, product: Literal["database_notes", "chat", "media"]
+    ) -> bool:
         """Avoid credential lookups and creating state on an unselected installation."""
-        if product not in ("database_notes", "chat"):
+        if product not in ("database_notes", "chat", "media"):
             raise ValueError("Unknown automatic sync product")
         if not self.is_durable or not Path(self.db_path).is_file():
             return False
@@ -2408,12 +2410,12 @@ class SyncStateRepository(BaseDB):
         self,
         profile: Mapping[str, Any],
         *,
-        product: Literal["database_notes", "chat"],
+        product: Literal["database_notes", "chat", "media"],
         target: str,
         enabled: bool,
     ) -> bool:
         """Toggle only the scheduling grant on the selected native enrollment."""
-        if product not in ("database_notes", "chat"):
+        if product not in ("database_notes", "chat", "media"):
             raise ValueError("Unknown automatic sync product")
         key = f"manual_{product}"
         grant = f"$.automatic_{product}"
