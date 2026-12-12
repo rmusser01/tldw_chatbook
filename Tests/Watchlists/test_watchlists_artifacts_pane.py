@@ -193,7 +193,7 @@ async def _settle_workers(host) -> None:
     test. Same helper as ``Tests/UI/test_console_agent_rail.py``, but it also
     waits on workers started while it waits, for a bounded number of rounds:
     a worker that keeps restarting fails here instead of hanging the test.
-    The waits themselves stay unbounded (see this module's note on waits).
+    Each wait itself has no deadline; the test's pytest timeout is the bound.
     """
     for _ in range(_SETTLE_ROUNDS):
         pending = [worker for worker in list(host.workers) if not worker.is_finished]
@@ -207,6 +207,20 @@ async def _settle_workers(host) -> None:
     still = sorted(w.name or repr(w) for w in host.workers if not w.is_finished)
     if still:
         raise AssertionError(f"workers kept restarting: {still}")
+
+
+async def _until(pilot, predicate, what: str, *, timeout: float = 20.0) -> None:
+    """Pause until ``predicate()`` holds, or fail naming ``what``.
+
+    A button press reaches the screen a message hop or two later, and Play
+    runs on a worker, so one ``pilot.pause()`` is not enough under load
+    (TASK-45545). Same 20 s bound as the ``_press_*`` helpers.
+    """
+    deadline = time.monotonic() + timeout
+    while not predicate():
+        if time.monotonic() >= deadline:
+            raise AssertionError(f"timed out waiting for {what}")
+        await pilot.pause(0.02)
 
 
 @asynccontextmanager
@@ -417,6 +431,27 @@ def _painted(screen, region) -> str:
     return "\n".join(lines)
 
 
+async def _painted_once(
+    pilot, screen, selector: str, *needles: str, timeout: float = 20.0
+) -> str:
+    """What the compositor painted for ``selector`` once every needle shows.
+
+    A table that has just received its rows is painted on a later refresh,
+    and its region is empty until that layout lands, so reading straight
+    away raced both (TASK-45545). Returns the last read either way, so a
+    failing assert still shows what was on screen.
+    """
+    deadline = time.monotonic() + timeout
+    while True:
+        found = screen.query(selector)
+        painted = _painted(screen, found.first().region) if found else ""
+        if all(needle in painted for needle in needles):
+            return painted
+        if time.monotonic() >= deadline:
+            return painted
+        await pilot.pause(0.02)
+
+
 def _painted_widget(screen, widget) -> str:
     """Only the cells the compositor painted for ``widget``."""
     region = widget.region
@@ -570,7 +605,9 @@ async def test_generate_records_a_complete_briefing_and_renders_its_body(monkeyp
 
         table = pane.query_one("#artifacts-table", DataTable)
         assert table.row_count == 1
-        painted_table = _painted(screen, table.region)
+        painted_table = await _painted_once(
+            pilot, screen, "#watchlists-artifacts-pane #artifacts-table", "complete"
+        )
         assert "complete" in painted_table
 
         # The finished briefing is the one on screen, body and all.
@@ -682,6 +719,8 @@ async def test_generation_refresh_selects_the_generated_briefing(monkeypatch):
     screen = WatchlistsCollectionsScreen(app)
     screen.tree_scope = TreeScope(kind="watchlist", watchlist_id=7)
     screen._sweep_and_guard = Mock(return_value=([], []))
+    # The sweep ceiling is read off this Mock db too (TASK-45545).
+    monkeypatch.setattr(screen_module, "latest_row_id", lambda _db, _table: 0)
     screen._request_briefings_refresh = Mock()
     monkeypatch.setattr(
         screen_module,
@@ -704,15 +743,15 @@ async def test_detached_cast_does_not_request_artifacts_refresh(monkeypatch):
     app = _build_test_app()
     screen = WatchlistsCollectionsScreen(app)
     screen._sweep_and_guard_cast = Mock(return_value=([], []))
+    # The sweep ceiling is read off this Mock db too (TASK-45545).
+    monkeypatch.setattr(screen_module, "latest_row_id", lambda _db, _table: 0)
     screen._request_briefings_refresh = Mock()
-    monkeypatch.setattr(
-        screen_module,
-        "generate_script",
-        AsyncMock(return_value={"id": 51, "status": "complete"}),
-    )
+    cast = AsyncMock(return_value={"id": 51, "status": "complete"})
+    monkeypatch.setattr(screen_module, "generate_script", cast)
 
     await screen._cast_script(Mock(), 41, None)
 
+    cast.assert_awaited_once()
     assert not screen.is_attached
     screen._request_briefings_refresh.assert_not_called()
 
@@ -722,15 +761,15 @@ async def test_detached_audio_does_not_request_artifacts_refresh(monkeypatch):
     app = _build_test_app()
     screen = WatchlistsCollectionsScreen(app)
     screen._sweep_and_guard_audio = Mock(return_value=([], []))
+    # The sweep ceiling is read off this Mock db too (TASK-45545).
+    monkeypatch.setattr(screen_module, "latest_row_id", lambda _db, _table: 0)
     screen._request_briefings_refresh = Mock()
-    monkeypatch.setattr(
-        screen_module,
-        "generate_script_audio",
-        AsyncMock(return_value={"id": 61, "status": "complete"}),
-    )
+    synthesize = AsyncMock(return_value={"id": 61, "status": "complete"})
+    monkeypatch.setattr(screen_module, "generate_script_audio", synthesize)
 
     await screen._synthesize_audio(Mock(), 51, Mock(), Mock())
 
+    synthesize.assert_awaited_once()
     assert not screen.is_attached
     screen._request_briefings_refresh.assert_not_called()
 
@@ -818,13 +857,9 @@ async def test_a_stuck_generating_row_is_refused_then_recovered(monkeypatch):
         in_flight_at_call: list[bool] = []
         real_fail = screen_module.fail_interrupted_briefings
 
-        def _recording_fail(
-            db, watchlist_id=None, *, exclude=(), exclude_watchlists=()
-        ):
+        def _recording_fail(db, watchlist_id=None, **kwargs):
             in_flight_at_call.append(bool(screen._briefing_in_flight))
-            return real_fail(
-                db, watchlist_id, exclude=exclude, exclude_watchlists=exclude_watchlists
-            )
+            return real_fail(db, watchlist_id, **kwargs)
 
         monkeypatch.setattr(
             screen_module, "fail_interrupted_briefings", _recording_fail
@@ -1564,9 +1599,11 @@ async def test_moving_the_tree_scope_moves_what_artifacts_is_about():
         # thread-pool dispatch can outlast a short fixed wait even though it
         # always finishes eventually.
         deadline = time.monotonic() + 10.0
-        pane = screen.query_one("#watchlists-artifacts-pane", ArtifactsPane)
         while time.monotonic() < deadline:
-            if pane.query_one("#artifacts-table", DataTable).row_count == 0:
+            # The pane recomposes on the reload, so the table can be briefly
+            # absent; that is "not yet", not a failure (TASK-45545).
+            tables = screen.query("#watchlists-artifacts-pane #artifacts-table")
+            if tables and tables.first(DataTable).row_count == 0:
                 break
             await pilot.pause(0.05)
 
@@ -1603,6 +1640,26 @@ async def test_the_list_the_button_and_the_body_are_all_on_screen(size, monkeypa
         _host,
     ):
         await _press_generate(screen, pilot, app, watchlist_id)
+        selectors = (
+            "#artifacts-table",
+            "#artifacts-generate-button",
+            "#artifacts-detail",
+        )
+
+        def laid_out() -> bool:
+            # The pane recomposes after Generate; a just-mounted widget has
+            # an empty region until its layout lands (TASK-45545). Width
+            # alone, so a widget placed off screen still fails below.
+            panes = screen.query("#watchlists-artifacts-pane")
+            if not panes:
+                return False
+            pane = panes.first(ArtifactsPane)
+            return all(
+                pane.query(selector) and pane.query(selector).first().region.width > 0
+                for selector in selectors
+            )
+
+        await _until(pilot, laid_out, "the Artifacts pane to lay out")
         pane = screen.query_one("#watchlists-artifacts-pane", ArtifactsPane)
         assert pane.selected_briefing is not None, "the fixture must select a body"
 
@@ -1622,7 +1679,9 @@ async def test_the_list_the_button_and_the_body_are_all_on_screen(size, monkeypa
         assert button.region.y < table.region.y < detail.region.y
 
         # The Generate label is really painted, not merely placed.
-        assert "Generate" in _painted(screen, button.region)
+        assert "Generate" in await _painted_once(
+            pilot, screen, "#watchlists-artifacts-pane #artifacts-generate-button", "Generate"
+        )
 
         # Full centre width, asserted against a SIBLING section rather than
         # against this pane's own parent (fix round 1, Minor d): Sources is
@@ -1687,6 +1746,9 @@ async def _press_generate_button_and_wait_for_a_call(
     """
     pane = screen.query_one("#watchlists-artifacts-pane", ArtifactsPane)
     pane.query_one("#artifacts-generate-button", Button).press()
+    # The press reaches the screen a message hop later, so settle only once
+    # the worker has made its call (TASK-45545).
+    await _until(pilot, lambda: calls, "Generate to call generate_briefing")
     await pilot.pause()
     await _settle_workers(host)
     await pilot.pause()
@@ -1795,6 +1857,8 @@ async def test_changing_mode_writes_off_loop_and_does_not_rebuild_the_screen():
         assert select.value == "auto_featured"
 
         select.value = "curated"
+        # The change reaches the screen a message hop later (TASK-45545).
+        await _until(pilot, lambda: write_thread_ids, "the mode write")
         await pilot.pause()
         await _settle_workers(host)
         await pilot.pause()
@@ -1846,6 +1910,16 @@ async def test_preset_select_lists_presets_and_persists_a_choice():
             preset_select.value = preset_id + 999_999
 
         preset_select.value = preset_id
+
+        def preset_stored() -> bool:
+            stored = db.conn.execute(
+                "SELECT default_briefing_preset_id FROM watchlists WHERE id = ?",
+                (watchlist_id,),
+            ).fetchone()
+            return stored["default_briefing_preset_id"] == preset_id
+
+        # The change reaches the screen a message hop later (TASK-45545).
+        await _until(pilot, preset_stored, "the preset write")
         await pilot.pause()
         await _settle_workers(host)
         await pilot.pause()
@@ -1929,6 +2003,12 @@ async def test_setting_curated_via_the_picker_then_generating_records_it_on_the_
         assert select.value == "auto_featured"
 
         select.value = "curated"
+        # The change reaches the screen a message hop later (TASK-45545).
+        await _until(
+            pilot,
+            lambda: screen._briefing_selection_mode == "curated",
+            "the mode change",
+        )
         await pilot.pause()
         await _settle_workers(host)
         await pilot.pause()
@@ -1963,6 +2043,8 @@ async def test_presets_button_opens_the_preset_manager(monkeypatch):
     async with _open_artifacts(app, watchlist_id) as (screen, pilot, host):
         pane = screen.query_one("#watchlists-artifacts-pane", ArtifactsPane)
         pane.query_one("#artifacts-presets-button", Button).press()
+        # The press reaches the screen a message hop later (TASK-45545).
+        await _until(pilot, lambda: calls, "the preset manager to open")
         await pilot.pause()
         await _settle_workers(host)
         await pilot.pause()
@@ -2135,6 +2217,8 @@ async def test_changing_cadence_writes_off_loop_and_does_not_rebuild_the_screen(
         assert option_labels[86_400] == "Every 24 hours"
 
         select.value = 86_400
+        # The change reaches the screen a message hop later (TASK-45545).
+        await _until(pilot, lambda: write_thread_ids, "the cadence write")
         await pilot.pause()
         await _settle_workers(host)
         await pilot.pause()
@@ -2226,7 +2310,17 @@ async def test_choosing_off_clears_the_stored_cadence():
         assert select.value == 604_800, "the seeded weekly cadence must load first"
 
         select.value = None  # "Off"
-        await pilot.pause()
+
+        # The change reaches the screen a message hop later and its write runs
+        # off the loop, so settle on the stored value itself (TASK-45545).
+        def cadence_cleared() -> bool:
+            stored = db.conn.execute(
+                "SELECT briefing_cadence_seconds FROM watchlists WHERE id = ?",
+                (watchlist_id,),
+            ).fetchone()
+            return stored["briefing_cadence_seconds"] is None
+
+        await _until(pilot, cadence_cleared, "the Off cadence to be stored")
         await _settle_workers(host)
         await pilot.pause()
 
@@ -2263,6 +2357,13 @@ async def test_the_scope_label_states_on_request_or_the_actual_schedule_honestly
 
         select = pane.query_one("#artifacts-cadence-select", Select)
         select.value = 43_200  # "Every 12h"
+        # The change reaches the screen a message hop later (TASK-45545).
+        await _until(
+            pilot,
+            lambda: "scheduled every 12 hours"
+            in screen.query_one("#watchlists-artifacts-pane", ArtifactsPane).scope_label,
+            "the scope label to follow the cadence",
+        )
         await pilot.pause()
         await _settle_workers(host)
         await pilot.pause()
@@ -2553,7 +2654,13 @@ async def test_casting_a_complete_briefing_writes_a_script_row_and_the_table_sho
         pane = screen.query_one("#watchlists-artifacts-pane", ArtifactsPane)
         table = pane.query_one("#artifacts-scripts-table", DataTable)
         assert table.row_count == 1
-        painted = _painted(screen, table.region)
+        painted = await _painted_once(
+            pilot,
+            screen,
+            "#watchlists-artifacts-pane #artifacts-scripts-table",
+            "Solo",
+            "complete",
+        )
         assert "Solo" in painted
         assert "complete" in painted
 
@@ -2687,10 +2794,14 @@ async def test_casting_with_presets_but_no_default_refuses_with_actionable_copy(
         cast_button = pane.query_one("#artifacts-cast-button", Button)
         assert cast_button.disabled is False, "a preset exists, so Cast stays enabled"
 
+        notes_before = app.notify.call_count
         cast_button.press()
-        await pilot.pause()
+        await _until(
+            pilot,
+            lambda: app.notify.call_count > notes_before,
+            "the Cast refusal toast",
+        )
 
-        assert app.notify.called, "a refusal must be visible, not silent"
         args, kwargs = app.notify.call_args
         message = args[0] if args else str(kwargs.get("message", ""))
         assert "default preset" in message.lower(), (
@@ -2763,10 +2874,14 @@ async def test_casting_refuses_before_dispatch_when_the_default_preset_is_dangli
         cast_button = pane.query_one("#artifacts-cast-button", Button)
         assert cast_button.disabled is False, "presets is non-empty; Cast stays enabled"
 
+        notes_before = app.notify.call_count
         cast_button.press()
-        await pilot.pause()
+        await _until(
+            pilot,
+            lambda: app.notify.call_count > notes_before,
+            "the Cast refusal toast",
+        )
 
-        assert app.notify.called, "a refusal must be visible, not silent"
         args, kwargs = app.notify.call_args
         message = args[0] if args else str(kwargs.get("message", ""))
         assert "no longer exists" in message.lower()
@@ -2939,16 +3054,9 @@ async def test_a_zombie_generating_script_is_recovered_on_a_plain_artifacts_load
         in_flight_at_call: list[bool] = []
         real_sweep = screen_module.fail_interrupted_scripts
 
-        def _recording_sweep(
-            db_arg, briefing_id_arg=None, *, exclude=(), exclude_briefings=()
-        ):
+        def _recording_sweep(db_arg, briefing_id_arg=None, **kwargs):
             in_flight_at_call.append(bool(screen._cast_in_flight))
-            return real_sweep(
-                db_arg,
-                briefing_id_arg,
-                exclude=exclude,
-                exclude_briefings=exclude_briefings,
-            )
+            return real_sweep(db_arg, briefing_id_arg, **kwargs)
 
         monkeypatch.setattr(screen_module, "fail_interrupted_scripts", _recording_sweep)
 
@@ -3005,16 +3113,9 @@ async def test_casting_recovers_a_zombie_script_via_its_own_sweep(monkeypatch):
         in_flight_at_call: list[bool] = []
         real_sweep = screen_module.fail_interrupted_scripts
 
-        def _recording_sweep(
-            db_arg, briefing_id_arg=None, *, exclude=(), exclude_briefings=()
-        ):
+        def _recording_sweep(db_arg, briefing_id_arg=None, **kwargs):
             in_flight_at_call.append(bool(screen._cast_in_flight))
-            return real_sweep(
-                db_arg,
-                briefing_id_arg,
-                exclude=exclude,
-                exclude_briefings=exclude_briefings,
-            )
+            return real_sweep(db_arg, briefing_id_arg, **kwargs)
 
         monkeypatch.setattr(screen_module, "fail_interrupted_scripts", _recording_sweep)
 
@@ -3085,6 +3186,7 @@ async def test_a_failed_cast_leaves_the_briefing_detail_unchanged(monkeypatch):
         before = dict(db.get_briefing(briefing_id))
 
         _use_fake_cast_chat(monkeypatch, _FakeChat(reply="not json at all"))
+        detail_before = screen.query_one("#artifacts-detail", Static)
         await _press_cast(screen, pilot, app, briefing_id)
 
         rows = db.list_briefing_scripts(briefing_id)
@@ -3093,10 +3195,26 @@ async def test_a_failed_cast_leaves_the_briefing_detail_unchanged(monkeypatch):
         after = dict(db.get_briefing(briefing_id))
         assert before == after, "casting a script must never touch the briefing row"
 
-        pane = screen.query_one("#watchlists-artifacts-pane", ArtifactsPane)
-        detail = pane.query_one("#artifacts-detail", Static)
-        plain, _ansi = _render_to_console(detail.renderable, width=detail.region.width)
-        assert "Acme shipped a thing" in plain
+        def rebuilt_detail_plain() -> str:
+            """The detail's text once the cast's rebuild has replaced it."""
+            found = screen.query("#artifacts-detail")
+            if not found or found.first(Static) is detail_before:
+                return ""
+            detail = found.first(Static)
+            plain, _ansi = _render_to_console(
+                detail.renderable, width=detail.region.width
+            )
+            return plain
+
+        # The failed row changes `scripts`, whose watcher rebuilds the
+        # detail region; read the rebuilt detail, not the one from before the
+        # cast, so a clear in that rebuild times out (TASK-45545).
+        await _until(
+            pilot,
+            lambda: "Acme shipped a thing" in rebuilt_detail_plain(),
+            "the rebuilt briefing detail",
+        )
+        assert "Acme shipped a thing" in rebuilt_detail_plain()
 
 
 @pytest.mark.asyncio
@@ -3322,7 +3440,13 @@ async def test_a_complete_briefings_citations_table_lists_each_cited_id_with_its
 
         table = pane.query_one("#artifacts-citations-table", DataTable)
         assert table.row_count == 1
-        painted = _painted(screen, table.region)
+        painted = await _painted_once(
+            pilot,
+            screen,
+            "#watchlists-artifacts-pane #artifacts-citations-table",
+            cited["title"],
+            "Available",
+        )
         assert cited["title"] in painted
         assert "Available" in painted
 
@@ -3366,7 +3490,13 @@ async def test_a_citation_to_a_pruned_item_degrades(monkeypatch):
 
         table = pane.query_one("#artifacts-citations-table", DataTable)
         assert table.row_count == 1
-        painted = _painted(screen, table.region)
+        painted = await _painted_once(
+            pilot,
+            screen,
+            "#watchlists-artifacts-pane #artifacts-citations-table",
+            "no longer available",
+            "Not available",
+        )
         assert "no longer available" in painted
         assert "Not available" in painted
 
@@ -3794,6 +3924,40 @@ async def _select_briefing_and_script(
     await pilot.pause()
 
 
+def _script_detail_is_current(pane) -> bool:
+    """Whether the mounted script detail shows the pane's current state.
+
+    Assigning `script_audio` only schedules the detail region's recompose,
+    so the previous `#artifacts-script-detail` stays mounted, showing the
+    old audio, until that lands (TASK-45545: "No audio yet" read after a
+    failed synthesis had already reached the pane).
+    """
+    found = pane.query("#artifacts-script-detail")
+    if not found:
+        return False
+    shown, _ansi = _render_to_console(found.first(Static).renderable)
+    current, _ansi = _render_to_console(pane._script_detail_renderable())
+    return shown == current
+
+
+async def _press_keep(screen, pilot, app, host) -> None:
+    """Press Keep, wait for its toast, then let its worker finish.
+
+    Every Keep path toasts (refused, failed, kept, already kept). The press
+    reaches the screen a few message hops later, so settling workers
+    straight after it could find no worker yet and return early: a re-keep
+    test then read the first Keep's late toast (TASK-45545). Settling after
+    the toast lets the worker's `finally` run without waiting on the guard
+    itself, which the failure test asserts.
+    """
+    notes_before = app.notify.call_count
+    pane = screen.query_one("#watchlists-artifacts-pane", ArtifactsPane)
+    pane.query_one("#artifacts-keep-button", Button).press()
+    await _until(pilot, lambda: app.notify.call_count > notes_before, "the Keep toast")
+    await _settle_workers(host)
+    await pilot.pause()
+
+
 async def _press_synthesize(screen, pilot, app, script_id, *, timeout: float = 20.0):
     """Press the real Synthesize button and wait until the press is
     answered. Mirrors `_press_cast` exactly, scoped to one script's audio
@@ -3822,11 +3986,23 @@ async def _press_synthesize(screen, pilot, app, script_id, *, timeout: float = 2
         await pilot.pause(0.02)
     while time.monotonic() < deadline:
         await pilot.pause(0.02)
-        if (
-            len(db.list_briefing_audio(script_id)) != rows_before
-            or getattr(app.notify, "call_count", 0) > notes_before
-        ):
+        rows = db.list_briefing_audio(script_id)
+        if len(rows) != rows_before:
+            # The row lands before the pane shows it: the worker's
+            # `_request_briefings_refresh()` repaints later (TASK-45545), so
+            # wait for the pane to hold the newest row (newest first) and
+            # for the script detail to show it.
+            panes = screen.query("#watchlists-artifacts-pane")
+            pane = panes.first(ArtifactsPane) if panes else None
+            if (
+                pane is not None
+                and (pane.script_audio or {}).get("id") == rows[0]["id"]
+                and _script_detail_is_current(pane)
+            ):
+                return
+        elif getattr(app.notify, "call_count", 0) > notes_before:
             return
+    raise AssertionError("Artifacts pane did not show the audio after Synthesize press")
 
 
 @pytest.mark.asyncio
@@ -4193,13 +4369,9 @@ async def test_a_zombie_generating_audio_row_is_recovered_on_a_plain_artifacts_l
         in_flight_at_call: list[bool] = []
         real_sweep = screen_module.fail_interrupted_audio
 
-        def _recording_sweep(
-            db_arg, script_id_arg=None, *, exclude=(), exclude_scripts=()
-        ):
+        def _recording_sweep(db_arg, script_id_arg=None, **kwargs):
             in_flight_at_call.append(bool(screen._audio_in_flight))
-            return real_sweep(
-                db_arg, script_id_arg, exclude=exclude, exclude_scripts=exclude_scripts
-            )
+            return real_sweep(db_arg, script_id_arg, **kwargs)
 
         monkeypatch.setattr(screen_module, "fail_interrupted_audio", _recording_sweep)
 
@@ -4250,13 +4422,9 @@ async def test_synthesizing_recovers_a_zombie_audio_row_via_its_own_sweep(monkey
         in_flight_at_call: list[bool] = []
         real_sweep = screen_module.fail_interrupted_audio
 
-        def _recording_sweep(
-            db_arg, script_id_arg=None, *, exclude=(), exclude_scripts=()
-        ):
+        def _recording_sweep(db_arg, script_id_arg=None, **kwargs):
             in_flight_at_call.append(bool(screen._audio_in_flight))
-            return real_sweep(
-                db_arg, script_id_arg, exclude=exclude, exclude_scripts=exclude_scripts
-            )
+            return real_sweep(db_arg, script_id_arg, **kwargs)
 
         monkeypatch.setattr(screen_module, "fail_interrupted_audio", _recording_sweep)
 
@@ -4595,7 +4763,7 @@ async def test_play_calls_the_player_with_the_rows_path_and_stop_stops_it(
 
         pane = screen.query_one("#watchlists-artifacts-pane", ArtifactsPane)
         pane.query_one("#artifacts-play-button", Button).press()
-        await pilot.pause()
+        await _until(pilot, lambda: play_calls, "Play to reach the player")
 
         assert play_calls == [audio_file], (
             "Play must hand the player exactly this row's own file path"
@@ -4617,7 +4785,8 @@ async def test_play_calls_the_player_with_the_rows_path_and_stop_stops_it(
             await pilot.pause()
         (old_stop,) = posted
         pane.query_one("#artifacts-play-button", Button).press()
-        await pilot.pause()
+        # The press reaches the screen a message hop later (TASK-45545).
+        await _until(pilot, lambda: len(play_calls) >= 2, "the second Play")
         await host.workers.wait_for_complete()
         assert play_calls == [audio_file, audio_file]
         screen.handle_stop_audio_requested(old_stop)
@@ -4625,7 +4794,7 @@ async def test_play_calls_the_player_with_the_rows_path_and_stop_stops_it(
         assert not players[1].stops
         pane = screen.query_one("#watchlists-artifacts-pane", ArtifactsPane)
         pane.query_one("#artifacts-stop-button", Button).press()
-        await pilot.pause()
+        await _until(pilot, lambda: players[1].stops, "Stop to reach the player")
 
         assert players[1].stops == [players[1].token]
 
@@ -4685,33 +4854,70 @@ async def test_stop_resolves_held_row_after_refused_replay(
         await _select_briefing_and_script(screen, pilot, host, *first)
         pane = screen.query_one(ArtifactsPane)
         pane.query_one("#artifacts-play-button", Button).press()
-        await pilot.pause()
+        # The play worker starts a message hop or two after the press, so a
+        # worker wait straight after it can return first (review, TASK-45545).
+        await _until(pilot, lambda: players, "Play to start a player")
         await host.workers.wait_for_complete()
         original = players[0]
         if other_row:
             await _select_briefing_and_script(screen, pilot, host, *second)
+        refused: list[object] = []
         if blocked:
             original.can_stop = False
         else:
 
             async def refuse(_path):
+                refused.append(_path)
                 return None
 
             monkeypatch.setattr(FileOutputRun, "prepare", refuse)
         pane.query_one("#artifacts-play-button", Button).press()
-        await pilot.pause()
+        # Wait for the replay itself: both assertions below already hold
+        # before the press is handled (review, TASK-45545).
+        if blocked:
+            await _until(pilot, lambda: original.stops, "the blocked replay's stop")
+        else:
+            await _until(pilot, lambda: refused, "the refused replay")
         await host.workers.wait_for_complete()
         assert len(played) == 1
         assert original.stops == ([original.token] if blocked else [])
         if other_row:
+            # `original.stops` already holds the blocked attempt's token, so
+            # it cannot show this press was handled, and a misrouted stop
+            # reaches the player only later, on a thread. Wrap the lookup the
+            # press goes through instead: the screen calls `stop()` on what
+            # it returns, which forwards to the real attempt (if any), and
+            # the check is which attempt this row's Stop resolved to.
+            original_attempt = screen._file_output.active
+            assert original_attempt is not None, "precondition: a lease was granted"
+            handled: list[object] = []
+            real_lookup = pane.playback_attempt_for
+
+            class _Handled:
+                def __init__(self, attempt):
+                    self._attempt = attempt
+
+                def stop(self):
+                    handled.append(self._attempt)
+                    if self._attempt is not None:
+                        self._attempt.stop()
+
+            pane.playback_attempt_for = lambda key: _Handled(real_lookup(key))
             pane.query_one("#artifacts-stop-button", Button).press()
-            await pilot.pause()
+            await _until(pilot, lambda: handled, "Stop to reach the screen")
+            pane.playback_attempt_for = real_lookup
+            assert all(attempt is not original_attempt for attempt in handled), (
+                "another row's Stop must not stop this playback"
+            )
             assert original.stops == [original.token]
             await _select_briefing_and_script(screen, pilot, host, *first)
         original.can_stop = True
+        expected = [original.token] * (2 if blocked else 1)
         pane.query_one("#artifacts-stop-button", Button).press()
-        await pilot.pause()
-        assert original.stops == [original.token] * (2 if blocked else 1)
+        await _until(
+            pilot, lambda: len(original.stops) >= len(expected), "Stop to reach the player"
+        )
+        assert original.stops == expected
 
 
 @pytest.mark.bootstrap_profile
@@ -5004,7 +5210,7 @@ async def test_handle_play_audio_requested_still_plays_a_normal_in_dir_path(
         key = (script_id, None, screen._loaded_script_audio["file_path"])
         attempt = screen._begin_file_output(key)
         screen.handle_play_audio_requested(PlayAudioRequested(attempt, key))
-        await pilot.pause()
+        await _until(pilot, lambda: play_calls, "Play to reach the player")
 
         assert play_calls == [audio_file]
 
@@ -5067,9 +5273,12 @@ async def test_export_button_is_disabled_without_a_complete_selection():
 
         pane.select_briefing_by_id(str(complete_id))
         await _settle_workers(host)
-        await pilot.pause()
-        pane = screen.query_one("#watchlists-artifacts-pane", ArtifactsPane)
-        assert pane.query_one("#artifacts-export-button", Button).disabled is False
+
+        def export_enabled() -> bool:
+            buttons = screen.query("#watchlists-artifacts-pane #artifacts-export-button")
+            return bool(buttons) and buttons.first(Button).disabled is False
+
+        await _until(pilot, export_enabled, "Export to enable for a complete briefing")
 
 
 @pytest.mark.asyncio
@@ -5105,6 +5314,8 @@ async def test_pressing_export_pushes_a_file_save_dialog_seeded_with_the_default
 
         pane = screen.query_one("#watchlists-artifacts-pane", ArtifactsPane)
         pane.query_one("#artifacts-export-button", Button).press()
+        # The press reaches the screen a message hop later (TASK-45545).
+        await _until(pilot, lambda: push_screen_mock.await_count, "the Export dialog")
         await pilot.pause()
         await _settle_workers(host)
         await pilot.pause()
@@ -5168,6 +5379,17 @@ async def test_a_second_export_press_while_the_dialog_is_open_is_refused_then_re
         export_button = pane.query_one("#artifacts-export-button", Button)
         export_button.press()
         export_button.press()
+        # Wait for BOTH presses: the first's dialog and the second's refusal
+        # toast; otherwise a still-unhandled second press passes (TASK-45545).
+        await _until(
+            pilot,
+            lambda: push_screen_mock.await_count
+            and any(
+                "already in progress" in str(call.args[0])
+                for call in app.notify.call_args_list
+            ),
+            "the dialog and the refusal",
+        )
         await pilot.pause()
         await _settle_workers(host)
         await pilot.pause()
@@ -5197,6 +5419,8 @@ async def test_a_second_export_press_while_the_dialog_is_open_is_refused_then_re
         app.notify.reset_mock()
         pane = screen.query_one("#watchlists-artifacts-pane", ArtifactsPane)
         pane.query_one("#artifacts-export-button", Button).press()
+        # The press reaches the screen a message hop later (TASK-45545).
+        await _until(pilot, lambda: push_screen_mock.await_count, "the second dialog")
         await pilot.pause()
         await _settle_workers(host)
         await pilot.pause()
@@ -5586,6 +5810,10 @@ async def test_pressing_export_feed_pushes_a_select_directory_dialog(
         pane = screen.query_one("#watchlists-artifacts-pane", ArtifactsPane)
         assert pane.has_audio_episodes, "the fixture needs an exportable episode"
         pane.query_one("#artifacts-export-feed-button", Button).press()
+        # The press reaches the screen a message hop later (TASK-45545).
+        await _until(
+            pilot, lambda: push_screen_mock.await_count, "the Export Feed dialog"
+        )
         await pilot.pause()
         await _settle_workers(host)
         await pilot.pause()
@@ -5636,6 +5864,17 @@ async def test_a_second_export_feed_press_while_the_dialog_is_open_is_refused_th
         # flight` is already `True`.
         export_feed_button.press()
         export_feed_button.press()
+        # Wait for BOTH presses: the first's dialog and the second's refusal
+        # toast; otherwise a still-unhandled second press passes (TASK-45545).
+        await _until(
+            pilot,
+            lambda: push_screen_mock.await_count
+            and any(
+                "already in progress" in str(call.args[0])
+                for call in app.notify.call_args_list
+            ),
+            "the dialog and the refusal",
+        )
         await pilot.pause()
         await _settle_workers(host)
         await pilot.pause()
@@ -5665,6 +5904,8 @@ async def test_a_second_export_feed_press_while_the_dialog_is_open_is_refused_th
         app.notify.reset_mock()
         pane = screen.query_one("#watchlists-artifacts-pane", ArtifactsPane)
         pane.query_one("#artifacts-export-feed-button", Button).press()
+        # The press reaches the screen a message hop later (TASK-45545).
+        await _until(pilot, lambda: push_screen_mock.await_count, "the second dialog")
         await pilot.pause()
         await _settle_workers(host)
         await pilot.pause()
@@ -5913,6 +6154,12 @@ async def test_export_feed_press_survives_an_os_error_from_the_service(
     async with _open_artifacts(app, watchlist_id) as (screen, pilot, host):
         pane = screen.query_one("#watchlists-artifacts-pane", ArtifactsPane)
         pane.query_one("#artifacts-export-feed-button", Button).press()
+        # The press reaches the screen a message hop later (TASK-45545).
+        await _until(
+            pilot,
+            lambda: isinstance(host.screen_stack[-1], SelectDirectory),
+            "the directory picker",
+        )
         await pilot.pause()
         await _settle_workers(host)
         await pilot.pause()
@@ -6072,7 +6319,7 @@ async def test_pressing_serve_then_stop_round_trips_through_a_real_server(
 
         pane = screen.query_one("#watchlists-artifacts-pane", ArtifactsPane)
         pane.query_one("#artifacts-serve-feed-button", Button).press()
-        await pilot.pause()
+        await _until(pilot, lambda: screen._feed_server.is_running, "Serve to start")
 
         assert screen._feed_server.is_running is True
         url = screen._feed_server.url
@@ -6101,7 +6348,7 @@ async def test_pressing_serve_then_stop_round_trips_through_a_real_server(
         assert pane.query_one("#artifacts-stop-feed-button", Button).disabled is False
 
         pane.query_one("#artifacts-stop-feed-button", Button).press()
-        await pilot.pause()
+        await _until(pilot, lambda: not screen._feed_server.is_running, "Stop to close")
 
         assert screen._feed_server.is_running is False
         with pytest.raises(httpx.ConnectError):
@@ -6131,7 +6378,7 @@ async def test_screen_teardown_stops_a_still_running_feed_server(monkeypatch, tm
         await pilot.pause()
         pane = screen.query_one("#watchlists-artifacts-pane", ArtifactsPane)
         pane.query_one("#artifacts-serve-feed-button", Button).press()
-        await pilot.pause()
+        await _until(pilot, lambda: screen._feed_server.is_running, "Serve to start")
         assert screen._feed_server.is_running is True
         feed_server = screen._feed_server
         served_url = screen._feed_server.url
@@ -6333,10 +6580,7 @@ async def test_pressing_keep_creates_a_kept_row_and_toasts_created_with_scripts(
             await pilot.pause()
 
             pane = screen.query_one("#watchlists-artifacts-pane", ArtifactsPane)
-            pane.query_one("#artifacts-keep-button", Button).press()
-            await pilot.pause()
-            await _settle_workers(host)
-            await pilot.pause()
+            await _press_keep(screen, pilot, app, host)
 
         kept = chacha_db.get_kept_briefing_by_source(briefing_id)
         assert kept is not None
@@ -6375,10 +6619,7 @@ async def test_pressing_keep_again_reports_already_kept_and_the_new_count(tmp_pa
             await pilot.pause()
 
             pane = screen.query_one("#watchlists-artifacts-pane", ArtifactsPane)
-            pane.query_one("#artifacts-keep-button", Button).press()
-            await pilot.pause()
-            await _settle_workers(host)
-            await pilot.pause()
+            await _press_keep(screen, pilot, app, host)
             app.notify.reset_mock()
 
             # A script cast AFTER the first keep -- the additive-idempotent
@@ -6396,10 +6637,7 @@ async def test_pressing_keep_again_reports_already_kept_and_the_new_count(tmp_pa
             )
 
             pane = screen.query_one("#watchlists-artifacts-pane", ArtifactsPane)
-            pane.query_one("#artifacts-keep-button", Button).press()
-            await pilot.pause()
-            await _settle_workers(host)
-            await pilot.pause()
+            await _press_keep(screen, pilot, app, host)
 
         args, kwargs = app.notify.call_args
         assert args[0] == "Already kept — added 1 new scripts"
@@ -6510,10 +6748,7 @@ async def test_keep_guard_rearms_after_a_database_error(monkeypatch, tmp_path):
             await pilot.pause()
 
             pane = screen.query_one("#watchlists-artifacts-pane", ArtifactsPane)
-            pane.query_one("#artifacts-keep-button", Button).press()
-            await pilot.pause()
-            await _settle_workers(host)
-            await pilot.pause()
+            await _press_keep(screen, pilot, app, host)
 
             assert screen._keep_in_flight is False, "a failure must re-arm the guard"
             assert host.is_running, "a keep failure must not exit the application"
@@ -6586,6 +6821,8 @@ async def test_kept_briefings_button_opens_the_modal(monkeypatch, tmp_path):
         async with _open_artifacts(app, None) as (screen, pilot, host):
             pane = screen.query_one("#watchlists-artifacts-pane", ArtifactsPane)
             pane.query_one("#artifacts-kept-briefings-button", Button).press()
+            # The press reaches the screen a message hop later (TASK-45545).
+            await _until(pilot, lambda: calls, "the kept-briefings modal")
             await pilot.pause()
             await _settle_workers(host)
             await pilot.pause()

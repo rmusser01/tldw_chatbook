@@ -162,6 +162,9 @@ def test_workflow_has_one_fast_prerequisite_and_one_required_aggregator():
         # TASK-42154 AC#5 (coordinator decision 2026-11-21): the recovery and
         # first-binding files on pushes to dev, out of the owner-suite step.
         "backup-recovery-binding-dev",
+        # TASK-45545 (owner decision 2026-12-11, "Nightly-only job"):
+        # Tests/Watchlists whole, on the nightly dispatch; never a PR job.
+        "watchlists-dev",
     ]
 
 
@@ -1006,6 +1009,61 @@ def test_library_shell_runs_by_node_on_dev_pushes_only_and_is_never_required():
     census_entries = set(census.splitlines())
     assert all(node in census_entries for node in watched)
     assert "Tests/UI/test_console_received_intent_feedback.py" not in census_entries
+
+
+def test_watchlists_run_nightly_only_and_once_per_file():
+    """TASK-45545 (owner decision 2026-12-11, "Nightly-only job").
+
+    Tests/Watchlists runs whole on the same trigger as library-shell-dev (the
+    nightly dispatch under tiered CI), never on a pull request and never in
+    the required aggregate. The files another step of this workflow already
+    runs are ignored here, so within it each file has one lane.
+    """
+    import shlex
+
+    jobs = _workflow()["jobs"]
+    job = jobs["watchlists-dev"]
+    assert job["needs"] == ["preflight"]
+    assert job["if"] == jobs["library-shell-dev"]["if"]
+    assert job["runs-on"] == "ubuntu-latest"
+    assert "watchlists-dev" not in jobs["derived-artifacts"]["needs"]
+    assert not job.get("continue-on-error", False)
+    run = next(s for s in job["steps"] if s.get("name") == "Run Tests/Watchlists")
+    assert run["timeout-minutes"] < job["timeout-minutes"]
+    argv = shlex.split(run["run"].replace("\\\n", " "), comments=True)
+    assert argv[:2] == ["pytest", "Tests/Watchlists"]
+    assert "-n" in argv and "--timeout=300" in argv
+    ignored = {arg.split("=", 1)[1] for arg in argv if arg.startswith("--ignore=")}
+    deselected = {
+        arg.split("=", 1)[1] for arg in argv if arg.startswith("--deselect=")
+    }
+    elsewhere = {
+        token
+        for name, other in jobs.items()
+        if name != "watchlists-dev"
+        for step in other.get("steps", [])
+        for raw in shlex.split(
+            str(step.get("run", "")).replace("\\\n", " "), comments=True
+        )
+        for token in [raw.removeprefix("./").rstrip("/")]
+        if token == "Tests" or token.startswith("Tests/Watchlists")
+    }
+    assert not {"Tests", "Tests/Watchlists"} & elsewhere, (
+        "another step names Tests or Tests/Watchlists whole (a pytest run "
+        "there would repeat this directory; anything else, adjust this check)"
+    )
+    # A file laned elsewhere is ignored here; a single node needs --deselect.
+    assert ignored == {path for path in elsewhere if "::" not in path}
+    assert deselected == {path for path in elsewhere if "::" in path}
+    install = next(
+        s for s in job["steps"] if s.get("name") == "Install fast-lane dependencies"
+    )
+    fast = next(
+        s
+        for s in jobs["pr-fast-lane"]["steps"]
+        if s.get("name") == "Install fast-lane dependencies"
+    )
+    assert shlex.split(install["run"]) == [*shlex.split(fast["run"]), "pytest-xdist"]
 
 
 def test_library_shell_shards_partition_the_kept_nodes():

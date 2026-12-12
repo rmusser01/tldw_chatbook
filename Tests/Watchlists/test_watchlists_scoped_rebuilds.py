@@ -184,7 +184,51 @@ async def _open(app, watchlist_id: int | None = None, *, section: str = "items")
             screen.tree_scope = TreeScope(kind="watchlist", watchlist_id=watchlist_id)
         screen.active_section = section
         await pilot.pause(0.4)
+        await _wait_for_mount_loads(screen, pilot)
         yield screen, pilot, host
+
+
+#: The loaders mount and the first scope/section change start. All finish;
+#: polls like `wc_run_tick` are left out on purpose. Surface refreshes are a
+#: `call_next` drainer, not a worker, so the pauses below cover them.
+_MOUNT_LOAD_GROUPS = frozenset(
+    {
+        "wc_tree",
+        "wc_snapshot",
+        "wc_items",
+        "wc_overview",
+        "wc_runs",
+        "wc_sources",
+        "wc_rules",
+        "wc_notifications",
+        "wl-briefings-load",
+        "wl-daily-report-banner",
+    }
+)
+
+
+async def _wait_for_mount_loads(screen, pilot, *, timeout: float = 30.0) -> None:
+    """Wait until the open's loads have landed and their rebuilds have run.
+
+    A fixed sleep let them land later under load, inside a test's count
+    window: a tab-click test then counted the open's own Inspector
+    recompose (TASK-45545). Loads chain (tree, then snapshot), so quiet must
+    hold for three checks in a row.
+    """
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + timeout
+    quiet = 0
+    while quiet < 3:
+        assert loop.time() < deadline, "the open's loads never settled"
+        await pilot.pause(0.02)
+        busy = any(
+            worker.group in _MOUNT_LOAD_GROUPS and not worker.is_finished
+            for worker in screen.workers
+        ) or any(
+            getattr(widget, "_recompose_required", False)
+            for widget in screen.walk_children()
+        )
+        quiet = 0 if busy else quiet + 1
 
 
 async def _settle(pilot, host) -> None:
@@ -2501,3 +2545,69 @@ async def test_section_factory_failure_rolls_back_mode_and_can_retry(
         assert not screen.query("#watchlists-content-pane")
         assert screen._responsive_priority_lease == parked_lease
         assert persisted == []
+
+
+async def test_a_header_refresh_keeps_the_tab_strip_so_a_tab_press_lands():
+    """TASK-45540: a header-only refresh swaps the status marker, not the tabs.
+
+    Data arriving after mount queues a header refresh (for example
+    `_apply_snapshot_to_live_surfaces`). It rebuilt `#wl-centre-status` whole,
+    tab strip included, and `Button.press` posts `Pressed` to the button
+    itself, so a tab press queued just before that rebuild died with the old
+    button and the section never switched (12-07 nightly; 5 of 5 locally with
+    the refresh queued first). The strip only depends on the active section,
+    so a header refresh for the same section must keep it.
+    """
+    app = _build_test_app()
+    watchlist_id = _seed(app)
+    async with _open(app, watchlist_id) as (screen, pilot, host):
+        strip = screen.query_one("#wl-tabs")
+
+        screen._request_surface_refresh(screen._SURFACE_HEADER)
+        await _settle(pilot, host)
+        assert screen.query_one("#wl-tabs") is strip, (
+            "a header refresh for the same section must keep the tab strip"
+        )
+
+        screen._request_surface_refresh(screen._SURFACE_HEADER)
+        screen.query_one("#wl-tab-sources", Button).press()
+        for _ in range(250):
+            if screen.active_section == "sources":
+                break
+            await pilot.pause(0.02)
+        assert screen.active_section == "sources", (
+            "a tab press made beside a header refresh was lost"
+        )
+
+
+async def test_a_header_refresh_that_cannot_build_its_markers_keeps_the_old_ones(
+    monkeypatch,
+):
+    """TASK-45540 review: the new markers are built before the old ones are
+    removed, so a raise while building them leaves the header as it was
+    instead of without its summary."""
+    app = _build_test_app()
+    watchlist_id = _seed(app)
+    async with _open(app, watchlist_id) as (screen, pilot, host):
+        # The header shows its loading state until the snapshot loader
+        # lands; the summary exists only after that (review, TASK-45545).
+        deadline = asyncio.get_running_loop().time() + 20.0
+        while not screen.query("#wc-watchlists-summary"):
+            assert asyncio.get_running_loop().time() < deadline, (
+                "precondition: the header summary never appeared"
+            )
+            await pilot.pause(0.02)
+        workbench = screen.query_one(WatchlistsWorkbench)
+        summary = screen.query_one("#wc-watchlists-summary")
+        assert screen.query_one("#wl-tabs").active_section == screen.active_section, (
+            "precondition: the refresh takes the keep-the-strip path"
+        )
+
+        def _boom(_section):
+            raise RuntimeError("marker build failed")
+
+        monkeypatch.setattr(screen, "_centre_status_markers", _boom)
+        with pytest.raises(RuntimeError, match="marker build failed"):
+            await screen._refresh_centre_status(workbench)
+
+        assert screen.query_one("#wc-watchlists-summary") is summary

@@ -76,6 +76,7 @@ from ...Subscriptions.briefing_service import (
     generate_briefing,
     pending_briefing_claim_watchlist_ids,
 )
+from ...Subscriptions.startup_reconcile import latest_row_id
 from ...Subscriptions.feed_server import (
     FeedDirectoryServer,
     FeedServerError,
@@ -2627,26 +2628,60 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
             snapshot state.
         """
         section = self.active_section if section is None else section
-        children: list[Widget] = [
+        return Vertical(
             WatchlistsTabStrip(active_section=section, id="wl-tabs"),
-        ]
+            *self._centre_status_markers(section),
+            id="wl-centre-status",
+            classes="watchlists-centre-status",
+        )
+
+    def _centre_status_markers(self, section: str) -> list[Widget]:
+        """The centre header's status widgets, everything below the tab strip."""
         if section == "items" and self._read_recovery_active:
-            children.append(
+            return [
                 Static(
                     "Server-backed Read is unavailable. Switch to Local in Reader.",
                     id="watchlists-read-recovery-status",
                 )
+            ]
+        return list(
+            self._watchlists_status_marker_widgets(
+                self.scoped_source_rows(), section=section
             )
-        else:
-            scoped_rows = self.scoped_source_rows()
-            children.extend(
-                self._watchlists_status_marker_widgets(scoped_rows, section=section)
-            )
-        return Vertical(
-            *children,
-            id="wl-centre-status",
-            classes="watchlists-centre-status",
         )
+
+    async def _refresh_centre_status(self, workbench: WatchlistsWorkbench) -> None:
+        """Header-only refresh that keeps a tab strip already showing this section.
+
+        TASK-45540: only the status markers follow data; the strip depends on
+        the active section alone. Rebuilding it dropped a tab press queued on
+        the old button (`Button.press` posts `Pressed` to the button itself),
+        so a click landing as data arrived never switched the section. Swap
+        the markers only, and rebuild the whole header otherwise.
+
+        Args:
+            workbench: The mounted workbench, resolved once by the drainer.
+        """
+        try:
+            header = workbench.query_one("#wl-centre-status")
+            strip = header.query_one("#wl-tabs", WatchlistsTabStrip)
+        except NoMatches:
+            await workbench.refresh_header_content()
+            return
+        section = strip.active_section
+        if section != self.active_section:
+            await workbench.refresh_header_content()
+            return
+        # Built before anything is removed, for the strip's own section: a
+        # raise leaves the old markers, and a press landing during the await
+        # cannot pair the new section's markers with the old strip (its
+        # queued section swap rebuilds the header).
+        markers = self._centre_status_markers(section)
+        await header.remove_children(
+            [child for child in header.children if child is not strip]
+        )
+        if markers:
+            await header.mount_all(markers)
 
     def _build_detail_pane(self, section: str | None = None) -> Vertical:
         """Build the ITEMS-region content: the active-section-routed pane.
@@ -4933,7 +4968,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
                     )
                 if self._SURFACE_HEADER in surfaces:
                     await self._rebuild_surface(
-                        workbench.refresh_header_content(),
+                        self._refresh_centre_status(workbench),
                         "the centre header",
                     )
                 if self._SURFACE_READER in surfaces:
@@ -10597,6 +10632,10 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
             # sweep cannot distinguish navigation from process loss and must
             # never race the coordinator's accepted generation.
             return 0
+        # The ceiling comes first: a generation that claims and inserts after
+        # the snapshot below is in neither claim set, but its row is above
+        # this id, so the sweep spares it (TASK-45545).
+        ceiling = await asyncio.to_thread(latest_row_id, db, "briefings")
         if not self._zombie_sweep_is_safe():
             return 0
         claims = active_briefing_claim_row_ids()
@@ -10607,6 +10646,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
             watchlist_id,
             exclude=claims,
             exclude_watchlists=pending,
+            max_row_id=ceiling,
         )
 
     def _sweep_and_guard(
@@ -10615,6 +10655,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         watchlist_id: int,
         exclude: Collection[int],
         exclude_watchlists: Collection[int] = (),
+        max_row_id: int | None = None,
     ) -> tuple[list[str], list[str]]:
         """Zombie sweep, then the generating-check. Runs off the UI thread.
 
@@ -10660,7 +10701,11 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
             if str(row.get("status") or "").strip().lower() == STATUS_GENERATING
         ]
         fail_interrupted_briefings(
-            db, watchlist_id, exclude=exclude, exclude_watchlists=exclude_watchlists
+            db,
+            watchlist_id,
+            exclude=exclude,
+            exclude_watchlists=exclude_watchlists,
+            max_row_id=max_row_id,
         )
         blocking = [
             self._briefing_row_label(row)
@@ -10717,12 +10762,17 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         generation_failed = False
         try:
             try:
+                # Ceiling before the claim snapshot (TASK-45545): another
+                # caller's row inserted after it survives, so `blocking`
+                # names it and this press refuses instead of failing it.
+                ceiling = await asyncio.to_thread(latest_row_id, db, "briefings")
                 recovered, blocking = await asyncio.to_thread(
                     self._sweep_and_guard,
                     db,
                     watchlist_id,
                     active_briefing_claim_row_ids(),
                     pending_briefing_claim_watchlist_ids(),
+                    ceiling,
                 )
             except Exception as exc:  # noqa: BLE001 - reported, not raised
                 logger.warning(
@@ -10944,6 +10994,8 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         inside `_start_script`'s own `to_thread` hop. Passed as `exclude_
         briefings`, never in place of `exclude`.
         """
+        # Ceiling first, as in `_fail_interrupted_briefings_if_safe`.
+        ceiling = await asyncio.to_thread(latest_row_id, db, "briefing_scripts")
         if not self._cast_sweep_is_safe():
             return 0
         claims = active_cast_claim_row_ids()
@@ -10954,6 +11006,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
             briefing_id,
             exclude=claims,
             exclude_briefings=pending,
+            max_row_id=ceiling,
         )
 
     @staticmethod
@@ -10973,6 +11026,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         briefing_id: int,
         exclude: Collection[int],
         exclude_briefings: Collection[int] = (),
+        max_row_id: int | None = None,
     ) -> tuple[list[str], list[str]]:
         """Zombie sweep, then the generating-check, for a cast. Runs off the
         UI thread. Sibling of `_sweep_and_guard` -- see that method's own
@@ -10998,7 +11052,11 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
             if str(row.get("status") or "").strip().lower() == STATUS_GENERATING
         ]
         fail_interrupted_scripts(
-            db, briefing_id, exclude=exclude, exclude_briefings=exclude_briefings
+            db,
+            briefing_id,
+            exclude=exclude,
+            exclude_briefings=exclude_briefings,
+            max_row_id=max_row_id,
         )
         blocking = [
             self._script_row_label(row)
@@ -11174,12 +11232,15 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         )
         try:
             try:
+                # Ceiling before the claim snapshot, as in Generate.
+                ceiling = await asyncio.to_thread(latest_row_id, db, "briefing_scripts")
                 _recovered, blocking = await asyncio.to_thread(
                     self._sweep_and_guard_cast,
                     db,
                     briefing_id,
                     active_cast_claim_row_ids(),
                     pending_cast_claim_briefing_ids(),
+                    ceiling,
                 )
             except Exception as exc:  # noqa: BLE001 - reported, not raised
                 logger.warning(
@@ -11295,6 +11356,8 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         `to_thread` call. Passed as `exclude_scripts`, never in place of
         `exclude`.
         """
+        # Ceiling first, as in `_fail_interrupted_briefings_if_safe`.
+        ceiling = await asyncio.to_thread(latest_row_id, db, "briefing_audio")
         if not self._audio_sweep_is_safe():
             return 0
         claims = active_audio_claim_row_ids()
@@ -11305,6 +11368,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
             script_id,
             exclude=claims,
             exclude_scripts=pending,
+            max_row_id=ceiling,
         )
 
     @staticmethod
@@ -11324,6 +11388,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         script_id: int,
         exclude: Collection[int],
         exclude_scripts: Collection[int] = (),
+        max_row_id: int | None = None,
     ) -> tuple[list[str], list[str]]:
         """Zombie sweep, then the generating-check, for a synthesis. Runs
         off the UI thread. Sibling of `_sweep_and_guard_cast` -- see that
@@ -11344,7 +11409,11 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
             if str(row.get("status") or "").strip().lower() == STATUS_GENERATING
         ]
         fail_interrupted_audio(
-            db, script_id, exclude=exclude, exclude_scripts=exclude_scripts
+            db,
+            script_id,
+            exclude=exclude,
+            exclude_scripts=exclude_scripts,
+            max_row_id=max_row_id,
         )
         blocking = [
             self._audio_row_label(row)
@@ -11445,12 +11514,17 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         """
         try:
             try:
+                # Ceiling before the claim snapshot, as in Generate.
+                ceiling = await asyncio.to_thread(
+                    latest_row_id, db, "briefing_audio"
+                )
                 _recovered, blocking = await asyncio.to_thread(
                     self._sweep_and_guard_audio,
                     db,
                     script_id,
                     active_audio_claim_row_ids(),
                     pending_audio_claim_script_ids(),
+                    ceiling,
                 )
             except Exception as exc:  # noqa: BLE001 - reported, not raised
                 logger.warning(
@@ -12427,8 +12501,9 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         This removes the lag, at one query pair per PAUSE rather than per
         keystroke: each call re-arms a single timer, so a burst of `j`
         presses collapses into one `_load_tree_data()` after the burst ends.
-        `_load_tree_data` is itself `@work(exclusive=True, group="wc_tree")`
-        and publishes through TASK-2200's surface-refresh drain, so nothing
+        `_load_tree_data` is `@work(group="wc_tree")`: a load superseded by a
+        newer one never publishes (`_tree_load_generation`), and a load that
+        does publishes through TASK-2200's surface-refresh drain, so nothing
         here can stack up rail rebuilds either.
 
         The timer is stopped before it is replaced -- Textual keeps a live

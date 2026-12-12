@@ -1187,10 +1187,10 @@ def fail_interrupted_briefings(
             reconcile passes the boundary it captured before this process
             could insert anything (``Subscriptions/startup_reconcile.py``),
             which is what stops it failing rows this process's own scheduler
-            created moments earlier (Qodo, PR #1972). ``None`` -- every
-            pre-existing, UI-gated caller -- is unbounded as before; those
-            callers protect live rows with the claim-registry ``exclude``
-            arguments above instead.
+            created moments earlier (Qodo, PR #1972). The UI-gated callers
+            pass ``startup_reconcile.latest_row_id`` read before their claim snapshot,
+            which spares a row a generation inserts after that snapshot
+            (TASK-45545). ``None`` is unbounded.
 
     Returns:
         How many rows were failed.

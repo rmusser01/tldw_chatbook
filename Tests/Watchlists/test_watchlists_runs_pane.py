@@ -349,12 +349,22 @@ async def test_runs_pane_disables_rerun_without_backend_target(runtime_backend, 
         assert pane.query_one("#runs-rerun-button", Button).disabled is True
 
 
+# Re-run is offered only for a failed run whose failure is retryable
+# (5ef7f5ccd5), so the busy-state tests start from one that qualifies.
+_RETRYABLE_FAILED_RUN = {
+    "id": "run-1",
+    "source_id": "source-1",
+    "status": "failed",
+    "stats": {"failure_category": "connection_failure"},
+}
+
+
 @pytest.mark.asyncio
 async def test_runs_pane_paints_busy_rerun_and_check_now_in_place():
     app = RunsPaneHarness()
     async with app.run_test(size=(120, 40)) as pilot:
         pane = app.query_one(RunsPane)
-        pane.runs = [{"id": "run-1", "source_id": "source-1"}]
+        pane.runs = [_RETRYABLE_FAILED_RUN]
         pane.select_run_by_id("run-1")
         await pilot.pause()
         table = pane.query_one("#runs-table", DataTable)
@@ -386,7 +396,7 @@ async def test_runs_pane_busy_state_for_another_target_does_not_disable_selectio
     app = RunsPaneHarness()
     async with app.run_test(size=(120, 40)) as pilot:
         pane = app.query_one(RunsPane)
-        pane.runs = [{"id": "run-1", "source_id": "source-1"}]
+        pane.runs = [_RETRYABLE_FAILED_RUN]
         pane.select_run_by_id("run-1")
         await pilot.pause()
 

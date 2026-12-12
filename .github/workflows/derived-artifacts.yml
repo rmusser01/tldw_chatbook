@@ -3483,3 +3483,44 @@ jobs:
             Tests/Chat/test_console_durable_turn_fix_round1.py::test_success_cleanup_drops_content_and_bounds_minimal_tombstones \
             --run-slow \
             --tb=short
+
+  watchlists-dev:
+    needs: [preflight]
+    # TASK-45545 (owner decision 2026-12-11, "Nightly-only job"):
+    # Tests/Watchlists ran in no lane apart from the two rider files below, so
+    # its reds went unseen between affected-file picks (TASK-45546 found
+    # nine). It runs whole here, like library-shell-dev: on the nightly
+    # dispatch while tiered CI is on (each push to dev otherwise), on no pull
+    # request, and never in the aggregate's needs. The two files the riders
+    # step already runs are ignored, so each file has one lane in this
+    # workflow. (nightly-deep.yml's serial `pytest ./Tests/` also checks out
+    # dev, but by its own comment it is killed at its 240-minute ceiling with
+    # partial results: a canary, not a lane.)
+    # Locally the directory took 3.3-7.2 min at -n 6 (1,056 tests, load
+    # 15-46). Four hosted workers will be slower; the step's 25 min leaves
+    # room. Re-read the first nightly runs before tightening it.
+    name: Watchlists suite (push to dev)
+    if: (github.event_name == 'push' && github.ref == 'refs/heads/dev' && vars.CI_TIERED_ENABLED != 'true') || (github.event_name == 'workflow_dispatch' && inputs.nightly)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+
+      - name: Install fast-lane dependencies
+        run: python -m pip install -e . pytest pytest-asyncio pytest-timeout packaging aiohttp-jinja2 pytest-xdist
+
+      - name: Run Tests/Watchlists
+        timeout-minutes: 25
+        run: |
+          pytest Tests/Watchlists \
+            --ignore=Tests/Watchlists/test_runtime_name_literals.py \
+            --ignore=Tests/Watchlists/test_watchlists_bulk_source_authoring.py \
+            -n 4 \
+            --timeout=300 \
+            --tb=short
