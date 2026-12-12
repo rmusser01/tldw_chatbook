@@ -2191,6 +2191,7 @@ def _load_settings_uncached(
     # only packages *.json/*.md from that directory) so merging it was always
     # a no-op; dropping the probe changes nothing observable.
     reload = force_reload if reload_bootstrap is None else reload_bootstrap
+    edited = False
     if reload_bootstrap is None and not reload and _is_plain_owned_file(posture):
         # TASK-34943: a rebuild because the file's content changed must not
         # take the bootstrap's cache while its stamp describes the old file;
@@ -2199,8 +2200,8 @@ def _load_settings_uncached(
         # (a broken file) re-reads unforced, so it keeps the failed-parse
         # short cut (review r1).
         stamp = _CONFIG_FILE_STAMP
-        reload = stamp is not None and posture[-1][6:] != stamp and _CONFIG_CACHE is not None
-    bootstrap = _load_cli_config_bootstrap(force_reload=reload)
+        edited = stamp is not None and posture[-1][6:] != stamp and _CONFIG_CACHE is not None
+    bootstrap = _load_cli_config_bootstrap(force_reload=reload, external_edit=edited)
     toml_config_data = copy.deepcopy(bootstrap.config)
     # Idempotent no-op when already decrypted (or encryption disabled) --
     # kept so a session password entered *after* the CLI cache above was
@@ -4445,10 +4446,6 @@ class ConfigLoadFailure(NamedTuple):
 #: successful bootstrap. See ``ConfigLoadFailure`` and ``get_config_load_
 #: failure()``.
 _LAST_CONFIG_LOAD_FAILURE: Optional[ConfigLoadFailure] = None
-#: TASK-34700: (path, config) of the last good load or install. A read after
-#: a failed parse finds no cache to retain, so it serves this rather than
-#: built-in defaults while the file stays broken.
-_CONFIG_LAST_GOOD: Optional[tuple[Path, Dict[str, Any]]] = None
 #: TASK-34700 review r1: (path, stamp, config served) of the last failed
 #: parse. Until the file's stamp moves, a cold read serves that config again
 #: without opening, parsing or logging the file (it was 55 tracebacks for 55
@@ -4476,8 +4473,21 @@ class _ConfigBootstrapResult(NamedTuple):
 @_config_participants.guarded
 def _load_cli_config_bootstrap_unlocked(
     force_reload: bool = False,
+    external_edit: bool = False,
 ) -> _ConfigBootstrapResult:
-    global _CONFIG_CACHE, _CONFIG_CACHE_SOURCE, _LAST_CONFIG_LOAD_FAILURE, _CONFIG_LAST_GOOD
+    """Read, merge and install the CLI config; the caller holds the file lock.
+
+    Args:
+        force_reload: Re-read even when the cache is warm. A file that does not
+            parse leaves config cold (TASK-36511, TASK-38949).
+        external_edit: Re-read a warm cache because the file changed outside
+            the app (TASK-34700). A file that does not parse is refused and the
+            installed config stays (review r2).
+
+    Returns:
+        The config this read serves, and whether it loaded (and installed) one.
+    """
+    global _CONFIG_CACHE, _CONFIG_CACHE_SOURCE, _LAST_CONFIG_LOAD_FAILURE
     global _FIRST_PROFILE_CREATED_THIS_SESSION, _CONFIG_FAILED_PARSE
     global _CONFIG_FILE_STAMP, _CONFIG_STAT_CHECKED_MONOTONIC
     global _CONFIG_SCHEMA_CONFLICT, _CONFIG_CACHE_INSTALLS
@@ -4485,7 +4495,7 @@ def _load_cli_config_bootstrap_unlocked(
     if (
         _CONFIG_CACHE is not None
         and _CONFIG_CACHE_SOURCE == config_path
-        and not force_reload
+        and not (force_reload or external_edit)
     ):
         return _ConfigBootstrapResult(_CONFIG_CACHE, True)
     failed = _CONFIG_FAILED_PARSE
@@ -4500,16 +4510,21 @@ def _load_cli_config_bootstrap_unlocked(
         # would fail the same way. One stat, no open, parse or traceback.
         return _ConfigBootstrapResult(failed[2], False)
 
+    warm = _CONFIG_CACHE is not None and _CONFIG_CACHE_SOURCE == config_path
+    # TASK-34700 review r2: an external edit's re-read parses before it gives
+    # up the installed config, which stays if the file does not parse (an
+    # editor's autosave half-way through an edit). Raw-participant profile
+    # selection reads that cache directly: emptied, every get_user_data_dir()
+    # raised RecoveryRequired, Console failed to compose, and the app exited.
+    keep_running = external_edit and warm
+    refused = False
     # TASK-26036: retain the last successfully loaded config for THIS path
     # before clearing the cache, so a parse failure on a force-reload can
     # serve it instead of reverting security-relevant settings to defaults.
-    retained_good = (
-        copy.deepcopy(_CONFIG_CACHE)
-        if _CONFIG_CACHE is not None and _CONFIG_CACHE_SOURCE == config_path
-        else None
-    )
-    _CONFIG_CACHE = None
-    _CONFIG_CACHE_SOURCE = None
+    retained_good = copy.deepcopy(_CONFIG_CACHE) if warm and not keep_running else None
+    if not keep_running:
+        _CONFIG_CACHE = None
+        _CONFIG_CACHE_SOURCE = None
     # TASK-26040 (lane-7 review Minor): clear any prior schema conflict so a
     # later parse-failure load does not retain a stale "newer version" warning.
     _CONFIG_SCHEMA_CONFLICT = None
@@ -4599,13 +4614,13 @@ def _load_cli_config_bootstrap_unlocked(
         # encryption/database/provider settings.
         aside = _preserve_corrupt_config_aside(config_path)
         in_effect = "built-in defaults"
-        if retained_good is None and _CONFIG_LAST_GOOD is not None:
-            # TASK-34700: an external edit is re-read now, and the read
-            # after a failed one finds no cache to retain; it served
-            # built-in defaults from the second read of a broken file on.
-            last_path, last_good = _CONFIG_LAST_GOOD
-            retained_good = last_good if last_path == config_path else None
-        if retained_good is not None:
+        if keep_running:
+            # Review r2: refused, as Diagnostics' Reload refuses an invalid
+            # file. The installed config is what this read serves.
+            refused = True
+            loaded_config = _CONFIG_CACHE
+            in_effect = "the last successfully loaded configuration"
+        elif retained_good is not None:
             loaded_config = copy.deepcopy(retained_good)
             in_effect = "the last successfully loaded configuration"
         _LAST_CONFIG_LOAD_FAILURE = ConfigLoadFailure(
@@ -4620,11 +4635,20 @@ def _load_cli_config_bootstrap_unlocked(
         _CONFIG_FAILED_PARSE = (
             (config_path, failed_stamp, loaded_config) if failed_stamp is not None else None
         )
+        if refused and failed_stamp is not None:
+            # Read the file again when it next changes, not in every window.
+            _CONFIG_FILE_STAMP = failed_stamp
+            _CONFIG_STAT_CHECKED_MONOTONIC = time.monotonic()
     except Exception as e:
         logger.opt(exception=True).error(
             f"An unexpected error occurred while loading CLI config {config_path}: {e}. Using internal defaults + any previous successful load."
         )
 
+    if keep_running and not (bootstrap_succeeded or refused):
+        # Anything but a parse failure leaves config cold, as before. (A
+        # raised error is rolled back by the guarded operation either way.)
+        _CONFIG_CACHE = None
+        _CONFIG_CACHE_SOURCE = None
     if bootstrap_succeeded:
         _CONFIG_CACHE = loaded_config
         _CONFIG_CACHE_SOURCE = config_path
@@ -4637,7 +4661,6 @@ def _load_cli_config_bootstrap_unlocked(
         # A later successful load (e.g. the user or the app repaired the
         # file) retires any previously recorded parse failure.
         _LAST_CONFIG_LOAD_FAILURE = None
-        _CONFIG_LAST_GOOD = (config_path, loaded_config)
         _CONFIG_FAILED_PARSE = None
     # Log the keys of the configuration being returned to verify its structure
     logger.debug(
@@ -5005,8 +5028,14 @@ def _external_edit_detected(config_path: Path) -> bool:
 @_config_participants.guarded
 def _load_cli_config_bootstrap(
     force_reload: bool = False,
+    *,
+    external_edit: bool = False,
 ) -> _ConfigBootstrapResult:
     """Load or create the config while serializing the file/cache lifecycle.
+
+    ``external_edit`` re-reads a warm cache whose file changed outside the app
+    (the settings rebuild sees that before this cache's throttled check);
+    an edit that does not parse is refused (TASK-34700 review r2).
 
     TASK-21124 -- LOCK-FREE FAST PATH. `get_cli_setting` has ~398 call
     sites, many on the Textual event loop, and every one funnels through
@@ -5037,9 +5066,11 @@ def _load_cli_config_bootstrap(
       every `raw_config` it receives comes from
       `_write_raw_cli_config_unlocked`, whose `_invalidate_config_caches()`
       call performed the cache=None/source=None stores moments earlier
-      under the same lock. Combined with the identity re-check, a hit
-      therefore returns the config that IS the currently installed cache
-      for the caller's path.
+      under the same lock. An external edit's re-read (TASK-34700 review r2)
+      skips the pre-clear, but it installs for the same path, so every
+      (cache, source) pair a reader can see is one install's. Combined with
+      the identity re-check, a hit therefore returns the config that IS the
+      currently installed cache for the caller's path.
     * The `_CONFIG_GENERATION` sandwich (read, ..., re-read) is the
       double-check the task's AC names, but it is NOT what makes the read
       sound -- the identity re-check above carries the soundness on its
@@ -5057,8 +5088,8 @@ def _load_cli_config_bootstrap(
     copy semantics of `load_cli_config_and_ensure_existence` are unchanged.
     """
 
-    edit_detected = False
-    if not force_reload:
+    edit_detected = external_edit and not force_reload
+    if not (force_reload or edit_detected):
         config_path = _get_effective_config_path()
         generation_before = _CONFIG_GENERATION
         cached_config = _CONFIG_CACHE
@@ -5078,10 +5109,11 @@ def _load_cli_config_bootstrap(
                 return _ConfigBootstrapResult(cached_config, True)
 
     with _config_file_lock():
-        # An external edit forces the locked path past its own cache fast
-        # path so the changed file is actually re-read (and re-stamped).
+        # An external edit takes the locked path past its own cache fast path
+        # so the changed file is actually re-read (and re-stamped); one that
+        # does not parse leaves the installed config in place (review r2).
         return _load_cli_config_bootstrap_unlocked(
-            force_reload=force_reload or edit_detected
+            force_reload=force_reload, external_edit=edit_detected
         )
 
 
@@ -5269,7 +5301,7 @@ def _install_bootstrap_cache_from_raw(
         (cache left empty, in-memory defaults returned).
     """
 
-    global _CONFIG_CACHE, _CONFIG_CACHE_SOURCE, _LAST_CONFIG_LOAD_FAILURE, _CONFIG_LAST_GOOD
+    global _CONFIG_CACHE, _CONFIG_CACHE_SOURCE, _LAST_CONFIG_LOAD_FAILURE
     global _CONFIG_FILE_STAMP, _CONFIG_STAT_CHECKED_MONOTONIC, _CONFIG_CACHE_INSTALLS
     global _CONFIG_FAILED_PARSE
 
@@ -5293,7 +5325,6 @@ def _install_bootstrap_cache_from_raw(
     _CONFIG_CACHE_SOURCE = config_path
     _CONFIG_CACHE_INSTALLS = next(_CONFIG_CACHE_INSTALL_NUMBERS)
     _LAST_CONFIG_LOAD_FAILURE = None
-    _CONFIG_LAST_GOOD = (config_path, loaded_config)
     _CONFIG_FAILED_PARSE = None
     # TASK-26038 (lane-7 review Important #1): stamp the file WE just wrote so a
     # read after the stat-throttle window does not mistake our own write for an

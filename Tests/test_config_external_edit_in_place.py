@@ -217,6 +217,69 @@ assert repaired == ['repaired', 'repaired'], 'repair_not_read: ' + report
 assert config.get_config_load_failure() is None, 'failure_kept: ' + report
 """ + _DONE
 
+_BROKEN_SAVE_WHILE_RUNNING = _PROFILE + r"""
+errors = []
+from loguru import logger as _logger
+_logger.add(
+    lambda message: errors.append(1) if 'Error decoding CLI TOML' in message else None,
+    level='ERROR',
+)
+good = selected.read_text(encoding='utf-8')
+user_dir = config.get_user_data_dir()
+models = config.get_model_cache_dir()
+installed = config._CONFIG_CACHE
+
+def attempt(read):
+    try:
+        return read()
+    except Exception as error:
+        return f'raised {type(error).__name__}: {error}'
+
+# An editor's autosave stopped halfway: the file now ends inside a string.
+cut = good.replace('"fixture"', '"half-saved"')
+cut = cut[: cut.index('data_dir="') + len('data_dir="') + 3]
+with open(selected, 'r+', encoding='utf-8') as handle:
+    handle.write(cut)
+    handle.truncate()
+time.sleep(WINDOW)
+seen = cli()  # the first read after the window re-reads the broken save
+# Raw-participant reads select the profile from the installed config cache.
+broken = {
+    'user_dir': attempt(config.get_user_data_dir),
+    'models': attempt(config.get_model_cache_dir),
+    'settings': attempt(settings),
+}
+time.sleep(WINDOW)
+next_window = [cli(), attempt(config.get_user_data_dir)]
+kept = config._CONFIG_CACHE is installed
+failure = config.get_config_load_failure()
+asides = sorted(path.name for path in selected.parent.glob('config.toml.corrupt-*'))
+logged = len(errors)
+# The repair is a valid save, picked up in the next window.
+with open(selected, 'r+', encoding='utf-8') as handle:
+    handle.write(good.replace('[general]\n', '[general]\ng20_marker = "repaired"\n'))
+    handle.truncate()
+time.sleep(WINDOW)
+repaired = [config.get_cli_setting('general', 'g20_marker'), cli(), settings()]
+report = (
+    f'seen={seen!r} broken={broken} next_window={next_window} kept={kept} '
+    f'failure={failure} asides={len(asides)} logged={logged} repaired={repaired} '
+    f'failure_after_repair={config.get_config_load_failure()}'
+)
+print(report)
+assert seen == 'fixture', 'last_good_not_served: ' + report
+assert broken == {'user_dir': user_dir, 'models': models, 'settings': 'fixture'}, (
+    'running_config_lost: ' + report
+)
+assert next_window == ['fixture', user_dir] and kept, 'cache_not_kept: ' + report
+assert failure is not None and 'last successfully loaded' in failure.message, (
+    'failure_not_recorded: ' + report
+)
+assert (logged, len(asides)) == (1, 1), 'not_one_error_and_one_aside: ' + report
+assert repaired == ['repaired', 'fixture', 'fixture'], 'repair_not_read: ' + report
+assert config.get_config_load_failure() is None, 'failure_kept: ' + report
+""" + _DONE
+
 _NO_NEW_STATS = _PROFILE + r"""
 settings()
 counts = {'stat': 0}
@@ -319,6 +382,20 @@ def test_a_mid_edit_break_keeps_the_last_good_config_until_it_is_repaired(tmp_pa
     review r1 measured 100 reads of a broken 2,646-line profile at 1,084 ms
     and 401 log records while every cold read parsed it again."""
     _run(tmp_path, "throttle", "broken", script=_BROKEN_THEN_REPAIRED, timeout=60)
+
+
+def test_a_broken_save_while_running_keeps_the_running_config(tmp_path):
+    """Review r2 (g20-r2-F1): an invalid save made while the app runs, such
+    as an editor's autosave half-way through an edit, must not empty the
+    config cache. Raw-participant reads (``get_user_data_dir``,
+    ``get_model_cache_dir``) select the profile from the installed cache, so a
+    cold cache made each raise ``RecoveryRequired('config_directory_selection_
+    unavailable')``: Console failed to compose and a Console worker then ended
+    the app. The re-read is refused, as Diagnostics' Reload refuses an invalid
+    file: the running config stays installed, the failure is recorded once
+    (one error, one aside copy), and the repair is read when the file next
+    changes."""
+    _run(tmp_path, "throttle", "broken-running", script=_BROKEN_SAVE_WHILE_RUNNING, timeout=60)
 
 
 def test_an_in_app_save_is_not_read_back_as_an_external_edit(tmp_path, monkeypatch):
