@@ -22,6 +22,12 @@ from tldw_chatbook.UI.Navigation.main_navigation import (
 from tldw_chatbook.UI.Navigation.shell_destinations import SHELL_DESTINATION_ORDER
 from tldw_chatbook.app import TldwCli
 
+# TASK-45970: tests here build the real app, whose config reads fail closed
+# under the per-test TLDW_CONFIG_PATH redirect (RecoveryRequired:
+# raw_source_selection_changed). None selects a config of its own, so they
+# keep the collection-time profile.
+pytestmark = pytest.mark.bootstrap_profile
+
 if TYPE_CHECKING:
     from textual.pilot import Pilot
 
@@ -51,17 +57,22 @@ DESTINATION_BODY_SELECTORS: dict[str, tuple[str, ...]] = {
     "home": ("#home-triage-grid",),
     "console": ("#console-shell", "#console-transcript-region"),
     "library": ("#library-shell-grid",),
-    "artifacts": ("#artifacts-shell",),
+    # TASK-45973: same destination drift as the Phase 1.5 audit's table:
+    # Artifacts (01917fee3a) and MCP (42a5106c41) left the nav; Meetings
+    # (bc99ffb68a), Plugins (177a2936c7) and Kanban (04233174e6) joined it;
+    # c7fe03ab08 replaced #workflows-shell with #workflow-authoring.
     "personas": ("#personas-shell",),
     "watchlists_collections": ("#watchlists-collections-shell",),
     "schedules": ("#schedules-shell",),
-    "workflows": ("#workflows-shell",),
-    "mcp": ("#mcp-shell", "#mcp-hub-workbench"),
+    "workflows": ("#workflow-authoring",),
     "acp": ("#acp-shell",),
     "lab": ("#lab-destination-header",),
     "logs": ("#logs-destination-header",),
     "research": ("#research-workspace-shell",),
     "settings": ("#settings-shell",),
+    "meetings": ("#meetings-shell",),
+    "plugins": ("#plugins-shell",),
+    "kanban": ("#kanban-board-root",),
 }
 BROKEN_TEXT_PATTERNS = (
     "Traceback",
