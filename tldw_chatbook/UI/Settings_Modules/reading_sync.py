@@ -61,6 +61,8 @@ def _capture(screen, purpose="bookmarks"):
     quick_notes = purpose.removesuffix("-review") == "research-quick-notes"
     with _worker_connections(screen, prompts=prompts, content=sources or quick_notes or chat):
         control = screen.app_instance.reading_bookmark_sync
+        if purpose.removesuffix("-review") == "research-studio":
+            return control.capture_research_studio(review=purpose.endswith("-review"))
         if details:
             return control.capture_research_chat_details(review=purpose.endswith("-review"))
         if chat:
@@ -116,7 +118,9 @@ async def open_reading_dialog(screen, purpose="bookmarks"):
     details = purpose.removesuffix("-review") == "research-workspace-chat-details"
     chat = details or purpose.removesuffix("-review") == "research-workspace-chat"
     quick_notes = purpose.removesuffix("-review") == "research-quick-notes"
+    studio = purpose.removesuffix("-review") == "research-studio"
     subject = {
+        "research-studio": "Studio artifact",
         "research-workspace-chat": "workspace conversation",
         "research-workspace-chat-details": "workspace conversation",
         "research-quick-notes": "workspace Quick Notes",
@@ -125,7 +129,11 @@ async def open_reading_dialog(screen, purpose="bookmarks"):
         "personal-collections": "personal collection",
     }.get(purpose.removesuffix("-review"), "Reading List")
     try:
-        if not (prompts or workspaces or sources or quick_notes or chat) and getattr(screen.app_instance, "collections_capture_repository", None) is None:
+        if (
+            not (prompts or workspaces or sources or quick_notes or chat or studio)
+            and getattr(screen.app_instance, "collections_capture_repository", None)
+            is None
+        ):
             screen.app_instance.ensure_collections_capture_services()
         action = await asyncio.to_thread(_capture, screen, purpose)
         if purpose == "review" or purpose.endswith("-review"):
@@ -147,6 +155,7 @@ async def open_reading_dialog(screen, purpose="bookmarks"):
     content = purpose == "content"
     enable = not action.selected
     what = {
+        "research-studio": "Research Studio artifacts",
         "research-workspace-chat": "Research workspace Chat",
         "research-workspace-chat-details": "Research Chat details",
         "research-quick-notes": "Research Quick Notes",
@@ -159,7 +168,15 @@ async def open_reading_dialog(screen, purpose="bookmarks"):
     }[purpose]
     label = f"Enable {what}" if enable else f"Sync {what}"
     home = escape(action.server)
-    if details or (chat and getattr(action, "base", None) is not None):
+    if studio:
+        message = (
+            f"Share saved summaries, reports, source comparisons, flashcards and quizzes with {home}? "
+            "This includes workspaces you own and share. Study progress stays separate. Transfer starts on the next sync."
+            if enable
+            else f"Exchange saved Studio outputs, edits and removals with {home}? "
+            "Sync Media files and workspace sources first for outputs that cite them."
+        )
+    elif details or (chat and getattr(action, "base", None) is not None):
         message = (
             f"Include attachments, recorded tool calls, arguments, results and citation excerpts in Research Chat with {home}? "
             "This may share sensitive data with people in workspaces you own and share. Tools will not run. "
@@ -255,6 +272,12 @@ async def _review_dialog(screen, action, rows, *, subject="Reading List"):
     options = []
     for index, row in enumerate(rows):
         record = row.get("record") or row.get("local") or {}
+        if subject == "Studio artifact":
+            record = (
+                record.get("artifact")
+                or (row.get("local") or {}).get("artifact")
+                or record
+            )
         label = (
             row.get("workspace_name")
             or record.get("name")
@@ -267,6 +290,7 @@ async def _review_dialog(screen, action, rows, *, subject="Reading List"):
             "personal collection": "collection", "prompt": "prompt", "workspace": "workspace", "workspace source list": "workspace sources",
             "workspace conversation": "conversation",
             "workspace Quick Notes": "Quick Notes",
+            "Studio artifact": "Studio artifact",
         }.get(subject, "bookmark")
         options.append(
             (
@@ -283,6 +307,10 @@ async def _review_dialog(screen, action, rows, *, subject="Reading List"):
     actionable = row.get("actionable", True)
 
     def shown(value):
+        if subject == "Studio artifact" and isinstance(value, dict):
+            if value.get("deleted"):
+                return "Removed from Studio"
+            value = value.get("artifact", value)
         if subject == "workspace Quick Notes" and isinstance(value, dict) and "notes" in value:
             return _describe_quick_notes(value, row.get("note_titles", {}))
         if subject == "workspace source list" and isinstance(value, dict) and "sources" in value:
@@ -297,6 +325,8 @@ async def _review_dialog(screen, action, rows, *, subject="Reading List"):
         else shown(row.get("record"))
     )
     detail = f"Chatbook\n{shown(row.get('local'))}\n\nHome\n{home_detail}"
+    if not actionable and subject == "Studio artifact":
+        detail += "\n\nCheck the workspace, sync its sources, then retry Studio sync before choosing a version."
     if not actionable and subject == "prompt":
         detail += "\n\nResolve the named conflict in the Prompt Library, then sync again."
     if not actionable and subject == "workspace" and not missing:
@@ -312,6 +342,15 @@ async def _review_dialog(screen, action, rows, *, subject="Reading List"):
         if actionable
         else (("Close", "close"),)
     )
+    if (
+        actionable
+        and subject == "Studio artifact"
+        and (row.get("record") or {}).get("deleted")
+    ):
+        choices = (
+            ("Save as a new Chatbook copy", "local"),
+            ("Remove Chatbook copy", "home"),
+        )
     if missing and actionable:
         choices = (("Restore Chatbook copy on home", "local"), ("Close", "close"))
     chosen = await screen.app.push_screen_wait(

@@ -88,7 +88,14 @@ async def perform_library_product(
     protocol, control, action, transport, identity, selection, selected, check, decision, *, source_owner=None
 ):
     """Use the reviewed home binding and retain conditional receipts on both products."""
-    from . import prompt_contract, research_chat_contract, research_chat_details, research_quick_note_contract, workspace_contract
+    from . import (
+        prompt_contract,
+        research_chat_contract,
+        research_chat_details,
+        research_quick_note_contract,
+        research_studio_contract,
+        workspace_contract,
+    )
 
     enrollment = action.enrollment
     binding = control.home_binding(enrollment, selection)
@@ -99,6 +106,8 @@ async def perform_library_product(
             singular, plural = "workspace conversation", "Research Chat details"
         elif protocol is research_chat_contract:
             singular, plural = "workspace conversation", "Research workspace Chat"
+        elif protocol is research_studio_contract:
+            singular, plural = "Studio artifact", "Research Studio artifacts"
         elif protocol is research_quick_note_contract:
             singular, plural = "workspace Quick Notes", "Research Quick Notes"
         else:

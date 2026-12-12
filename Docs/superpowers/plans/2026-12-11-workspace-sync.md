@@ -64,3 +64,26 @@ TASK-1602.16.4 and TASK-12464.16.4 cover native attachment integrity and ordered
 The [authenticated two-device test](../../../Tests/Sync_Interop/test_research_chat_details_live.py) first confirmed text-only enrollment left both populated threads untouched. After consent through Settings, the server and Chatbook exchanged PNGs and multi-chunk binary originals in opposite orders. Both native readers returned the expected bytes. A file request without the workspace scope failed. Identically titled Media records with different IDs resolved to the correct citation target, including a Chatbook edit to the server answer. A server edit reached the desktop thread and a Quick Note linked to both answers. A fresh installation downloaded both histories with successful and failed tool calls and no provider checkpoint. The following sync reported zero changes.
 
 [Owner tests](../../../Tests/Workspaces/test_research_chat_details.py) cover interrupted file writes, retries after local edits, conflict review, stale slots, empty files and the detached v99 upgrade. Server SQLite and PostgreSQL tests also exercised native tool persistence, staging, original replacement, tenant isolation and replay. ADR-382 and ADR-160 retain the protected local trace boundary.
+
+## Research Studio artifacts delivery
+
+ADR required: yes
+ADR path: backlog/decisions/383-research-studio-snapshot-sync.md
+Reason: [ADR-383](../../../backlog/decisions/383-research-studio-snapshot-sync.md) qualifies the local owner of saved workspace snapshots and extends the server exchange in ADR-160.
+
+TASK-1602.16.5 and TASK-12464.16.5 cover persisted Studio artifacts, on-device draft creation, independent enrollment, conditional transfer and review. Exercise both native owners, source mapping, structured question and answer data, edits and removal. Verify both directions with an authenticated home and a reopened Chatbook installation.
+
+## Research Studio artifacts verification
+
+The [authenticated paired test](../../../Tests/Sync_Interop/test_research_studio_live.py) passed with a fresh SQLite home. Chatbook generated and saved a summary, report, set of flashcards and quiz from selected local Media. The server started with four separate, completed examples in its native Studio client format, written through the workspace artifact API. No external model was called. The source had different membership and Media IDs on each side. Enable transferred nothing. Both readers then saw eight outputs, accepted opposite-side edits and preserved content and structured data on repeat sync. Server deletion and Chatbook removal left six outputs after an offline reopen.
+
+The server web client's hydration and serialization functions read all eight stored snapshots and then displayed the same six after removals. The native web generation, persistence and mapping suites passed 61 checks. The exchange tests covered SQLite and constrained PostgreSQL roles, owner isolation, native history, retry rollback, reviewed outputs and independent restores. Chatbook checks covered compact and wide Studio layouts, stale edit protection, enrollment and conflict review, source references, v14 upgrades and detached recovery.
+
+The migration guard now verifies the actual v98 and v99 Research Chat script dispatch in the installed-history bridge. The shared stylesheet check exposed a literal height in the preceding Collections editor. The equivalent existing fill token keeps its layout unchanged.
+
+### Sync branch checks
+
+* Verified page ordering without a temporary sort, source append, Media watermark, directional link lookups and the collection filter with no SQLite planner statistics. The directional checks cover separate probes. The combined Notes graph query can choose one index for the client prefix.
+* Reviewed the diagnostic changes against the previous inventory and its earlier base. The new Studio warning records the exception class alone. The Notes, Console and manual sync warnings use fixed messages or exception types. Prompt warnings moved with their existing identifiers. The private kept-copy writer moved into the reservation helper. The existing attachment path candidate retains its legacy unreviewed classification.
+* Reviewed post-await UI access in the editor, pane and workspace refresh workers. The modal and selection checks prevent publishing to a stale workspace. Settings button labels and review subjects come from fixed product strings. Attachment notifications escape filesystem paths.
+* The earlier personal collection writers now use canonical millisecond UTC timestamps for new records. Validation still reads existing timestamps. The generated stylesheet uses the same fill dimension through the design token.

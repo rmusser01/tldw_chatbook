@@ -46,6 +46,51 @@ def _installed_workspace_predecessor(path, version):
     return db
 
 
+@pytest.mark.parametrize("detached", [False, True])
+def test_studio_upgrade_keeps_populated_workspace_and_acknowledgement(
+    tmp_path, detached
+):
+    from threading import Event
+    from uuid import uuid4
+
+    from tldw_chatbook.Backup_Recovery.sqlite_validation import validate_candidate
+    from tldw_chatbook.DB.recovery_operations import recovery_adapters
+    from tldw_chatbook.Workspaces.workspace_sync import WorkspaceSync
+
+    path = tmp_path / "workspace.sqlite"
+    old = _installed_workspace_predecessor(path, 13)
+    workspace = str(uuid4())
+    with closing(old):
+        sync = WorkspaceSync(
+            LocalWorkspaceRegistryService(old), "home", "device", lambda: None
+        )
+        sync.select()
+        sync.apply(
+            workspace,
+            "known",
+            dict(v=1, name="Research", description="", archived=False),
+        )
+        native = sync.registry.list_workspaces()[0].workspace_id
+        sync.registry.link_membership(native, item_type="media", item_id="42")
+    adapter = next(a for a in recovery_adapters() if a.owner_id == "db.workspaces")
+    if detached:
+        assert validate_candidate(adapter, path, Event(), migrate=True) == ()
+    else:
+        WorkspaceDB(path).close()
+    with closing(sqlite3.connect(path)) as conn:
+        assert conn.execute(
+            "SELECT count(*) FROM research_studio_artifacts"
+        ).fetchone() == (0,)
+    assert adapter.validate(path) == ()
+    with closing(WorkspaceDB(path)) as current:
+        sync = WorkspaceSync(
+            LocalWorkspaceRegistryService(current), "home", "device", lambda: None
+        )
+        assert sync.acknowledged_head(workspace) == "known"
+        assert sync.outgoing(workspace) is None
+        assert sync.registry.list_workspace_media_source_ids(native) == ("42",)
+
+
 def test_v12_research_order_preserves_existing_rows_and_appends_new_sources(tmp_path):
     path = tmp_path / "v11.sqlite"
     old = _installed_workspace_predecessor(path, 11)

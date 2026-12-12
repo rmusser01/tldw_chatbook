@@ -62,3 +62,12 @@ def test_unknown_types_stay_unresolved_and_known_types_match_their_portable_doma
     for kind in ("future.kind", "note"):
         with pytest.raises(ValueError, match="member type"):
             new_member(kind, "Label", target)
+
+
+def test_collection_and_member_creation_write_canonical_millisecond_utc():
+    import re
+
+    for row in (new_record("Research"), new_member("note", "Log")):
+        assert re.fullmatch(
+            r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z", row["created_at"]
+        )

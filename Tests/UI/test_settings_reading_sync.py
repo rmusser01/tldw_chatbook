@@ -124,6 +124,20 @@ async def test_settings_overview_button_cancel_and_confirm(request):
             "Compare workspace conversation versions",
         ),
         (
+            "capture_research_studio",
+            "#settings-research-studio",
+            "#settings-research-studio-review",
+            "Enable Research Studio artifacts",
+            (
+                "summaries",
+                "reports",
+                "flashcards",
+                "quizzes",
+                "workspaces you own and share",
+            ),
+            "Compare Studio artifact versions",
+        ),
+        (
             "capture_quick_notes", "#settings-research-quick-notes", "#settings-research-quick-notes-review",
             "Enable Research Quick Notes", ("workspace links", "workspaces you own and share"),
             "Compare workspace Quick Notes versions",
@@ -239,3 +253,32 @@ def test_quick_note_review_distinguishes_equal_titles_and_provenance_counts():
     text = _describe_quick_notes({"notes": notes}, {"n1": "Log", "n2": "Log"})
     assert "Log (n1)\n  Sources · source-A" in text
     assert "Log (n2)\n  Sources · source-B" in text
+
+
+@pytest.mark.asyncio
+async def test_studio_review_explains_keep_copy_after_home_removal():
+    from tldw_chatbook.UI.Settings_Modules.reading_sync import _review_dialog
+
+    dialogs = []
+
+    async def choose(dialog):
+        dialogs.append(dialog)
+        return "0" if len(dialogs) == 1 else None
+
+    row = {
+        "id": "output",
+        "local": {
+            "artifact": {
+                "artifact_type": "quiz",
+                "title": "Granite",
+                "content": "Which rock?",
+            }
+        },
+        "record": {"deleted": True, "artifact": None},
+        "reason": "independent_edits",
+    }
+    screen = SimpleNamespace(app=SimpleNamespace(push_screen_wait=choose))
+    await _review_dialog(screen, object(), [row], subject="Studio artifact")
+    assert "quiz · Granite" in dialogs[0].choices[0][0]
+    assert "Removed from Studio" in dialogs[1].detail
+    assert dialogs[1].choices[0] == ("Save as a new Chatbook copy", "local")

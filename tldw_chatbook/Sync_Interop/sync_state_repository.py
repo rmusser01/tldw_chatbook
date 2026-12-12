@@ -2571,7 +2571,17 @@ class SyncStateRepository(BaseDB):
         authorize: Callable[[], None],
     ) -> bool:
         """Record a single product selection on the enrollment reviewed in Settings."""
-        if feature not in ("reading_bookmarks_v1", "personal_collections_v1", "prompt_artifacts_v1", "owned_workspaces_v1", "research_workspace_sources_v1", "research_workspace_quick_notes_v1", "research_workspace_chat_v1", "research_workspace_chat_details_v2"):
+        if feature not in (
+            "reading_bookmarks_v1",
+            "personal_collections_v1",
+            "prompt_artifacts_v1",
+            "owned_workspaces_v1",
+            "research_workspace_sources_v1",
+            "research_workspace_quick_notes_v1",
+            "research_workspace_chat_v1",
+            "research_workspace_chat_details_v2",
+            "research_workspace_studio_v1",
+        ):
             raise ValueError("Unsupported library product selection")
         path = "$." + feature
         with self.transaction() as conn:
