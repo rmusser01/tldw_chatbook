@@ -247,6 +247,11 @@ class ResponseRuleEvaluator:
             "For literal detectors evaluate applicability only; the host evaluates the predicate."
         )
         try:
+            # TASK-42910: no thinking settings, so no adapter raises the output
+            # cap above MAX_HELPER_OUTPUT_TOKENS and MAX_JUDGE_CALL_TOKENS holds.
+            resolution = replace(
+                resolution, thinking_effort=None, thinking_budget_tokens=None
+            )
             request = AuxiliaryCompletionRequest(
                 resolution,
                 (

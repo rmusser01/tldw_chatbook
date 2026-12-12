@@ -1092,11 +1092,13 @@ async def test_a_cancel_during_the_stop_read_does_not_leave_checking_shown(
     assert rules.state(session.id).phase != "checking"
 
 
-def _reply_through_the_agent_runtime(native):
+def _reply_through_the_agent_runtime(native, replies=None):
     """Send the next reply through the real agent runtime, the Console default.
 
-    Returns the judge requests the helper transport receives; each one records
-    the run's remaining limits and the judge lease's deadline at that moment.
+    ``replies`` scripts the model turns (one plain answer by default). Returns
+    the judge requests the helper transport receives; each one records the
+    judge lease's deadline and the run's remaining limits at that moment: the
+    queue chain's budget, and the budget of a reply sent outside the queue.
     """
     from Tests.Chat.test_console_agent_bridge import _ChunkGateway
     from tldw_chatbook.Chat import console_agent_bridge
@@ -1109,12 +1111,19 @@ def _reply_through_the_agent_runtime(native):
     async def counted(request_, *, rule_lease, **kwargs):
         chain = rules.queue._chains.get(session.id)
         judge_calls.append(
-            (request_, rule_lease.deadline, chain and chain.native_budget)
+            (
+                request_,
+                rule_lease.deadline,
+                chain and chain.native_budget,
+                rules._direct_budgets.get(session.id),
+            )
         )
         return await judge(request_, rule_lease=rule_lease, **kwargs)
 
     gateway.complete_auxiliary = counted
-    scripts = _ChunkGateway([["Evidence: completed by the real agent runtime"]])
+    scripts = _ChunkGateway(
+        replies or [["Evidence: completed by the real agent runtime"]]
+    )
     gateway.stream_chat = scripts.stream_chat
     bridge = console_agent_bridge.ConsoleAgentBridge(
         agent_runs_db=controller._agent_bridge.runs_db,
@@ -1158,7 +1167,7 @@ async def test_agent_runtime_reply_judges_semantic_rules_within_the_run_limits(n
         MAX_JUDGE_CALL_TOKENS,
     )
 
-    judge_request, lease_deadline, native_budget = judge_calls[0]
+    judge_request, lease_deadline, native_budget, _direct = judge_calls[0]
     turn_id, remaining, recorded_at = native_budget
     assert turn_id == request(native).turn_id
     # Within the run's limits: the whole judge call (its input bytes bound its
@@ -1190,6 +1199,138 @@ async def test_a_run_with_no_room_left_for_the_judge_says_so(native, monkeypatch
         console_agent_bridge,
         "console_run_budget",
         lambda: replace(budget, max_total_tokens=MAX_JUDGE_CALL_TOKENS - 1),
+    )
+
+    result = await runtime.wait_for_turn(runtime.accept_turn(request(native)))
+
+    assert result.accepted, result.visible_copy
+    assert scripts.calls == 1
+    assert judge_calls == []
+    assessment = rules.state(session.id).assessment
+    checks = {check.rule_id: check for check in assessment.checks}
+    assert checks["judged"].reason == RUN_LIMIT_UNVERIFIED_REASON
+    assert checks["rule"].verdict == "pass"
+    assert assessment.outcome == "couldnt_verify"
+
+
+@pytest.mark.asyncio
+async def test_a_tool_calling_run_gets_one_judge_request(native, monkeypatch):
+    """TASK-42910: a run with several model turns (a tool call, then the
+    answer) is judged once, after the run, not once per model turn."""
+    from Tests.Chat.test_console_agent_bridge import _fence
+    from tldw_chatbook.Tools.tool_executor import CalculatorTool
+
+    runtime, rules, chats, session, _gateway, _controller = native
+    activate_semantic_and_deterministic(native)
+    executions = []
+    execute = CalculatorTool.execute
+
+    async def observed(self, expression):
+        executions.append(expression)
+        return await execute(self, expression)
+
+    monkeypatch.setattr(CalculatorTool, "execute", observed)
+    judge_calls, scripts = _reply_through_the_agent_runtime(
+        native,
+        [
+            [_fence("calculator", {"expression": "6*7"})],
+            ["Evidence: the calculator result is 42."],
+        ],
+    )
+
+    result = await runtime.wait_for_turn(
+        runtime.accept_turn(request(native, "Calculate 6*7 and explain result"))
+    )
+
+    assert result.accepted, result.visible_copy
+    assert scripts.calls == 2  # two model turns in one run
+    assert executions == ["6*7"]
+    messages = chats.read_only_messages_for_session(session.id)
+    assert sum(m.role is ConsoleMessageRole.TOOL for m in messages) == 1
+    assert len(judge_calls) == 1
+    assessment = rules.state(session.id).assessment
+    assert {check.rule_id: check.reason for check in assessment.checks}[
+        "judged"
+    ] == "semantic_grounded"
+    assert assessment.outcome == "pass"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("room", [True, False])
+async def test_a_regenerated_reply_is_judged_within_its_own_run(
+    native, monkeypatch, room
+):
+    """TASK-42910: a reply that does not go through the prompt queue (here a
+    regenerate) keeps its run's limits on the direct path, not on a queue
+    chain. The stock budget admits the judge; a balance under one judge call
+    says so, as a queued reply does."""
+    from tldw_chatbook.Chat import console_agent_bridge
+    from tldw_chatbook.Chat.response_rules.evaluator import RUN_LIMIT_UNVERIFIED_REASON
+    from tldw_chatbook.Chat.response_rules.models import MAX_JUDGE_CALL_TOKENS
+
+    _runtime, rules, chats, session, _gateway, controller = native
+    activate_semantic_and_deterministic(native)
+    answer = chats.get_message(chats.active_leaf(session.id))
+    judge_calls, scripts = _reply_through_the_agent_runtime(native)
+    budget = console_agent_bridge.console_run_budget()
+    if not room:
+        monkeypatch.setattr(
+            console_agent_bridge,
+            "console_run_budget",
+            lambda: replace(budget, max_total_tokens=MAX_JUDGE_CALL_TOKENS - 1),
+        )
+    recorded = []
+    record = rules.record_generation_budget
+
+    def observed(message_id, turn_id, *settled):
+        recorded.append(turn_id)
+        return record(message_id, turn_id, *settled)
+
+    monkeypatch.setattr(rules, "record_generation_budget", observed)
+
+    result = await controller.regenerate_message(answer.id)
+
+    assert result.accepted, result.visible_copy
+    assert scripts.calls == 1
+    assert recorded == [None]  # no queue turn: the direct path holds the budget
+    assessment = rules.state(session.id).assessment
+    checks = {check.rule_id: check for check in assessment.checks}
+    assert checks["rule"].verdict == "pass"
+    if not room:
+        assert judge_calls == []
+        assert checks["judged"].reason == RUN_LIMIT_UNVERIFIED_REASON
+        assert assessment.outcome == "couldnt_verify"
+        return
+    assert len(judge_calls) == 1, checks["judged"].reason
+    assert checks["judged"].reason == "semantic_grounded"
+    assert assessment.outcome == "pass"
+    _request, lease_deadline, native_budget, direct_budget = judge_calls[0]
+    assert native_budget is None
+    remaining, recorded_at = direct_budget
+    assert MAX_JUDGE_CALL_TOKENS <= remaining.max_total_tokens < budget.max_total_tokens
+    assert lease_deadline <= recorded_at + remaining.max_wall_seconds
+
+
+@pytest.mark.asyncio
+async def test_a_run_with_less_time_left_than_the_judge_needs_says_so(
+    native, monkeypatch
+):
+    """TASK-42910: a judge admitted with only seconds of the run's wall-clock
+    time left would be cut off at the run's deadline and reported as an
+    unavailable check. The run must have the judge's whole time limit left;
+    otherwise no judge request goes out and the copy names the run's limits."""
+    from tldw_chatbook.Chat import console_agent_bridge
+    from tldw_chatbook.Chat.response_rules.evaluator import RUN_LIMIT_UNVERIFIED_REASON
+    from tldw_chatbook.Chat.response_rules.models import MAX_HELPER_SECONDS
+
+    runtime, rules, _chats, session, _gateway, _controller = native
+    activate_semantic_and_deterministic(native)
+    judge_calls, scripts = _reply_through_the_agent_runtime(native)
+    budget = console_agent_bridge.console_run_budget()
+    monkeypatch.setattr(
+        console_agent_bridge,
+        "console_run_budget",
+        lambda: replace(budget, max_wall_seconds=float(MAX_HELPER_SECONDS)),
     )
 
     result = await runtime.wait_for_turn(runtime.accept_turn(request(native)))

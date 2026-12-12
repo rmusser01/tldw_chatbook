@@ -521,23 +521,27 @@ async def test_foreground_admission_invalidates_native_transaction_gate():
 
 @pytest.mark.parametrize("path", ["native", "hook"])
 @pytest.mark.parametrize(
-    ("tokens", "budget", "wall_spent", "room"),
+    ("tokens", "budget", "wall", "room"),
     [
-        ("unlimited", True, False, True),
-        ("one_judge_call", True, False, True),
-        ("stock", True, False, True),
-        ("under_one_judge_call", True, False, False),
-        ("stock", False, False, False),  # a limit of the run itself ran out
-        ("stock", True, True, False),
+        ("unlimited", True, "plenty", True),
+        ("one_judge_call", True, "plenty", True),
+        ("stock", True, "plenty", True),
+        ("under_one_judge_call", True, "plenty", False),
+        ("stock", False, "plenty", False),  # a limit of the run itself ran out
+        ("stock", True, "spent", False),
+        ("stock", True, "under_the_judge_limit", False),
+        ("stock", True, "the_judge_limit", True),
     ],
 )
 def test_the_judge_gets_a_deadline_only_when_the_run_has_room_for_it(
-    path, tokens, budget, wall_spent, room
+    path, tokens, budget, wall, room
 ):
     """TASK-42910: a run's finite token balance admits one judge call when it
     holds the bound on one call; before, every finite balance (the stock cap
-    is 25,000,000) refused it. A refusal by the run's own limits is reported
-    as such; a parent that is no longer current is not."""
+    is 25,000,000) refused it. The wall-clock time left must hold the judge's
+    whole time limit, so the run's deadline never cuts an admitted judge off.
+    A refusal by the run's own limits is reported as such; a parent that is
+    no longer current is not."""
     from tldw_chatbook.Agents.agent_models import RunBudget
     from tldw_chatbook.Chat.response_rules.models import (
         MAX_HELPER_SECONDS,
@@ -561,7 +565,16 @@ def test_the_judge_gets_a_deadline_only_when_the_run_has_room_for_it(
         if budget
         else False
     )
-    recorded_at = time.monotonic() - (61.0 if wall_spent else 0.0)
+    # The run had 60 s left when it settled; this much of it has since passed.
+    recorded_at = (
+        time.monotonic()
+        - {
+            "plenty": 0.0,
+            "spent": 61.0,
+            "under_the_judge_limit": 60.0 - MAX_HELPER_SECONDS + 1.0,
+            "the_judge_limit": 60.0 - MAX_HELPER_SECONDS - 1.0,
+        }[wall]
+    )
     if path == "native":
         queue.record_native_budget(session, turn, remaining, recorded_at)
     else:
