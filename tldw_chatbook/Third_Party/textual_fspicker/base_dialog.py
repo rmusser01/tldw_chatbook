@@ -18,6 +18,7 @@ from typing import Any, Callable, Dict, List, TypeAlias, Union
 # Third-party imports.
 from rich.console import RenderableType
 from rich.table import Table
+from rich.text import Text
 from textual import on
 from textual.app import ComposeResult
 from textual.binding import Binding
@@ -39,6 +40,7 @@ from textual.widgets import (
 # Local imports.
 from ...Widgets.modal_dismissal import SafeModalDismissMixin
 from ...Utils.input_validation import (
+    escape_markup,
     validate_file_picker_sort_direction,
     validate_file_picker_sort_key,
 )
@@ -649,7 +651,9 @@ class FileSystemPickerScreen(SafeModalDismissMixin, ModalScreen[Path | None]):
             The widgets to compose.
         """
         with Dialog(id="file-system-picker-dialog") as dialog:
-            dialog.border_title = self._title
+            # TASK-34401.1: a str border title parses as markup; the caller's
+            # title can quote a user or imported name, so paint it literally.
+            dialog.border_title = Text(str(self._title))
 
             # Recent locations panel (hidden by default)
             with VerticalScroll(id="recent-locations"):
@@ -657,7 +661,7 @@ class FileSystemPickerScreen(SafeModalDismissMixin, ModalScreen[Path | None]):
                 yield ListView(id="recent-list")
 
             # Path display and breadcrumbs
-            yield Label(id="current_path_display")
+            yield Label(id="current_path_display", markup=False)
             with Horizontal(id="path-breadcrumbs"):
                 # Breadcrumbs will be dynamically populated
                 pass
@@ -989,7 +993,12 @@ class FileSystemPickerScreen(SafeModalDismissMixin, ModalScreen[Path | None]):
                 # Return focus to directory navigation
                 self.query_one(DirectoryNavigation).focus()
         except Exception as e:
-            self.notify(f"Error toggling path input: {e}", severity="error", timeout=2)
+            self.notify(
+                f"Error toggling path input: {e}",
+                severity="error",
+                timeout=2,
+                markup=False,
+            )
 
     def action_refresh(self) -> None:
         """Refresh the current directory listing."""
@@ -1004,7 +1013,7 @@ class FileSystemPickerScreen(SafeModalDismissMixin, ModalScreen[Path | None]):
         dir_nav = self.query_one(DirectoryNavigation)
         current_path = dir_nav.location
         # This would need to be implemented with proper bookmark storage
-        self.notify(f"Bookmarked: {current_path.name}", timeout=2)
+        self.notify(f"Bookmarked: {current_path.name}", timeout=2, markup=False)
 
     def action_show_recent(self) -> None:
         """Toggle the recent locations panel.
@@ -1070,9 +1079,14 @@ class FileSystemPickerScreen(SafeModalDismissMixin, ModalScreen[Path | None]):
                         Label("…", classes="breadcrumb-separator breadcrumb-ellipsis")
                     )
 
-                # Create button for each path component
-                btn = Button(parts[i], variant="default", classes="breadcrumb-btn")
-                btn.tooltip = str(partial_path)  # Store full path in tooltip
+                # Create button for each path component. TASK-34401.1: labels
+                # and tooltips parse markup and names are not ours, so both are
+                # escaped; the click reads the path from `data`, not the tooltip.
+                btn = Button(
+                    escape_markup(parts[i]), variant="default", classes="breadcrumb-btn"
+                )
+                btn.tooltip = escape_markup(str(partial_path))
+                btn.data = partial_path
                 breadcrumb_container.mount(btn)
 
                 # Add separator if not last
@@ -1091,7 +1105,7 @@ class FileSystemPickerScreen(SafeModalDismissMixin, ModalScreen[Path | None]):
             recent_list.clear()
 
             for path in self._get_recent_paths():
-                item = ListItem(Label(str(path)))
+                item = ListItem(Label(str(path), markup=False))
                 item.data = path  # Store path in data attribute
                 recent_list.append(item)
         except Exception:
@@ -1151,9 +1165,9 @@ class FileSystemPickerScreen(SafeModalDismissMixin, ModalScreen[Path | None]):
     @on(Button.Pressed, ".breadcrumb-btn")
     def _on_breadcrumb_click(self, event: Button.Pressed) -> None:
         """Handle breadcrumb navigation clicks."""
-        if event.button.tooltip:
+        path = getattr(event.button, "data", None)
+        if isinstance(path, Path):
             try:
-                path = Path(event.button.tooltip)
                 dir_nav = self.query_one(DirectoryNavigation)
                 dir_nav.location = path
             except Exception:
@@ -1271,7 +1285,12 @@ class FileSystemPickerScreen(SafeModalDismissMixin, ModalScreen[Path | None]):
 
             # Check if path exists
             if not path.exists():
-                self.notify(f"Path does not exist: {path}", severity="error", timeout=3)
+                self.notify(
+                    f"Path does not exist: {path}",
+                    severity="error",
+                    timeout=3,
+                    markup=False,
+                )
                 return
 
             # Navigate to the path
@@ -1290,7 +1309,12 @@ class FileSystemPickerScreen(SafeModalDismissMixin, ModalScreen[Path | None]):
             dir_nav.focus()
 
         except Exception as e:
-            self.notify(f"Error navigating to path: {e}", severity="error", timeout=3)
+            self.notify(
+                f"Error navigating to path: {e}",
+                severity="error",
+                timeout=3,
+                markup=False,
+            )
 
     @on(Button.Pressed, "#cancel-path-input")
     def _on_cancel_path_input(self) -> None:
