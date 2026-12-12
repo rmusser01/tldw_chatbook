@@ -1245,7 +1245,10 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-11, TASK-34000.34 L-27 fix round 2 (owner decision 2026-10-04,
     # same rule): 2233 -> 2240 (+7). Typing and the history fill judge a
     # change by the question Run would send (library_rag_query_changes_run).
-    "tldw_chatbook/UI/Library_Modules/library_rag_search_controller.py": 2240,
+    # 2026-12-11, TASK-34000.34 L-13 (owner decision 2026-10-04, same rule):
+    # 2240 -> 2278 (+38). "Ask as RAG Answer" switches mode and lands on Run
+    # (_ask_library_rag_query_as_answer).
+    "tldw_chatbook/UI/Library_Modules/library_rag_search_controller.py": 2278,
     "tldw_chatbook/UI/Library_Modules/library_skill_import_controller.py": 805,
     # 2026-09-25, TASK-32954 (built-in skills): +3 lines threading the
     # Library-only `include_disabled_builtins` flag through the browse read so

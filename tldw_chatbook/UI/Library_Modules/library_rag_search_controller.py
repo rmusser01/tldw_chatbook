@@ -988,14 +988,51 @@ class LibraryRagSearchController:
         await self._select_library_rail_row(LIBRARY_ROW_INGEST_MEDIA)
 
     @on(Button.Pressed, "#library-rag-mode-toggle")
+    @on(Button.Pressed, "#library-rag-ask-as-answer")
     def cycle_library_rag_mode(self, event: Button.Pressed) -> None:
         """Cycle Library Search/RAG mode between keyword search and RAG answer."""
+        if event.button.id == "library-rag-ask-as-answer":
+            self._ask_library_rag_query_as_answer(event)
+            return
         event.stop()
         self._library_rag_mode = (
             "rag" if self._library_rag_mode == "search" else "search"
         )
         self._reset_library_rag_retrieval_state()
         _sync_library_canvas(self, "search")
+
+    def _ask_library_rag_query_as_answer(self, event: Button.Pressed) -> None:
+        """Ask as RAG Answer: switch modes, keep the question, call nothing.
+
+        TASK-34000.34 L-13 (AC#1). Offered under a Search that found nothing
+        for a question-shaped query. An Answer is a paid provider call, so
+        this only switches: the query box keeps its text (R4); the empty
+        Search outcome is cleared, because it belongs to Search mode and an
+        Answer needs a retrieval of its own; and Run takes focus with
+        "To <provider> · <model>: question + evidence" on screen. The user's
+        own Run is the only thing that spends. The review ruled out a silent
+        fall-back to semantic retrieval.
+
+        The landing waits one refresh past the recompose: inside the
+        recompose's own callback the new children have no layout, so the
+        query box could not be scrolled to the top, and Run's own reveal left
+        the box and the paid-mode line clipped above it at 100x30. It is told
+        the control focused at the press (the offer). The recompose removes
+        the offer and the panel blurs it, so focus `None` is the expected
+        state; focus anywhere else means the user moved on in between, and
+        the landing leaves it alone (`_focus_library_rag_run_or_query`).
+        """
+        event.stop()
+        origin = self.focused
+        self._library_rag_mode = "rag"
+        self._reset_library_rag_retrieval_state()
+        _sync_library_canvas(
+            self,
+            "search",
+            then=lambda: self.call_after_refresh(
+                self._focus_library_rag_run_or_query, origin
+            ),
+        )
 
     @on(Button.Pressed, ".library-rag-scope-toggle")
     def toggle_library_rag_scope_source(self, event: Button.Pressed) -> None:
@@ -1133,10 +1170,11 @@ class LibraryRagSearchController:
 
         Args:
             origin: The control focused when the landing was asked for (the
-                Recent searches row). Focus elsewhere now means the user
-                moved on, and their choice wins; `None` focus means `origin`
-                was removed. Pass `None` to skip this check (a caller whose
-                own control a recompose just removed).
+                Recent searches row, or the "Ask as RAG Answer" offer).
+                Focus elsewhere now means the user moved on, and their
+                choice wins; `None` focus means `origin` was removed or
+                blurred by the panel's recompose. Pass `None` to skip this
+                check.
         """
         try:
             panel = self.query_one("#library-search-rag-panel", LibrarySearchRagPanel)

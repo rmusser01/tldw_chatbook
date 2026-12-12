@@ -32,7 +32,9 @@ Top to bottom on the main canvas:
   spacing; it used to read "Library Search/RAG").
 - **Query row** — the **"mode: ✓ Search ⇄ RAG Answer"** toggle (both modes
   are on the label with ✓ on the active one; one click flips to the other),
-  the query box ("Ask or search Library sources"), and **Run** (reads
+  the query box (its placeholder says what the mode does: "Words to find in
+  Library sources" in Search, "Ask a question about Library sources" in RAG
+  Answer), and **Run** (reads
   "Searching…" while a search is in flight). A one-line status sits
   underneath.
 - **"Sources"** — the scope block: a "Scope: …" summary line (reads "Scope:
@@ -65,7 +67,7 @@ Top to bottom on the main canvas:
 
 ### Running a query
 
-Type into "Ask or search Library sources" and press Enter or **Run**. The
+Type into the query box and press Enter or **Run**. The
 gates are gentle: with no query the status line reads "Enter a question or
 search query."; with every source toggled off it reads "Select at least one
 source." Those are quiet nudges, not errors. Real failures are louder — a
@@ -441,7 +443,16 @@ Before any search the region shows "No evidence yet. Run Search/RAG to
 populate results." A search that runs cleanly but finds nothing is a quiet
 two-line note, not an error: "No evidence matched '\<your query>'." then
 "Try broader terms." (or "Try broader terms or turn on more sources." when
-a real source is still toggled off). A genuine retrieval failure — missing
+a real source is still toggled off). Search matches every word as typed, so
+when the query reads as a question (it ends with "?" or starts with a word
+like *how*, *what* or *why*) the second line says so instead — "Search
+matches every word as typed, so a question rarely matches. Ask it as a RAG
+Answer instead." — and an **Ask as RAG Answer** button appears under it.
+Pressing it switches to RAG Answer, keeps your question in the box and moves
+focus to **Run**, with the model Run will ask named above it; nothing is sent
+until you press Run. When RAG Answer cannot ask yet (no ready provider, for
+example), focus goes to the query box instead and the reason shows above
+**Run**. A genuine retrieval failure — missing
 dependencies, an empty index, no provider, a policy block — is louder: the
 one-line reason callout described above.
 

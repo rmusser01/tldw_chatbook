@@ -1247,7 +1247,52 @@ def library_rag_source_scope_summary(
     return f"{prefix}: {selected_labels} ({off_labels} off)"
 
 
-def library_rag_empty_state_quiet_copy(query: str, scope: LibraryRagScopeState) -> str:
+#: TASK-34000.34 L-13: words that open a question. Keyword Search needs every
+#: word ("much", "did" ...), so a plain question rarely matches even when the
+#: Library holds the answer (review evidence: "How much did retrieval
+#: practice improve retention?" vs a PDF RAG Answer retrieves at "#1 match:
+#: strong"). A false positive only adds an offer; it never runs anything.
+_QUESTION_LEAD_WORDS: frozenset[str] = frozenset(
+    {
+        "how", "what", "why", "when", "where", "who", "whom", "whose", "which",
+        "is", "are", "was", "were", "do", "does", "did", "can", "could",
+        "should", "would", "will", "has", "have", "had",
+    }
+)
+
+#: TASK-34000.34 L-13 (AC#1): the line a question-shaped Search miss gets.
+LIBRARY_RAG_SEARCH_QUESTION_HINT = (
+    "Search matches every word as typed, so a question rarely matches."
+)
+
+
+def library_rag_query_looks_like_question(query: str) -> bool:
+    """Return whether a submitted query reads as a question (TASK-34000.34 L-13).
+
+    True when the text ends with "?", or when it has at least three words
+    and the first is a question word (`_QUESTION_LEAD_WORDS`, compared
+    case-insensitively after stripping an opening quote or bracket). Three
+    words keeps a bare keyword like "which notes" a keyword search.
+
+    Args:
+        query: The submitted query (plain, already sanitized text).
+
+    Returns:
+        Whether the zero-result copy should offer RAG Answer.
+    """
+    text = " ".join(str(query or "").split())
+    if not text:
+        return False
+    if text.rstrip("\"'”’)]").endswith("?"):
+        return True
+    words = text.split(" ")
+    first = words[0].lower().lstrip("\"'“‘([")
+    return len(words) >= 3 and first in _QUESTION_LEAD_WORDS
+
+
+def library_rag_empty_state_quiet_copy(
+    query: str, scope: LibraryRagScopeState, *, mode: str = "rag"
+) -> str:
     """Return the Evidence region's quiet no-match copy (RAG-33/Task 11).
 
     Live UAT (critique RAG-33): a routine "your library has nothing
@@ -1279,6 +1324,9 @@ def library_rag_empty_state_quiet_copy(query: str, scope: LibraryRagScopeState) 
             e.g. a query of `[bold]x` must not inject markup).
         scope: Current source-scope display state, consulted only to
             check whether a real source is still switched off.
+        mode: The mode the search ran in (`"rag"` by default, the panel
+            state's own default). Only a question asked in `"search"` mode
+            changes the second line (TASK-34000.34 L-13, AC#1).
 
     Returns:
         Two-line quiet copy: `"No evidence matched '<query>'."` then the
@@ -1291,11 +1339,21 @@ def library_rag_empty_state_quiet_copy(query: str, scope: LibraryRagScopeState) 
         for source_type in LIBRARY_RAG_SCOPE_TOGGLE_SOURCE_TYPES
         if source_type not in scope.selected_source_types
     )
-    second_line = (
-        "Try broader terms or turn on more sources."
-        if has_more_sources
-        else "Try broader terms."
-    )
+    if mode == "search" and library_rag_query_looks_like_question(query):
+        # TASK-34000.34 L-13 (AC#1): say WHY a question found nothing and
+        # point at the mode that answers questions. No silent fall-back to
+        # semantic retrieval (review ruling): the panel offers the switch.
+        second_line = LIBRARY_RAG_SEARCH_QUESTION_HINT + (
+            " Ask it as a RAG Answer, or turn on more sources."
+            if has_more_sources
+            else " Ask it as a RAG Answer instead."
+        )
+    else:
+        second_line = (
+            "Try broader terms or turn on more sources."
+            if has_more_sources
+            else "Try broader terms."
+        )
     return f"No evidence matched '{escaped_query}'.\n{second_line}"
 
 

@@ -194,3 +194,139 @@ def test_query_text_change_is_judged_by_what_run_would_send(current, new, change
     from tldw_chatbook.Library.library_rag_state import library_rag_query_changes_run
 
     assert library_rag_query_changes_run(current, new) is changes
+
+
+# --- L-13: a question asked in Search mode ----------------------------------
+
+QUESTION = "How much did retrieval practice improve retention?"
+
+
+@pytest.mark.parametrize(
+    ("query", "expected"),
+    [
+        (QUESTION, True),
+        ("how much did retrieval practice improve retention", True),
+        ("What is RAG", True),
+        ("Does the index include media", True),
+        ("“Why did the import fail”", True),
+        ("Is it?", True),
+        ("retrieval practice retention", False),
+        ("thesis", False),
+        ("how", False),
+        ("which notes", False),
+        ("", False),
+        ("   ", False),
+    ],
+)
+def test_question_heuristic(query, expected):
+    from tldw_chatbook.Library.library_rag_state import (
+        library_rag_query_looks_like_question,
+    )
+
+    assert library_rag_query_looks_like_question(query) is expected
+
+
+def test_search_mode_question_with_no_matches_explains_word_matching():
+    from tldw_chatbook.Library.library_rag_state import (
+        LibraryRagScopeState,
+        library_rag_empty_state_quiet_copy,
+    )
+
+    every_source = LibraryRagScopeState.from_source_counts(notes=1, media=1)
+    assert library_rag_empty_state_quiet_copy(QUESTION, every_source, mode="search") == (
+        f"No evidence matched '{QUESTION}'.\n"
+        "Search matches every word as typed, so a question rarely matches. "
+        "Ask it as a RAG Answer instead."
+    )
+    media_off = LibraryRagScopeState.from_source_counts(
+        notes=1, media=1, selected=("notes",)
+    )
+    assert library_rag_empty_state_quiet_copy(
+        QUESTION, media_off, mode="search"
+    ).endswith("Ask it as a RAG Answer, or turn on more sources.")
+
+
+@pytest.mark.parametrize(
+    ("query", "mode"),
+    [(QUESTION, "rag"), ("unicorn migration guide", "search")],
+)
+def test_plain_searches_and_rag_misses_keep_their_copy(query, mode):
+    """Guard: only a question asked in Search mode changes (gate16 :320-406
+    pins the RAG-mode and plain-word copy)."""
+    from tldw_chatbook.Library.library_rag_state import (
+        LibraryRagScopeState,
+        library_rag_empty_state_quiet_copy,
+    )
+
+    scope = LibraryRagScopeState.from_source_counts(notes=1, media=1)
+    assert library_rag_empty_state_quiet_copy(query, scope, mode=mode).endswith(
+        "\nTry broader terms."
+    )
+
+
+def _empty_state(query: str, mode: str) -> LibraryRagPanelState:
+    return LibraryRagPanelState.from_values(
+        source_counts={"notes": 1, "media": 1},
+        query=query,
+        mode=mode,
+        retrieval_status="empty",
+        provider_name="openai",
+    )
+
+
+def test_search_mode_question_offers_ask_as_rag_answer():
+    from tldw_chatbook.Widgets.Library.library_search_rag_panel import (
+        library_rag_results_body_children,
+    )
+
+    children = library_rag_results_body_children(_empty_state(QUESTION, "search"))
+    assert [child.id for child in children] == [
+        "library-rag-empty-state",
+        "library-rag-ask-as-answer",
+    ]
+    ask = children[1]
+    assert str(ask.label) == "Ask as RAG Answer"
+    assert ask.tooltip == (
+        "Switches to RAG Answer and keeps your question. "
+        "Nothing is sent until you press Run."
+    )
+
+
+@pytest.mark.parametrize(
+    ("query", "mode"),
+    [(QUESTION, "rag"), ("unicorn migration guide", "search")],
+)
+def test_no_ask_button_outside_a_search_mode_question(query, mode):
+    """Guard."""
+    from tldw_chatbook.Widgets.Library.library_search_rag_panel import (
+        library_rag_results_body_children,
+    )
+
+    ids = [c.id for c in library_rag_results_body_children(_empty_state(query, mode))]
+    assert ids == ["library-rag-empty-state"]
+
+
+def test_question_copy_escapes_markup_and_still_offers_the_answer():
+    """Review Focus 4: a bracket in the question is escaped in the copy (the
+    Static parses markup) and the offer still appears. The query shape is the
+    one the history-replay suite already proves safe through the sanitizer."""
+    from tldw_chatbook.Widgets.Library.library_search_rag_panel import (
+        library_rag_results_body_children,
+    )
+
+    children = library_rag_results_body_children(
+        _empty_state("Why did [/archive] fail?", "search")
+    )
+    assert "Why did \\[/archive] fail?" in str(children[0].renderable)
+    assert children[-1].id == "library-rag-ask-as-answer"
+
+
+def test_query_placeholder_describes_each_mode():
+    from tldw_chatbook.Widgets.Library.library_search_rag_panel import (
+        library_rag_query_placeholder,
+    )
+
+    search = library_rag_query_placeholder(_empty_state("x", "search"))
+    rag = library_rag_query_placeholder(_empty_state("x", "rag"))
+    assert search == "Words to find in Library sources"
+    assert rag == "Ask a question about Library sources"

@@ -32036,6 +32036,7 @@ class LibraryScreen(BaseAppScreen):
         )
 
     @on(Button.Pressed, "#library-rag-mode-toggle")
+    @on(Button.Pressed, "#library-rag-ask-as-answer")
     def cycle_library_rag_mode(self, event: Button.Pressed) -> None:
         return self._rag_search_controller.cycle_library_rag_mode(event)
 

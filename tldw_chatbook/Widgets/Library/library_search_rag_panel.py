@@ -34,6 +34,7 @@ from ...Library.library_rag_state import (
     library_rag_empty_state_quiet_copy,
     library_rag_history_row_fills,
     library_rag_paid_mode_notice,
+    library_rag_query_looks_like_question,
     library_rag_score_suffix,
     library_rag_scope_summary,
     searching_status_line,
@@ -53,6 +54,33 @@ from .library_rechunk_run import LibraryRechunkRun, get_library_rechunk_run
 from tldw_chatbook.Widgets.Library.library_canvas_sync import (
     PostRecomposeCallback,
 )
+
+
+#: TASK-34000.34 L-13 (AC#1): the switch a question-shaped Search miss offers.
+LIBRARY_RAG_ASK_AS_ANSWER_ID = "library-rag-ask-as-answer"
+#: TASK-34000.34 L-13 (AC#2): the query box says what the current mode does.
+LIBRARY_RAG_SEARCH_PLACEHOLDER = "Words to find in Library sources"
+LIBRARY_RAG_ANSWER_PLACEHOLDER = "Ask a question about Library sources"
+
+
+def library_rag_query_placeholder(state: LibraryRagPanelState) -> str:
+    """Return the query box placeholder for the current mode (AC#2).
+
+    The old single "Ask or search Library sources" invited a question in
+    Search mode, where every word must match. Every mode change recomposes
+    the panel, so compose time is the only place this is read.
+
+    Args:
+        state: Current Library Search/RAG panel display state.
+
+    Returns:
+        The Search or the RAG Answer placeholder.
+    """
+    return (
+        LIBRARY_RAG_SEARCH_PLACEHOLDER
+        if state.query_state.mode == "search"
+        else LIBRARY_RAG_ANSWER_PLACEHOLDER
+    )
 
 
 class LibrarySearchRagPanel(PostRecomposeCallback, VerticalScroll):
@@ -323,7 +351,7 @@ class LibrarySearchRagPanel(PostRecomposeCallback, VerticalScroll):
             # click position.
             yield SelectAllOnFocusingClickInput(
                 value=self.state.query_state.query,
-                placeholder="Ask or search Library sources",
+                placeholder=library_rag_query_placeholder(self.state),
                 id="library-rag-query-input",
             )
             for child in library_rag_query_status_children(self.state):
@@ -1274,7 +1302,7 @@ def library_rag_results_body_children(state: LibraryRagPanelState) -> list[Widge
         ]
     if state.recovery_copy and state.recovery_selector:
         if state.retrieval_status == "empty":
-            return note_children + [
+            children = note_children + [
                 Static(
                     # `state.searched_query`, NOT `state.query_state.query`
                     # (task-15 finding I3): the latter is live, not-yet-
@@ -1284,12 +1312,34 @@ def library_rag_results_body_children(state: LibraryRagPanelState) -> list[Widge
                     # the query that actually produced the outcome it
                     # explains, not whatever is sitting in a box right now.
                     library_rag_empty_state_quiet_copy(
-                        state.searched_query, state.scope
+                        state.searched_query,
+                        state.scope,
+                        mode=state.query_state.mode,
                     ),
                     id=state.recovery_selector,
                     classes="library-rag-quiet-line",
                 )
             ]
+            if state.query_state.mode == "search" and (
+                library_rag_query_looks_like_question(state.searched_query)
+            ):
+                # TASK-34000.34 L-13 (AC#1): the way to an answer. It only
+                # switches mode (the controller's `_ask_library_rag_query_
+                # as_answer`); an Answer is a paid call, so Run stays the
+                # user's own.
+                children.append(
+                    Button(
+                        "Ask as RAG Answer",
+                        id=LIBRARY_RAG_ASK_AS_ANSWER_ID,
+                        classes="library-canvas-action",
+                        compact=True,
+                        tooltip=(
+                            "Switches to RAG Answer and keeps your question. "
+                            "Nothing is sent until you press Run."
+                        ),
+                    )
+                )
+            return children
         return note_children + [Static(state.recovery_copy, id=state.recovery_selector)]
     if not state.scope.has_available_sources:
         # No Library sources at all: the scope region's single quiet gate
