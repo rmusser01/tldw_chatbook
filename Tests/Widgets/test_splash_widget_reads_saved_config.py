@@ -145,3 +145,56 @@ def test_the_config_is_read_one_key_at_a_time(tmp_path, monkeypatch):
     assert all(key is not None for _, key in calls), calls
     assert sorted(key for _, key in calls) == sorted(config)
     assert {section for section, _ in calls} == {"splash_screen", "splash_screen.effects"}
+
+
+@pytest.mark.parametrize(
+    ("table", "selection", "active"),
+    [
+        pytest.param(
+            'card_selection = []\nactive_cards = ["matrix"]\n',
+            "random",
+            ["matrix"],
+            id="selection_is_a_list",
+        ),
+        pytest.param(
+            'card_selection = "random"\nactive_cards = [["glitch"], "matrix"]\n',
+            "random",
+            ["matrix"],
+            id="a_card_is_a_list",
+        ),
+        pytest.param(
+            'card_selection = "random"\nactive_cards = [{ name = "glitch" }, "matrix", 7]\n',
+            "random",
+            ["matrix"],
+            id="a_card_is_a_table_or_number",
+        ),
+        pytest.param(
+            'card_selection = 7\nactive_cards = "matrix"\n',
+            "random",
+            None,
+            id="selection_is_a_number_and_cards_a_string",
+        ),
+    ],
+)
+def test_malformed_saved_values_fall_back_and_the_splash_still_starts(
+    tmp_path, monkeypatch, table, selection, active
+):
+    """Review r2 (g20-r2-B): the widget now honours the saved table, so a hand
+    edit with the wrong type reached it. An unhashable ``card_selection`` or
+    ``active_cards`` entry raised TypeError in ``SplashScreen.__init__`` and
+    the app did not launch; dev never read these values. A selection that is
+    not a string is ``random``; ``active_cards`` keeps only its strings, and
+    anything but a list is the built-in pool."""
+    _profile(tmp_path, monkeypatch, "[splash_screen]\nenabled = true\n" + table)
+
+    widget = splash_screen.SplashScreen()  # as the app builds it at launch
+
+    assert widget.config["card_selection"] == selection
+    if active is None:
+        cards = widget.config["active_cards"]
+        assert isinstance(cards, list) and len(cards) > 1
+        assert all(isinstance(card, str) for card in cards)
+    else:
+        assert widget.config["active_cards"] == active
+        assert widget.card_name == "matrix"
+    assert isinstance(widget.card_name, str) and widget.card_name in widget._cards

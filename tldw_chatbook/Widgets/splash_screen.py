@@ -320,6 +320,16 @@ class SplashScreen(Container):
                 )
                 for key, value in default_config.items()
             }
+            # Review r2: a hand-edited table can hold any type, and an
+            # unhashable selection or card stopped the app launching.
+            if not isinstance(config["card_selection"], str):
+                config["card_selection"] = default_config["card_selection"]
+            cards = config["active_cards"]
+            config["active_cards"] = (
+                [card for card in cards if isinstance(card, str)]
+                if isinstance(cards, (list, tuple))
+                else default_config["active_cards"]
+            )
 
             return config
         except Exception as e:
