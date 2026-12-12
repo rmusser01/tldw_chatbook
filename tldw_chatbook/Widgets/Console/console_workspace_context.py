@@ -1296,7 +1296,19 @@ class ConsoleWorkspaceContextTray(
         return False
 
     async def recompose(self) -> None:
-        """Rebuild, then say so: the screen re-applies its out-of-band controls."""
+        """Rebuild, then say so: the screen re-applies its out-of-band controls.
+
+        Not once the app has stopped running (TASK-39072.1). Textual starts
+        no message pump for a widget mounted then, and such a widget never
+        handles its prune, so the next rebuild could not remove it and
+        raised ``DuplicateIds`` beside it. ``App.exit()`` and
+        ``TldwCli._shutdown`` fence this already (``_exit`` makes
+        ``is_attached`` False); an app stopped without them, as ``run_test``
+        teardown does, prunes a top screen such as the archive receipt while
+        the Console under it still runs its queued rebuilds.
+        """
+        if not self.app.is_running:
+            return
         await super().recompose()
         if self.is_attached:
             self.post_message(self.Recomposed())
