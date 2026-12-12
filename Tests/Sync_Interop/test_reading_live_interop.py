@@ -119,7 +119,7 @@ def reading_home(tmp_path, request):
     )
     profile = getattr(request, "param", None)
     routes = []
-    if profile in ("research_chat", "research_chat_details"):
+    if profile in ("personal_chat", "research_chat", "research_chat_details"):
         routes.extend(("character-chat-sessions", "character-messages"))
     if profile in ("research_quick_notes", "research_chat", "research_chat_details"):
         routes.extend(("workspaces", "notes", "--notes-ledger"))

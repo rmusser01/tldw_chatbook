@@ -216,9 +216,13 @@ through the lasting-sync runtime.
 
 ### Sync Database Notes with a home server
 
-In the Default workspace, open **Settings → Switch Source / Server**. Select your home, check **Set up manual sync**, and activate the server. Choose **Enable Notes sync**, then **Sync Notes now**. Repeat on a second Chatbook with the same server account to share its personal Notes library. The home needs a working Notes deletion ledger and each device needs access to its enrolled credential.
+In the Default workspace, open **Settings → Switch Source / Server**. Select your home, check **Set up manual sync**, and activate the server. Choose **Enable Notes sync**, then **Start automatic Notes sync** for recurring transfers or **Sync Notes now** for a single run. Repeat on a second Chatbook with the same server account to share its personal Notes library. The home needs a working Notes deletion ledger and each device needs access to its enrolled credential.
 
-Write or edit under **Local → Library → Notes**. In Server mode, **Sync Notes now** sends those changes and picks up edits saved in the server’s Notes page. Ordinary Trash and restore follow the same path. To delete an enrolled Note permanently, select the Server, open **Library → Notes → Recently deleted** and review the cross-device confirmation. The next run applies the deletion on a returning device. [Settings](../settings.md)
+Write or edit under **Local → Library → Notes**. Local edits wait until you return to Server mode. While Chatbook is open on the enrolled Server account in the Default workspace, automatic sync checks after startup and every minute. It also picks up changes from the server when you have no local edits. A busy run skips the next check. Interrupted transfers resume from saved progress. Conflicts wait for review.
+
+**Stop automatic Notes sync** in Settings turns off future automatic runs on this device. An active run may finish. You can still use **Sync Notes now**. This setting applies to Database Notes only. File Notes and Notes organization have separate controls.
+
+In Server mode, **Sync Notes now** sends local changes and picks up edits saved in the server’s Notes page. Ordinary Trash and restore follow the same path. To delete an enrolled Note permanently, select the Server, open **Library → Notes → Recently deleted** and review the cross-device confirmation. The next run applies the deletion on a returning device. [Settings](../settings.md)
 
 ### Portable organization with Sync v2
 
