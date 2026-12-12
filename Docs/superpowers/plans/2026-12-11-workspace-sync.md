@@ -155,3 +155,25 @@ Reason: Retaining earlier workspace slides and media changes the portable projec
 The [paired Studio test](../../../Tests/Sync_Interop/test_research_studio_project_live.py) saved multiple revisions between transfers. Chatbook restored the original presentation and narration from the generated card. An authenticated home write recovered the later workspace revision from that history. The test compared the entire file after each direction, checked stale writes, required review for competing edits, reopened the library offline and compared the separate Slides database and version rows before and after. The linked deck and file tests also exchanged replacements and checked the retained originals.
 
 Two additional disposable-home checks exercised the web store, presentation codec and save service through a test HTTP adapter. Chatbook saved a two-slide project, linked an image and narration, then removed their slide. The web client restored version 3, edited speaker notes and removed the slide again before syncing. Chatbook restored version 6. The web client saw all eight versions, restored version 3 again and synced version 9 to Chatbook. Both originals matched and repeat sync left the version unchanged. The second run used a multilingual project title. Mounted React and Textual tests separately exercised the controls.
+
+## TASK-1602.16.10 — [History for remaining Studio outputs](../../../backlog/decisions/390-studio-artifact-history.md)
+
+ADR required: yes
+ADR path: backlog/decisions/390-studio-artifact-history.md
+Reason: A shared timeline for saved outputs needs explicit storage, file retention, validation and restore rules across both owners.
+1. Add failing tests for multiple local saves, owner-pinned restore and review. Retain prior snapshots and their verified originals under the owner transaction.
+2. Exchange bounded history and unique original chunks through Studio, including retries, source translation and whole-card conflict decisions. Keep JSON deck history intact.
+3. Add owner history preview and conditional restore in the Textual editor. Verify paired exchanges and restores with an authenticated home, then update documentation and run focused quality checks. See Docs/superpowers/plans/2026-12-11-workspace-sync.md.
+
+Verification for the [saved output history decision](../../../backlog/decisions/390-studio-artifact-history.md) used real Chatbook libraries and an authenticated disposable home. The text and file tests restored first versions from opposite sides, checked the intervening edits, then checked repeat sync and offline reopen. Exact original bytes survived replacement, including a multi-part WAV. The web service probe restored nine kinds and read back four versions after Chatbook restored each card again. The server owner tests covered SQLite and PostgreSQL. Some repeat runs under load timed out opening local SQLite helpers. Separate reruns exercised the affected operations with the original limits.
+
+## TASK-1602.16.11 — [Complete saved text history](../../../backlog/decisions/391-studio-text-history.md)
+
+ADR required: yes
+ADR path: backlog/decisions/391-studio-text-history.md
+Reason: Extend the portable saved-output contract to the remaining text formats.
+1. Verify the Studio catalog and add failing coverage for all three families and rejected structures.
+2. Extend the passive document contract and saved version controls without invoking a generator. Guard asynchronous refresh during Studio teardown.
+3. Verify native history, authenticated exchange and both restore directions. See Docs/superpowers/plans/2026-12-11-workspace-sync.md.
+
+Verification for [ADR-391](../../../backlog/decisions/391-studio-text-history.md) covered eight text types in two populated libraries, including source translation, Studio version history, restore and offline reopen. The extra authenticated web service probe restored mind maps, timelines and data tables from the web client, then restored each again from Chatbook and read four saved versions back from the server. The 93 focused checks passed, along with five mounted UI cases covering the three formats, delayed list teardown and linked-slide deletion.

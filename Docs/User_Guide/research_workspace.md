@@ -203,6 +203,13 @@ least two sources. Study drafts turn words from the excerpts into practice
 questions. Review the draft and choose **Save**. For quizzes and flashcards,
 the rendered text and structured **Study data (JSON)** are edited separately.
 
+To create a **Mind map**, **Timeline** or **Data table** here, enter a title
+and paste the output text. A synced mind map or data table may also have
+**Output data (JSON)**. Edit the Mermaid source or the table headers and rows
+there separately from the text. Versions preserve both fields. Previews show
+the saved source and cells as text. Separate Data Tables projects stay with
+their original service.
+
 Choose a saved output and **Open** to read or edit it offline. Use **Refresh**
 after syncing. **Remove** takes an item out of Studio on linked devices after
 the next exchange. Your sources, published decks and Study progress stay intact.
@@ -231,6 +238,29 @@ existing selection. Files can take up to 128 MiB each, plus room for edits,
 pending transfers and backups. You can read or save a copy offline after sync.
 
 [Supported formats and transfer limits](../Development/Owned-workspace-sync.md#research-studio-files)
+
+### Saved output history
+
+Open a saved card in **Local → Studio** and choose **Versions**. In the server
+workspace, go to **Studio → Saved outputs** and choose **Version history** on
+a draft you own. Pick a version to see its text, structured questions or
+flashcards, and source details. For files, check the name, size and checksum.
+[Editable JSON presentations](#presentation-version-history) use their own
+slide history.
+
+Choose **Restore…** and confirm in Chatbook, or **Restore version** in the web
+workspace. Save or discard unsaved edits first. Restoring saves the selected
+content, source links and original file on the same card. Later versions stay
+available. If someone saved while you were browsing, reopen the card before
+trying again. Published Study decks, quiz results and generator jobs stay as
+they were.
+
+Sync shares earlier content too, including drafts saved between syncs and
+files you replaced. Each distinct save adds a version, starting with the first
+available output after upgrade. You can restore offline in Chatbook and sync
+when you reconnect. Enable **Research Studio files…** to exchange audio and
+video overviews, generated images, PDF and PPTX. If both copies changed,
+review the two histories before choosing which complete copy to keep.
 
 ### Editable presentation projects
 

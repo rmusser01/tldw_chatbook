@@ -15,14 +15,22 @@ from tldw_chatbook.Sync_Interop.reading_contract import (
 from tldw_chatbook.Sync_Interop.research_studio_contract import (
     encoded,
     fingerprint,
+    originals,
+    supports_history,
     validate_record,
 )
 from tldw_chatbook.Sync_Interop.research_studio_files import verify_file
 
 from .registry_service import LocalWorkspaceRegistryService
 from .research_source_sync import _Dependency, _workspace
-from .research_studio import _file_bytes, _mark_file, _prune_files, _write
-from .research_studio_sources import from_wire, to_wire
+from .research_studio import (
+    _file_bytes,
+    _mark_file,
+    _prune_files,
+    _saved_states,
+    _write,
+)
+from .research_studio_sources import translate_versions
 from .workspace_sync import WorkspaceSync
 
 
@@ -53,7 +61,18 @@ def _verify_download(uid, record, files):
             raise ValueError("Unexpected Studio file")
         return
     try:
-        verify_file(artifact["artifact_type"], artifact["file"], files)
+        descriptors = originals(artifact, record.get("history", []))
+        if isinstance(files, dict):
+            if files.keys() != {d["sha256"] for d in descriptors}:
+                raise ValueError("Incomplete Studio timeline")
+            for descriptor in descriptors:
+                verify_file(
+                    artifact["artifact_type"], descriptor, files[descriptor["sha256"]]
+                )
+        else:
+            if len(descriptors) != 1:
+                raise ValueError("Missing historical files")
+            verify_file(artifact["artifact_type"], artifact["file"], files)
     except ValueError:
         raise ReadingBookmarkHold(
             "Studio file unavailable or changed", portable_id=uid
@@ -105,8 +124,12 @@ def _capture(conn, row):
     workspace = row["workspace_uid"]
     artifact = None
     try:
+        history = []
         if row["artifact_json"] is not None:
-            artifact = to_wire(conn, workspace, json.loads(row["artifact_json"]))
+            current, prior = _saved_states(row)
+            artifact, *history = translate_versions(
+                conn, workspace, [current, *prior], to_wire=True
+            )
         file_record = _is_file(conn, row["uid"])
         return validate_record(
             dict(
@@ -114,6 +137,7 @@ def _capture(conn, row):
                 workspace_id=workspace,
                 deleted=artifact is None,
                 artifact=artifact,
+                **({"history": history} if history else {}),
             ),
             files=file_record,
         )
@@ -125,7 +149,15 @@ def _decode(conn, record):
     if record["deleted"]:
         return None
     try:
-        return from_wire(conn, record["workspace_id"], record["artifact"])
+        artifact, *history = translate_versions(
+            conn,
+            record["workspace_id"],
+            [record["artifact"], *record.get("history", [])],
+            to_wire=False,
+        )
+        if history:
+            artifact["history"] = history
+        return artifact
     except ValueError:
         raise _Dependency("source_unavailable") from None
 
@@ -314,7 +346,12 @@ class ResearchStudioSync:
             if record["v"] == 2 and not record["deleted"]:
                 # A broken original must not pin a mutation that can never be retried.
                 try:
-                    _file_bytes(conn, uid, record["artifact"])
+                    for descriptor in originals(
+                        record["artifact"], record.get("history", [])
+                    ):
+                        _file_bytes(
+                            conn, uid, {**record["artifact"], "file": descriptor}
+                        )
                 except ValueError:
                     raise ReadingBookmarkHold(
                         "Studio file upload unavailable", portable_id=uid
@@ -334,7 +371,7 @@ class ResearchStudioSync:
             )
             return dict(id=uid, expected_head=head, mutation_id=mutation, record=record)
 
-    def outgoing_files(self, request: dict) -> bytes:
+    def outgoing_files(self, request: dict, *, digest: str | None = None) -> bytes:
         """Read the exact staged original only under its current workspace consent."""
         uid = portable_id(request["id"])
         with self._transaction() as conn:
@@ -356,7 +393,13 @@ class ResearchStudioSync:
             try:
                 _target(conn, uid, state, record["workspace_id"])
                 _decode(conn, record)
-                return _file_bytes(conn, uid, record["artifact"])
+                artifact = record["artifact"]
+                if digest is None:
+                    return _file_bytes(conn, uid, artifact)
+                for descriptor in originals(artifact, record.get("history", [])):
+                    if descriptor["sha256"] == digest:
+                        return _file_bytes(conn, uid, {**artifact, "file": descriptor})
+                raise ValueError("File outside the staged Studio history")
             except ValueError:
                 raise ReadingBookmarkHold(
                     "Studio file upload unavailable", portable_id=uid
@@ -421,7 +464,7 @@ class ResearchStudioSync:
         record: dict,
         *,
         lineage: tuple[str | None, bool] | None = None,
-        files: bytes | None = None,
+        files: bytes | dict[str, bytes] | None = None,
     ) -> str:
         """Install one verified successor and its receipt, or retain it for review."""
         uid, head, record = _item(id, head, record, self.files)
@@ -476,7 +519,14 @@ class ResearchStudioSync:
                 if prior == head:
                     conn.execute("DELETE FROM studio_sync_reviews WHERE uid=?", (uid,))
                     return "unchanged"
-                if artifact and artifact["artifact_type"] != row["artifact_type"]:
+                if artifact and (
+                    artifact["artifact_type"] != row["artifact_type"]
+                    or (
+                        not local["deleted"]
+                        and supports_history(artifact)
+                        != supports_history(local["artifact"])
+                    )
+                ):
                     return _hold(conn, uid, head, record, "identity_collision")
                 dirty = previous["payload_hash"] != fingerprint(local)
                 if local["deleted"] and not dirty and not record["deleted"]:
@@ -585,7 +635,7 @@ class ResearchStudioSync:
         witness: str,
         choice: str,
         *,
-        files: bytes | None = None,
+        files: bytes | dict[str, bytes] | None = None,
     ) -> str:
         """Take the held home version or base the next local upload on that head."""
         uid = portable_id(id)
@@ -619,7 +669,14 @@ class ResearchStudioSync:
                     copy,
                     self.registry._now_factory(),
                     None,
-                    file_bytes=_file_bytes(conn, uid, copy) if "file" in copy else None,
+                    file_bytes={
+                        descriptor["sha256"]: _file_bytes(
+                            conn, uid, {**copy, "file": descriptor}
+                        )
+                        for descriptor in originals(copy, copy.get("history", []))
+                    }
+                    if "file" in copy
+                    else None,
                 )
             if (choice == "home" or record["deleted"]) and local != record:
                 _write(

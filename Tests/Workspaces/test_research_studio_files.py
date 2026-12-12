@@ -138,7 +138,9 @@ def test_studio_files_consent_retry_after_edit_removal_and_restart(tmp_path):
         with pytest.raises(ReadingBookmarkHold):
             sync.outgoing_files(first)
         second = sync.outgoing(uid)
-        assert second["record"] == overview(workspace, 1)
+        assert second["record"] == dict(
+            overview(workspace, 1), history=[first["record"]["artifact"]]
+        )
         store.delete(native, item.id, expected_version=2)
         assert sync.outgoing_files(second) == audio(1)
         sync.rejected(first)
@@ -222,9 +224,10 @@ def test_conditional_install_and_review_verify_original_before_receipt(tmp_path)
         assert sync.outgoing(uid) is None
         (saved,) = store.list(native)[0]
         store.update(native, saved.id, expected_version=1, title="Local")
-        changed = overview(workspace, 1)
+        changed = dict(overview(workspace, 1), history=[incoming["artifact"]])
+        versions = {sha256(body).hexdigest(): body for body in (audio(), audio(1))}
         assert (
-            sync.apply(uid, "two", changed, files=audio(1), lineage=("one", True))
+            sync.apply(uid, "two", changed, files=versions, lineage=("one", True))
             == "held"
         )
         assert text.review_missing(set()) == set() and not text.reviews()
@@ -235,7 +238,7 @@ def test_conditional_install_and_review_verify_original_before_receipt(tmp_path)
             sync.resolve(uid, "two", review["witness"], "home", files=audio())
         assert store.read_file(native, saved.id, expected_version=2) == audio()
         assert (
-            sync.resolve(uid, "two", review["witness"], "home", files=audio(1))
+            sync.resolve(uid, "two", review["witness"], "home", files=versions)
             == "applied"
         )
         assert store.read_file(native, saved.id, expected_version=3) == audio(1)
@@ -249,6 +252,14 @@ def test_conditional_install_and_review_verify_original_before_receipt(tmp_path)
         (copy,) = store.list(native)[0]
         assert copy.id != saved.id and copy.title == "Local"
         assert store.read_file(native, copy.id, expected_version=1) == audio(1)
+        timeline = store.versions(native, copy.id, expected_version=1)
+        assert [v.file for v in timeline] == [
+            incoming["artifact"]["file"],
+            changed["artifact"]["file"],
+            changed["artifact"]["file"],
+        ]
+        store.restore_version(native, copy.id, 1, expected_version=1)
+        assert store.read_file(native, copy.id, expected_version=2) == audio()
         assert sync.outgoing(uid) is None and not text.local_page("")
         assert sync.apply(ident(), "deleted-first", deletion) == "applied"
         assert text.review_missing(set()) == set()
@@ -320,17 +331,35 @@ def test_multi_part_recovery_keeps_the_current_and_staged_versions(
                 conn.execute(
                     "SELECT COUNT(*) FROM research_studio_file_bytes"
                 ).fetchone()[0]
-                == 3
+                == 4  # Three current chunks plus the previous version.
             )
             conn.execute("DELETE FROM research_studio_file_bytes WHERE position=1")
         with pytest.raises(ValueError):
             store.read_file(native, saved.id, expected_version=2)
         with pytest.raises(ReadingBookmarkHold):
             sync.outgoing(uid)
+        # A new save cannot silently retire corrupt history. Repair the
+        # damaged original first, then a different recording can replace it.
+        with pytest.raises(ValueError):
+            store.update(
+                native,
+                saved.id,
+                expected_version=2,
+                file_name="repair.wav",
+                file_bytes=audio(3),
+            )
+        current = store.get(native, saved.id)
         store.update(
             native,
             saved.id,
             expected_version=2,
+            file_name=current.file["display_name"],
+            file_bytes=original,
+        )
+        store.update(
+            native,
+            saved.id,
+            expected_version=3,
             file_name="repair.wav",
             file_bytes=audio(3),
         )
@@ -377,7 +406,9 @@ def test_studio_file_exchange_uses_only_acknowledged_source_associations(tmp_pat
         store.update(native, item.id, expected_version=1, title="Edited")
         pending = sync.outgoing(uid)
         assert pending["record"] == dict(
-            record, artifact=dict(record["artifact"], title="Edited")
+            record,
+            artifact=dict(record["artifact"], title="Edited"),
+            history=[record["artifact"]],
         )
         assert sync.outgoing_files(pending) == audio()
         sources.registry.unlink_membership(native, item_type="media", item_id=target)

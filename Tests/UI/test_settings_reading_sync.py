@@ -124,8 +124,18 @@ async def test_settings_overview_button_cancel_and_confirm(request):
             "Compare workspace conversation versions",
         ),
         (
-            "capture_research_studio_files", "#settings-research-studio-files", "#settings-research-studio-files-review",
-            "Enable Research Studio files", ("audio", "video", "presentations", "images", "workspaces you own and share"),
+            "capture_research_studio_files",
+            "#settings-research-studio-files",
+            "#settings-research-studio-files-review",
+            "Enable Research Studio files",
+            (
+                "audio",
+                "video",
+                "presentations",
+                "images",
+                "earlier versions",
+                "workspaces you own and share",
+            ),
             "Compare Studio artifact versions",
         ),
         (
@@ -138,6 +148,10 @@ async def test_settings_overview_button_cancel_and_confirm(request):
                 "reports",
                 "flashcards",
                 "quizzes",
+                "mind maps",
+                "timelines",
+                "tables",
+                "earlier versions",
                 "workspaces you own and share",
             ),
             "Compare Studio artifact versions",
@@ -277,7 +291,8 @@ async def test_studio_review_explains_keep_copy_after_home_removal():
                 "artifact_type": "quiz",
                 "title": "Granite",
                 "content": "Which rock?",
-            }
+            },
+            "history": [{"artifact_type": "quiz", "title": "Earlier quiz"}],
         },
         "record": {"deleted": True, "artifact": None},
         "reason": "independent_edits",
@@ -286,4 +301,6 @@ async def test_studio_review_explains_keep_copy_after_home_removal():
     await _review_dialog(screen, object(), [row], subject="Studio artifact")
     assert "quiz · Granite" in dialogs[0].choices[0][0]
     assert "Removed from Studio" in dialogs[1].detail
+    assert "Earlier quiz" in dialogs[1].detail
+    assert "entire history" in dialogs[1].detail
     assert dialogs[1].choices[0] == ("Save as a new Chatbook copy", "local")
