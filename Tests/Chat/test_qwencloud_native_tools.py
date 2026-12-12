@@ -28,8 +28,10 @@ from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
 
 _FINAL_SENTINEL = "QWENCLOUD-NATIVE-FINAL-SENTINEL"
 _CANCEL_CHECKPOINT = "cancel-checkpoint"
-# StreamGate keeps a fence-sized suffix; extra visible text lets the complete
-# checkpoint reach the real store before the still-open response is cancelled.
+# The extra visible text dates from StreamGate keeping a fixed fence-sized
+# suffix back. Since TASK-46263 the gate passes the checkpoint on to the real
+# store with the chunk that brings it, before the still-open response is
+# cancelled, and no longer needs the padding for that.
 _CANCEL_STREAM_TEXT = f"{_CANCEL_CHECKPOINT}-visible-stream-padding"
 # Exceed requests' 8 KiB read size with valid SSE comments while withholding
 # the terminal HTTP chunk, ensuring parser consumption precedes client closure.

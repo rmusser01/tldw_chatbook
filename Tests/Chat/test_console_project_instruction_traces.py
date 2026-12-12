@@ -840,8 +840,9 @@ async def test_a_retry_after_a_mid_stream_failure_replaces_the_partial_reply(
             assert (reply.status, reply.content) == ("complete", "Fixture reply")
         else:
             assert app.controller.run_state.status.value == "failed"
-            # Only the last attempt's partial: the stream gate holds back a
-            # short tail, so the visible partial is a prefix of _PARTIAL.
+            # Only the last attempt's partial. The stream gate holds back just
+            # trailing white space or the start of a tool-call tag; _PARTIAL
+            # ends in neither, so the whole of it is visible.
             assert reply.status == "failed"
             assert reply.content and _PARTIAL.startswith(reply.content)
         assert saved["content"] == reply.content
