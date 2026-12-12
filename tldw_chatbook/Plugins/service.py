@@ -98,6 +98,18 @@ class _CapturedRequirementCeiling:
         return self
 
 
+def _settled_loop(ready):
+    """Block until the worker's start settles: its loop, or None if it failed.
+
+    TASK-45977: close waits on a thread, so no asyncio future is ever bound to
+    a start that fails after the closing loop has stopped.
+    """
+    try:
+        return ready.result()
+    except BaseException:  # noqa: BLE001 -- a failed start still needs joining.
+        return None
+
+
 class PluginService:
     """Own one persistent worker; construction performs no IO or keyring work."""
 
@@ -168,6 +180,7 @@ class PluginService:
             if (
                 self._thread is not None
                 and self._ready.done()
+                and not self._ready.cancelled()
                 and isinstance(self._ready.exception(), PluginUnavailable)
                 and str(self._ready.exception()) == "plugin_owner_busy"
             ):
@@ -272,7 +285,14 @@ class PluginService:
         preparation = _hook_preparation.get()
         if preparation is not None:
             preparation.check(self)
-        loop = await asyncio.wrap_future(self._start(terminal=terminal))
+        # TASK-45977: every caller shares one readiness future; cancelling a
+        # plain wrap_future waiter would cancel it, the worker's set_result
+        # would fail, and the worker would exit before it ever ran. A waiter
+        # abandoned at app teardown never sees a later start failure, so the
+        # wrapped future retrieves its own outcome.
+        waiting = asyncio.wrap_future(self._start(terminal=terminal))
+        waiting.add_done_callback(lambda done: done.cancelled() or done.exception())
+        loop = await asyncio.shield(waiting)
         if preparation is not None:
             preparation.check(self)
             with self._lock:
@@ -2695,16 +2715,13 @@ class PluginService:
 
             # Root settlement runs on the owning worker; callers can still submit
             # exact terminal evidence after a refused close, but never new grants.
-            if ready.done() and ready.exception() is None:
+            if ready.done() and not ready.cancelled() and ready.exception() is None:
                 await self._call(finalize, terminal=True)
         with self._lock:
             self._closed = True
             self._catalog = {}
         if thread is not None:
-            try:
-                loop = await asyncio.wrap_future(ready)
-            except Exception:  # noqa: BLE001 -- a failed worker still needs joining.
-                loop = None
+            loop = await asyncio.to_thread(_settled_loop, ready)
             if loop is not None:
                 loop.call_soon_threadsafe(loop.stop)
             await asyncio.to_thread(thread.join)
