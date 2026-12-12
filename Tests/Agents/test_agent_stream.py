@@ -1,8 +1,13 @@
 """Pure streaming fence-gate: incremental visible text, fence suppression."""
 
+import itertools
+
 import pytest
 
-from tldw_chatbook.Agents.agent_runtime import FENCE_OPEN
+from tldw_chatbook.Agents.agent_runtime import (
+    FENCE_OPEN,
+    split_visible_text_and_tool_call,
+)
 from tldw_chatbook.Agents.agent_stream import StreamGate
 
 
@@ -199,3 +204,174 @@ def test_small_deltas_do_bounded_scan_and_copy_work(prefix, chunk, suffix):
         assert gate.full_text == raw
         assert combined <= len(raw) + (count + 2) * len(FENCE_OPEN)
         assert searched <= len(raw) + (count + 2) * len(FENCE_OPEN)
+
+
+# --- TASK-46263: the gate holds back only text that can still become the tag.
+#
+# feed() used to keep the last len(FENCE_OPEN) - 1 characters it had received,
+# whatever they were, so a reply was shown 11 characters late until the stream
+# ended. Only an ending that is the start of the tag can turn into a tag split
+# across chunks, so only such an ending waits; everything before it is out at
+# once. The pins below come in two kinds. "Out at once" pins fail on the old
+# gate. "Never out" pins hold on both gates, as they must: the protection did
+# not change, and they are what stops a later edit from holding too little.
+
+_CALL_BODY = '\n{"name": "calculator", "arguments": {"expression": "6*7"}}\n```'
+_TAG_STARTS = [FENCE_OPEN[:size] for size in range(1, len(FENCE_OPEN))]
+
+
+def _possible_tag_start(text):
+    """Return the longest ending of ``text`` that the tag could begin with."""
+    for start in reversed(_TAG_STARTS):
+        if text.endswith(start):
+            return start
+    return ""
+
+
+def _cuts(text, pieces):
+    """Yield every way to cut ``text`` into ``pieces`` non-empty chunks."""
+    for inner in itertools.combinations(range(1, len(text)), pieces - 1):
+        bounds = (0, *inner, len(text))
+        yield [text[a:b] for a, b in itertools.pairwise(bounds)]
+
+
+def test_plain_text_is_returned_by_the_feed_that_received_it():
+    gate = StreamGate()
+    assert gate.feed("Tok") == "Tok"
+    assert gate.feed("yo is") == "yo is"
+    assert gate.feed(" the capital.") == " the capital."
+    assert gate.flush_tail() == ""
+
+
+def test_only_trailing_white_space_waits_for_the_next_visible_character():
+    gate = StreamGate()
+    assert gate.feed("Tokyo ") == "Tokyo"
+    assert gate.feed("\n\n") == ""
+    assert gate.feed("is") == " \n\nis"
+    assert gate.flush_tail() == ""
+
+
+@pytest.mark.parametrize("split", range(1, len(FENCE_OPEN)))
+def test_text_before_a_split_tag_is_out_at_once_and_the_tag_never_is(split):
+    gate = StreamGate()
+    # The prose leaves with its own chunk; the piece of the tag that came
+    # with it does not, and neither does the rest.
+    assert gate.feed("Let me compute. " + FENCE_OPEN[:split]) == "Let me compute."
+    assert gate.feed(FENCE_OPEN[split:] + _CALL_BODY) == ""
+    assert gate.flush_tail() == ""
+    visible, call = gate.result()
+    assert visible == "Let me compute." and call is not None
+
+
+@pytest.mark.parametrize("pieces", [2, 3, 4])
+@pytest.mark.parametrize(
+    "prose",
+    ["", "Let me compute. ", "Use `x` here:\n\n", "see `", "``` ", "one "],
+    ids=["leading", "prose", "inline-code", "backtick-run", "bare-fence", "em-space"],
+)
+def test_no_cut_of_the_tag_lets_any_of_it_out_of_feed(prose, pieces):
+    """Cut the tag at every position into two, three and four chunks."""
+    for tag_chunks in _cuts(FENCE_OPEN, pieces):
+        chunks = [prose + tag_chunks[0], *tag_chunks[1:-1], tag_chunks[-1] + _CALL_BODY]
+        gate = StreamGate()
+        expected, call = split_visible_text_and_tool_call("".join(chunks))
+        assert call is not None and expected == prose.rstrip()
+        live = ""
+        for chunk in chunks:
+            live += gate.feed(chunk)
+            # Anything of the tag, or of the white space before it, would
+            # make the live text stop being the start of the visible text.
+            assert expected.startswith(live), (chunks, live)
+        assert live == expected, chunks
+        assert gate.flush_tail() == "", chunks
+
+
+@pytest.mark.parametrize("start", _TAG_STARTS)
+def test_a_tag_start_that_is_not_a_tag_waits_alone_for_one_chunk(start):
+    gate = StreamGate()
+    assert gate.feed("answer" + start) == "answer"
+    assert gate.feed("!") == start + "!"
+    assert gate.flush_tail() == ""
+
+
+def test_only_the_part_that_can_still_become_the_tag_is_held():
+    gate = StreamGate()
+    # Four backticks cannot open the tag, three can: one is out at once.
+    assert gate.feed("code: ````") == "code: `"
+    assert gate.feed("`") == "`"
+    # The closing backtick of an inline code span waits for the next chunk.
+    assert gate.feed(" then `ls`") == "``` then `ls"
+    assert gate.feed(" and go") == "` and go"
+    assert gate.flush_tail() == ""
+
+
+_MARKER_FREE_TEXTS = [
+    "Tokyo is the capital.",
+    "Run `ls -la`, then ``pip install x``.\n\nDone. ",
+    "```python\nprint(1)\n```\n",
+    "answer ``",
+    "near ```tool_cal` misses ```tool_ca\nll ``` `` `",
+    "w0 w1 w2 w3 w4 w5 w6 w7 w8 w9 \n\nlast line",
+]
+
+
+@pytest.mark.parametrize("text", _MARKER_FREE_TEXTS)
+def test_text_without_a_tag_is_behind_only_by_white_space_and_a_tag_start(text):
+    assert FENCE_OPEN not in text
+    for chunks in [*_chunkings(text), *_cuts(text, 2), *_cuts(text[:24], 3)]:
+        gate = StreamGate()
+        fed = live = ""
+        for chunk in chunks:
+            fed += chunk
+            live += gate.feed(chunk)
+            settled = fed[: len(fed) - len(_possible_tag_start(fed))]
+            assert live == settled.rstrip(), (chunks, fed)
+
+
+@pytest.mark.parametrize("text", _INVARIANT_TEXTS)
+def test_live_text_is_at_every_step_the_start_of_the_final_visible_text(text):
+    expected, _call = split_visible_text_and_tool_call(text)
+    for chunks in [*_chunkings(text), *_cuts(text, 2)]:
+        gate = StreamGate()
+        live = ""
+        for chunk in chunks:
+            live += gate.feed(chunk)
+            assert expected.startswith(live), (chunks, live)
+        assert live + gate.flush_tail() == expected, chunks
+
+
+@pytest.mark.parametrize(
+    "chunk",
+    ["`", "``", "ab`", "word ```", FENCE_OPEN[:-1]],
+    ids=["backtick", "two-backticks", "ends-in-backtick", "ends-in-fence", "longest"],
+)
+def test_chunks_that_end_in_a_tag_start_do_bounded_scan_and_copy_work(chunk):
+    """Same counters as the small-delta pin, on the path that holds a tag start."""
+    searched = 0
+    combined = 0
+
+    class CountedDelta(str):
+        def __add__(self, other):
+            nonlocal combined
+            combined += len(self) + len(other)
+            return CountedDelta(str.__add__(self, other))
+
+        def __radd__(self, other):
+            nonlocal combined
+            combined += len(other) + len(self)
+            return CountedDelta(str.__add__(other, self))
+
+        def find(self, needle, start=0):
+            nonlocal searched
+            searched += len(self) - start
+            return super().find(needle, start)
+
+    for count in (1000, 4000):
+        gate = StreamGate()
+        searched = combined = 0
+        live = "".join(gate.feed(CountedDelta(chunk)) for _ in range(count))
+        raw = chunk * count
+        expected, _ = gate.result()
+        assert live + gate.flush_tail() == expected == raw
+        assert combined <= len(raw) + count * len(FENCE_OPEN)
+        assert searched <= len(raw) + count * len(FENCE_OPEN)
