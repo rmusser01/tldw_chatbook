@@ -39,6 +39,7 @@ def _saved_prompt_host(tmp_path, theme):
     return db, service, prompt_id, host
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 @pytest.mark.parametrize("size", [(170, 48), (80, 24)])
 @pytest.mark.parametrize("theme", ["textual-dark", "textual-light"])
@@ -57,7 +58,7 @@ async def test_more_actions_keyboard_reaches_every_painted_control(
             ("export", "Export"),
             ("copy", "Copy Markdown"),
             ("duplicate", "Duplicate"),
-            ("more-collections", "Collections"),
+            ("more-collections", "Prompt collections"),
             ("more-history", "History"),
             ("delete", "Delete"),
         ):

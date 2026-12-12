@@ -55,6 +55,7 @@ def _media_host() -> LibraryProductionCSSHarness:
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile
 async def test_a_focused_search_box_keeps_the_canvas_verbs_behind_one_named_key():
     host = _library_host()
     async with host.run_test(size=(235, 52)) as pilot:
@@ -69,7 +70,8 @@ async def test_a_focused_search_box_keeps_the_canvas_verbs_behind_one_named_key(
         assert labels[0] == "typing in field", chips
         assert ("esc", "leave field") in chips, chips
         joined = " ".join(labels)
-        assert "after esc: u use Library context in Console · o open evidence" in joined, chips
+        assert "open evidence" not in joined
+        assert "stage evidence" not in joined
         # AC#2: "F6 next pane" is LAST, so the responsive footer drops it
         # before any canvas verb.
         assert chips[-1] == ("F6", "next pane"), chips

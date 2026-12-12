@@ -10,7 +10,7 @@ from rich.cells import cell_len
 # pane at a time (the rail fills the width and this canvas is hidden), so
 # spatial copy was width-dependent nonsense. The copy now holds at every
 # width the layout can take.
-LIBRARY_CANVAS_LANDING_COPY = "Search everything, pick a section, or add something new."
+LIBRARY_CANVAS_LANDING_COPY = "Search notes, media, conversations and prompts, or browse other sections."
 
 LIBRARY_ROW_BROWSE_CONVERSATIONS = "browse-conversations"
 LIBRARY_ROW_BROWSE_MEDIA = "browse-media"
@@ -619,7 +619,7 @@ def build_library_shell_state(
             count=state.collections_count,
             count_known=state.collections_known,
             count_display=" (—)" if state.collections_count_unavailable else "",
-            subtitle="saved captures",
+            subtitle="saved pages",
             # Collections' authority-qualified capture count is fetched lazily
             # on first canvas
             # visit), unlike every other counts_loading row -- flagging it
@@ -628,10 +628,7 @@ def build_library_shell_state(
             # coming, so the gloss does not silently drop the instant the
             # count arrives at the same terminal width.
             count_pending=True,
-            # "Collections" fits the narrow rail only while its count stays
-            # short; "Captures" is the truthful fallback once a
-            # longer count would otherwise force a mid-word cut.
-            short_title="Captures",
+            short_title="Pages",
         ),
         LibraryRailRow(
             row_id=LIBRARY_ROW_BROWSE_SEARCH,
@@ -641,7 +638,7 @@ def build_library_shell_state(
             target_id="search",
             count=None,
             count_known=True,
-            subtitle="find all",
+            subtitle="4 types",
         ),
     )
 

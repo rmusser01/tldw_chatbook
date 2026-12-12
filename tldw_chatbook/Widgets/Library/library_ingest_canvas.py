@@ -44,6 +44,7 @@ from tldw_chatbook.Workspaces.conversation_browser_state import (
     format_console_relative_age,
 )
 from tldw_chatbook.Library.library_ingest_state import (
+    INGEST_STORAGE_RECEIPT,
     WEB_LOCAL_SINGLE_PAGE_NOTE,
     validate_ingest_option_value,
     IngestQueueRow,
@@ -565,6 +566,13 @@ class LibraryIngestQueuePanel(PostRecomposeCallback, Vertical):
             yield Static(
                 state.queue_counts_line,
                 id="library-ingest-queue-counts",
+                markup=False,
+            )
+        if any(row.state == IngestJobState.DONE for row in state.queue_rows):
+            yield Static(
+                INGEST_STORAGE_RECEIPT,
+                id="library-ingest-ready",
+                classes="status-label",
                 markup=False,
             )
         if not state.queue_rows and state.queue_empty_line:

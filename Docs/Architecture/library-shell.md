@@ -13,9 +13,16 @@ This document describes the Library destination: the rail/canvas navigation mode
 | Canvas state | `Library/library_*_state.py` | pure display contracts per canvas (media list/viewer/reader/ingest/prompts/skills/conversations/notes) |
 | Media seam | `Media/local_media_reading_service.py`, `Media/media_reading_scope_service.py` | reading progress; read-it-later lifecycle (ADR-014 scope authority) |
 | Collections | `DB/Library_Collections_DB.py` (schema v4), `Library/library_collections_service.py` | collections + capture tables (items/tags/highlights/saved searches/offline files), review sets; legacy generic Collections tables are recovery-only |
-| Ingest jobs | `DB/Library_Ingest_Jobs_DB.py` (schema v7), `Library/library_ingest_jobs.py`, `app.py` `LibraryIngestQueueMixin` | durable job rows, in-memory registry, `plan_restore` |
+| Ingest jobs | `DB/Library_Ingest_Jobs_DB.py` (schema v8), `Library/library_ingest_jobs.py`, `app_ingest_queue.py` | durable job rows, in-memory registry, `plan_restore` |
 
 ## Navigation model (dataflow)
+
+ADR-376 keeps the optional task shortcuts on the landing canvas under
+the same guarded row dispatch as Browse. The results shortcut reads the
+current visible evidence. Opening a source may retain a single in-memory
+return origin for the same authority. Its purpose is to restore focus
+without replaying retrieval or generation. This is separate from durable
+recent search history and reading progress.
 
 1. Another destination posts `NavigateToScreen("library", context)` with keys from `Constants.py`: `mode`, `conversation_id`, `note_id`, `notes_create`, `open_source_type`/`open_source_id`, `ingest_media`, character repair/inspection/browse contexts.
 2. The controller rejects context application while a prompts mutation is in flight, bumps a generation counter (stale async applies drop), and gives character contexts dedicated admission branches.
@@ -113,7 +120,7 @@ ADR-013 (`013-library-ingest-ownership-and-job-lifecycle.md`, superseded), ADR-0
 
 ## Verified gotchas
 
-1. **SKIPPED jobs cannot persist**: the store's CHECK constraint omits `skipped`, so skip outcomes are in-memory only and vanish on restart (the best-effort persist swallows the rejection).
+1. **Skipped jobs persist** under ADR-371. Version eight preserves the reason and completion time. Older ambiguous rows cannot be reconstructed from their filenames.
 2. The writer-claim must stay one synchronous UI-thread call — a two-call exit path previously stranded jobs behind a stale runner flag.
 3. v2→v3 of the jobs store is a table **rebuild** (SQLite can't alter a CHECK) with an explicit column list.
 4. The ingest store runs with `isolation_level = None`; `transaction()`'s explicit BEGIN is the only transaction owner.
