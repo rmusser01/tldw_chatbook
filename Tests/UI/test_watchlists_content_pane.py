@@ -1466,9 +1466,11 @@ async def test_mark_unread_refuses_to_overwrite_an_item_ingested_by_the_real_ges
 
     So this drives `IngestRequested(screen.selected_entity)` exactly as the
     Inspector button does, then presses the real `#content-mark-unread-button`,
-    and asserts the DB is untouched. It also asserts the staleness itself, so
-    a future change that happens to keep the dict fresh cannot make this test
-    silently stop testing the thing it exists for.
+    and asserts the DB is untouched. Since #2113 (0bde972ca8) the screen
+    patches the reader's dict after Ingest, so the dict is no longer stale on
+    its own. The test checks that patch, then sets the dict back to the stale
+    `reviewed` before pressing, so the refusal can only come from the backend
+    gate, never from the dict.
     """
     from textual.widgets import Button
 
@@ -1490,7 +1492,13 @@ async def test_mark_unread_refuses_to_overwrite_an_item_ingested_by_the_real_ges
 
         # 1. Open it in the reader, exactly as a click does.
         pane.select_item_by_id(str(item["id"]))
-        await pilot.pause(0.5)
+        # TASK-45973: the reader hydrates the row in a worker
+        # (`_load_item_content`) before it selects the entity; a fixed 0.5 s
+        # pause lost to that once serially at load ~25. Wait, bounded.
+        for _ in range(100):
+            await pilot.pause(0.05)
+            if screen.selected_entity is not None:
+                break
         assert screen.selected_entity is not None
         assert screen.selected_entity["id"] == item["id"]
 
@@ -1537,6 +1545,11 @@ async def test_mark_unread_refuses_to_overwrite_an_item_ingested_by_the_real_ges
         assert str(content_pane.item.get("status")).lower() == "ingested", (
             "the reader's dict must follow the Ingest the screen just wrote"
         )
+        # Put the old staleness back by hand: the dict the button posts says
+        # `reviewed` while the database says `ingested`. A guard that read
+        # the dict would now let the write through, so the refusal below can
+        # only come from the backend gate.
+        content_pane.item["status"] = "reviewed"
 
         # 3. Press the real button.
         await wait_for_selector(
