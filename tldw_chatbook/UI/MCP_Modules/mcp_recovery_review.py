@@ -20,9 +20,11 @@ class MCPRecoveryReviewDialog(ConfirmationDialog):
                 and standard Cancel and confirmation actions.
         """
         with Container(id="confirmation-dialog"):
-            yield Static(self.title, classes="dialog-title")
+            # Literal, as in ConfirmationDialog (TASK-32802.2): restored root
+            # paths are user data, and `[/b]` in one raised MarkupError.
+            yield Static(self.title, classes="dialog-title", markup=False)
             with VerticalScroll(id="mcp-recovery-review-body"):
-                yield Label(self.message, classes="dialog-message")
+                yield Label(self.message, classes="dialog-message", markup=False)
             with Horizontal(classes="button-container"):
                 yield Button(
                     self.cancel_label,
