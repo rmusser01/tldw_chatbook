@@ -3002,6 +3002,7 @@ class ConsoleWorkspaceController:
             Menu target fields including read state, appearance, attention, and
             profile authority. Read state is None when unavailable.
         """
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
         from ...Workspaces.conversation_attention import present_conversation_attention
 
         authority = self._console_switcher_authority()
@@ -3010,7 +3011,9 @@ class ConsoleWorkspaceController:
         if conversation_id and callable(getattr(service, "unread_token", None)):
             try:
                 manual = (
-                    await asyncio.to_thread(service.unread_token, conversation_id)
+                    await asyncio.to_thread(
+                        run_finite_local_worker, service.unread_token, conversation_id
+                    )
                     is not None
                 )
             except Exception:  # noqa: BLE001 - unread remains unknown on service failure
@@ -3120,8 +3123,9 @@ class ConsoleWorkspaceController:
         return {cid: state["values"].get(cid) for cid in ids}
 
     async def _load_manual_unread_rows(self, service, state, ids) -> None:
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
         try:
-            unread = await asyncio.to_thread(service.unread_ids_for, ids)
+            unread = await asyncio.to_thread(run_finite_local_worker, service.unread_ids_for, ids)
             values = {cid: cid in unread for cid in ids}
         except Exception:  # noqa: BLE001 - contain local mark service failures
             values = dict.fromkeys(ids)
@@ -3715,6 +3719,7 @@ class ConsoleWorkspaceController:
             One bounded History page. Invalid queries return an empty page with
             the same recovery copy used by the switcher input.
         """
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
         bounded_limit = min(CONSOLE_SWITCHER_PAGE_LIMIT, max(1, int(limit)))
         bounded_offset = max(0, int(offset))
         try:
@@ -3910,6 +3915,7 @@ class ConsoleWorkspaceController:
         if callable(getattr(marks, "unread_ids_for", None)):
             try:
                 unread = await asyncio.to_thread(
+                    run_finite_local_worker,
                     marks.unread_ids_for, (entry.conversation_id for entry in entries)
                 )
             except Exception:  # noqa: BLE001 - history remains navigable if local marks fail

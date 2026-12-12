@@ -5022,6 +5022,7 @@ class PersonasScreen(BaseAppScreen):
         session_generation: int,
     ) -> None:
         """Resolve export eligibility off-loop and publish only to exact selection."""
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
 
         inspector = self.query_one(PersonasInspectorPane)
         if source != "local":
@@ -5047,6 +5048,7 @@ class PersonasScreen(BaseAppScreen):
             return
         try:
             eligibility = await asyncio.to_thread(
+                run_finite_local_worker,
                 service.capture_eligibility,
                 actor_kind,
                 local_actor_id,
@@ -5125,6 +5127,7 @@ class PersonasScreen(BaseAppScreen):
         self, authority: _ActorPackExportUIAuthority
     ) -> None:
         """Choose, confirm, attest, export, and report without retaining paths."""
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
 
         from ...Widgets.enhanced_file_picker import EnhancedFileSave, Filters
 
@@ -5170,6 +5173,7 @@ class PersonasScreen(BaseAppScreen):
                 return
             try:
                 eligibility = await asyncio.to_thread(
+                    run_finite_local_worker,
                     authority.service.capture_eligibility,
                     authority.actor_kind,
                     authority.local_actor_id,
@@ -6898,6 +6902,7 @@ class PersonasScreen(BaseAppScreen):
 
     @on(LoreEntryAddRequested)
     async def _handle_lore_entry_add(self, message: LoreEntryAddRequested) -> None:
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
         message.stop()
         entity_id = self.state.selected_entity_id
         if not entity_id:
@@ -6905,6 +6910,7 @@ class PersonasScreen(BaseAppScreen):
         payload = message.payload
         await self._run_lore_entry_op(
             lambda manager: asyncio.to_thread(
+                run_finite_local_worker,
                 manager.create_world_book_entry,
                 int(entity_id),
                 keys=payload.get("keys", []),
@@ -6925,10 +6931,12 @@ class PersonasScreen(BaseAppScreen):
     async def _handle_lore_entry_update(
         self, message: LoreEntryUpdateRequested
     ) -> None:
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
         message.stop()
         payload = message.payload
         await self._run_lore_entry_op(
             lambda manager: asyncio.to_thread(
+                run_finite_local_worker,
                 manager.update_world_book_entry, int(message.entry_id), **payload
             ),
             "Could not update the entry",
@@ -6938,9 +6946,11 @@ class PersonasScreen(BaseAppScreen):
     async def _handle_lore_entry_delete(
         self, message: LoreEntryDeleteRequested
     ) -> None:
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
         message.stop()
         await self._run_lore_entry_op(
             lambda manager: asyncio.to_thread(
+                run_finite_local_worker,
                 manager.delete_world_book_entry, int(message.entry_id)
             ),
             "Could not delete the entry",
@@ -6957,8 +6967,10 @@ class PersonasScreen(BaseAppScreen):
         entry_ids = list(message.entry_ids)
 
         async def _op(manager: Any) -> None:
+            from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
             for index, entry_id in enumerate(entry_ids):
                 await asyncio.to_thread(
+                    run_finite_local_worker,
                     manager.update_world_book_entry,
                     int(entry_id),
                     insertion_order=index,
@@ -9043,6 +9055,7 @@ class PersonasScreen(BaseAppScreen):
         self, snapshot: _PersonaSharedVisualIdentityLoadSnapshot
     ) -> None:
         """Mount one bound or canonical-unbound local Persona pack browser."""
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
 
         if not self._persona_shared_visual_identity_snapshot_is_current(snapshot):
             return
@@ -9053,6 +9066,7 @@ class PersonasScreen(BaseAppScreen):
                 snapshot.persona_id,
             )
             graph = await asyncio.to_thread(
+                run_finite_local_worker,
                 VisualIdentityRepository(snapshot.db).get_active_actor_pack,
                 "persona",
                 snapshot.persona_id,
@@ -9096,6 +9110,7 @@ class PersonasScreen(BaseAppScreen):
                 snapshot.persona_id,
             )
             final_graph = await asyncio.to_thread(
+                run_finite_local_worker,
                 VisualIdentityRepository(snapshot.db).get_active_actor_pack,
                 "persona",
                 snapshot.persona_id,

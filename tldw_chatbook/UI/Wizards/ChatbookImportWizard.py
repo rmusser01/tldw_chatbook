@@ -742,6 +742,7 @@ class ConflictResolutionStep(WizardStep):
 
     async def _scan_conflicts(self) -> None:
         """Scan the destination for items this chatbook would collide with."""
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
         self._reset_conflict_ui()
         file_path = self.wizard.wizard_data.get("file-selection", {}).get("file_path")
         manifest = self.wizard.wizard_data.get("preview-validation", {}).get("manifest")
@@ -753,6 +754,7 @@ class ConflictResolutionStep(WizardStep):
             # The scan reads the whole archive and the destination DBs;
             # keep that off the event loop (TASK-38595).
             findings, error = await asyncio.to_thread(
+                run_finite_local_worker,
                 ChatbookImporter(db_paths).scan_conflicts, Path(file_path)
             )
         except Exception as e:

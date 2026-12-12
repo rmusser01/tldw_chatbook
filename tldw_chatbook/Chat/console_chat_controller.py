@@ -5220,6 +5220,7 @@ class ConsoleChatController:
             Applied, stale, target-missing, or safer-session-only result with
             the resulting policy snapshot.
         """
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
 
         before = self.capture_policy_snapshot(session_id)
         if before.policy_revision != expected_policy_revision:
@@ -5248,6 +5249,7 @@ class ConsoleChatController:
                     session_only = True
                 else:
                     result = await asyncio.to_thread(
+                        run_finite_local_worker,
                         repository.replace_privacy,
                         before.conversation_id,
                         capture_enabled=capture_enabled,
@@ -27949,6 +27951,7 @@ class ConsoleChatController:
         turn_context: ConsoleTurnExecutionContext | None = None,
     ) -> CharacterEmoteRunSnapshot | None:
         """Read and revalidate one immutable character-emote run authority."""
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
 
         frozen = turn_context.character_authority if turn_context is not None else None
         initial = (
@@ -27978,6 +27981,7 @@ class ConsoleChatController:
             if authority.local_character_id is not None and repository is not None:
                 try:
                     graph = await asyncio.to_thread(
+                        run_finite_local_worker,
                         repository.get_active_actor_pack,
                         "character",
                         authority.local_character_id,
