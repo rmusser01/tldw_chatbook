@@ -126,6 +126,8 @@ def reading_home(tmp_path, request):
         "research_chat_details",
     ):
         routes.extend(("character-chat-sessions", "character-messages"))
+    if profile == "automatic_reading":
+        routes.extend(("reading-highlights", "outputs", "notes", "--notes-ledger"))
     if profile in ("research_quick_notes", "research_chat", "research_chat_details"):
         routes.extend(("workspaces", "notes", "--notes-ledger"))
     if profile in ("owned_workspaces", "shared_workspaces"):

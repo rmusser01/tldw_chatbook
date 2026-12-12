@@ -54,11 +54,15 @@ def poll_enrolled_notes_deletions(app: Any) -> None:
             if control is None:
                 return
             changed = False
-            for poll in (
+            polls = [
                 control.poll_automatic_notes,
                 control.poll_automatic_chat,
                 control.poll_automatic_media,
-            ):
+            ]
+            reading = getattr(app, "reading_bookmark_sync", None)
+            if reading is not None:
+                polls.append(reading.poll_automatic_reading)
+            for poll in polls:
                 if (
                     app.chachanotes_db is not db
                     or app.server_sync_service is not service

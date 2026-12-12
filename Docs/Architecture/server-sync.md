@@ -75,6 +75,8 @@ ChaChaNotes stores committed local changes, incoming receipts and pending Undo c
 
 Settings binds bookmark sync to the local Collections store and an authenticated personal dataset. A second, per-device selection includes highlights, annotations, saved searches, scoped Note and Media references and explicitly kept archives. `Sync_Interop/reading_control.py` verifies those selections. `reading_exchange.py` transfers conditional writes and scans the home. The native Reading List owners commit the record and its receipt together. Review decisions check the observed local version and the current home head. [Reading List contract](../Development/Reading-List-sync.md)
 
+[ADR-394](../../backlog/decisions/394-background-reading-list.md) adds a per-device `automatic_reading` approval. The scheduled worker checks the current home, account, enrollment, Collections identity and approved data before each transfer. It follows Notes and Media so newly verified links can resolve in the same pass. `Sync_Interop/automatic_reading.py` uses the same lock and exchange as Settings. A later content selection leaves a bookmark-only schedule unchanged.
+
 ### Editable personal collections
 
 Settings enrolls named personal collections separately on each device. The native readers edit the same ordered documents used by the exchange. Both owners check the observed version before applying changes. A reviewed import in Library copies mixed v1 collections and preserves their original recovery data. [Personal collections guide](../Development/Personal-collections-sync.md)

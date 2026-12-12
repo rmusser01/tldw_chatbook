@@ -28,6 +28,7 @@ class TimedChatbook(App):
         self.chachanotes_db = device.db
         self.server_sync_service = device.app.server_sync_service
         self.manual_sync_control_service = device.app.manual_sync_control_service
+        self.reading_bookmark_sync = device.app.reading_bookmark_sync
         self.finished = asyncio.Queue()
 
     def on_mount(self):

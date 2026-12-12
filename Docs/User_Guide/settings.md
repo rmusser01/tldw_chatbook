@@ -301,6 +301,7 @@ details. **Where changes happen** explains which destination owns each change.
 | **Sync Media files now** | Send and receive verified Media records and files once. |
 | **Start automatic Media sync** | Check for changes after startup and every minute while Chatbook is open in Server mode in the Default workspace. This includes existing files and future imports. |
 | **Stop automatic Media sync** | Stop future Media runs on this device. An active transfer may finish. Chat and manual Media transfers remain available. |
+| **Automatic Reading List sync…** | In **Settings → Overview**, enable **Reading List bookmarks…** and optionally **Reading List content…** first. Choose **Start** to exchange the listed data after startup and every minute in Server mode in the Default workspace. Reopen to check the result or choose **Stop**. |
 | **Prepare Notes organization** | Sets up the separate folder and keyword sync workflow on compatible homes and opens adoption review when needed. |
 | **Run manual sync** | Applies the enrolled changes on other supported profiles after confirmation. |
 | **Owned workspaces…** | Enable or sync names, descriptions and archive state for workspaces you own on the selected home, including those you share. [Workspace sync](../Development/Owned-workspace-sync.md) |
@@ -309,6 +310,8 @@ details. **Where changes happen** explains which destination owns each change.
 Open **Switch Source / Server** in the Default workspace and enroll with your personal home using **Set up manual sync**. For recurring personal Chat transfers, choose **Enable Chat sync** and then **Start automatic Chat sync** on each device. The server can read synced history. While you work in Local mode, saved changes wait until you switch back to the enrolled server. A deleted message stays on the other side until its Undo window closes. Undo cancels that deletion. Check **Last automatic Chat run** in sync details for results and review requests. Research workspace Chat has its own controls.
 
 For files, first enable blob transfer and managed storage on the home. On each device, choose **Include Chat attachments** and **Start automatic Chat sync** to exchange saved images and attached files. Choose **Enable Media file sync** and **Start automatic Media sync** for Library originals. Chatbook uses managed copies acquired at import. A saved path or URL alone cannot supply the file. Check **Last automatic Media run** for missing originals or items awaiting review.
+
+For [Reading List sync](../Development/Reading-List-sync.md), enable content before starting to include annotations, linked Note and Media references, saved searches and kept copies. If you started with bookmarks only, stop and start again to include content. Enable automatic Notes sync separately for the linked Notes themselves. A link can wait until both libraries have the Note. Review conflicts under **Review Reading List changes…**.
 
 Use **Local → Library → Notes** to create or edit Database Notes on this device. Switch back to the enrolled Server to let automatic sync pick up your changes or run **Sync Notes now**. If Settings reports that the home’s deletion ledger is unavailable, its operator must recover that ledger before sync can resume. [Database Notes on a home server](library/notes.md#sync-database-notes-with-a-home-server)
 
