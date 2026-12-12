@@ -815,8 +815,7 @@ def project_environment_section(
                 ),
                 "blocked" if pr.stale else "",
             ),
-            leading_marker=status_glyph("blocked" if pr.stale else ""),
-            trailing_marker=_expand_marker(ENV_ROW_PR, expanded),
+            app_text=True,  # the number and GitHub's state word are not user text
             secondary_text=_with_stale_marker(secondary, pr.stale),
             status="blocked" if pr.stale else "",
             clickable=True,
