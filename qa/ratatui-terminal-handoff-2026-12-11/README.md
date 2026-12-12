@@ -21,7 +21,9 @@ ratatui client drawing the same reply from the headless engine used 0.00 to
 ([the client](#a-ratatui-client-drawing-the-same-reply)). The first word is
 no sooner with it: a tool-call fence gate in the engine holds back the last
 11 characters of a reply, and whatever shows the reply reads it on a timer
-([the trace](#where-the-first-word-waits)).
+([the trace](#where-the-first-word-waits)). The projection ADR-385 gives the
+terminal client has a 0.5 s timer of its own
+([PR 3345, read not run](#how-pr-3345s-projection-delivers-reply-text)).
 
 Environment: Windows 10 19045, Python 3.12.10, Textual 8.2.8, Rust 1.100.1,
 ratatui 0.30.2, crossterm 0.29.0, driven through a pseudo-terminal
@@ -577,8 +579,66 @@ earlier run used it.
 - The Textual runs at 79 to 100% CPU say nothing about chunking: the load
   moved them more than the stand-in did.
 
+## How PR 3345's projection delivers reply text
+
+ADR-385 rule 4 gives the terminal client ADR-244's projection for the
+Console. That code is in PR #3345 and not on this branch. It was read at
+head `93ef7f783b` on 2026-12-11, when the PR was open and in conflict with
+`dev`. None of it was run, so this section has no times of its own.
+
+- **A 0.5 s timer in the application's process finds the change.**
+  `ServedRelayPublisher._poll_projection`
+  (`Web_Server/served_relay_publisher.py`) sleeps 0.5 s, then calls
+  `ConsoleRemoteProjection.poll_changes`. That reads a set of revision
+  values for every session in the store, among them the message count and
+  the streamed length of the last message, hashes them, and publishes a
+  `console.changed` event when the hash has moved. The task runs on the
+  application's event loop from the moment the control channel connects,
+  with or without a phone attached.
+- **The event carries no text, on purpose.** The publisher's own
+  description is "body-free invalidations". Every subscriber receives every
+  event, and a chat is named and checked only when a snapshot is requested. From the
+  publisher on the event is pushed, with no further timer: over the
+  loopback control channel to the server, into a 64-frame buffer, and out
+  on the phone's WebSocket.
+- **The text is fetched.** On an event the phone's page
+  (`static/mobile/app.js`) runs `refresh`, one at a time; an event that
+  arrives during a refresh queues one more. A refresh requests
+  `GET /console/snapshot` at least twice, for the chat list and for the open
+  chat, and each is a request to the application's process. The open chat's
+  snapshot carries its message rows, up to 100 rows or 64 KiB a page, and
+  `latest_message`: the last 2,000 characters or 8 KiB of the reply being
+  written, with its offset. If the state moves between two pages of one
+  snapshot, the phone's page drops it and tries again 1 s later.
+- **There are no deltas.** The delta pump this spike's host used
+  (`MobileChatService._pump`) is not in that PR. `mobile_service.py` is 634
+  lines there against 2,454 here, it builds no engine, and the old send
+  endpoint answers 409.
+
+What follows for the terminal client:
+
+- **As written, that projection would show reply text later than Textual
+  does today.** A word would wait for the 0.5 s timer, 252 and 259 ms on
+  average at that interval ([the trace](#where-the-first-word-waits)), and
+  then for a fetch that was not timed. The Textual Console's own poll is
+  0.2 s.
+- **The text could arrive without a timer and still stay out of events.**
+  Send the event when text is appended, not on the timer, and let the
+  client fetch the tail of the reply through a read that checks its target.
+  A text event scoped to a checked target is the other way. Either is an
+  addition to ADR-244's projection, for the phone as well. Neither was
+  built or measured. ADR-385 Q6 puts the choice to the owner.
+- **On that PR the engine is built only from the application object.**
+  `ConsoleRuntime` is constructed in two places and both take the app. The
+  spike's headless host and its ratatui client ran on the engine entry
+  point that PR removes, so their figures are for the engine, not for a
+  host that exists once the PR lands.
+
 ## Not tested
 
+- PR 3345's code. It was read, not run: the time from its event to the
+  fetched text, and what its 0.5 s poll costs on the application's event
+  loop, are not measured.
 - A real provider's stream: whether it is chunked, and its token sizes
   against the fence gate's 11 characters. A fence gate that holds back
   less.
