@@ -746,6 +746,114 @@ async def test_superseded_presentation_rollback_keeps_a_typed_search_filtering()
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("held_at", ["fetch", "rollback"])
+async def test_status_then_search_ends_on_the_final_query_whichever_reload_runs(
+    held_at,
+):
+    """TASK-45984: a same-key reload never waits on the run it cancelled.
+
+    A status change, then a search edit, both handled before the status
+    reload's first step: that reload reads the final query, and the debounced
+    search reload asks for the same key. Starting the search reload as an
+    exclusive `wc_items` worker cancels the status reload. Parked in its
+    fetch, the cancelled run clears its in-flight entry at once (the usual
+    order). Parked in `_publish_items_rows`' rollback, it is still in flight
+    when the search reload starts; the dedupe used to await its completion,
+    which resolves False, so nothing committed the final query's page. The
+    debounce is stretched, then re-armed, so the search reload starts while
+    the status reload is parked.
+    """
+    controller = AsyncMock()
+    controller.list_reader_items_page.return_value = _page(
+        [4, 3, 2], high_water=4, snapshot_count=3
+    )
+
+    async with _open_screen(controller) as (screen, pilot):
+        assert await screen._replace_items_snapshot(reason="initial") is True
+        pane = screen.query_one("#watchlists-items-pane", ArticleListPane)
+        screen._ITEMS_SEARCH_DEBOUNCE_SECONDS = 3600.0
+        real_apply = pane.apply_page_items
+        parked = asyncio.Event()
+        rolling_back = asyncio.Event()
+        # Only cancellation ends the first park; this releases the rollback
+        # park, and every park at teardown.
+        release = asyncio.Event()
+        fetches = 0
+        applies = 0
+
+        async def list_page(**_kwargs):
+            nonlocal fetches
+            fetches += 1
+            if held_at == "fetch" and fetches == 1:
+                parked.set()
+                await release.wait()
+            return _page([3], high_water=4, snapshot_count=1)
+
+        async def apply(items, *, focus_first=False):
+            nonlocal applies
+            applies += 1
+            if held_at == "rollback" and applies == 1:
+                parked.set()
+                await release.wait()
+            elif held_at == "rollback" and applies == 2:
+                rolling_back.set()
+                await release.wait()
+            await real_apply(items, focus_first=focus_first)
+
+        def running_reloads() -> list:
+            return [
+                worker
+                for worker in list(screen.workers)
+                if worker.node is screen
+                and worker.group == "wc_items"
+                and not worker.is_finished
+            ]
+
+        controller.list_reader_items_page.side_effect = list_page
+        pane.apply_page_items = apply
+        try:
+            # No await between the two handlers, so the status reload's
+            # first step reads the final query.
+            pane.set_reactive(ArticleListPane.status_filter, "unread")
+            pane.set_reactive(ArticleListPane.search_query, "Item 3")
+            screen.handle_items_filter_changed(ItemsFilterChanged("unread", ""))
+            screen.handle_items_filter_changed(ItemsFilterChanged("unread", "Item 3"))
+            final_key = screen._reader_item_query().context_key
+            await _wait_until(pilot, parked.is_set)
+            status_reload = screen._items_inflight_replacement
+            assert status_reload is not None and status_reload[0] == final_key
+
+            # The search reload's debounce elapses now, through its own timer.
+            screen._ITEMS_SEARCH_DEBOUNCE_SECONDS = 0.01
+            screen._request_items_search_reload()
+            if held_at == "rollback":
+                await _wait_until(pilot, rolling_back.is_set)
+                await _wait_until(
+                    pilot,
+                    lambda: any(
+                        worker.is_running and not worker.is_cancelled
+                        for worker in running_reloads()
+                    ),
+                )
+                assert not status_reload[1].done(), (
+                    "forced order: the cancelled status reload is still in "
+                    "flight when the same-key search reload starts"
+                )
+        finally:
+            release.set()
+        await _wait_until(
+            pilot, lambda: not running_reloads() and not screen._items_page_loading
+        )
+
+        assert screen._items_snapshot.query.context_key == final_key, (
+            "the Read pane must end on the page for the final query"
+        )
+        assert [row["item_id"] for row in screen._loaded_items] == [3]
+        assert [row["item_id"] for row in pane.items] == [3]
+        assert screen._items_search_results_authoritative is True
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("status_filter", "search", "reason"),
     [("unread", "", "filter"), ("all", "needle", "search")],

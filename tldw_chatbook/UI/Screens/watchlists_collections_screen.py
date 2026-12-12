@@ -807,7 +807,8 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         self._item_detail_generation = 0
         self._items_page_presentation_lock = asyncio.Lock()
         self._items_inflight_replacement: (
-            tuple[tuple[Any, ...], asyncio.Future[bool]] | None
+            tuple[tuple[Any, ...], asyncio.Future[bool], asyncio.Task[Any] | None]
+            | None
         ) = None
         self._items_inflight_continuation: asyncio.Future[bool] | None = None
         self._selected_content_page_key: tuple[Any, ...] | None = None
@@ -11869,11 +11870,19 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         query = self._reader_item_query(scope=scope)
         query_key = query.context_key
         inflight = self._items_inflight_replacement
-        if inflight is not None and inflight[0] == query_key:
+        # TASK-45984: a run whose task is being cancelled -- the exclusive
+        # `wc_items` start of this very reload cancels it -- can only resolve
+        # False, so this reload fetches for itself instead of awaiting it.
+        if (
+            inflight is not None
+            and inflight[0] == query_key
+            and not (inflight[2] is not None and inflight[2].cancelling())
+        ):
             return await asyncio.shield(inflight[1])
 
         completion = asyncio.get_running_loop().create_future()
-        self._items_inflight_replacement = (query_key, completion)
+        entry = (query_key, completion, asyncio.current_task())
+        self._items_inflight_replacement = entry
         self._items_snapshot_generation += 1
         generation = self._items_snapshot_generation
         self._items_pending_query_key = query_key
@@ -12002,7 +12011,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         finally:
             if not completion.done():
                 completion.set_result(result)
-            if self._items_inflight_replacement == (query_key, completion):
+            if self._items_inflight_replacement == entry:
                 self._items_inflight_replacement = None
             if result:
                 self._consume_pending_citation_item(
