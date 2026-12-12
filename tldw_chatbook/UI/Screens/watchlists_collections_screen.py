@@ -200,8 +200,6 @@ from ..Watchlists_Modules.region_layout_store import (
 from ..Watchlists_Modules.reader_item_snapshot import (
     ReaderItemQuery,
     ReaderItemSnapshot,
-)
-from ..Watchlists_Modules.reader_items import (
     _ItemStatusIntent,
     _normalize_items_search,
     _normalize_items_status_filter,
