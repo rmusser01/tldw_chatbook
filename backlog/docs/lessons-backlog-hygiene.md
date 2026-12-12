@@ -1393,6 +1393,22 @@ showed it (`2 insertions(+), 12 deletions(-)`); the CLI printed nothing unusual.
 has history, use `--append-notes`. After any task edit, check `git diff --stat` on the
 file: deletions you did not intend mean the edit replaced something.
 
+## `--remove-ac` keeps the old numbers, and a traceback can follow a write that landed (TASK-46458, 2026-12-12)
+
+**Incident.** One `backlog-py task edit 46458 --remove-ac 2 --ac ... --ac ...` (a review
+replaced criterion #2 and added four) wrote a list reading #1, #3, #4, #5, #6, #6, #7...:
+the removal left a gap and the additions were numbered from the old count, so two
+criteria were #6. The command then died with `UnicodeEncodeError` (cp1252 printing the
+task's `◒`), which looked like a failed edit, yet the file had been rewritten, status
+change included. It also dropped the blank line before `## Implementation Notes`, and a
+later `--notes` edit dropped the one before `## Final Summary`.
+
+**What to do.** After `--remove-ac`, read the AC block and renumber it 1..N by hand
+before checking anything off. Treat a traceback from `backlog-py` as "the write may
+have happened": `git diff` the task file before retrying. With `PYTHONIOENCODING=utf-8`
+set, the next edit of the same task exited 0. Check for a missing blank line before
+each `##` heading after any edit.
+
 ## Never `git stash` inside a linked worktree
 
 Incident: during the non-console efficiency remediation branch (2026-10-06/07, 21 tasks via dispatched implementers), two separate implementers ran `git stash` inside the `/tmp/tldw-dev-review` worktree — the first popped the user's `stash@{0}` (restored correctly, verified against the 45-entry stack), the second pushed-and-popped `--keep-index` (verified intact). Both near-misses were caught only because the controller independently re-counted the stash stack afterward. `git stash` operates on the REPO-GLOBAL stash stack, shared across every worktree and the main checkout — a pop in a worktree can silently consume (or reorder) the user's own stashes from an unrelated branch.
