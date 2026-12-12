@@ -642,9 +642,7 @@ async def test_tab_walks_the_create_form_in_visual_order(
         if runtime_backend == "server":
             # TASK-45973: hidden in place since 0e86631706, not unmounted.
             assert pane.query_one("#sources-create-frequency").display is False
-            assert (
-                pane.query_one("#sources-create-ignore-selectors").display is False
-            )
+            assert pane.query_one("#sources-create-ignore-selectors").display is False
             # TASK-45973: the same commit shows the destination as
             # "Watchlist (Local only)", disabled on a server backend, so it
             # stays on screen (the fit test below measures it) but Tab
@@ -745,9 +743,7 @@ async def test_the_whole_create_form_fits_inside_the_sources_pane(
         if runtime_backend == "server":
             # TASK-45973: hidden in place since 0e86631706, not unmounted.
             assert pane.query_one("#sources-create-frequency").display is False
-            assert (
-                pane.query_one("#sources-create-ignore-selectors").display is False
-            )
+            assert pane.query_one("#sources-create-ignore-selectors").display is False
         if source_type != "rss":
             await _choose_source_type(pilot, pane, source_type)
 

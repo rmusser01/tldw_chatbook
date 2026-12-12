@@ -917,9 +917,10 @@ async def test_j_skips_items_hidden_by_a_filter_and_does_not_mark_them_read():
             # is pending (`_supersede_items_query_intent`), so the pane shows
             # the unfiltered page, 'Hide me' included, as the search result.
             displayed = pane.displayed_items()
-            assert {item["title"] for item in displayed} == {"Keep alpha", "Keep beta"}, (
-                "the search filter must hide 'Hide me' from the displayed sequence"
-            )
+            assert {item["title"] for item in displayed} == {
+                "Keep alpha",
+                "Keep beta",
+            }, "the search filter must hide 'Hide me' from the displayed sequence"
             assert len(displayed) == 2
 
             pane.select_and_reveal(displayed[0])
@@ -1443,6 +1444,8 @@ async def test_a_workbench_rebuild_keeps_the_items_filter_search_and_selection()
                 == [row["id"] for row in screen._loaded_items]
             ):
                 break
+        else:
+            pytest.fail("the debounced search reload never committed its page")
         open_item = pane.displayed_items()[0]
         pane.select_and_reveal(open_item)
         for _ in range(100):
@@ -1450,6 +1453,8 @@ async def test_a_workbench_rebuild_keeps_the_items_filter_search_and_selection()
             selected = screen._selected_content_item
             if selected is not None and selected.get("id") == open_item["id"]:
                 break
+        else:
+            pytest.fail("the reader never selected the opened row")
 
         screen.query_one("#wl-grip-items", Button).press()
         await pilot.pause(0.5)

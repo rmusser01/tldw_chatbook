@@ -1162,7 +1162,9 @@ async def _wait_for_visible_text(
     )
 
 
-async def _wait_for_follow_target(button: Button, pilot, *, timeout: float = 5.0) -> None:
+async def _wait_for_follow_target(
+    button: Button, pilot, *, timeout: float = 5.0
+) -> None:
     """Wait for Schedules to resolve its Console-follow target.
 
     TASK-45973: since #2354 (48d01048ae, 2026-09-03) the target is applied at

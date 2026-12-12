@@ -207,7 +207,6 @@ async def test_an_unexpected_exception_in_the_fetch_path_logs_above_debug():
         )
         raised = []
         try:
-
             # The local backend's seam (`_check_now_source` goes through the
             # operation coordinator), so the check fails before any fetch.
             async def boom(*args, **kwargs):
