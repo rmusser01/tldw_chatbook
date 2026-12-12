@@ -4437,6 +4437,7 @@ async def test_audio_export_rejects_unsafe_dialog_destination(
     assert "dangerous pattern" in app.notices[-1][0]
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_unmount_cancels_only_widget_owned_worker_groups(
     audio_cpp_playground: FakeTTSService,
