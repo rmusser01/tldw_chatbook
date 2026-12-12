@@ -7,7 +7,7 @@ status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-12 02:30'
-updated_date: '2026-12-12 16:40'
+updated_date: '2026-12-12 18:20'
 labels:
   - chatbooks
   - security
@@ -55,6 +55,7 @@ PR #4157's review then showed that a path inside the bundle can still be no file
 8. After PR #4160's review: rebase onto PR #4157 so the shared helper refuses anchors with fixed text; bound the kept-briefing error and every quoted item id; refuse an over-255-byte built name and a strict device-named component by name; add `is_file()` to the Canvas attachment compare; unit-test `_bundle_item_file_path` and the device-name helper with the filesystem forbidden.
 9. After PR #4160's second review: build the conversation and kept-briefing fallbacks through `_bundle_item_file_path`; move the 255-byte limit into `_safe_manifest_relative_path` for every component in both modes; bound the conversation and kept-briefing not-found names and the conversation messages that quote the id; widen the no-filesystem test guard to `os.stat`/`lstat` and `os.path.realpath`/`exists`/`isfile`.
 10. Before PR #4160's third review: apply the archive preflight's 1,024-byte and 32-component member limits to manifest paths in `_safe_manifest_relative_path`, both modes, by name and with fixed text, reusing the existing constants.
+11. After PR #4160's third review: let the strict-device test accept #4162's refusal wording too, so the merge needs no test edit; correct the #4162 merge recipe and check it by running all three containment files on the resolved merge.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -114,15 +115,22 @@ Verified on Windows, private-profile runner:
   - With the importer at `8db825013b`: 8 failed, exactly the new rows. The two fallback guard rows did not raise (the name was built and returned unchecked). The strict and note component guard rows touched the filesystem. The four import rows (conversation and kept-briefing, fallback and over-long manifest component) recorded no error at all: they failed only through a not-found warning. The other 62 passed under the wider guard.
   - With the fix: 70 passed, and the TASK-46240 file passed 9.
   - `Tests/Chatbooks/` with `test_module_size_ratchet.py` at `-n 2`: 974 passed, 8 skipped, 55 failed, 31 errors. The ratchet's one failure is dev's `watchlists_collections_screen.py` budget row, and `test_every_module_of_the_guard_size_has_a_row` passes. Outside `test_note_frontmatter_round_trip.py`, the 79 failing nodes are exactly round 2's, most of them the local `RecoveryRequired: raw_source_selection_changed` profile trap. The 6 frontmatter failures are the Notes vault-discovery `ImportSelectionError` (`selection_changed`) under load, and that file passes 67/67 alone. Ruff gate passes; preflight fails only "Canvas Mermaid generated assets", and the diagnostic inventory verifies.
+- Pass 4 (the #4162 merge story):
+  - Merged with #4162 at `a4cea3674b`, #4162's `has_unsafe_component` refuses strict device names first, with "names a reserved file". The four rows of `test_a_strict_manifest_path_naming_a_device_is_refused_by_name` pinned "cannot name a device" and failed after a clean text merge (the reviewer's run). The test now asserts refusal by name with no filesystem call and accepts either wording.
+  - Against #4157's head `9368178b4d`, the changed test still fails all 4 rows: the filesystem was touched, because `resolve()` was reached.
+  - This branch merged with #4162 at `a4cea3674b`, resolved with the corrected recipe below (4,030 lines), passes all three containment files: 145 tests (62 + 74 + 9). The same merged tree with this branch's previous test file (`a6b7e97277`) fails those 4 rows with "Regex pattern did not match".
+  - On this branch: 74 passed, and the TASK-46240 file passed 9.
 - Pass 3 (whole-path limits), 74 tests in the item-id file:
   - With the importer at `551fa51408`: 4 failed, exactly the new rows (over 1,024 bytes and deeper than 32, each strict and note). Each one reached `resolve()`, which the guard fails. The other 70 passed.
   - With the fix: 74 passed, and the TASK-46240 file passed 9.
   - `Tests/Chatbooks/` at `-n 2`: 749 passed, 8 skipped, 69 failed, 31 errors. Outside `test_note_frontmatter_round_trip.py`, the 79 failing nodes are exactly round 2's. The 21 frontmatter failures are the Notes vault-discovery `ImportSelectionError` under load and the `KeyError`s that follow from it; that file passes 67/67 alone. Ruff gate passes; preflight fails only "Canvas Mermaid generated assets", and the diagnostic inventory verifies.
 - Size: `chatbook_importer.py` is 3,851 lines on dev, 3,907 with #4157, and 3,992 on this branch.
   - With #4116 at `b97441e214` it comes to 4,124 (`git merge-tree`). The one note-check conflict is resolved by keeping #4116's casefold fallback and `is_file()` for both checks.
-  - With #4162 at `a4cea3674b` it comes to 4,027, give or take a comment line. There are three hunks:
+    - One narrow edge case: the new limits run before #4116's casefold fallback, so a note whose manifest path is the longer normalization form (NFC against NFD) and goes past a limit gets an error instead of the fallback match.
+  - With #4162 at `a4cea3674b` it comes to 4,030. There are three hunks:
     - keep both imports;
-    - in the manifest helper, take #4162's `is_anchored_path` and `has_unsafe_component` checks, then keep this branch's whole-path limit check, which git puts inside the same hunk;
-    - in the note reader, take #4157's `_safe_manifest_relative_path(..., strict_names=False)` and drop #4162's separate anchor check and raw join, but keep its `has_unsafe_component` refusal ahead of the helper.
+    - in the manifest helper, take #4162's `is_anchored_path` and `has_unsafe_component` checks, then keep this branch's whole-path limit check, which git puts inside the same hunk. After the merge the strict device branch is redundant (harmless; the consolidation is TASK-46333);
+    - in the note reader, keep #4162's anchor raise, then its `has_unsafe_component` not-found block, in that order, then #4157's `_safe_manifest_relative_path(..., strict_names=False)` call, and drop only the raw join. Without the anchor raise, #4157's `[absolute]` and drive-qualified rows become not-found warnings (2 failures). #4157's call alone fails #4157's `NUL` test and both rows of #4162's device-note test (3 failures).
+    - After rebasing onto the other PR, run all three containment files (`test_chatbook_note_path_containment.py`, `test_chatbook_item_id_containment.py`, `test_chatbook_archive_extraction_anchors.py`). CI's tier policy maps no Chatbooks source to tests, and a clean text merge broke 4 tests.
   - `test_every_module_of_the_guard_size_has_a_row` requires a `_BUDGETS` row at 4,000 lines (`_ROW_REQUIRED_AT_LINES`). This branch is under it; this branch plus #4116, and this branch plus #4162, are not. So whichever lands second of this PR and either of those needs a row or a further split. The light tier (`run_light.py` / `tier_policy.py`) never selects that test for this file, so that PR's own check stays green and dev turns red. No row is added here; the owner decides.
 <!-- SECTION:NOTES:END -->

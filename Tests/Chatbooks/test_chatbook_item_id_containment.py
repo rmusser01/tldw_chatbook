@@ -783,8 +783,12 @@ def test_a_strict_manifest_path_naming_a_device_is_refused_by_name(
 ):
     """Conversation and kept-briefing manifest paths go through the strict
     check, which ``CONIN$`` and ``CONOUT$`` used to pass; ``resolve()`` then
-    opened a handle to the device before ``is_file()`` refused it."""
-    with pytest.raises(ValueError, match="cannot name a device"):
+    opened a handle to the device before ``is_file()`` refused it.
+
+    What matters is the refusal by name, with no filesystem call. Either
+    wording is accepted: merged with PR #4162, its ``has_unsafe_component``
+    check refuses these first ("names a reserved file")."""
+    with pytest.raises(ValueError, match=r"cannot name a device|names a reserved file"):
         _call_without_filesystem(
             monkeypatch,
             lambda: ChatbookImporter._safe_manifest_relative_path(tmp_path, relative),
