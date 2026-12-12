@@ -9,7 +9,7 @@ labels:
 - config
 - correctness
 priority: medium
-updated_date: 2026-12-12 01:45
+updated_date: 2026-12-12 03:15
 ---
 
 ## Description
@@ -52,8 +52,16 @@ Group g20 (config-read correctness), 2026-12-11, base dev 647f3e6484. Fixed toge
 - **AC#3.** TASK-34700's window verdict (`_CONFIG_EDIT_VERDICT`): `test_the_edit_check_answers_the_same_for_a_whole_window` (three checks in one window, all True; dev: True, False, False).
 - **AC#4.** New `Tests/test_config_external_edit_in_place.py`; every case runs in a subprocess at the production 1.0 s throttle through `Tests/Backup_Recovery`'s `_run` harness and edits the file straight to disk, never through the save path. Settings cases: in-place edit read settings-first, cli-first and inside the window, plus an atomic replace read inside the window (TASK-34100.5.3.2.7's route). RED on 647f3e6484: `.worktrees/setup-wizard-ux-qa/evidence/g20v6-red/03-external-edit-subprocess-cases-pre-fix.txt` and `04-all-new-config-cases-on-base-647f3e6484.txt` (`settings_stale: seen=['fixture', 'fixture']`, `renamed_back_stale`); green: `g20v6-green/02-external-edit-cases-branch.txt`. Mutation: dropping mtime/size from the posture turns 4 settings cases red.
 - **AC#5.** `test_reads_that_find_nothing_changed_do_no_more_file_io` counts `os.stat`/`os.lstat` in a subprocess: per warm `load_settings` 16 (one `lstat` per component of the 16-component test path), per warm `get_cli_setting` 0 inside a window and 1 after it, identical on dev and the fix (`g20v6-red/03-...pre-fix.txt`, `g20v6-green/01-stat-counts-post-fix.txt`); the test pins them.
-- **Live:** the in-place `[tools]` edit picked up by a running app is in TASK-34700's notes (`.worktrees/setup-wizard-ux-qa/evidence/g20v6-external-edit/`).
+- **Live:** the in-place `[tools]` edit picked up by a running app is in TASK-34700's notes (`.worktrees/setup-wizard-ux-qa/evidence/g20v6-external-edit/`). That flow does not separate the fix from dev 647f3e6484; see review r1 below.
 - **Files:** `tldw_chatbook/config.py` (posture, rebuild), `Tests/test_config_external_edit_in_place.py`. Windows note (lessons-testing-evidence: ctime does not show a rewrite there): this stamp uses mtime and size, not ctime.
+
+**Review round r1, 2026-12-12 (on de20c0e090). The in-window tests are stall-proof (F6, test-F4); the rebuild's forced re-read is narrowed for a broken file; the live pointer is qualified (live-F1). All ACs stay ticked.**
+
+- **Rebuild change (with TASK-34700's F1 fix).** A settings rebuild forces the bootstrap re-read only when there is a warm bootstrap cache to bypass. A broken file's cold cache re-reads unforced, so it keeps TASK-34700's failed-parse short cut and is not parsed again on every `load_settings`. Mutation `reload = False` still turns exactly the two inside-the-window cases red (`settings_stale: seen=['fixture', 'fixture']`, `inside=True`).
+- **Inside the window, proven (F6, test-F4).** At load 40 a stall over 1.0 s could let the bootstrap's own throttled check pass `settings_inside_the_window` and `atomic_replace_inside_the_window` silently, so they no longer guarded the rebuild's forced re-read. They now record `_CONFIG_EDIT_VERDICT` before the reads and assert it is the same object after; every throttled stat writes a new one. With the mutation and a simulated 1.1 s stall the case fails as `not_inside_the_window (inconclusive)` (it passed before); on the fix with the same stall it passes. The stat-count case (AC#5) measures inside a window proven the same way and retries a stalled attempt (TASK-34700's r1 note). Template placeholders are now bracketed, because `EDIT` also matched `_CONFIG_EDIT_VERDICT`.
+- **Live (live-F1).** The re-run setup ▸ Tools flow is not a discriminating check on 647f3e6484, because the wizard's per-step draft save reloads config. This task's settings route is proven by the subprocess cases at the shipped throttle, as the brief says. The live in-place edit that separates branch from base (Settings ▸ Splash Screen duration: branch 3.25, base 7.0) goes through `get_cli_setting` and is in TASK-34700's r1 note.
+- **Evidence classes (test-F1).** `test_reads_that_find_nothing_changed_do_no_more_file_io` and `test_an_in_app_save_is_not_read_back_as_an_external_edit` pass on dev as well. They are no-regression guards backed by mutation, not RED tests.
+- **Files:** `tldw_chatbook/config.py`, `Tests/test_config_external_edit_in_place.py`.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 ## Final Summary
 
