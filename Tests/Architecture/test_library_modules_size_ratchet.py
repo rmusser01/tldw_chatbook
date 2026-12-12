@@ -631,7 +631,12 @@ _BUDGETS: dict[str, int] = {
     # repaint instead of replacing it. The browse sync's one canvas call
     # says so (+5 lines) under a three-line comment: 11252 -> 11260
     # (+8, measured).
-    "tldw_chatbook/UI/Library_Modules/library_media_controller.py": 11260,
+    # 2026-12-11, TASK-34000.32 L-07 (owner decision: expand limits, don't
+    # contort code): forms name their focus target -- the four form
+    # handlers, both Saves and the focus capture/restore name where focus
+    # lands, through six new methods beside ``_restore_library_media_focus``
+    # (+179 lines, most of them docstrings): 11260 -> 11436 (measured).
+    "tldw_chatbook/UI/Library_Modules/library_media_controller.py": 11436,
     # 2026-09-08, wave-8 task 2 (notes controller PR, notes series 2/N):
     # born governed. 185 moved methods carrying 3,934 source lines of body,
     # plus the module docstring, imports, the constructor's 93 keyword-only

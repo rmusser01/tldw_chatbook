@@ -170,6 +170,20 @@ async def test_viewer_substate_escape_refreshes_the_footer_shortcut_set() -> Non
         assert screen._footer_shortcut_registration != substate_shortcuts, (
             "footer kept the edit sub-state's shortcut set after Escape"
         )
+        # TASK-34000.32 (L-07): Edit metadata now puts focus in Title, so
+        # this clean Escape removes the focused field and lands where an
+        # Escape from inside the form always has -- the list entry, whose
+        # footer adds the row-gated "s select" (planner ruling R1: Escape
+        # keeps today's landing; a follow-up owns it). Put focus back on More,
+        # where the plain set above was captured, so the Read press below
+        # compares like with like.
+        more = screen.query_one("#library-media-reader-more", Button)
+        more.focus()
+        for _ in range(10):
+            if screen.focused is more:
+                break
+            await pilot.pause(0.02)
+        assert screen.focused is more, screen.focused
         screen.query_one("#library-media-reader-select-read", Button).press()
         for _ in range(10):
             await pilot.pause(0.02)

@@ -112,7 +112,10 @@ _LIBRARY_SCREEN_PATH = _REPO_ROOT / "tldw_chatbook/UI/Screens/library_screen.py"
 #: 2026-12-03, TASK-43528: 89 -> 90, ``first_row_landing_owed`` beside
 #: ``filter_select_first`` (a page request's first-row landing the user's
 #: own input has not withdrawn; shim ``_library_media_first_row_landing_owed``).
-_EXPECTED_MEDIA_STATE_FIELD_COUNT = 90
+#: 2026-12-11, TASK-34000.32 L-07: 90 -> 91, ``form_focus_target`` beside
+#: ``saving_analysis`` (where the next focus restore lands after an
+#: authoring form opens or closes; shim ``_library_media_form_focus_target``).
+_EXPECTED_MEDIA_STATE_FIELD_COUNT = 91
 
 #: The 2 WIRING attributes the state PR deliberately left on
 #: ``LibraryScreen`` (the ``_conversation_reader_controller``/``_library_

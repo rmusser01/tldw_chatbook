@@ -298,6 +298,37 @@ class LibraryMediaLinkReceipt:
         return f"{prefix} {self.workspace_name} · staged in Console"
 
 
+@dataclass(frozen=True)
+class LibraryMediaFormFocusTarget:
+    """Where the next Media focus restore lands after a form opens or closes.
+
+    TASK-34000.32 (L-07). Opening, cancelling or saving an authoring form
+    rebuilds the Reader and removes the control that held focus, and the
+    generic restore then fell back to the first Items row -- where a typed
+    "i" opened Import. The restore lands this target instead.
+
+    It never outlives one synchronous viewer sync: set by
+    ``LibraryMediaController._sync_library_media_viewer_focusing``, captured
+    by that sync's rebuild, consumed by the rebuild's restore, and cleared
+    by the setter when no rebuild captured it.
+
+    Attributes:
+        item_id: The Reader item the form belongs to. A capture while the
+            Reader shows another item drops the target.
+        selector: The control to focus: the form's first field, or the
+            button that opened it.
+        captured: Set when a restore captured the target, so the setter
+            knows a rebuild now owns it.
+        fallback: What the capture would have returned without the target,
+            restored instead when the rebuild did not compose ``selector``.
+    """
+
+    item_id: str
+    selector: str
+    captured: bool = False
+    fallback: str | None = None
+
+
 @dataclass
 class LibraryMediaState:
     """Every field the Media subsystem exclusively owns."""
@@ -557,6 +588,10 @@ class LibraryMediaState:
     # token -- so after a reset, a newer save's guard is never cleared by
     # the older save finishing.
     saving_analysis: object | None = None
+    # TASK-34000.32 (L-07): see ``LibraryMediaFormFocusTarget``. Lives only
+    # inside one synchronous viewer sync (a form's open, Cancel, or the
+    # Save's closing sync) and until that sync's rebuild restores focus.
+    form_focus_target: LibraryMediaFormFocusTarget | None = None
 
     # task-28006: an LLM analysis generation is in flight for the open item.
     generating_analysis: bool = False

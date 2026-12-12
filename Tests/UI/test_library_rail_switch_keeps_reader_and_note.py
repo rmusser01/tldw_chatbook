@@ -633,6 +633,9 @@ def test_programmatic_media_restore_releases_only_its_failed_focus_marker():
         _library_pending_list_entry_focus = False
         _library_media_find_focus_pending = False
         _library_notes_programmatic_focus_target = None
+        # TASK-34000.32 (L-07): the restore first checks for a pending form
+        # focus target; none stands here, so the generic restore runs.
+        _media_state = SimpleNamespace(form_focus_target=None)
 
         def __init__(self, outcome):
             self.outcome = outcome

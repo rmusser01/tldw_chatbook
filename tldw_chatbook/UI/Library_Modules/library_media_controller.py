@@ -763,6 +763,7 @@ from .canvas_sync import (
 from .library_media_browse_controller import _retry_failure_reason
 from .library_media_trash_browse_controller import MediaTrashMutationClaim
 from .library_media_state import (
+    LibraryMediaFormFocusTarget,
     LibraryMediaLinkReceipt,
     LibraryMediaState,
     media_state_shim_attr,
@@ -805,6 +806,13 @@ def _media_row_by_id(rows: Iterable[Widget], media_id: str) -> Widget | None:
         if str(getattr(row, "media_id", "") or "") == media_id:
             return row
     return None
+
+
+#: TASK-34000.32 (L-07): the field each Reader authoring form opens into.
+_MEDIA_FORM_FIRST_FIELD: dict[str, str] = {
+    "analysis": "#library-media-analysis-edit-text",
+    "edit": "#library-media-edit-title",
+}
 
 
 # TASK-41757 (owner ruling 2026-11-22: "the screen implements protocols"):
@@ -4061,7 +4069,7 @@ class LibraryMediaController:
         # mount-time ``Changed`` (Textual may deliver one) is a no-op and
         # ``media_edit_form_dirty`` reads clean until the user types.
         self._library_media_edit_draft = dict(self._library_media_editor_baseline()[0])
-        self._sync_library_media_viewer_or_recompose()
+        self._sync_library_media_viewer_focusing(_MEDIA_FORM_FIRST_FIELD["edit"])
 
     @on(Button.Pressed, "#library-media-edit-cancel")
     def handle_library_media_edit_cancel(self, event: Button.Pressed) -> None:
@@ -4077,7 +4085,7 @@ class LibraryMediaController:
         event.stop()
         self._library_media_editing = False
         self._library_media_edit_draft = None
-        self._sync_library_media_viewer_or_recompose()
+        self._sync_library_media_viewer_focusing(self._library_media_form_opener("edit"))
 
     def _patch_local_media_record(
         self,
@@ -5003,12 +5011,19 @@ class LibraryMediaController:
         viewer-content``, the Find input, a toolbar button, ...) or ``None``
         when nothing focusable-with-an-id owns focus. A pane GRIP is never
         captured, so the restore below can never put focus back on one.
+
+        TASK-34000.32 (L-07): a pending form target wins; see
+        ``_library_media_form_focus_selector``.
         """
         focused = self.focused
         widget_id = getattr(focused, "id", None)
-        if not widget_id or focused.has_class(LIBRARY_ADAPTIVE_READER_GRIP_CLASS):
-            return None
-        return f"#{widget_id}"
+        identity = (
+            None
+            if not widget_id or focused.has_class(LIBRARY_ADAPTIVE_READER_GRIP_CLASS)
+            else f"#{widget_id}"
+        )
+        named = self._library_media_form_focus_selector(identity)
+        return named if named is not None else identity
 
     def _restore_library_media_focus(self, previous: str | None) -> None:
         """Put focus back where a media recompose found it (task-31567 AC#1).
@@ -5047,14 +5062,163 @@ class LibraryMediaController:
         path -- the fallback after CLEARING the follow-up it had queued --
         and left focus at ``None``.
 
+        TASK-34000.32 (L-07): a captured form target
+        (``LibraryMediaFormFocusTarget``) is landed by
+        ``_land_library_media_form_focus`` instead, so it is not lost to
+        the "focus is not a grip" early return below.
+
         Args:
             previous: Identity captured by
                 ``_capture_library_media_focus_identity`` before the
                 recompose, or ``None`` to leave focus alone.
         """
+        pending = self._media_state.form_focus_target
+        if (
+            pending is not None
+            and pending.captured
+            and previous == pending.selector
+        ):
+            self._media_state.form_focus_target = None
+            self._land_library_media_form_focus(
+                pending.selector, fallback=pending.fallback
+            )
+            return None
         from .canvas_sync import _restore_library_media_focus
 
         return _restore_library_media_focus(self, previous, globals())
+
+    def _library_media_form_opener(self, kind: Literal["analysis", "edit"]) -> str:
+        """The control that opened ``kind``'s form (TASK-34000.32 L-07, AC#2).
+
+        "Edit metadata" lives in the More strip; when the strip is closed
+        at close time, More itself is the way back to it.
+        """
+        if kind == "analysis":
+            return "#library-media-analysis-edit"
+        if self._media_state.reader_session.more_open:
+            return "#library-media-edit"
+        return "#library-media-reader-more"
+
+    def _library_media_form_focus_selector(self, fallback: str | None) -> str | None:
+        """The pending form target a capture should return, marked captured.
+
+        A target for another item (the Reader moved on) is dropped.
+
+        Args:
+            fallback: What the capture would return without the target;
+                restored instead if the rebuild does not compose it.
+        """
+        pending = self._media_state.form_focus_target
+        if pending is None:
+            return None
+        if pending.item_id != (self._media_state.reader_session.loaded_id or ""):
+            self._media_state.form_focus_target = None
+            return None
+        self._media_state.form_focus_target = dataclasses.replace(
+            pending, captured=True, fallback=fallback
+        )
+        return pending.selector
+
+    def _sync_library_media_viewer_focusing(self, selector: str) -> None:
+        """Sync the viewer and land focus on ``selector`` (TASK-34000.32 L-07).
+
+        A form's open, Cancel or Save removes the control that held focus;
+        the sync's own restore would land the first Items row, where typed
+        letters ran list commands. The named target is captured by that
+        restore and landed directly, so focus never passes through a row.
+        If no rebuild captured it, it is cleared here: nothing would land
+        it, and it must never wait for an unrelated later restore.
+
+        Args:
+            selector: The form's first field, or the button that opened it.
+        """
+        self._media_state.form_focus_target = LibraryMediaFormFocusTarget(
+            item_id=self._media_state.reader_session.loaded_id or "",
+            selector=selector,
+        )
+        try:
+            self._sync_library_media_viewer_or_recompose()
+        finally:
+            pending = self._media_state.form_focus_target
+            if pending is not None and not pending.captured:
+                self._media_state.form_focus_target = None
+
+    def _library_media_form_holds_focus(self) -> bool:
+        """Whether focus is still the form's: inside the Reader, on a parked
+        pane grip, or nowhere -- not a control the user moved to."""
+        focused = self.focused
+        if focused is None or not focused.is_attached:
+            return True
+        if focused.has_class(LIBRARY_ADAPTIVE_READER_GRIP_CLASS):
+            return True
+        viewer = self._mounted_library_media_viewer()
+        return viewer is not None and viewer in focused.ancestors_with_self
+
+    def _return_library_media_form_focus_after_save(
+        self, kind: Literal["analysis", "edit"], item_id: str
+    ) -> None:
+        """After a Save's re-fetch, rebuild on the saved detail and land the opener.
+
+        TASK-34000.32 (L-07, AC#2; pre-flight P3). The re-fetch's own
+        rebuild is deferred (``call_next``) and would land the first Items
+        row. This synchronous sync IS that rebuild: the deferred one then
+        finds the detail already composed and skips (task-15458's identity
+        guard), so no target outlives this call. Skipped when the user
+        moved focus while the write ran, or the Reader moved to another
+        item or left the viewer meanwhile.
+        """
+        session = self._media_state.reader_session
+        if (
+            self._library_selected_row_id != LIBRARY_ROW_BROWSE_MEDIA
+            or self._media_state.view != "viewer"
+            or (session.loaded_id or "") != item_id
+            or not isinstance(self._media_state.detail, Mapping)
+            or not self._library_media_form_holds_focus()
+        ):
+            return
+        self._sync_library_media_viewer_focusing(self._library_media_form_opener(kind))
+
+    def _land_library_media_form_focus(
+        self, selector: str, *, fallback: str | None
+    ) -> None:
+        """Focus a form's named target after the Reader rebuild (L-07).
+
+        The press (or Save) that asked for it is the user's last input, so
+        the target wins over wherever Textual parked focus when the rebuild
+        removed the control. The two one-shot channels (an armed list
+        entry, the Find token) still win. A target the rebuild did not
+        compose falls back to the generic restore of what the capture
+        would otherwise have returned.
+
+        Args:
+            selector: The control to focus.
+            fallback: The identity the generic restore lands instead.
+        """
+        if (
+            self._library_pending_list_entry_focus
+            or self._library_media_find_focus_pending
+        ):
+            return
+        try:
+            target = self.query_one(selector, Widget)
+        except (NoMatches, QueryError):
+            target = None
+        if target is None or not target.focusable:
+            from .canvas_sync import _restore_library_media_focus
+
+            _restore_library_media_focus(self, fallback, globals())
+            return
+        if target is self.focused:
+            return
+        self._library_notes_programmatic_focus_target = target
+        try:
+            self.set_focus(target)
+        finally:
+            if (
+                self.focused is not target
+                and self._library_notes_programmatic_focus_target is target
+            ):
+                self._library_notes_programmatic_focus_target = None
 
     def _land_library_media_emptied_page(self) -> None:
         """Land focus a Reader reset stranded on the emptied page (TASK-40293).
@@ -5415,7 +5579,7 @@ class LibraryMediaController:
         # TASK-34000.22: seeded from the displayed analysis -- see the
         # metadata twin in ``handle_library_media_edit``.
         self._library_media_analysis_draft = self._library_media_editor_baseline()[1]
-        self._sync_library_media_viewer_or_recompose()
+        self._sync_library_media_viewer_focusing(_MEDIA_FORM_FIRST_FIELD["analysis"])
 
     @on(Button.Pressed, "#library-media-analysis-cancel")
     def handle_library_media_analysis_cancel(self, event: Button.Pressed) -> None:
@@ -5432,7 +5596,9 @@ class LibraryMediaController:
         self._library_media_editing_analysis = False
         self._library_media_saving_analysis = None  # see the field (N-6)
         self._library_media_analysis_draft = None
-        self._sync_library_media_viewer_or_recompose()
+        self._sync_library_media_viewer_focusing(
+            self._library_media_form_opener("analysis")
+        )
 
     @on(Button.Pressed, "#library-media-analysis-save")
     def handle_library_media_analysis_save(self, event: Button.Pressed) -> None:
@@ -5600,6 +5766,8 @@ class LibraryMediaController:
         Pattern D) that an authoring form holding unsaved text refuses it,
         out loud, like every other exit from that form.
         """
+        # TASK-34000.32 (L-07): no form focus target survives the Reader.
+        self._media_state.form_focus_target = None
         if self._library_media_editor_dirty():
             self._notify_media_editor_dirty_veto()
             return
@@ -6483,6 +6651,8 @@ class LibraryMediaController:
         are dropped, so the viewer repaints "Select a media item to read it
         here." and the canvas returns to its list view.
         """
+        # TASK-34000.32 (L-07): no form focus target survives the Reader.
+        self._media_state.form_focus_target = None
         session = self._media_state.reader_session
         self._media_state.reader_session = LibraryMediaReaderSessionState(
             request_generation=session.request_generation + 1,
@@ -7216,7 +7386,11 @@ class LibraryMediaController:
             # TASK-34000.22: the form closes on every outcome (the re-fetch
             # shows what is saved), so the draft goes with it.
             self._media_state.edit_draft = None
+            # TASK-34000.32 (L-07, AC#2): the item the form belongs to,
+            # read before the re-fetch can move the Reader.
+            item_id = self._media_state.reader_session.loaded_id or ""
             await self._refresh_library_media_detail(media_id)
+            self._return_library_media_form_focus_after_save("edit", item_id)
         finally:
             self._complete_library_media_mutation(
                 committed=committed,
@@ -8877,16 +9051,21 @@ class LibraryMediaController:
             # Outside the try above on purpose: this is a READ, and a read
             # that fails must not be reported as a failed save.
             await self._reproject_library_media_analysis_row(media_id)
+        item_id = ""
         if viewer_owned:
             self._media_state.editing_analysis = False
             # TASK-34000.22: the Reader's form closes on every outcome.
             self._media_state.analysis_draft = None
+            # TASK-34000.32 (L-07, AC#2): see the metadata twin.
+            item_id = self._media_state.reader_session.loaded_id or ""
         if viewer_owned or media_id == self._media_state.selected_media_id:
             # A bulk item nobody is reading needs no detail re-fetch (that
             # call pulls the whole document and then discards it for any id
             # that is not the open selection); the OPEN item still refreshes
             # so the Reader never shows a stale analysis.
             await self._refresh_library_media_detail(media_id)
+        if viewer_owned:
+            self._return_library_media_form_focus_after_save("analysis", item_id)
         return saved
 
     async def _reproject_library_media_analysis_row(self, media_id: str) -> None:
