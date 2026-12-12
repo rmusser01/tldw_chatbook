@@ -102,12 +102,20 @@ def test_console_agent_reads_then_updates_configured_workspace_note(
     before = f"# Project Notes\n\n{SEED_LINE}\n"
     note.write_text(before, encoding="utf-8")
 
+    # 180fefc29d confined file tools to the chat's selected folder (else its
+    # scratch): `[console] workspace_root` no longer roots them, as
+    # Tests/Chat/test_console_local_review_hook.py's
+    # test_default_chat_local_provider_uses_scratch_not_config_or_cwd pins.
+    # The config keeps a decoy root to prove it stays unused; the run selects
+    # the workspace as its project root, as a real run's project selection does.
+    decoy = tmp_path / "configured-decoy"
+    decoy.mkdir()
     config_path = tmp_path / "profile" / "config.toml"
     config_path.parent.mkdir()
     config_path.write_text(
         "[console]\n"
         "local_tools_enabled = true\n"
-        f"workspace_root = {json.dumps(str(workspace))}\n",
+        f"workspace_root = {json.dumps(str(decoy))}\n",
         encoding="utf-8",
     )
     # TASK-45911: a bare TLDW_CONFIG_PATH setenv fails the config admission
@@ -121,14 +129,17 @@ def test_console_agent_reads_then_updates_configured_workspace_note(
     config_module.load_cli_config_and_ensure_existence(force_reload=True)
     settings = config_module.load_settings(force_reload=True)
     assert settings["console"]["local_tools_enabled"] is True
-    assert settings["console"]["workspace_root"] == str(workspace)
+    assert settings["console"]["workspace_root"] == str(decoy)
 
     permission_path = tmp_path / "profile" / "mcp_permissions.json"
     service = ScratchPermissionService(permission_path)
     controller = _controller_with(service)
-    local_provider, review_hook = controller._compose_local_provider()
+    local_provider, review_hook = controller._compose_local_provider(
+        project_root=workspace
+    )
     assert local_provider is not None
     assert local_provider._root == workspace.resolve()
+    assert local_provider._root != decoy.resolve()
     assert review_hook is not None
 
     for tool_name in ("fs_read", "fs_edit"):
@@ -220,7 +231,8 @@ def test_console_agent_reads_then_updates_configured_workspace_note(
     assert service.decisions == []
 
     config_payload = tomllib.loads(config_path.read_text(encoding="utf-8"))
-    assert config_payload["console"]["workspace_root"] == str(workspace)
+    assert config_payload["console"]["workspace_root"] == str(decoy)
+    assert list(decoy.iterdir()) == []
     assert permission_path.exists()
     permission_payload = json.loads(permission_path.read_text(encoding="utf-8"))
     permission_profile = permission_payload["profiles"]["default"]
