@@ -95,7 +95,7 @@ async def _open_screen(controller: AsyncMock):
     app = _build_test_app()
     host = DestinationHarness(app, "watchlists_collections")
     async with host.run_test(size=(180, 50)) as pilot:
-        await pilot.pause(0.1)
+        await pilot.pause()
         screen = host.screen_stack[-1]
         assert isinstance(screen, WatchlistsCollectionsScreen)
         # Let the mount-time workers (items, snapshot, tree, overview) finish
@@ -804,6 +804,43 @@ async def test_query_pin_merges_displaced_row_with_service_continuation(reason):
         assert controller.list_reader_items_page.await_count == 1
 
 
+@pytest.mark.bootstrap_profile
+@pytest.mark.asyncio
+async def test_early_undo_targets_pending_search_instead_of_previous_batch():
+    controller = AsyncMock()
+    controller.list_reader_items_page.return_value = _page(
+        [21], high_water=21, snapshot_count=1
+    )
+    started, release = asyncio.Event(), asyncio.Event()
+
+    async def delayed_mark(**kwargs):
+        started.set()
+        await release.wait()
+        return [21]
+
+    controller.mark_all_read.side_effect = delayed_mark
+    controller.restore_items_new.return_value = 1
+    async with _open_screen(controller) as (screen, pilot):
+        screen._items_search_query = "ice"
+        assert await screen._replace_items_snapshot(reason="search")
+        screen._last_mark_all_read_batch = [1, 2, 3]
+        screen.action_mark_all_read()
+        await _wait_until(pilot, started.is_set)
+        screen.action_undo_mark_all_read()
+        controller.restore_items_new.assert_not_awaited()
+        release.set()
+        await _wait_until(pilot, lambda: screen._reader_batch_state is None)
+        controller.mark_all_read.assert_awaited_once_with(
+            runtime_backend="local", snapshot_max_item_id=21, search="ice"
+        )
+        controller.restore_items_new.assert_awaited_once_with(
+            runtime_backend="local", item_ids=[21]
+        )
+        assert not screen._last_mark_all_read_batch
+        assert "Restored 1" in screen._reader_batch_receipt
+
+
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_mark_all_read_rebuilds_multi_page_unread_snapshot():
     controller = AsyncMock()
@@ -833,6 +870,7 @@ async def test_mark_all_read_rebuilds_multi_page_unread_snapshot():
         assert await screen._load_next_items_page() is False
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_mark_all_read_closes_uncached_tail_when_rebuild_fails():
     controller = AsyncMock()
@@ -1489,7 +1527,7 @@ async def test_pending_scope_only_newest_request_can_publish():
                     TreeScope(kind="source", source_id=9, parent_context=parent)
                 )
             )
-            await _wait_until(pilot, lambda: parent in calls)
+            await _wait_until(pilot, lambda parent=parent: parent in calls)
 
         assert screen._pending_tree_scope == TreeScope(
             kind="source", source_id=9, parent_context="unread"
@@ -1518,3 +1556,43 @@ async def test_pending_scope_only_newest_request_can_publish():
         )
         assert [row["item_id"] for row in screen._loaded_items] == [9]
         assert screen._items_snapshot_count == 9
+
+
+@pytest.mark.asyncio
+async def test_arrival_date_commits_only_valid_submitted_receipt_boundaries():
+    controller = AsyncMock()
+    controller.list_reader_items_page.return_value = _page(
+        [1], high_water=1, snapshot_count=1
+    )
+    async with _open_screen(controller) as (screen, pilot):
+        screen.query_one("#items-status-select").value = "arrivals"
+        await _wait_until(
+            pilot,
+            lambda: screen._items_status_filter == "arrivals"
+            and not screen._items_page_loading,
+        )
+        field = screen.query_one("#items-arrived-since")
+        field.focus()
+        field.value = "2025-02-30"
+        await pilot.press("enter")
+        assert screen._arrival_floor is None
+        field.value = "2025-02-28"
+        await pilot.press("enter")
+        await _wait_until(
+            pilot, lambda: screen._arrival_floor and not screen._items_page_loading
+        )
+        assert (
+            screen._items_snapshot.query.as_kwargs()["arrived_since"]
+            == "2025-02-28T00:00:00+00:00"
+        )
+        assert "2025-02-28" in str(screen.query_one("#items-arrival-label").renderable)
+        field.focus()
+        await pilot.press("enter")
+        await _wait_until(
+            pilot,
+            lambda: screen._arrival_floor is None and not screen._items_page_loading,
+        )
+        assert (
+            screen._items_snapshot.query.as_kwargs()["arrived_since"]
+            != "2025-02-28T00:00:00+00:00"
+        )

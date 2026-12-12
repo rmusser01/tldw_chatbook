@@ -267,7 +267,7 @@ async def test_article_empty_state_explains_which_emptiness_it_is():
 
         pane.status_filter = "unread"
         await pilot.pause()
-        assert "caught up" in (_empty_state_text(pane) or "")
+        assert "No unread articles on this page" in (_empty_state_text(pane) or "")
         assert _visible_rows(pane) == []
 
         pane.status_filter = "all"

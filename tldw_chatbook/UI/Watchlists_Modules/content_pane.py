@@ -289,6 +289,14 @@ class OpenInBrowserRequested(Message):
         super().__init__()
 
 
+class _ReaderScroll(VerticalScroll):
+    """Focus the replacement article body once hydration has mounted it."""
+
+    def on_mount(self) -> None:
+        if self.screen.has_class("wl-show-content"):
+            self.focus()
+
+
 class ContentPane(RecomposeCaptureGuard, Vertical):
     """Hosts the reader for the currently selected item.
 
@@ -339,7 +347,10 @@ class ContentPane(RecomposeCaptureGuard, Vertical):
             fixed `#content-footer` action strip.
         """
         if self.item is None:
-            yield Static("Select a feed to display it here.", id="content-empty")
+            yield Static(
+                "Choose an article to read. Opening it marks it read.",
+                id="content-empty",
+            )
             return
         # Task 5: the reader marks an item read on open (see the screen's
         # `_mark_item_read_on_open`); this button is the deliberate way
@@ -378,7 +389,19 @@ class ContentPane(RecomposeCaptureGuard, Vertical):
                 tooltip="Open this item in your browser (keyboard: o).",
                 compact=True,
             )
-        with VerticalScroll(id="content-body-scroll"):
+            yield Button(
+                "Save note",
+                id="content-save-note",
+                compact=True,
+                tooltip="Preview an excerpt to save as a new local Library note.",
+            )
+            yield Button(
+                "Console",
+                id="content-stage-article",
+                compact=True,
+                tooltip="Preview an excerpt to stage in Console without sending.",
+            )
+        with _ReaderScroll(id="content-body-scroll"):
             yield Static(render_for(self.item), id="content-body")
         # TASK-3072 plan task 9: the position footer. "N of M" is seeded and
         # pushed by the screen (`position` above -- the pane holds no list

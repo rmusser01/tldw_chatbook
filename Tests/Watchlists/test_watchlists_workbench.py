@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import inspect
-from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -180,7 +179,7 @@ def _assert_real_bundle_geometry(
     assert all(body.content_region.contains_region(child.region) for child in children)
     assert all(
         left.region.right <= right.region.x
-        for left, right in zip(children, children[1:])
+        for left, right in zip(children, children[1:], strict=False)
     )
 
     grips = list(body.query(WatchlistsPaneGrip))
@@ -1035,7 +1034,7 @@ async def test_reader_empty_state_uses_the_approved_copy() -> None:
     async with app.run_test():
         empty = app.query_one("#content-empty", Static)
 
-        assert str(empty.renderable) == "Select a feed to display it here."
+        assert str(empty.renderable) == "Choose an article to read. Opening it marks it read."
 
 
 @pytest.mark.asyncio

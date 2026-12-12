@@ -22,7 +22,7 @@ SECTIONS: tuple[tuple[str, str], ...] = (
     ("runs", "Runs"),
     ("rules", "Rules"),
     ("notifications", "Notifications"),
-    ("artifacts", "Artifacts"),
+    ("artifacts", "Briefings"),
     ("overview", "Overview"),
 )
 
@@ -46,7 +46,10 @@ class WatchlistsTabStrip(Horizontal):
         self.styles.min_height = 1
 
     def compose(self) -> ComposeResult:
-        for section_id, label in SECTIONS:
+        activity = {"runs", "rules", "notifications", "overview"}
+        labels = dict(SECTIONS)
+        for section_id in ("items", "sources", "activity", "artifacts"):
+            label = "Activity" if section_id == "activity" else labels[section_id]
             tab = Button(
                 label,
                 id=f"wl-tab-{section_id}",
@@ -54,7 +57,9 @@ class WatchlistsTabStrip(Horizontal):
                 tooltip=f"Open the {label} section",
             )
             tab.add_class("watchlists-tab")
-            if section_id == self.active_section:
+            if section_id == self.active_section or (
+                section_id == "activity" and self.active_section in activity
+            ):
                 tab.add_class("is-active")
             yield tab
 
@@ -64,4 +69,31 @@ class WatchlistsTabStrip(Horizontal):
         if not button_id.startswith(prefix):
             return
         event.stop()
-        self.post_message(SectionSelected(button_id[len(prefix) :]))
+        target = button_id[len(prefix) :]
+        self.post_message(SectionSelected("runs" if target == "activity" else target))
+
+
+class ActivityTabs(Horizontal):
+    """Keep operational drill-downs together without crowding the reader."""
+
+    def __init__(self, section: str) -> None:
+        super().__init__(id="wl-activity-tabs", classes="watchlists-tab-strip h-1")
+        self.section = section
+
+    def compose(self) -> ComposeResult:
+        for key, label in SECTIONS:
+            if key in {"runs", "rules", "notifications", "overview"}:
+                yield Button(
+                    label,
+                    compact=True,
+                    id=f"wl-tab-{key}",
+                    classes="watchlists-tab"
+                    + (" is-active" if key == self.section else ""),
+                    tooltip=f"Open the {label} section",
+                )
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        event.stop()
+        self.post_message(
+            SectionSelected((event.button.id or "").removeprefix("wl-tab-"))
+        )

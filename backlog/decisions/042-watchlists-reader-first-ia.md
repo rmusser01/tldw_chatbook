@@ -138,3 +138,8 @@ disturbing the ops surfaces built in the rebuild.
 - Phase 1 plan: `Docs/superpowers/plans/2026-08-05-watchlists-reader-first-phase-1-reading-loop.md`
 - Amends: `backlog/decisions/018-watchlists-tui-screen.md`
 - Keybinding conventions: `backlog/decisions/299-tui-keybinding-and-footer-hint-conventions.md`
+
+
+## 2026-12-11 amendment
+
+[ADR-402](402-watchlists-goal-navigation-and-safety.md) supersedes the permanent-reader layout on narrow terminals and groups the operational tabs under Activity. Existing numeric routes and content ownership remain intact.

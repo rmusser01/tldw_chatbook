@@ -601,6 +601,15 @@ class InspectorPane(RecomposeCaptureGuard, Vertical):
 
         with Vertical(id="inspector-actions"):
             if deepest.kind == "source":
+                if deepest.entity and "last_successful_check" in deepest.entity:
+                    from .humane_time import humane_timestamp
+
+                    last = deepest.entity.get("last_successful_check")
+                    when = humane_timestamp(last) if last else "none recorded"
+                    yield Static(
+                        Text(f"Last successful check · {when}"),
+                        id="inspector-last-success",
+                    )
                 yield Button(
                     "Preview", id="inspector-preview-button", variant="primary"
                 )
@@ -668,10 +677,8 @@ class InspectorPane(RecomposeCaptureGuard, Vertical):
                             "itself is not changed or copied."
                         ),
                     )
-                yield Button("Stage in Console", id="inspector-stage-console-button")
                 yield Button("Delete", id="inspector-delete-button", variant="error")
             elif deepest.kind == "run":
-                yield Button("Stage in Console", id="inspector-stage-console-button")
                 yield Button("Delete", id="inspector-delete-button", variant="error")
             elif deepest.kind == "item":
                 # No "Mark reviewed" button here (Task 5 fix round 1,
@@ -683,7 +690,14 @@ class InspectorPane(RecomposeCaptureGuard, Vertical):
                 # ever reachable on an item already at that status, i.e.
                 # dead in practice. Ingest/Ignore are unrelated deliberate
                 # actions and are unaffected.
-                yield Button("Ingest", id="inspector-ingest-button", variant="primary")
+                yield Button(
+                    "Mark as ingested",
+                    id="inspector-ingest-button",
+                    tooltip="Update Watchlists status only. No Library copy is created.",
+                )
+                yield Static(
+                    "Status only · No Library copy", classes="watchlists-hint-line"
+                )
                 yield Button("Ignore", id="inspector-ignore-button", variant="error")
                 yield self._queue_briefing_button(entity)
                 if str(entity.get("content_kind") or "") == CONTENT_KIND_CHANGE:

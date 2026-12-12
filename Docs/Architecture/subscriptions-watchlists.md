@@ -98,3 +98,7 @@ ADR-018 (`018-watchlists-tui-screen.md`, superseded in IA by 042), ADR-019 (`019
 3. `subscription_stats`/`get_subscription_health` have no readers; the Runs pane reads `local_watchlist_runs`.
 4. Failure recording deliberately avoids double-counting `consecutive_failures` when a run row already exists.
 5. Shadow mode ignores cadence — leaving it enabled silently disables real checking.
+
+## Watchlists task navigation and reader safety (ADR-402)
+
+Read, Sources, Activity and Briefings retain the numeric section IDs. Activity groups Runs, Rules, Notifications and Overview. Compact Read keeps list and article mounted and moves focus to the visible region. A reader write uses the committed query and upper item ID. An early undo belongs to the accepted batch. Ignored-item recovery is a separate guarded transition. Arrivals filters by receipt time with a 30-day default and an optional session-local UTC date. Article transfers create bounded plain-text excerpts through the local Notes service or the reviewed Console handoff. Mark as ingested only changes status. See [ADR-402](../../backlog/decisions/402-watchlists-goal-navigation-and-safety.md) and the [validation record](../UAT/2026-12-11-watchlists-agent-validation.md).

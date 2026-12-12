@@ -291,8 +291,11 @@ class BulkSourcesModal(ModalScreen[None]):
         self._batch_posted = False
         self._continue_posted = False
         self._render_rows(rows)
+        outcomes = [row.outcome for row in rows]
         self._show_status(
-            f"{len(successful)} source(s) are ready. Choose how to continue."
+            f"Created {outcomes.count('Created')} · Existing {outcomes.count('Existing')} · "
+            f"Invalid {outcomes.count('Invalid')} · {len(successful)} unique sources ready. "
+            "Created sources stay saved if you return to the draft."
         )
         self.query_one("#bulk-sources-actions").display = False
         self.query_one("#bulk-sources-decisions").display = True

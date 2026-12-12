@@ -1,0 +1,35 @@
+---
+id: TASK-46172
+title: Watchlists release usability
+status: In Progress
+assignee: [Codex]
+created_date: '2026-12-11'
+labels: [watchlists, ux]
+dependencies: []
+---
+
+## Description
+
+Implement the December Watchlists UX review and evaluate the result with LLM agents.
+
+## Acceptance Criteria
+
+- [ ] Address WL01–18 with targeted evidence and documented limitations.
+- [x] Preserve existing numeric routes and durable ownership boundaries.
+- [x] Record independent agent validation separately from human research.
+
+## Implementation Plan
+
+ADR required: yes
+ADR path: backlog/decisions/402-watchlists-goal-navigation-and-safety.md
+Reason: Reader layout, scope and cross-view interaction contracts change.
+
+1. Trace the assigned review scenarios against the existing implementation and tests.
+2. Implement the corresponding section D recommendations within ADR-402.
+3. Exercise affected paths using isolated targeted tests and agent walkthroughs, then record evidence and remaining limits.
+
+## Implementation Notes
+
+The four workstreams implement [ADR-402](../decisions/402-watchlists-goal-navigation-and-safety.md) in the Watchlists destination, panes, scoped local queries and scheduled briefing receipts. See the [validation report](../../Docs/UAT/2026-12-11-watchlists-agent-validation.md) for three agent walkthroughs, Pilot captures, the large SQLite undo exercise and outstanding release gates. The 18 review entries have corresponding work and evidence gaps. Native accessibility and live service checks remain open.
+
+[Draft PR 4148](https://github.com/rmusser01/tldw_chatbook/pull/4148) targets dev. The follow-up covers exact Library retrieval, confirmation-bound Console staging, scheduled notification and kept-copy retention, page continuation and ignored recovery. Keep the release gates open until native accessibility and live service behavior are verified.

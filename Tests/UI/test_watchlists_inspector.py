@@ -132,7 +132,7 @@ async def test_selecting_source_updates_inspector_actions():
         inspector = screen.query_one("#watchlists-entity-inspector", InspectorPane)
         assert inspector.query_one("#inspector-preview-button", Button)
         assert inspector.query_one("#inspector-check-now-button", Button)
-        assert inspector.query_one("#inspector-stage-console-button", Button)
+        assert not inspector.query("#inspector-stage-console-button")
         assert inspector.query_one("#inspector-delete-button", Button)
 
 
@@ -207,7 +207,7 @@ async def test_selecting_run_updates_inspector_actions():
         inspector = screen.query_one("#watchlists-entity-inspector", InspectorPane)
         assert not inspector.query("#inspector-preview-button")
         assert not inspector.query("#inspector-check-now-button")
-        assert inspector.query_one("#inspector-stage-console-button", Button)
+        assert not inspector.query("#inspector-stage-console-button")
         assert inspector.query_one("#inspector-delete-button", Button)
 
 
@@ -1016,7 +1016,6 @@ async def test_the_editor_fits_on_screen_with_the_source_actions(selectors, size
             "#inspector-save-selectors-button",
             "#inspector-preview-button",
             "#inspector-check-now-button",
-            "#inspector-stage-console-button",
             "#inspector-delete-button",
         ):
             control = inspector.query_one(control_id)

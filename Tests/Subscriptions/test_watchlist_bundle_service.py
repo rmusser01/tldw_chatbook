@@ -19,6 +19,23 @@ def service(db):
     return WatchlistBundleService(db)
 
 
+def test_deletion_impact_distinguishes_memberships_from_working_results(service, db):
+    source_id = db.add_subscription(
+        name="Desk", type="rss", source="https://desk.invalid/rss", auto_pause_threshold=3
+    )
+    first = service.create("Morning")["id"]
+    second = service.create("Evening")["id"]
+    for group in (first, second):
+        service.add_source(group, source_id)
+    with db.transaction() as conn:
+        conn.execute("INSERT INTO briefings (watchlist_id) VALUES (?)", (first,))
+    assert "Memberships: 2" in service.deletion_impact(kind="source", row_id=source_id)
+    assert "Working briefings: 1" in service.deletion_impact(kind="watchlist", row_id=first)
+    service.delete(first)
+    assert db.get_subscription(source_id)["name"] == "Desk"
+    assert "Memberships: 1" in service.deletion_impact(kind="source", row_id=source_id)
+
+
 def test_create_and_list(service):
     created = service.create("Morning AI Brief", tags=["ai", "daily"])
     assert created["name"] == "Morning AI Brief"
