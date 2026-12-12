@@ -343,10 +343,18 @@ def _entry_with_refused_listing(refusals: int) -> subprocess.Popen:
     package's folder through ``posix.listdir`` and keeps a refused listing as an
     empty one, so a helper whose first listing of ``tldw_chatbook/DB`` is
     refused cannot find its own serving loop. ``-1`` refuses every listing.
+
+    The child also refuses ``tempfile``, as the read-helper import test does,
+    so the retry path is held to the helper's minimal import closure.
     """
     database_package = str(_entry().parent)
     code = f"""
-import os, posix, runpy
+import os, posix, runpy, sys
+class RefuseTempfile:
+    def find_spec(self, fullname, path=None, target=None):
+        if fullname == "tempfile":
+            raise ImportError("helper loaded tempfile")
+sys.meta_path.insert(0, RefuseTempfile())
 real_listdir = posix.listdir
 left = [{refusals}]
 def listdir(path=".", *rest):
@@ -370,16 +378,19 @@ runpy.run_path({str(_entry())!r}, run_name="__main__")
 
 
 def _close_reply(child: subprocess.Popen) -> dict[str, object] | None:
+    """Send ``close`` and read the one reply; always reap the child."""
     codec = importlib.import_module("tldw_chatbook.DB.private_sqlite_protocol")
     try:
-        child.stdin.write(codec.encode_frame({"version": 1, "operation": "close"}))
-        child.stdin.flush()
-    except BrokenPipeError:
-        return None
-    try:
+        try:
+            child.stdin.write(codec.encode_frame({"version": 1, "operation": "close"}))
+        except BrokenPipeError:
+            return None
         return codec.read_frame(child.stdout)
     finally:
-        child.stdin.close()
+        try:
+            child.stdin.close()
+        except BrokenPipeError:
+            pass
         try:
             child.wait(timeout=10)
         finally:

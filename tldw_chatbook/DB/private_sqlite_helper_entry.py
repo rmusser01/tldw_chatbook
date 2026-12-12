@@ -53,7 +53,6 @@ if __name__ == "__main__":
         raise SystemExit(1) from None
 
 # Imported only after the inherited-descriptor close above.
-import importlib
 import time
 from pathlib import Path
 from types import ModuleType
@@ -72,12 +71,18 @@ def _import_run():
     Each failed attempt drops those cached listings and waits a little longer
     before the next. The helper has not read its request yet, and the parent's
     budget bounds the whole wait; the last attempt's failure propagates.
+
+    The listings go by clearing ``sys.path_importer_cache``, which imports
+    nothing. ``importlib.invalidate_caches()`` would load ``importlib.metadata``
+    and with it ``tempfile`` and about a hundred other modules this helper
+    must not load, and an import failing inside this handler would end the
+    retries early.
     """
     for pause in _IMPORT_RETRY_PAUSES:
         try:
             from tldw_chatbook.DB.private_sqlite_helper import run
         except (ImportError, OSError):
-            importlib.invalidate_caches()
+            sys.path_importer_cache.clear()
             time.sleep(pause)
         else:
             return run
