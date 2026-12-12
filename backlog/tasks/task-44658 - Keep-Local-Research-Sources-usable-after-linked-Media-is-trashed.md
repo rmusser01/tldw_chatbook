@@ -1,11 +1,11 @@
 ---
 id: TASK-44658
 title: Keep Local Research Sources usable after linked Media is trashed
-status: In Progress
+status: Done
 assignee:
   - '@codex'
 created_date: '2026-12-02 23:01'
-updated_date: '2026-12-03 05:04'
+updated_date: '2026-12-12 23:52'
 labels:
   - code-audit
   - research
@@ -42,9 +42,9 @@ TASK-21508 covers initial association and readiness. Searched for Local Research
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 A missing or trashed association has a typed unavailable state and stays visible with the appropriate recovery actions.
-- [ ] #2 Healthy rows and readiness remain available on the same Sources page.
-- [ ] #3 A real Media trash and restore lifecycle verifies unavailable and recovered readiness without allowing a missing item into retrieval.
+- [x] #1 A missing or trashed association has a typed unavailable state and stays visible with the appropriate recovery actions.
+- [x] #2 Healthy rows and readiness remain available on the same Sources page.
+- [x] #3 A real Media trash and restore lifecycle verifies unavailable and recovered readiness without allowing a missing item into retrieval.
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -64,4 +64,6 @@ Reason: Restore the existing public behavior and ownership contract identified i
 
 <!-- SECTION:NOTES:BEGIN -->
 75 adapter and readiness tests passed. Pages of 25 and 100 each used two metadata reads and zero Reader detail reads. Five additional SQLite checks cover the actual FTS index for pending and completed chunk states and body presence under an 8 KiB SQLite value limit, with 384 KiB and 3 MiB UTF-8 bodies. Explicit Preview still loads the body. [Implementation PR #3954](https://github.com/rmusser01/tldw_chatbook/pull/3954).
+
+On December 12, 2026, verified the fix delivered by [#4000](https://github.com/rmusser01/tldw_chatbook/pull/4000) on [dev at abf3c256bf](https://github.com/rmusser01/tldw_chatbook/commit/abf3c256bf6d59cde568090daac2b0a7768e85e0). Focused regression checks passed in `Tests/Research_Workspace/test_source_adapters.py`, `Tests/Research_Workspace/test_source_readiness.py`. No new ADR is needed for this status update. The implementation plan retains the original ADR reference.
 <!-- SECTION:NOTES:END -->

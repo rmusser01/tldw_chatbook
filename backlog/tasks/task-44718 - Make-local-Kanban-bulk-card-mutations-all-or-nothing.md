@@ -1,11 +1,11 @@
 ---
 id: TASK-44718
 title: Make local Kanban bulk card mutations all-or-nothing
-status: In Progress
+status: Done
 assignee:
   - '@codex'
 created_date: '2026-12-03 01:40'
-updated_date: '2026-12-03 04:36'
+updated_date: '2026-12-12 23:52'
 labels:
   - code-audit
 dependencies: []
@@ -44,8 +44,8 @@ Evidence locations
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 A late missing or invalid ID leaves all cards' previous positions/archive states and related activity records intact for each supported bulk mutation.
-- [ ] #2 A valid multi-card batch persists all requested changes once, as verified on a freshly opened SQLite connection.
+- [x] #1 A late missing or invalid ID leaves all cards' previous positions/archive states and related activity records intact for each supported bulk mutation.
+- [x] #2 A valid multi-card batch persists all requested changes once, as verified on a freshly opened SQLite connection.
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -65,4 +65,6 @@ Reason: Restore the existing public behavior and ownership contract identified i
 
 <!-- SECTION:NOTES:BEGIN -->
 All 19 local Kanban tests passed. Each of five bulk mutation families rolled back after a late failure. Independent SQLite readers confirmed card, label and activity state. [Implementation PR #3943](https://github.com/rmusser01/tldw_chatbook/pull/3943).
+
+On December 12, 2026, verified the fix delivered by [#4000](https://github.com/rmusser01/tldw_chatbook/pull/4000) on [dev at abf3c256bf](https://github.com/rmusser01/tldw_chatbook/commit/abf3c256bf6d59cde568090daac2b0a7768e85e0). Focused regression checks passed in `Tests/Kanban/test_local_kanban_bulk_transactions.py`. No new ADR is needed for this status update. The implementation plan retains the original ADR reference.
 <!-- SECTION:NOTES:END -->

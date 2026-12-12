@@ -3,11 +3,11 @@ id: TASK-44719
 title: >-
   Preserve both local speech history writes when two app instances use one
   profile
-status: In Progress
+status: Done
 assignee:
   - '@codex'
 created_date: '2026-12-03 01:40'
-updated_date: '2026-12-03 04:36'
+updated_date: '2026-12-12 23:52'
 labels:
   - code-audit
 dependencies: []
@@ -48,9 +48,9 @@ Evidence locations
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Two independent owners of the same profile return distinct IDs and both successful audio records survive reopening, including payload and text.
-- [ ] #2 A favorite/delete interleaved with another owner's create preserves the independent mutation and unrelated entries.
-- [ ] #3 An interrupted write leaves readable previous history. A legacy single-owner history remains readable.
+- [x] #1 Two independent owners of the same profile return distinct IDs and both successful audio records survive reopening, including payload and text.
+- [x] #2 A favorite/delete interleaved with another owner's create preserves the independent mutation and unrelated entries.
+- [x] #3 An interrupted write leaves readable previous history. A legacy single-owner history remains readable.
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -70,4 +70,6 @@ Reason: Restore the existing public behavior and ownership contract identified i
 
 <!-- SECTION:NOTES:BEGIN -->
 All 22 scoped Audio and maintenance tests passed. Two spawned processes retained both texts, byte payloads and IDs. A failed atomic rename preserved the file and permitted retry. [Implementation PR #3949](https://github.com/rmusser01/tldw_chatbook/pull/3949).
+
+On December 12, 2026, verified the fix delivered by [#4000](https://github.com/rmusser01/tldw_chatbook/pull/4000) on [dev at abf3c256bf](https://github.com/rmusser01/tldw_chatbook/commit/abf3c256bf6d59cde568090daac2b0a7768e85e0). Focused regression checks passed in `Tests/Audio_Services/test_local_audio_history_writers.py`, `Tests/Backup_Recovery/test_audio_history_admission.py`. No new ADR is needed for this status update. The implementation plan retains the original ADR reference.
 <!-- SECTION:NOTES:END -->
