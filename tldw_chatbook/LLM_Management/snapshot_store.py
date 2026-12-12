@@ -27,6 +27,7 @@ from tldw_chatbook.LLM_Management.snapshot_models import (
     SAFE_ID_PATTERN,
     CatalogPage,
     CompatibilityEvidence,
+    RegisteredCompatibilityEvidence,
     SaveResult,
     SlotReceipt,
     SnapshotError,
@@ -187,17 +188,22 @@ def _write_json(path: Path, text: str) -> None:
 
 
 def _validate_evidence(evidence: CompatibilityEvidence) -> CompatibilityEvidence:
-    value = CompatibilityEvidence.model_validate_json(evidence.model_dump_json())
+    schema = (
+        RegisteredCompatibilityEvidence
+        if isinstance(evidence, RegisteredCompatibilityEvidence)
+        else CompatibilityEvidence
+    )
+    value = schema.model_validate_json(evidence.model_dump_json())
     if {key for key, _ in value.state_settings} != COMPATIBILITY_STATE_KEYS:
         raise _error("compatibility_incomplete")
     return value
 
 
 def _validate_metadata(record: SnapshotRecord, snapshot_id: str) -> None:
-    """Establish schema-v1 ownership before catalog use or tombstone deletion."""
+    """Validate versioned ownership before catalog use or tombstone deletion."""
     member = _MEMBER.fullmatch(record.filename)
     if (
-        record.schema_version != 1
+        record.schema_version != record.compatibility.snapshot_schema_version
         or _UUID.fullmatch(record.snapshot_id) is None
         or snapshot_id != record.snapshot_id
         or member is None
@@ -464,6 +470,7 @@ class SnapshotStore:
                 records, complete, _ = self._scan()
                 sequence = self._sequence(records, complete)
                 record = SnapshotRecord(
+                    schema_version=evidence.snapshot_schema_version,
                     snapshot_id=working.operation_id,
                     filename=manifest.filename,
                     created_utc=datetime.strptime(member[2], "%Y%m%dT%H%M%SZ")

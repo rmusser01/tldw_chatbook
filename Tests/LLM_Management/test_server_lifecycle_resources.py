@@ -775,3 +775,136 @@ def test_resource_is_detached_under_lock_and_closed_after_unlock() -> None:
 
     assert resource.close_count == 1
     assert resource.close_lock_depths == [0]
+
+
+@pytest.mark.asyncio
+async def test_registered_resources_stay_owned_when_leader_exits_before_group():
+    from types import SimpleNamespace
+
+    app = _App()
+    resource = _Resource()
+    claim = _reserve_with_resource(app, resource)
+    owned = SimpleNamespace(group_gone=lambda: False)
+    claim._runtime_resources = owned
+    process = _Process()
+    assert server_lifecycle.publish_server_process(app, "llamacpp", claim, process)
+    process.running = False
+
+    assert not await server_lifecycle.stop_server_process(app, "llamacpp", "Llama.cpp")
+    assert server_lifecycle.current_server_claim(app, "llamacpp") is claim
+    assert resource.close_count == 0
+
+    owned.group_gone = lambda: True
+    assert await server_lifecycle.stop_server_process(app, "llamacpp", "Llama.cpp")
+    assert resource.close_count == 1
+
+
+def test_spawn_records_registered_child_before_publication():
+    from types import SimpleNamespace
+
+    app = _App()
+    lifecycle = []
+    process = _Process()
+    process.pid = 123
+    claim = _reserve_with_resource(app, _Resource())
+    claim._runtime_resources = SimpleNamespace(
+        prepare_spawn=lambda: lifecycle.append("intent"),
+        record_child=lambda pid: lifecycle.append(("child", pid)),
+        group_gone=lambda: True,
+    )
+
+    def popen(*args, **kwargs):
+        assert lifecycle == ["intent"]
+        return process
+
+    def at_publication(callback, _args):
+        if callback is server_lifecycle.publish_server_process:
+            assert lifecycle == ["intent", ("child", 123)]
+            lifecycle.append("published")
+
+    app.before_callback = at_publication
+    server_lifecycle.run_server_subprocess(
+        app, "llamacpp", ["server"], claim, SimpleNamespace(Popen=popen)
+    )
+    assert lifecycle == ["intent", ("child", 123), "published"]
+
+
+@pytest.mark.asyncio
+async def test_failed_process_resource_cleanup_retains_exact_owner_for_stop_retry():
+    class ProcessResources(_Resource):
+        def group_gone(self):
+            return True
+
+        def close(self):
+            super().close()
+            if self.close_count == 1:
+                raise OSError("private marker")
+
+    app = _App()
+    resources = ProcessResources()
+    claim = server_lifecycle.reserve_server_launch(app, "llamacpp")
+    assert claim is not None
+    assert server_lifecycle.attach_server_claim_resource(
+        app, "llamacpp", claim, resources, process_resources=resources
+    )
+    process = _Process()
+    assert server_lifecycle.publish_server_process(app, "llamacpp", claim, process)
+    process.running = False
+
+    assert not await server_lifecycle.stop_server_process(app, "llamacpp", "Llama.cpp")
+    assert resources.close_count == 1
+    assert server_lifecycle.current_server_claim(app, "llamacpp") is claim
+    assert server_lifecycle.reserve_server_launch(app, "llamacpp") is None
+    assert "Retry Stop" in app.notifications[-1][0]
+
+    assert await server_lifecycle.stop_server_process(app, "llamacpp", "Llama.cpp")
+    assert resources.close_count == 2
+    assert server_lifecycle.current_server_claim(app, "llamacpp") is None
+
+
+def test_failed_child_marker_keeps_the_group_and_resources_until_it_is_gone(
+    monkeypatch,
+):
+    captured = []
+
+    class ProcessResources(_Resource):
+        def prepare_spawn(self):
+            captured.append("intent")
+
+        def record_child(self, pid):
+            captured.append(pid)
+            raise OSError("private marker")
+
+        def group_gone(self):
+            return group_gone
+
+    group_gone = False
+    app = _App()
+    resource = ProcessResources()
+    claim = server_lifecycle.reserve_server_launch(app, "llamacpp")
+    assert claim is not None
+    assert server_lifecycle.attach_server_claim_resource(
+        app, "llamacpp", claim, resource, process_resources=resource
+    )
+    process = _Process()
+    module = _SubprocessModule(process)
+
+    # Represents a reaped session leader with one remaining group member.
+    def terminate(handle):
+        assert handle is process
+        handle.running = False
+        return True
+
+    monkeypatch.setattr(server_lifecycle, "terminate_process_bounded", terminate)
+    result = server_lifecycle.run_server_subprocess(
+        app, "llamacpp", ["server"], claim, module
+    )
+    assert captured == ["intent", process.pid]
+    assert result == "llamacpp server failed (category=OSError)"
+    assert server_lifecycle.server_process(app, "llamacpp") is process
+    assert process.poll() is not None
+    assert resource.close_count == 0
+    assert not server_lifecycle.clear_server_process(app, "llamacpp", claim, process)
+    group_gone = True
+    assert server_lifecycle.clear_server_process(app, "llamacpp", claim, process)
+    assert resource.close_count == 1

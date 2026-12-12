@@ -191,6 +191,11 @@ SkillEvalDetail { padding: 1; }
 
 SkillEvalPanel { padding: 1; }
 
+/* ===== WIDGET: LlamaCppRuntimeControls (UI/LLM_Management/llamacpp_runtime_controls.py) ===== */
+
+LlamaCppRuntimeControls { height: auto; }
+LlamaCppRuntimeControls Horizontal { height: auto; }
+
 /* ===== WIDGET: LlamaCppSetupView (UI/LLM_Management/llamacpp_setup_view.py) ===== */
 
 LlamaCppSetupView { height: auto; }

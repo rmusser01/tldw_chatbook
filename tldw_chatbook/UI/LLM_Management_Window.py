@@ -2,6 +2,7 @@
 #
 #
 # Imports
+import asyncio
 import functools
 import inspect
 from pathlib import Path
@@ -68,10 +69,23 @@ from ..Utils.log_widget_manager import LogWidgetManager
 from ..Widgets.ModelArtifacts import InstallProgressed, InstallStatusChanged
 
 if TYPE_CHECKING:
+    from .LLM_Management.llamacpp_comparison_panel import ComparisonSource
+    from .LLM_Management.llamacpp_fit_controls import FitSelection
+    from .LLM_Management.llamacpp_model_details import LlamaCppModelDetails
+    from .LLM_Management.llamacpp_projector_controls import (
+        LlamaCppProjectorControls,
+        ProjectorDraft,
+    )
+    from .LLM_Management.llamacpp_runtime_controls import LlamaCppRuntimeControls
+    from ..Event_Handlers.LLM_Management_Events.llamacpp_projector_sources import (
+        ProjectorSelection,
+    )
+    from ..Model_Artifacts.gguf_admission import GGUFSourceIdentity
     from ..app import TldwCli
     from ..Event_Handlers.LLM_Management_Events.server_lifecycle import (
         ServerLaunchClaim,
     )
+    from ..LLM_Management.llamacpp_fit import FitLaunchDraft
     from ..LLM_Management.llamacpp_launch_preview import LlamaCppLaunchOptions
     from ..LLM_Management.llamacpp_profiles import LlamaCppTuning
 #
@@ -574,12 +588,15 @@ class LLMManagementWindow(Container):
             provider: initial_gguf_selection(provider, "")
             for provider in self.GGUF_PROVIDERS
         }
+        projector_draft = getattr(app_instance, "_llamacpp_projector_draft", None)
+        if projector_draft is not None:
+            self._gguf_sources["llamacpp"] = projector_draft.model
         self._managed_gguf_choices: tuple[ManagedGGUFChoice, ...] = ()
         self._managed_gguf_inventory_generation = 0
         self._managed_gguf_inventory_started = False
         self._managed_gguf_inventory_error = False
         self._pending_managed_gguf_handoff: tuple[str, ArtifactRef] | None = None
-        self._server_active_states = {
+        self._serving_active_states = {
             provider: False for provider in self.SERVER_CONTROLS
         }
         self._model_library_focus_ids = {
@@ -678,7 +695,9 @@ class LLMManagementWindow(Container):
                     "model_download_dir"
                 )
                 if configured:
-                    legacy_dir = Path(str(configured)).expanduser()
+                    legacy_dir = await asyncio.to_thread(
+                        Path(str(configured)).expanduser
+                    )
 
             observation_provider = getattr(
                 self.app_instance,
@@ -1034,7 +1053,7 @@ class LLMManagementWindow(Container):
                     self._gguf_managed_options(),
                     value=(
                         selection.managed_ref
-                        if selection.managed_ref is not None
+                        if self._managed_gguf_ready(provider)
                         else Select.NULL
                     ),
                     prompt="Choose a managed GGUF model",
@@ -1059,6 +1078,7 @@ class LLMManagementWindow(Container):
         ):
             with Horizontal(classes="gguf-source-choice-row"):
                 yield Input(
+                    value=str(selection.external_path or ""),
                     id=f"{provider}-model-path",
                     placeholder="/path/to/external-model.gguf",
                     disabled=active,
@@ -1107,6 +1127,10 @@ class LLMManagementWindow(Container):
         initial_active = {
             provider: self._server_active(provider) for provider in self.GGUF_PROVIDERS
         }
+        from .LLM_Management.llamacpp_model_details import LlamaCppModelDetails
+        from .LLM_Management.llamacpp_projector_controls import (
+            LlamaCppProjectorControls,
+        )
         from .LLM_Management.llamacpp_setup_view import LlamaCppSetupView
 
         # Main content area
@@ -1142,10 +1166,10 @@ class LLMManagementWindow(Container):
                     yield llamacpp_stop
 
                 with Container(classes="input_container"):
-                    yield Label("Server Executable:", classes="inline-label")
+                    yield Label("Executable", classes="inline-label")
                     yield Input(
                         id="llamacpp-exec-path",
-                        placeholder="e.g. /opt/llama.cpp/build/bin/server",
+                        placeholder="Manual path or file to register",
                         disabled=initial_active["llamacpp"],
                     )
                     yield Button(
@@ -1153,7 +1177,7 @@ class LLMManagementWindow(Container):
                         id="llamacpp-browse-exec-button",
                         classes="browse_button",
                         disabled=initial_active["llamacpp"],
-                        tooltip="Choose the llama.cpp server executable.",
+                        tooltip="Choose a llama.cpp server executable for manual Start or registration.",
                     )
                     yield Button(
                         "Detect",
@@ -1165,6 +1189,17 @@ class LLMManagementWindow(Container):
 
                 yield from self._compose_gguf_source(
                     "llamacpp", initial_active["llamacpp"]
+                )
+                yield LlamaCppModelDetails(
+                    self._selected_llamacpp_gguf, lambda: managed_service()
+                )
+                yield LlamaCppProjectorControls(
+                    source=self._llamacpp_projector_model,
+                    service=lambda: managed_service(),
+                    draft=getattr(self.app_instance, "_llamacpp_projector_draft", None),
+                    on_draft_changed=self._projector_draft_changed,
+                    can_import=self._can_start_import,
+                    on_import_lane_changed=self._on_import_lane_changed,
                 )
 
                 yield Label("Host:", classes="label")
@@ -1178,30 +1213,21 @@ class LLMManagementWindow(Container):
                 )
 
                 yield LlamaCppSetupView(
-                    self.app_instance, launch_options=self.llamacpp_launch_options
+                    self.app_instance,
+                    launch_options=self.llamacpp_launch_options,
+                    executable_path=self._llamacpp_executable_draft,
+                    selected_managed_model=self._selected_llamacpp_managed_ref,
+                    managed_choices=self._llamacpp_association_choices,
+                    artifact_service=lambda: managed_service(),
+                    fit_selection=self._llamacpp_fit_selection,
+                    comparison_selection=self._llamacpp_comparison_selection,
                 )
 
-                yield Label("Additional Arguments (single line):", classes="label")
+                yield Label("Additional Arguments (expert)", classes="label")
                 yield Input(
                     id="llamacpp-additional-args",
                     placeholder="e.g. --n-gpu-layers 1 --threads 4",
                 )
-                yield Static(
-                    "Advanced — fine to leave empty.",
-                    classes="description",
-                )
-
-                with Collapsible(
-                    title="Common Llama.cpp Server Arguments",
-                    collapsed=True,
-                    id="llamacpp-args-help-collapsible",
-                ):
-                    yield RichLog(
-                        id="llamacpp-args-help-display",
-                        markup=True,
-                        highlight=False,
-                        classes="help-text-display",
-                    )
 
                 yield RichLog(
                     id="llamacpp-log-output",
@@ -1593,6 +1619,89 @@ class LLMManagementWindow(Container):
             self._gguf_sources[provider] = selection
         return selection.validate_for(provider)
 
+    def _selected_llamacpp_managed_ref(self) -> ArtifactRef | None:
+        mode = self.query("#llamacpp-gguf-source-mode")
+        if not mode or mode.first(Select).value != GGUFSourceMode.MANAGED.value:
+            return None
+        control = self.query("#llamacpp-gguf-managed-select")
+        reference = control.first(Select).value if control else None
+        if any(
+            choice.reference == reference
+            for choice in self._llamacpp_association_choices()
+        ):
+            return reference
+        return None
+
+    def _llamacpp_association_choices(self) -> tuple[ManagedGGUFChoice, ...]:
+        return () if self._managed_gguf_inventory_error else self._managed_gguf_choices
+
+    def _selected_llamacpp_gguf(self) -> GGUFSourceSelection | None:
+        """Read the current details authority without changing the launch draft."""
+        mode_control = self.query("#llamacpp-gguf-source-mode")
+        if not mode_control:
+            return None
+        mode = mode_control.first(Select).value
+        if mode == GGUFSourceMode.MANAGED.value:
+            reference = self._selected_llamacpp_managed_ref()
+            if reference is not None:
+                return GGUFSourceSelection(
+                    GGUFSourceMode.MANAGED, managed_ref=reference
+                )
+        if mode == GGUFSourceMode.EXTERNAL.value:
+            control = self.query("#llamacpp-model-path")
+            value = control.first(Input).value if control else ""
+            if value.strip():
+                return GGUFSourceSelection(
+                    GGUFSourceMode.EXTERNAL, external_path=Path(value)
+                )
+        return None
+
+    def _llamacpp_model_details(self) -> "LlamaCppModelDetails | None":
+        from .LLM_Management.llamacpp_model_details import LlamaCppModelDetails
+
+        panels = self.query(LlamaCppModelDetails)
+        return panels.first() if panels else None
+
+    def _llamacpp_projector_model(self) -> GGUFSourceSelection | None:
+        mode = self.query("#llamacpp-gguf-source-mode")
+        if mode and mode.first(Select).value == GGUFSourceMode.MANAGED.value:
+            choices = self.query("#llamacpp-gguf-managed-select")
+            reference = choices.first(Select).selection if choices else None
+            if reference is None:
+                # The exact restored selection still owns the draft while its
+                # freshly mounted selector waits for inventory hydration.
+                reference = self._gguf_sources["llamacpp"].managed_ref
+            if reference is None:
+                return None
+            return GGUFSourceSelection(GGUFSourceMode.MANAGED, managed_ref=reference)
+        return self._selected_llamacpp_gguf()
+
+    def _llamacpp_projector_controls(self) -> "LlamaCppProjectorControls | None":
+        panels = self.query("#llamacpp-projector")
+        return panels.first() if panels else None
+
+    def _projector_draft_changed(self, draft: "ProjectorDraft | None") -> None:
+        self.app_instance._llamacpp_projector_draft = draft
+        self._invalidate_llamacpp_connection()
+
+    def llamacpp_projector_draft(
+        self, selection: GGUFSourceSelection | None
+    ) -> "tuple[ProjectorSelection | None, GGUFSourceIdentity | None]":
+        """Read the session's projector and external model evidence for Start."""
+        panel = self._llamacpp_projector_controls()
+        return panel.launch_draft(selection) if panel is not None else (None, None)
+
+    def llamacpp_projector_unavailable(
+        self,
+        source: GGUFSourceSelection,
+        projector: "ProjectorSelection",
+        model_stamp: "GGUFSourceIdentity | None",
+    ) -> None:
+        """Discard a failed choice when it still belongs to the current draft."""
+        panel = self._llamacpp_projector_controls()
+        if panel is not None:
+            panel.mark_unavailable(source, projector, model_stamp)
+
     def configure_managed_gguf(
         self,
         provider: str,
@@ -1720,6 +1829,8 @@ class LLMManagementWindow(Container):
         else:
             claim, process = server_lifecycle_snapshot(self.app_instance, provider)
         if claim is not None:
+            if claim.purpose == "comparison":
+                return "The comparison owns this llama.cpp launch."
             phase = "Running" if process is not None else "Pending"
             authority = claim.authority or "Local process"
             return f"{phase} authority: {authority}"
@@ -1911,6 +2022,10 @@ class LLMManagementWindow(Container):
             return
         self._managed_gguf_choices = choices
         self._managed_gguf_inventory_error = bool(error)
+        if settle_handoff:
+            projector = self._llamacpp_projector_controls()
+            if projector is not None:
+                projector.refresh_inventory()
         references = {choice.reference for choice in choices}
         for provider in self.GGUF_PROVIDERS:
             selection = self._gguf_sources[provider]
@@ -2041,8 +2156,12 @@ class LLMManagementWindow(Container):
 
         start_id, stop_id = self.SERVER_CONTROLS[provider]
         active = self._server_active(provider)
-        was_active = self._server_active_states.get(provider, False)
-        self._server_active_states[provider] = active
+        serving = active
+        if active and provider == "llamacpp":
+            claim, _ = server_lifecycle_snapshot(self.app_instance, provider)
+            serving = claim is None or claim.purpose == "serving"
+        was_serving = self._serving_active_states.get(provider, False)
+        self._serving_active_states[provider] = serving
         try:
             start = self.query_one(f"#{start_id}", Button)
             stop = self.query_one(f"#{stop_id}", Button)
@@ -2081,9 +2200,19 @@ class LLMManagementWindow(Container):
                     else:
                         control.disabled = active
                 self._render_gguf_authority(provider)
-                if active and not was_active:
+                if provider == "llamacpp":
+                    details = self._llamacpp_model_details()
+                    if details is not None:
+                        details.source_changed()
+                    setup = self.query("#llamacpp-setup-view")
+                    if setup:
+                        setup.first().association_source_changed()
+                    projector = self._llamacpp_projector_controls()
+                    if projector is not None:
+                        projector.source_changed()
+                if serving and not was_serving:
                     stop.focus()
-                elif was_active and not active:
+                elif was_serving and not serving and not active:
                     start.focus()
         except QueryError:
             logger.warning(
@@ -2114,6 +2243,124 @@ class LLMManagementWindow(Container):
         self._llamacpp_snapshots_enabled_cache = (now, enabled)
         return enabled
 
+    def _llamacpp_comparison_selection(self) -> "ComparisonSource":
+        """Read the exact visible managed sources for both comparison arms."""
+        from .LLM_Management.llamacpp_comparison_panel import ComparisonSource
+        from ..Event_Handlers.LLM_Management_Events.llamacpp_projector_sources import (
+            ProjectorMode,
+        )
+        from ..LLM_Management.llamacpp_launch_preview import (
+            LlamaCppLaunchValidationError,
+        )
+        from ..LLM_Management.llamacpp_runtimes import RuntimeRegistryError
+
+        ref = self._selected_llamacpp_managed_ref()
+        if ref is None:
+            raise ValueError("Choose a verified Managed GGUF for the comparison.")
+        source = GGUFSourceSelection(GGUFSourceMode.MANAGED, managed_ref=ref)
+        try:
+            projector, _ = self.llamacpp_projector_draft(source)
+        except LlamaCppLaunchValidationError:
+            raise ValueError("Wait for projector selection to settle.") from None
+        if projector is not None and projector.mode is not ProjectorMode.UNSET:
+            raise ValueError("Clear the projector before comparing profiles.")
+
+        controls = self.llamacpp_runtime_controls()
+        try:
+            runtime = controls.launch_draft() if controls is not None else None
+        except RuntimeRegistryError:
+            raise ValueError("Wait for the runtime action to finish.") from None
+        if runtime is None:
+            raise ValueError(
+                "Select the reviewed b13144 install and check its executable."
+            )
+        label = next(
+            (
+                row.label
+                for row in self._llamacpp_association_choices()
+                if row.reference == ref
+            ),
+            ref.artifact_id,
+        )
+        return ComparisonSource(runtime.runtime, ref, label)
+
+    def _llamacpp_fit_selection(self) -> "FitSelection":
+        from .LLM_Management.llamacpp_fit_controls import FitSelection
+        from ..Event_Handlers.LLM_Management_Events.llamacpp_projector_sources import (
+            ProjectorMode,
+        )
+        from ..LLM_Management.llamacpp_launch_preview import (
+            LlamaCppLaunchValidationError,
+        )
+        from ..LLM_Management.llamacpp_runtimes import RuntimeRegistryError
+
+        source = self._selected_llamacpp_gguf()
+        controls = self.llamacpp_runtime_controls()
+        try:
+            runtime = controls.launch_draft() if controls is not None else None
+            runtime_label = (
+                f"{controls.label(runtime.runtime.ref, controls.association_catalog)} "
+                f"· {runtime.runtime.build or 'Build unknown'}"
+                if runtime is not None and controls is not None
+                else "Manual executable"
+            )
+        except RuntimeRegistryError:
+            runtime = None
+            runtime_label = "Selected runtime unavailable"
+        model_label = source.authority if source is not None else "Choose a GGUF"
+        if source is not None and source.managed_ref is not None:
+            ref = source.managed_ref
+            model_label = next(
+                (
+                    row.label
+                    for row in self._managed_gguf_choices
+                    if row.reference == ref
+                ),
+                ref.artifact_id,
+            )
+        elif source is not None and source.external_path is not None:
+            name = self._llamacpp_file_label(source.external_path)
+            if name:
+                model_label += f" · {name}"
+        projector_clear = False
+        try:
+            projector, _stamp = self.llamacpp_projector_draft(source)
+            projector_clear = projector is None or projector.mode is ProjectorMode.UNSET
+            projector_label = "Unset"
+            if projector is not None and projector.mode is ProjectorMode.MANAGED:
+                projector_label = f"Managed · {projector.managed_ref.artifact_id}"
+            elif projector is not None and projector.mode is ProjectorMode.EXTERNAL:
+                projector_label = "External GGUF"
+                name = self._llamacpp_file_label(projector.external_path)
+                if name:
+                    projector_label += f" · {name}"
+        except LlamaCppLaunchValidationError:
+            projector_label = "Selection pending or unavailable"
+        cpu_layers_only = (
+            self.query_one("#llamacpp-gpu-layers", Input).value.strip() == "0"
+        )
+        return FitSelection(
+            source,
+            model_label,
+            projector_label,
+            projector_clear,
+            runtime,
+            runtime_label,
+            cpu_layers_only,
+        )
+
+    @staticmethod
+    def _llamacpp_file_label(path: Path) -> str:
+        return "".join(char for char in path.name if char.isprintable())[:96]
+
+    def llamacpp_fit_draft(self) -> "FitLaunchDraft | None":
+        """Capture a prepared Fit choice for Preview or Start."""
+        return self.query_one("#llamacpp-setup-view").fit_draft()
+
+    def llamacpp_fit_admitted(self, draft: "FitLaunchDraft") -> None:
+        """Consume the exact one-shot choice after the worker accepts Start."""
+        self.query_one("#llamacpp-setup-view").fit_admitted(draft)
+
     def llamacpp_launch_options(self) -> "LlamaCppLaunchOptions":
         """Prepare the same launch settings as Start without probing any resources."""
         import os
@@ -2122,17 +2369,44 @@ class LLMManagementWindow(Container):
             prepare_launch_options,
         )
 
+        from tldw_chatbook.LLM_Management.llamacpp_runtimes import (
+            managed_launch_environment,
+        )
+
+        controls = self.llamacpp_runtime_controls()
+        runtime = controls.launch_draft() if controls is not None else None
+        environment = (
+            managed_launch_environment(os.environ)
+            if runtime is not None and runtime.runtime.release_tag is not None
+            else os.environ
+        )
+        projector, _ = self.llamacpp_projector_draft(self._llamacpp_projector_model())
         return prepare_launch_options(
             self.query_one("#llamacpp-host", Input).value,
             self.query_one("#llamacpp-port", Input).value,
             self.query_one("#llamacpp-additional-args", Input).value,
             self.llamacpp_tuning(),
             snapshots_enabled=self._llamacpp_snapshots_enabled(),
-            environment=os.environ,
+            environment=environment,
+            runtime=runtime,
+            projector=projector,
+            fit=self.llamacpp_fit_draft(),
         )
 
+    def _llamacpp_executable_draft(self) -> str:
+        return self.query_one("#llamacpp-exec-path", Input).value
+
+    def llamacpp_runtime_controls(self) -> "LlamaCppRuntimeControls | None":
+        """Return the mounted runtime controls used by the Start action."""
+        return self.query_one("#llamacpp-setup-view").runtime_controls()
+
     def llamacpp_tuning(self) -> "LlamaCppTuning":
-        return self.query_one("#llamacpp-setup-view").tuning()
+        from tldw_chatbook.LLM_Management.llamacpp_runtimes import RuntimeRegistryError
+
+        setup = self.query_one("#llamacpp-setup-view")
+        if setup.association_busy:
+            raise RuntimeRegistryError("Wait for the saved setup action to finish.")
+        return setup.tuning()
 
     def llamacpp_launch_started(
         self, host: str, port: str, claim: "ServerLaunchClaim"
@@ -2146,6 +2420,19 @@ class LLMManagementWindow(Container):
             pass
 
     def deactivate_llamacpp(self) -> None:
+        setup = self.query("#llamacpp-setup-view")
+        if (
+            self.active_view == "llama-cpp"
+            and setup
+            and setup.first().owns_comparison_confirmation_suspend()
+        ):
+            return
+        details = self._llamacpp_model_details()
+        if details is not None:
+            details.deactivate()
+        projector = self._llamacpp_projector_controls()
+        if projector is not None:
+            projector.deactivate()
         try:
             self.query_one("#llamacpp-setup-view").deactivate()
         except QueryError:
@@ -2441,21 +2728,7 @@ class LLMManagementWindow(Container):
 
     def _populate_help_text(self, view_name: str, view_widget) -> None:
         """Populate help text for views that have it."""
-        if view_name == "llama-cpp":
-            try:
-                help_widget = view_widget.query_one(
-                    "#llamacpp-args-help-display", RichLog
-                )
-                if not help_widget.lines:
-                    help_widget.clear()
-                    # Import help text from Constants
-                    from ..Constants import LLAMA_CPP_SERVER_ARGS_HELP_TEXT
-
-                    help_widget.write(LLAMA_CPP_SERVER_ARGS_HELP_TEXT)
-            except (QueryError, ImportError) as e:
-                logger.debug(f"Could not populate Llama.cpp help text: {e}")
-
-        elif view_name == "llamafile":
+        if view_name == "llamafile":
             try:
                 help_widget = view_widget.query_one(
                     "#llamafile-args-help-display", RichLog

@@ -1,0 +1,655 @@
+{
+  "version": 1,
+  "pins": [
+    {
+      "pin_id": "b13145-macos-arm64-cpu",
+      "repository": "ggml-org/llama.cpp",
+      "tag": "b13145",
+      "commit": "efa8709c5421c9c9303aeab8e3a30efa5534c118",
+      "release_id": 476669095,
+      "asset_id": 860393988,
+      "asset_name": "llama-b13145-bin-macos-arm64.tar.gz",
+      "archive_size": 17274145,
+      "archive_sha256": "cbc6540d997a89ff2f67c4600d104011d206d85a6f2112380b82a6a902bc109f",
+      "archive_format": "tar.gz",
+      "archive_root": "llama-b13145",
+      "operating_system": "darwin",
+      "architecture": "arm64",
+      "minimum_os": "13.3",
+      "backend": "cpu",
+      "qualification": "pending",
+      "executable": "llama-server",
+      "license": "MIT",
+      "license_paths": [
+        "LICENSE"
+      ],
+      "loader_rpath": "@loader_path",
+      "system_dependencies": [
+        "/System/Library/Frameworks/Accelerate.framework/Versions/A/Accelerate",
+        "/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation",
+        "/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation",
+        "/System/Library/Frameworks/Metal.framework/Versions/A/Metal",
+        "/System/Library/Frameworks/MetalKit.framework/Versions/A/MetalKit",
+        "/System/Library/Frameworks/Security.framework/Versions/A/Security",
+        "/usr/lib/libSystem.B.dylib",
+        "/usr/lib/libc++.1.dylib",
+        "/usr/lib/libobjc.A.dylib",
+        "/usr/lib/librdma.dylib"
+      ],
+      "members": [
+        {
+          "path": "LICENSE",
+          "size": 1078,
+          "sha256": "94f29bbed6a22c35b992c5c6ebf0e7c92f13b836b90f36f461c9cf2f0f1d010d"
+        },
+        {
+          "path": "ggml-metal-tuning",
+          "size": 87696,
+          "sha256": "202925d0565efae1b2d7d151320ff9229d70906ebf47b3bde4597fced8ec62c3"
+        },
+        {
+          "path": "ggml-rpc-server",
+          "size": 133024,
+          "sha256": "49328546e556f1e8700ef3b3434524ac5d3ae05dbbfde288bd4616c1ddc79a3e"
+        },
+        {
+          "path": "libggml-base.1.2.0.dylib",
+          "size": 790872,
+          "sha256": "be53e92c7bd30ae18afd853b6190defa1ebd1b6ca6153259c8f2030514b073be"
+        },
+        {
+          "path": "libggml-base.1.dylib",
+          "link_target": "libggml-base.1.2.0.dylib"
+        },
+        {
+          "path": "libggml-base.dylib",
+          "link_target": "libggml-base.1.dylib"
+        },
+        {
+          "path": "libggml-blas.1.2.0.dylib",
+          "size": 58776,
+          "sha256": "4b9151acb5060111cb53a78b0e05ae12f713fb2aeb8f7932072ba4818d1e26bc"
+        },
+        {
+          "path": "libggml-blas.1.dylib",
+          "link_target": "libggml-blas.1.2.0.dylib"
+        },
+        {
+          "path": "libggml-blas.dylib",
+          "link_target": "libggml-blas.1.dylib"
+        },
+        {
+          "path": "libggml-cpu.1.2.0.dylib",
+          "size": 976816,
+          "sha256": "cb720993f71678fbf744a5766a91dd325e32ecf52e3c453ece89630d5d717bcd"
+        },
+        {
+          "path": "libggml-cpu.1.dylib",
+          "link_target": "libggml-cpu.1.2.0.dylib"
+        },
+        {
+          "path": "libggml-cpu.dylib",
+          "link_target": "libggml-cpu.1.dylib"
+        },
+        {
+          "path": "libggml-metal.1.2.0.dylib",
+          "size": 6795704,
+          "sha256": "4dda4d66400ff9be129a7ef096b04a1fa5ffd8c6aded2140b47774a1fd885f3c"
+        },
+        {
+          "path": "libggml-metal.1.dylib",
+          "link_target": "libggml-metal.1.2.0.dylib"
+        },
+        {
+          "path": "libggml-metal.dylib",
+          "link_target": "libggml-metal.1.dylib"
+        },
+        {
+          "path": "libggml-rpc.1.2.0.dylib",
+          "size": 266560,
+          "sha256": "bdc48989f0dd47a13a94722bbf39cff5955d1e3b472006d6707270983ae8a9dd"
+        },
+        {
+          "path": "libggml-rpc.1.dylib",
+          "link_target": "libggml-rpc.1.2.0.dylib"
+        },
+        {
+          "path": "libggml-rpc.dylib",
+          "link_target": "libggml-rpc.1.dylib"
+        },
+        {
+          "path": "libggml.1.2.0.dylib",
+          "size": 60016,
+          "sha256": "584c41dd68ce78b360f4e979217b1510b4b95624de2374fbec8e8db97d46980d"
+        },
+        {
+          "path": "libggml.1.dylib",
+          "link_target": "libggml.1.2.0.dylib"
+        },
+        {
+          "path": "libggml.dylib",
+          "link_target": "libggml.1.dylib"
+        },
+        {
+          "path": "libllama-batched-bench-impl.dylib",
+          "size": 56512,
+          "sha256": "e09f891f322b2f5ba7844003b92a8f327e47e519455e78ad75181773971b8e23"
+        },
+        {
+          "path": "libllama-bench-impl.dylib",
+          "size": 323304,
+          "sha256": "3ded84aa60ebf221abc411dcda144de0032269f71e01d910b5c5986df3ae0c8a"
+        },
+        {
+          "path": "libllama-cli-impl.dylib",
+          "size": 255224,
+          "sha256": "1aa2e0451e003960645d357c5a9b5e3532b68dcf4691ad08994caf8a2a6610fe"
+        },
+        {
+          "path": "libllama-common.1.1.1.dylib",
+          "size": 8523608,
+          "sha256": "790b1994c038bf41a0158c1508e64a1588a758d05dd1e8761d2c63f3b248be0b"
+        },
+        {
+          "path": "libllama-common.1.dylib",
+          "link_target": "libllama-common.1.1.1.dylib"
+        },
+        {
+          "path": "libllama-common.dylib",
+          "link_target": "libllama-common.1.dylib"
+        },
+        {
+          "path": "libllama-completion-impl.dylib",
+          "size": 123584,
+          "sha256": "373fdd672eeb4269b8e6b6685a29394d909f46a2271b84e7b9ee33c3ea0b68e5"
+        },
+        {
+          "path": "libllama-fit-params-impl.dylib",
+          "size": 56352,
+          "sha256": "02cad045c6cbb091a1604dafc8b015fb1b56da99aea83ba2d144be4d52d689c3"
+        },
+        {
+          "path": "libllama-perplexity-impl.dylib",
+          "size": 156320,
+          "sha256": "38408c6c12a7c459bf03302d51fa84a84f79f6a97408a3d37152af6eeeef4ee1"
+        },
+        {
+          "path": "libllama-quantize-impl.dylib",
+          "size": 114912,
+          "sha256": "8cf475bf390d6ea22ee2ba9468416a0986cd54e7e18277b221c3a388b3721de0"
+        },
+        {
+          "path": "libllama-server-impl.dylib",
+          "size": 9808632,
+          "sha256": "d5ede99f18fd452ab34ef4766ac6c554d0edf2a87f53ca8f2987bf2d72954642"
+        },
+        {
+          "path": "libllama.1.1.1.dylib",
+          "size": 4291328,
+          "sha256": "e9411b1adda2078221e78b823ccb6d8ba2b6d332ee07f322f9344e7776465af4"
+        },
+        {
+          "path": "libllama.1.dylib",
+          "link_target": "libllama.1.1.1.dylib"
+        },
+        {
+          "path": "libllama.dylib",
+          "link_target": "libllama.1.dylib"
+        },
+        {
+          "path": "libmtmd.1.1.1.dylib",
+          "size": 2263344,
+          "sha256": "99df10f0fffa87847733b8e594421ee77a53ffabb6590ea57e3f3e20918c9152"
+        },
+        {
+          "path": "libmtmd.1.dylib",
+          "link_target": "libmtmd.1.1.1.dylib"
+        },
+        {
+          "path": "libmtmd.dylib",
+          "link_target": "libmtmd.1.dylib"
+        },
+        {
+          "path": "llama",
+          "size": 107256,
+          "sha256": "b973165e6e2cd9c8775fb901ea0aaa31fd10fd9f1c65d58a369144fa02e93472"
+        },
+        {
+          "path": "llama-batched-bench",
+          "size": 33488,
+          "sha256": "d49f122c6d7c422f86b9c36748cf730708b29e44ed786c4b79fd4cfe42c1a517"
+        },
+        {
+          "path": "llama-bench",
+          "size": 33464,
+          "sha256": "d0ad093a82549da7b11be00826fdca353ac58d262334ca935fc9c95532c77cf4"
+        },
+        {
+          "path": "llama-cli",
+          "size": 49960,
+          "sha256": "7aec4c77839fa012b22c58f291d554aa86b46fdcba0209bc93b9722e66e6ae40"
+        },
+        {
+          "path": "llama-completion",
+          "size": 33472,
+          "sha256": "3c190feb33577352ec6035943d9b2efab868ae3369b0fc73796ea8593bce763c"
+        },
+        {
+          "path": "llama-connect",
+          "size": 8350576,
+          "sha256": "fad246c5a53552471d79bb9b3bb548cb17d9c032b084343180b8ceb7fcd66c46"
+        },
+        {
+          "path": "llama-cvector-generator",
+          "size": 102232,
+          "sha256": "19256747482f73337a374b7a36fe17f05a629b9b990e22edba463ddcd1d3bc5e"
+        },
+        {
+          "path": "llama-export-lora",
+          "size": 99792,
+          "sha256": "e7a6109871f6237f89f39199e2a80f99160ccce187b382f2c204a175706f7568"
+        },
+        {
+          "path": "llama-fit-params",
+          "size": 33472,
+          "sha256": "f3965b06054972a4cd4c8d4272f71e082631ffad2ad5048eb3dfb2e16089b3f0"
+        },
+        {
+          "path": "llama-gemma3-cli",
+          "size": 35344,
+          "sha256": "f7f9126b0881654bdb4c9ceab6de40f42e31998fa0c775505b5979ef7e8e567e"
+        },
+        {
+          "path": "llama-gguf-split",
+          "size": 60000,
+          "sha256": "0265ae67b2a12829b29f85834103744bb50d888da61380aed682689d266e47b1"
+        },
+        {
+          "path": "llama-imatrix",
+          "size": 206240,
+          "sha256": "f67caba81c1d608dce6432e82a7497ff0cfec1e722efe794f26ce4ffddc18db3"
+        },
+        {
+          "path": "llama-llava-cli",
+          "size": 35344,
+          "sha256": "9a77293c34faa94ae6955f9b1da3dca9fa55cf09fcd0fff87c96f5ec44b9d547"
+        },
+        {
+          "path": "llama-minicpmv-cli",
+          "size": 35344,
+          "sha256": "4baffe08bb410686ee032b1b2ff9a948bbde3fdc014dddf750f36978e3b40589"
+        },
+        {
+          "path": "llama-mtmd-cli",
+          "size": 103584,
+          "sha256": "c32040291aab108adc88bc288d915ba12322897f30a8c9662dc360a481a6f87d"
+        },
+        {
+          "path": "llama-mtmd-debug",
+          "size": 75760,
+          "sha256": "4164203453dd5b24a1cce0faf0370585babb4efff2fbaa79aa40fb803d62866a"
+        },
+        {
+          "path": "llama-perplexity",
+          "size": 33472,
+          "sha256": "b6d2f09bfd5a48c2ad6f40b7ad6d62b6322961bb0ba9f30526a3a1ac2d65e8c3"
+        },
+        {
+          "path": "llama-quantize",
+          "size": 33472,
+          "sha256": "2087fe7e75abf854300b5f791ace1929676d7a4bbac9c8313ad217cc8cf474c9"
+        },
+        {
+          "path": "llama-qwen2vl-cli",
+          "size": 35344,
+          "sha256": "9be4a36b2587c0216009b1ed59ac79b1e4dd2e885f326e8aeffac8aa37761d31"
+        },
+        {
+          "path": "llama-results",
+          "size": 58864,
+          "sha256": "0f687ee0038d44e85dfa0ef65393ee1b9cfc3f08fb9184a409482263aed7cddd"
+        },
+        {
+          "path": "llama-server",
+          "size": 49984,
+          "sha256": "4f93ed7028b726f0df2db407d81621d939c7afff92625abd48ae1bba8f74bed6"
+        },
+        {
+          "path": "llama-tokenize",
+          "size": 58672,
+          "sha256": "9208cd97e19e3c40739ad13b4418239ee7bf2fa44f77a693ed711b8198f67b49"
+        },
+        {
+          "path": "llama-tts",
+          "size": 61736,
+          "sha256": "78e085b84c5c3580f4294b68b89d4879a5c61a0869bd53a5b412b2748ebde036"
+        }
+      ]
+    },
+    {
+      "pin_id": "b13144-macos-arm64-cpu",
+      "repository": "ggml-org/llama.cpp",
+      "tag": "b13144",
+      "commit": "279ba5e94eafd82b0ef120dcfae8ba09af4ddc12",
+      "release_id": 476641401,
+      "asset_id": 860306428,
+      "asset_name": "llama-b13144-bin-macos-arm64.tar.gz",
+      "archive_size": 17269302,
+      "archive_sha256": "cdffe6713525ebcd57fa46b0f4cc52d69c9d50a511f4d3dde9d8cd68945e6ced",
+      "archive_format": "tar.gz",
+      "archive_root": "llama-b13144",
+      "operating_system": "darwin",
+      "architecture": "arm64",
+      "minimum_os": "13.3",
+      "backend": "cpu",
+      "qualification": "pending",
+      "executable": "llama-server",
+      "license": "MIT",
+      "license_paths": [
+        "LICENSE"
+      ],
+      "loader_rpath": "@loader_path",
+      "system_dependencies": [
+        "/System/Library/Frameworks/Accelerate.framework/Versions/A/Accelerate",
+        "/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation",
+        "/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation",
+        "/System/Library/Frameworks/Metal.framework/Versions/A/Metal",
+        "/System/Library/Frameworks/MetalKit.framework/Versions/A/MetalKit",
+        "/System/Library/Frameworks/Security.framework/Versions/A/Security",
+        "/usr/lib/libSystem.B.dylib",
+        "/usr/lib/libc++.1.dylib",
+        "/usr/lib/libobjc.A.dylib",
+        "/usr/lib/librdma.dylib"
+      ],
+      "members": [
+        {
+          "path": "LICENSE",
+          "size": 1078,
+          "sha256": "94f29bbed6a22c35b992c5c6ebf0e7c92f13b836b90f36f461c9cf2f0f1d010d"
+        },
+        {
+          "path": "ggml-metal-tuning",
+          "size": 87696,
+          "sha256": "202925d0565efae1b2d7d151320ff9229d70906ebf47b3bde4597fced8ec62c3"
+        },
+        {
+          "path": "ggml-rpc-server",
+          "size": 133024,
+          "sha256": "49328546e556f1e8700ef3b3434524ac5d3ae05dbbfde288bd4616c1ddc79a3e"
+        },
+        {
+          "path": "libggml-base.1.2.0.dylib",
+          "size": 790872,
+          "sha256": "a002ef51f70f6e862a549c4ddf997c5e5ce4057d6d72da1dfdb42013784da3ba"
+        },
+        {
+          "path": "libggml-base.1.dylib",
+          "link_target": "libggml-base.1.2.0.dylib"
+        },
+        {
+          "path": "libggml-base.dylib",
+          "link_target": "libggml-base.1.dylib"
+        },
+        {
+          "path": "libggml-blas.1.2.0.dylib",
+          "size": 58776,
+          "sha256": "4b9151acb5060111cb53a78b0e05ae12f713fb2aeb8f7932072ba4818d1e26bc"
+        },
+        {
+          "path": "libggml-blas.1.dylib",
+          "link_target": "libggml-blas.1.2.0.dylib"
+        },
+        {
+          "path": "libggml-blas.dylib",
+          "link_target": "libggml-blas.1.dylib"
+        },
+        {
+          "path": "libggml-cpu.1.2.0.dylib",
+          "size": 976816,
+          "sha256": "cb720993f71678fbf744a5766a91dd325e32ecf52e3c453ece89630d5d717bcd"
+        },
+        {
+          "path": "libggml-cpu.1.dylib",
+          "link_target": "libggml-cpu.1.2.0.dylib"
+        },
+        {
+          "path": "libggml-cpu.dylib",
+          "link_target": "libggml-cpu.1.dylib"
+        },
+        {
+          "path": "libggml-metal.1.2.0.dylib",
+          "size": 6795704,
+          "sha256": "4dda4d66400ff9be129a7ef096b04a1fa5ffd8c6aded2140b47774a1fd885f3c"
+        },
+        {
+          "path": "libggml-metal.1.dylib",
+          "link_target": "libggml-metal.1.2.0.dylib"
+        },
+        {
+          "path": "libggml-metal.dylib",
+          "link_target": "libggml-metal.1.dylib"
+        },
+        {
+          "path": "libggml-rpc.1.2.0.dylib",
+          "size": 266560,
+          "sha256": "bdc48989f0dd47a13a94722bbf39cff5955d1e3b472006d6707270983ae8a9dd"
+        },
+        {
+          "path": "libggml-rpc.1.dylib",
+          "link_target": "libggml-rpc.1.2.0.dylib"
+        },
+        {
+          "path": "libggml-rpc.dylib",
+          "link_target": "libggml-rpc.1.dylib"
+        },
+        {
+          "path": "libggml.1.2.0.dylib",
+          "size": 60016,
+          "sha256": "584c41dd68ce78b360f4e979217b1510b4b95624de2374fbec8e8db97d46980d"
+        },
+        {
+          "path": "libggml.1.dylib",
+          "link_target": "libggml.1.2.0.dylib"
+        },
+        {
+          "path": "libggml.dylib",
+          "link_target": "libggml.1.dylib"
+        },
+        {
+          "path": "libllama-batched-bench-impl.dylib",
+          "size": 56512,
+          "sha256": "e09f891f322b2f5ba7844003b92a8f327e47e519455e78ad75181773971b8e23"
+        },
+        {
+          "path": "libllama-bench-impl.dylib",
+          "size": 323304,
+          "sha256": "3ded84aa60ebf221abc411dcda144de0032269f71e01d910b5c5986df3ae0c8a"
+        },
+        {
+          "path": "libllama-cli-impl.dylib",
+          "size": 255224,
+          "sha256": "1aa2e0451e003960645d357c5a9b5e3532b68dcf4691ad08994caf8a2a6610fe"
+        },
+        {
+          "path": "libllama-common.1.1.1.dylib",
+          "size": 8523480,
+          "sha256": "5c342b3738bec7390a2731cf7b9f8e808401689a5572218f003257e96e67e1a7"
+        },
+        {
+          "path": "libllama-common.1.dylib",
+          "link_target": "libllama-common.1.1.1.dylib"
+        },
+        {
+          "path": "libllama-common.dylib",
+          "link_target": "libllama-common.1.dylib"
+        },
+        {
+          "path": "libllama-completion-impl.dylib",
+          "size": 123584,
+          "sha256": "373fdd672eeb4269b8e6b6685a29394d909f46a2271b84e7b9ee33c3ea0b68e5"
+        },
+        {
+          "path": "libllama-fit-params-impl.dylib",
+          "size": 56352,
+          "sha256": "02cad045c6cbb091a1604dafc8b015fb1b56da99aea83ba2d144be4d52d689c3"
+        },
+        {
+          "path": "libllama-perplexity-impl.dylib",
+          "size": 156320,
+          "sha256": "38408c6c12a7c459bf03302d51fa84a84f79f6a97408a3d37152af6eeeef4ee1"
+        },
+        {
+          "path": "libllama-quantize-impl.dylib",
+          "size": 114912,
+          "sha256": "8cf475bf390d6ea22ee2ba9468416a0986cd54e7e18277b221c3a388b3721de0"
+        },
+        {
+          "path": "libllama-server-impl.dylib",
+          "size": 9808632,
+          "sha256": "1151b2312884d0dd2503187d0810a12aa468ce105e8e3de90f0ee533cb4a0423"
+        },
+        {
+          "path": "libllama.1.1.1.dylib",
+          "size": 4290128,
+          "sha256": "891378ff56ea008aae6fcd33b018551ef97c578bdb79c4f326f2976b617b5969"
+        },
+        {
+          "path": "libllama.1.dylib",
+          "link_target": "libllama.1.1.1.dylib"
+        },
+        {
+          "path": "libllama.dylib",
+          "link_target": "libllama.1.dylib"
+        },
+        {
+          "path": "libmtmd.1.1.1.dylib",
+          "size": 2263344,
+          "sha256": "99df10f0fffa87847733b8e594421ee77a53ffabb6590ea57e3f3e20918c9152"
+        },
+        {
+          "path": "libmtmd.1.dylib",
+          "link_target": "libmtmd.1.1.1.dylib"
+        },
+        {
+          "path": "libmtmd.dylib",
+          "link_target": "libmtmd.1.dylib"
+        },
+        {
+          "path": "llama",
+          "size": 107256,
+          "sha256": "b973165e6e2cd9c8775fb901ea0aaa31fd10fd9f1c65d58a369144fa02e93472"
+        },
+        {
+          "path": "llama-batched-bench",
+          "size": 33488,
+          "sha256": "d49f122c6d7c422f86b9c36748cf730708b29e44ed786c4b79fd4cfe42c1a517"
+        },
+        {
+          "path": "llama-bench",
+          "size": 33464,
+          "sha256": "d0ad093a82549da7b11be00826fdca353ac58d262334ca935fc9c95532c77cf4"
+        },
+        {
+          "path": "llama-cli",
+          "size": 49960,
+          "sha256": "7aec4c77839fa012b22c58f291d554aa86b46fdcba0209bc93b9722e66e6ae40"
+        },
+        {
+          "path": "llama-completion",
+          "size": 33472,
+          "sha256": "3c190feb33577352ec6035943d9b2efab868ae3369b0fc73796ea8593bce763c"
+        },
+        {
+          "path": "llama-connect",
+          "size": 8350576,
+          "sha256": "fad246c5a53552471d79bb9b3bb548cb17d9c032b084343180b8ceb7fcd66c46"
+        },
+        {
+          "path": "llama-cvector-generator",
+          "size": 102232,
+          "sha256": "19256747482f73337a374b7a36fe17f05a629b9b990e22edba463ddcd1d3bc5e"
+        },
+        {
+          "path": "llama-export-lora",
+          "size": 99792,
+          "sha256": "e7a6109871f6237f89f39199e2a80f99160ccce187b382f2c204a175706f7568"
+        },
+        {
+          "path": "llama-fit-params",
+          "size": 33472,
+          "sha256": "f3965b06054972a4cd4c8d4272f71e082631ffad2ad5048eb3dfb2e16089b3f0"
+        },
+        {
+          "path": "llama-gemma3-cli",
+          "size": 35344,
+          "sha256": "f7f9126b0881654bdb4c9ceab6de40f42e31998fa0c775505b5979ef7e8e567e"
+        },
+        {
+          "path": "llama-gguf-split",
+          "size": 60000,
+          "sha256": "0265ae67b2a12829b29f85834103744bb50d888da61380aed682689d266e47b1"
+        },
+        {
+          "path": "llama-imatrix",
+          "size": 206240,
+          "sha256": "f67caba81c1d608dce6432e82a7497ff0cfec1e722efe794f26ce4ffddc18db3"
+        },
+        {
+          "path": "llama-llava-cli",
+          "size": 35344,
+          "sha256": "9a77293c34faa94ae6955f9b1da3dca9fa55cf09fcd0fff87c96f5ec44b9d547"
+        },
+        {
+          "path": "llama-minicpmv-cli",
+          "size": 35344,
+          "sha256": "4baffe08bb410686ee032b1b2ff9a948bbde3fdc014dddf750f36978e3b40589"
+        },
+        {
+          "path": "llama-mtmd-cli",
+          "size": 103584,
+          "sha256": "c32040291aab108adc88bc288d915ba12322897f30a8c9662dc360a481a6f87d"
+        },
+        {
+          "path": "llama-mtmd-debug",
+          "size": 75760,
+          "sha256": "4164203453dd5b24a1cce0faf0370585babb4efff2fbaa79aa40fb803d62866a"
+        },
+        {
+          "path": "llama-perplexity",
+          "size": 33472,
+          "sha256": "b6d2f09bfd5a48c2ad6f40b7ad6d62b6322961bb0ba9f30526a3a1ac2d65e8c3"
+        },
+        {
+          "path": "llama-quantize",
+          "size": 33472,
+          "sha256": "2087fe7e75abf854300b5f791ace1929676d7a4bbac9c8313ad217cc8cf474c9"
+        },
+        {
+          "path": "llama-qwen2vl-cli",
+          "size": 35344,
+          "sha256": "9be4a36b2587c0216009b1ed59ac79b1e4dd2e885f326e8aeffac8aa37761d31"
+        },
+        {
+          "path": "llama-results",
+          "size": 58864,
+          "sha256": "0f687ee0038d44e85dfa0ef65393ee1b9cfc3f08fb9184a409482263aed7cddd"
+        },
+        {
+          "path": "llama-server",
+          "size": 49984,
+          "sha256": "4f93ed7028b726f0df2db407d81621d939c7afff92625abd48ae1bba8f74bed6"
+        },
+        {
+          "path": "llama-tokenize",
+          "size": 58672,
+          "sha256": "9208cd97e19e3c40739ad13b4418239ee7bf2fa44f77a693ed711b8198f67b49"
+        },
+        {
+          "path": "llama-tts",
+          "size": 61736,
+          "sha256": "78e085b84c5c3580f4294b68b89d4879a5c61a0869bd53a5b412b2748ebde036"
+        }
+      ]
+    }
+  ]
+}
