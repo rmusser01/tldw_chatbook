@@ -31,6 +31,18 @@ def product_rows(preview: ManualSyncPreview) -> tuple[tuple[str, str], ...]:
         rows.append(("Database Notes sync", state))
     elif getattr(preview, "can_enable_notes", False):
         rows.append(("Database Notes sync", "Available to enable"))
+    automatic = getattr(preview, "automatic_notes_target", None)
+    if automatic is not None:
+        current = (
+            preview.can_run
+            and preview.notes_enabled
+            and preview.notes_target == automatic
+        )
+        rows.append(("Automatic Notes sync", "On" if current else "Paused"))
+        if current and preview.automatic_notes_result:
+            rows.append(("Last automatic Notes run", preview.automatic_notes_result))
+    elif getattr(preview, "notes_enabled", False) and preview.can_run:
+        rows.append(("Automatic Notes sync", "Off"))
     if getattr(preview, "can_prepare_notes_organization", False):
         rows.append(("Notes organization", "Available to prepare"))
     if getattr(preview, "chat_reason", None):
@@ -39,6 +51,20 @@ def product_rows(preview: ManualSyncPreview) -> tuple[tuple[str, str], ...]:
         rows.append(("Chat sync", "Enabled"))
     elif getattr(preview, "can_enable_chat", False):
         rows.append(("Chat sync", "Available to enable"))
+    automatic = getattr(preview, "automatic_chat_target", None)
+    if automatic is not None:
+        current = (
+            preview.chat_enabled
+            and not preview.chat_reason
+            and preview.chat_target == automatic
+        )
+        rows.append(("Automatic Chat sync", "On" if current else "Paused"))
+        if current and preview.automatic_chat_result:
+            rows.append(("Last automatic Chat run", preview.automatic_chat_result))
+    elif getattr(preview, "chat_enabled", False) and not getattr(
+        preview, "chat_reason", None
+    ):
+        rows.append(("Automatic Chat sync", "Off"))
     if getattr(preview, "chat_attachments_enabled", False):
         rows.append(("Chat attachments", "Included"))
     elif getattr(preview, "can_enable_chat_attachments", False):
@@ -63,8 +89,19 @@ def product_rows(preview: ManualSyncPreview) -> tuple[tuple[str, str], ...]:
 
 
 SyncAction = Literal[
-    "enable_notes", "sync_notes", "enable_chat", "sync_chat", "include_attachments",
-    "enable_media", "sync_media", "organization", "manual"
+    "enable_notes",
+    "sync_notes",
+    "start_automatic_notes",
+    "stop_automatic_notes",
+    "enable_chat",
+    "sync_chat",
+    "start_automatic_chat",
+    "stop_automatic_chat",
+    "include_attachments",
+    "enable_media",
+    "sync_media",
+    "organization",
+    "manual",
 ]
 
 
@@ -94,6 +131,24 @@ def _configure_file_buttons(attachments: Button, media: Button, rows: dict[str, 
     return attachments.display or media.display
 
 
+def _configure_automatic(notes: Button, chat: Button, rows: dict[str, str]) -> bool:
+    notes_state = rows.get("Automatic Notes sync")
+    chat_state = rows.get("Automatic Chat sync")
+    notes.label = (
+        "Start automatic Notes sync"
+        if notes_state == "Off"
+        else "Stop automatic Notes sync"
+    )
+    chat.label = (
+        "Start automatic Chat sync"
+        if chat_state == "Off"
+        else "Stop automatic Chat sync"
+    )
+    notes.display = notes_state in ("On", "Off", "Paused")
+    chat.display = chat_state in ("On", "Off", "Paused")
+    return notes.display or chat.display
+
+
 def product_buttons(rows: dict[str, str], label: str) -> VerticalGroup:
     notes = Button("Enable Notes sync", id="settings-manual-sync-enable-notes")
     chat = Button(id="settings-manual-sync-chat")
@@ -106,7 +161,11 @@ def product_buttons(rows: dict[str, str], label: str) -> VerticalGroup:
     media = Button(id="settings-manual-sync-media")
     files = Horizontal(attachments, media, classes="settings-action-row")
     files.display = _configure_file_buttons(attachments, media, rows)
-    return VerticalGroup(actions, files)
+    automatic = Button(id="settings-automatic-notes")
+    automatic_chat = Button(id="settings-automatic-chat")
+    schedule = Horizontal(automatic, automatic_chat, classes="settings-action-row")
+    schedule.display = _configure_automatic(automatic, automatic_chat, rows)
+    return VerticalGroup(actions, files, schedule)
 
 
 def refresh_product_buttons(screen: SettingsScreen, label: str) -> None:
@@ -119,12 +178,17 @@ def refresh_product_buttons(screen: SettingsScreen, label: str) -> None:
         )
         attachments = screen.query_one("#settings-manual-sync-attachments", Button)
         media = screen.query_one("#settings-manual-sync-media", Button)
+        automatic = screen.query_one("#settings-automatic-notes", Button)
+        automatic_chat = screen.query_one("#settings-automatic-chat", Button)
     except QueryError:
         return
     notes.parent.display = _configure_buttons(
         notes, chat, organization, dict(screen.manual_sync_rows), label
     )
     attachments.parent.display = _configure_file_buttons(attachments, media, dict(screen.manual_sync_rows))
+    automatic.parent.display = _configure_automatic(
+        automatic, automatic_chat, dict(screen.manual_sync_rows)
+    )
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -189,6 +253,28 @@ async def confirm_action(screen: SettingsScreen, action: SyncAction) -> None:
             f"Link Database Notes on this device to your personal Notes library on {home}? "
             "Setup exchanges enrollment information. Use Sync Notes now to exchange Note contents."
         )
+    elif action == "start_automatic_notes":
+        available = (
+            preview.notes_enabled
+            and preview.can_run
+            and preview.automatic_notes_target is None
+        )
+        target = preview.notes_target
+        title = "Start automatic Notes sync"
+        message = (
+            f"Send and receive Database Notes with {home} after startup and every minute? "
+            "This includes existing Notes, future edits and Trash. The server can read them. "
+            "Runs while Chatbook is open in Server mode in the Default workspace. "
+            "Stop at any time in Settings."
+        )
+    elif action == "stop_automatic_notes":
+        target = preview.automatic_notes_target
+        available = target is not None
+        title = "Stop automatic Notes sync"
+        message = (
+            f"Stop automatic Notes sync with {home} on this device? "
+            "An active pass may finish. Manual sync and confirmed permanent deletions remain enabled."
+        )
     elif action == "sync_notes":
         available = preview.notes_enabled and preview.can_run
         target = preview.notes_target
@@ -196,10 +282,37 @@ async def confirm_action(screen: SettingsScreen, action: SyncAction) -> None:
         message = (
             f"Send and receive Database Notes with {home}?\n\n{preview.user_message}"
         )
+    elif action == "start_automatic_chat":
+        target = preview.chat_target
+        available = (
+            preview.chat_enabled
+            and not preview.chat_reason
+            and preview.automatic_chat_target is None
+        )
+        title = "Start automatic Chat sync"
+        files = " and their attached files" if preview.chat_attachments_enabled else ""
+        message = (
+            f"Send and receive saved personal Chat conversations and messages{files} "
+            f"with {home} after startup and every minute? The server can read them. "
+            "Message deletions wait until Undo closes. Runs while Chatbook is open "
+            "in Server mode in the Default workspace. Stop at any time in Settings."
+        )
+    elif action == "stop_automatic_chat":
+        target = preview.automatic_chat_target
+        available = target is not None
+        title = "Stop automatic Chat sync"
+        message = (
+            f"Stop automatic Chat sync with {home} on this device? "
+            "An active pass may finish. Sync Chat now remains available."
+        )
     elif action == "include_attachments":
         available, target = preview.can_enable_chat_attachments, preview.chat_target
         title = "Include Chat attachments"
         message = f"Include saved images and attached files when you sync Chat with {home}?"
+        if getattr(preview, "automatic_chat_target", None):
+            message += (
+                " This stops automatic Chat sync. Start it again to include files."
+            )
     elif action in ("enable_media", "sync_media"):
         target = preview.media_target
         if action == "enable_media":
@@ -262,11 +375,15 @@ async def confirm_action(screen: SettingsScreen, action: SyncAction) -> None:
                     {
                         "enable_notes": "Enabling Database Notes sync…",
                         "sync_notes": "Syncing Database Notes…",
+                        "start_automatic_notes": "Starting automatic Notes sync…",
+                        "stop_automatic_notes": "Stopping automatic Notes sync…",
                         "enable_chat": "Enabling Chat sync…",
                         "include_attachments": "Including Chat attachments…",
                         "enable_media": "Enabling Media file sync…",
                         "sync_media": "Syncing Media records and files…",
                         "sync_chat": "Syncing Chat conversations and messages…",
+                        "start_automatic_chat": "Starting automatic Chat sync…",
+                        "stop_automatic_chat": "Stopping automatic Chat sync…",
                         "organization": "Preparing Notes organization…",
                         "manual": "Running manual sync…",
                     }[action],
@@ -317,6 +434,20 @@ async def execute_action(screen: SettingsScreen, request: ManualSyncRequest) -> 
                 **scope, expected_notes_target=request.target
             )
             rows = screen._manual_sync_rows_from_preview(preview)
+        elif request.action in ("start_automatic_notes", "stop_automatic_notes"):
+            preview = await request.control.configure_automatic_notes(
+                **scope,
+                expected_notes_target=request.target,
+                enabled=request.action == "start_automatic_notes",
+            )
+            rows = screen._manual_sync_rows_from_preview(preview)
+        elif request.action in ("start_automatic_chat", "stop_automatic_chat"):
+            preview = await request.control.configure_automatic_chat(
+                **scope,
+                expected_chat_target=request.target,
+                enabled=request.action == "start_automatic_chat",
+            )
+            rows = screen._manual_sync_rows_from_preview(preview)
         elif request.action in ("enable_chat", "include_attachments"):
             preview = await request.control.enable_chat(
                 **scope, expected_chat_target=request.target,
@@ -343,7 +474,16 @@ async def execute_action(screen: SettingsScreen, request: ManualSyncRequest) -> 
             or screen.app_instance.manual_sync_control_service is not request.control
         ):
             selection_changed(screen)
-        elif request.action in ("enable_notes", "enable_chat", "include_attachments", "enable_media"):
+        elif request.action in (
+            "enable_notes",
+            "enable_chat",
+            "include_attachments",
+            "enable_media",
+            "start_automatic_notes",
+            "stop_automatic_notes",
+            "start_automatic_chat",
+            "stop_automatic_chat",
+        ):
             screen._apply_manual_sync_rows(rows)
         else:
             screen._apply_manual_sync_result(result)

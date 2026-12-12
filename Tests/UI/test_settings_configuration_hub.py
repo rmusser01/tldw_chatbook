@@ -3422,6 +3422,8 @@ async def test_settings_selects_chat_independently_and_checks_the_confirmed_acco
 async def test_settings_independently_selects_chat_files_and_media_originals(request):
     from dataclasses import replace
 
+    from Tests.UI.library_quit_guard_support import _until
+
     scope = dict(server_profile_id="file-home", authenticated_principal_id="alice", workspace_scope=None)
     preview = ManualSyncPreview("preview-only", False, 0, {}, "Choose a library.",
         chat_enabled=True, chat_target=("chat",), can_enable_chat_attachments=True,
@@ -3460,21 +3462,36 @@ async def test_settings_independently_selects_chat_files_and_media_originals(req
         screen._refresh_manual_sync_rows()
         await _settle_settings_mount_storm(pilot)
         for selector, choice in (
+            ("#settings-automatic-chat", "Cancel"),
             ("#settings-manual-sync-attachments", "Cancel"),
             ("#settings-manual-sync-attachments", "Include Chat attachments"),
+            ("#settings-automatic-chat", "Cancel"),
             ("#settings-manual-sync-media", "Enable Media file sync"),
             ("#settings-manual-sync-media", "Sync Media files now"),
         ):
             await _click_scrolled_settings_button(screen, pilot, selector)
-            await pilot.pause()
-            assert isinstance(host.screen, ConfirmationDialog)
-            assert "file-home" in host.screen.message
             target = "#cancel-button" if choice == "Cancel" else "#confirm-button"
+            await _until(
+                pilot,
+                lambda target=target: (
+                    isinstance(host.screen, ConfirmationDialog)
+                    and host.screen.query(target)
+                    and host.screen.query_one(target).region.area > 0
+                ),
+                f"painted {selector} confirmation",
+            )
+            assert "file-home" in host.screen.message
+            if selector == "#settings-automatic-chat":
+                assert "Undo" in host.screen.message
+                assert (
+                    "attached files" in host.screen.message
+                ) == preview.chat_attachments_enabled
             if choice != "Cancel":
                 assert str(host.screen.query_one(target, Button).label) == choice
-            assert await pilot.click(target)
-            await host.workers.wait_for_complete()
-            await pilot.pause()
+            assert await pilot.click(target), (selector, choice)
+            await _until(pilot, lambda: host.screen is screen, "return to Settings")
+            await _settle_settings_mount_storm(pilot)
+            assert dict(screen.manual_sync_rows)["Automatic Chat sync"] == "Off"
         assert calls == [(name, scope) for name in ("attachments", "enable media", "transfer")]
         assert dict(screen.manual_sync_rows)["Chat attachments"] == "Included"
 
@@ -3594,8 +3611,10 @@ async def test_settings_manual_sync_run_requires_confirmation_with_pending_count
         # The mount-time refresh loaded the fake preview into the rows.
         assert dict(screen.manual_sync_rows)["Pending outgoing"] == "notes: 2; chat: 1"
 
-        await pilot.click("#settings-manual-sync-run")
-        await pilot.pause()
+        await _click_scrolled_settings_button(
+            screen, pilot, "#settings-manual-sync-run"
+        )
+        await _settle_settings_mount_storm(pilot)
 
         # Confirmation dialog is up, seeded with the pending counts, and
         # NOTHING was pushed to the server yet.
@@ -3613,8 +3632,10 @@ async def test_settings_manual_sync_run_requires_confirmation_with_pending_count
         assert run_calls == []
 
         # Re-invoke and confirm: only now does the sync run.
-        await pilot.click("#settings-manual-sync-run")
-        await pilot.pause()
+        await _click_scrolled_settings_button(
+            screen, pilot, "#settings-manual-sync-run"
+        )
+        await _settle_settings_mount_storm(pilot)
         assert isinstance(host.screen, ConfirmationDialog)
         await pilot.click("#confirm-button")
         await pilot.app.workers.wait_for_complete()

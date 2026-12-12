@@ -26967,6 +26967,26 @@ class SettingsScreen(BaseAppScreen):
         if state in ("Available to enable", "Enabled"):
             self._confirm_manual_sync_action("enable_media" if state == "Available to enable" else "sync_media")
 
+    @on(Button.Pressed, "#settings-automatic-chat")
+    def handle_automatic_chat(self, event: Button.Pressed) -> None:
+        """Confirm recurring transfers for this personal Chat selection."""
+        event.stop()
+        state = dict(self.manual_sync_rows).get("Automatic Chat sync")
+        if state in ("On", "Off", "Paused"):
+            self._confirm_manual_sync_action(
+                "start_automatic_chat" if state == "Off" else "stop_automatic_chat"
+            )
+
+    @on(Button.Pressed, "#settings-automatic-notes")
+    def handle_automatic_notes(self, event: Button.Pressed) -> None:
+        """Ask separately before recurring transfers on this installation."""
+        event.stop()
+        state = dict(self.manual_sync_rows).get("Automatic Notes sync")
+        if state in ("On", "Off", "Paused"):
+            self._confirm_manual_sync_action(
+                "start_automatic_notes" if state == "Off" else "stop_automatic_notes"
+            )
+
     @on(Button.Pressed, "#settings-manual-sync-enable-notes")
     def handle_manual_sync_enable_notes(self, event: Button.Pressed) -> None:
         event.stop()
