@@ -434,7 +434,8 @@ class ConsoleCharacterContext(Vertical):
         # copy must not request a whole-screen layout.
         if self._identity_state.content != copy:
             self._identity_state.update(copy)
-        self._identity_state.tooltip = copy
+        # The line is markup=False; its tooltip parses markup (TASK-46328).
+        self._identity_state.tooltip = escape_markup(copy)
 
     def _compose_unavailable_detail(
         self, row: CharacterConversationRow

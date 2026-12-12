@@ -7,12 +7,15 @@ again by the allocation reconcile) and the collapse toggle's ("Collapse
 <title>"). Textual's tooltip is a markup-enabled Static, so hovering either one
 with a card named ``Dungeon [/] Master`` raised ``MarkupError`` and ended the
 app. ``run_test`` turns tooltips off unless asked, which is why no test saw it.
+The Character body's identity line ("<card name> · Local · No open chat") had
+the same raw tooltip and the same crash.
 
 The mounted tests host the real ``ConsoleLeftRail`` with a real
 ``ConsoleCharacterContextController`` (only its database read is a stand-in),
 wired the way the Console wires it: each published snapshot goes to
-``sync_character_context``. One test hovers the title and the toggle with
-tooltips on; the other reads each site's tooltip right after the code path
+``sync_character_context``. One test hovers the title, the toggle and the
+identity line with tooltips on; the other reads each site's tooltip right
+after the code path
 that writes it and renders it as markup, so a site left unescaped is named. A
 pure test pins the toggle copy for the fixed section titles.
 """
@@ -55,6 +58,9 @@ from tldw_chatbook.UI.Console_Modules.left_rail import (
     CONTEXT_SECTION_DESCRIPTORS,
     ConsoleLeftRail,
 )
+from tldw_chatbook.Widgets.Console.console_character_context import (
+    ConsoleCharacterContext,
+)
 from tldw_chatbook.Widgets.destination_rail import (
     RAIL_SECTION_TOGGLE_PREFIX,
     DestinationRailSectionHeader,
@@ -72,6 +78,8 @@ _TITLE_TEXT = f"Character · {_NAME} · 1 chats"
 _TITLE = "#console-rail-section-title-character"
 _HEADER = "#console-rail-section-header-character"
 _TOGGLE = f"#{RAIL_SECTION_TOGGLE_PREFIX}character"
+_IDENTITY = "#console-character-identity"
+_IDENTITY_TEXT = f"{_NAME} · Local · No open chat"
 _WAIT_SECONDS = 15.0
 
 
@@ -248,8 +256,12 @@ async def _shown_tooltip(app: _RailHost, pilot, target: Widget) -> str:
     ``Tooltip.update(widget.tooltip)``, which parses markup. A ``MarkupError``
     there ends the app, which ``run_test`` re-raises on exit.
     """
-    assert await pilot.hover(target), f"the hover did not land on {target!r}"
     tip = app.screen.query_one(Tooltip)
+    # A tooltip still showing from the previous hover can cover this target
+    # (seen in the full Console: the toggle's covered the identity line), and
+    # the hover then lands on the tooltip. Hide it first.
+    tip.display = False
+    assert await pilot.hover(target), f"the hover did not land on {target!r}"
     deadline = time.monotonic() + _WAIT_SECONDS
     while time.monotonic() < deadline and app.is_running:
         if tip.display and tip.content == target.tooltip:
@@ -274,14 +286,16 @@ def _as_markup(text: object) -> str:
 
 
 @pytest.mark.asyncio
-async def test_hovering_the_character_title_and_toggle_shows_a_markup_name_literally():
+async def test_hovering_each_character_tooltip_shows_a_markup_name_literally():
     app = _RailHost()
     async with app.run_test(size=(80, 30), tooltips=True) as pilot:
         title = await _wait_for_loaded_title(app)
         toggle = app.query_one(_TOGGLE, Button)
+        identity = app.query_one(_IDENTITY, Static)
 
         assert await _shown_tooltip(app, pilot, title) == _TITLE_TEXT
         assert await _shown_tooltip(app, pilot, toggle) == f"Collapse {_TITLE_TEXT}"
+        assert await _shown_tooltip(app, pilot, identity) == _IDENTITY_TEXT
         assert app.is_running
 
 
@@ -293,6 +307,8 @@ async def test_each_tooltip_site_escapes_the_character_name():
         rail = app.query_one(ConsoleLeftRail)
         header = app.query_one(_HEADER, DestinationRailSectionHeader)
         toggle = app.query_one(_TOGGLE, Button)
+        identity = app.query_one(_IDENTITY, Static)
+        body = app.query_one(ConsoleCharacterContext)
         await pilot.pause()
 
         written: dict[str, object] = {}
@@ -309,15 +325,20 @@ async def test_each_tooltip_site_escapes_the_character_name():
         header.sync_open(False)
         written["toggle, closed"] = toggle.tooltip
         header.sync_open(True)
+        identity.tooltip = None
+        body._sync_identity_line()
+        written["identity line"] = identity.tooltip
 
         assert {site: _as_markup(text) for site, text in written.items()} == {
             "Character sync (title)": _TITLE_TEXT,
             "allocation reconcile (title)": _TITLE_TEXT,
             "toggle, open": f"Collapse {_TITLE_TEXT}",
             "toggle, closed": f"Expand {_TITLE_TEXT}",
+            "identity line": _IDENTITY_TEXT,
         }
-        # The painted title was already literal (a markup=False Static).
+        # The painted lines were already literal (markup=False Statics).
         assert str(title.content) == _TITLE_TEXT
+        assert str(identity.content) == _IDENTITY_TEXT
 
 
 #: Every fixed section title a destination passes to the shared header today:
