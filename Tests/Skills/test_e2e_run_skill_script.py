@@ -61,23 +61,6 @@ from tldw_chatbook.runtime_policy.enforcement import ServicePolicyEnforcer
 from tldw_chatbook.runtime_policy.registry import CAPABILITY_REGISTRY
 from tldw_chatbook.runtime_policy.types import RuntimeSourceState
 
-
-@pytest.fixture(autouse=True)
-def _own_tool_sandbox(tmp_path_factory, monkeypatch):
-    """Keep script output out of the shared bootstrap profile.
-
-    TASK-45911: Tests/Skills keeps the worker's bootstrap profile, and script
-    output defaults to ``tool_sandbox/skill_script_output`` in its data
-    directory, as in test_skill_script_service.py.
-    """
-    from tldw_chatbook.Tools import file_operation_tools
-
-    sandbox = tmp_path_factory.mktemp("tool_sandbox")
-    monkeypatch.setattr(
-        file_operation_tools, "_resolve_sandbox_config", lambda: str(sandbox)
-    )
-
-
 _RUN_SCRIPT_ACTION_ID = "skills.run_script.launch.local"
 _SKILL_NAME = "demo-skill"
 _HELLO_SCRIPT = "print('hello from a real skill script')"
