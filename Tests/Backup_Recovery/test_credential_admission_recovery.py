@@ -71,12 +71,18 @@ def test_exact_credential_file_namespace_recovers_actual_move(
         authority.register("aaa.credential.targets.alias", (alias,))
         if boundary.startswith("credential_retire"):
             _stop_originals(monkeypatch, tmp_path, operation, "originals_validated")
-        store.set_secret("peer", "api_key", "first-foreign")
+        # e1af5779ef (TASK-33422) moved backup credentials into the profile
+        # namespace; an unscoped set_secret never reaches a captured scope.
+        fixture.profile_provider(store).store_scoped_credential(
+            "peer", "api_key", "first-foreign"
+        )
         if boundary.startswith("credential_unpublish"):
             _stop_originals(
                 monkeypatch, tmp_path, operation, "rollback_activation_recorded"
             )
-            store.set_secret("second", "api_key", "second-foreign")
+            fixture.profile_provider(store).store_scoped_credential(
+                "second", "api_key", "second-foreign"
+            )
         saved = tmp_path / "backend.json"
         saved.write_text(
             json.dumps([[*key, value] for key, value in backend.values.items()])
@@ -120,14 +126,22 @@ def test_exact_credential_file_namespace_recovers_actual_move(
             keyring_backend=fixture._PersistentKeyring(saved)
         )
         assert [
-            actual.get_secret(
+            fixture.profile_provider(actual)._get_credential_secret(
                 row["server_id"], row["auth_reference"].removeprefix("keyring:")
             )
             for row in active
         ] == ["current-shared-secret", "second-captured-secret"]
-        assert actual.get_secret("peer", "api_key") == "first-foreign"
+        assert (
+            fixture.profile_provider(actual)._get_credential_secret("peer", "api_key")
+            == "first-foreign"
+        )
         if boundary.startswith("credential_unpublish"):
-            assert actual.get_secret("second", "api_key") == "second-foreign"
+            assert (
+                fixture.profile_provider(actual)._get_credential_secret(
+                    "second", "api_key"
+                )
+                == "second-foreign"
+            )
         rows = fixture._records(tmp_path, operation)
         prepared = next(row.evidence for row in rows if row.event == "prepared")
         item = next(
