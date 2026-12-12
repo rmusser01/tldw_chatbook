@@ -136,4 +136,6 @@ if __name__ == "__main__":
         result = main()
     except BaseException:  # noqa: BLE001 - never emit a private startup traceback
         result = 1
+    # 0 or 1 only: the parent reads 2 as "the interpreter never opened this
+    # file" and starts the helper again (TASK-46140).
     raise SystemExit(result)

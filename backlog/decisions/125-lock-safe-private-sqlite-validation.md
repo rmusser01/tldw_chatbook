@@ -390,6 +390,29 @@ Not measured: macOS, Python 3.12 on Linux. A review before the pull request
 was marked ready added the request numbers, the refusal without a descriptor
 listing and the single budget; those were not run on the box, only by CI.
 
+## 2026-12-12 amendment (TASK-46140, proposed; merging its pull request approves it): a helper whose script could not be opened is started again
+
+**Why.** macOS now and then refuses reads under a protected folder such as
+`~/Documents` for some milliseconds. When that hits the interpreter's read of
+the fixed entry, Python exits 2 before any helper code runs, and the
+preparation was refused. The entry cannot wait out a refusal of itself
+(TASK-45990 made it wait out one of its imports).
+
+**The rule.** `HelperLease.start` starts the helper again when, and only when,
+the settled child exited with status 2, after 0.05, 0.1, 0.2 and 0.4 s. The
+entry ends with 0 or 1 only, so status 2 is the interpreter's own: no helper
+code ran, and the request was never read. All attempts share the phase's one
+budget, each failed child is reaped before the next starts, and a script that
+never opens still refuses. Every other ending of a one-shot helper refuses the
+preparation as before. The launch, the protocol and the checks are unchanged.
+
+**The cost.** If the entry can never be opened (a broken or half-replaced
+install, or lasting loss of access to the folder), each connect is refused
+after five launches and 0.75 s of pauses, about 0.9 s instead of one launch,
+and holds its helper slot meanwhile. A caller whose own budget is shorter than
+that sees `private_sqlite_helper_timeout` instead of
+`private_sqlite_helper_unavailable`.
+
 ## Links
 
 - [Task15 static qualification evidence](../../Docs/superpowers/reviews/2026-09-08-sqlite-no-new-static-debt.md)
