@@ -930,6 +930,15 @@ async def test_a_search_reload_joined_to_a_refresh_cancelled_later_still_commits
             assert fetches == 1, "precondition: the search reload joined the refresh"
             assert screen._items_inflight_replacement is refresh_entry
 
+            # Every pager push from here records whether loading was shown.
+            real_push = screen._push_items_pager_state
+            loading_at_push: list[bool] = []
+
+            def record_push() -> None:
+                loading_at_push.append(screen._items_page_loading)
+                real_push()
+
+            screen._push_items_pager_state = record_push
             # What `a` and `u` do to the group: an exclusive start cancels it.
             screen.run_worker(
                 asyncio.sleep(0), exclusive=True, group="wl-mark-all-read"
@@ -944,6 +953,10 @@ async def test_a_search_reload_joined_to_a_refresh_cancelled_later_still_commits
         )
         assert [row["item_id"] for row in screen._loaded_items] == [3]
         assert fetches == 2
+        assert loading_at_push and loading_at_push[0] is True, (
+            "loading must stay shown from the cancellation until the joiner's "
+            f"own fetch commits; pushes saw {loading_at_push}"
+        )
 
 
 @pytest.mark.asyncio

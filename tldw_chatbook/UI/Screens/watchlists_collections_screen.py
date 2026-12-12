@@ -821,6 +821,8 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
             | None
         ) = None
         self._items_inflight_continuation: asyncio.Future[bool] | None = None
+        # Completions a same-key reload is waiting on (TASK-45984).
+        self._items_inflight_joined: set[asyncio.Future[bool]] = set()
         self._selected_content_page_key: tuple[Any, ...] | None = None
         self._items_search_results_authoritative = False
         # The undo batch for `action_mark_all_read` (task-2513 Task 10): the
@@ -11898,8 +11900,12 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
             inflight = self._items_inflight_replacement
             if inflight is None or inflight[0] != query_key or cancelling(inflight):
                 break
-            if await asyncio.shield(inflight[1]):
-                return True
+            self._items_inflight_joined.add(inflight[1])
+            try:
+                if await asyncio.shield(inflight[1]):
+                    return True
+            finally:
+                self._items_inflight_joined.discard(inflight[1])
             if not (
                 cancelling(inflight) and self._items_pending_query_key == query_key
             ):
@@ -12008,7 +12014,12 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
                     self._show_items_retry_state()
             return result
         except asyncio.CancelledError:
-            if self._items_request_is_current(generation, query_key):
+            # A same-key reload that joined this run takes its intent over and
+            # fetches for itself (TASK-45984): loading stays shown for it.
+            if (
+                self._items_request_is_current(generation, query_key)
+                and completion not in self._items_inflight_joined
+            ):
                 self._items_page_loading = False
                 self._push_items_pager_state()
                 if self._pending_tree_scope == scope:
