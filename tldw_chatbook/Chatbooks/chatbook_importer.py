@@ -1479,7 +1479,10 @@ class ChatbookImporter:
                     conv_file = self._conversation_file_path(
                         extract_dir, conv_dir, manifest, conv_id
                     )
-                    if not conv_file.exists():
+                    # ``is_file()``, not ``exists()``: a Windows device name
+                    # the manifest path may give (``CONIN$``) exists inside
+                    # the bundle, and reading it waits on the console.
+                    if not conv_file.is_file():
                         logger.warning(
                             f"ChatbookImporter._import_conversations: Conversation file not found: {conv_file.name}"
                         )
@@ -2016,6 +2019,9 @@ class ChatbookImporter:
             manifest,
             conversation_id,
         )
+        if not path.is_file():
+            # A directory or a Windows device name is no archived file.
+            raise CanvasArchiveValidationError("same_identity_conflict")
         expected = json.loads(path.read_text(encoding="utf-8"))
         try:
             _SameIdentityConversationEnvelope.model_validate(expected)
@@ -2645,6 +2651,38 @@ class ChatbookImporter:
         return resolved_path
 
     @staticmethod
+    def _bundle_item_file_path(
+        extract_dir: Path, item_dir: Path, file_name: str
+    ) -> Path:
+        """Resolve a file named from a manifest item id inside the bundle.
+
+        The id is bundle text (TASK-46457): ``validate_filename`` refuses a
+        separator or ``..`` in the built name, as the conversation fallback
+        does, and the strict containment check resolves it inside
+        ``extract_dir``.
+
+        Args:
+            extract_dir: The bundle's extraction directory.
+            item_dir: The item type's directory under ``extract_dir``.
+            file_name: The id-built name, such as ``character_<id>.json``.
+
+        Returns:
+            The resolved path, inside ``extract_dir``. A caller reads it only
+            after ``is_file()``: a Windows device name (``CONIN$``, which
+            ``validate_filename`` accepts) resolves inside the bundle and
+            ``exists()``, but it is no file.
+
+        Raises:
+            ValueError: The name is not one safe path component, or the path
+                resolves outside ``extract_dir``.
+        """
+        validate_filename(file_name)
+        relative = (item_dir / file_name).relative_to(extract_dir)
+        return ChatbookImporter._safe_manifest_relative_path(
+            extract_dir, relative.as_posix()
+        )
+
+    @staticmethod
     def _persist_imported_message_citation_context(
         conversation_service: ChatConversationService,
         conversation_id: str,
@@ -3015,9 +3053,11 @@ class ChatbookImporter:
             )
 
             try:
-                # Find character file
-                char_file = chars_dir / f"character_{char_id}.json"
-                if not char_file.exists():
+                # Find character file (the id is bundle text; TASK-46457)
+                char_file = self._bundle_item_file_path(
+                    extract_dir, chars_dir, f"character_{char_id}.json"
+                )
+                if not char_file.is_file():
                     logger.warning(
                         f"ChatbookImporter._import_characters: Character file not found: {char_file.name}"
                     )
@@ -3170,7 +3210,9 @@ class ChatbookImporter:
 
             except Exception as e:
                 status.record_failure(ContentType.CHARACTER)
-                status.add_error(f"Error importing character {char_id}: {str(e)}")
+                status.add_error(
+                    f"Error importing character {char_id}: {_bounded_error_text(e)}"
+                )
                 logger.opt(exception=True).error(
                     "ChatbookImporter._import_characters: Error importing character {}",
                     char_id,
@@ -3324,9 +3366,11 @@ class ChatbookImporter:
             status.record_processed(ContentType.MEDIA)
 
             try:
-                # Find media metadata file
-                metadata_file = metadata_dir / f"media_{media_id}.json"
-                if not metadata_file.exists():
+                # Find media metadata file (the id is bundle text; TASK-46457)
+                metadata_file = self._bundle_item_file_path(
+                    extract_dir, metadata_dir, f"media_{media_id}.json"
+                )
+                if not metadata_file.is_file():
                     status.add_warning(
                         f"Media metadata file not found: {metadata_file.name}"
                     )
@@ -3357,8 +3401,10 @@ class ChatbookImporter:
 
                 # Load content if available
                 content = ""
-                content_file = media_dir / f"media_{media_id}.txt"
-                if content_file.exists():
+                content_file = self._bundle_item_file_path(
+                    extract_dir, media_dir, f"media_{media_id}.txt"
+                )
+                if content_file.is_file():
                     with open(content_file, "r", encoding="utf-8") as f:
                         content = f.read()
 
@@ -3431,7 +3477,9 @@ class ChatbookImporter:
 
             except Exception as e:
                 status.record_failure(ContentType.MEDIA)
-                status.add_error(f"Error importing media {media_id}: {str(e)}")
+                status.add_error(
+                    f"Error importing media {media_id}: {_bounded_error_text(e)}"
+                )
                 logger.error(f"Error importing media {media_id}: {e}")
 
     # Mirrors ChatbookCreator._KEPT_SCRIPTS_EXPORT_PAGE_SIZE, but this read is
@@ -3585,7 +3633,7 @@ class ChatbookImporter:
                 kept_file = self._kept_briefing_file_path(
                     extract_dir, kept_dir, manifest, kept_id
                 )
-                if not kept_file.exists():
+                if not kept_file.is_file():
                     status.add_warning(
                         f"Kept briefing file not found: {kept_file.name}"
                     )
