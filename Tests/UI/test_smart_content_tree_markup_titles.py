@@ -6,8 +6,8 @@ Textual's ``Tree.process_label`` runs every ``str`` label through Rich's
 carrying ``[tag]`` text silently lost it from the label. These tests mount the
 real widget, let its mount-time worker load the content, paint the tree, and
 drive the real Select All / Select None / Invert buttons, which relabel every
-row with the selection check mark, and a search, whose rebuild re-marks the
-selected rows that survive the filter.
+row with the selection check mark, a search, whose rebuild re-marks the
+selected rows that survive the filter, and ``set_selections``.
 """
 
 from __future__ import annotations
@@ -168,3 +168,13 @@ async def test_markup_shaped_titles_render_literally_and_survive_selection(items
         await _settle_search(pilot, tree, "")
         assert _painted_labels(tree) == selected
         assert tree.selected_count == len(items)
+
+        # set_selections unmarks every row, then re-marks only the given ids.
+        first = items[0]
+        tree.set_selections({first.type: [first.id]})
+        await pilot.pause()
+        assert _painted_labels(tree) == {
+            item_id: selected[item_id] if item_id == first.id else label
+            for item_id, label in expected.items()
+        }
+        assert tree.selected_count == 1
