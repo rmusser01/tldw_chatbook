@@ -487,7 +487,7 @@ def test_a_script_that_never_opens_still_refuses(tmp_path, monkeypatch):
     assert not (tmp_path / "db").exists()
 
 
-def test_the_retries_share_the_one_budget(tmp_path, monkeypatch):
+def test_no_retry_starts_once_the_budget_is_spent(tmp_path, monkeypatch):
     """A pause longer than what is left ends as a timeout, with no new launch."""
     launches = _launch_with_broken_starts(monkeypatch, -1, str(tmp_path / "gone.py"))
     monkeypatch.setattr(_process(), "_LAUNCH_RETRY_PAUSES", (60.0,))
