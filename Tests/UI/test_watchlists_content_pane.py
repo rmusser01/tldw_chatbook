@@ -599,14 +599,24 @@ async def _mount_items_screen(pilot, host, expected_count: int = 3):
     await pilot.pause(0.2)
     screen = host.screen_stack[-1]
     screen.active_section = "items"
-    await pilot.pause(0.3)
 
-    pane = screen.query_one("#watchlists-items-pane", ArticleListPane)
-    for _ in range(40):
-        await pilot.pause()
-        if len(pane.items) >= expected_count:
-            break
-    assert len(pane.items) == expected_count, (
+    # TASK-45973: 40 bare pauses ran out before the first page published
+    # under heavy load (Linux at load ~56); wait up to 10 s, re-querying the
+    # pane in case the section swap replaced it. Callers read
+    # `screen._loaded_items` too, and the pane can hold rows before the
+    # screen commits them (an IndexError on Linux), so wait for the
+    # committed page to match the pane.
+    pane = None
+    for _ in range(200):
+        await pilot.pause(0.05)
+        panes = screen.query("#watchlists-items-pane")
+        if panes:
+            pane = panes.first(ArticleListPane)
+            if len(pane.items) >= expected_count and [
+                row["id"] for row in pane.items
+            ] == [row["id"] for row in screen._loaded_items]:
+                break
+    assert pane is not None and len(pane.items) == expected_count, (
         "all seeded items must reach the Items pane before driving j/k"
     )
     return screen, pane
@@ -1480,7 +1490,19 @@ async def test_mark_unread_refuses_to_overwrite_an_item_ingested_by_the_real_ges
         # (`_patch_committed_items_after_mutation`), Ingest included, so the
         # reader's dict now says `ingested`. The refusal below is still the
         # backend gate's: `handle_unread_toggle_requested` dispatches
-        # `gate=True` and never reads `event.item`.
+        # `gate=True` and never reads `event.item`. The patch lands on the UI
+        # side after the DB write the loop above saw, so wait for it, bounded
+        # (read at once, it still said "reviewed" once on Linux).
+        for _ in range(100):
+            panes = screen.query("#watchlists-content-pane")
+            content_pane = panes.first(ContentPane) if panes else None
+            if (
+                content_pane is not None
+                and content_pane.item is not None
+                and str(content_pane.item.get("status")).lower() == "ingested"
+            ):
+                break
+            await pilot.pause(0.05)
         content_pane = screen.query_one("#watchlists-content-pane", ContentPane)
         assert str(content_pane.item.get("status")).lower() == "ingested", (
             "the reader's dict must follow the Ingest the screen just wrote"
