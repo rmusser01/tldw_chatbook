@@ -78,7 +78,7 @@ Tests: `Tests/Chatbooks/test_chatbook_archive_extraction_anchors.py` has 42 rows
 - `Path.resolve`, `os.stat` and `os.lstat` record and refuse calls on `host.invalid` or outside paths.
 - Platforms: the two drive rows and the lexical row are Windows-only. The colon, device and trailing rows run on Linux and check the name rule there, which protects portability rather than blocking an escape. The attachment, note and manifest rows run everywhere; they were not run on Linux here.
 
-Size: `chatbook_importer.py` 3,851 -> 3,871.
+Size: `chatbook_importer.py` 3,851 -> 3,870 (+19).
 
 Merge: `git merge-tree` shows two small text conflicts with PR #4157:
 - `_safe_manifest_relative_path`'s anchor line: either side works; keep `is_anchored_path`, a superset;
