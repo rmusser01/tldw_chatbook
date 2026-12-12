@@ -27,12 +27,12 @@ from Tests.UI.test_console_native_chat_flow import (
     _apply_mounted_console_provider_config,
     _ReadyResolutionGateway,
     _select_llamacpp_console,
-    _visible_text,
     _wait_for_text,
 )
 from Tests.UI.test_destination_shells import _wait_for_selector
 from Tests.UI.test_product_maturity_gate1_core_loop_screen_adaptation import (
     ConsoleHarness,
+    _wait_for_visible_text,
 )
 from tldw_chatbook import config as config_module
 from tldw_chatbook.Chat.console_chat_models import (
@@ -789,18 +789,31 @@ async def test_resend_poll_survives_initial_hook_admission_read(request, monkeyp
             assert console._console_transcript_sync_timer is timer
             hook_release.set()
             await asyncio.wait_for(gateway.streaming.wait(), 5)
-            await pilot.pause(0.65)
+            # TASK-35743: a later poll tick paints the streamed reply, which a
+            # loaded host delayed past the fixed 0.65 s pause this replaces.
+            # Wait for that paint within this file's loaded-host bound for
+            # poll-pilot waits; if it never lands, the failure names what was
+            # visible and the poll's state.
+            try:
+                await _wait_for_visible_text(
+                    console,
+                    pilot,
+                    "probe incremental reply",
+                    timeout=_LOADED_HOST_WAIT_S,
+                )
+            except AssertionError as missing:
+                poll_state = (
+                    controller.run_state,
+                    console._console_transcript_sync_timer is not None,
+                    console._console_sync_in_progress,
+                    console._console_sync_requested,
+                    controller.in_flight_run_count(),
+                    console._console_runtime().has_custodied_turns(),
+                )
+                raise AssertionError(f"{missing} Poll state: {poll_state!r}") from None
             assert any(
                 "probe incremental reply" in row.content
                 for row in _session_rows(console)
-            )
-            assert "probe incremental reply" in _visible_text(console), (
-                controller.run_state,
-                console._console_transcript_sync_timer is not None,
-                console._console_sync_in_progress,
-                console._console_sync_requested,
-                controller.in_flight_run_count(),
-                console._console_runtime().has_custodied_turns(),
             )
         finally:
             hook_release.set()
