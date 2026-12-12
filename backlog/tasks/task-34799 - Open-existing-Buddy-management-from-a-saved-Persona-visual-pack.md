@@ -1,16 +1,18 @@
 ---
 id: TASK-34799
 title: Open existing Buddy management from a saved Persona visual pack
-status: In Progress
+status: Done
 assignee:
   - '@codex'
-created_date: '2026-10-11 23:39'
-updated_date: '2026-10-12 18:05'
+created_date: '2026-10-11T23:39:00Z'
+updated_date: '2026-12-12T23:56:36Z'
 labels:
   - personas
   - buddy
   - ui
 dependencies: []
+references:
+  - https://github.com/rmusser01/tldw_chatbook/pull/2885
 priority: medium
 ---
 
@@ -50,6 +52,12 @@ Qualification update, 2026-10-12: independent specification and quality reviews 
 
 Actual sequential base binding, 2026-10-12: PR2874 merged as b47eb46041b59b656359785625220f3175e3bb01 after current-head required CI38284069598 and Perf38284069615 passed. The feature-only Buddy rebase7b3d9c08 onto that actual dev has identical production, test, package, script and workflow trees to locally qualified private15cf61b4; only this qualification-note update follows. Independent final publication binding, all eleven posted comment dispositions and current protected CI remain pending. The shortcut and source inventory authority are unchanged. Task remains In Progress because inherited static/format debt and final publication gates are not relabelled as clean DoD.
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+The saved-pack shortcut opens the existing Buddy manager from an eligible local Persona visual pack. The four acceptance criteria were completed and reviewed in PR #2885, merged into dev on 2026-10-12 as 66a940d1a79673061ed5d3d0f16cb2430869ddb6. Verified the merge is present on current dev. This closeout updates the task record.
+<!-- SECTION:FINAL_SUMMARY:END -->
 
 ## Source reconciliation
 
