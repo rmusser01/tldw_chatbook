@@ -1630,42 +1630,113 @@ def _shared_system_row(bridge, session_id, words: int) -> str:
     return str(rows[0]["content"])
 
 
-def _shared_fenced_rows(bridge, session_id, words: int) -> list[dict]:
+def _fenced_rows_of(system: str) -> list[dict]:
+    """The fenced tools a system row lists, as tool-row stand-ins."""
     import re
 
-    system = _shared_system_row(bridge, session_id, words)
     names = re.findall(r'^  "name": "([^"]+)"', system, re.MULTILINE)
     return [{"function": {"name": name}} for name in names]
 
 
-def test_before_any_full_send_the_meter_counts_the_light_rung(tmp_path):
-    """AC#3: before the first full send the meter plans over the shared
-    registry (``shared_registry_plan_inputs``). Where its compact discovery
-    stops fitting it counts the light set, as the send would carry it, not
-    no tools. Ask a question is off here (leg 1's profile), so the light set
-    is calculator and date/time.
+def _shared_fenced_rows(bridge, session_id, words: int) -> list[dict]:
+    return _fenced_rows_of(_shared_system_row(bridge, session_id, words))
 
-    Sized fenced (llama.cpp, a verified 8,192 window): the shared catalog is
-    only calculator and date/time, whose compact discovery is as small as the
-    light set in native rows, but larger fenced. The send itself is not
-    compared here: the shared inputs carry no workspace note, so this
-    pre-send estimate is short by the note for every shape (ADR-104, 2026-10-31:
-    a qualified estimate until dispatch); the cases above compare sends."""
+
+#: Forty plain tools (review round 2, G22-CR2-1). A fresh profile's shared
+#: registry -- calculator, date/time and spawn_subagent -- is so small that
+#: its compact discovery outlasts the light set plus the rung's workspace
+#: note, so before any full send the estimate goes from compact discovery
+#: straight to no tools. Widened by these, in the shared registry and in the
+#: send's catalog alike, compact discovery stops first and the estimate
+#: reaches the rung, as the send does.
+_FILLER_TOOLS = tuple(f"extratool{index:02d}" for index in range(1, 41))
+
+
+def _widen_shared_registry(bridge) -> dict:
+    """Add the filler tools to the bridge's shared registry (what the meter
+    plans before any full send) and return ``_send`` overrides whose local
+    tools carry them too, with ask_user off."""
+    from Tests.Chat.test_console_light_tool_surface import _LocalLikeProvider
+
+    class _FillerProvider(_LocalLikeProvider):
+        names = _FILLER_TOOLS
+
+    class _LocalWithFiller(_LocalLikeProvider):
+        names = (
+            *(name for name in _LocalLikeProvider.names if name != "ask_user"),
+            *_FILLER_TOOLS,
+        )
+
+    bridge._registry.register_provider(_FillerProvider())
+    bridge._allowed_tools = (*bridge._allowed_tools, *_FILLER_TOOLS)
+    return {"local_provider": _LocalWithFiller()}
+
+
+@pytest.mark.parametrize("widened", [False, True], ids=["fresh-registry", "widened-registry"])
+def test_before_any_full_send_the_meter_counts_the_light_rung(tmp_path, widened):
+    """AC#3: before the first full send the meter plans over the shared
+    registry (``shared_registry_plan_inputs``). Its light rung is sized with
+    the workspace note the send's rung carries, the one built for the rung's
+    own tools in the default workspace, so where the estimate counts the
+    rung the send carries it too, in the same request. Ask a question is
+    off here (leg 1's profile), so the light set is calculator and date/time.
+    Sized fenced (llama.cpp, a verified 8,192 window).
+
+    Review round 2 (G22-CR2-1): sized without that note, the estimate's rung
+    fit about one note longer than the send's. In that band the meter
+    counted calculator and date/time for a send that carried no tools, where
+    dev counted none for both. Both cases send once, at a length measured
+    before any send (so the meter is still on the shared registry), and
+    compare:
+
+    * ``fresh-registry``: a fresh profile's shared compact discovery outlasts
+      the rung with its note (measured fenced: compact to 3,279 words, the
+      send's rung to 3,219), so at the shared compact boundary -- where the
+      unfixed estimate counted the rung -- the estimate counts what the send
+      carries: no tools.
+    * ``widened-registry``: with ``_FILLER_TOOLS`` compact discovery stops
+      first, the estimate counts the rung, and at the longest message it
+      still counts it for, the send carries exactly that set in exactly
+      that request.
+
+    The ordinary shapes are not compared: before any full send the shared
+    registry lacks the send's composed catalog and full workspace note, so
+    those stay a qualified estimate until dispatch (ADR-104, 2026-10-31)."""
     assert save_setting_to_cli_config("tools", "full_agent_tools_enabled", True)
     assert save_setting_to_cli_config("tools", "ask_user_enabled", False)
-    bridge, _gateway, session, _assistant = _production_bridge(tmp_path, [])
+    bridge, gateway, session, assistant = _production_bridge(tmp_path, [["hi"]])
+    providers = _widen_shared_registry(bridge) if widened else _no_ask_user()
 
-    boundary = _past_compact(lambda words: _shared_fenced_rows(bridge, session.id, words))
-    system = _shared_system_row(bridge, session.id, boundary)
+    def metered_for(words: int) -> list[dict]:
+        return _shared_fenced_rows(bridge, session.id, words)
 
-    assert _row_names(_shared_fenced_rows(bridge, session.id, boundary)) == LIGHT_NO_ASK, (
-        system[:600]
-    )
-    assert "Answer directly; call a tool only when the request needs one." in system
-    assert "find_tools" not in system and "read_agent_messages" not in system
+    boundary = _past_compact(metered_for)
+    length = boundary
+    if widened:
+        system = _shared_system_row(bridge, session.id, boundary)
+        assert _row_names(metered_for(boundary)) == LIGHT_NO_ASK, system[:600]
+        assert "Answer directly; call a tool only when the request needs one." in system
+        assert "find_tools" not in system and "read_agent_messages" not in system
+        length = _past_rung(metered_for, low=boundary) - 1
+    request = [{"role": "user", "content": _words(length)}]
+    rows, tools = _capacity_request(bridge, _llama_fenced_8k(), session.id, request)
+    metered = _row_names(metered_for(length))
+    _send(bridge, session, assistant, _llama_fenced_8k(), agent_messages=request, **providers)
+    assert gateway.messages_seen, "the send never reached the provider"
+    sent_rows = gateway.messages_seen[-1]
+    sent = _row_names(_fenced_rows_of(str(sent_rows[0]["content"])))
+
+    assert sent == metered, (length, sorted(sent), sorted(metered))
+    assert tools == (gateway.tools_seen[-1] or [])
+    if widened:
+        assert metered == LIGHT_NO_ASK, sorted(metered)
+        assert rows == sent_rows
 
 
-def test_before_any_full_send_the_meter_never_counts_part_of_the_light_set(tmp_path):
+@pytest.mark.parametrize("widened", [False, True], ids=["fresh-registry", "widened-registry"])
+def test_before_any_full_send_the_meter_never_counts_part_of_the_light_set(
+    tmp_path, widened
+):
     """AC#3, found live (evidence g22v6-live 35): with Ask a question on, the
     first full send of a session carried no tools while the Context view
     counted "tool schemas 134" -- calculator and date/time. Before any full
@@ -1679,9 +1750,16 @@ def test_before_any_full_send_the_meter_never_counts_part_of_the_light_set(tmp_p
     Review round r1 (G22-CR1-1): the config-composed ask_user sizes only the
     rung. The full path reads no kill switch, and a kill-switched send
     composes no ask_user, so the ordinary estimate keeps the shared
-    registry's own tools, as on dev."""
+    registry's own tools, as on dev.
+
+    Review round 2 (G22-CR2-1): with the rung sized with its note, a fresh
+    profile's shared compact discovery outlasts even the partial set, so the
+    ``widened-registry`` case is the one where a rung that dropped ask_user
+    would still fit at the boundary (it keeps that re-plan pinned)."""
     assert save_setting_to_cli_config("tools", "full_agent_tools_enabled", True)
     bridge, _gateway, session, _assistant = _production_bridge(tmp_path, [])
+    if widened:
+        _widen_shared_registry(bridge)
 
     boundary = _past_compact(lambda words: _shared_fenced_rows(bridge, session.id, words))
     counted = _row_names(_shared_fenced_rows(bridge, session.id, boundary))

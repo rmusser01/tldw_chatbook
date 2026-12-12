@@ -1189,8 +1189,14 @@ def shared_registry_plan_inputs(
 
     The light set is composed from config as a send composes it, so full
     mode's light rung is sized with the same tools (TASK-34100.5.3.1); the
-    tools only config adds size the rung alone (``rung_only_tools``).
+    tools only config adds size the rung alone (``rung_only_tools``). The
+    rung is sized with the workspace note a default-workspace send carries
+    for it, the one built for its own tools (review round 2, G22-CR2-1:
+    without it the estimate's rung fit about one note longer than the
+    send's, and counted the light set for a send that carried no tools).
     """
+    from tldw_chatbook.Tools.workspace_file_roots import workspace_context_note
+
     names = tuple(allowed_tools) or tuple(
         entry.name for entry in registry.list_catalog()
     )
@@ -1217,6 +1223,8 @@ def shared_registry_plan_inputs(
             "install_skill_enabled": False,
             "run_skill_script_enabled": False,
             "run_log_active": False,
+            # The bridge's ``note_for(path_tool_aliases=())``, default workspace.
+            "light_fallback_note": workspace_context_note(None, path_tool_aliases=()),
         },
         mcp_tool_ids=mcp_ids,
         rung_only_tools=rung_only,
