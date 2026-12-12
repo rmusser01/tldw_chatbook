@@ -76,6 +76,14 @@ async def _ready_draft(host, pilot, *, hidden_owner: bool):
     return console, composer, store, session_a, session_b
 
 
+async def _wait(predicate, *, seconds: float, state) -> None:
+    """``until``, but a timeout names ``state()`` instead of the bare lambda."""
+    try:
+        await until(predicate, timeout=seconds)
+    except AssertionError:
+        raise AssertionError(f"timed out after {seconds} s: {state()}") from None
+
+
 @pytest.mark.parametrize("hidden_owner", [False, True], ids=["visible", "hidden"])
 async def test_a_pressed_send_keeps_an_identically_reauthored_draft(
     hidden_owner, monkeypatch
@@ -98,6 +106,7 @@ async def test_a_pressed_send_keeps_an_identically_reauthored_draft(
                     host, pilot, hidden_owner=hidden_owner
                 )
                 original_inputs = store.session_input_snapshot(session_a)
+                notices = _record_notices(host)
                 service = host.app_instance.unified_mcp_service
                 hold = HeldNativeMcpRead(service, monkeypatch)
                 # The hold is patched on the class: the press takes the stock
@@ -107,6 +116,10 @@ async def test_a_pressed_send_keeps_an_identically_reauthored_draft(
                 try:
                     press(host, "enter", "\r")
                     await hold.wait_entered()
+                    # The hold takes the first permission read from any caller;
+                    # admission's is the one made while the pressed draft still
+                    # shows, before the send is accepted.
+                    assert composer.draft_text() == DRAFT
                     assert not hold.timed_out
                     assert gateway.stream_calls == 0
                     press(host, "ctrl+u")
@@ -143,7 +156,16 @@ async def test_a_pressed_send_keeps_an_identically_reauthored_draft(
                     hold.release.set()
                 # A hang guard: release to provider call took 5.7-22.5 s in 12
                 # runs at -n 4 on a loaded Windows host (TASK-42240).
-                await until(lambda: gateway.stream_calls == 1, timeout=60)
+                await _wait(
+                    lambda: gateway.stream_calls == 1,
+                    seconds=60,
+                    state=lambda: {
+                        "stream_calls": gateway.stream_calls,
+                        "hold_timed_out": hold.timed_out,
+                        "hold_thread": hold.thread,
+                        "notices": list(notices),
+                    },
+                )
                 await _idle(host, console, pilot, session_a)
                 assert not hold.timed_out
                 assert _sent_or_queued(console, session_a) == [DRAFT]
@@ -164,9 +186,11 @@ async def test_a_pressed_send_keeps_an_identically_reauthored_draft(
                 else:
                     assert composer.draft_text() == DRAFT
             finally:
-                # The app's exit drains the Console view workers and then
-                # disposes the runtime, as in the off-pump tests. A dispose here
-                # skipped that drain and raised SqliteRetirementIncomplete
+                # No dispose here. The harness's shutdown drains the Console
+                # view workers; then conftest's retire_test_app_owners disposes
+                # the runtime (app_factory.drain_created_runtimes), so a
+                # retirement failure is a teardown error. A dispose here ran
+                # before that drain and raised SqliteRetirementIncomplete
                 # (AgentRuns) after a passing body in 3 of 24 local runs.
                 if hold is not None:
                     hold.release.set()
@@ -205,7 +229,15 @@ async def test_a_custom_capture_press_is_refused_and_keeps_its_draft(monkeypatch
                 gateway.validation_release.set()
                 press(host, "enter", "\r")
                 refusal = "Console preparation source unavailable; Send again."
-                await until(lambda: refusal in notices, timeout=30)
+                await _wait(
+                    lambda: refusal in notices,
+                    seconds=30,
+                    state=lambda: {
+                        "notices": list(notices),
+                        "stream_calls": gateway.stream_calls,
+                        "replaced_reader_calls": len(reads),
+                    },
+                )
                 await _idle(host, console, pilot, session_a)
                 assert reads == []
                 assert gateway.stream_calls == 0
