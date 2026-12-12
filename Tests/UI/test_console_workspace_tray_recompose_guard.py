@@ -39,6 +39,8 @@ import pytest
 from textual.widgets import Button, Input
 
 from Tests.UI.console_fixture_ownership import owned_console_apps  # noqa: F401
+from Tests.UI.console_rail_section_helpers import _wait_for_console_quiet
+from Tests.UI.test_console_workspace_context_rail import _hold_workspace_state
 from Tests.UI.test_destination_shells import _build_test_app, _wait_for_selector
 from Tests.UI.test_product_maturity_gate1_core_loop_screen_adaptation import (
     ConsoleHarness,
@@ -80,11 +82,21 @@ class _RecomposeCounter:
 
 
 async def _settled_tray(host, pilot):
-    """Return the Console screen and its conversations tray, fully settled."""
+    """Return the Console screen and its conversations tray, fully settled.
+
+    TASK-38204: these tests push a hand-built state straight into the tray.
+    Four fixed pauses were not enough under load: the Console's own deferred
+    startup syncs (the native sync worker and its follow-ups, the workspace
+    files-availability snapshot) landed after the push and replaced it with
+    the real rows (2 of 32 runs on dev ff815f8559). Wait, bounded, until the
+    Console owes no startup or sync work on two polls in a row instead. A
+    test that checks its pushed state after an await also hands that state to
+    the screen's builder (`_hold_workspace_state`): a state build after the
+    1 s availability cache expires can start a refresh past the wait.
+    """
     console = host.screen_stack[-1]
     await _wait_for_selector(console, pilot, TRAY_SELECTOR)
-    for _ in range(4):
-        await pilot.pause()
+    await _wait_for_console_quiet(pilot, console)
     return console, console.query_one(TRAY_SELECTOR, ConsoleWorkspaceContextTray)
 
 
@@ -143,6 +155,7 @@ async def test_a_structural_change_still_recomposes():
         changed = replace(
             tray.state, conversation_browser=replace(browser, sections=())
         )
+        _hold_workspace_state(console, changed)  # a late resync republishes it
         with _RecomposeCounter() as counter:
             tray.sync_state(changed)
             assert counter.calls == 1
