@@ -28,6 +28,7 @@ from contextlib import nullcontext
 from pathlib import Path, PurePosixPath
 from typing import Any, BinaryIO, Callable, Dict, List, Mapping, Optional, Tuple
 
+import yaml
 from loguru import logger
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -95,6 +96,9 @@ _MAX_ARCHIVE_CONTAINER_BYTES = _MAX_ARCHIVE_TOTAL_COMPRESSED_BYTES + 16 * 1024 *
 _MAX_ARCHIVE_PATH_BYTES = 1_024
 _MAX_ARCHIVE_PATH_DEPTH = 32
 _MAX_ARCHIVE_PATH_COMPONENT_BYTES = 255
+#: Plain scalars YAML 1.1 reads as null; a legacy note file's ``id:`` line
+#: holding one names no note (TASK-34000.81).
+_YAML_NULL_SCALARS = frozenset({"null", "Null", "NULL", "~"})
 _ARCHIVE_COPY_CHUNK_BYTES = 64 * 1024
 _ARCHIVE_LIMIT_ERROR = "Chatbook archive exceeds safety limits."
 _ARCHIVE_SOURCE_PATH_ERROR = "Invalid chatbook source path."
@@ -2704,6 +2708,7 @@ class ChatbookImporter:
         ))
         notes_dir = extract_dir / "content" / "notes"
         logger.info(f"ChatbookImporter._import_notes: Looking for notes in {notes_dir}")
+        casefolded_note_files: Optional[Dict[str, Path]] = None
 
         for note_id in note_ids:
             status.record_processed(ContentType.NOTE)
@@ -2733,6 +2738,22 @@ class ChatbookImporter:
                     f"ChatbookImporter._import_notes: Loading note file from {note_file}"
                 )
                 if not note_file.exists():
+                    # TASK-34000.81: a bundle the old creator wrote on Windows
+                    # or macOS holds ONE member for two titles differing only
+                    # in case (or NFC/NFD form): the first note's path, the
+                    # second note's file. On a case-sensitive filesystem the
+                    # second item's path is then missing, so take the member
+                    # whose path matches it NFC-normalized and casefolded (the
+                    # preflight admits at most one); the id check below decides
+                    # whose file it is.
+                    if casefolded_note_files is None:
+                        casefolded_note_files = self._casefolded_note_files(
+                            extract_dir, notes_dir
+                        )
+                    note_file = casefolded_note_files.get(
+                        self._casefolded_member_path(note_item.file_path), note_file
+                    )
+                if not note_file.exists():
                     logger.warning(
                         f"ChatbookImporter._import_notes: Note file not found: {note_file}"
                     )
@@ -2745,7 +2766,44 @@ class ChatbookImporter:
                     content = f.read()
 
                 # Extract frontmatter if present
-                frontmatter_tags, note_content = self._split_note_frontmatter(content)
+                frontmatter_tags, note_content, file_note_id = (
+                    self._split_note_frontmatter(content)
+                )
+                # TASK-34000.81: a bundle whose note files collided (two titles
+                # that sanitize to one name) holds ANOTHER note's file at this
+                # item's path. Attaching it would give this note that note's
+                # body, so the item is refused. A file without an ``id`` (old
+                # and hand-made bundles) is taken as before.
+                if file_note_id is not None and file_note_id != str(note_item.id):
+                    # The warning names the member actually read: after the
+                    # fallback, or a case-insensitive filesystem's match, the
+                    # item's own path is not in the bundle.
+                    if casefolded_note_files is None:
+                        casefolded_note_files = self._casefolded_note_files(
+                            extract_dir, notes_dir
+                        )
+                    read_member = casefolded_note_files.get(
+                        self._casefolded_member_path(note_item.file_path)
+                    )
+                    read_member_path = (
+                        note_item.file_path
+                        if read_member is None
+                        else read_member.relative_to(extract_dir).as_posix()
+                    )
+                    # Ids only in the log (the file path carries a note title),
+                    # repr'd: the file's id is bundle text, not a trusted UUID.
+                    logger.warning(
+                        "ChatbookImporter._import_notes: note {!r} refused; its "
+                        "bundle file holds note {!r}",
+                        note_item.id,
+                        file_note_id,
+                    )
+                    status.add_warning(
+                        f"Note {note_item.id} not imported: its file "
+                        f"{read_member_path} holds note {file_note_id}"
+                    )
+                    status.record_failure(ContentType.NOTE)
+                    continue
                 # TASK-34000.19: the manifest item's ``tags`` is the record
                 # (ADR-057's canonical membership); the frontmatter ``tags:``
                 # line is the fallback for a hand-edited bundle whose
@@ -2825,8 +2883,10 @@ class ChatbookImporter:
                 )
 
     @staticmethod
-    def _split_note_frontmatter(content: str) -> tuple[list[str], str]:
-        """Return a bundle note file's frontmatter tags and its body.
+    def _split_note_frontmatter(
+        content: str,
+    ) -> tuple[list[str], str, Optional[str]]:
+        """Return a bundle note file's frontmatter tags, its body and its ``id``.
 
         TASK-34000.31: the creator renders the block with a real YAML dumper,
         so it is read with the same ``split_frontmatter`` **Add from files…**
@@ -2835,29 +2895,101 @@ class ChatbookImporter:
         that fix may carry a block no parser reads (an unquoted
         ``title: Trip planning: Lisbon``): for those the old fence split is
         kept so the body still comes back without the raw block, and its
-        legacy ``tags: a, b`` line is read as before.
+        legacy ``tags: a, b`` line is read as before (its ``id:`` line too,
+        since TASK-34000.81).
 
         Args:
             content: The note file's text.
 
         Returns:
-            ``(tags, body)``; ``tags`` is ``[]`` when the file carries none.
+            ``(tags, body, note_id)``; ``tags`` is ``[]`` and ``note_id`` is
+            ``None`` when the file carries none (``id: ""``, ``id: null`` and
+            ``id: ~`` included, on the YAML and the legacy path alike).
+            ``note_id`` is the text as written, never a YAML-typed value: see
+            ``_frontmatter_note_id``.
         """
         metadata, body = split_frontmatter(content)
         if metadata is not None:
-            return ChatbookImporter._tags_from_metadata(metadata), body.strip()
+            return (
+                ChatbookImporter._tags_from_metadata(metadata),
+                body.strip(),
+                ChatbookImporter._frontmatter_note_id(metadata, content),
+            )
         if content.startswith("---"):
             parts = content.split("---", 2)
             if len(parts) >= 3:
-                legacy_tags: list[str] = []
+                legacy_tags: Optional[list[str]] = None
+                legacy_id: Optional[str] = None
                 for line in parts[1].splitlines():
-                    if line.startswith("tags:"):
+                    if line.startswith("tags:") and legacy_tags is None:
                         legacy_tags = ChatbookImporter._tags_from_metadata(
                             {"tags": line[len("tags:") :]}
                         )
-                        break
-                return legacy_tags, parts[2].strip()
-        return [], content
+                    elif line.startswith("id:") and legacy_id is None:
+                        raw = line[len("id:") :].strip()
+                        if len(raw) >= 2 and raw[0] == raw[-1] and raw[0] in "'\"":
+                            raw = raw[1:-1]
+                        elif raw in _YAML_NULL_SCALARS:
+                            # What YAML reads as null, on a block it cannot
+                            # parse: no id, as on the YAML path.
+                            raw = ""
+                        legacy_id = raw or None
+                return legacy_tags or [], parts[2].strip(), legacy_id
+        return [], content, None
+
+    @staticmethod
+    def _frontmatter_note_id(
+        metadata: Mapping[Any, Any], content: str
+    ) -> Optional[str]:
+        """Return a parsed block's ``id`` as the author wrote it, or ``None``.
+
+        YAML 1.1 types an unquoted ``010`` as 8, ``0755`` as 493, ``12:30``
+        as 750 and ``true`` as True, and comparing ``str()`` of those with
+        the manifest id would refuse the file (TASK-34000.81 review). An id
+        is a name, so a typed value is re-read with ``yaml.BaseLoader``
+        (every scalar a string), as ``_with_raw_scalar_title`` does for
+        ``title``. ``null`` and ``""`` mean no id.
+        """
+        value = metadata.get("id")
+        if value is None:
+            return None
+        if not isinstance(value, str):
+            lines = content.split("\n")
+            end = next(
+                (
+                    index
+                    for index, line in enumerate(lines[1:], start=1)
+                    if line.rstrip() in {"---", "..."}
+                ),
+                None,
+            )
+            raw = None
+            if end is not None:
+                try:
+                    raw = yaml.load("\n".join(lines[1:end]), Loader=yaml.BaseLoader)
+                except (yaml.YAMLError, RecursionError, ValueError, TypeError):
+                    raw = None
+            raw_id = raw.get("id") if isinstance(raw, Mapping) else None
+            value = raw_id if isinstance(raw_id, str) else str(value)
+        return value or None
+
+    @staticmethod
+    def _casefolded_member_path(path: str) -> str:
+        """Return ``path`` NFC-normalized and casefolded: the preflight's member key."""
+        return unicodedata.normalize("NFC", str(path)).casefold()
+
+    @staticmethod
+    def _casefolded_note_files(extract_dir: Path, notes_dir: Path) -> Dict[str, Path]:
+        """Map each extracted note file's casefolded bundle path to the file."""
+        if not notes_dir.is_dir():
+            return {}
+        return {
+            ChatbookImporter._casefolded_member_path(
+                path.relative_to(extract_dir).as_posix()
+            ): path
+            for path in notes_dir.rglob("*")
+            if path.is_file()
+        }
 
     @staticmethod
     def _tags_from_metadata(metadata: Mapping[Any, Any] | None) -> list[str]:

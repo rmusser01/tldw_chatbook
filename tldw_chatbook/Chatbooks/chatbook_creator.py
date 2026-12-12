@@ -20,12 +20,13 @@ import os
 import shutil
 import tempfile
 import threading
+import unicodedata
 import zipfile
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Set, Tuple
+from typing import Any, Callable, Dict, List, Optional, Set, TextIO, Tuple
 
 from loguru import logger
 
@@ -107,6 +108,121 @@ def _content_sources(values):
         values.get("output_path"),
         values.get("chatbook_path"),
     )
+
+
+#: Longest note file name, in UTF-8 bytes, suffix included: the importer
+#: refuses an archive path part over this (``_MAX_ARCHIVE_PATH_COMPONENT_BYTES``)
+#: and Linux and APFS refuse to create such a file.
+_MAX_NOTE_FILE_NAME_BYTES = 255
+
+#: Names one note may try that exist on disk before its export gives up on
+#: it. The bundle directory is new, so only a filesystem that reports every
+#: name as existing gets near this; the cap keeps that from spinning the
+#: export worker forever.
+_MAX_NOTE_FILE_NAME_ATTEMPTS = 10_000
+
+#: Windows device names (Microsoft's "Naming Files, Paths, and Namespaces"
+#: list, ``COM0``/``LPT0`` and the superscript digits included). ``CON.md``,
+#: ``nul.md`` or ``COM1.old.md`` opens the device rather than a file: the
+#: part before the first dot counts, trailing spaces ignored, any case.
+_WINDOWS_DEVICE_STEMS = frozenset(
+    {"CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"}
+    | {f"{port}{digit}" for port in ("COM", "LPT") for digit in "0123456789¹²³"}
+)
+
+
+def _bundle_name_key(name: str) -> str:
+    """Return the key the importer's archive preflight compares member paths by."""
+    return unicodedata.normalize("NFC", name).casefold()
+
+
+class _NoteFileNamer:
+    """Create each exported note's file under a name no other note in the bundle has.
+
+    TASK-34000.81: the name was ``sanitize_filename(title) + ".md"``, so titles
+    that sanitize alike (``a/b`` and ``a:b`` are both ``ab``) or differ only in
+    case or Unicode normalization wrote ONE file, and the second body
+    overwrote the first. Now:
+
+    * a taken name gets `` (2)``, `` (3)``... before ``.md``. Names are equal
+      when NFC-normalized and casefolded, the key the importer's archive
+      preflight rejects duplicate members by and a superset of what NTFS and
+      APFS treat as one file;
+    * the file is created with mode ``"x"``, so a name the key cannot see as
+      taken (an NTFS 8.3 short name such as ``MEETIN~1.md`` resolving to an
+      existing long name) moves on to the next number instead of overwriting;
+    * every name fits in 255 UTF-8 bytes, suffix included, cut on a character
+      boundary;
+    * a title that sanitizes to nothing starts at ``(2).md``, and a Windows
+      device stem (``CON``, ``nul``, ``COM1.old``) gets a leading ``_``.
+      Treating the device name as taken is not enough: every numbered name
+      of ``COM1.old`` (``COM1.old (2).md``...) is still the device.
+
+    The next number per stem is kept, so many identical titles cost linear
+    rather than quadratic time. After ``_MAX_NOTE_FILE_NAME_ATTEMPTS`` names
+    that already exist on disk, ``create`` raises ``FileExistsError`` and
+    that one note is skipped and logged.
+    """
+
+    def __init__(self) -> None:
+        self._taken: Set[str] = set()
+        self._next_number: Dict[str, int] = {}
+
+    def create(self, directory: Path, title: str) -> Tuple[Path, TextIO]:
+        """Create a new file for a note titled ``title`` and open it for writing.
+
+        Args:
+            directory: The bundle's ``content/notes`` directory.
+            title: The note's title.
+
+        Returns:
+            The created path and its open text handle (UTF-8, no newline
+            translation); the caller closes it.
+
+        Raises:
+            FileExistsError: ``_MAX_NOTE_FILE_NAME_ATTEMPTS`` of the names
+                this call tried already existed on disk (counted over the
+                whole call, never reset). The message carries no path, since
+                a path holds the note's title.
+        """
+        stem = sanitize_filename(title)
+        if stem.partition(".")[0].rstrip(" ").upper() in _WINDOWS_DEVICE_STEMS:
+            stem = f"_{stem}"
+        stem_key = _bundle_name_key(stem)
+        number = self._next_number.get(stem_key, 1 if stem else 2)
+        attempts_on_disk = 0
+        while True:
+            name = self._name(stem, number)
+            number += 1
+            key = _bundle_name_key(name)
+            if key in self._taken:
+                continue
+            self._taken.add(key)
+            path = directory / name
+            try:
+                handle = open(path, "x", encoding="utf-8", newline="")
+            except FileExistsError:
+                attempts_on_disk += 1
+                if attempts_on_disk >= _MAX_NOTE_FILE_NAME_ATTEMPTS:
+                    self._next_number[stem_key] = number
+                    raise FileExistsError(
+                        f"no free note file name after {attempts_on_disk} tries"
+                    ) from None
+                continue
+            self._next_number[stem_key] = number
+            return path, handle
+
+    @staticmethod
+    def _name(stem: str, number: int) -> str:
+        if number == 1:
+            suffix = ".md"
+        elif stem:
+            suffix = f" ({number}).md"
+        else:
+            suffix = f"({number}).md"
+        budget = _MAX_NOTE_FILE_NAME_BYTES - len(suffix.encode("utf-8"))
+        head = stem.encode("utf-8")[:budget].decode("utf-8", "ignore")
+        return f"{head}{suffix}"
 
 
 @dataclass(frozen=True)
@@ -1484,7 +1600,11 @@ class ChatbookCreator:
         )
 
         total = len(note_ids)
-        for idx, note_id in enumerate(note_ids):
+        note_file_namer = _NoteFileNamer()
+        # Sorted, so which of two colliding titles keeps the plain file name
+        # does not change between runs (the creation wizard's selection is a
+        # set's order; TASK-34000.81).
+        for idx, note_id in enumerate(sorted(note_ids, key=str)):
             self._check_cancel()
             self._emit_progress("notes", idx + 1, total)
             try:
@@ -1513,8 +1633,10 @@ class ChatbookCreator:
                 }
 
                 # Write markdown file
-                note_file = notes_dir / f"{sanitize_filename(note['title'])}.md"
-                with open(note_file, "w", encoding="utf-8", newline="") as f:
+                note_file, note_handle = note_file_namer.create(
+                    notes_dir, note["title"]
+                )
+                with note_handle as f:
                     # Frontmatter through the one YAML renderer (TASK-34000.31):
                     # a title with a colon or a leading ``*``/``#`` is quoted,
                     # tags are a list, and the importer reads it back with the
