@@ -20,6 +20,7 @@ from Tests.UI.test_library_shell import (
 from Tests.UI.test_product_maturity_gate16_library_search_rag import (
     _rag_result_fixture,
     _ready_library_rag_provider,  # noqa: F401 - shared autouse fixture
+    _wait_until,
 )
 
 # TASK-34000.34 S0: this file boots the real app through `_build_test_app`,
@@ -107,12 +108,32 @@ async def _open(screen, pilot):
     await _wait_for_selector(screen, pilot, "#library-rag-query-input")
 
 
+def _painted(screen) -> str:
+    return " ".join(strip.text for strip in screen._compositor.render_strips())
+
+
+def _record_focus_writes(monkeypatch, screen) -> list[str]:
+    """Record every focus write from here on (lesson TASK-41601)."""
+    writes: list[str] = []
+    real_set_focus = screen.set_focus
+
+    def recording_set_focus(widget, *args, **kwargs):
+        writes.append(getattr(widget, "id", None) or "")
+        return real_set_focus(widget, *args, **kwargs)
+
+    monkeypatch.setattr(screen, "set_focus", recording_set_focus)
+    return writes
+
+
+PAID_LINE = "To openai · gpt-4.1-mini: question + evidence"
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("theme", ["textual-dark", "textual-light"])
 @pytest.mark.parametrize("size", [(170, 48), (80, 24)])
 @pytest.mark.parametrize("mode", ["search", "rag"])
 async def test_keyboard_replay_uses_current_mode_scope_and_visible_focus(
-    theme, size, mode
+    monkeypatch, theme, size, mode
 ):
     host, app, service, answers = _host(theme)
     async with host.run_test(size=size) as pilot:
@@ -137,8 +158,49 @@ async def test_keyboard_replay_uses_current_mode_scope_and_visible_focus(
             lambda focused: getattr(focused, "id", None) == "library-rag-history-1",
         )
         assert str(row.label) == "alpha [/archive]"
+        writes = _record_focus_writes(monkeypatch, screen)
         await pilot.press("enter")
         await _settle(screen, pilot)
+        if mode == "rag":
+            # TASK-34000.34 L-27 (AC#7) reverses TASK-32716 (Done) here, by
+            # the spec's authority (owner ruling 2026-12-11): a RAG Answer
+            # replay is a paid call, so the row only fills the query and
+            # lands on Run with the billed model on screen. Nothing runs
+            # until the user presses Run. Search still re-runs at once (AC#8).
+            assert len(service.calls) == 2
+            assert len(answers) == 0
+            assert screen._rag_search_state.history == ("beta", "alpha [/archive]")
+            assert (
+                screen.query_one("#library-rag-query-input", Input).value
+                == "alpha [/archive]"
+            )
+            assert (
+                screen.query_one("#library-search-input", Input).value
+                == "alpha [/archive]"
+            )
+            run = screen.query_one("#library-rag-run-query", Button)
+            # The landing is scheduled after refresh; wait for it, not a pause.
+            await _wait_until(
+                pilot,
+                lambda: screen.focused is run,
+                f"the RAG replay never landed on Run: {writes}",
+            )
+            assert len(service.calls) == 2 and len(answers) == 0
+            assert not [w for w in writes if w.startswith("library-rag-scope-toggle-")]
+            _assert_painted(screen, run)
+            _assert_painted(screen, screen.query_one("#library-rag-query-quiet-line"))
+            assert PAID_LINE in _painted(screen)
+            run_mark = len(writes)
+            await pilot.press("enter")
+            await _settle(screen, pilot)
+            # Pre-flight PF3: Run moves focus to the query box BEFORE it
+            # disables itself. On dev, focus fell back to the mode toggle,
+            # whose next Enter flipped the mode. Never the mode toggle,
+            # never None.
+            after_run = writes[run_mark:]
+            assert "library-rag-mode-toggle" not in after_run, after_run
+            assert "" not in after_run, after_run
+            assert screen.focused is screen.query_one("#library-rag-query-input", Input)
         assert len(service.calls) == 3
         assert service.calls[-1]["query"] == "alpha [/archive]"
         assert service.calls[-1]["mode"] == mode
@@ -229,21 +291,44 @@ async def test_answer_reveal_respects_newer_focus(monkeypatch, outside_panel):
             return after_refresh(callback, *args, **kwargs)
 
         monkeypatch.setattr(screen, "call_after_refresh", defer)
-        await pilot.press("enter")
+        await pilot.press("enter")  # the history row: fills the query, lands on Run
+        await _settle(screen, pilot)
+        assert len(answers) == 0 and len(service.calls) == 1
+        run = screen.query_one("#library-rag-run-query", Button)
+        await _wait_until(
+            pilot, lambda: screen.focused is run, "the RAG replay never landed on Run"
+        )
+        await pilot.press("enter")  # Run: the user's own paid call
         await _settle(screen, pilot)
         assert pending
+        # TASK-34000.34 PF3: Run hands focus to the query box, and "/" typed
+        # there goes into the query (an Input owns its keys). The user's real
+        # route to a newer focus starts with Tab, out of the box onto Run.
+        query_box = screen.query_one("#library-rag-query-input", Input)
+        assert screen.focused is query_box
+        await pilot.press("tab")
+        await pilot.wait_for_scheduled_animations()
+        await pilot.pause()
+        assert screen.focused is run
         if outside_panel:
             await pilot.press("slash")
             target = screen.query_one("#library-search-input", Input)
         else:
-            target = screen.query_one("#library-rag-query-input", Input)
+            target = query_box
+            presses = 0
             for _ in range(20):
                 if screen.focused is target:
                     break
                 await pilot.press("shift+tab")
+                presses += 1
+            # Non-vacuous: focus really moved back to the box from Run.
+            assert presses >= 1
         await pilot.wait_for_scheduled_animations()
         await pilot.pause()
-        assert screen.focused is target
+        # The newer focus is in place before the answer's deferred reveal
+        # runs, and "/" never reached the query box.
+        assert screen.focused is target, "focus never reached the newer target"
+        assert query_box.value == "alpha"
         _assert_painted(screen, target)
         offset = panel.scroll_offset
         for callback, args, kwargs in pending:
@@ -252,3 +337,62 @@ async def test_answer_reveal_respects_newer_focus(monkeypatch, outside_panel):
         assert screen.focused is target and panel.scroll_offset == offset
         _assert_painted(screen, target)
         assert len(service.calls) == 2 and len(answers) == 1
+
+
+@pytest.mark.asyncio
+async def test_rag_replay_without_a_ready_provider_fills_the_query_and_says_why(
+    monkeypatch,
+):
+    """Review Focus 2 (R1, pre-flight PF5): with no ready provider RAG Answer
+    cannot run. A replay fills the query with the entry (the box held a
+    different query, so the fill is proven), shows the run gate's own
+    reason, lands on the query box -- the same landing as "Ask as RAG
+    Answer" -- and calls nothing."""
+    from tldw_chatbook.Library.library_rag_answer_service import (
+        LibraryRagProviderGate,
+    )
+    from tldw_chatbook.Library.library_rag_state import (
+        LIBRARY_RAG_NO_PROVIDER_BLOCKED_REASON,
+    )
+    from tldw_chatbook.UI.Screens import library_screen as library_screen_module
+
+    host, app, service, answers = _host("textual-dark")
+    notices: list[str] = []
+    monkeypatch.setattr(app, "notify", lambda message, **_kw: notices.append(str(message)))
+    async with host.run_test(size=(170, 48)) as pilot:
+        screen = _active_library_screen(host)
+        await _open(screen, pilot)
+        await _submit(screen, pilot, "alpha")
+        await _submit(screen, pilot, "beta")
+        field = screen.query_one("#library-rag-query-input", Input)
+        assert field.value == "beta"
+        monkeypatch.setattr(
+            library_screen_module,
+            "library_rag_answer_provider_gate",
+            lambda: LibraryRagProviderGate(provider=None),
+        )
+        screen.query_one("#library-rag-mode-toggle", Button).focus()
+        await pilot.press("enter")
+        await _settle(screen, pilot)
+        await _open_history(screen, pilot)
+        row = await _tab_to(
+            screen,
+            pilot,
+            lambda focused: getattr(focused, "id", None) == "library-rag-history-1",
+        )
+        assert str(row.label) == "alpha"
+        await pilot.press("enter")
+        await _settle(screen, pilot)
+        field = screen.query_one("#library-rag-query-input", Input)
+        await _wait_until(
+            pilot,
+            lambda: screen.focused is field,
+            "the no-provider replay did not land on the query box",
+        )
+        assert len(service.calls) == 2
+        assert answers == []
+        assert field.value == "alpha"
+        assert screen.query_one("#library-search-input", Input).value == "alpha"
+        assert LIBRARY_RAG_NO_PROVIDER_BLOCKED_REASON in notices
+        assert screen._rag_search_state.history == ("beta", "alpha")
+        _assert_painted(screen, field)

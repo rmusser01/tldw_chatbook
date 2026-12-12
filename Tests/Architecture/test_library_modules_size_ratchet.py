@@ -1229,7 +1229,13 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-11, TASK-34000.34 L-17 review fix (owner decision 2026-10-04,
     # same rule): 2134 -> 2137 (+3). Three docstrings now say a selection
     # reaches the full refresh only on its stale-card fallback.
-    "tldw_chatbook/UI/Library_Modules/library_rag_search_controller.py": 2137,
+    # 2026-12-11, TASK-34000.34 L-27 (owner decision 2026-10-04, same rule):
+    # 2137 -> 2203 (+66). A RAG-mode Recent searches row fills the query and
+    # lands on Run, or on the query box when Run cannot ask
+    # (_fill_library_rag_query_from_history, _focus_library_rag_run_or_query);
+    # Run moves focus to the query box before it disables (it used to fall to
+    # the mode toggle).
+    "tldw_chatbook/UI/Library_Modules/library_rag_search_controller.py": 2203,
     "tldw_chatbook/UI/Library_Modules/library_skill_import_controller.py": 805,
     # 2026-09-25, TASK-32954 (built-in skills): +3 lines threading the
     # Library-only `include_disabled_builtins` flag through the browse read so

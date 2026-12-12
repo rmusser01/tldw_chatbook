@@ -354,6 +354,7 @@ from ...Library.library_rag_answer_service import (
 from ...Library.library_rag_service import LibraryRagSearchOutcome, LibraryRagSearchRequest
 from ...Library.library_rag_state import (
     LIBRARY_RAG_QUERY_MAX_LENGTH,
+    LIBRARY_RAG_RUN_ACTION_ID,
     LIBRARY_RAG_SCOPE_TOGGLE_SOURCE_TYPES,
     LIBRARY_RAG_USE_IN_CONSOLE_LOCKED_NOTICE,
     LibraryRagPanelState,
@@ -1064,7 +1065,59 @@ class LibraryRagSearchController:
             pass
         # The equal-value Changed guard above also skips sibling synchronization.
         self._patch_sibling_library_search_input("#library-search-input", query)
+        if self._library_rag_mode == "rag":
+            # TASK-34000.34 L-27 (AC#7): a RAG Answer replay is a paid call,
+            # so the row only fills the query. Reverses TASK-32716's
+            # replay-answers rule on purpose (the spec wins); Search still
+            # re-runs at once (AC#8).
+            await self._fill_library_rag_query_from_history()
+            return
         await self._start_library_rag_query()
+
+    async def _fill_library_rag_query_from_history(self) -> None:
+        """Put a Recent searches entry back in the query; ask nothing.
+
+        TASK-34000.34 L-27 (AC#7). The run gate and the quiet line above Run
+        refresh in place -- the same no-rebuild path typing takes (B5,
+        task-284) -- and focus moves to Run, so the next Enter is the user's
+        own, made with "To <provider> · <model>: question + evidence" on
+        screen. When the gate is closed (no ready provider, no source in
+        scope) Run cannot take focus, so the query box takes it -- the same
+        landing as "Ask as RAG Answer" (pre-flight PF5) -- and the gate's
+        own reason is shown, as an attempted run said before (R1).
+        """
+        self._reset_library_rag_in_flight_status()
+        await self._refresh_search_rag_panel_state_widgets(
+            include_results_and_history=False
+        )
+        self.call_after_refresh(self._focus_library_rag_run_or_query)
+        run_action = self._library_rag_panel_state().query_state.run_action
+        if run_action.enabled:
+            return
+        notify = getattr(self.app_instance, "notify", None)
+        if callable(notify):
+            notify(run_action.disabled_reason, severity="warning")
+
+    def _focus_library_rag_run_or_query(self) -> None:
+        """Land on Run with the query and its paid-mode line in view.
+
+        TASK-34000.34 L-27/L-13. The query box goes to the top of the panel
+        first, so the text Run will send, the "To <provider> · <model>:
+        question + evidence" line under it and Run itself share the
+        viewport; Run is then focused without a scroll of its own. A closed
+        gate disables Run, which cannot take focus, so the query box takes
+        it. A panel that is gone (the user moved on) is a silent no-op.
+        """
+        try:
+            panel = self.query_one("#library-search-rag-panel", LibrarySearchRagPanel)
+            field = panel.query_one("#library-rag-query-input", Input)
+            run = panel.query_one("#library-rag-run-query", Button)
+        except (NoMatches, QueryError):
+            return
+        panel.scroll_to_widget(field, animate=False, top=True, immediate=True)
+        target = run if run.focusable else field
+        target.focus(scroll_visible=False)
+        target.call_after_refresh(target.scroll_visible, animate=False)
 
     async def _start_library_rag_query(self) -> None:
         panel_state = self._library_rag_panel_state()
@@ -1074,6 +1127,19 @@ class LibraryRagSearchController:
             if callable(notify):
                 notify(run_action.disabled_reason, severity="warning")
             return
+        # TASK-34000.34 (R2, pre-flight PF3; AC#5, AC#7): Run disables itself
+        # in place while a run is in flight, and Textual blurs a focused
+        # control that disables; `Screen._reset_focus` then fell back to
+        # Run's first focusable sibling, the mode toggle, so a keyboard
+        # user's next Enter flipped the mode. A RAG replay and "Ask as RAG
+        # Answer" now land on Run, so move focus to the query box first --
+        # synchronously, before the disable, so focus never visits the
+        # toggle. The box shows the question just sent; Enter there runs
+        # again.
+        focused = self.focused
+        if focused is not None and focused.id == LIBRARY_RAG_RUN_ACTION_ID:
+            for field in self.query("#library-rag-query-input"):
+                self.app.set_focus(field, scroll_visible=False)
 
         request = LibraryRagSearchRequest(
             query=panel_state.query_state.query,

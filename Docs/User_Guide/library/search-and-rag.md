@@ -475,13 +475,26 @@ actually scored also keep their original score band rather than claiming
 ### Recent searches
 
 The "Recent searches" fold keeps your last 10 submitted queries across
-restarts, storing up to 200 characters per entry. Selecting an entry runs
-its stored text immediately using the current mode and Sources selections;
-previous mode/source settings are not saved with it. Re-running a query
-moves it to the top of the list.
+restarts, storing up to 200 characters per entry. An entry keeps only the
+query text, not the mode or Sources it ran with. What selecting an entry
+does depends on the current mode:
+
+- **Search**: the entry runs at once with the current Sources and moves to
+  the top of the list.
+- **RAG Answer**: asking costs a provider call, so the entry only goes back
+  into the query box and focus moves to **Run**. The hint at the top of the
+  list and the line above Run name the model Run will ask, for example "To
+  openai · gpt-4.1-mini: question + evidence". Nothing is sent until you
+  press Enter on Run.
+- **RAG Answer that cannot ask yet** (no provider ready, or no source
+  selected): the entry still goes into the query box, focus moves to the
+  query box, and a notice says why Run cannot ask.
+
+After you press **Run**, focus moves to the query box, which shows the
+question you just sent. Press Enter there to run it again.
 
 Tab to the heading and press Enter to expand it, then Tab to an entry and
-press Enter to run it. **Clear history** empties the saved list while
+press Enter to select it. **Clear history** empties the saved list while
 keeping the current query, evidence and answer; keyboard focus returns to
 the heading. The fold closes when results land and opens when a search
 comes back empty.
@@ -538,11 +551,13 @@ indexes — if RAG Answer mode reports an empty index, go there to backfill.
    row, then the inline **Use in Console** (or press `u`). Console opens
    with "Review evidence in Console" staged.
 5. **Re-run a recent search** — Tab to **Recent searches** and press Enter
-   to expand it, then Tab to an entry and press Enter (or click it).
-   This runs immediately using the **current mode and Sources selections**;
-   history remembers query text, not earlier settings. Both query boxes
-   show the selected text. **Clear history** removes the saved entries and
-   leaves the current query, evidence and answer in place.
+   to expand it, then Tab to an entry and press Enter (or click it). In
+   Search mode it runs at once with the current Sources. In RAG Answer mode
+   it fills the query box and lands on **Run**; press Enter on Run to ask
+   (the line above Run names the model first). History remembers query
+   text, not earlier settings. Both query boxes show the selected text.
+   **Clear history** removes the saved entries and leaves the current query,
+   evidence and answer in place.
 6. **Ask a question and get an answer** — click **"mode: ✓ Search ⇄ RAG
    Answer"** so it reads "mode: Search ⇄ ✓ RAG Answer", then run; the panel shows a generated,
    cited answer above the evidence rows — or an honest "Nothing in your

@@ -378,6 +378,25 @@ def searching_status_line(source_types: Sequence[str]) -> str:
     return f"searching · {labels}…" if labels else "searching…"
 
 
+def library_rag_answer_target_label(provider: str, model: str | None = None) -> str:
+    """Return "<provider> · <model>" for the RAG Answer call Run would make.
+
+    TASK-34000.34 L-27: shared by the paid-mode notice above Run and the
+    Recent searches copy that tells a RAG Answer user what Run will ask, so
+    the two can never name different models. A missing model reads "its
+    default model" (TASK-34000.21) rather than a guess.
+
+    Args:
+        provider: The ready provider's raw key, e.g. "openai".
+        model: The model that call would name, or `None`/blank.
+
+    Returns:
+        e.g. "openai · gpt-4.1-mini".
+    """
+    model_text = (model or "").strip() or "its default model"
+    return f"{provider} · {model_text}"
+
+
 def library_rag_paid_mode_notice(provider: str, model: str | None = None) -> str:
     """Return the quiet line's ready-state paid-mode notice (PR-T2 Task 4).
 
@@ -418,8 +437,7 @@ def library_rag_paid_mode_notice(provider: str, model: str | None = None) -> str
         model name is clipped after the recipient, never before it; the
         mode toggle already explains that Search stays local (task-2530).
     """
-    model_text = (model or "").strip() or "its default model"
-    return f"To {provider} · {model_text}: question + evidence"
+    return f"To {library_rag_answer_target_label(provider, model)}: question + evidence"
 
 
 def _clean_text(value: Any, fallback: str = "") -> str:
@@ -1276,6 +1294,15 @@ class LibraryRagQueryState:
     #: that cannot be billed; `""` when no model is named anywhere (the
     #: quiet line then says `its default model`).
     ready_answer_model: str = ""
+    #: TASK-34000.34 L-27: "<provider> · <model>" whenever RAG Answer mode has
+    #: a ready provider and the only thing that can hold Run back is an empty
+    #: query box. The Recent searches copy reads it: in that state a row
+    #: fills the query and Run asks this target, so the copy names it before
+    #: the box holds anything. `""` in Search mode, with no ready provider,
+    #: and whenever something a row cannot fix (no source in scope) would
+    #: keep Run disabled after the fill (pre-flight D7) -- there a row keeps
+    #: its run-again copy (R1).
+    answer_target: str = ""
 
     @property
     def blocked_is_empty_query(self) -> bool:
@@ -1493,6 +1520,15 @@ class LibraryRagQueryState:
             recovery_copy=recovery_copy,
             ready_answer_provider=ready_answer_provider,
             ready_answer_model=ready_answer_model,
+            answer_target=(
+                library_rag_answer_target_label(
+                    normalized_provider_name, normalized_provider_model
+                )
+                if normalized_mode == "rag"
+                and provider_ready
+                and disabled_reason in ("", _EMPTY_QUERY_DISABLED_REASON)
+                else ""
+            ),
         )
 
 
