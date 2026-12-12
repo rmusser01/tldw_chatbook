@@ -6,6 +6,12 @@
 
 **What to do.** Before reusing `validate_filename`, or a helper built on it, check where the name comes from. A name built from an id behind a fixed prefix (`character_<id>.json`, TASK-46457) can take it. A name built from user text such as a title needs a `..`-component check plus a resolved containment check instead. Pair every "refuses the bad path" test with a real export of a legitimate awkward name, and show that test red against the over-strict version.
 
+## A containment check that resolves inside the bundle still admits a Windows device name: `content/notes/NUL` imported an empty note (TASK-46240, TASK-46457, 2026-12-12)
+
+**Incident.** PR #4157's first review found that the TASK-46240 containment fix let `content/notes/NUL` through. Its tests covered `..`, absolute and rooted paths and were green. On Windows 10 with Python 3.12, `resolve()` returns a device name's path lexically inside the directory, so `relative_to` accepts it, and `exists()` is True in any existing directory. `open()` then reads the device: `NUL` imported an empty note and reported success, and `CON` would have waited on console input until EOF, hanging the import worker. A stat-only probe gave `exists() True`, `is_file() False`, mode `c---------` for `NUL`, `CON`, `AUX`, `COM1`, `LPT1`, `NUL.md`, `CON.json`, `CONIN$`, `CONOUT$` and `CONIN$.json`. `validate_filename`'s reserved list has no `CONIN$` or `CONOUT$`, so the strict check the conversation and kept-briefing readers use accepts them too (TASK-46457).
+
+**What to do.** After any path check, read only after `is_file()`, never after `exists()`. To find device names without opening one, probe with `os.stat` and `stat.filemode`. In a test, use `NUL` (it never blocks) and never `CON` or `CONIN$`. A directory at the path is a portable stand-in: it passes the same checks, `exists()`, and fails on `open()` with an error that names the profile path.
+
 ## A fake processor result with a top-level title hid that blank-title imports never read PDF metadata (TASK-34000.33, 2026-12-03)
 
 **Incident.** Every PDF imported with Title blank was filed under its file name and authored "Unknown". Two causes stacked: the stem was filled in before `process_pdf` ran, and the normaliser read `result["title"]`/`result["author"]`, while the real `process_pdf` reports them only under `result["metadata"]`. The tests stayed green because their fakes (`_make_pdf_result` in `Tests/Local_Ingestion/test_local_file_ingestion.py`, the parse-worker stub) returned a top-level `title` the real function never returns.
