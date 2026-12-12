@@ -328,7 +328,8 @@ async def test_cross_provider_event_persists_fields_and_removes_confirmation(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from tldw_chatbook import config as config_module
+    from Tests.Backup_Recovery.config_test_support import select_config_source
+    from tldw_chatbook.Event_Handlers.STTS_Events import stts_events
 
     config_path = tmp_path / "config.toml"
     config_path.write_text(
@@ -338,7 +339,11 @@ async def test_cross_provider_event_persists_fields_and_removes_confirmation(
         'OPENAI_NONE_HTTP_CONFIRMATION = "stale-confirmation"\n',
         encoding="utf-8",
     )
-    monkeypatch.setenv("TLDW_CONFIG_PATH", str(config_path))
+    # TASK-45911: a bare TLDW_CONFIG_PATH setenv fails the config admission
+    # (raw_source_selection_changed); select the file as a config source.
+    config_module = select_config_source(
+        monkeypatch, config_path, globals(), vars(stts_events)
+    )
     monkeypatch.setattr(
         config_module,
         "settings",
@@ -3323,14 +3328,16 @@ def test_audio_cpp_mapping_serializes_as_nested_toml_table(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from tldw_chatbook import config as config_module
+    from Tests.Backup_Recovery.config_test_support import select_config_source
 
     config_path = tmp_path / "config.toml"
     candidate = AudioCppConfig(
         base_url="http://127.0.0.1:18080",
         max_catalog_models=42,
     ).to_mapping()
-    monkeypatch.setenv("TLDW_CONFIG_PATH", str(config_path))
+    # TASK-45911: a bare TLDW_CONFIG_PATH setenv fails the config admission
+    # (raw_source_selection_changed); select the file as a config source.
+    config_module = select_config_source(monkeypatch, config_path)
 
     assert config_module.save_settings_to_cli_config(
         {"app_tts": {"audio_cpp": dict(candidate)}}

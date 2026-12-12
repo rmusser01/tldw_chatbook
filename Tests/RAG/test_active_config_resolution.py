@@ -312,8 +312,16 @@ def test_set_active_profile_round_trip_write_matches_read(monkeypatch, tmp_path)
     get_cli_setting("rag", "service", {}).get("profile")) reads back. Uses a
     real temp TOML file via TLDW_CONFIG_PATH so this exercises an actual
     write-then-read round trip, not mocks."""
-    monkeypatch.setenv("TLDW_CONFIG_PATH", str(tmp_path / "config.toml"))
-    from tldw_chatbook.RAG_Search.simplified.active_config import set_active_profile
+    from Tests.Backup_Recovery.config_test_support import select_config_source
+    from tldw_chatbook.RAG_Search.simplified import active_config
+
+    # TASK-45911: a bare TLDW_CONFIG_PATH setenv fails the config admission
+    # (raw_source_selection_changed); select the file as a config source and
+    # bind the writer and this module's reader to it.
+    select_config_source(
+        monkeypatch, tmp_path / "config.toml", globals(), vars(active_config)
+    )
+    set_active_profile = active_config.set_active_profile
 
     set_active_profile("some_profile_xyz")
     assert get_cli_setting("rag", "service", {}).get("profile") == "some_profile_xyz"

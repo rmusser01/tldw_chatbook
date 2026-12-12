@@ -1619,10 +1619,13 @@ def refuse_real_profile_writes():
 # cause; the task notes list them.
 _T45911_DIRECTORIES = frozenset(
     {
+        "Chatbooks",  # 76 -> 19 of 774
+        "Chunking",  # 300 -> 3 of 885
         "Collections",  # 1 -> 0 of 15
         "Diarization",  # 2 -> 0 of 26
         "Evals",  # 64 -> 6 of 937
         "Evaluations_Interop",  # 1 -> 0 of 46
+        "Event_Handlers",  # 17 -> 0 of 57
         "External_Connectors",  # 1 -> 0 of 10
         "Feedback",  # 1 -> 0 of 15
         "integration",  # 40 -> 19 of 164
@@ -1637,6 +1640,7 @@ _T45911_DIRECTORIES = frozenset(
         "QA",  # 8 -> 7 of 90
         "RAG_Admin",  # 21 -> 0 of 89
         "RAG_Eval",  # 4 -> 3 of 372
+        "RAG_Search",  # 99 -> 6 of 528
         "Research",  # 8 -> 1 of 268
         "RuntimePolicy",  # 33 -> 1 of 445
         "Scheduling",  # 54 -> 11 of 1130
@@ -1646,10 +1650,13 @@ _T45911_DIRECTORIES = frozenset(
         "Study_Interop",  # 2 -> 0 of 146
         "Sync_Interop",  # 3 -> 1 of 680
         "Text2SQL_Interop",  # 1 -> 0 of 12
+        "Tools",  # 218 -> 36 of 2535
         "Tools_Interop",  # 1 -> 0 of 10
+        "Transcription",  # 69 -> 43 of 237
         "Translation",  # 1 -> 0 of 11
         "User_Governance",  # 1 -> 0 of 10
         "Utils",  # 40 -> 76 of 2616
+        "Web_Scraping",  # 125 -> 22 of 387
         "Web_Scraping_Interop",  # 1 -> 0 of 11
         "Web_Server",  # 1 -> 0 of 335
         "WebClipper",  # 1 -> 0 of 11
@@ -1658,23 +1665,95 @@ _T45911_DIRECTORIES = frozenset(
         "Writing_Interop",  # 1 -> 0 of 58
     }
 )
-# Files directly under Tests/, enrolled one by one (same counts).
-_T45911_ROOT_FILES = frozenset(
+# Files enrolled one by one (same counts, per file): those directly under
+# Tests/, and those in directories where enrolling the whole directory broke
+# files that never had the signature (TTS profile stores; teardown and
+# database errors in Notes, RAG, Subscriptions and Local_Ingestion).
+_T45911_FILES = frozenset(
     {
+        "Local_Ingestion/test_audio_model_dir_routing.py",  # 2 -> 0 of 2
+        "Local_Ingestion/test_book_ingestion_chunking.py",  # 4 -> 0 of 16
+        "Local_Ingestion/test_engine_version_stamp.py",  # 2 -> 0 of 8
+        "Local_Ingestion/test_ingest_option_wiring.py",  # 79 -> 0 of 89
+        "Local_Ingestion/test_ingest_template_persistence.py",  # 7 -> 0 of 7
+        "Local_Ingestion/test_ingest_template_resolution.py",  # 22 -> 0 of 65
+        "Local_Ingestion/test_local_file_ingestion.py",  # 6 -> 0 of 34
+        "Local_Ingestion/test_parse_url_routing.py",  # 3 -> 0 of 3
+        "Local_Ingestion/test_quick_ingest_db_path.py",  # 1 -> 1 of 3
+        "Local_Ingestion/test_transcribe_cpp_ingestion.py",  # 4 -> 0 of 5
+        "Local_Ingestion/test_video_download_cookies.py",  # 9 -> 1 of 9
+        "Local_Ingestion/test_video_egress_guard.py",  # 5 -> 0 of 7
+        "Local_Ingestion/test_web_article_ingestion.py",  # 11 -> 0 of 13
+        "Notes/test_note_backlink_query.py",  # 10 -> 0 of 11
+        "Notes/test_note_import_executor.py",  # 135 -> 6 of 141
+        "Notes/test_notes_scope_service_library_canvas.py",  # 14 -> 2 of 16
+        "Notes/test_notes_sync_legacy_migration.py",  # 2 -> 0 of 33
+        "Notes/test_notes_sync_version_states.py",  # 1 -> 0 of 9
+        "RAG/simplified/test_chroma_persist_directory.py",  # 2 -> 1 of 9
+        "RAG/simplified/test_chunking_algorithms.py",  # 16 -> 0 of 17
+        "RAG/simplified/test_collection_fingerprint.py",  # 1 -> 0 of 13
+        "RAG/simplified/test_collection_indexes.py",  # 1 -> 0 of 10
+        "RAG/simplified/test_compatibility.py",  # 10 -> 0 of 10
+        "RAG/simplified/test_index_isolation_integration.py",  # 1 -> 0 of 8
+        "RAG/simplified/test_rag_service_basic.py",  # 23 -> 1 of 26
+        "RAG/simplified/test_search_service.py",  # 1 -> 0 of 27
+        "RAG/simplified/test_search_signature_contract.py",  # 2 -> 0 of 5
+        "RAG/simplified/test_store_error_degradation.py",  # 5 -> 0 of 7
+        "RAG/simplified/test_vector_store_selection.py",  # 6 -> 0 of 32
+        "RAG/test_active_config_resolution.py",  # 22 -> 0 of 37
+        "RAG/test_chunking_service.py",  # 10 -> 0 of 17
+        "RAG/test_config_profiles.py",  # 42 -> 0 of 46
+        "RAG/test_config_unification_parity.py",  # 1 -> 0 of 2
+        "RAG/test_first_run_import.py",  # 25 -> 0 of 27
+        "RAG/test_lazy_embeddings_rag_dependency_check.py",  # 1 -> 0 of 6
+        "RAG/test_parent_child_adapter.py",  # 7 -> 0 of 7
+        "RAG/test_scope_store_filtering.py",  # 11 -> 2 of 25
+        "Subscriptions/test_app_watchlists_db_wiring.py",  # 2 -> 0 of 2
+        "Subscriptions/test_briefing_cast.py",  # 21 -> 4 of 67
+        "Subscriptions/test_briefing_presets_db.py",  # 3 -> 1 of 25
+        "Subscriptions/test_briefing_selection.py",  # 17 -> 0 of 26
+        "Subscriptions/test_briefing_service.py",  # 24 -> 0 of 42
+        "Subscriptions/test_daily_report_demo.py",  # 13 -> 1 of 17
+        "Subscriptions/test_feed_server.py",  # 1 -> 0 of 51
+        "Subscriptions/test_item_persist.py",  # 9 -> 0 of 9
+        "Subscriptions/test_server_watchlists_service.py",  # 1 -> 0 of 17
+        "Subscriptions/test_subscriptions_smoke.py",  # 2 -> 1 of 2
+        "Subscriptions/test_url_monitor_off_loop.py",  # 3 -> 0 of 3
+        "Subscriptions/test_watchlist_check_in_flight_guard.py",  # 6 -> 1 of 6
+        "Subscriptions/test_watchlist_check_now_source_id.py",  # 2 -> 0 of 2
+        "Subscriptions/test_watchlist_content_kind_producer.py",  # 13 -> 0 of 24
+        "Subscriptions/test_watchlist_failure.py",  # 35 -> 9 of 84
+        "Subscriptions/test_watchlist_feed_api_in_flight_guard.py",  # 5 -> 4 of 5
+        "Subscriptions/test_watchlist_preview_service.py",  # 4 -> 0 of 4
+        "Subscriptions/test_watchlist_scope_service.py",  # 3 -> 1 of 19
+        "Subscriptions/test_watchlists_db_instance_and_off_loop.py",  # 11 -> 0 of 17
+        "Subscriptions/test_watchlists_operation_coordinator.py",  # 11 -> 0 of 15
+        "Subscriptions/test_watchlists_service_off_loop.py",  # 22 -> 3 of 22
         "test_database_path_privacy.py",  # 26 -> 23 of 57
         "test_prompt_dump_storage.py",  # 4 -> 4 of 4
         "test_websearch_config.py",  # 1 -> 0 of 1
+        "TTS/test_alltalk_backend.py",  # 4 -> 0 of 4
+        "TTS/test_legacy_backend_registry.py",  # 1 -> 0 of 15
+        "TTS/test_legacy_bridge.py",  # 1 -> 1 of 82
+        "TTS/test_local_provider_contracts.py",  # 21 -> 4 of 25
+        "TTS/test_openai_compatible_endpoint.py",  # 12 -> 0 of 88
+        "TTS/test_stts_audio_cpp_generation.py",  # 6 -> 0 of 78
+        "TTS/test_tts_app_ownership.py",  # 4 -> 4 of 45
+        "TTS/test_tts_connection_error_copy.py",  # 1 -> 0 of 4
+        "TTS/test_tts_logging_privacy.py",  # 4 -> 0 of 23
     }
 )
-# Files in an enrolled directory that keep the per-test sandbox: they select
-# their own config, or the enrollment would hide a different-cause red.
+# Files in an enrolled directory that keep the per-test sandbox; each
+# entry's comment says why.
 _T45911_NOT_ENROLLED = frozenset(
     {
         "integration/test_first_run_pocket_tts_flow.py",  # selects its own config
         "Library/test_library_collections_config.py",  # selects its own config
-        "MCP/test_permission_store.py",  # patches Path.read_bytes past the bootstrap restore
+        "MCP/test_permission_store.py",  # patches Path.read_bytes past the restore
         "QA/test_console_notes_workspace_uat.py",  # selects its own config
-        "Skills/test_skill_script_runner.py",  # WindowsPath teardown red, fixed by #4092
+        "Skills/test_skill_script_runner.py",  # WindowsPath teardown red (#4092)
+        "Tools/test_local_tool_sensitive_paths.py",  # tests collide in the shared HOME
+        "Tools/test_shared_search_backend.py",  # selects its own config
         "Utils/test_config_api_key_resolution.py",  # selects its own config
         "Utils/test_config_import_hygiene.py",  # selects its own config
         "Utils/test_config_nested_settings.py",  # selects its own config
@@ -1690,11 +1769,13 @@ def _t45911_keeps_bootstrap_profile(path: Path) -> bool:
         relative = path.relative_to(Path(__file__).parent)
     except ValueError:
         return False
-    if len(relative.parts) == 1:
-        return relative.name in _T45911_ROOT_FILES
+    name = relative.as_posix()
+    if name in _T45911_FILES:
+        return True
     return (
-        relative.parts[0] in _T45911_DIRECTORIES
-        and relative.as_posix() not in _T45911_NOT_ENROLLED
+        len(relative.parts) > 1
+        and relative.parts[0] in _T45911_DIRECTORIES
+        and name not in _T45911_NOT_ENROLLED
     )
 
 

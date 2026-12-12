@@ -11,6 +11,7 @@ import tomllib
 import pytest
 import toml
 
+from Tests.Backup_Recovery.config_test_support import select_config_source
 from tldw_chatbook import config as config_module
 from tldw_chatbook.TTS.provider_ids import BUILT_IN_TTS_PROVIDER_IDS
 from tldw_chatbook.TTS.studio_preferences import (
@@ -48,7 +49,9 @@ def _isolated_config_state(monkeypatch: pytest.MonkeyPatch) -> None:
 def _store(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, raw: dict[str, object]):
     config_path = tmp_path / "config.toml"
     _write_config(config_path, raw)
-    monkeypatch.setenv("TLDW_CONFIG_PATH", str(config_path))
+    # TASK-45911: a bare TLDW_CONFIG_PATH setenv fails the config admission
+    # (raw_source_selection_changed); select the file as a config source.
+    select_config_source(monkeypatch, config_path, globals())
     return StudioTTSPreferenceStore(), config_path
 
 
