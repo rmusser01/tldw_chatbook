@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from enum import StrEnum
 from pathlib import Path
@@ -21,7 +23,15 @@ from tldw_chatbook.Model_Artifacts import (
     ModelArtifactService,
     ProvenanceClass,
 )
-from tldw_chatbook.Model_Artifacts.gguf_admission import GGUFError
+from tldw_chatbook.Model_Artifacts.gguf_admission import (
+    GGUFError,
+    GGUFMetadata,
+    GGUFPathError,
+    GGUFSourceIdentity,
+    OpenedLocalGGUF,
+    inspect_gguf_structure,
+    open_local_gguf,
+)
 from tldw_chatbook.Model_Artifacts.model_browser_state import format_mib
 
 
@@ -106,6 +116,58 @@ class ManagedGGUFChoice:
             raise TypeError("reference must be an ArtifactRef")
         if type(self.label) is not str or not self.label:
             raise TypeError("label must be a non-empty string")
+
+
+@dataclass(frozen=True)
+class GGUFModelDetails:
+    """One header observation with its exact local descriptor identity."""
+
+    metadata: GGUFMetadata
+    identity: GGUFSourceIdentity
+
+
+@contextmanager
+def _open_selected_gguf(
+    selection: GGUFSourceSelection,
+    service: Callable[[], ModelArtifactService],
+) -> Iterator[OpenedLocalGGUF]:
+    if selection.mode is GGUFSourceMode.EXTERNAL:
+        if selection.external_path is None:
+            raise GGUFPathError("Choose an external GGUF first")
+        with open_local_gguf(selection.external_path) as opened:
+            yield opened
+        return
+    reference = selection.managed_ref
+    if selection.mode is not GGUFSourceMode.MANAGED or reference is None:
+        raise GGUFSourceError("missing")
+    store = service()
+    with store.acquire(reference) as leased:
+        path, file = store.declared_root_file(leased, suffix=".gguf")
+        with open_local_gguf(path) as opened:
+            if opened.identity.size_bytes != file.size_bytes:
+                raise GGUFSourceError("integrity")
+            yield opened
+
+
+def inspect_selected_gguf(
+    selection: GGUFSourceSelection,
+    service: Callable[[], ModelArtifactService],
+) -> GGUFModelDetails:
+    """Read the selected local header while its descriptor and lease are held."""
+    with _open_selected_gguf(selection, service) as opened:
+        metadata = inspect_gguf_structure(
+            opened.handle, file_size=opened.identity.size_bytes
+        )
+        return GGUFModelDetails(metadata, opened.identity)
+
+
+def selected_gguf_identity(
+    selection: GGUFSourceSelection,
+    service: Callable[[], ModelArtifactService],
+) -> GGUFSourceIdentity:
+    """Recheck the current authority and file identity without reading its header."""
+    with _open_selected_gguf(selection, service) as opened:
+        return opened.identity
 
 
 def initial_gguf_selection(

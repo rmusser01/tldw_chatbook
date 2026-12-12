@@ -148,3 +148,300 @@ cloning, independent of the audio.cpp runtime.
   transcript*, so clone voices are managed as profiles in the Voice
   Cloning window (which asks for the transcript). A bare reference upload
   in the playground cannot clone.
+
+
+## llama.cpp transport checks
+
+For a server started in Models, Chatbook checks API health and the reserved model alias at the launch's exact endpoint. Expert `--api-prefix /tenant` or `--api-prefix=/tenant` options retain that prefix. A complete `--ssl-key-file` and `--ssl-cert-file` pair selects HTTPS; both separate and `=value` forms are recognized. The corresponding `LLAMA_ARG_API_PREFIX`, `LLAMA_ARG_SSL_KEY_FILE` and `LLAMA_ARG_SSL_CERT_FILE` environment values are included in the launch snapshot. Later edits apply to the next launch.
+
+HTTPS keeps certificate verification enabled, and checks never follow redirects. Credentials configured in Settings are used only for that exact endpoint, including its scheme and prefix. A running process alone does not enable **Use in Console**.
+
+Automatic prefixes use letters, digits, slashes, underscores and hyphens. URL escapes and pattern characters require manual verification. If options are incomplete, repeated, ambiguous, or cannot be represented exactly, Chatbook shows **Automatic verification is unavailable** instead of checking a guessed HTTP root. Enter the exact HTTP(S) address in **Verified connection** and choose **Check connection**. This checks it as an existing endpoint; it does not grant authority to stop another server. **Stop Server** still controls only the process Chatbook launched. Prefixes that the endpoint parser would rewrite, such as a prefix ending in `/v1`, require an endpoint the existing provider contract can represent; automatic verification does not silently remove them.
+
+Prompt-cache snapshots remain unavailable for TLS and custom-prefix launches. Certificate/key paths and raw expert values are never added to redacted launch previews or diagnostic messages. No certificate verification bypass is offered by this flow.
+
+### Read the selected GGUF’s model details
+
+In **Lab → llama.cpp**, choose a **Managed GGUF** or an **External GGUF**.
+Open **GGUF model details** beside the source picker and choose **Read model
+details**. The panel shows the selected file’s size, declared model size, tensor
+element count, and training context when the header supplies usable evidence.
+For a split model, the file size and tensor count describe the selected file.
+
+**Training context** describes the model’s training window. See **Runtime
+observations** for the serving capacity after Start. Vision and audio encoder
+hints can help you identify projector setup to check. Runtime support depends
+on the actual model, projector, runtime, and launch settings.
+
+Changing the source clears the details. While the panel is open, Chatbook
+checks for replacement or removal of the selected file. Read the details again
+after a change.
+
+### Choose a projector for a GGUF
+
+Choose the model in **Lab → llama.cpp**, then open **Projector** below its
+source controls. Pick an installed companion under **Managed projector**, or
+enter a local projector path and choose **Use external projector**. **Browse**
+lets you choose a file. Use **Import as managed projector** to copy that file
+into the managed store, then select the imported entry. The original stays in
+place. External choices last for the app session.
+
+The managed list explains its pairing evidence. A reviewed bundle links the
+exact companion to the model. A pinned repository revision links their
+provenance. Any other entry is a manual choice. The Lab asks you to choose
+the companion in each case. Successful image inference establishes that a
+particular runtime, model and projector work together.
+
+**Preview launch** shows the projector source and a placeholder. **Start**
+checks the exact file and passes it to llama.cpp. A changed model selection
+clears the pairing. If a selected file changes on disk or goes missing, choose
+it again or use **Clear projector** before starting. Clear removes the draft
+selection and leaves imported files available. The running server keeps its
+launch inputs, and managed files remain protected until the process group exits.
+
+Use the picker or specify a projector in **Additional Arguments** with the
+picker cleared. Snapshot compatibility compares the verified projector bytes
+alongside the model, runtime and launch settings. A changed projector can
+make an older snapshot unavailable for Restore while keeping its record in the
+catalog.
+
+### Remember a setup for a managed GGUF
+
+Choose **Managed GGUF** and select the model. Choose a saved tuning profile or
+**Runtime defaults**, then open **Saved setups** and choose **Remember setup**.
+Select **Remember selected runtime** to include the registered build chosen
+for Start. Leave it clear to keep the runtime choice independent. Save or reset
+any tuning edits before remembering.
+
+Choose **Recall setup** to apply the saved profile and runtime to the next Start.
+The Lab asks before changing tuning or switching runtimes. A remembered profile
+follows edits to that profile, and **Runtime defaults** clears the structured
+tuning fields so omitted options use the chosen binary’s defaults. The running
+server keeps its captured launch settings.
+
+Each revision, variant, and shard group has its own setup. If a model, profile,
+or runtime is missing, choose valid resources and remember a replacement or
+select the saved entry and choose **Forget setup…**. Forget removes only the
+saved entry. Setups stay on this device, and external GGUFs use the session’s
+launch controls.
+
+Use **Reload setups** after changing a setup in another Chatbook session.
+If the Lab reports damaged saved setup storage and offers **Recover previous…**,
+choose it to restore the previous validated revision.
+
+### View runtime observations
+
+After the Lab verifies the connection and model, open **Runtime observations**
+and choose **Refresh observations**. On a server with several models, choose
+the model and use **Check connection** again before refreshing. The panel
+shows when it last read the server, along with the reported slot count and
+context per slot. Console uses that same per-slot capacity when the server
+reports it.
+
+For a server started from the Lab, **Configured context** is the size requested
+at Start. **Total runtime context** comes from that process's startup
+diagnostics. Either can be **Unknown** when the evidence is unavailable.
+Slots can share a context pool, so a per-slot size and a slot count alone
+cannot establish the total.
+
+When the server exposes metrics, the panel shows its reported prompt and
+generation rates and any supported KV cache occupancy gauges. The rates
+reflect the server's scrape interval, which can include other clients'
+activity. A refresh can end that interval on builds that reset the gauges on
+each scrape. KV occupancy describes space currently in use. It gives no
+measure of prompt reuse. Missing or unreadable metrics show **Unavailable**.
+[llama.cpp metrics](https://github.com/ggml-org/llama.cpp/blob/b13145/tools/server/README.md#get-metrics-prometheus-compatible-metrics-exporter)
+
+Metrics are optional. If you manage the server, enable them explicitly with
+`--metrics` when you start it. Each refresh is a read for the verified model.
+**Cancel** stops a refresh in progress. Closing the section or leaving the Lab
+clears the observation. [Native verification](../superpowers/reviews/2026-12-11-llamacpp-runtime-observations.md)
+
+### Fit the next llama.cpp launch
+
+Open **Launch fit** in the llama.cpp Lab. The panel names the selected GGUF,
+projector, runtime, and device. It shows payload size and training context
+when available. **Refresh fit guidance** reads local memory again. The host
+budget includes a reserve, and unified memory appears once under host RAM.
+Reported dedicated devices have separate capacities. These observations
+provide context for your settings and cannot predict whether the model
+will load.
+
+For **Fit on next Start**, select the reviewed b13144 macOS arm64 release,
+choose **Check executable**, and select the reported Metal device. Pick a
+verified single-file text GGUF with the projector unset. Open **Launch fit**
+and choose **Fit on next Start**. Leave fields like context or GPU layers
+automatic when you want the runtime to choose them. Set an optional minimum
+context in tokens and device headroom in MiB where offered. Explicit tuning
+still applies. **Preview launch** shows the request before you use **Start**.
+
+**Manual** requests fit off when the checked runtime supports that form.
+**Runtime default** follows the selected executable and existing expert
+arguments. The reviewed b13144 build defaults to native fit on. Both explicit
+choices apply to the next admitted Start. Changing the launch selection or
+leaving the Lab clears the choice. If startup fails, adjust the setup and
+choose Start again. Fit does not save changes to profiles or Console defaults.
+
+Once the Lab verifies the owned launch, the panel shows the requested values
+and the effective context, cache, slots, placement, and other observed
+settings. Unknown values are labelled. The prompt-cache manager enables
+**Save** and **Restore** only when it can prove compatibility for that launch.
+An inferred capacity, a successful process start, or a successful completion
+does not supply compatibility evidence. [Snapshot management](../LLMs/llamacpp-snapshots.md) · [ADR-390](../../backlog/decisions/390-llamacpp-launch-fit-and-profile-comparison.md)
+
+### Compare two llama.cpp launch profiles
+
+In **Lab → llama.cpp**, select a verified, single-file managed text GGUF
+(up to 2 GiB, architecture `llama`) and leave the projector unset. In
+**Registered runtimes**, select the reviewed b13144 macOS arm64 installation
+for Start and choose **Check executable**. Stop any active Chatbook llama.cpp
+run for this profile before comparing.
+
+Open **Compare profiles** and choose a saved profile for A and B. To use
+unsaved tuning, fill out **Tuning and launch profiles** and choose
+**Capture draft for A** or **Capture draft for B**. Each capture freezes the
+current values for that arm. For both profiles, set 0 GPU layers, one slot,
+Flash Attention off and f16 K/V. Enter an explicit context of 512–4,096 tokens,
+a positive thread count up to the machine's logical CPU count (capped at 64),
+and positive logical and physical batches up to 1,024 tokens. The physical
+batch must fit the logical batch, and the logical batch must fit the context.
+Change at least one of context, threads, or the two batch sizes between arms.
+The run sets CPU-only placement, Fit off and the same generation and batch
+thread count within each arm. Serving arguments and credentials stay with
+the serving launch.
+
+Choose **Review comparison** and confirm the shared GGUF, runtime and profile
+differences. The Lab starts eight fresh, authenticated loopback processes in
+AB, BA, BA, AB order. Each runs one warmup and one timed request using the
+same built-in prompt, fixed sampling, 64 generated tokens and zero reported
+prompt reuse. Allow up to 20 minutes. **Cancel comparison**, leaving the Lab,
+or quitting requests cancellation. Wait for the owned child to stop before
+starting again. If cleanup is pending, use the Lab's **Stop** to retry.
+
+Complete results show median and min–max first-token latency, prompt
+throughput, and decode throughput for each arm, plus signed differences
+between their medians. Process warmup is fixed. OS cache, system load,
+temperature and power can vary across runs. If the workload or effective
+settings cannot be verified equally, measurements show as unavailable and
+there is no new history entry.
+
+Use **Results on this device** to revisit the newest 20 completed comparisons
+and **Delete result** to remove one. History includes exact model and runtime
+provenance, captured and verified tuning, and bounded measurement evidence.
+Paths, credentials, chat or generated text, and hardware identifiers stay out
+of history. Comparison history stays outside portable backup, recovery
+payloads and sync. [Native acceptance evidence](../superpowers/reviews/2026-12-11-llamacpp-profile-comparison-verification.md)
+
+### Install a reviewed llama.cpp release
+
+In **Lab → llama.cpp**, open **Install release** and choose a reviewed
+release. The Lab shows the GitHub source, build commit, asset, download size,
+and target before you press **Install release**. **Cancel install** stops
+an in-progress install. **Retry install** starts a fresh download.
+
+After installation, open **Registered runtimes**, highlight the installed
+release, and choose **Select for Start** when you want to use it. Installing a
+release leaves the current server and next Start selection as they were.
+**Check executable** is a separate action that reads the installed binary's
+capabilities. Use absolute paths for expert file options such as a projector
+or chat template when launching an installed release. Use a manual or custom
+executable for options that launch external programs.
+
+The catalog offers b13144 and b13145 for macOS arm64 CPU use. The native
+gate verified side-by-side installation, inference and rollback with
+`stories260K-f32.gguf` on macOS 26.5.2 (25F84). Installation checks the
+archive and bundle against Chatbook's pinned SHA-256 digests. Publisher
+signatures remain unverified. Use **Qualify with this model** to record
+evidence for your own GGUF and launch settings. Use **Browse** or **Detect**
+to work with an external binary on other platforms. [Native results and reproduction steps](../superpowers/reviews/2026-12-11-llamacpp-native-release-gate.md)
+
+### Registered llama.cpp runtimes
+
+Enter a local server executable or use **Browse** or **Detect**, then open
+**Registered runtimes** and choose **Register file**. Chatbook remembers the
+exact executable on this device. Highlight its generated ID and choose
+**Select for Start** to use it on the next launch. Choose **Manual executable**
+and **Select for Start** to use the executable field.
+
+**Check executable** runs the highlighted binary with your OS permissions.
+Select it for Start and open **Advanced help and device** to search the
+observed option names and Chatbook's short descriptions. Help can be partial
+when a build advertises more than 256 options. The Lab labels unlisted
+options in partial help as unknown. **Cancel check** stops the check.
+
+**Device for next launch** offers Runtime default and the backend selectors
+reported by a check of the selected executable. This choice lasts for the
+current Lab session. Start rechecks the device before launching. If the
+device is missing, choose Runtime default or check the executable again.
+For native device options, RPC devices, or device-visibility environment
+settings, choose Runtime default. Enter any native arguments in
+**Additional Arguments (expert)**.
+
+If Preview or Start flags a saved tuning value, clear the field in the launch
+draft or select a compatible runtime. The saved profile still holds its
+values. For an unverified option or a build with a different argument form,
+clear the corresponding tuning field and enter the native syntax in
+**Additional Arguments (expert)**. Manual Browse and Detect keep the existing
+launch workflow and display help as unknown.
+
+To use a model in Console, start the server with that model, verify the
+connection, then choose **Use in Console**.
+
+If the executable changes, register the new version. To remove an old
+registration, first select another runtime or the manual choice, then choose
+**Unregister**. Your executable file stays on disk. Chatbook retains the
+runtime and managed model claims while an owned process can still be running.
+
+**Reload** reads the current registry from disk. If Chatbook detects a damaged
+registry, **Recover previous** restores the last validated revision when the
+process claims can be reconciled. **Use manual for this session** lets you
+use the executable field while a saved selection is unavailable. The
+device-local registry is excluded from portable backups. Durable custom
+registration uses verified private files on POSIX systems. On other
+platforms, use **Browse** or **Detect** with the manual executable choice.
+
+### Qualify a runtime and roll back
+
+Start a registered or Chatbook-installed runtime with the GGUF you want to
+qualify. Set **GPU layers** to `0` and **Flash attention** to `off`. Once
+**Verified connection** shows the API and model are ready, choose
+**Qualify with this model**. The Lab sends one short test prompt and records
+the result for this exact GGUF and observed CPU configuration. A custom
+build that supports `--verbosity 4` may need that option in
+**Additional Arguments (expert)** to expose its startup evidence.
+Unsupported options, missing CPU evidence, and failed or cancelled
+inference leave the qualification history as it was.
+
+In **Qualification history**, choose the model and configuration. The
+history keeps the last known good and the previous distinct qualified
+runtime. **Rollback for next Start** selects the newest usable entry
+different from the current selection. After a failed update, this will
+usually select the build you just upgraded from. A live server continues
+serving until you choose **Stop Server**. Start the retained build, wait
+for fresh readiness, and choose **Use in Console** to adopt it. If Start
+reports port unavailable after Stop, choose an available port. Snapshot
+records keep their original runtime identity. An incompatible launch
+cannot restore them.
+
+### Free runtime storage
+
+In **Registered runtimes**, choose an unused Chatbook-owned bundle, then
+choose **Remove installation…** and confirm the exact build. Pick a
+different build for the next Start first. If a process claim is still
+held, finish stopping that server before retrying. If qualification
+history retains the build, choose the relevant model and configuration
+and confirm **Forget history…**. That clears both rollback records for
+that configuration. You can create new records by qualifying a running
+build again.
+
+If removal is interrupted, reopen the Lab or choose **Reload** to retry
+cleanup. The Lab reports pending removal if it cannot verify or reclaim
+the remaining files. **Unregister** removes only a custom executable's
+record. Register a new copy if the old custom runtime is missing or its
+file changed.
+
+When the runtime registry is full, remove an unused managed bundle or
+unregister an unused custom entry before adding another. A full
+qualification history requires forgetting a model and configuration before
+qualifying a new one. If installation runs out of disk space, removing an
+unused managed bundle frees its space.

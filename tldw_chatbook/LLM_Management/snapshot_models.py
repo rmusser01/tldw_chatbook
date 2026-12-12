@@ -7,7 +7,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path, PurePath
 from types import MappingProxyType
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, ClassVar, Literal
 
 from pydantic import (
     BaseModel,
@@ -22,6 +22,8 @@ from pydantic import (
 from tldw_chatbook.Event_Handlers.LLM_Management_Events.server_lifecycle import (
     ServerLaunchClaim,
 )
+
+from .llamacpp_runtimes import RuntimeRef
 
 SHA256_PATTERN = re.compile(r"[0-9a-f]{64}\Z")
 SAFE_ID_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}\Z")
@@ -96,6 +98,7 @@ def _validate_settings(
 class CompatibilityEvidence(_StrictFrozenModel):
     """Complete model, runtime, build, and effective-state identity."""
 
+    snapshot_schema_version: ClassVar[int] = 1
     model_sha256: StrictStr
     projector_sha256: StrictStr | None
     runtime_sha256: StrictStr
@@ -113,6 +116,13 @@ class CompatibilityEvidence(_StrictFrozenModel):
         if not value.strip():
             raise ValueError("build_info must not be empty")
         return value
+
+
+class RegisteredCompatibilityEvidence(CompatibilityEvidence):
+    """Snapshot evidence tied to one registered runtime generation."""
+
+    snapshot_schema_version: ClassVar[int] = 2
+    runtime_generation: RuntimeRef
 
 
 @dataclass(frozen=True)
@@ -148,6 +158,16 @@ class LaunchDescriptor:
     )
     _model_paths: tuple[Path, ...] = field(default=(), repr=False, compare=False)
     _projector_path: Path | None = field(default=None, repr=False, compare=False)
+    _runtime_generation: RuntimeRef | None = None
+    _reviewed_fit: bool = field(default=False, repr=False, compare=False)
+    _explicit_runtime_keys: frozenset[str] = field(
+        default_factory=frozenset, repr=False, compare=False
+    )
+    _runtime_values_pending: bool = field(default=False, repr=False, compare=False)
+    _startup_proof: tuple[tuple[str, str], ...] = field(
+        default=(), repr=False, compare=False
+    )
+    _typed_projector: bool = field(default=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "child_env", MappingProxyType(dict(self.child_env)))
@@ -170,6 +190,11 @@ class ReadinessObservation(_StrictFrozenModel):
     build_info: StrictStr
     model_path: StrictStr = Field(repr=False)
     runtime_values: tuple[tuple[StrictStr, StrictStr], ...]
+    model_alias: Annotated[StrictStr, Field(max_length=256)] | None = Field(
+        default=None, repr=False
+    )
+    context_per_slot: Annotated[int, Field(strict=True, gt=0)] | None = None
+    total_slots: Annotated[int, Field(strict=True, gt=0, le=65_536)] | None = None
 
     _runtime_settings = field_validator("runtime_values")(_validate_settings)
 
@@ -203,7 +228,7 @@ class SnapshotRecord(_StrictFrozenModel):
     bytes: Annotated[int, Field(strict=True, ge=0)]
     sha256: StrictStr
     model_label: StrictStr
-    compatibility: CompatibilityEvidence
+    compatibility: RegisteredCompatibilityEvidence | CompatibilityEvidence
 
     _digest = field_validator("sha256")(_validate_sha256)
 

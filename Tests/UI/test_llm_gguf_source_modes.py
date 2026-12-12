@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import os
 import sys
 import threading
 import time
@@ -9,10 +11,17 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from textual.widgets import Button, Input, Select, Static
+from textual.widgets import Button, Collapsible, Input, Select, Static
 from textual.widgets._select import SelectCurrent, SelectOverlay
 
 from Tests.app_module_patches import set_app_global
+from Tests.Model_Artifacts.gguf_test_helpers import (
+    BOOL,
+    STRING,
+    UINT32,
+    MetadataFixture,
+    make_gguf,
+)
 from Tests.private_profile import private_profile_test
 from Tests.UI.app_factory import _build_test_app
 from tldw_chatbook.app import TldwCli
@@ -21,6 +30,7 @@ from tldw_chatbook.Event_Handlers.LLM_Management_Events.gguf_source_modes import
     GGUFSourceMode,
     GGUFSourceSelection,
     ManagedGGUFChoice,
+    managed_gguf_choices,
 )
 from tldw_chatbook.Event_Handlers.LLM_Management_Events.server_lifecycle import (
     ServerLaunchClaim,
@@ -28,7 +38,12 @@ from tldw_chatbook.Event_Handlers.LLM_Management_Events.server_lifecycle import 
     release_server_claim,
     reserve_server_launch,
 )
-from tldw_chatbook.Model_Artifacts import ArtifactRef
+from tldw_chatbook.Model_Artifacts import (
+    ArtifactOperationLease,
+    ArtifactRef,
+    LeaseMode,
+    ModelArtifactService,
+)
 from tldw_chatbook.UI import LLM_Management_Window as window_module
 from tldw_chatbook.UI.LLM_Management_Window import LLMManagementWindow
 from tldw_chatbook.UI.Screens import llm_screen as llm_screen_module
@@ -102,6 +117,7 @@ async def _mount_models(
     service: _InventoryService | None = None,
     mount_llamafile: bool = True,
 ):
+    # Real app mounts use the bootstrap profile or a private-profile child.
     inventory_service = service or _InventoryService()
     monkeypatch.setattr(window_module, "managed_service", lambda: inventory_service)
     monkeypatch.setattr(
@@ -428,6 +444,7 @@ async def test_windows_settles_share_one_deadline_per_test(
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile
 async def test_source_matrix_and_legacy_compatibility(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -463,6 +480,7 @@ async def test_source_matrix_and_legacy_compatibility(
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile
 async def test_external_mode_requires_a_path_before_start(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -493,6 +511,7 @@ async def test_external_mode_requires_a_path_before_start(
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile
 async def test_switching_modes_preserves_inactive_exact_selections(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -526,7 +545,294 @@ async def test_switching_modes_preserves_inactive_exact_selections(
         await _close_context(context)
 
 
+def _details_file(path: Path, context: int, *, vision: bool = False) -> Path:
+    path.write_bytes(
+        make_gguf(
+            architecture="llama",
+            name="/ignored/private/metadata.gguf",
+            extra_metadata=(
+                MetadataFixture("llama.context_length", UINT32, context),
+                MetadataFixture("general.size_label", STRING, "7B"),
+                MetadataFixture("clip.has_vision_encoder", BOOL, vision),
+            ),
+        )
+    )
+    return path
+
+
+async def _wait_for_details(predicate, *, status=None):
+    try:
+        async with asyncio.timeout(10):
+            while not predicate():  # noqa: ASYNC110 - observe mounted model details
+                await asyncio.sleep(0.05)
+    except TimeoutError:
+        if status is not None:
+            pytest.fail(
+                f"Model details did not settle. Last status: {status.renderable}"
+            )
+        raise
+
+
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile
+async def test_model_details_follow_exact_sources_and_clear_on_same_path_replacement(
+    tmp_path, monkeypatch
+):
+    external = _details_file(tmp_path / "private-external.gguf", 1024, vision=True)
+    service = ModelArtifactService(tmp_path / "store")
+    first = service.import_local_gguf(_details_file(tmp_path / "first.gguf", 2048))
+    second = service.import_local_gguf(_details_file(tmp_path / "second.gguf", 4096))
+    service.activate(first.reference)
+    service.activate(second.reference)
+    _app, pilot, context, _screen, window, _service = await _mount_models(
+        monkeypatch,
+        size=(100, 36),
+        choices=managed_gguf_choices(service.list_installed()),
+        service=service,
+        mount_llamafile=False,
+    )
+    try:
+        mode = window.query_one("#llamacpp-gguf-source-mode", Select)
+        managed = window.query_one("#llamacpp-gguf-managed-select", Select)
+        path = window.query_one("#llamacpp-model-path", Input)
+        panel = window.query_one("#llamacpp-model-details", Collapsible)
+        read = panel.query_one(Button)
+        status = panel.query_one("#llamacpp-model-details-status", Static)
+        assert read.disabled and panel.collapsed
+        path.value = str(external)
+        panel.collapsed = False
+        await _wait_for_details(lambda: not read.disabled)
+        read.scroll_visible(animate=False)
+        read.focus()
+        await _wait_for_details(lambda: read.has_focus)
+        await pilot.press("enter")
+        await _wait_for_details(
+            lambda: "Training context  1,024 tokens" in str(status.renderable),
+            status=status,
+        )
+        assert "Vision encoder hint  Declared" in str(status.renderable)
+        assert "projector setup" in str(status.renderable)
+        assert "private" not in str(status.renderable)
+
+        replacement = _details_file(tmp_path / "replacement.gguf", 3072)
+        replacement.replace(external)
+        await _wait_for_details(
+            lambda: "changed or is unavailable" in str(status.renderable)
+        )
+        assert "1,024" not in str(status.renderable)
+        read.press()
+        await _wait_for_details(
+            lambda: "Training context  3,072 tokens" in str(status.renderable)
+        )
+
+        mode.value = "managed"
+        await _wait_for_details(
+            lambda: (
+                not managed.disabled
+                and not read.disabled
+                and "3,072" not in str(status.renderable)
+            )
+        )
+        assert "3,072" not in str(status.renderable)
+        managed.value = first.reference
+        read.press()
+        await _wait_for_details(
+            lambda: "Training context  2,048 tokens" in str(status.renderable)
+        )
+        managed.value = second.reference
+        await _wait_for_details(lambda: "2,048" not in str(status.renderable))
+        read.press()
+        await _wait_for_details(
+            lambda: "Training context  4,096 tokens" in str(status.renderable)
+        )
+        await asyncio.to_thread(service.delete, second.reference)
+        await _wait_for_details(
+            lambda: "changed or is unavailable" in str(status.renderable)
+        )
+        assert "4,096" not in str(status.renderable)
+        panel.collapsed = True
+        await _wait_for_details(lambda: "changed" not in str(status.renderable))
+    finally:
+        await _close_context(context)
+
+
+@pytest.mark.asyncio
+@pytest.mark.bootstrap_profile
+async def test_model_details_discard_a_late_read_after_source_changes(
+    tmp_path, monkeypatch
+):
+    from tldw_chatbook.UI.LLM_Management import llamacpp_model_details as details_module
+
+    previous = _details_file(tmp_path / "old.gguf", 8192)
+    current = _details_file(tmp_path / "new.gguf", 1024)
+    started = threading.Event()
+    release = threading.Event()
+    reader = details_module.inspect_selected_gguf
+
+    def read_held(selection, service):
+        result = reader(selection, service)
+        if selection.external_path == previous:
+            started.set()
+            assert release.wait(timeout=10)
+        return result
+
+    monkeypatch.setattr(details_module, "inspect_selected_gguf", read_held)
+    _app, _pilot, context, _screen, window, _service = await _mount_models(
+        monkeypatch, mount_llamafile=False
+    )
+    try:
+        path = window.query_one("#llamacpp-model-path", Input)
+        panel = window.query_one("#llamacpp-model-details", Collapsible)
+        read = panel.query_one(Button)
+        status = panel.query_one("#llamacpp-model-details-status", Static)
+        path.value = str(previous)
+        panel.collapsed = False
+        await _wait_for_details(lambda: not read.disabled)
+        read.press()
+        assert await asyncio.to_thread(started.wait, 5)
+        path.value = str(current)
+        await _wait_for_details(lambda: "Reading" not in str(status.renderable))
+        release.set()
+        await _wait_for_details(lambda: not panel._busy)
+        assert "8,192" not in str(status.renderable)
+        read.press()
+        await _wait_for_details(
+            lambda: "Training context  1,024 tokens" in str(status.renderable),
+            status=status,
+        )
+        path.value = ""
+        await _wait_for_details(
+            lambda: read.disabled and "1,024" not in str(status.renderable)
+        )
+    finally:
+        release.set()
+        await _close_context(context)
+
+
+@pytest.mark.asyncio
+@pytest.mark.bootstrap_profile
+async def test_model_details_can_retry_after_a_managed_lease_timeout(
+    tmp_path, monkeypatch
+):
+    source = _details_file(tmp_path / "managed.gguf", 4096)
+    service = ModelArtifactService(tmp_path / "store", lease_timeout_seconds=0.01)
+    descriptor = service.import_local_gguf(source)
+    reference = descriptor.reference
+    service.activate(reference)
+    _app, _pilot, context, _screen, window, _service = await _mount_models(
+        monkeypatch,
+        choices=managed_gguf_choices(service.list_installed()),
+        service=service,
+        mount_llamafile=False,
+    )
+    try:
+        mode = window.query_one("#llamacpp-gguf-source-mode", Select)
+        panel = window.query_one("#llamacpp-model-details", Collapsible)
+        read = panel.query_one(Button)
+        status = panel.query_one("#llamacpp-model-details-status", Static)
+        mode.value = "managed"
+        panel.collapsed = False
+        await _wait_for_details(lambda: not read.disabled)
+        with ArtifactOperationLease(
+            service.locks_path, reference.lease_key(), LeaseMode.EXCLUSIVE
+        ):
+            read.press()
+            await _wait_for_details(
+                lambda: "managed model store is busy" in str(status.renderable),
+                status=status,
+            )
+        read.press()
+        await _wait_for_details(
+            lambda: "Training context  4,096 tokens" in str(status.renderable),
+            status=status,
+        )
+    finally:
+        await _close_context(context)
+
+
+@pytest.mark.asyncio
+@pytest.mark.bootstrap_profile
+@pytest.mark.skipif(
+    os.environ.get("CHATBOOK_TEST_GGUF_DETAILS_LIVE") != "1",
+    reason="opt in with CHATBOOK_TEST_GGUF_DETAILS_LIVE=1",
+)
+async def test_real_gguf_model_details_in_lab(tmp_path, monkeypatch):
+    from tldw_chatbook.Constants import TAB_LLM
+    from tldw_chatbook.UI.LLM_Management.llamacpp_model_details import (
+        LlamaCppModelDetails,
+    )
+    from tldw_chatbook.UI.Navigation.main_navigation import NavigateToScreen
+
+    model_path = os.environ.get("CHATBOOK_TEST_LLAMA_MODEL")
+    expected = os.environ.get("CHATBOOK_TEST_LLAMA_MODEL_SHA256")
+    assert model_path and expected, "Set the local GGUF path and SHA-256"
+    source = await asyncio.to_thread(Path(model_path).resolve, strict=True)
+
+    def digest():
+        with source.open("rb") as opened:
+            return hashlib.file_digest(opened, "sha256").hexdigest()
+
+    assert await asyncio.to_thread(digest) == expected
+
+    service = ModelArtifactService(tmp_path / "models")
+    imported = await asyncio.to_thread(service.import_local_gguf, source)
+    await asyncio.to_thread(service.activate, imported.reference)
+    monkeypatch.setattr(window_module, "managed_service", lambda: service)
+    app = _build_test_app()
+    async with app.run_test(size=(110, 40)):
+        await app.handle_screen_navigation(NavigateToScreen(TAB_LLM))
+        await _wait_for_details(
+            lambda: (
+                app.screen.query("#llamacpp-model-details-status")
+                and app.screen.query("#llamacpp-gguf-source-mode")
+            )
+        )
+        window = app.screen.query_one(LLMManagementWindow)
+        panel = window.query_one(LlamaCppModelDetails)
+        read = panel.query_one(Button)
+        status = panel.query_one("#llamacpp-model-details-status", Static)
+        path = window.query_one("#llamacpp-model-path", Input)
+        mode = window.query_one("#llamacpp-gguf-source-mode", Select)
+        await _wait_for_details(
+            lambda: path.is_mounted and read.is_mounted and mode.is_mounted
+        )
+        mode.value = GGUFSourceMode.EXTERNAL.value
+        path.value = str(source)
+        panel.collapsed = False
+        await _wait_for_details(
+            lambda: panel._visible() and not read.disabled, status=status
+        )
+        read.press()
+        await _wait_for_details(
+            lambda: "Architecture  llama" in str(status.renderable), status=status
+        )
+        external = str(status.renderable)
+        assert "GGUF file size  1,185,376 bytes" in external
+        assert "Tensor elements in this file  292,800" in external
+        assert "Training context  2,048 tokens" in external
+        assert str(source) not in external
+
+        managed = window.query_one("#llamacpp-gguf-managed-select", Select)
+        mode.value = GGUFSourceMode.MANAGED.value
+        await _wait_for_details(
+            lambda: (
+                managed.value == imported.reference
+                and not read.disabled
+                and "Architecture" not in str(status.renderable)
+            )
+        )
+        assert "Architecture" not in str(status.renderable)
+        read.press()
+        await _wait_for_details(
+            lambda: str(status.renderable) == external, status=status
+        )
+        print(external, flush=True)
+
+    assert await asyncio.to_thread(digest) == expected
+
+
+@pytest.mark.asyncio
+@pytest.mark.bootstrap_profile
 async def test_managed_selector_uses_exact_refs_and_path_free_labels(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1206,6 +1512,7 @@ async def test_inventory_failure_after_selection_blocks_stale_managed_launch(
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile
 async def test_accepted_start_immediately_fences_every_source_control(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
@@ -1310,6 +1617,7 @@ async def test_claim_authority_survives_screen_recompose_and_not_window_selectio
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile
 async def test_status_updates_preserve_stop_identity_and_restore_focus_on_death(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1339,6 +1647,7 @@ async def test_status_updates_preserve_stop_identity_and_restore_focus_on_death(
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile
 @pytest.mark.parametrize(
     ("provider", "view_name", "focus_id"),
     (("mlx", "mlx-lm", "mlx-model-path"),),
@@ -1387,6 +1696,7 @@ async def test_non_gguf_lifecycle_sync_preserves_existing_focus(
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile
 async def test_physical_stop_cancels_only_current_claim(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1409,6 +1719,7 @@ async def test_physical_stop_cancels_only_current_claim(
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile
 @pytest.mark.parametrize("theme", ("textual-dark", "high_contrast_yellow_black"))
 async def test_disabled_gguf_controls_keep_live_compositor_contrast(
     monkeypatch: pytest.MonkeyPatch,

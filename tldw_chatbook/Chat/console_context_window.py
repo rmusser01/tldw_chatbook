@@ -309,12 +309,11 @@ class ContextWindowCache:
         if not isinstance(payload, dict):
             return None
         if url.endswith("/props"):
-            settings = payload.get("default_generation_settings")
-            return (
-                positive_window(settings.get("n_ctx"))
-                if isinstance(settings, dict)
-                else None
+            from tldw_chatbook.LLM_Management.llamacpp_connection import (
+                context_per_slot_from_props,
             )
+
+            return context_per_slot_from_props(payload)
         records = payload.get("models" if url.endswith("/api/ps") else "data", [])
         if not isinstance(records, list):
             return None

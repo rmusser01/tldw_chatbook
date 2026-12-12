@@ -83,7 +83,13 @@ def _config_targets(data, profile, config_target, doc, plan, owners, *, derive=F
     from tldw_chatbook.Workspaces.recovery import _ChangeTracking
 
     from .config_adapter import _Definition, _Diagnostics, _Generated
-    from .profile_paths import DATABASE_PATHS, database_path, lexical_path, user_data_dir
+    from .profile_paths import (
+        DATABASE_PATHS,
+        database_path,
+        lexical_path,
+        local_server_private_roots,
+        user_data_dir,
+    )
     from .rag_inventory import _Definitions as _RAGDefinitions
     from .rag_inventory import _Projections
     from .recovered_media import _RecoveredAdapter
@@ -106,6 +112,10 @@ def _config_targets(data, profile, config_target, doc, plan, owners, *, derive=F
             and row.root_id not in occupied
             and row.logical_id in producer
         )
+    private_runtime_roots = {
+        str(path).casefold()
+        for path in local_server_private_roots(user_data_dir(configured))
+    }
     for payload in records:
         if (
             not payload.logical_id.startswith(f"profile:{profile}:")
@@ -116,6 +126,12 @@ def _config_targets(data, profile, config_target, doc, plan, owners, *, derive=F
         if "owner_setup_required:" + payload.owner_id in plan.issues:
             continue  # Retained inert bytes await explicit owner binding (Task20).
         if payload.owner_id == "external.files":
+            destination = selected[payload.logical_id]
+            if any(
+                str(path).casefold() in private_runtime_roots
+                for path in (destination, *destination.parents)
+            ):
+                raise ValueError("device_local_runtime_destination")
             continue
         if payload.owner_id == "config":
             expected = config_target

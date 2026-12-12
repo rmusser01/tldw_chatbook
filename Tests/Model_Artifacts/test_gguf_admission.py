@@ -45,6 +45,7 @@ _ADMISSION_NONRELATIVE_IMPORT_ROOTS = frozenset(
         "os",
         "pathlib",
         "platform",
+        "re",
         "stat",
         "struct",
         "typing",
@@ -875,6 +876,116 @@ def test_parser_rejects_wrong_retained_field_types(
 
     with pytest.raises(gguf.GGUFParseError, match="type"):
         gguf.inspect_gguf(io.BytesIO(payload), file_size=len(payload))
+
+
+def test_model_details_read_late_metadata_and_tensor_shapes_without_payload():
+    payload = make_raw_gguf(
+        metadata=(
+            *(
+                MetadataFixture(f"tokenizer.fixture_{index}", UINT32, index)
+                for index in range(140)
+            ),
+            MetadataFixture("mistral.context_length", UINT32, 32_768),
+            MetadataFixture("llama.context_length", UINT64, 131_072),
+            MetadataFixture("general.size_label", STRING, "8x7B-A13B"),
+            MetadataFixture("clip.has_vision_encoder", BOOL, True),
+            MetadataFixture("clip.has_audio_encoder", BOOL, False),
+            MetadataFixture("general.architecture", STRING, "llama"),
+        ),
+        tensors=(
+            TensorFixture(name="first", dimensions=(2, 3, 4), data=b"\x00" * 96),
+            TensorFixture(name="second", dimensions=(5,), offset=96, data=b"\x00" * 20),
+        ),
+    )
+    data_offset = len(payload) - 116
+    handle = _GuardedReadHandle(payload, read_boundary=data_offset)
+    metadata = gguf.inspect_gguf_structure(handle, file_size=len(payload))
+
+    assert handle.tell() == metadata.data_offset == data_offset
+    assert metadata.size_label == "8x7B-A13B"
+    assert metadata.training_context == 131_072
+    assert metadata.tensor_elements == 29
+    assert metadata.vision_encoder is True
+    assert metadata.audio_encoder is False
+
+
+@pytest.mark.parametrize(
+    ("key", "value_type", "value", "field"),
+    [
+        ("llama.context_length", STRING, "4096", "training_context"),
+        ("llama.context_length", INT32, 4096, "training_context"),
+        ("llama.context_length", UINT32, 0, "training_context"),
+        ("llama.context_length", UINT64, 2**32, "training_context"),
+        ("llama.context_length", BOOL, True, "training_context"),
+        ("llama.context_length", STRING, b"\xff", "training_context"),
+        ("bert.context_length", UINT32, 8192, "training_context"),
+        ("general.size_label", STRING, "/private/7B.gguf", "size_label"),
+        ("general.size_label", STRING, "7B\x1b[0m", "size_label"),
+        ("general.size_label", STRING, "1" * 80 + "B", "size_label"),
+        ("general.size_label", STRING, "0B", "size_label"),
+        ("general.size_label", STRING, b"\xff", "size_label"),
+        ("general.size_label", UINT32, 7, "size_label"),
+        ("clip.has_vision_encoder", INT8, 1, "vision_encoder"),
+        ("clip.has_vision_encoder", BOOL, RawValueFixture(b"\x02"), "vision_encoder"),
+        (
+            "clip.has_audio_encoder",
+            ARRAY,
+            ArrayFixture(STRING, (b"\xff",)),
+            "audio_encoder",
+        ),
+    ],
+)
+def test_invalid_optional_values_are_unknown(key, value_type, value, field):
+    body = make_gguf(
+        architecture="llama", extra_metadata=(MetadataFixture(key, value_type, value),)
+    )
+    metadata = gguf.inspect_gguf_structure(io.BytesIO(body), file_size=len(body))
+    assert getattr(metadata, field) is None
+
+
+def test_ambiguous_optional_fields_are_unknown_without_hiding_other_details():
+    body = make_gguf(
+        architecture="llama",
+        extra_metadata=(
+            MetadataFixture("llama.context_length", UINT32, 4096),
+            MetadataFixture("llama.context_length", UINT64, 8192),
+            MetadataFixture("general.size_label", STRING, "7B"),
+            MetadataFixture("general.size_label", STRING, "7B"),
+            MetadataFixture("clip.has_audio_encoder", BOOL, True),
+        ),
+    )
+    metadata = gguf.inspect_gguf_structure(io.BytesIO(body), file_size=len(body))
+    assert metadata.training_context is None
+    assert metadata.size_label is None
+    assert metadata.audio_encoder is True
+    assert metadata.tensor_elements is None
+
+
+@pytest.mark.parametrize("dimensions", [(), (0, 5), (2**63, 2**63)])
+def test_tensor_count_projection_refuses_empty_zero_or_overflowing_shapes(dimensions):
+    body = make_gguf(tensors=(TensorFixture(dimensions=dimensions),))
+    assert (
+        gguf.inspect_gguf(io.BytesIO(body), file_size=len(body)).tensor_elements is None
+    )
+
+
+def test_optional_metadata_still_obeys_the_string_and_array_budgets(monkeypatch):
+    monkeypatch.setattr(gguf, "MAX_STRING_BYTES", 12)
+    body = make_gguf(
+        extra_metadata=(MetadataFixture("general.size_label", STRING, "1" * 13),)
+    )
+    with pytest.raises(gguf.GGUFBoundsError, match="string"):
+        gguf.inspect_gguf(io.BytesIO(body), file_size=len(body))
+    monkeypatch.setattr(gguf, "MAX_ARRAY_ELEMENTS", 1)
+    body = make_gguf(
+        extra_metadata=(
+            MetadataFixture(
+                "general.size_label", ARRAY, ArrayFixture(STRING, ("2B", "3B"))
+            ),
+        )
+    )
+    with pytest.raises(gguf.GGUFBoundsError, match="array element count"):
+        gguf.inspect_gguf(io.BytesIO(body), file_size=len(body))
 
 
 @pytest.mark.parametrize("alignment", [8, 16, 24, 32])

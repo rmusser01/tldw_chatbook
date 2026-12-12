@@ -1,29 +1,42 @@
-"""Regression guard for the Llama.cpp argument-help panel.
+"""Capability parsing must ignore prose and ambiguous help output."""
 
-`LLM_Management_Window._populate_help_text` imports
-`LLAMA_CPP_SERVER_ARGS_HELP_TEXT` from `Constants` inside a
-`try/except (QueryError, ImportError)`. A deleted or renamed constant therefore
-does not crash -- it silently leaves the help panel empty (task-32810.2 nearly
-shipped exactly that: the constant sat just past the dead `css_content` block
-and was swept away with it). These asserts fail loudly instead.
-"""
+import pytest
+
+from tldw_chatbook.LLM_Management.llamacpp_runtime_probe import _help_flags
 
 
-def test_llama_help_constant_is_importable_and_populated():
-    # Import exactly as _populate_help_text does.
-    from tldw_chatbook.Constants import LLAMA_CPP_SERVER_ARGS_HELP_TEXT
+@pytest.mark.parametrize(
+    ("payload", "expected"),
+    [
+        (
+            b"----- common params -----\n--help  usage\n"
+            b"-c, --ctx-size N  prompt context\n"
+            b"    --device occurs only in wrapped prose\n",
+            (("--ctx-size", "--help", "-c"), True, None),
+        ),
+        (
+            b"----- common params -----\n--help  usage\n--bad/name VALUE\n",
+            (("--help",), False, None),
+        ),
+        (
+            b"----- common params -----\n--help  usage\n-c N\n"
+            b"Usage: duplicate\n--list-devices  fake option\n",
+            (None, False, None),
+        ),
+        (
+            b"Temporary error. Try --help.\n--device blah\n",
+            (None, False, None),
+        ),
+    ],
+)
+def test_help_projects_only_recognized_option_columns(payload, expected):
+    assert _help_flags((payload, b"backend log")) == expected
 
-    assert isinstance(LLAMA_CPP_SERVER_ARGS_HELP_TEXT, str)
-    assert LLAMA_CPP_SERVER_ARGS_HELP_TEXT.strip(), "help text must not be empty"
-    # A couple of stable landmarks from the panel body.
-    assert "--gpu-layers" in LLAMA_CPP_SERVER_ARGS_HELP_TEXT
-    assert "Server & Model Params" in LLAMA_CPP_SERVER_ARGS_HELP_TEXT
 
-
-def test_populate_help_text_still_imports_the_constant():
-    """The panel is fed by that exact name; guard against the import drifting."""
-    import inspect
-    from tldw_chatbook.UI.LLM_Management_Window import LLMManagementWindow
-
-    src = inspect.getsource(LLMManagementWindow._populate_help_text)
-    assert "LLAMA_CPP_SERVER_ARGS_HELP_TEXT" in src
+def test_conflicting_help_across_streams_is_unknown():
+    assert _help_flags(
+        (
+            b"Usage: server\n--help  usage\n",
+            b"Usage: other\n--help  usage\n",
+        )
+    ) == (None, False, None)

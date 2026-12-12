@@ -552,6 +552,7 @@ def discover(
     if not any(adapter.owner_id == "recovered.media" for adapter in adapters):
         adapters += recovery_adapters()
     selected_roots: set[Path] = set()
+    discovered_profiles = []
     for selected in config_paths or (profile_paths.effective_config_path(),):
         selected = profile_paths.lexical_path(selected)
         profile_id = hashlib.sha256(str(selected).encode()).hexdigest()[:24]
@@ -653,25 +654,41 @@ def discover(
                     entry for entry in declared if entry.owner != adapter.owner_id
                 ]
                 declared.extend(extras)
-            if selections.external_roots:
-                from .recovery_files import _RawDeclaration
-
-                for external_root in selections.external_roots:
-                    declared.extend(
-                        _RawDeclaration("external.files")._tree(
-                            config,
-                            profile_paths.lexical_path(external_root),
-                            external=True,
-                        )
+            for leaf, owner in (
+                (profile_paths.LLAMACPP_RUNTIME_DIRECTORY, "llamacpp.runtimes"),
+                (
+                    profile_paths.LLAMACPP_ASSOCIATIONS_DIRECTORY,
+                    "llamacpp.associations",
+                ),
+                (
+                    profile_paths.LLAMACPP_COMPARISONS_DIRECTORY,
+                    "llamacpp.comparisons",
+                ),
+            ):
+                directory = root / leaf
+                if not os.path.lexists(directory):
+                    continue
+                posture = directory.lstat()
+                private = (
+                    os.name == "posix"
+                    and stat.S_ISDIR(posture.st_mode)
+                    and posture.st_uid == os.geteuid()
+                    and not posture.st_mode & 0o077
+                )
+                declared.append(
+                    StorageItem(
+                        owner,
+                        storage_logical_id(context, owner),
+                        directory,
+                        "intentionally_excluded" if private else "unavailable",
+                        (config_id,),
                     )
+                )
             declared.extend(_sqlite_sidecars(declared, adapters))
             declared.extend(_planned_output_exclusion(context, declared, root))
             items[profile_start:] = declared
             known = {entry.path for entry in declared if entry.path is not None}
-            from tldw_chatbook.MCP.recovery_activation import inventory_container
-
-            known.update(inventory_container(context, root))
-            items.extend(_unknown_children(root, known, prefix))
+            discovered_profiles.append((context, config, root, prefix, known))
         except (tomllib.TOMLDecodeError, UnicodeError):
             items.append(
                 StorageItem(
@@ -690,6 +707,66 @@ def discover(
                     None,
                     "unavailable",
                     (config_id,),
+                )
+            )
+    from tldw_chatbook.MCP.recovery_activation import inventory_container
+
+    if selections.external_roots:
+        from .recovery_files import _RawDeclaration
+
+        private_paths = {
+            str(path).casefold()
+            for root in selected_roots
+            for path in profile_paths.local_server_private_roots(root)
+        }
+        for _, config, _, _, known in discovered_profiles:
+            for selected_external in selections.external_roots:
+                external = profile_paths.lexical_path(selected_external)
+                if any(
+                    str(path).casefold() in private_paths
+                    for path in (external, *external.parents)
+                ):
+                    continue
+                try:
+                    entries = _RawDeclaration("external.files")._tree(
+                        config,
+                        external,
+                        external=True,
+                        prune=lambda relative, root=external: (
+                            str(root / relative).casefold() in private_paths
+                        ),
+                    )
+                except (OSError, ValueError, RuntimeError):
+                    items.append(
+                        StorageItem(
+                            "external.files",
+                            "external:unavailable:"
+                            + hashlib.sha256(str(external).encode()).hexdigest(),
+                            None,
+                            "unavailable",
+                            (),
+                        )
+                    )
+                    continue
+                entries = tuple(
+                    item
+                    for item in entries
+                    if str(item.path).casefold() not in private_paths
+                )
+                known.update(item.path for item in entries if item.path is not None)
+                items.extend(entries)
+    for context, _, root, prefix, known in discovered_profiles:
+        try:
+            known.update(inventory_container(context, root))
+            items.extend(_unknown_children(root, known, prefix))
+        except (OSError, ValueError, RuntimeError):
+            items.append(
+                StorageItem(
+                    "unknown",
+                    prefix + ":discovery_failure",
+                    None,
+                    "unavailable",
+                    (),
                 )
             )
     # Known default namespaces only, never custom config parents or the home
