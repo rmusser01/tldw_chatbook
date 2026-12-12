@@ -26967,6 +26967,16 @@ class SettingsScreen(BaseAppScreen):
         if state in ("Available to enable", "Enabled"):
             self._confirm_manual_sync_action("enable_media" if state == "Available to enable" else "sync_media")
 
+    @on(Button.Pressed, "#settings-automatic-media")
+    def handle_automatic_media(self, event: Button.Pressed) -> None:
+        """Confirm recurring transfers of the enrolled Media library."""
+        event.stop()
+        state = dict(self.manual_sync_rows).get("Automatic Media sync")
+        if state in ("On", "Off", "Paused"):
+            self._confirm_manual_sync_action(
+                "start_automatic_media" if state == "Off" else "stop_automatic_media"
+            )
+
     @on(Button.Pressed, "#settings-automatic-chat")
     def handle_automatic_chat(self, event: Button.Pressed) -> None:
         """Confirm recurring transfers for this personal Chat selection."""

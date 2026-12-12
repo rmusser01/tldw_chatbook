@@ -20,7 +20,7 @@ from tldw_chatbook.Sync_Interop import (
 
 
 def poll_enrolled_notes_deletions(app: Any) -> None:
-    """Poll confirmed deletions, then exchange each independently approved library."""
+    """Poll confirmed deletions, then exchange independently approved libraries."""
     if getattr(app, "_notes_deletion_poll_active", False):
         return
     service = getattr(app, "server_sync_service", None)
@@ -54,7 +54,11 @@ def poll_enrolled_notes_deletions(app: Any) -> None:
             if control is None:
                 return
             changed = False
-            for poll in (control.poll_automatic_notes, control.poll_automatic_chat):
+            for poll in (
+                control.poll_automatic_notes,
+                control.poll_automatic_chat,
+                control.poll_automatic_media,
+            ):
                 if (
                     app.chachanotes_db is not db
                     or app.server_sync_service is not service

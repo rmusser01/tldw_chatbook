@@ -121,7 +121,8 @@ _NOTES_REVIEW_REASONS = {
 
 
 def _automatic_target(
-    profile: Mapping[str, Any] | None, product: Literal["database_notes", "chat"]
+    profile: Mapping[str, Any] | None,
+    product: Literal["database_notes", "chat", "media"],
 ) -> tuple[bytes] | None:
     """Accept only an explicit grant bound to the opaque native owner target."""
     metadata = (profile or {}).get("dry_run_metadata") or {}
@@ -174,6 +175,8 @@ class ManualSyncPreview:
     media_enabled: bool = False
     media_target: tuple | None = field(default=None, repr=False)
     media_reason: str | None = None
+    automatic_media_target: tuple[bytes] | None = field(default=None, repr=False)
+    automatic_media_result: str | None = None
 
     @property
     def profile_target(self) -> tuple:
@@ -200,7 +203,7 @@ class ManualSyncRunResult:
 
 
 class ManualSyncControlService:
-    """Manage explicit Sync v2 actions and approved recurring Notes and Chat runs."""
+    """Manage explicit Sync v2 actions and approved recurring product transfers."""
 
     def _maintenance_close_admission(self):
         """Fence new calls before lower storage admission closes."""
@@ -256,6 +259,8 @@ class ManualSyncControlService:
         self.notes_database_getter = notes_database_getter
         self.media_database_getter = media_database_getter
         self.notes_scope_getter = notes_scope_getter
+        self._media_run_lock = asyncio.Lock()
+        self._automatic_media_last: tuple[tuple, str] | None = None
         self._chat_run_lock = asyncio.Lock()
         self._automatic_chat_last: tuple[tuple, str] | None = None
         self._notes_run_lock = asyncio.Lock()
@@ -401,7 +406,16 @@ class ManualSyncControlService:
                     media = manual_media.preview(owner, self.media_database_getter(), scope)
                     if media.get("media_reason") and "manual_media" in enrollment:
                         media["media_enabled"] = True
-                    preview = replace(preview, **media)
+                    target = _automatic_target(profile, "media")
+                    last = self._automatic_media_last
+                    preview = replace(
+                        preview,
+                        **media,
+                        automatic_media_target=target,
+                        automatic_media_result=last[1]
+                        if last and last[0] == target == media.get("media_target")
+                        else None,
+                    )
                 elif "media.item" in capabilities.get("domains", ()):
                     preview = replace(preview, media_reason="server_upgrade_required")
             if (
@@ -701,36 +715,62 @@ class ManualSyncControlService:
         """Select the verified Media owner for this device without exchanging originals."""
         from . import manual_media
 
-        progress = await manual_media.exchange(
-            getattr(self.local_first_sync_service, "server_service", None),
-            self.media_database_getter() if self.media_database_getter else None,
-            scope, expected_media_target, enabling=True,
-        )
+        async with self._media_run_lock:
+            progress = await self._exchange_media(
+                scope, expected_media_target, enabling=True
+            )
         preview = await asyncio.to_thread(self.preview, **scope)
         if reason := progress.get("reason"):
             return replace(preview, status="blocked", user_message=manual_media.reason_message(reason), media_reason=reason)
         return replace(preview, status="ready", user_message="Media file sync is enabled. Use Sync Media files now to exchange originals.")
 
-    @producer_call
-    async def run_media(self, *, expected_media_target: tuple, **scope) -> ManualSyncRunResult:
-        """Exchange registered originals only for the Media library shown in the dialog."""
+    async def _exchange_media(
+        self, scope: dict, target: tuple, *, enabling: bool
+    ) -> dict:
         from . import manual_media
 
-        progress = await manual_media.exchange(
+        return await manual_media.exchange(
             getattr(self.local_first_sync_service, "server_service", None),
             self.media_database_getter() if self.media_database_getter else None,
-            scope, expected_media_target, enabling=False,
+            scope,
+            target,
+            enabling=enabling,
         )
-        preview = await asyncio.to_thread(self.preview, **scope)
-        reason = progress.get("reason")
-        if reason:
-            return ManualSyncRunResult("blocked", manual_media.reason_message(reason), progress, preview)
+
+    @staticmethod
+    def _media_summary(progress: dict) -> tuple[ManualSyncStatus, str]:
+        from . import manual_media
+
+        if reason := progress.get("reason"):
+            return "blocked", manual_media.reason_message(reason)
         held, incomplete = progress["held"], progress["incomplete"]
-        status = "blocked" if held or incomplete else "success"
         message = f"Media files sent {progress['pushed']}, received {progress['pulled']}."
         if held or incomplete:
             message += f" Awaiting review {held}. Missing managed originals {incomplete}."
+            return "blocked", message
+        return "success", message
+
+    @producer_call
+    async def run_media(
+        self, *, expected_media_target: tuple, **scope
+    ) -> ManualSyncRunResult:
+        """Exchange registered originals only for the Media library shown in the dialog."""
+        async with self._media_run_lock:
+            progress = await self._exchange_media(
+                scope, expected_media_target, enabling=False
+            )
+        preview = await asyncio.to_thread(self.preview, **scope)
+        status, message = self._media_summary(progress)
         return ManualSyncRunResult(status, message, progress, preview)
+
+    @producer_call
+    async def configure_automatic_media(
+        self, *, enabled: bool, expected_media_target: tuple, **scope
+    ) -> ManualSyncPreview:
+        """Authorize or stop automatic transfers for one enrolled Media library."""
+        return await asyncio.to_thread(
+            self._configure_automatic, "media", enabled, expected_media_target, scope
+        )
 
     @producer_call
     async def configure_automatic_notes(
@@ -756,13 +796,20 @@ class ManualSyncControlService:
 
     def _configure_automatic(
         self,
-        product: Literal["database_notes", "chat"],
+        product: Literal["database_notes", "chat", "media"],
         enabled: bool,
         expected: tuple,
         scope: dict,
     ) -> ManualSyncPreview:
         preview = self.preview(**scope)
-        if product == "chat":
+        if product == "media":
+            active = preview.automatic_media_target
+            current = (
+                preview.media_target
+                if preview.media_enabled and not preview.media_reason
+                else None
+            )
+        elif product == "chat":
             active = preview.automatic_chat_target
             current = (
                 preview.chat_target
@@ -792,14 +839,16 @@ class ManualSyncControlService:
             )
         ):
             raise ValueError("The selected library changed")
-        if product == "chat":
+        if product == "media":
+            self._automatic_media_last = None
+        elif product == "chat":
             self._automatic_chat_last = None
         else:
             self._automatic_notes_last = None
         return self.preview(**scope)
 
     def _approved_automatic_preview(
-        self, product: Literal["database_notes", "chat"]
+        self, product: Literal["database_notes", "chat", "media"]
     ) -> tuple[dict, tuple, ManualSyncPreview | None] | None:
         """Check local approval before resolving credentials or opening either owner."""
         if (
@@ -815,18 +864,22 @@ class ManualSyncControlService:
         if target is None:
             return None
         preview = None
-        if product == "chat":
-            from . import manual_chat
+        if product in ("chat", "media"):
+            from . import manual_chat, manual_media
 
-            chat = manual_chat.preview(
-                self.local_first_sync_service.server_service,
-                self.notes_database_getter(),
-                scope,
+            if product == "media":
+                inspect, database = manual_media.preview, self.media_database_getter
+            else:
+                inspect, database = manual_chat.preview, self.notes_database_getter
+            if database is None:
+                return None
+            readiness = inspect(
+                self.local_first_sync_service.server_service, database(), scope
             )
             if (
-                not chat.get("chat_enabled")
-                or chat.get("chat_reason")
-                or chat.get("chat_target") != target
+                not readiness.get(f"{product}_enabled")
+                or readiness.get(f"{product}_reason")
+                or readiness.get(f"{product}_target") != target
             ):
                 return None
         else:
@@ -850,6 +903,23 @@ class ManualSyncControlService:
         ):
             return None
         return scope, target, preview
+
+    @producer_call
+    async def poll_automatic_media(self) -> str | None:
+        """Send and receive managed files under the same admission as a manual run."""
+        if self._media_run_lock.locked():
+            return None
+        async with self._media_run_lock:
+            selected = await asyncio.to_thread(
+                self._approved_automatic_preview, "media"
+            )
+            if selected is None:
+                return None
+            scope, target, _ = selected
+            progress = await self._exchange_media(scope, target, enabling=False)
+            _, message = self._media_summary(progress)
+            self._automatic_media_last = (target, message)
+            return message
 
     @producer_call
     async def poll_automatic_chat(self) -> str | None:

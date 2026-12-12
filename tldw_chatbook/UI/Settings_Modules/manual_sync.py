@@ -78,6 +78,20 @@ def product_rows(preview: ManualSyncPreview) -> tuple[tuple[str, str], ...]:
         rows.append(("Media file sync", "Enabled"))
     elif getattr(preview, "can_enable_media", False):
         rows.append(("Media file sync", "Available to enable"))
+    automatic = getattr(preview, "automatic_media_target", None)
+    if automatic is not None:
+        current = (
+            preview.media_enabled
+            and not preview.media_reason
+            and preview.media_target == automatic
+        )
+        rows.append(("Automatic Media sync", "On" if current else "Paused"))
+        if current and preview.automatic_media_result:
+            rows.append(("Last automatic Media run", preview.automatic_media_result))
+    elif getattr(preview, "media_enabled", False) and not getattr(
+        preview, "media_reason", None
+    ):
+        rows.append(("Automatic Media sync", "Off"))
     reason = getattr(preview, "chat_reason", None) or getattr(
         preview, "chat_hold", None
     )
@@ -100,6 +114,8 @@ SyncAction = Literal[
     "include_attachments",
     "enable_media",
     "sync_media",
+    "start_automatic_media",
+    "stop_automatic_media",
     "organization",
     "manual",
 ]
@@ -149,6 +165,15 @@ def _configure_automatic(notes: Button, chat: Button, rows: dict[str, str]) -> b
     return notes.display or chat.display
 
 
+def _configure_automatic_media(button: Button, rows: dict[str, str]) -> bool:
+    state = rows.get("Automatic Media sync")
+    button.label = (
+        "Start automatic Media sync" if state == "Off" else "Stop automatic Media sync"
+    )
+    button.display = state in ("On", "Off", "Paused")
+    return button.display
+
+
 def product_buttons(rows: dict[str, str], label: str) -> VerticalGroup:
     notes = Button("Enable Notes sync", id="settings-manual-sync-enable-notes")
     chat = Button(id="settings-manual-sync-chat")
@@ -165,7 +190,10 @@ def product_buttons(rows: dict[str, str], label: str) -> VerticalGroup:
     automatic_chat = Button(id="settings-automatic-chat")
     schedule = Horizontal(automatic, automatic_chat, classes="settings-action-row")
     schedule.display = _configure_automatic(automatic, automatic_chat, rows)
-    return VerticalGroup(actions, files, schedule)
+    automatic_media = Button(id="settings-automatic-media")
+    media_schedule = Horizontal(automatic_media, classes="settings-action-row")
+    media_schedule.display = _configure_automatic_media(automatic_media, rows)
+    return VerticalGroup(actions, files, schedule, media_schedule)
 
 
 def refresh_product_buttons(screen: SettingsScreen, label: str) -> None:
@@ -180,6 +208,7 @@ def refresh_product_buttons(screen: SettingsScreen, label: str) -> None:
         media = screen.query_one("#settings-manual-sync-media", Button)
         automatic = screen.query_one("#settings-automatic-notes", Button)
         automatic_chat = screen.query_one("#settings-automatic-chat", Button)
+        automatic_media = screen.query_one("#settings-automatic-media", Button)
     except QueryError:
         return
     notes.parent.display = _configure_buttons(
@@ -188,6 +217,9 @@ def refresh_product_buttons(screen: SettingsScreen, label: str) -> None:
     attachments.parent.display = _configure_file_buttons(attachments, media, dict(screen.manual_sync_rows))
     automatic.parent.display = _configure_automatic(
         automatic, automatic_chat, dict(screen.manual_sync_rows)
+    )
+    automatic_media.parent.display = _configure_automatic_media(
+        automatic_media, dict(screen.manual_sync_rows)
     )
 
 
@@ -313,6 +345,29 @@ async def confirm_action(screen: SettingsScreen, action: SyncAction) -> None:
             message += (
                 " This stops automatic Chat sync. Start it again to include files."
             )
+    elif action == "start_automatic_media":
+        available = (
+            preview.media_enabled
+            and not preview.media_reason
+            and preview.automatic_media_target is None
+        )
+        target = preview.media_target
+        title = "Start automatic Media sync"
+        message = (
+            f"Send and receive Library Media records and managed original files with {home} "
+            "after startup and every minute? This includes existing and future files. "
+            "The server can read them. Large transfers use bandwidth and storage. "
+            "Runs while Chatbook is open in Server mode in the Default workspace. "
+            "Stop at any time in Settings."
+        )
+    elif action == "stop_automatic_media":
+        target = preview.automatic_media_target
+        available = target is not None
+        title = "Stop automatic Media sync"
+        message = (
+            f"Stop automatic Media sync with {home} on this device? "
+            "An active transfer may finish. Sync Media files now remains available."
+        )
     elif action in ("enable_media", "sync_media"):
         target = preview.media_target
         if action == "enable_media":
@@ -381,6 +436,8 @@ async def confirm_action(screen: SettingsScreen, action: SyncAction) -> None:
                         "include_attachments": "Including Chat attachments…",
                         "enable_media": "Enabling Media file sync…",
                         "sync_media": "Syncing Media records and files…",
+                        "start_automatic_media": "Starting automatic Media sync…",
+                        "stop_automatic_media": "Stopping automatic Media sync…",
                         "sync_chat": "Syncing Chat conversations and messages…",
                         "start_automatic_chat": "Starting automatic Chat sync…",
                         "stop_automatic_chat": "Stopping automatic Chat sync…",
@@ -454,6 +511,13 @@ async def execute_action(screen: SettingsScreen, request: ManualSyncRequest) -> 
                 **({"include_attachments": True} if request.action == "include_attachments" else {}),
             )
             rows = screen._manual_sync_rows_from_preview(preview)
+        elif request.action in ("start_automatic_media", "stop_automatic_media"):
+            preview = await request.control.configure_automatic_media(
+                **scope,
+                expected_media_target=request.target,
+                enabled=request.action == "start_automatic_media",
+            )
+            rows = screen._manual_sync_rows_from_preview(preview)
         elif request.action == "enable_media":
             preview = await request.control.enable_media(**scope, expected_media_target=request.target)
             rows = screen._manual_sync_rows_from_preview(preview)
@@ -483,6 +547,8 @@ async def execute_action(screen: SettingsScreen, request: ManualSyncRequest) -> 
             "stop_automatic_notes",
             "start_automatic_chat",
             "stop_automatic_chat",
+            "start_automatic_media",
+            "stop_automatic_media",
         ):
             screen._apply_manual_sync_rows(rows)
         else:
