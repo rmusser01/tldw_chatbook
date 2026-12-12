@@ -1,11 +1,11 @@
 ---
 id: TASK-44665
 title: Use a working Windows playback path for videos with audio
-status: In Progress
+status: Done
 assignee:
   - '@codex'
 created_date: '2026-12-02 23:01'
-updated_date: '2026-12-03 04:51'
+updated_date: '2026-12-12 23:52'
 labels:
   - code-audit
   - media
@@ -39,9 +39,9 @@ TASK-3401.10 implemented the player and tests POSIX descriptor use. Searched Win
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Supported Windows clips with sound open using a working internal or external player path.
-- [ ] #2 Unsupported in-app audio configurations fall back clearly and preserve silent-clip and POSIX behavior.
-- [ ] #3 Windows-specific routing is pinned with a platform-aware test and a native smoke check.
+- [x] #1 Supported Windows clips with sound open using a working internal or external player path.
+- [x] #2 Unsupported in-app audio configurations fall back clearly and preserve silent-clip and POSIX behavior.
+- [x] #3 Windows-specific routing is pinned with a platform-aware test and a native smoke check.
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -61,4 +61,6 @@ Reason: Restore the existing public behavior and ownership contract identified i
 
 <!-- SECTION:NOTES:BEGIN -->
 47 Console and media checks passed on macOS. Seven checks also passed on native Windows Server 2022, including headless ffplay decoding a real generated clip with sound. [Windows playback run](https://github.com/rmusser01/tldw_chatbook/actions/runs/47037122904/job/144016005629). [Implementation PR #3955](https://github.com/rmusser01/tldw_chatbook/pull/3955).
+
+On December 12, 2026, verified the fix delivered by [#4002](https://github.com/rmusser01/tldw_chatbook/pull/4002) on [dev at abf3c256bf](https://github.com/rmusser01/tldw_chatbook/commit/abf3c256bf6d59cde568090daac2b0a7768e85e0). Focused regression checks passed in `Tests/Chat/test_console_video_os_fallback.py`, `Tests/Media_Playback/test_player_integration.py`. No new ADR is needed for this status update. The implementation plan retains the original ADR reference.
 <!-- SECTION:NOTES:END -->

@@ -1,11 +1,11 @@
 ---
 id: TASK-44738
 title: Make the shipped splash-card TOML examples parse as documented
-status: In Progress
+status: Done
 assignee:
   - '@codex'
 created_date: '2026-12-03 01:51'
-updated_date: '2026-12-03 04:36'
+updated_date: '2026-12-12 23:52'
 labels:
   - code-audit
 dependencies: []
@@ -42,8 +42,8 @@ Evidence locations
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Every advertised splash-card TOML example parses with the supported reader and preserves its intended ASCII art, including backslashes.
-- [ ] #2 The static card omits an unset effect and the two escaped-art templates decode to the intended literal text and line breaks.
+- [x] #1 Every advertised splash-card TOML example parses with the supported reader and preserves its intended ASCII art, including backslashes.
+- [x] #2 The static card omits an unset effect and the two escaped-art templates decode to the intended literal text and line breaks.
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -63,4 +63,6 @@ Reason: Restore the existing public behavior and ownership contract identified i
 
 <!-- SECTION:NOTES:BEGIN -->
 All 64 custom splash and configuration tests passed. Every shipped TOML example parsed, and explicit and random selection both rendered the custom content in a mounted startup widget. [Implementation PR #3947](https://github.com/rmusser01/tldw_chatbook/pull/3947).
+
+On December 12, 2026, verified the fix delivered by [#4002](https://github.com/rmusser01/tldw_chatbook/pull/4002) on [dev at abf3c256bf](https://github.com/rmusser01/tldw_chatbook/commit/abf3c256bf6d59cde568090daac2b0a7768e85e0). Focused regression checks passed in `Tests/Widgets/test_custom_splash_card_files.py`, `Tests/Widgets/test_splash_screen_config_read.py`. The existing plan applies. Closing this record changes no architecture.
 <!-- SECTION:NOTES:END -->

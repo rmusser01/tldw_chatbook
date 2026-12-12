@@ -1,11 +1,11 @@
 ---
 id: TASK-44727
 title: Find audiobook source Notes and Conversations beyond the first 100 rows
-status: In Progress
+status: Done
 assignee:
   - '@codex'
 created_date: '2026-12-03 01:46'
-updated_date: '2026-12-03 06:32'
+updated_date: '2026-12-12 23:52'
 labels:
   - code-audit
 dependencies: []
@@ -40,8 +40,8 @@ Evidence locations
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Both pickers can find and select a uniquely titled record beyond row 100 and still find first-page records.
-- [ ] #2 With 1,000 records, an initial load or individual result page materializes at most the page limit; tests assert results and rows read for later-page selection and empty searches.
+- [x] #1 Both pickers can find and select a uniquely titled record beyond row 100 and still find first-page records.
+- [x] #2 With 1,000 records, an initial load or individual result page materializes at most the page limit; tests assert results and rows read for later-page selection and empty searches.
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -63,4 +63,6 @@ Reason: Restore the existing public behavior and ownership contract identified i
 15 mounted UI tests, nine Notes search tests and two source-to-Generate tests passed, including late source matches, stable UUIDs and bulk selection. Ten paging/dialog tests additionally verified that original Note title/body and Conversation title/model labels preserve literal bracketed text. [Implementation PR #3956](https://github.com/rmusser01/tldw_chatbook/pull/3956).
 
 The hosted markup gate found that a failed page load could reinterpret the loader error as Rich markup. The mounted Next-button regression now preserves the literal message and the canonical markup check passes with the existing 533 census pins. [CI fix](https://github.com/rmusser01/tldw_chatbook/commit/47618bab2924d73bcd3cfdc93168b8675899598c).
+
+On December 12, 2026, verified the fix delivered by [#4002](https://github.com/rmusser01/tldw_chatbook/pull/4002) on [dev at abf3c256bf](https://github.com/rmusser01/tldw_chatbook/commit/abf3c256bf6d59cde568090daac2b0a7768e85e0). Focused regression checks passed in `Tests/UI/test_audiobook_source_picker_paging.py`. The existing plan applies. Closing this record changes no architecture.
 <!-- SECTION:NOTES:END -->
