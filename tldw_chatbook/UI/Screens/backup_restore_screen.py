@@ -2022,6 +2022,9 @@ class BackupRestoreScreen(Screen):
             text += "\nProfile: " + result["profile_id"]
         if result.get("journal_operation_id"):
             text += "\nRecovery operation: " + result["journal_operation_id"]
+        if result.get("pause_refusal"):
+            # TASK-43700: what the app named when it refused to pause.
+            text += "\n" + result["pause_refusal"]
         if current["issues"]:
             text += "\n" + "\n".join(
                 self.service.issue_message(code) + f" ({code})"

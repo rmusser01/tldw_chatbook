@@ -194,6 +194,9 @@ _ISSUE_MESSAGES = {
         "The before-replacement copy needs these preserved files to recover your current data."
     ),
     "admission_timeout": "The application could not pause background work in time. Review the recovery status, let active work finish, then retry.",
+    # TASK-43700: the app refused to pause; the line above names what it is.
+    "needs_user_save_discard": "Chatbook cannot pause while you have unsaved work. Save or discard it, then try again.",
+    "speech_model_in_use": "Chatbook could not pause a speech model that is still in use.",
     "capture_source_outside_scope": (
         "The backup stopped: a configuration or data file it selected is outside "
         "the storage Chatbook registered for this backup, so it could not be "
@@ -411,6 +414,13 @@ def issue_code(error: Exception, *, kind: str = "") -> str:
 
     if isinstance(error, AdmissionTimeout):
         return "admission_timeout"
+    if type(error) is RecoveryRequired and error.args in (
+        ("needs_user_save_discard",),
+        ("speech_model_in_use",),
+    ):
+        # TASK-43700: the live app refused to pause, for a reason the user
+        # can act on; _start puts the app-owned detail in the result.
+        return error.args[0]
     if (
         kind == "backup"
         and isinstance(error, RecoveryRequired)
@@ -563,6 +573,7 @@ class RecoveryService:
                     self._failed(operation, "review_required")
                 except Exception as error:  # noqa: BLE001 - discard secret-bearing tracebacks after mapping a fixed code.
                     self._name_missing_storage(operation, error)
+                    self._name_pause_refusal(operation, error)
                     self._failed(operation, issue_code(error, kind=kind))
                 else:
                     self._update(operation, state="succeeded")
@@ -583,6 +594,23 @@ class RecoveryService:
             with self._lock:
                 result = dict(self._states[operation]["result"])
             self._update(operation, result={**result, "path": str(error.path)})
+
+    def _name_pause_refusal(self, operation, error):
+        """Keep what the live app named when it refused to pause (TASK-43700).
+
+        ``needs_user_save_discard`` names the unsaved work and
+        ``speech_model_in_use`` the busy speech holder, in app-owned copy
+        (``pause_refusals``); the screen renders ``result["pause_refusal"]``
+        above the issue.
+        """
+        detail = getattr(error, "detail", None)
+        if issue_code(error) in {
+            "needs_user_save_discard",
+            "speech_model_in_use",
+        } and isinstance(detail, str):
+            with self._lock:
+                result = dict(self._states[operation]["result"])
+            self._update(operation, result={**result, "pause_refusal": detail})
 
     def _failed(self, operation, issue):
         with self._lock:

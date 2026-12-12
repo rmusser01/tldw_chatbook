@@ -27661,3 +27661,23 @@ selector after `build_css.py`; claim a shared token in the split exactly (the
 Roleplay split's `input--placeholder` is the precedent) and keep every such
 selector anchored to the screen, as `Tests/UI/test_css_generated_comments.py`
 now checks for the Library split.
+
+## A live Backup test run from the source checkout cannot create a whole-profile archive (TASK-43700, 2026-12-11)
+
+**Incident.** TASK-43700's end-to-end test drove the real app, Console composer
+and Backup screen from the source tree (`_run` without `installed_package`).
+Review never showed "Complete coverage": the source tree has no
+`Chat/prompt_templates` and lacks packaged persona assets, so the preview is
+Partial (`unavailable`, `missing_required`). Ticking "Acknowledge Partial
+archive" passed review, but Create then failed `review_required` with
+`dependency_unavailable` and `overlapping_owner_roots`, which capture never
+accepts as partial. Three runs (about 15 minutes) went to it.
+
+**What to do.** A test that must create a whole-profile archive runs the child
+against the installed wheel: take the `native_package` fixture and pass
+`installed_package=native_package`, as `test_first_note_backup.py` does. A
+fresh uv worktree venv has no pip or setuptools, which that fixture needs
+(`VIRTUAL_ENV=.venv uv pip install pip build "setuptools>=77.0"`); building
+the wheel took about 5 minutes here. Separately, a live Console with no
+send-ready provider shows the setup modal, which takes the composer's key
+presses: configure one, as `_configure_native_ready_console` does.
