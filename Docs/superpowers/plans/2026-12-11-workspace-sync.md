@@ -123,3 +123,20 @@ Reason: Preserve image and audio links within the existing file transfer and own
 The home replaced the Chatbook copy and Chatbook replaced the narration on the home copy. Repeating sync left both revisions unchanged. A fresh Chatbook session reopened the local workspace and read every linked file without a download. The web client decoded both resulting server records with a shared image, two different WAV digests and manual timing intact. This exposed a runtime that appends a UTF-8 charset to JSON blobs. The viewer now accepts that parameter. The separate Chrome playback check used a test transport and verified that navigating slides stops narration.
 
 The mounted Chatbook editor tests cover immediate media edits, draft text, confirmation, exclusive offline export and stale versions. The server projection tests cover exact version selection, owner isolation, inline images, repeated references, inconsistent details, missing originals and plain deck compatibility.
+
+## Editable workspace presentation projects
+
+ADR required: yes
+ADR path: backlog/decisions/386-editable-studio-presentations.md
+Reason: Define workspace project ownership and atomic creation across editors. Extend the existing Studio files contract.
+1. Verify creation, editing and slide order with retained media, including an exact-version generated card. Preserve separate Slides history.
+2. Provide owner-scoped workspace editing and media changes in both products. Test optimistic locking, review and offline behavior.
+3. Exchange real projects in both directions on an authenticated home, test retries and conflicts, update guides and run targeted quality checks.
+
+### Editable presentation verification
+
+[ADR-386](../../../backlog/decisions/386-editable-studio-presentations.md) and the [authenticated paired test](../../../Tests/Sync_Interop/test_research_studio_project_live.py) cover a project created in Chatbook, another created through the server workspace API and a card referencing a versioned Slides original. Each stayed on the original card as the receiving side edited slide text, order, notes or media. The test compared source associations, full file bytes and the separate Slides table and version history. All three projects reopened offline with the correct PNGs and WAVs.
+
+A stale API write failed with HTTP 409. A subsequent independent edit on each replica retained both versions until the test made a review choice. Another sync confirmed convergence. Creation rollback tests checked that failed file installation leaves no card or first version on SQLite and PostgreSQL.
+
+The mounted Chatbook tests exercised the 80×24 editor and draft protection. A separate service check ran the web editor’s store, codec and read/write functions with a test account and an HTTP adapter against another disposable authenticated home. It created a presentation, edited and reopened it, then edited a generated card. A final native read showed exactly two cards at revision two. The independent Slides original and history were unchanged. Mounted React tests exercised the controls with test transports.

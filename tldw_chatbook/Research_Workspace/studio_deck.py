@@ -1,4 +1,4 @@
-"""Edit linked slide media within a single version of a saved Studio deck."""
+"""Version-pinned project and linked media edits on a saved Studio deck."""
 
 from __future__ import annotations
 
@@ -40,7 +40,7 @@ def _remaining(deck: dict) -> DeckAssets:
     )
 
 
-class DeckMedia:
+class _SavedDeck:
     """A version-pinned view. All indexes are zero based and images precede narration."""
 
     def __init__(
@@ -74,22 +74,136 @@ class DeckMedia:
             file_bytes=assets.encode(deck),
         )
 
+
+def _check_title(title: str) -> None:
+    if (
+        not isinstance(title, str)
+        or not title.strip()
+        or len(title) > 1024
+        or "\0" in title
+    ):
+        raise ValueError("Enter a presentation title of up to 1024 characters")
+
+
+def _blank_slide(order: int) -> dict:
+    return {
+        "order": order,
+        "layout": "content",
+        "title": "",
+        "content": "",
+        "speaker_notes": "",
+    }
+
+
+def new_project(title: str) -> dict:
+    """Build a complete original for a new project without deriving a path from its title."""
+    _check_title(title)
+    data = DeckAssets().encode({"title": title, "slides": [_blank_slide(0)]})
+    return {"file_name": "Presentation.json", "file_bytes": data}
+
+
+def _media(deck: dict, slide: dict, number: int) -> list[dict]:
+    media = []
+    for index, link in enumerate(_links(slide)):
+        mime = deck["assets"][link["asset_ref"]]["mime"]
+        kind = mime.split("/")[0]
+        slot = f"image-{index + 1}" if kind == "image" else "audio"
+        name = f"slide-{number}-{slot}.{media_extension(mime)}"
+        media.append({"name": name, "kind": kind, "index": index})
+    return media
+
+
+class DeckProject(_SavedDeck):
+    """Author the saved workspace revision, preserving independent card metadata."""
+
+    def read(self) -> dict:
+        """Read a text and media index without passing large media buffers to the UI."""
+        deck = self._open()
+        return {
+            "title": deck["title"],
+            "slides": [
+                {
+                    "title": slide.get("title") or "",
+                    "content": slide["content"],
+                    "speaker_notes": slide.get("speaker_notes") or "",
+                    "layout": slide.get("layout") or "",
+                    "media": _media(deck, slide, number),
+                }
+                for number, slide in enumerate(deck["slides"], 1)
+            ],
+        }
+
+    def edit(
+        self,
+        index: int,
+        *,
+        title: str,
+        content: str,
+        speaker_notes: str,
+        project_title: str,
+    ) -> StudioArtifact:
+        """Update only the authored text. Keep slide layout, timing, order and media."""
+        _check_title(project_title)
+        if any(
+            not isinstance(value, str) or "\0" in value
+            for value in (title, content, speaker_notes)
+        ):
+            raise ValueError("Invalid slide text")
+        deck = self._open()
+        slide = _at(deck["slides"], index)
+        slide.update(title=title, content=content, speaker_notes=speaker_notes)
+        deck["title"] = project_title
+        return self._save(deck, _remaining(deck))
+
+    def _reorder(self, deck: dict) -> StudioArtifact:
+        for order, slide in enumerate(deck["slides"]):
+            slide["order"] = order
+        return self._save(deck, _remaining(deck))
+
+    def insert(self, index: int) -> StudioArtifact:
+        """Insert a blank slide before the given position, or append at the end."""
+        deck = self._open()
+        slides = deck["slides"]
+        if type(index) is not int or not 0 <= index <= len(slides):
+            raise ValueError("Choose a position in this presentation")
+        slides.insert(index, _blank_slide(index))
+        return self._reorder(deck)
+
+    def move(self, index: int, target: int) -> StudioArtifact:
+        """Move the whole slide to its final zero-based position."""
+        deck = self._open()
+        slides = deck["slides"]
+        _at(slides, index)
+        _at(slides, target)
+        if index == target:
+            return self._saved
+        slides.insert(target, slides.pop(index))
+        return self._reorder(deck)
+
+    def remove(self, index: int) -> StudioArtifact:
+        """Remove one slide and only the media that no remaining slide uses."""
+        deck = self._open()
+        slides = deck["slides"]
+        _at(slides, index)
+        if len(slides) == 1:
+            raise ValueError("Keep at least one slide")
+        del slides[index]
+        return self._reorder(deck)
+
+
+class DeckMedia(_SavedDeck):
+    """Edit a slide's ordered images and optional narration."""
+
     def slides(self) -> list[dict]:
         """List slide titles and safe local export names without exposing encoded bytes."""
         deck = self._open()
-        result = []
-        for number, slide in enumerate(deck["slides"], 1):
-            media = []
-            for index, link in enumerate(_links(slide)):
-                mime = deck["assets"][link["asset_ref"]]["mime"]
-                kind = mime.split("/")[0]
-                slot = f"image-{index + 1}" if kind == "image" else "audio"
-                name = f"slide-{number}-{slot}.{media_extension(mime)}"
-                media.append({"name": name, "kind": kind, "index": index})
-            result.append(
-                {"title": slide.get("title") or f"Slide {number}", "media": media}
-            )
-        return result
+        return [
+            {
+                "title": slide.get("title") or f"Slide {number}",
+                "media": _media(deck, slide, number),
+            }
+            for number, slide in enumerate(deck["slides"], 1)
+        ]
 
     def read(self, slide: int, index: int) -> bytes:
         """Read an original offline, checking that the displayed version is still current."""

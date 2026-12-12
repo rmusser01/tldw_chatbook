@@ -458,6 +458,207 @@ async def open_deck(pilot, deck):
     return editor
 
 
+def saved_project(store, uid):
+    saved = store.get("a", uid)
+    return json.loads(store.read_file("a", uid, expected_version=saved.version))
+
+
+async def test_create_presentation_without_a_file_then_edit_and_reopen(studio):
+    from tldw_chatbook.Workspaces.research_studio import ResearchStudioStore
+
+    store = ResearchStudioStore(studio.registry)
+    app = StudioApp(studio)
+    async with app.run_test(size=(80, 24)) as pilot:
+        await press(pilot, "#research-pane-mode-studio")
+        await press(pilot, "#research-studio-new")
+        app.screen.query_one("#research-studio-kind", Select).value = "slides"
+        app.screen.query_one("#research-studio-title", Input).value = "Survey"
+        await pilot.pause()
+        assert (
+            "blank"
+            in app.screen.query_one("#research-studio-import", Input).placeholder
+        )
+        await press(pilot, "#research-studio-save")
+        await wait_for(pilot, lambda: app.screen is app.workspace)
+        (saved,), _ = store.list("a")
+        deck = saved_project(store, saved.id)
+        assert deck["title"] == saved.title == "Survey"
+        assert len(deck["slides"]) == 1
+
+        await press(pilot, "#research-studio-open")
+        editor = app.screen
+        await wait_for(
+            pilot, lambda: editor.query_one("#research-studio-slide", Input).focusable
+        )
+        frame = "\n".join(strip.text for strip in editor._compositor.render_strips())
+        assert "Edit slide" in frame and "Add slide" in frame and "Link file" in frame
+        label = editor.query_one("#research-studio-title", Input)
+        label.value = "Pending label"
+        await press(pilot, "#research-studio-slide-edit")
+        await wait_for(
+            pilot, lambda: editor.query_one("#research-studio-project-title").focusable
+        )
+        frame = "\n".join(strip.text for strip in editor._compositor.render_strips())
+        assert all(
+            label in frame
+            for label in (
+                "Project title",
+                "Slide title",
+                "Slide text",
+                "Speaker notes",
+                "Save slide",
+            )
+        ), frame
+        assert (
+            app.screen.query_one("#research-studio-project-title", Input).value
+            == "Survey"
+        )
+        app.screen.query_one("#research-studio-project-title", Input).value = "Changes"
+        app.screen.query_one(
+            "#research-studio-slide-heading", Input
+        ).value = "[/b] Overview"
+        app.screen.query_one(
+            "#research-studio-slide-body", TextArea
+        ).text = "Fields\n東京"
+        app.screen.query_one(
+            "#research-studio-slide-notes", TextArea
+        ).text = "Ask about maps"
+        assert store.get("a", saved.id) == saved
+        await press(pilot, "#research-studio-save")
+        await wait_for(pilot, lambda: label.focusable)
+        assert (
+            label.value == "Pending label"
+            and store.get("a", saved.id).title == "Survey"
+        )
+        deck = saved_project(store, saved.id)
+        assert deck["title"] == "Changes"
+        slide = deck["slides"][0]
+        assert slide["title"] == "[/b] Overview"
+        assert slide["content"] == "Fields\n東京"
+        assert slide["speaker_notes"] == "Ask about maps"
+        await press(pilot, "#research-studio-cancel")
+        await press(pilot, "#confirm-button")
+        await wait_for(pilot, lambda: app.screen is app.workspace)
+        await press(pilot, "#research-studio-open")
+        await press(pilot, "#research-studio-slide-edit")
+        await wait_for(
+            pilot,
+            lambda: app.screen.query_one("#research-studio-slide-notes").focusable,
+        )
+        assert (
+            app.screen.query_one("#research-studio-project-title", Input).value
+            == "Changes"
+        )
+        assert (
+            app.screen.query_one("#research-studio-slide-heading", Input).value
+            == "[/b] Overview"
+        )
+        assert (
+            app.screen.query_one("#research-studio-slide-body", TextArea).text
+            == "Fields\n東京"
+        )
+        assert (
+            app.screen.query_one("#research-studio-slide-notes", TextArea).text
+            == "Ask about maps"
+        )
+        await pilot.press("escape")
+        await wait_for(
+            pilot,
+            lambda: app.screen.query_one("#research-studio-slide-edit").region.area,
+        )
+        assert await app.screen.confirm_quit() is True
+
+
+async def test_slide_order_and_confirmed_deletion_follow_linked_media(studio, deck):
+    app = StudioApp(studio)
+    async with app.run_test(size=(80, 24)) as pilot:
+        editor = await open_deck(pilot, deck)
+        number = editor.query_one("#research-studio-slide", Input)
+        assert editor.query_one("#research-studio-slide-up").disabled
+        path = editor.query_one("#research-studio-media-path", Input)
+        for file in (deck.image, deck.audio):
+            path.value = str(file)
+            await press(pilot, "#research-studio-media-link")
+            await wait_for(pilot, lambda: path.focusable and not path.value)
+        before = saved_project(deck.store, deck.saved.id)
+        await press(pilot, "#research-studio-slide-add")
+        await wait_for(pilot, lambda: number.focusable and number.value == "2")
+        slides = saved_project(deck.store, deck.saved.id)["slides"]
+        assert [slide["content"] for slide in slides] == [
+            "Survey area",
+            "",
+            "Field notes",
+        ]
+        await press(pilot, "#research-studio-slide-up")
+        await wait_for(pilot, lambda: number.focusable and number.value == "1")
+        await press(pilot, "#research-studio-slide-remove")
+        await press(pilot, "#cancel-button")
+        assert len(saved_project(deck.store, deck.saved.id)["slides"]) == 3
+        await press(pilot, "#research-studio-slide-remove")
+        await press(pilot, "#confirm-button")
+        await wait_for(pilot, lambda: app.screen is editor and number.focusable)
+        await press(pilot, "#research-studio-slide-down")
+        await wait_for(pilot, lambda: number.focusable and number.value == "2")
+        assert editor.query_one("#research-studio-slide-down").disabled
+        moved = saved_project(deck.store, deck.saved.id)
+        assert [slide["content"] for slide in moved["slides"]] == [
+            "Field notes",
+            "Survey area",
+        ]
+        assert moved["slides"][1]["metadata"] == before["slides"][0]["metadata"]
+        assert moved["assets"] == before["assets"]
+        await press(pilot, "#research-studio-slide-remove")
+        await press(pilot, "#confirm-button")
+        await wait_for(
+            pilot,
+            lambda: app.screen is editor and number.focusable and number.value == "1",
+        )
+        assert editor.query_one("#research-studio-slide-remove").disabled
+        final = saved_project(deck.store, deck.saved.id)
+        assert len(final["slides"]) == 1 and "assets" not in final
+        committed = deck.store.get("a", deck.saved.id)
+        await press(pilot, "#research-studio-save")
+        await wait_for(pilot, lambda: app.screen is app.workspace)
+        assert deck.store.get("a", deck.saved.id) == committed
+
+
+async def test_slide_save_keeps_draft_after_stale_revision_or_workspace_switch(
+    studio, deck
+):
+    app = StudioApp(studio)
+    async with app.run_test(size=(80, 24)) as pilot:
+        editor = await open_deck(pilot, deck)
+        await press(pilot, "#research-studio-slide-edit")
+        await wait_for(
+            pilot, lambda: app.screen.query_one("#research-studio-slide-body").focusable
+        )
+        body = app.screen.query_one("#research-studio-slide-body", TextArea)
+        status = app.screen.query_one("#research-studio-status", Static)
+        body.text = "Local draft"
+        quitting = app.run_worker(editor.confirm_quit())
+        await press(pilot, "#cancel-button")
+        assert await quitting.wait() is False
+        newer = deck.store.update(
+            "a", deck.saved.id, title="Received", expected_version=deck.saved.version
+        )
+        await press(pilot, "#research-studio-save")
+        await wait_for(pilot, lambda: "reopen" in str(status.render()).lower())
+        assert body.text == "Local draft" and deck.store.get("a", newer.id) == newer
+        studio.controller.select_workspace(
+            QualifiedWorkspaceRef(WorkspaceDataSource.LOCAL, "b")
+        )
+        await press(pilot, "#research-studio-save")
+        assert "workspace changed" in str(status.render()).lower()
+        assert body.text == "Local draft" and deck.store.list("b") == ((), 0)
+        await pilot.press("escape")
+        await press(pilot, "#cancel-button")
+        assert body.text == "Local draft"
+        await pilot.press("escape")
+        await press(pilot, "#confirm-button")
+        await wait_for(pilot, lambda: app.screen is editor and not body.region.area)
+        assert deck.store.get("a", newer.id) == newer
+
+
 async def test_link_reopen_export_and_unlink_slide_media_offline(
     studio, deck, tmp_path
 ):
@@ -576,9 +777,14 @@ async def test_slide_media_and_whole_deck_changes_stay_separate(studio, deck):
         replacement.value = "/pending.json"
         await press(pilot, "#research-studio-media-link")
         assert "replacement" in str(status.render()).lower()
+        await press(pilot, "#research-studio-slide-add")
+        assert "replacement" in str(status.render()).lower()
         assert deck.store.get("a", deck.saved.id) == deck.saved
         assert path.value == str(deck.image) and replacement.value == "/pending.json"
         replacement.value = ""
+        await press(pilot, "#research-studio-slide-up")
+        assert "link" in str(status.render()).lower()
+        assert deck.store.get("a", deck.saved.id) == deck.saved
         await press(pilot, "#research-studio-cancel")
         await press(pilot, "#cancel-button")
         assert path.value == str(deck.image)
