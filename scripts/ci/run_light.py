@@ -1,7 +1,7 @@
 """Run the light tier's selected tests in a separate pytest invocation per file.
 
 bootstrap_profile and sandboxed suites must not share a process (TASK-32873),
-so each file gets its own. The CI contracts and larger trace suites use
+so each file gets its own. The CI contracts and larger Console suites use
 xdist workers to fit the light tier's time budget. Every failure is reported.
 """
 
@@ -15,13 +15,23 @@ import sys
 NO_TESTS_COLLECTED = 5
 # TASK-42628: the CI contracts took about 10 min serially, most of a light run.
 CONTRACT_WORKERS = ["-n", "4"]
-# These trace suites exceeded the smoke budget when run serially.
+# These suites have been qualified with four workers to meet the smoke budget.
 PARALLEL_SUITES = {
-    "Tests/CI",
-    "Tests/Chat/test_console_failed_call_retry_ownership.py",
-    "Tests/Chat/test_console_hook_context_trace_component.py",
-    "Tests/Chat/test_console_trace_action_calls.py",
-    "Tests/UI/test_console_trace_recovery_after_provider_error.py",
+    "Tests/Architecture/test_backup_owner_inventory.py": CONTRACT_WORKERS,
+    "Tests/Backup_Recovery/test_canvas_recovery_validation.py": CONTRACT_WORKERS,
+    "Tests/Backup_Recovery/test_home_citation_retirement.py": CONTRACT_WORKERS,
+    "Tests/CI": CONTRACT_WORKERS,
+    "Tests/Chat/test_console_failed_call_retry_ownership.py": CONTRACT_WORKERS,
+    "Tests/Chat/test_console_hook_context_trace_component.py": CONTRACT_WORKERS,
+    "Tests/Chat/test_console_trace_action_calls.py": CONTRACT_WORKERS,
+    # The native scheduling probes use two workers to limit contention.
+    "Tests/Chat/test_console_workflow_scheduling.py": ["-n", "2"],
+    "Tests/Chat/test_workflow_activity_admission.py": CONTRACT_WORKERS,
+    "Tests/Chat/test_workflow_native_journeys.py": CONTRACT_WORKERS,
+    "Tests/Chat/test_workflow_phase_wave_native.py": CONTRACT_WORKERS,
+    "Tests/UI/test_console_trace_recovery_after_provider_error.py": CONTRACT_WORKERS,
+    "Tests/UI/test_console_workflow_controls.py": CONTRACT_WORKERS,
+    "Tests/UI/test_console_workflow_navigation.py": CONTRACT_WORKERS,
 }
 
 
@@ -47,7 +57,7 @@ def main(run=subprocess.run) -> int:
     failed = []
     for nodes in plan(json.loads(os.environ["CI_TEST_TARGETS"])):
         # Same flags as the PR lanes: plugin autoload on, 180 s per test.
-        workers = CONTRACT_WORKERS if len(nodes) == 1 and nodes[0] in PARALLEL_SUITES else []
+        workers = PARALLEL_SUITES.get(nodes[0], []) if len(nodes) == 1 else []
         code = run(
             [sys.executable, "-m", "pytest", *nodes, *workers]
             + ["--timeout=180", "--tb=short"]

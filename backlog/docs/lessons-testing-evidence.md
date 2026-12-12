@@ -23879,6 +23879,32 @@ contested one is taken and accepted. Check that the fixed test still fails
 with the fairness rule disabled; here 5 of 5 did.
 
 
+## A cross-thread callback can run before its producer records the returned Handle
+
+**TASK-38532.1, 2026-12-10.** The Console scheduling test saw its original
+waiter resume and select the prepared workflow, then raised `StopIteration`
+while looking for the posting thread's matching `call_soon_threadsafe` return.
+Holding that thread after it queued the real Handle reproduced the failure.
+Capture the Handle that changed the waiter while the second child is still held.
+Check that exact Handle's producer after both threads join. Delivering the same
+wake through a different callback path still fails the source assertion.
+[Hosted failure](https://github.com/rmusser01/tldw_chatbook/actions/runs/48711986015/job/149741620316)
+
+
+## Observe native milestones within the subprocess budget
+
+**TASK-38532.1, 2026-12-10.** All 36 scheduling checks passed, but the same
+hosted job reported two phase-wave failures. The tool probe waited only ten
+seconds for both original worker returns. The publisher probe waited forty
+seconds even though the original model, tool and snapshot work was advancing.
+Holding the real callback before its work for 12 or 42 seconds reproduced each
+failure. Both probes now signal the loop when the original callback reaches
+the retained boundary. If the wave ends first, the probe fails. The existing
+subprocess monitor and 180-second per-test limit bound hangs. Short local
+timers added no evidence about native custody or SQLite publication.
+[Hosted failure](https://github.com/rmusser01/tldw_chatbook/actions/runs/48719371150/job/149768892453)
+
+
 ## Save changes native identity without rewriting causal work
 
 **TASK-33432, 2026-09-29.** Independent review found that progress intake reused

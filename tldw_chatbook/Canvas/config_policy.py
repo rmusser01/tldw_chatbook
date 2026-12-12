@@ -305,7 +305,11 @@ def get_canvas_config_policy(
 
 def get_canvas_execution_enabled() -> bool:
     """Read only the global execution gate without resolving web credentials."""
+    from tldw_chatbook.Backup_Recovery import bootstrap, storage_admission
 
+    # A warm config lookup skips storage admission, but Canvas must honor a local pause.
+    if storage_admission.local_pause_active():
+        raise bootstrap.RecoveryRequired("storage_locally_paused")
     config = _config.load_cli_config_and_ensure_existence()
     _canvas, enabled, _valid_table = _normalize_canvas_execution(
         config,

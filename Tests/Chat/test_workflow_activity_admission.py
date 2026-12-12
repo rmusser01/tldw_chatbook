@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from Tests.Backup_Recovery.test_home_citation_retirement import _run
+from Tests.Backup_Recovery.test_home_citation_retirement import _run, _run_child
 from Tests.Chat.workflow_rig import WorkflowProvider, build_workflow_rig
 
 pytestmark = pytest.mark.bootstrap_profile
@@ -1182,24 +1182,17 @@ def test_actual_fresh_process_keeps_unknown_workflow_clock(tmp_path, scenario):
 
     producer = tmp_path / "producer"
     producer.mkdir()
-    with pytest.raises(
-        AssertionError, match="G_ORIGINAL_ACCOUNTING_RESTART_BOUNDARY"
-    ) as producer_exit:
-        _run(
-            producer,
-            "capacity-accounting",
-            scenario,
-            script=Path(__file__)
-            .with_name("workflow_coordinator_probe.py")
-            .read_text(),
-            timeout=60,
-        )
+    returned = _run_child(
+        producer,
+        "capacity-accounting",
+        scenario,
+        script=Path(__file__).with_name("workflow_coordinator_probe.py").read_text(),
+        timeout=60,
+    )
+    assert returned.returncode == 17, returned.stdout[-7000:]
+    boundary_marker = "G_ORIGINAL_ACCOUNTING_RESTART_BOUNDARY; no creator drain"
+    assert returned.stdout.splitlines().count(boundary_marker) == 1
     boundary = json.loads((producer / "accounting-boundary.json").read_text())
-    original = producer_exit.value.__traceback__
-    while original.tb_frame.f_code is not _run.__code__:
-        original = original.tb_next
-    returned = original.tb_frame.f_locals["result"]
-    assert returned.returncode == 17
     boundary["returned_command"] = returned.args
     boundary["actual_returncode"] = returned.returncode
     assert boundary["positive_idle"] is (scenario == "restart-live")

@@ -27,6 +27,21 @@ network_guard.install()
 real_profile_guard.install()
 
 
+async def wait_for_wave_boundary(wave_task, observations, boundary):
+    # The parent monitors the native process. The runner also bounds each test.
+    observed = asyncio.gather(*(event.wait() for event in observations))
+    try:
+        done, _ = await asyncio.wait(
+            (observed, wave_task), return_when=asyncio.FIRST_COMPLETED
+        )
+        if observed not in done:
+            await wave_task
+            raise AssertionError(f"wave completed before the test observed {boundary}")
+    finally:
+        observed.cancel()
+        await asyncio.gather(observed, return_exceptions=True)
+
+
 async def exercise():
     import tldw_chatbook.Widgets.compact_model_bar  # noqa: F401 - native constructor dependency
     from Tests.Agents.workflow_support import make_workflow_request, plan_data
@@ -59,6 +74,11 @@ async def exercise():
         creators.close()
         raise
     creators.finish_construction(app)
+    if sys.argv[1] == "manual-gap":
+        # This ordinary chat discovers and uses the workspace editing tool.
+        from tldw_chatbook.config import save_setting_to_cli_config
+
+        assert save_setting_to_cli_config("tools", "full_agent_tools_enabled", True)
     # This headless runtime fixture has no Textual mount. Only its UI-ready
     # predicate is supplied; the original recovery audit still runs in full.
     app._ui_ready = True
@@ -106,9 +126,10 @@ async def exercise():
     both_publishers_fail = sys.argv[1] == "publisher-both-fail"
     native_create_failure = sys.argv[1] == "native-create-fails"
     held_publisher = sys.argv[1] == "publisher-return"
-    publisher_entered = threading.Event()
+    loop = asyncio.get_running_loop()
+    publisher_entered = asyncio.Event()
     publisher_release = threading.Event()
-    tools_returning = {name: threading.Event() for name in entered}
+    tools_returning = {name: asyncio.Event() for name in entered}
     tool_release = threading.Event()
 
     def provider(**kwargs):
@@ -809,10 +830,8 @@ async def exercise():
 
             def hold_original_publisher_return(frame, event, _arg):
                 if event == "return" and frame.f_code is publisher_code:
-                    publisher_entered.set()
-                    assert publisher_release.wait(20), (
-                        "original publisher return not released"
-                    )
+                    loop.call_soon_threadsafe(publisher_entered.set)
+                    publisher_release.wait()
 
             threading.setprofile(hold_original_publisher_return)
 
@@ -831,12 +850,8 @@ async def exercise():
                         for name, owner in owners.items()
                         if owner is operation.owner
                     )
-                    tools_returning[name].set()
-                    assert tool_release.wait(20), (
-                        "original tool finish was not released"
-                    )
-
-            threading.setprofile(hold_original_tool_finish)
+                    loop.call_soon_threadsafe(tools_returning[name].set)
+                    tool_release.wait()
 
         if cancel_after_baseline:
             from tldw_chatbook.Workspaces.change_review_ownership import _SnapshotTicket
@@ -993,6 +1008,9 @@ async def exercise():
                     await asyncio.sleep(0.01)
             assert len(set(owners.values())) == 2
             assert all(owner.child and owner.run_id for owner in owners.values())
+            if held_tool:
+                # Both providers are parked. Their first replies will create the tool workers.
+                threading.setprofile(hold_original_tool_finish)
             if shutdown_held:
                 shutdown = asyncio.create_task(runtime.dispose())
                 await asyncio.sleep(0.05)
@@ -1001,9 +1019,9 @@ async def exercise():
         finally:
             release.set()
         if held_tool:
-            async with asyncio.timeout(10):
-                while not all(event.is_set() for event in tools_returning.values()):
-                    await asyncio.sleep(0.01)
+            await wait_for_wave_boundary(
+                wave_task, tools_returning.values(), "both native tool finishes"
+            )
             await asyncio.sleep(0.15)
             assert not wave_task.done()
             assert all(
@@ -1050,11 +1068,9 @@ async def exercise():
                     await item.close()
             os._exit(0)
         if held_publisher:
-            async with asyncio.timeout(40):
-                while not publisher_entered.is_set():
-                    if wave_task.done():
-                        await wave_task
-                    await asyncio.sleep(0.01)
+            await wait_for_wave_boundary(
+                wave_task, (publisher_entered,), "the native publisher return"
+            )
             assert not wave_task.done() and runtime._workflow_waves
             assert runtime.worktree_activity._claims
             assert all(

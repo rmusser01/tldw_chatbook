@@ -37,10 +37,8 @@ def ensure():
 workers=[threading.Thread(target=ensure,name=f'native-authority-{i}',daemon=True) for i in range(2)]
 def contend(context):
  assert raw.runtime_operation() is not None
- # A warm config read takes no lock since 5e56aac410 (TASK-32804.1), so the
- # workers would never reach the lock this pins. Drop the caches, as a real
- # write does, so their policy reads take the guarded path (TASK-41033 did
- # the same in test_canvas_policy_worker.py).
+ # A warm read skips the file lock since TASK-32804.1. Model the gap
+ # between a config write invalidating and republishing its cache.
  config._invalidate_config_caches()
  for worker in workers:worker.start()
  assert entered.wait(3),'native reader did not enter'
@@ -195,23 +193,31 @@ def reader():
  if outcome=='error':raise OSError('synthetic policy read failure')
  if outcome=='base_error':raise KeyboardInterrupt('synthetic cancellation')
  return False
-if outcome=='native_pause':
- # A warm read never meets a pause since 5e56aac410 (TASK-32804.1): drop the
- # caches, as a real write does, so this policy read is the one refused.
- config._invalidate_config_caches()
- pause=storage._begin_local_pause()
+if outcome=='native_pause':pause=storage._begin_local_pause()
 else:runtime._canvas_enabled_reader=reader
 try:
- try:
-  if method=='bind':result=runtime.bind_canvas_native_view(scope_resolver=resolver)
-  else:result=runtime._materialize_canvas_native_authority()
- except KeyboardInterrupt:
-  assert outcome=='base_error' and not runtime._canvas_disabled_latched
- else:
-  assert result is None
-  assert runtime._canvas_disabled_latched is (outcome!='native_pause')
- assert runtime._canvas_native_authority is None and runtime._canvas_native_view_binding is original_binding
- assert calls==([] if outcome=='native_pause' else [True])
+ for cache_state in (('warm','cold') if outcome=='native_pause' else (None,)):
+  if cache_state=='warm':
+   assert config._warm_config_cache_hit() is not None
+   assert config.get_cli_setting('general','users_name')=='fixture'
+  elif cache_state=='cold':
+   # A real write invalidates the ordinary cache before the guarded read.
+   config._invalidate_config_caches()
+   assert config._warm_config_cache_hit() is None
+  try:
+   if method=='bind':result=runtime.bind_canvas_native_view(scope_resolver=resolver)
+   else:result=runtime._materialize_canvas_native_authority()
+  except KeyboardInterrupt:
+   assert outcome=='base_error' and not runtime._canvas_disabled_latched
+  else:
+   assert result is None
+   assert runtime._canvas_disabled_latched is (outcome!='native_pause')
+  assert runtime._canvas_native_authority is None and runtime._canvas_native_view_binding is original_binding
+  assert calls==([] if outcome=='native_pause' else [True])
+  if cache_state is not None:
+   try:config.get_canvas_execution_enabled()
+   except bootstrap.RecoveryRequired as error:assert error.args==('storage_locally_paused',)
+   else:raise AssertionError(f'{cache_state} Canvas execution read accepted during local pause')
 finally:
  if pause is not None:pause.resume()
  runtime._canvas_enabled_reader=config.get_canvas_execution_enabled
