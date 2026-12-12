@@ -363,6 +363,12 @@ def test_research_window_engine_start_skips_without_local_service():
     window._start_local_engine("local-run")
 
 
+# _start_local_engine reads the engine params through the guarded config
+# readers; under the per-test TLDW_CONFIG_PATH redirect that read fails closed
+# with RecoveryRequired("raw_source_selection_changed") and the window logs
+# "Research engine params unavailable" without building the engine (the
+# cause TASK-45970 fixed for the Watchlists files).
+@pytest.mark.bootstrap_profile
 def test_research_window_engine_start_builds_engine_from_app_service(monkeypatch):
     from tldw_chatbook.Research_Interop.local_research_service import (
         LocalResearchService,
@@ -440,6 +446,7 @@ def test_window_academic_toggle_default_comes_from_config(monkeypatch):
     assert window.academic_enabled is True
 
 
+@pytest.mark.bootstrap_profile  # engine params read config; see the first marked test
 def test_window_engine_start_passes_paper_fn_only_when_toggle_on(monkeypatch):
     from tldw_chatbook.Research_Interop.local_research_service import (
         LocalResearchService,
@@ -893,6 +900,7 @@ def test_parse_provider_tokens_validates_and_dedupes():
     assert _parse_provider_tokens("pubmed, <script>x") == []
 
 
+@pytest.mark.bootstrap_profile  # engine params read config; see the first marked test
 def test_window_engine_start_passes_configured_pipeline_params(monkeypatch):
     """task-17371: the window's own launch path shipped with NO search_params,
     so every window-launched run died in the pipeline's validation
