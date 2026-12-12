@@ -22,6 +22,12 @@ from tldw_chatbook.Widgets.Console import (
 )
 from tldw_chatbook.Workspaces import DEFAULT_WORKSPACE_ID
 
+# These tests mount the real app through app_factory. Under the per-test
+# TLDW_CONFIG_PATH redirect its first guarded config read fails closed with
+# RecoveryRequired("raw_source_selection_changed"), as TASK-45970 found for
+# the Watchlists files; no test here selects a config of its own.
+pytestmark = pytest.mark.bootstrap_profile
+
 
 #: Bound on worker-driven UI landing: generous for a loaded runner, short
 #: enough that something that never lands fails in seconds.
