@@ -1,5 +1,7 @@
 """Tests for the Watchlists sources pane."""
 
+import time
+
 import pytest
 from rich.style import Style
 from textual.app import App, ComposeResult
@@ -203,16 +205,46 @@ async def _open_page_create_form(pilot, app) -> SourcesPane:
     """
     pane = app.query_one(SourcesPane)
     pane.query_one("#sources-new-button", Button).press()
-    await pilot.pause()
+    await _until_form(pilot, pane)
     pane.query_one("#sources-create-type", Select).value = "url"
-    for _ in range(100):
-        await pilot.pause()
-        if pane.query("#sources-create-ignore-selectors"):
-            break
-    assert pane.query("#sources-create-ignore-selectors"), (
-        "choosing a page type did not bring the noise field back"
+    def noise_field_on_screen() -> bool:
+        found = pane.query("#sources-create-ignore-selectors")
+        return bool(found) and found.first().is_mounted and found.first().region.height > 0
+
+    await _until(
+        pilot,
+        noise_field_on_screen,
+        "choosing a page type to bring the noise field back on screen",
     )
     return pane
+
+
+async def _until(pilot, predicate, what: str, *, timeout: float = 20.0) -> None:
+    """Pause until ``predicate()`` holds, or fail naming ``what``."""
+    deadline = time.monotonic() + timeout
+    while not predicate():
+        if time.monotonic() >= deadline:
+            raise AssertionError(f"timed out waiting for {what}")
+        await pilot.pause(0.02)
+
+
+async def _until_form(pilot, pane) -> None:
+    """Wait for the create form New opens.
+
+    The press reaches the pane a message hop later and the form mounts on
+    the recompose after that, so one pause is not enough under load
+    (TASK-45545).
+    """
+    def form_mounted() -> bool:
+        # Mounted, not merely in the DOM: a Select composes its overlay
+        # before its Mount handler runs, and `set_options` needs it.
+        fields = [
+            pane.query("#sources-create-name"),
+            pane.query("#sources-create-type"),
+        ]
+        return all(found and found.first().is_mounted for found in fields)
+
+    await _until(pilot, form_mounted, "the create form")
 
 
 async def _create_through_the_form(pilot, app, **field_values) -> dict:
@@ -737,7 +769,7 @@ async def test_sources_pane_new_source_form_posts_request():
     async with app.run_test(size=(120, 40)) as pilot:
         pane = app.query_one(SourcesPane)
         pane.query_one("#sources-new-button", Button).press()
-        await pilot.pause()
+        await _until_form(pilot, pane)
 
         assert pane.query_one("#sources-create-form")
         pane.query_one("#sources-create-name", Input).value = "New Feed"
@@ -774,7 +806,7 @@ async def test_sources_pane_new_source_form_carries_selected_check_frequency():
     async with app.run_test(size=(120, 40)) as pilot:
         pane = app.query_one(SourcesPane)
         pane.query_one("#sources-new-button", Button).press()
-        await pilot.pause()
+        await _until_form(pilot, pane)
 
         pane.query_one("#sources-create-name", Input).value = "Daily Feed"
         pane.query_one("#sources-create-url", Input).value = "http://example.com/d"
@@ -793,7 +825,7 @@ async def test_backend_specific_create_type_options_and_filter_options():
     async with app.run_test(size=(120, 40)) as pilot:
         pane = app.query_one(SourcesPane)
         pane.query_one("#sources-new-button", Button).press()
-        await pilot.pause()
+        await _until_form(pilot, pane)
 
         assert _option_pairs(pane.query_one("#sources-create-type", Select)) == [
             ("RSS", "rss"),
@@ -842,7 +874,7 @@ async def test_backend_switch_preserves_complete_draft_and_open_form():
         pane = app.query_one(SourcesPane)
         pane.watchlist_choices = [{"id": 7, "name": "Research"}]
         pane.query_one("#sources-new-button", Button).press()
-        await pilot.pause()
+        await _until_form(pilot, pane)
 
         pane.query_one("#sources-create-type", Select).value = "url"
         for _ in range(20):
@@ -910,7 +942,7 @@ async def test_server_to_local_submit_without_recompose_uses_saved_frequency():
     async with app.run_test(size=(120, 40)) as pilot:
         pane = app.query_one(SourcesPane)
         pane.query_one("#sources-new-button", Button).press()
-        await pilot.pause()
+        await _until_form(pilot, pane)
 
         pane.query_one("#sources-create-name", Input).value = "Draft source"
         pane.query_one("#sources-create-url", Input).value = "https://example.com"
@@ -951,7 +983,7 @@ async def test_server_payload_omits_local_fields_and_captures_backend():
         pane.configure_create_backend("server", ("rss", "site", "forum"))
         await pilot.pause()
         pane.query_one("#sources-new-button", Button).press()
-        await pilot.pause()
+        await _until_form(pilot, pane)
 
         pane.query_one("#sources-create-name", Input).value = "Forum source"
         pane.query_one("#sources-create-url", Input).value = "https://example.com/forum"
@@ -993,7 +1025,7 @@ async def _submit_unsupported_form_type(
     pane.configure_create_backend(backend, source_types)
     await pilot.pause()
     pane.query_one("#sources-new-button", Button).press()
-    await pilot.pause()
+    await _until_form(pilot, pane)
     pane.query_one("#sources-create-name", Input).value = "Stale source"
     pane.query_one("#sources-create-url", Input).value = "https://example.com/stale"
     type_select = pane.query_one("#sources-create-type", Select)
