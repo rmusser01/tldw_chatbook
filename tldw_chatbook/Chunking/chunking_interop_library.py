@@ -717,7 +717,10 @@ class ChunkingInteropService:
 
             doc_stats = cursor.fetchone()
 
-            # Get most used templates
+            # Get most used templates. Rows with no top-level template
+            # (auto plan rows, method-only configs, non-JSON rows) group as
+            # NULL; HAVING keeps that group out of the LIMIT, where it would
+            # take one of the five slots and be dropped below.
             cursor = conn.execute(f"""
                 SELECT
                     {_STORED_TEMPLATE_NAME_SQL} as template_name,
@@ -726,6 +729,7 @@ class ChunkingInteropService:
                 WHERE chunking_config IS NOT NULL
                 AND deleted = 0
                 GROUP BY template_name
+                HAVING template_name IS NOT NULL
                 ORDER BY usage_count DESC
                 LIMIT 5
             """)
