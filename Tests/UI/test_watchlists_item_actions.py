@@ -44,7 +44,11 @@ from tldw_chatbook.UI.Watchlists_Modules.article_list import ArticleListPane
 # DESELECTS this entire module, so every assertion here -- including the ones
 # this branch changed when Task 5 deleted the Inspector's "Mark reviewed"
 # button -- was only ever exercised locally.
-pytestmark = pytest.mark.unit
+# TASK-45970: tests here build the real app, whose config reads fail closed
+# under the per-test TLDW_CONFIG_PATH redirect (RecoveryRequired:
+# raw_source_selection_changed). None selects a config of its own, so they
+# keep the collection-time profile.
+pytestmark = [pytest.mark.unit, pytest.mark.bootstrap_profile]
 
 # Exactly the row shape `SubscriptionsDB.get_new_items` returns for a scraped
 # feed entry, put through the same normalizer the Items pane is fed from.
