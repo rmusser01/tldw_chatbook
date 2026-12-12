@@ -29,7 +29,7 @@ Together: 154 whole-screen layout passes per reply where 47 change anything, and
 - [ ] #1 A streamed text update that leaves the paragraph's wrapped height unchanged repaints the paragraph without asking for a layout, and the new text is what the screen shows
 - [ ] #2 A streamed text update that changes the paragraph's wrapped height still lays out, the row grows, and a reader following the tail still sees the last line
 - [ ] #3 Recording a new size on the streamed paragraph, its Markdown widget and the transcript asks for no second layout; the transcript's scrollbar still appears when a conversation first overflows and still tracks the content
-- [ ] #4 While the Inspector rail is collapsed, a settings-summary change writes no row, shows no row and asks for no layout; when the rail opens, its first paint shows every row with the current text and the current shown or hidden state
+- [ ] #4 While the Inspector rail is collapsed, a settings-summary change shows no row and asks the screen for no layout and no repaint, and a reader of a hidden row still finds the current text; when the rail opens, its first paint shows every row with the current text and the current shown or hidden state
 - [ ] #5 With the Inspector rail open the settings summary behaves as before
 - [ ] #6 A Textual version whose private size hook has another shape leaves the app running on Textual's own behaviour, and a test fails naming the hook
 - [ ] #7 Tests cover criteria 1 to 6; those for behaviour that changes fail without the change

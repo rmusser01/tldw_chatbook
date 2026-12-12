@@ -403,13 +403,27 @@ repainted a row Textual was not showing. The same direct write was the
 restored the display recorded at the collapse, so a row that first got text
 while the rail was collapsed stayed hidden after the rail opened.
 
-**What to do.** A widget that changes while a Console rail hides it holds the
-change (`hidden_by_console_rail`, then `rebuild_if_deferred` from the
+**What to do.** A widget that changes while a Console rail hides it holds
+what costs (`hidden_by_console_rail`, then `rebuild_if_deferred` from the
 opening cascade) and sets a child's display through
 `set_display_under_console_rail`. When counting what a hidden widget costs,
 count the widgets handed to `Compositor.update_widgets` that are not in
 `visible_widgets` as well as the layout requests: a `layout=False` repaint is
 not free when nothing shows it.
+
+**Hold the cost, not the text.** The first version of that fix held the
+rows' text as well, and two existing readers of a hidden row failed
+(`test_credential_poll_defers_native_config_contention`, and
+`test_a_refused_active_llama_cpp_reaches_the_console_status_row`, which waits
+for the readiness word on three surfaces and read `Ready · not tested` on the
+hidden row beside two that said `Not ready · refused`). The text was never
+the cost: `Static.update(..., layout=False)` on a row whose own `display` is
+off asks for no layout and hands the compositor nothing to repaint (the new
+test counts both). The summary now writes a hidden row's text when the row's
+`display` is off and leaves alone a row that something has shown again.
+The second of those readers failed in both arms of the first comparison and
+read as an old failure; `lessons-testing-evidence.md` (same task and date)
+says why.
 
 ## `Button.label` repaints but does not re-lay out: a longer label written in place wraps inside the old box (TASK-34000.22, 2026-10-20)
 
