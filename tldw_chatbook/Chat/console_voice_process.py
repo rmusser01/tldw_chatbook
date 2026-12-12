@@ -37,6 +37,13 @@ from tldw_chatbook.Chat.console_voice_preflight import VoicePreparationError
 
 #: Why Backup waits while hands-free voice holds a managed speech model.
 HANDS_FREE_SPEECH_MODEL_IN_USE = "Hands-free voice is running; run Backup after it ends."
+#: TASK-43700: hands-free ended, but its child was never confirmed gone, so the
+#: model lease stays held for the life of the process; only a restart frees it.
+HANDS_FREE_SPEECH_MODEL_STRANDED = (
+    "Hands-free voice has ended, but Chatbook could not confirm its voice "
+    "process stopped, so the speech model stays in use. Restart Chatbook, "
+    "then run Backup."
+)
 
 
 @dataclass(frozen=True)
@@ -262,6 +269,8 @@ class ConsoleVoiceProcess:
         self._speech_model_lease = speech_model_lease
         self._speech_model_lease_held = None
         self._speech_model_leasing = False
+        # Teardown ended without proof the child is gone (TASK-43700).
+        self._speech_model_lease_stranded = False
         self._speech_model_lease_task = None
         self._popen = popen
         self._tree_factory = tree_factory
@@ -1208,12 +1217,18 @@ class ConsoleVoiceProcess:
         del timeout
         if self._speech_model_lease_held is None and not self._speech_model_leasing:
             return None
+        if self._speech_model_lease_stranded:
+            return HANDS_FREE_SPEECH_MODEL_STRANDED
         return HANDS_FREE_SPEECH_MODEL_IN_USE
 
     def _settle_speech_model_lease(self, *, child_gone: bool) -> None:
         """Release the model lease only once no child can still read the files."""
         lease = self._speech_model_lease_held
-        if lease is None or not child_gone:
+        if lease is None:
+            return
+        if not child_gone:
+            # Kept for the life of the process: say restart, not "running".
+            self._speech_model_lease_stranded = True
             return
         try:
             lease.close()

@@ -28035,3 +28035,23 @@ In both cases, wait on the state you assert, and make the wait fail at its bound
 **Incident.** `test_local_shortcuts_do_not_steal_editor_text` awaited the Chunking Lab's `wait_until_ready()`, called `editor.focus()`, and pressed r, p, s. At load ~40 it failed 6 of 16 repeats: Save's `LabDialog` opened. A probe showed `editor.focusable` False at the `focus()` call, with a Lab worker still running. `_load` sets ready in its `finally`. A render that had superseded the load's own `_refresh_session` (that refresh returns early on a stale generation) was still running, and only that render enables the sample region. `focus()` on the disabled editor did nothing, as the "`focus()` on a disabled widget does nothing" entry above describes, and the keys reached the screen's bindings. The same gap sat behind an `assert not ...#lab-sample.disabled` placed right after ready in the recovery suite. Separately, crit8's skill-import test waited for the rail label, which updates synchronously, then asserted the list row, which comes from its own browse request (9 of 16 failed).
 
 **What to do.** Do not treat a "ready" signal as "everything is enabled". Wait for the Lab's own workers (`settle_lab`), then for `widget.has_focus`, before sending keys. When the assertion is about element B, wait on B, not on an element A that updates earlier. Reproduce suspected load races with a temporary `@pytest.mark.parametrize("_rep", range(16))` at -n 4 on a loaded machine. Then check the fix with the same repeat; one green run proves little.
+
+## A live Backup test run from the source checkout cannot create a whole-profile archive (TASK-43700, 2026-12-11)
+
+**Incident.** TASK-43700's end-to-end test drove the real app, Console composer
+and Backup screen from the source tree (`_run` without `installed_package`).
+Review never showed "Complete coverage": the source tree has no
+`Chat/prompt_templates` and lacks packaged persona assets, so the preview is
+Partial (`unavailable`, `missing_required`). Ticking "Acknowledge Partial
+archive" passed review, but Create then failed `review_required` with
+`dependency_unavailable` and `overlapping_owner_roots`, which capture never
+accepts as partial. Three runs (about 15 minutes) went to it.
+
+**What to do.** A test that must create a whole-profile archive runs the child
+against the installed wheel: take the `native_package` fixture and pass
+`installed_package=native_package`, as `test_first_note_backup.py` does. A
+fresh uv worktree venv has no pip or setuptools, which that fixture needs
+(`VIRTUAL_ENV=.venv uv pip install pip build "setuptools>=77.0"`); building
+the wheel took about 5 minutes here. Separately, a live Console with no
+send-ready provider shows the setup modal, which takes the composer's key
+presses: configure one, as `_configure_native_ready_console` does.
