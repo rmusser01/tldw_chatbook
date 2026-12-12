@@ -9,6 +9,7 @@ from contextlib import asynccontextmanager
 from unittest.mock import AsyncMock, Mock
 
 import pytest
+from textual.widgets import Input
 
 from Tests.UI.app_factory import _build_test_app
 from Tests.UI.test_destination_shells import DestinationHarness, _static_text
@@ -627,6 +628,121 @@ async def test_refresh_preserves_search_authority_until_transactional_outcome(
         assert pane.search_results_authoritative is True
         expected_id = 9 if outcome == "success" else 4
         assert [row["item_id"] for row in pane._filtered_items()] == [expected_id]
+
+
+@pytest.mark.asyncio
+async def test_typed_search_never_presents_the_unfiltered_page_as_its_results():
+    """TASK-45982: typing a term drops the old page's search authority.
+
+    The committed page answers the empty query. Typing re-seeds the pane
+    from screen state twice before the debounced reload commits
+    (`_supersede_items_query_intent`, then the reload's own start), and both
+    pushes used to restore the old page's authority: the pane skipped its
+    client-side filter and showed every old row as the term's result. The
+    reload is held so the pane is read before it commits.
+    """
+    controller = AsyncMock()
+    controller.list_reader_items_page.return_value = _page(
+        [4, 3, 2], high_water=4, snapshot_count=3
+    )
+
+    async with _open_screen(controller) as (screen, pilot):
+        assert await screen._replace_items_snapshot(reason="initial") is True
+        pane = screen.query_one("#watchlists-items-pane", ArticleListPane)
+        assert pane.search_results_authoritative is True
+        entered = asyncio.Event()
+        release = asyncio.Event()
+
+        async def held_search(**_kwargs):
+            entered.set()
+            await release.wait()
+            return _page([3], high_water=4, snapshot_count=1)
+
+        controller.list_reader_items_page.side_effect = held_search
+        try:
+            pane.query_one("#items-search-input", Input).value = "Item 3"
+            await _wait_until(pilot, entered.is_set)
+
+            assert screen._items_search_query == "Item 3"
+            assert [row["item_id"] for row in screen._loaded_items] == [4, 3, 2], (
+                "precondition: the search reload has not committed"
+            )
+            assert pane.search_results_authoritative is False, (
+                "the unfiltered page must not be presented as the search result"
+            )
+            assert [row["item_id"] for row in pane.displayed_items()] == [3]
+        finally:
+            release.set()
+        await _wait_until(pilot, lambda: not screen._items_page_loading)
+
+        assert screen._items_search_results_authoritative is True
+        assert pane.search_results_authoritative is True
+        assert [row["item_id"] for row in pane.displayed_items()] == [3]
+
+
+@pytest.mark.asyncio
+async def test_superseded_presentation_rollback_keeps_a_typed_search_filtering():
+    """TASK-45982: a rollback restores the old rows, not their old authority.
+
+    A refresh is mounting its rows when a term is typed. The term supersedes
+    the refresh, so `_publish_items_rows` rolls back to the committed page,
+    and it used to restore the authority it read before the term existed:
+    the old page came back as the term's result until the debounced reload
+    landed. The debounce is stretched so nothing but the typed term
+    supersedes the refresh.
+    """
+    controller = AsyncMock()
+    controller.list_reader_items_page.return_value = _page(
+        [4, 3, 2], high_water=4, snapshot_count=3
+    )
+
+    async with _open_screen(controller) as (screen, pilot):
+        assert await screen._replace_items_snapshot(reason="initial") is True
+        pane = screen.query_one("#watchlists-items-pane", ArticleListPane)
+        assert pane.search_results_authoritative is True
+        screen._ITEMS_SEARCH_DEBOUNCE_SECONDS = 3600.0
+        real_apply = pane.apply_page_items
+        presenting = asyncio.Event()
+        release = asyncio.Event()
+        applied: list[list[object]] = []
+
+        async def held_apply(items, *, focus_first=False):
+            if not presenting.is_set():
+                presenting.set()
+                await release.wait()
+            await real_apply(items, focus_first=focus_first)
+            applied.append([row["item_id"] for row in items])
+
+        pane.apply_page_items = held_apply
+        controller.list_reader_items_page.return_value = _page(
+            [5, 4, 3, 2], high_water=5, snapshot_count=4
+        )
+        try:
+            screen.post_message(RefreshItemsRequested())
+            await _wait_until(pilot, presenting.is_set)
+            pane.query_one("#items-search-input", Input).value = "Item 3"
+            await _wait_until(pilot, lambda: screen._items_search_query == "Item 3")
+        finally:
+            release.set()
+        await _wait_until(pilot, lambda: len(applied) == 2)
+
+        assert applied == [[5, 4, 3, 2], [4, 3, 2]], (
+            "the refresh mounted, then rolled back"
+        )
+        assert [row["item_id"] for row in screen._loaded_items] == [4, 3, 2]
+        assert pane.search_results_authoritative is False, (
+            "the rollback must not restore the old page's authority over the new term"
+        )
+        assert [row["item_id"] for row in pane.displayed_items()] == [3]
+
+        del screen._ITEMS_SEARCH_DEBOUNCE_SECONDS
+        controller.list_reader_items_page.return_value = _page(
+            [3], high_water=5, snapshot_count=1
+        )
+        screen._request_items_search_reload()
+        await _wait_until(pilot, lambda: not screen._items_page_loading)
+        assert pane.search_results_authoritative is True
+        assert [row["item_id"] for row in pane.displayed_items()] == [3]
 
 
 @pytest.mark.asyncio

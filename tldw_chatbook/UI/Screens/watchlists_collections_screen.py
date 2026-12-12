@@ -11808,6 +11808,15 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
                 prior_rows = self._loaded_items
                 pane: ArticleListPane | None = None
                 prior_authority = self._items_search_results_authoritative
+
+                async def rollback(live_pane: ArticleListPane) -> None:
+                    # The old rows go back, but not authority the screen has
+                    # revoked since: a term typed during the await (TASK-45982).
+                    live_pane.search_results_authoritative = (
+                        prior_authority and self._items_search_results_authoritative
+                    )
+                    await live_pane.apply_page_items(prior_rows, focus_first=False)
+
                 if self._dom_is_live:
                     try:
                         pane = self.query_one("#watchlists-items-pane", ArticleListPane)
@@ -11818,13 +11827,11 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
                         pane = None
                     except asyncio.CancelledError:
                         if pane is not None:
-                            pane.search_results_authoritative = prior_authority
-                            await pane.apply_page_items(prior_rows, focus_first=False)
+                            await rollback(pane)
                         raise
                     except Exception as exc:
                         if pane is not None:
-                            pane.search_results_authoritative = prior_authority
-                            await pane.apply_page_items(prior_rows, focus_first=False)
+                            await rollback(pane)
                         logger.debug(
                             "Failed to present watchlist items (exception_type={}).",
                             type(exc).__name__,
@@ -11834,8 +11841,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
                         return False
                 if not is_current():
                     if pane is not None:
-                        pane.search_results_authoritative = prior_authority
-                        await pane.apply_page_items(prior_rows, focus_first=False)
+                        await rollback(pane)
                     return False
                 commit()
                 return True
@@ -12749,6 +12755,11 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         if not forced:
             self._items_status_filter = incoming
         self._items_search_query = event.search_query
+        if query_changed:
+            # TASK-45982: the parked rows answered the old term. Their
+            # authority would let every pager push below re-assert it, and
+            # the pane would show them unfiltered as the new term's results.
+            self._items_search_results_authoritative = False
         if status_changed:
             self._supersede_items_query_intent()
             # Own group, as in `watch_tree_scope`: an exclusive reload in
