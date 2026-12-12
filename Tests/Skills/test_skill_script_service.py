@@ -869,13 +869,15 @@ async def test_workflow_script_refuses_before_retained_scratch_creation(
     from tldw_chatbook.Agents.automatic_work_runtime import AutomaticWorkContext
 
     # A phase context without private task custody must never regain ordinary script authority.
+    # Since 03a5b2a69b (native bounded planning) the task-scope check reads the workflow's
+    # attempt purpose, so the fake carries an execution attempt (as test_workflow_policy's does).
     context = AutomaticWorkContext(
         None,
         "chain",
         "owner",
         "attempt",
         attempt_kind="workflow_phase",
-        workflow=SimpleNamespace(),
+        workflow=SimpleNamespace(attempt=SimpleNamespace(purpose="execution")),
     )
     service, name = script_service
     output = tmp_path / "must-not-exist"
