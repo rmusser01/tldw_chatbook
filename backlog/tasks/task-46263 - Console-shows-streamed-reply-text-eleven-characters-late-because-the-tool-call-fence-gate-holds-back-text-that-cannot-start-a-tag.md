@@ -28,12 +28,13 @@ The goal is that ordinary text leaves the gate with the chunk that brought it, w
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Ordinary reply text reaches the live transcript from the same stream chunk that delivered it; only trailing white space waits for the next visible character
-- [ ] #2 No part of a tool-call opening tag reaches the live transcript, wherever the tag is split across two or more chunks
-- [ ] #3 Text that only ends like the start of a tool-call tag is held for that ending alone, and is released as soon as the next chunk shows it is not a tag
-- [ ] #4 For every chunking, the text streamed live plus the end-of-stream tail equals the final parser's visible text; what counts as a tool call is unchanged
-- [ ] #5 The gate's scan and copy work per chunk stays bounded by the chunk plus the length of the tag
-- [ ] #6 The time a word of a 20-words-a-second reply waits in the gate is measured before and after the change and recorded in the notes
+- [x] #1 Ordinary reply text reaches the live transcript from the same stream chunk that delivered it; only trailing white space waits for the next visible character
+- [x] #2 No part of a tool-call opening tag reaches the live transcript, wherever the tag is split across two or more chunks
+- [x] #3 Text that only ends like the start of a tool-call tag is held for that ending alone, and is released as soon as the next chunk shows it is not a tag
+- [x] #4 For every chunking, the text streamed live plus the end-of-stream tail equals the final parser's visible text; what counts as a tool call is unchanged
+- [x] #5 The gate's scan and copy work per chunk stays bounded by the chunk plus the length of the tag
+- [x] #6 The time a word of a 20-words-a-second reply waits in the gate is measured before and after the change and recorded in the notes
+- [x] #7 The end-to-end test for a proprietary thinking block attached to a still-empty reply (TASK-34100.5.2.1) still reaches that state with the new gate, and still fails without that task's fix
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -51,3 +52,42 @@ ADR required: no
 ADR path: N/A
 Reason: a local change to when already-visible text is released, under the existing fenced-call protocol; the final parser stays the authority.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+**Summary.** `StreamGate.feed` now holds back only the longest ending of the pending text that is a proper start of the tool-call tag (`FENCE_OPEN`), and nothing when there is none. All other text leaves the gate with the chunk that brought it. The white-space rule, the candidate and confirmation steps, `flush_tail` and `result` are as they were, and `Agents/agent_runtime.py` (the final parser) is not touched.
+
+**Why the protection is unchanged.** A tag split across chunks is, until its last character arrives, a proper start of `FENCE_OPEN` at the very end of the text received so far. The longest such ending contains every shorter one, so holding it holds every possible split tag; the text before it can no longer become part of a tag. Step 1 of the plan found no other reason for the fixed 11 characters: commit d1769c2aab (TASK-33274 CON-03) gives only "delimiter overlap", and no backlog task or test asks for more.
+
+**What changes besides the delay.** Two side effects of the old holdback go away; neither was a protection, and replies longer than 11 characters already behaved this way:
+- A reply shorter than 12 characters reaches the store while the stream is open. Before, it arrived only in `flush_tail`, after the stream ended.
+- When a provider stream raises part-way, the partial reply left in the store ends where the stream did, less trailing white space or a possible tag start. Before, its last 11 characters were missing.
+
+**One existing test depended on the first side effect** (the change was meant to leave every existing test passing unchanged; AC 7 was added for this). `test_the_real_stream_loop_attaches_the_block_before_the_answer_and_survives` in `Tests/Chat/test_console_live_reply_output_proprietary_thinking.py` (TASK-34100.5.2.1) scripted the answer "Hi." and needed the gate to keep it until the stream ended, so that the proprietary thinking block was attached to a reply that was still empty. Unchanged, it fails with the new gate: its first probe sees the answer. TASK-34100.5.2.1 names two ways into that state, an answer of up to 11 characters or a round that only calls tools. The test now uses the second: the scripted server plays a round with reasoning and a native tool call, then the "Hi." answer. Its two probe assertions are unchanged, and a new assertion pins the premise (the steps are model, tool call, tool result, model). Checked both ways: it passes with the old gate and with the new one, and fails on both with the store fix d3b048d85b reverted (`AttributeError: 'ProprietaryThinkingBlock' object has no attribute 'text'`). Swapping the expected order was rejected: `has_live_reply_output` answers from non-empty content before it reads thinking blocks, so the test would then pass without the fix.
+
+**Tests** (`Tests/Agents/test_agent_stream.py`: the 24 existing tests unchanged, 64 new cases).
+- On the unchanged gate 29 of the new cases fail: plain text returned by the feed that received it (AC 1), trailing white space waits alone (AC 1), text before a split tag is out at once (9 of 11 splits; at splits 10 and 11 the old hold happens to be the same), a tag start that is not a tag waits alone for one chunk (11, AC 3), only the part that can still become the tag is held (AC 3), and live text is behind the fed text only by white space and a tag start (6).
+- The other new cases pass on both gates by design. They pin the protection: every cut of the tag into 2, 3 and 4 chunks after six kinds of preceding text lets none of it out of `feed` (AC 2); the live text is at every step the start of the final parser's visible text (AC 4); chunks that end in a tag start do bounded scan and copy work (AC 5).
+- Eight mutants of the new hold are each caught: hold nothing (55 failures), never hold the longest start (29), never hold a single backtick (30), take the shortest matching start (36), hold a start only when it is the whole pending text (46), show the held text as well (72), forget the held text (66), and the old fixed holdback (29, the same cases as on the unchanged gate).
+
+**Measurements** (AC 6; 2026-12-12, 400 words, one every 50 ms, as in the spike).
+- Gate alone on a virtual clock: the first word waited 200 ms before and 0 ms after; every word a median of 100 ms (mean 113) before and 0 ms after. The space after a word still waits for the next word (150 ms before, 50 ms after). Characters behind after a chunk: 11 before, 1 after (that space).
+- Real stream loop (paced fake provider, real gateway, loop and store), three alternating runs each: first word in the store after 234, 234 and 239 ms before, 100, 97 and 101 ms after; every word a median of 105 to 106 ms before, 0.7 to 0.8 ms after (95th percentile 159 to 165 ms before, 1.3 to 1.4 ms after).
+- The time still left on the first chunk is spent before the gate sees it: in one staged run 81.1 ms from the provider's yield to the gate, 0.03 ms in the gate, 0.1 ms from the gate to the store. Later chunks take a median of 0.6 ms to reach the gate. That first-chunk delay is outside this task and was not looked into.
+
+**Verification** (2026-12-12, Windows, private test profile, branch `perf/stream-gate-prefix-holdback`; dev at 3a9adfec6a, then rebased onto 87e7233194, which adds one docs file).
+- `Tests/Agents/test_agent_stream.py`: 88 passed.
+- `Tests/Agents` as a whole (`-n 6`): 185 failed, 4907 passed, 568 errors with the change; on unchanged dev 185 failed in `Tests/Agents` as well (4881 passed and 566 errors in a run that also held four Console files). The failures are this machine's known local families. Thirteen node ids differed between the two runs (11 failed only after, 2 errors only after; 11 failed only before); run alternately on both gates they failed in shifting subsets on both (5 failed and 2 errors, 5 and 2, 2 and 1, 3 and 1), so they are flakes here, not the change.
+- `Tests/Chat/test_console_redirect_stream_cut.py`, `test_console_live_reply_output_proprietary_thinking.py`, `test_kimi_zai_native_tools.py` and `test_qwencloud_native_tools.py`: all pass except `test_qwencloud_partial_call_cancellation_never_executes[responses]` and `[chat_completions]`, which fail the same way on unchanged dev on this machine (`assert not server.stall_timed_out.is_set()`).
+- The six targets CI's light tier selects for this change (`scripts/ci/tier_policy.py::select_changes`): 161 passed.
+- Wider check, 66 test files chosen because they drive or observe the stream (they name the gate, write stream chunks through a real bridge or runtime, speak of first tokens or mid-stream state, or cover the failed-call rollback). With the change 4,869 cases passed and 561 failed or errored, on a machine other sessions were loading. Those 561 were then run on the unchanged gate and again on the changed one: 482 fail on both and 73 pass on both. The other 6 differed (4 failed only with the change, 2 only without); none of the 6 calls `StreamGate.feed` (counted by a scratch pytest plugin: 0 calls each, against 1 to 3 for tests that do stream), so the change cannot reach them. Over three runs on each gate their results kept changing: two failed every time on the unchanged gate, three changed on both, and one (a Personas screen focus assertion) passed every time on the unchanged gate and failed 2 of its 4 runs with the change. So no failure in this set comes from the change. Of the 482, 275 are `RecoveryRequired: raw_source_selection_changed`, 56 are test doubles that lack an attribute or argument the product now uses, and 20 are a `GoalBindingRef` validation error; each count is the same on both gates.
+- Ruff gate (`python Tests/lint/ruff_gate.py`, ruff 0.16.6) exits 0; `ruff check tldw_chatbook --select F` and `ruff format --check` on the three changed Python files pass.
+- `scripts/preflight.sh`: 12 of 13 checks pass. "Canvas Mermaid generated assets" fails here because it wants Python 3.12.11 and this machine has 3.12.10; it does not involve this change.
+
+**Not verified.** No Linux run and no full suite: the rest of the suite is left to CI. The 482 tests that fail on both gates here could not show a difference either way. The app was not launched; the gate has no UI of its own and the real stream loop was driven in tests and in the timing probe.
+
+**Left as they are** (comments this change makes stale; the tests still pass): `Tests/Chat/test_kimi_zai_native_tools.py:38` and `Tests/Chat/test_qwencloud_native_tools.py:31` say the gate keeps a fence-sized suffix, and pad their checkpoint text for it; `Tests/Chat/test_console_project_instruction_traces.py:843` says the gate holds back a short tail of a failed attempt's partial reply (its `startswith` assertion still holds).
+
+**Files.** `tldw_chatbook/Agents/agent_stream.py` (the only product file), `Tests/Agents/test_agent_stream.py`, `Tests/Chat/test_console_live_reply_output_proprietary_thinking.py`, this task file. No User Guide page describes the holdback, so none changed. No ADR.
+<!-- SECTION:NOTES:END -->
