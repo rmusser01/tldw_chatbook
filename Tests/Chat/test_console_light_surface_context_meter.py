@@ -1630,7 +1630,12 @@ def test_before_any_full_send_the_meter_never_counts_part_of_the_light_set(tmp_p
     without ask_user where the send's, all or nothing, did not. An over-count
     there can hold a first message that fits. The shared inputs now carry the
     light set as config composes it, so with ask_user on (the default) the
-    meter's rung needs room for ask_user too, exactly as the send's does."""
+    meter's rung needs room for ask_user too, exactly as the send's does.
+
+    Review round r1 (G22-CR1-1): the config-composed ask_user sizes only the
+    rung. The full path reads no kill switch, and a kill-switched send
+    composes no ask_user, so the ordinary estimate keeps the shared
+    registry's own tools, as on dev."""
     assert save_setting_to_cli_config("tools", "full_agent_tools_enabled", True)
     bridge, _gateway, session, _assistant = _production_bridge(tmp_path, [])
 
@@ -1640,7 +1645,7 @@ def test_before_any_full_send_the_meter_never_counts_part_of_the_light_set(tmp_p
     # Fenced, the light set with ask_user (780 tokens) is larger than compact
     # discovery, so where compact stops fitting nothing does.
     assert counted == set(), sorted(counted)
-    assert "ask_user" in _row_names(_shared_fenced_rows(bridge, session.id, 1))
+    assert "ask_user" not in _row_names(_shared_fenced_rows(bridge, session.id, 1))
 
 
 def test_the_meter_rebuilds_the_rung_prompt_from_the_current_session_prompt(
@@ -1705,3 +1710,30 @@ def test_the_meter_rebuilds_the_rung_prompt_from_the_current_session_prompt(
     assert all(name in compact_system for name in _SCRATCH_TOOLS), compact_system[-600:]
     for name in _SCRATCH_TOOLS:
         assert name not in str(rows[0]["content"]), (name, rows[0]["content"][-600:])
+
+
+def test_before_any_full_send_the_kill_switch_estimate_counts_no_ask_user(tmp_path):
+    """Review round r1 (G22-CR1-1): before the first full send since the app
+    started, the meter plans over the shared registry, and composes the
+    light set from config only to size the light rung. With the MCP hub's
+    kill switch engaged the send composes no local tools, so it carries no
+    ``ask_user``; the ordinary estimate must not count it either (the full
+    path reads no kill switch). On a roomy window the meter counts no tool
+    that kill-switched send does not carry. (It counts fewer: before any full
+    send the shared registry lacks the send's runtime and MCP tools, ADR-104's
+    qualified estimate until dispatch.)"""
+    assert save_setting_to_cli_config("tools", "full_agent_tools_enabled", True)
+    bridge, gateway, session, assistant = _production_bridge(tmp_path, [["hi"]])
+    bridge._tool_kill_switch = lambda: True
+    roomy = _openai(ContextWindowResolution(1_047_576, "model catalog", True))
+
+    counted = _preflight_tools(bridge, roomy, session_id=session.id)
+    # The kill-switched send: no local tools provider and no MCP provider.
+    _send(bridge, session, assistant, roomy, local_provider=None, mcp_provider=None)
+    sent = gateway.tools_seen[-1] or []
+
+    assert "ask_user" not in _row_names(counted), sorted(_row_names(counted))
+    assert "ask_user" not in _row_names(sent), sorted(_row_names(sent))
+    assert _row_names(counted) <= _row_names(sent), (
+        sorted(_row_names(counted) - _row_names(sent))
+    )
