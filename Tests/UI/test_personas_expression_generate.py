@@ -3024,7 +3024,11 @@ async def test_idle_pack_cancel_discards_candidate_and_widget_staging(
     candidate = screen._visual_identity_authoring.candidate
 
     browser.query_one("#personas-visual-identity-cancel", Button).press()
-    await asyncio.sleep(0.05)
+    # The press is a queued message; a fixed 0.05 s pause lost to it under
+    # CI load (nightly 48959954247), so wait for the cancel itself.
+    async with asyncio.timeout(5):
+        while not candidate._cancelled:
+            await asyncio.sleep(0.01)
     await app.workers.wait_for_complete()
 
     assert candidate._cancelled
@@ -3775,7 +3779,11 @@ async def test_generate_all_restores_missing_canonical_asset_and_direction(
     assert any(asset.asset_id < 0 for asset in browser.pack.assets)
 
     browser.query_one("#personas-visual-identity-cancel", Button).press()
-    await asyncio.sleep(0.05)
+    # The press is a queued message; a fixed 0.05 s pause lost to it under
+    # CI load (nightly 48959954247), so wait for the cancel itself.
+    async with asyncio.timeout(5):
+        while not candidate._cancelled:
+            await asyncio.sleep(0.01)
     await app.workers.wait_for_complete()
 
     assert candidate._cancelled

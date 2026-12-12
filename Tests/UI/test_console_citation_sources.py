@@ -1159,6 +1159,9 @@ async def test_zero_only_count_cache_does_not_refresh_unchanged_transcript() -> 
         set_generation_card_specs=Mock(),
         set_video_card_specs=Mock(),
         refresh_messages=AsyncMock(),
+        # query_one answers every selector with this double, including the
+        # status chips' held-slot count (TASK-41307, 6b35171de6).
+        sync_held_slots=Mock(),
     )
     screen.query_one = Mock(return_value=transcript)
     screen._console_transcript_region_or_none = lambda: None
