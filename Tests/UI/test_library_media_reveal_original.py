@@ -663,36 +663,94 @@ async def test_a_probe_that_raises_never_fails_the_detail_load(monkeypatch, tmp_
 async def test_a_reopen_joins_the_probe_that_still_hangs(monkeypatch, tmp_path):
     """N-1 (fix round 2): opening the same item again while its first probe
     still hangs waits on that probe -- one thread, not one per open -- and
-    neither wait touches the shared default executor."""
+    neither wait touches the shared default executor.
+
+    R2-2 (fix round 3): the open that joins with a long wait receives that
+    probe's result once it is released, and the finished probe leaves the
+    registry -- it is a set of probes in flight, not a cache of answers.
+    """
+    import asyncio
+
+    from tldw_chatbook.Library.library_media_viewer_state import (
+        MEDIA_ORIGINAL_REVEAL_PATH_KEY,
+        media_original_file_candidates,
+    )
     from tldw_chatbook.UI.Library_Modules import library_media_controller as module
     from tldw_chatbook.Utils import file_manager_reveal
 
-    monkeypatch.setattr(module, "_MEDIA_ORIGINAL_PROBE_TIMEOUT_S", 0.05)
+    original = tmp_path / "paper.pdf"
     release = threading.Event()
     probe_threads: list[threading.Thread] = []
 
     def hung(_candidates):
         probe_threads.append(threading.current_thread())
         release.wait(60)
-        return ""
+        return str(original)
 
     monkeypatch.setattr(file_manager_reveal, "existing_regular_file", hung)
-    detail = {"id": 1, "url": f"file://{tmp_path / 'paper.pdf'}"}
+    monkeypatch.setattr(
+        file_manager_reveal, "file_manager_reveal_label", lambda: "Show in folder"
+    )
+    detail = {"id": 1, "url": f"file://{original}"}
+    key = media_original_file_candidates(detail["url"])
+    annotate = module.LibraryMediaController._annotate_library_media_original_file
     fake, _toasts, _workers = _stand_in()
     try:
-        for _ in range(2):
-            result = await module.LibraryMediaController._annotate_library_media_original_file(
-                fake, detail
-            )
-            assert result is detail
+        monkeypatch.setattr(module, "_MEDIA_ORIGINAL_PROBE_TIMEOUT_S", 0.05)
+        assert await annotate(fake, detail) is detail
+        monkeypatch.setattr(module, "_MEDIA_ORIGINAL_PROBE_TIMEOUT_S", 10.0)
+        joined = asyncio.ensure_future(annotate(fake, detail))
+        for _ in range(3):
+            await asyncio.sleep(0)
+        assert not joined.done()
+        release.set()
+        result = await asyncio.wait_for(joined, 15)
     finally:
         release.set()
         for thread in probe_threads:
             thread.join(5)
 
+    assert result.get(MEDIA_ORIGINAL_REVEAL_PATH_KEY) == str(original), result
     assert [(t.name, t.daemon) for t in probe_threads] == [
         ("library-original-probe", True)
     ], probe_threads
+    assert key not in module._PENDING_ORIGINAL_PROBES
+
+
+async def test_a_probe_thread_that_cannot_start_leaves_no_entry(monkeypatch, tmp_path):
+    """R2-1 (fix round 3): when the process cannot start a thread, the entry
+    is dropped, a waiter that already joined it is failed (not left on a
+    future no thread will ever resolve), and the error reaches the caller --
+    whose open falls back to no button. A left entry would make every later
+    open of that source join it and wait out the full bound."""
+    from tldw_chatbook.UI.Library_Modules import library_media_controller as module
+
+    candidates = (str(tmp_path / "paper.pdf"),)
+    joined: list = []
+
+    class NoThread(threading.Thread):
+        def start(self):
+            joined.append(module._PENDING_ORIGINAL_PROBES.get(candidates))
+            raise RuntimeError("can't start new thread")
+
+    # m-10: the module's own ``threading`` name, never the global class.
+    monkeypatch.setattr(module, "threading", SimpleNamespace(Thread=NoThread))
+
+    with pytest.raises(RuntimeError, match="can't start new thread"):
+        module._probe_original_file(candidates, lambda: ("", ""))
+
+    assert candidates not in module._PENDING_ORIGINAL_PROBES
+    assert joined and joined[0] is not None
+    assert isinstance(joined[0].exception(timeout=0), RuntimeError)
+    detail = {"id": 1, "url": f"file://{candidates[0]}"}
+    fake, _toasts, _workers = _stand_in()
+    assert (
+        await module.LibraryMediaController._annotate_library_media_original_file(
+            fake, detail
+        )
+        is detail
+    )
+    assert candidates not in module._PENDING_ORIGINAL_PROBES
 
 
 def _local_files_stand_in(target: Path):

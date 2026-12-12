@@ -872,7 +872,16 @@ def _probe_original_file(
             with _PENDING_ORIGINAL_PROBES_LOCK:
                 _PENDING_ORIGINAL_PROBES.pop(candidates, None)
 
-    threading.Thread(target=run, name="library-original-probe", daemon=True).start()
+    thread = threading.Thread(target=run, name="library-original-probe", daemon=True)
+    try:
+        thread.start()
+    except Exception as exc:
+        # Fix round 3 (R2-1): no thread ("can't start new thread"). A left
+        # entry would make every later open join a probe that never ends.
+        with _PENDING_ORIGINAL_PROBES_LOCK:
+            _PENDING_ORIGINAL_PROBES.pop(candidates, None)
+        future.set_exception(exc)
+        raise
     return future
 
 
