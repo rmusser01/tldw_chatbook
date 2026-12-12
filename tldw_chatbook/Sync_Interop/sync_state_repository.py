@@ -2581,6 +2581,7 @@ class SyncStateRepository(BaseDB):
             "research_workspace_chat_v1",
             "research_workspace_chat_details_v2",
             "research_workspace_studio_v1",
+            "research_workspace_studio_files_v2",
         ):
             raise ValueError("Unsupported library product selection")
         path = "$." + feature

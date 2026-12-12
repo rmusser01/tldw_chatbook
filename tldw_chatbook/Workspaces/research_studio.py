@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 from dataclasses import dataclass
+from io import BytesIO
 import json
 import sqlite3
 from typing import TypedDict, Unpack
@@ -14,9 +15,13 @@ from tldw_chatbook.Sync_Interop.research_studio_contract import (
     encoded,
     validate_artifact,
 )
+from tldw_chatbook.Sync_Interop.research_studio_files import describe_file, verify_file
 
 from .models import DEFAULT_WORKSPACE_ID, WorkspaceAuthority
 from .registry_service import LocalWorkspaceRegistryService
+
+# WorkspaceDB v15. Keep every row below detached recovery's SQLite length limit.
+_PART_BYTES = 512 * 1024
 
 
 @dataclass(frozen=True, slots=True)
@@ -37,6 +42,7 @@ class StudioArtifact:
     summary: str | None
     metadata: dict
     data: dict
+    file: dict | None = None
 
 
 class _Edits(TypedDict, total=False):
@@ -48,6 +54,8 @@ class _Edits(TypedDict, total=False):
     summary: str | None
     metadata: dict
     data: dict
+    file_name: str
+    file_bytes: bytes
 
 
 def _snapshot(row: sqlite3.Row) -> StudioArtifact:
@@ -97,6 +105,64 @@ def _payload(conn: sqlite3.Connection, workspace_id: str, artifact: dict) -> str
     return encoded(artifact).decode()
 
 
+def _mark_file(conn: sqlite3.Connection, uid: str) -> None:
+    """Keep file identity even when a review or removal has no local snapshot."""
+    conn.execute(
+        "INSERT INTO research_studio_file_ids(uid) VALUES(?) ON CONFLICT DO NOTHING",
+        (uid,),
+    )
+
+
+def _file_bytes(conn: sqlite3.Connection, uid: str, artifact: dict) -> bytes:
+    """Resolve only this output's exact original, including an immutable pending version."""
+    descriptor = artifact.get("file")
+    if not descriptor:
+        raise ValueError("Studio output has no file")
+    parts = conn.execute(
+        """SELECT position,body FROM research_studio_file_bytes
+           WHERE uid=? AND sha256=? ORDER BY position""",
+        (uid, descriptor["sha256"]),
+    )
+    with BytesIO() as buffer:
+        for index, (position, body) in enumerate(parts):
+            remaining = descriptor["size_bytes"] - buffer.tell()
+            if index != position or len(body) != min(_PART_BYTES, remaining):
+                raise ValueError("Studio file is incomplete")
+            buffer.write(body)
+        data = buffer.getvalue()
+    verify_file(artifact["artifact_type"], descriptor, data)
+    return data
+
+
+def _store_file(conn: sqlite3.Connection, uid: str, digest: str, data: bytes) -> None:
+    """Install a verified original in bounded parts under its own output identity."""
+    _mark_file(conn, uid)
+    conn.execute(
+        "DELETE FROM research_studio_file_bytes WHERE uid=? AND sha256=?",
+        (uid, digest),
+    )
+    view = memoryview(data)
+    conn.executemany(
+        "INSERT INTO research_studio_file_bytes(uid,sha256,position,body) VALUES(?,?,?,?)",
+        (
+            (uid, digest, index, view[start : start + _PART_BYTES])
+            for index, start in enumerate(range(0, len(view), _PART_BYTES))
+        ),
+    )
+
+
+def _prune_files(conn: sqlite3.Connection, uid: str) -> None:
+    """Retain at most the current original and the exact staged upload."""
+    conn.execute(
+        """DELETE FROM research_studio_file_bytes WHERE uid=?
+           AND sha256 IS NOT (SELECT json_extract(artifact_json,'$.file.sha256')
+                              FROM research_studio_artifacts WHERE uid=?)
+           AND sha256 IS NOT (SELECT json_extract(pending_json,'$.artifact.file.sha256')
+                              FROM studio_sync_state WHERE uid=?)""",
+        (uid, uid, uid),
+    )
+
+
 def _write(
     conn: sqlite3.Connection,
     workspace_id: str,
@@ -104,11 +170,13 @@ def _write(
     artifact: dict | None,
     now: str,
     previous: sqlite3.Row | None,
+    *,
+    file_bytes: bytes | None = None,
 ) -> sqlite3.Row:
     """Write a new version or retain a content-free tombstone under both identities."""
     payload = None if artifact is None else _payload(conn, workspace_id, artifact)
     if previous is None:
-        return conn.execute(
+        row = conn.execute(
             """INSERT INTO research_studio_artifacts
                (id,uid,workspace_id,artifact_type,artifact_json,version,created_at,updated_at)
                VALUES(?,?,?,?,?,1,?,?) RETURNING *""",
@@ -122,14 +190,23 @@ def _write(
                 now,
             ),
         ).fetchone()
-    row = conn.execute(
-        """UPDATE research_studio_artifacts
-           SET artifact_json=?,version=version+1,updated_at=?
-           WHERE workspace_id=? AND uid=? AND id=? AND version=? RETURNING *""",
-        (payload, now, workspace_id, uid, previous["id"], previous["version"]),
-    ).fetchone()
-    if row is None:
-        raise ValueError("Studio artifact changed")
+    else:
+        row = conn.execute(
+            """UPDATE research_studio_artifacts
+               SET artifact_json=?,version=version+1,updated_at=?
+               WHERE workspace_id=? AND uid=? AND id=? AND version=? RETURNING *""",
+            (payload, now, workspace_id, uid, previous["id"], previous["version"]),
+        ).fetchone()
+        if row is None:
+            raise ValueError("Studio artifact changed")
+    if artifact and "file" in artifact:
+        if file_bytes is None:
+            # Metadata-only edits still require an intact original.
+            _file_bytes(conn, uid, artifact)
+        else:
+            _store_file(conn, uid, artifact["file"]["sha256"], file_bytes)
+    if previous and (artifact is None or file_bytes is not None):
+        _prune_files(conn, uid)
     return row
 
 
@@ -174,13 +251,15 @@ class ResearchStudioStore:
         *,
         artifact_type: str,
         title: str,
-        content: str,
+        content: str = "",
         content_type: str = "text/markdown",
         source_ids: tuple[str, ...] | list[str] = (),
         preview_text: str | None = None,
         summary: str | None = None,
         metadata: dict | None = None,
         data: dict | None = None,
+        file_name: str | None = None,
+        file_bytes: bytes | None = None,
     ) -> StudioArtifact:
         """Save a completed snapshot under fresh native and portable identities."""
         artifact = dict(
@@ -194,6 +273,10 @@ class ResearchStudioStore:
             metadata={} if metadata is None else metadata,
             data={} if data is None else data,
         )
+        if file_name is not None or file_bytes is not None:
+            if file_name is None or file_bytes is None:
+                raise ValueError("Provide a Studio file name and bytes together")
+            artifact["file"] = describe_file(artifact_type, file_name, file_bytes)
         with self._workspace(workspace_id, write=True) as conn:
             row = _write(
                 conn,
@@ -202,6 +285,7 @@ class ResearchStudioStore:
                 artifact,
                 self.registry._now_factory(),
                 None,
+                file_bytes=file_bytes,
             )
             return _snapshot(row)
 
@@ -210,6 +294,21 @@ class ResearchStudioStore:
         with self._workspace(workspace_id) as conn:
             row = _live(conn, workspace_id, artifact_id)
             return _snapshot(row) if row else None
+
+    def read_file(
+        self, workspace_id: str, artifact_id: str, *, expected_version: int
+    ) -> bytes:
+        """Read a verified original from the selected live workspace revision."""
+        with self._workspace(workspace_id) as conn:
+            row = _live(conn, workspace_id, artifact_id)
+            if (
+                type(expected_version) is not int
+                or not row
+                or row["version"] != expected_version
+            ):
+                raise ValueError("Studio artifact changed or was removed")
+            artifact = validate_artifact(json.loads(row["artifact_json"]))
+            return _file_bytes(conn, row["uid"], artifact)
 
     def list(
         self,
@@ -256,8 +355,18 @@ class ResearchStudioStore:
             ):
                 raise ValueError("Studio artifact changed or was removed")
             artifact = None
+            file_bytes = None
             if changes is not None:
                 artifact = json.loads(row["artifact_json"])
+                if "file_name" in changes or "file_bytes" in changes:
+                    name = changes.pop("file_name", None)
+                    file_bytes = changes.pop("file_bytes", None)
+                    descriptor = describe_file(
+                        artifact["artifact_type"], name, file_bytes
+                    )
+                    if artifact["content_type"] == artifact["file"]["mime_type"]:
+                        artifact["content_type"] = descriptor["mime_type"]
+                    artifact["file"] = descriptor
                 artifact.update(changes)
             return _write(
                 conn,
@@ -266,6 +375,7 @@ class ResearchStudioStore:
                 artifact,
                 self.registry._now_factory(),
                 row,
+                file_bytes=file_bytes,
             )
 
     def update(

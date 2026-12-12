@@ -87,3 +87,21 @@ The migration guard now verifies the actual v98 and v99 Research Chat script dis
 * Reviewed the diagnostic changes against the previous inventory and its earlier base. The new Studio warning records the exception class alone. The Notes, Console and manual sync warnings use fixed messages or exception types. Prompt warnings moved with their existing identifiers. The private kept-copy writer moved into the reservation helper. The existing attachment path candidate retains its legacy unreviewed classification.
 * Reviewed post-await UI access in the editor, pane and workspace refresh workers. The modal and selection checks prevent publishing to a stale workspace. Settings button labels and review subjects come from fixed product strings. Attachment notifications escape filesystem paths.
 * The earlier personal collection writers now use canonical millisecond UTC timestamps for new records. Validation still reads existing timestamps. The generated stylesheet uses the same fill dimension through the design token.
+
+## Research Studio files
+
+ADR required: yes
+ADR path: backlog/decisions/384-research-studio-files.md
+Reason: Separately enroll original file transfer and commit a verified copy with the Studio revision.
+
+1. Prove bounded manifests and native reads for audio, video, slides and images. Verify owner and source mapping with targeted fixtures.
+2. Exercise conditional transfer, consent, retries, removal and detached recovery in each product.
+3. Use an authenticated disposable home and compare both native readers after edits and offline reopen. Run the affected repository checks.
+
+### Studio file verification
+
+[ADR-384](../../../backlog/decisions/384-research-studio-files.md) and the [paired file test](../../../Tests/Sync_Interop/test_research_studio_files_live.py) cover the separate selection. A disposable authenticated SQLite home and Chatbook began with four outputs each and different source and Media IDs. Text-only sync and file enablement left the two libraries separate. The first file exchange brought each to eight, including a WAV crossing a chunk boundary, a short MP4, a JSON deck and a PNG. Replacing each original from the opposite product preserved the bytes in both readers. A repeat left the versions unchanged. Removing one item from each side left the same six outputs after Chatbook reopened offline.
+
+The server verification used both the authenticated native file endpoint and the original specialist stores. It registered a local WAV in generated audio storage, saved a versioned presentation and persisted the clip and image through the workspace output writer. No external generation services ran. The web client's native hydration and serialization functions reproduced the six remaining types and file hashes. This exposed the native job status `complete` in rows without body text or a completion timestamp. Regression tests now cover both video and images.
+
+Chatbook checks exercised separate consent, revoked grants, interruption, stale revisions, independent edits, corruption, failed part writes, detached recovery and exclusive local export. The server checks exercised SQLite and PostgreSQL owner isolation, expired staging, conditional receipt rollback, identifier reuse and the web client's authenticated file handling. Scope checks now compare all three parent and device selections in the same fresh profile read at each transfer boundary.

@@ -79,3 +79,23 @@ def test_restored_optional_catalogs_support_directional_edges_and_prompt_filteri
             "a",
         )
         assert "idx_local_prompt_collections_deleted_name" in filtered
+
+
+def test_studio_file_version_reads_use_the_ordered_primary_key(tmp_path):
+    with (
+        closing(WorkspaceDB(tmp_path / "workspace.sqlite")) as db,
+        db.connection() as conn,
+    ):
+        plan = _plan(
+            conn,
+            "SELECT position,body FROM research_studio_file_bytes WHERE uid=? AND sha256=? ORDER BY position",
+            "a",
+            "b",
+        )
+        assert "TEMP B-TREE" not in plan
+        assert "SEARCH research_studio_file_bytes" in plan
+        assert "uid=? AND sha256=?" in plan
+        identity = _plan(
+            conn, "SELECT 1 FROM research_studio_file_ids WHERE uid=?", "a"
+        )
+        assert "SEARCH research_studio_file_ids" in identity and "uid=?" in identity

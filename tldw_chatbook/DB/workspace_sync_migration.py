@@ -36,6 +36,14 @@ def research_studio_migration() -> tuple[str, ...]:
     )
 
 
+def research_studio_files_migration() -> tuple[str, ...]:
+    """Read the private Studio file identity and original-byte declarations."""
+    return _migration(
+        Path(__file__).with_name("migrations")
+        / "workspaces_v14_to_v15_research_studio_files.sql"
+    )
+
+
 def _migration(sql: Path) -> tuple[str, ...]:
     return tuple(
         part.strip().removesuffix(";")

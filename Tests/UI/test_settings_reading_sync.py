@@ -124,6 +124,11 @@ async def test_settings_overview_button_cancel_and_confirm(request):
             "Compare workspace conversation versions",
         ),
         (
+            "capture_research_studio_files", "#settings-research-studio-files", "#settings-research-studio-files-review",
+            "Enable Research Studio files", ("audio", "video", "presentations", "images", "workspaces you own and share"),
+            "Compare Studio artifact versions",
+        ),
+        (
             "capture_research_studio",
             "#settings-research-studio",
             "#settings-research-studio-review",

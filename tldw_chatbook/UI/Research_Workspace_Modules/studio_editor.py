@@ -22,10 +22,19 @@ from ...Research_Workspace.studio_drafts import (
     DraftUnavailable,
     generate_studio_draft,
 )
+from ...Research_Workspace.studio_files import (
+    FILE_LABELS,
+    FORMATS,
+    read_import,
+    save_copy,
+)
 from ...Utils.input_validation import strict_json_loads
 from ...Widgets.confirmation_dialog import ConfirmationDialog
 from ...Widgets.modal_dismissal import SafeModalDismissMixin
 from ...Workspaces.research_studio import ResearchStudioStore, StudioArtifact
+
+
+OUTPUT_LABELS = {**FILE_LABELS, **KIND_LABELS}
 
 
 class StudioEditor(SafeModalDismissMixin, ModalScreen[str | None]):
@@ -70,7 +79,7 @@ class StudioEditor(SafeModalDismissMixin, ModalScreen[str | None]):
             with VerticalScroll(id="research-studio-fields"):
                 with Horizontal(classes="h-1"):
                     yield Select(
-                        [(label, kind) for kind, label in KIND_LABELS.items()],
+                        [(label, kind) for kind, label in OUTPUT_LABELS.items()],
                         value=saved.artifact_type if saved else "summary",
                         allow_blank=False,
                         disabled=bool(saved),
@@ -94,6 +103,28 @@ class StudioEditor(SafeModalDismissMixin, ModalScreen[str | None]):
                     classes="form-input",
                     max_length=1024,
                 )
+                with Vertical(id="research-studio-file", classes="h-auto"):
+                    yield Static("", id="research-studio-format", markup=False)
+                    if saved and saved.file:
+                        yield Static(
+                            f"{saved.file['display_name']} · {saved.file['size_bytes']:,} bytes",
+                            markup=False,
+                        )
+                        yield Input(
+                            placeholder="Folder for a copy (absolute path)",
+                            id="research-studio-folder",
+                            classes="form-input",
+                        )
+                        yield Button(
+                            "Save a copy", id="research-studio-export", compact=True
+                        )
+                    yield Input(
+                        placeholder="Replacement file path (optional)"
+                        if saved
+                        else "Original file path (absolute)",
+                        id="research-studio-import",
+                        classes="form-input",
+                    )
                 yield TextArea(
                     content,
                     placeholder="Type or paste text here",
@@ -116,6 +147,62 @@ class StudioEditor(SafeModalDismissMixin, ModalScreen[str | None]):
 
     def on_mount(self) -> None:
         self.query_one("#research-studio-study").display = bool(self._initial[2])
+        self._show_format()
+
+    @on(Select.Changed, "#research-studio-kind")
+    def _show_format(self) -> None:
+        kind = str(self.query_one("#research-studio-kind", Select).value)
+        extended = kind in FILE_LABELS
+        self.query_one("#research-studio-file").display = extended
+        self.query_one("#research-studio-sources").display = (
+            bool(self._saved) or not extended
+        )
+        if extended:
+            self.query_one("#research-studio-format", Static).update(
+                f"{FORMATS[kind]} · up to 128 MiB"
+            )
+        if not self._saved:
+            self.query_one("#research-studio-generate").display = (
+                not extended and not self._source_ids
+            )
+        self.query_one("#research-studio-content", TextArea).placeholder = (
+            "Optional description or transcript"
+            if extended
+            else "Type or paste text here"
+        )
+
+    @on(Button.Pressed, "#research-studio-export")
+    def export(self) -> None:
+        if self._busy or not self._saved or not self._saved.file or not self._current():
+            return
+        folder = self.query_one("#research-studio-folder", Input).value
+        if not folder.strip():
+            self._set_busy(False, "Enter a destination folder for the saved file.")
+            return
+        self._set_busy(True, "Saving a copy…")
+        self._export(folder, self._saved)
+
+    @work(group="studio-export", exclusive=True)
+    async def _export(self, folder: str, saved: StudioArtifact) -> None:
+        if not self._current() or not saved.file:
+            return
+        try:
+            data = await asyncio.to_thread(
+                self._store.read_file,
+                self._capture.ref.workspace_id,
+                saved.id,
+                expected_version=saved.version,
+            )
+            if not self._current():
+                return
+            await asyncio.to_thread(save_copy, folder, saved.file["display_name"], data)
+            message = "Saved a copy in the selected folder."
+        except FileExistsError:
+            message = "File already exists. Choose another folder."
+        except (ValueError, OSError, sqlite3.Error, RuntimeError):
+            message = "Check the folder and reopen the latest Studio version."
+        if self._current():
+            self._set_busy(False, message)
 
     def _sources(self) -> str:
         if not self._source_ids:
@@ -208,7 +295,18 @@ class StudioEditor(SafeModalDismissMixin, ModalScreen[str | None]):
         if self._busy or not self._current():
             return
         title, content, data_text = self._fields()
-        if not title.strip() or not content.strip():
+        kind = str(self.query_one("#research-studio-kind", Select).value)
+        path = (
+            self.query_one("#research-studio-import", Input).value
+            if kind in FILE_LABELS
+            else ""
+        )
+        if kind in FILE_LABELS and (
+            not title.strip() or (not path.strip() and not self._saved)
+        ):
+            self._set_busy(False, "Enter a title and an original file path.")
+            return
+        if not title.strip() or (kind not in FILE_LABELS and not content.strip()):
             self._set_busy(False, "Enter a title and output text to save.")
             return
         try:
@@ -231,7 +329,7 @@ class StudioEditor(SafeModalDismissMixin, ModalScreen[str | None]):
                 metadata=self._metadata,
             )
         self._set_busy(True, "Saving…")
-        self._write(edits)
+        self._write(edits, path)
 
     def _same_sources(self, data: dict) -> bool:
         """Preserve associations when the question text or answers change."""
@@ -272,11 +370,15 @@ class StudioEditor(SafeModalDismissMixin, ModalScreen[str | None]):
         )
 
     @work(group="studio-write", exclusive=True)
-    async def _write(self, edits: dict[str, Any] | None) -> None:
+    async def _write(self, edits: dict[str, Any] | None, path: str = "") -> None:
         if not self._current():
             return
         workspace_id = self._capture.ref.workspace_id
         try:
+            if edits and path:
+                edits.update(await asyncio.to_thread(read_import, path))
+                if not self._current():
+                    return
             if self._saved:
                 method = self._store.delete if edits is None else self._store.update
                 result = await asyncio.to_thread(
@@ -296,7 +398,9 @@ class StudioEditor(SafeModalDismissMixin, ModalScreen[str | None]):
             if self._current():
                 self._set_busy(
                     False,
-                    "Could not save changes. Check the content and linked sources, "
+                    "Check the file path, format, size and current Studio version."
+                    if path
+                    else "Could not save changes. Check the content and linked sources, "
                     "or copy your edits and reopen the latest version.",
                 )
             return
@@ -309,7 +413,10 @@ class StudioEditor(SafeModalDismissMixin, ModalScreen[str | None]):
     async def _perform_safe_cancel(self, *, source: str) -> None:
         if self._busy:
             return
-        if self._fields() == self._initial:
+        if (
+            self._fields() == self._initial
+            and not self.query_one("#research-studio-import", Input).value
+        ):
             self.dismiss_safe_once(None)
             return
         self.app.push_screen(

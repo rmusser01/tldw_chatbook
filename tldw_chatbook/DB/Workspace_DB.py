@@ -27,7 +27,7 @@ class WorkspaceDB(SQLiteStoreKernel, BaseDB):
     paint, cProfile in task-2902's notes).
     """
 
-    _CURRENT_SCHEMA_VERSION = 14
+    _CURRENT_SCHEMA_VERSION = 15
     _MIGRATE_V8_TO_V9_STATEMENTS = (
         "CREATE TABLE workspace_binding_authority (binding_id TEXT PRIMARY KEY, revision INTEGER NOT NULL CHECK (typeof(revision) = 'integer' AND revision > 0))",
         'CREATE TRIGGER workspace_binding_authority_insert AFTER INSERT ON workspace_runtime_bindings BEGIN INSERT INTO workspace_binding_authority(binding_id,revision) VALUES(NEW.binding_id,1) ON CONFLICT(binding_id) DO UPDATE SET revision=revision+1; END',
@@ -635,6 +635,8 @@ COMMIT;
                 self._migrate_v12_to_v13()
             if version < 14 and self._CURRENT_SCHEMA_VERSION >= 14:
                 self._migrate_v13_to_v14()
+            if version < 15 and self._CURRENT_SCHEMA_VERSION >= 15:
+                self._migrate_v14_to_v15()
             return
 
         # Reserve every existing non-archived name up front (stripped, casefolded)
@@ -708,6 +710,8 @@ COMMIT;
             self._migrate_v12_to_v13()
         if version < 14 and self._CURRENT_SCHEMA_VERSION >= 14:
             self._migrate_v13_to_v14()
+        if version < 15 and self._CURRENT_SCHEMA_VERSION >= 15:
+            self._migrate_v14_to_v15()
 
     def _migrate_v2_to_v3(self) -> None:
         """Add durable Research source-operation intent and stage receipts."""
@@ -852,6 +856,18 @@ COMMIT;
                 == 13
             ):
                 for statement in research_studio_migration():
+                    conn.execute(statement)
+
+    def _migrate_v14_to_v15(self) -> None:
+        """Separate Studio originals from their paginated metadata."""
+        from .workspace_sync_migration import research_studio_files_migration
+
+        with self.transaction(immediate=True) as conn:
+            if (
+                conn.execute("SELECT MAX(version) FROM schema_version").fetchone()[0]
+                == 14
+            ):
+                for statement in research_studio_files_migration():
                     conn.execute(statement)
 
     def get_schema_version(self) -> int:

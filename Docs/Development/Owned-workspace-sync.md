@@ -51,6 +51,23 @@ The home must advertise `research_workspace_studio_v1`. The exchange checks work
 
 [Studio decision](../../backlog/decisions/383-research-studio-snapshot-sync.md) · [Paired test](../../Tests/Sync_Interop/test_research_studio_live.py)
 
+## Research Studio files
+
+On a home advertising `research_workspace_studio_files_v2`, enable **Research Studio artifacts…** first. Then choose **Settings → Overview → Research Studio files…** in Default. Enabling only records consent. The next Studio sync exchanges text and files together in owned workspaces, including those you share. Enable each device separately. File removal follows Studio removal. When both devices edit an output, **Review Studio file changes…** shows the versions including file names, sizes and digests. Choose a version and sync again.
+
+| Output | Supported originals |
+| --- | --- |
+| Audio overview | WAV, MP3, AAC, M4A, FLAC, Ogg, Opus |
+| Video overview | MP4, WebM |
+| Presentation | PPTX without macros, PDF, structured Studio deck JSON |
+| Generated image | PNG, JPEG, WebP |
+
+Each saved output carries one original up to 128 MiB. Studio deck JSON is limited to 4 MiB. Chatbook copies the original into WorkspaceDB and can save a copy to an existing local folder even while offline. Open received files only if you trust their source. The server resolves its stored audio and generated video and image outputs under the owner account. Native structured presentations export the referenced version as JSON with slide text and speaker notes. The saved Studio rendering travels alongside it. Generator jobs, specialist IDs and external asset references stay with their owner.
+
+Missing originals, decks with linked image or audio assets, unsupported formats and unresolved source links can prevent transfer of the affected item. Check the original and sync Media and workspace sources first. After a connection failure, run Studio sync again. A stale or incomplete file cannot replace a saved revision.
+
+[File decision](../../backlog/decisions/384-research-studio-files.md) · [Paired file test](../../Tests/Sync_Interop/test_research_studio_files_live.py)
+
 ## Research Quick Notes
 
 Enable and sync **Database Notes** and **Owned workspaces** with the same personal home on each Chatbook. In the Default workspace, open **Settings → Overview → Research Quick Notes…** and enable it. Run Database Notes sync for text and Quick Notes sync for workspace links and tags. When first linking populated libraries, run both controls again so each can see the Notes imported by the other.
