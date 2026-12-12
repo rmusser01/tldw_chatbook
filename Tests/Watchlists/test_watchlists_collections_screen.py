@@ -1,5 +1,6 @@
 """Tests for the Watchlists collections screen action handlers."""
 
+import asyncio
 from contextlib import asynccontextmanager
 import threading
 from types import SimpleNamespace
@@ -463,7 +464,7 @@ async def test_read_snapshot_count_and_arrivals_fit_the_feed_items_pane(size):
         # The mount-time items and tree loads recompute the arrivals count
         # when they land; let them land first (TASK-45545).
         await _settle_mount_items_load(screen, pilot)
-        await screen._load_tree_data().wait()
+        await asyncio.wait_for(screen._load_tree_data().wait(), 20)
         screen._items_snapshot_count = 50
         screen._items_pending_arrivals = 3
         screen._push_items_pager_state()
@@ -2983,7 +2984,7 @@ async def test_selecting_a_pane_row_keeps_the_header_summary_on_the_tree_scope()
         service.add_source(morning["id"], a)
         # Publish a tree that has it: a stale mount-time tree landing after the
         # move would reconcile the scope back to All (TASK-45545).
-        await screen._load_tree_data().wait()
+        await asyncio.wait_for(screen._load_tree_data().wait(), 20)
 
         screen.post_message(
             TreeScopeChanged(TreeScope(kind="watchlist", watchlist_id=morning["id"]))
@@ -3029,7 +3030,7 @@ async def test_pane_row_selection_still_claims_no_inspector_ancestry():
         # Replace the mount-time tree load before hand-seeding: landing later,
         # it would reconcile the fictional watchlist's scope back to All
         # (TASK-45545).
-        await screen._load_tree_data().wait()
+        await asyncio.wait_for(screen._load_tree_data().wait(), 20)
         screen._tree_watchlists = [{"id": 1, "name": "Morning AI Brief"}]
 
         source_scope = TreeScope(kind="source", watchlist_id=1, source_id=10)
@@ -3121,9 +3122,9 @@ async def test_the_all_scope_summary_is_a_single_line_in_the_header():
         screen = host.screen_stack[-1]
         assert screen.active_section == "items", "precondition: lands on Read"
         expected = "Local Watchlists snapshot: All sources (2 sources)"
-        # The header is built before the source snapshot lands and reads
-        # "0 sources" until a later refresh (TASK-45545); wait, bounded, for
-        # the loaded count.
+        # The All-scope count reads the tree's cached rows, so a header built
+        # before the tree load lands reads "0 sources" until a later refresh
+        # (TASK-46050); wait, bounded, for the loaded count.
         await _wait_until(
             pilot, lambda: _summary_text(screen) == expected, ticks=250, delay=0.02
         )

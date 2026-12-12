@@ -189,7 +189,8 @@ async def _open(app, watchlist_id: int | None = None, *, section: str = "items")
 
 
 #: The loaders mount and the first scope/section change start. All finish;
-#: polls like `wc_run_tick` are left out on purpose.
+#: polls like `wc_run_tick` are left out on purpose. Surface refreshes are a
+#: `call_next` drainer, not a worker, so the pauses below cover them.
 _MOUNT_LOAD_GROUPS = frozenset(
     {
         "wc_tree",
@@ -199,9 +200,9 @@ _MOUNT_LOAD_GROUPS = frozenset(
         "wc_runs",
         "wc_sources",
         "wc_rules",
-        "wc_surface_refresh",
         "wc_notifications",
         "wl-briefings-load",
+        "wl-daily-report-banner",
     }
 )
 

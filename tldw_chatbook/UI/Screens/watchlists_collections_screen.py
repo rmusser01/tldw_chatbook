@@ -12501,8 +12501,9 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         This removes the lag, at one query pair per PAUSE rather than per
         keystroke: each call re-arms a single timer, so a burst of `j`
         presses collapses into one `_load_tree_data()` after the burst ends.
-        `_load_tree_data` is itself `@work(exclusive=True, group="wc_tree")`
-        and publishes through TASK-2200's surface-refresh drain, so nothing
+        `_load_tree_data` is `@work(group="wc_tree")`: a load superseded by a
+        newer one never publishes (`_tree_load_generation`), and a load that
+        does publishes through TASK-2200's surface-refresh drain, so nothing
         here can stack up rail rebuilds either.
 
         The timer is stopped before it is replaced -- Textual keeps a live

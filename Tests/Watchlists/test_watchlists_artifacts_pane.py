@@ -1746,6 +1746,9 @@ async def _press_generate_button_and_wait_for_a_call(
     """
     pane = screen.query_one("#watchlists-artifacts-pane", ArtifactsPane)
     pane.query_one("#artifacts-generate-button", Button).press()
+    # The press reaches the screen a message hop later, so settle only once
+    # the worker has made its call (TASK-45545).
+    await _until(pilot, lambda: calls, "Generate to call generate_briefing")
     await pilot.pause()
     await _settle_workers(host)
     await pilot.pause()
@@ -2040,6 +2043,8 @@ async def test_presets_button_opens_the_preset_manager(monkeypatch):
     async with _open_artifacts(app, watchlist_id) as (screen, pilot, host):
         pane = screen.query_one("#watchlists-artifacts-pane", ArtifactsPane)
         pane.query_one("#artifacts-presets-button", Button).press()
+        # The press reaches the screen a message hop later (TASK-45545).
+        await _until(pilot, lambda: calls, "the preset manager to open")
         await pilot.pause()
         await _settle_workers(host)
         await pilot.pause()
@@ -3181,6 +3186,7 @@ async def test_a_failed_cast_leaves_the_briefing_detail_unchanged(monkeypatch):
         before = dict(db.get_briefing(briefing_id))
 
         _use_fake_cast_chat(monkeypatch, _FakeChat(reply="not json at all"))
+        detail_before = screen.query_one("#artifacts-detail", Static)
         await _press_cast(screen, pilot, app, briefing_id)
 
         rows = db.list_briefing_scripts(briefing_id)
@@ -3189,9 +3195,10 @@ async def test_a_failed_cast_leaves_the_briefing_detail_unchanged(monkeypatch):
         after = dict(db.get_briefing(briefing_id))
         assert before == after, "casting a script must never touch the briefing row"
 
-        def detail_plain() -> str:
+        def rebuilt_detail_plain() -> str:
+            """The detail's text once the cast's rebuild has replaced it."""
             found = screen.query("#artifacts-detail")
-            if not found:
+            if not found or found.first(Static) is detail_before:
                 return ""
             detail = found.first(Static)
             plain, _ansi = _render_to_console(
@@ -3199,14 +3206,15 @@ async def test_a_failed_cast_leaves_the_briefing_detail_unchanged(monkeypatch):
             )
             return plain
 
-        # The cast's script change rebuilds the detail region; a real clear
-        # would still time out here (TASK-45545).
+        # The failed row changes `scripts`, whose watcher rebuilds the
+        # detail region; read the rebuilt detail, not the one from before the
+        # cast, so a clear in that rebuild times out (TASK-45545).
         await _until(
             pilot,
-            lambda: "Acme shipped a thing" in detail_plain(),
-            "the briefing detail to repaint",
+            lambda: "Acme shipped a thing" in rebuilt_detail_plain(),
+            "the rebuilt briefing detail",
         )
-        assert "Acme shipped a thing" in detail_plain()
+        assert "Acme shipped a thing" in rebuilt_detail_plain()
 
 
 @pytest.mark.asyncio
@@ -3932,23 +3940,22 @@ def _script_detail_is_current(pane) -> bool:
     return shown == current
 
 
-async def _press_keep(screen, pilot, app) -> None:
-    """Press Keep and wait for its outcome.
+async def _press_keep(screen, pilot, app, host) -> None:
+    """Press Keep, wait for its toast, then let its worker finish.
 
-    Every Keep path toasts (refused, failed, kept, already kept) and clears
-    `_keep_in_flight` after. The press reaches the screen a few message hops
-    later, so settling workers straight after it could find no worker yet
-    and return early: a re-keep test then read the first Keep's late toast
-    (TASK-45545).
+    Every Keep path toasts (refused, failed, kept, already kept). The press
+    reaches the screen a few message hops later, so settling workers
+    straight after it could find no worker yet and return early: a re-keep
+    test then read the first Keep's late toast (TASK-45545). Settling after
+    the toast lets the worker's `finally` run without waiting on the guard
+    itself, which the failure test asserts.
     """
     notes_before = app.notify.call_count
     pane = screen.query_one("#watchlists-artifacts-pane", ArtifactsPane)
     pane.query_one("#artifacts-keep-button", Button).press()
-    await _until(
-        pilot,
-        lambda: app.notify.call_count > notes_before and not screen._keep_in_flight,
-        "the Keep outcome",
-    )
+    await _until(pilot, lambda: app.notify.call_count > notes_before, "the Keep toast")
+    await _settle_workers(host)
+    await pilot.pause()
 
 
 async def _press_synthesize(screen, pilot, app, script_id, *, timeout: float = 20.0):
@@ -4778,7 +4785,8 @@ async def test_play_calls_the_player_with_the_rows_path_and_stop_stops_it(
             await pilot.pause()
         (old_stop,) = posted
         pane.query_one("#artifacts-play-button", Button).press()
-        await pilot.pause()
+        # The press reaches the screen a message hop later (TASK-45545).
+        await _until(pilot, lambda: len(play_calls) >= 2, "the second Play")
         await host.workers.wait_for_complete()
         assert play_calls == [audio_file, audio_file]
         screen.handle_stop_audio_requested(old_stop)
@@ -4853,16 +4861,23 @@ async def test_stop_resolves_held_row_after_refused_replay(
         original = players[0]
         if other_row:
             await _select_briefing_and_script(screen, pilot, host, *second)
+        refused: list[object] = []
         if blocked:
             original.can_stop = False
         else:
 
             async def refuse(_path):
+                refused.append(_path)
                 return None
 
             monkeypatch.setattr(FileOutputRun, "prepare", refuse)
         pane.query_one("#artifacts-play-button", Button).press()
-        await pilot.pause()
+        # Wait for the replay itself: both assertions below already hold
+        # before the press is handled (review, TASK-45545).
+        if blocked:
+            await _until(pilot, lambda: original.stops, "the blocked replay's stop")
+        else:
+            await _until(pilot, lambda: refused, "the refused replay")
         await host.workers.wait_for_complete()
         assert len(played) == 1
         assert original.stops == ([original.token] if blocked else [])
@@ -5299,6 +5314,8 @@ async def test_pressing_export_pushes_a_file_save_dialog_seeded_with_the_default
 
         pane = screen.query_one("#watchlists-artifacts-pane", ArtifactsPane)
         pane.query_one("#artifacts-export-button", Button).press()
+        # The press reaches the screen a message hop later (TASK-45545).
+        await _until(pilot, lambda: push_screen_mock.await_count, "the Export dialog")
         await pilot.pause()
         await _settle_workers(host)
         await pilot.pause()
@@ -5362,6 +5379,17 @@ async def test_a_second_export_press_while_the_dialog_is_open_is_refused_then_re
         export_button = pane.query_one("#artifacts-export-button", Button)
         export_button.press()
         export_button.press()
+        # Wait for BOTH presses: the first's dialog and the second's refusal
+        # toast; otherwise a still-unhandled second press passes (TASK-45545).
+        await _until(
+            pilot,
+            lambda: push_screen_mock.await_count
+            and any(
+                "already in progress" in str(call.args[0])
+                for call in app.notify.call_args_list
+            ),
+            "the dialog and the refusal",
+        )
         await pilot.pause()
         await _settle_workers(host)
         await pilot.pause()
@@ -5391,6 +5419,8 @@ async def test_a_second_export_press_while_the_dialog_is_open_is_refused_then_re
         app.notify.reset_mock()
         pane = screen.query_one("#watchlists-artifacts-pane", ArtifactsPane)
         pane.query_one("#artifacts-export-button", Button).press()
+        # The press reaches the screen a message hop later (TASK-45545).
+        await _until(pilot, lambda: push_screen_mock.await_count, "the second dialog")
         await pilot.pause()
         await _settle_workers(host)
         await pilot.pause()
@@ -5780,6 +5810,10 @@ async def test_pressing_export_feed_pushes_a_select_directory_dialog(
         pane = screen.query_one("#watchlists-artifacts-pane", ArtifactsPane)
         assert pane.has_audio_episodes, "the fixture needs an exportable episode"
         pane.query_one("#artifacts-export-feed-button", Button).press()
+        # The press reaches the screen a message hop later (TASK-45545).
+        await _until(
+            pilot, lambda: push_screen_mock.await_count, "the Export Feed dialog"
+        )
         await pilot.pause()
         await _settle_workers(host)
         await pilot.pause()
@@ -5830,6 +5864,17 @@ async def test_a_second_export_feed_press_while_the_dialog_is_open_is_refused_th
         # flight` is already `True`.
         export_feed_button.press()
         export_feed_button.press()
+        # Wait for BOTH presses: the first's dialog and the second's refusal
+        # toast; otherwise a still-unhandled second press passes (TASK-45545).
+        await _until(
+            pilot,
+            lambda: push_screen_mock.await_count
+            and any(
+                "already in progress" in str(call.args[0])
+                for call in app.notify.call_args_list
+            ),
+            "the dialog and the refusal",
+        )
         await pilot.pause()
         await _settle_workers(host)
         await pilot.pause()
@@ -5859,6 +5904,8 @@ async def test_a_second_export_feed_press_while_the_dialog_is_open_is_refused_th
         app.notify.reset_mock()
         pane = screen.query_one("#watchlists-artifacts-pane", ArtifactsPane)
         pane.query_one("#artifacts-export-feed-button", Button).press()
+        # The press reaches the screen a message hop later (TASK-45545).
+        await _until(pilot, lambda: push_screen_mock.await_count, "the second dialog")
         await pilot.pause()
         await _settle_workers(host)
         await pilot.pause()
@@ -6107,6 +6154,12 @@ async def test_export_feed_press_survives_an_os_error_from_the_service(
     async with _open_artifacts(app, watchlist_id) as (screen, pilot, host):
         pane = screen.query_one("#watchlists-artifacts-pane", ArtifactsPane)
         pane.query_one("#artifacts-export-feed-button", Button).press()
+        # The press reaches the screen a message hop later (TASK-45545).
+        await _until(
+            pilot,
+            lambda: isinstance(host.screen_stack[-1], SelectDirectory),
+            "the directory picker",
+        )
         await pilot.pause()
         await _settle_workers(host)
         await pilot.pause()
@@ -6527,7 +6580,7 @@ async def test_pressing_keep_creates_a_kept_row_and_toasts_created_with_scripts(
             await pilot.pause()
 
             pane = screen.query_one("#watchlists-artifacts-pane", ArtifactsPane)
-            await _press_keep(screen, pilot, app)
+            await _press_keep(screen, pilot, app, host)
 
         kept = chacha_db.get_kept_briefing_by_source(briefing_id)
         assert kept is not None
@@ -6566,7 +6619,7 @@ async def test_pressing_keep_again_reports_already_kept_and_the_new_count(tmp_pa
             await pilot.pause()
 
             pane = screen.query_one("#watchlists-artifacts-pane", ArtifactsPane)
-            await _press_keep(screen, pilot, app)
+            await _press_keep(screen, pilot, app, host)
             app.notify.reset_mock()
 
             # A script cast AFTER the first keep -- the additive-idempotent
@@ -6584,7 +6637,7 @@ async def test_pressing_keep_again_reports_already_kept_and_the_new_count(tmp_pa
             )
 
             pane = screen.query_one("#watchlists-artifacts-pane", ArtifactsPane)
-            await _press_keep(screen, pilot, app)
+            await _press_keep(screen, pilot, app, host)
 
         args, kwargs = app.notify.call_args
         assert args[0] == "Already kept — added 1 new scripts"
@@ -6695,7 +6748,7 @@ async def test_keep_guard_rearms_after_a_database_error(monkeypatch, tmp_path):
             await pilot.pause()
 
             pane = screen.query_one("#watchlists-artifacts-pane", ArtifactsPane)
-            await _press_keep(screen, pilot, app)
+            await _press_keep(screen, pilot, app, host)
 
             assert screen._keep_in_flight is False, "a failure must re-arm the guard"
             assert host.is_running, "a keep failure must not exit the application"
@@ -6768,6 +6821,8 @@ async def test_kept_briefings_button_opens_the_modal(monkeypatch, tmp_path):
         async with _open_artifacts(app, None) as (screen, pilot, host):
             pane = screen.query_one("#watchlists-artifacts-pane", ArtifactsPane)
             pane.query_one("#artifacts-kept-briefings-button", Button).press()
+            # The press reaches the screen a message hop later (TASK-45545).
+            await _until(pilot, lambda: calls, "the kept-briefings modal")
             await pilot.pause()
             await _settle_workers(host)
             await pilot.pause()
