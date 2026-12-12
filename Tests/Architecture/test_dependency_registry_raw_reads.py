@@ -1,4 +1,4 @@
-"""TASK-25704: every direct ``DEPENDENCIES_AVAILABLE`` read outside its owner is reviewed.
+"""TASK-25704: statically visible ``DEPENDENCIES_AVAILABLE`` reads outside its owner are reviewed.
 
 ``optional_deps.DEPENDENCIES_AVAILABLE`` is seeded with every key ``False``
 and, under the default lazy mode, a key only turns ``True`` once something runs
@@ -7,12 +7,19 @@ its checker -- nothing does that automatically. So a raw ``False`` means
 "unavailable" lies on a machine where the extra is installed (TASK-24704: the
 Console Inspect rail showed "RAG: Unavailable" with the extras present).
 
-Readers should call a probe instead (``embeddings_rag_deps_installed``,
-``lazy_embeddings_rag_available``, ``Library.ingest_capabilities._is_installed``
-or a ``find_spec`` check). The few sites that still touch the registry directly
-are listed below with the reason each is safe. A new site fails this test until
-it is either rewritten to probe or added here with its reason; a row whose site
-is gone fails too, so the list cannot go stale.
+Readers should call a probe instead. On a render path use a cheap one:
+``embeddings_rag_deps_installed``, ``Library.ingest_capabilities._is_installed``
+or a ``find_spec`` check (no import, no registry write).
+``lazy_embeddings_rag_available`` is NOT one of them: on a False it runs
+``check_embeddings_rag_deps``, which imports torch, transformers and chromadb,
+so keep it for a genuine first use, not for drawing a status.
+
+The few sites that still touch the registry directly are listed below with the
+reason each is safe. The scanner sees the name, attribute access, aliased
+imports and ``getattr`` with the literal name; it cannot see names computed at
+run time. A new site fails this test until it is either rewritten to probe or
+added here with its reason; a row whose site is gone fails too, so the list
+cannot go stale.
 """
 
 from __future__ import annotations
@@ -43,15 +50,42 @@ REVIEWED_SITES: dict[tuple[str, str], str] = {
 }
 
 
+def _is_getattr_of_registry(node: ast.AST) -> bool:
+    """``getattr(module, "DEPENDENCIES_AVAILABLE"[, default])``."""
+    return (
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "getattr"
+        and len(node.args) >= 2
+        and isinstance(node.args[1], ast.Constant)
+        and node.args[1].value == _REGISTRY
+    )
+
+
 def _registry_sites(tree: ast.AST) -> set[str]:
-    """Return the enclosing function name of every reference to the registry."""
+    """Return the enclosing function name of every reference to the registry.
+
+    Matched: the bare name, an attribute (``optional_deps.DEPENDENCIES_AVAILABLE``),
+    a name bound by ``from ... import DEPENDENCIES_AVAILABLE as alias`` anywhere
+    in the module, and ``getattr`` with the literal name. Not matched: names
+    computed at run time (``getattr`` with a variable, ``importlib`` lookups).
+    """
+    names = {_REGISTRY} | {
+        alias.asname
+        for node in ast.walk(tree)
+        if isinstance(node, ast.ImportFrom)
+        for alias in node.names
+        if alias.name == _REGISTRY and alias.asname
+    }
     sites: set[str] = set()
 
     def visit(node: ast.AST, scope: str) -> None:
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             scope = node.name
-        if (isinstance(node, ast.Name) and node.id == _REGISTRY) or (
-            isinstance(node, ast.Attribute) and node.attr == _REGISTRY
+        if (
+            (isinstance(node, ast.Name) and node.id in names)
+            or (isinstance(node, ast.Attribute) and node.attr == _REGISTRY)
+            or _is_getattr_of_registry(node)
         ):
             sites.add(scope)
         for child in ast.iter_child_nodes(node):
@@ -92,8 +126,9 @@ def test_reviewed_sites_still_exist() -> None:
 
 
 def test_scanner_finds_reads_in_every_form() -> None:
-    """Negative control: subscript, ``.get`` and attribute forms are all seen."""
+    """Negative control: every matched form is seen; prose and imports are not."""
     source = (
+        "from tldw_chatbook.Utils.optional_deps import DEPENDENCIES_AVAILABLE as deps\n"
         "def a():\n"
         "    return DEPENDENCIES_AVAILABLE['x']\n"
         "def b():\n"
@@ -102,5 +137,12 @@ def test_scanner_finds_reads_in_every_form() -> None:
         "    return optional_deps.DEPENDENCIES_AVAILABLE.get('x')\n"
         "def d():\n"
         "    '''Mentions DEPENDENCIES_AVAILABLE only in prose.'''\n"
+        "def e():\n"
+        "    return deps.get('x', False)\n"
+        "def f():\n"
+        "    return getattr(optional_deps, 'DEPENDENCIES_AVAILABLE')['x']\n"
+        "def g():\n"
+        "    from tldw_chatbook.Utils.optional_deps import DEPENDENCIES_AVAILABLE as reg\n"
+        "    return reg['x']\n"
     )
-    assert _registry_sites(ast.parse(source)) == {"a", "b", "c"}
+    assert _registry_sites(ast.parse(source)) == {"a", "b", "c", "e", "f", "g"}

@@ -119,12 +119,31 @@ def test_audio_alert_names_only_the_package_that_is_missing(
     assert dialog.missing_deps == ["faster-whisper"]
 
 
+@pytest.mark.parametrize(
+    ("feature_key", "modules"),
+    [
+        # An umbrella that ingest_capabilities mirrors.
+        ("pdf_processing", ("pymupdf",)),
+        # An extra whose PyPI names map to import names.
+        (
+            "embeddings_rag",
+            ("torch", "transformers", "sentence_transformers", "chromadb"),
+        ),
+        # A key that is itself an import name.
+        ("yt_dlp", ("yt_dlp",)),
+    ],
+)
 def test_check_feature_availability_probes_an_unprobed_flag(
-    monkeypatch: pytest.MonkeyPatch, pristine_registry: None
+    monkeypatch: pytest.MonkeyPatch,
+    pristine_registry: None,
+    feature_key: str,
+    modules: tuple[str, ...],
 ) -> None:
-    _fake_find_spec(monkeypatch, present=("pymupdf",))
+    """The key classes its docstring says it resolves (umbrella flags only an
+    optional_deps checker defines are a documented limit, not covered here)."""
+    _fake_find_spec(monkeypatch, present=modules)
     ingest_capabilities.reset_installed_probe_cache()
     try:
-        assert widget_helpers.check_feature_availability("pdf_processing") is True
+        assert widget_helpers.check_feature_availability(feature_key) is True
     finally:
         ingest_capabilities.reset_installed_probe_cache()

@@ -345,6 +345,20 @@ def check_feature_availability(feature_key: str) -> bool:
     Trusts a True in DEPENDENCIES_AVAILABLE and otherwise falls back to a
     memoised find_spec probe, because the registry's False also means "not
     checked yet" (TASK-25704).
+
+    Limit: the probe resolves a key only when it is an import name (``numpy``,
+    ``yt_dlp``), an umbrella that ``Library.ingest_capabilities`` mirrors
+    (``pdf_processing``, ``ebook_processing``, ``audio_processing``,
+    ``video_processing``, ``image_ocr``), or an extra whose PyPI names map to
+    import names (``embeddings_rag``). Other keys can read False while the
+    feature is installed: umbrella flags that only their ``optional_deps``
+    checker defines (``local_llm``, ``tts_processing``, ``stt_processing``,
+    ``ocr_processing``, ``image_processing``, ``chunker``,
+    ``chinese_chunking``, ``japanese_chunking``, ``token_chunking``,
+    ``svg_rendering``), keys whose import name differs (``pillow`` imports as
+    ``PIL``), and extras whose PyPI names do not resolve (``chatterbox``:
+    ``chatterbox-tts`` imports as ``chatterbox``). For those, call the
+    feature's own probe. Nothing in the app calls this function (2026-12).
     """
     from ..Library.ingest_capabilities import _is_installed
 
