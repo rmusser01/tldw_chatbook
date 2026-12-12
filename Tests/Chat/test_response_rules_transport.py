@@ -302,22 +302,8 @@ async def test_anthropic_cache_degradation_is_ordinary_only(native):
             await gateway.aclose()
 
 
-@pytest.mark.asyncio
-@pytest.mark.loopback_network
-@pytest.mark.parametrize(
-    ("thinking_effort", "thinking_budget_tokens"),
-    [("medium", None), ("max", None), (None, 60_000)],
-)
-async def test_the_judge_reaches_anthropic_with_its_own_output_cap(
-    thinking_effort, thinking_budget_tokens
-):
-    """TASK-42910: MAX_JUDGE_CALL_TOKENS bounds a judge call only if the
-    output cap the provider receives is the judge's own. A session's
-    Anthropic thinking budget at or above that cap makes the adapter raise
-    max_tokens to the budget plus 1,024 (5,120 at medium, 33,792 at max), so
-    the judge request goes out with no thinking settings. The same settings
-    on a plain helper request still raise it: the control shows this test
-    sees the raise when it happens."""
+async def _judge_then_plain_helper(resolution, plain):
+    """Send one judge request, then the same settings as a plain helper."""
     from Tests.Chat.response_rules_fixtures import inputs
     from Tests.Chat.test_response_rules_semantic import semantic
     from tldw_chatbook.Chat.response_rules.evaluator import ResponseRuleEvaluator
@@ -327,44 +313,118 @@ async def test_the_judge_reaches_anthropic_with_its_own_output_cap(
         usage_sink=lambda *_: None, current=lambda _: True, clock=time.monotonic
     )
     gateway = ConsoleProviderGateway(environ={})
+    try:
+        lease = pool.try_acquire(
+            source(), purpose="checking", deadline=time.monotonic() + 30
+        )
+        await ResponseRuleEvaluator(gateway).assess(
+            source(), inputs(), (semantic(),), resolution=resolution, lease=lease
+        )
+        await pool.wait_for_cleanup(abandon_after=5)
+        assert pool.unsettled_count == 0  # one helper per Chat at a time
+        control = pool.try_acquire(
+            source(), purpose="checking", deadline=time.monotonic() + 30
+        )
+        try:
+            await gateway.complete_auxiliary(
+                replace(
+                    plain,
+                    resolution=resolution,
+                    max_output_tokens=MAX_HELPER_OUTPUT_TOKENS,
+                ),
+                rule_lease=control,
+            )
+        except (ChatAPIError, ValueError, TypeError, KeyError):
+            pass  # The loopback answer is not a valid reply here.
+    finally:
+        pool.close_admission()
+        await pool.wait_for_cleanup()
+        await gateway.aclose()
+
+
+@pytest.mark.asyncio
+@pytest.mark.loopback_network
+@pytest.mark.parametrize(
+    (
+        "model",
+        "thinking_effort",
+        "thinking_budget_tokens",
+        "judge_thinking",
+        "session_sends",
+    ),
+    [
+        # A fixed-budget model: the session's budget would raise max_tokens;
+        # "off" on a model that does not think by default omits thinking.
+        ("claude-sonnet-4-20250514", "medium", None, None, "raised"),
+        ("claude-sonnet-4-20250514", "max", None, None, "raised"),
+        ("claude-sonnet-4-20250514", None, 60_000, None, "raised"),
+        # Sonnet 5 thinks by default, so omitting thinking would run it:
+        # "off" must reach the wire as disabled, whatever the session set.
+        ("claude-sonnet-5", "off", None, {"type": "disabled"}, "disabled"),
+        ("claude-sonnet-5", "medium", None, {"type": "disabled"}, "effort"),
+    ],
+)
+async def test_the_judge_reaches_anthropic_with_thinking_off(
+    model, thinking_effort, thinking_budget_tokens, judge_thinking, session_sends
+):
+    """TASK-42910: MAX_JUDGE_CALL_TOKENS bounds a judge call only if the
+    output cap the provider receives is the judge's own. A session's
+    Anthropic thinking budget at or above that cap makes the adapter raise
+    max_tokens to the budget plus 1,024 (5,120 at medium, 33,792 at max), so
+    the judge sends thinking "off": disabled where the model thinks by
+    default, omitted where it does not. Clearing the settings instead would
+    let Sonnet 5 think by default inside the judge's cap. The same settings
+    on a plain helper request show what the session itself sends."""
+    from tldw_chatbook.Chat.response_rules.models import MAX_HELPER_OUTPUT_TOKENS
+
     with _endpoint() as (base, seen):
         plain = _request("anthropic", base)
         resolution = replace(
             plain.resolution,
-            model="claude-sonnet-4-20250514",  # a fixed-budget thinking model
+            model=model,
             max_tokens=MAX_HELPER_OUTPUT_TOKENS,
             thinking_effort=thinking_effort,
             thinking_budget_tokens=thinking_budget_tokens,
         )
-        try:
-            lease = pool.try_acquire(
-                source(), purpose="checking", deadline=time.monotonic() + 30
-            )
-            await ResponseRuleEvaluator(gateway).assess(
-                source(), inputs(), (semantic(),), resolution=resolution, lease=lease
-            )
-            await pool.wait_for_cleanup(abandon_after=5)
-            assert pool.unsettled_count == 0  # one helper per Chat at a time
-            control = pool.try_acquire(
-                source(), purpose="checking", deadline=time.monotonic() + 30
-            )
-            try:
-                await gateway.complete_auxiliary(
-                    replace(
-                        plain,
-                        resolution=resolution,
-                        max_output_tokens=MAX_HELPER_OUTPUT_TOKENS,
-                    ),
-                    rule_lease=control,
-                )
-            except (ChatAPIError, ValueError, TypeError, KeyError):
-                pass  # The loopback answer is not an Anthropic message.
-        finally:
-            pool.close_admission()
-            await pool.wait_for_cleanup()
-            await gateway.aclose()
+        await _judge_then_plain_helper(resolution, plain)
     (_, judged), (_, controlled) = seen
-    assert "thinking" not in judged
+    assert judged.get("thinking") == judge_thinking
+    assert "output_config" not in judged  # no effort above "off"
     assert judged["max_tokens"] <= MAX_HELPER_OUTPUT_TOKENS
-    assert controlled["thinking"]["type"] == "enabled"
-    assert controlled["max_tokens"] == controlled["thinking"]["budget_tokens"] + 1024
+    if session_sends == "raised":
+        assert controlled["thinking"]["type"] == "enabled"
+        assert (
+            controlled["max_tokens"] == controlled["thinking"]["budget_tokens"] + 1024
+        )
+    elif session_sends == "disabled":
+        assert controlled["thinking"] == {"type": "disabled"}
+    else:
+        assert "thinking" not in controlled
+        assert controlled["output_config"] == {"effort": thinking_effort}
+
+
+@pytest.mark.asyncio
+@pytest.mark.loopback_network
+async def test_the_judge_keeps_a_local_session_reasoning_budget():
+    """TASK-42910: only Anthropic thinking is turned off for the judge. A
+    local llama.cpp server counts reasoning inside max_tokens, so its adapter
+    never raises the cap, and a session that caps reasoning with a budget
+    keeps that cap (and its effort) on the judge request."""
+    from tldw_chatbook.Chat.response_rules.models import MAX_HELPER_OUTPUT_TOKENS
+
+    with _endpoint() as (base, seen):
+        plain = _request("llama_cpp", base)
+        resolution = replace(
+            plain.resolution,
+            max_tokens=MAX_HELPER_OUTPUT_TOKENS,
+            reasoning_effort="low",
+            thinking_budget_tokens=512,
+        )
+        await _judge_then_plain_helper(resolution, plain)
+    judged, controlled = (
+        body for path, body in seen if path.endswith("/chat/completions")
+    )
+    assert judged["reasoning_budget_tokens"] == 512
+    assert judged["chat_template_kwargs"] == {"reasoning_effort": "low"}
+    assert judged["max_tokens"] <= MAX_HELPER_OUTPUT_TOKENS
+    assert controlled["reasoning_budget_tokens"] == 512
