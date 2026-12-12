@@ -982,7 +982,8 @@ def _credential_states(
             environment_variable=variable,
             source=source,
             local_saved=local_saved,
-            local_shadowed=environment_present and local_saved,
+            # Ciphertext is no fallback, so it shadows nothing (TASK-34100.4.1).
+            local_shadowed=environment_present and local_usable,
         )
     return result
 

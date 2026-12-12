@@ -1821,9 +1821,12 @@ def test_a_still_encrypted_saved_credential_can_still_be_cleared_or_replaced() -
     assert replaced.value == "sk-replacement-credential-123456"
 
 
-def test_a_plain_legacy_credential_is_used_when_the_canonical_one_is_encrypted() -> (
+def test_an_encrypted_canonical_credential_falls_through_to_a_plain_legacy_one() -> (
     None
 ):
+    # Pins the fall-through only. The pre-fix code passes too (it read the
+    # ciphertext itself as SAVED_LOCAL), and the state is secret-free, so the
+    # RED proof is by mutation: stopping at the encrypted slot fails here.
     state = load_global_speech_tts_state(
         {
             "COMPREHENSIVE_CONFIG_RAW": {
@@ -1835,6 +1838,34 @@ def test_a_plain_legacy_credential_is_used_when_the_canonical_one_is_encrypted()
     )
 
     assert state.credentials["openai"].source is CredentialSource.SAVED_LOCAL
+
+
+def test_an_encrypted_credential_in_every_slot_reads_as_not_configured() -> None:
+    # Review r1 (F6): the fall-through must not stop being a screen at the
+    # legacy slot. Behavioural checks first, so the pre-fix code fails on
+    # them (it read the canonical ciphertext as SAVED_LOCAL, credential set).
+    state = load_global_speech_tts_state(
+        {
+            "COMPREHENSIVE_CONFIG_RAW": {
+                "api_settings": {"openai": {"api_key": _STRANDED_CREDENTIAL}},
+                "openai_api": {"api_key": _STRANDED_CREDENTIAL},
+            }
+        },
+        environment={},
+    )
+    fingerprint = dict(
+        build_provider_test_fingerprint(
+            state, provider_id="openai", saved_revision=0
+        ).normalized_fields
+    )
+
+    assert fingerprint["credential_present"] == "false"
+    assert (
+        global_speech_tts_provider_configuration_state(state, provider_id="openai")
+        is SpeechTTSConfigurationState.INCOMPLETE
+    )
+    assert state.credentials["openai"].source is CredentialSource.SAVED_ENCRYPTED
+    assert state.credentials["openai"].local_saved is True
 
 
 def test_the_environment_wins_over_a_still_encrypted_saved_credential() -> None:
@@ -1849,6 +1880,54 @@ def test_the_environment_wins_over_a_still_encrypted_saved_credential() -> None:
 
     assert state.credentials["openai"].source is CredentialSource.ENVIRONMENT
     assert state.credentials["openai"].local_saved is True
+    # Review r1 (F4): ciphertext is no fallback, so it shadows nothing.
+    assert state.credentials["openai"].local_shadowed is False
+
+
+def test_a_plain_saved_credential_under_the_environment_is_still_shadowed() -> None:
+    state = load_global_speech_tts_state(
+        {
+            "COMPREHENSIVE_CONFIG_RAW": {
+                "api_settings": {"openai": {"api_key": "plain"}}
+            }
+        },
+        environment={"OPENAI_API_KEY": "environment-secret"},
+    )
+
+    assert state.credentials["openai"].local_shadowed is True
+
+
+@pytest.mark.asyncio
+@private_profile_test
+async def test_panel_never_calls_a_still_encrypted_key_a_shadowed_fallback(
+    request,
+) -> None:
+    # Review r1 (F4): with the environment variable set and the saved key
+    # still `enc:`, the inspector said "A saved local fallback is shadowed."
+    # Ciphertext is no fallback: removing the variable leaves no credential.
+    from textual.widgets import Collapsible, Static
+
+    from Tests.UI.test_settings_speech_tts_panel import _PanelHarness
+
+    state = load_global_speech_tts_state(
+        {
+            "COMPREHENSIVE_CONFIG_RAW": {
+                "api_settings": {"elevenlabs": {"api_key": _STRANDED_CREDENTIAL}}
+            }
+        },
+        environment={"ELEVENLABS_API_KEY": "environment-secret"},
+    )
+    app = _PanelHarness(configure_provider="elevenlabs", state=state)
+    async with app.run_test(size=(150, 150)) as pilot:
+        await pilot.pause()
+        details = app.query_one("#settings-speech-details", Collapsible)
+        technical = " ".join(str(node.render()) for node in details.query(Static))
+        assert "Credential provenance: Environment;" in technical
+        assert "A saved local fallback is shadowed." not in technical
+        assert "Saved key is still encrypted — re-enter or clear it." in technical
+        leaked = "enc:" in technical or "environment-secret" in technical
+        assert not leaked
+        assert app.query("#settings-speech-elevenlabs-credential-clear")
 
 
 @pytest.mark.asyncio

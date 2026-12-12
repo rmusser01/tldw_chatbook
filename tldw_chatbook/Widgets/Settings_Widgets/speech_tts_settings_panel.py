@@ -2698,6 +2698,11 @@ class SpeechTTSSettingsPanel(Vertical):
                 shadow_copy = (
                     " A saved local fallback is shadowed."
                     if credential.local_shadowed
+                    # Saved but not shadowed under the environment: the saved
+                    # key is still `enc:` (TASK-34100.4.1).
+                    else " Saved key is still encrypted — re-enter or clear it."
+                    if credential.local_saved
+                    and credential.source is CredentialSource.ENVIRONMENT
                     else ""
                 )
                 yield Static(
