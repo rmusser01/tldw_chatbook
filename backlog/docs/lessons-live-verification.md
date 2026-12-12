@@ -1649,6 +1649,21 @@ mounting and replay retained results from the existing mount-ready callback,
 including when the user has already left that pane; queryability alone is not
 readiness. Exact-reference handoffs need the same boundary.
 
+**TASK-32732, 2026-12-11.** The native llama.cpp gate returned to the Lab
+after Console adopted the rollback endpoint. Start was queryable before the
+registered-runtime picker had mounted, and the harness raised `NoMatches`.
+Earlier, a read during the runtime selection worker also raised while the
+registry was busy. Wait for the controls the next action uses and for the
+registry's available revision before opening the picker or asserting the
+persisted selection. The full two-build gate passed after those waits.
+
+**TASK-32733, 2026-12-11.** llama.cpp b13144 started with `--ctx-size 1024`
+and two slots. The default launch reported 512 tokens per slot, while
+`--kv-unified` reported 1,024 per slot. The startup diagnostic reported
+1,024 total in both cases. Use the per-slot value for conversation capacity and
+the separately observed total for runtime capacity. Multiplying by slot count
+would have reported 2,048 for the shared pool. [Native observations](../../Docs/superpowers/reviews/2026-12-11-llamacpp-runtime-observations.md)
+
 **TASK-34406.7 / PR #3141, 2026-10-16.** Required Console CI crashed a
 workbench Send worker with `NoMatches('#console-trace-save-send')`: the recovery
 card's title existed while its nested action container had not mounted. A real

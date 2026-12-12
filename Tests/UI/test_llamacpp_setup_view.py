@@ -1,10 +1,13 @@
 from __future__ import annotations
 
+import asyncio
+from datetime import datetime, timezone
+
 import pytest
 
 from Tests.private_profile import private_profile_test
 from textual.app import App, ComposeResult
-from textual.widgets import Button, Collapsible, Input, Select
+from textual.widgets import Button, Collapsible, Input, Select, Static
 
 from Tests.app_module_patches import set_app_global
 from tldw_chatbook.LLM_Management.llamacpp_connection import LlamaCppProbeResult
@@ -24,6 +27,152 @@ class Harness(App):
 
     def compose(self) -> ComposeResult:
         yield LlamaCppSetupView(self, repository=LlamaCppProfileRepository(self.path))
+
+
+async def _until(predicate):
+    async with asyncio.timeout(5):
+        while not predicate():  # noqa: ASYNC110 - observe mounted widget state
+            await asyncio.sleep(0.02)
+
+
+@pytest.mark.asyncio
+async def test_observations_follow_selected_external_model_and_show_optional_metrics(
+    tmp_path, monkeypatch
+):
+    from tldw_chatbook.LLM_Management import llamacpp_observations as backend
+    from tldw_chatbook.UI.LLM_Management import llamacpp_setup_view as module
+
+    requests = []
+    models = ("first", "org/second")
+    result = backend.RuntimeObservation(
+        datetime(2026, 12, 11, 22, 30, tzinfo=timezone.utc),
+        backend.ServingProperties(2048, 2),
+        None,
+    )
+
+    async def probe(request, **_):
+        if request.model_id is None:
+            return LlamaCppProbeResult(request, "choose_model", models)
+        return LlamaCppProbeResult(request, "ready", models, request.model_id)
+
+    async def observe(target, *, credential, current):
+        assert current()
+        requests.append((target.model_id, credential))
+        return result
+
+    monkeypatch.setattr(module, "probe_llamacpp_target", probe)
+    monkeypatch.setattr(backend, "observe_runtime", observe)
+    app = Harness(tmp_path / "profiles.json")
+    endpoint = "https://127.0.0.1:8443/tenant"
+    app._llamacpp_lab_draft = {"endpoint": endpoint, "context_size": "9999"}
+    app.app_config = {
+        "api_settings": {"llama_cpp": {"api_url": endpoint, "api_key": "PRIVATE"}}
+    }
+    async with app.run_test(size=(100, 36)) as pilot:
+        view = app.query_one(LlamaCppSetupView)
+        await view.check_connection()
+        model = view.query_one("#llamacpp-connection-model", Select)
+        assert not model.disabled
+        model.value = "org/second"
+        await pilot.pause()
+        await view.check_connection()
+        assert view.owner.snapshot().target.model_id == "org/second"
+        panel = view.query_one("#llamacpp-observations", Collapsible)
+        read = view.query_one("#llamacpp-observe", Button)
+        status = view.query_one("#llamacpp-observation-status", Static)
+        assert panel.collapsed and not requests
+        panel.collapsed = False
+        await _until(lambda: not read.disabled)
+        assert not requests
+        read.focus()
+        await pilot.press("enter")
+        await _until(lambda: "Metrics unavailable" in str(status.renderable))
+        text = str(status.renderable)
+        assert "Observed 2026-12-11" in text
+        assert "Context per slot  2,048 tokens" in text
+        assert "Server slots  2" in text
+        assert "Configured context  Unknown" in text
+        assert "Total runtime context  Unknown" in text
+        assert "PRIVATE" not in text
+        assert requests == [("org/second", "PRIVATE")]
+        model.value = "first"
+        await _until(lambda: read.disabled and "2,048" not in str(status.renderable))
+        await view.check_connection()
+        assert view.owner.snapshot().target.model_id == "first"
+        assert not read.disabled and len(requests) == 1
+
+
+@pytest.mark.parametrize(
+    "invalidate", ["collapse", "cancel", "endpoint", "credential", "remount"]
+)
+@pytest.mark.asyncio
+async def test_observations_drop_late_worker_results(tmp_path, monkeypatch, invalidate):
+    from tldw_chatbook.LLM_Management import llamacpp_observations as backend
+    from tldw_chatbook.UI.LLM_Management import llamacpp_setup_view as module
+
+    started = asyncio.Event()
+    cancelled = asyncio.Event()
+    stale_after_cancel = []
+    result = backend.RuntimeObservation(
+        datetime.now(timezone.utc),
+        backend.ServingProperties(32768, 2),
+        backend.ServingMetrics(prompt_rate=202.5, decode_rate=403.25, kv_usage=0.5),
+    )
+
+    async def probe(request, **_):
+        return LlamaCppProbeResult(request, "ready", ("model",), "model")
+
+    async def observe(_target, *, credential, current):
+        assert credential == "OLD_SECRET" and current()
+        started.set()
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            stale_after_cancel.append(not current())
+            cancelled.set()
+            return result
+
+    monkeypatch.setattr(module, "probe_llamacpp_target", probe)
+    monkeypatch.setattr(backend, "observe_runtime", observe)
+    app = Harness(tmp_path / "profiles.json")
+    endpoint = "http://127.0.0.1:8181"
+    app._llamacpp_lab_draft = {"endpoint": endpoint}
+    settings = {"api_url": endpoint, "api_key": "OLD_SECRET"}
+    app.app_config = {"api_settings": {"llama_cpp": settings}}
+    async with app.run_test(size=(100, 36)):
+        view = app.query_one(LlamaCppSetupView)
+        await view.check_connection()
+        panel = view.query_one("#llamacpp-observations", Collapsible)
+        panel.collapsed = False
+        refresh = view.query_one("#llamacpp-observe", Button)
+        await _until(lambda: not refresh.disabled)
+        refresh.press()
+        await asyncio.wait_for(started.wait(), 5)
+        assert refresh.disabled
+        if invalidate == "collapse":
+            panel.collapsed = True
+        elif invalidate == "cancel":
+            view.query_one("#llamacpp-observe-cancel", Button).press()
+        elif invalidate == "endpoint":
+            view.query_one(
+                "#llamacpp-existing-url", Input
+            ).value = "http://127.0.0.1:9191"
+        elif invalidate == "credential":
+            settings["api_key"] = "NEW_SECRET"
+        else:
+            await view.remove()
+            await app.screen.mount(LlamaCppSetupView(app, repository=view.repository))
+            view = app.query_one(LlamaCppSetupView)
+            view.query_one("#llamacpp-observations", Collapsible).collapsed = False
+        await asyncio.wait_for(cancelled.wait(), 5)
+        assert stale_after_cancel == [True]
+        assert view._observation is None
+        text = str(view.query_one("#llamacpp-observation-status", Static).renderable)
+        assert "32,768" not in text and "SECRET" not in text
+        if invalidate == "credential":
+            assert refresh.disabled
+            await view.check_connection()
+            assert not refresh.disabled
 
 
 @pytest.mark.asyncio
@@ -248,7 +397,9 @@ def test_credentials_are_exact_endpoint_scoped_and_malformed_config_is_ignored(
     tmp_path,
 ):
     app = Harness(tmp_path / "profiles.json")
-    view = LlamaCppSetupView(app)
+    view = LlamaCppSetupView(
+        app, repository=LlamaCppProfileRepository(tmp_path / "profiles.json")
+    )
     app.app_config = {
         "api_settings": {
             "llama_cpp": {"api_url": "http://127.0.0.1:8181", "api_key": "PRIVATE"}
@@ -256,5 +407,11 @@ def test_credentials_are_exact_endpoint_scoped_and_malformed_config_is_ignored(
     }
     assert view._credential("http://127.0.0.1:9191") is None
     assert view._credential("http://127.0.0.1:8181") == "PRIVATE"
+    app.app_config["api_settings"]["llama_cpp"]["api_url"] = (
+        "https://localhost:8181/tenant"
+    )
+    assert view._credential("http://localhost:8181/tenant") is None
+    assert view._credential("https://localhost:8181/other") is None
+    assert view._credential("https://localhost:8181/tenant") == "PRIVATE"
     app.app_config = {"api_settings": {"llama_cpp": "malformed"}}
     assert view._credential("http://127.0.0.1:8181") is None

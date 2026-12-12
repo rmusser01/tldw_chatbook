@@ -2008,6 +2008,11 @@ def publish_candidate(
             _verify_applied_credentials(
                 candidate, journal, session=session, records=records
             )
+        from tldw_chatbook.Model_Artifacts.local_server_pins import (
+            require_idle_for_replacement,
+        )
+
+        require_idle_for_replacement(Path(item.target) for item in prepared.artifacts)
         if any(row.event == "publication_started" for row in records):
             _reconcile_moves(journal, parent, prepared, finish=True)
             records = journal._records(parent)

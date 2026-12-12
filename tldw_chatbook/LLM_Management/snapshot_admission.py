@@ -16,26 +16,54 @@ from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict, Field, StrictStr, ValidationError
 
+from tldw_chatbook.Event_Handlers.LLM_Management_Events.llamacpp_projector_sources import (
+    projector_identity_is_current,
+)
 from tldw_chatbook.Event_Handlers.LLM_Management_Events.server_lifecycle import (
     ServerLaunchClaim,
 )
+from tldw_chatbook.Model_Artifacts.gguf_admission import (
+    _SPLIT_MODEL,
+)
+from tldw_chatbook.Model_Artifacts.gguf_admission import (
+    model_part_paths as model_part_paths,
+)
 
+from .llamacpp_connection import SERVED_MODEL_NAME
+from .llamacpp_diagnostics import DiagnosticSink
+from .llamacpp_observations import (
+    ServingProperties,
+    project_effective_settings,
+)
+from .llamacpp_runtimes import RuntimeRef
 from .snapshot_models import (
     COMPATIBILITY_STATE_KEYS,
+    SHA256_PATTERN,
     CompatibilityEvidence,
     FileIdentity,
     LaunchDescriptor,
     ReadinessObservation,
+    RegisteredCompatibilityEvidence,
     replace_descriptor,
 )
 
-_SPLIT_MODEL = re.compile(
-    r"^(?P<prefix>.+)-(?P<part>\d+)-of-(?P<total>\d+)\.gguf$",
-    re.IGNORECASE,
-)
+_REVIEWED_FIT_SERVER_BUILD = "b13144-279ba5e94"
+_FIT_EFFECTIVE_FIELDS = {
+    "ctx-size": "context_total",
+    "batch-size": "batch_size",
+    "ubatch-size": "ubatch_size",
+    "gpu-layers": "gpu_layers",
+    "device": "device",
+    "cache-type-k": "cache_type_k",
+    "cache-type-v": "cache_type_v",
+    "flash-attn": "flash_attention",
+}
 _TRUE_VALUES = frozenset({"1", "true", "on", "enabled"})
 _FALSE_VALUES = frozenset({"0", "false", "off", "disabled"})
 MAX_API_KEY_FILE_BYTES = 1024 * 1024
+_PROJECTOR_IDENTITY_UNAVAILABLE = (
+    "The multimodal projector identity could not be verified."
+)
 _UNRESOLVED_RUNTIME_VALUES: dict[str, frozenset[str]] = {
     "device": frozenset({"@auto", "auto"}),
     "flash-attn": frozenset({"auto"}),
@@ -774,32 +802,22 @@ def _hash_regular_file(path: Path) -> FileIdentity:
 
 
 def _model_files(path: Path) -> tuple[tuple[FileIdentity, ...], str]:
-    if path.suffix.casefold() != ".gguf":
-        raise ValueError("model gguf")
-    match = _SPLIT_MODEL.fullmatch(path.name)
-    if match is None:
+    if _SPLIT_MODEL.fullmatch(path.name) is None:
+        if path.suffix.casefold() != ".gguf":
+            raise ValueError("model gguf")
         identity = _hash_regular_file(path)
         return (identity,), identity.sha256
-    part_width = len(match.group("part"))
-    total_width = len(match.group("total"))
-    total = int(match.group("total"))
-    selected_part = int(match.group("part"))
-    if total < 1 or selected_part < 1 or selected_part > total:
-        raise ValueError("split shard")
-    identities = []
-    for part in range(1, total + 1):
-        shard = path.with_name(
-            f"{match.group('prefix')}-{part:0{part_width}d}-of-{total:0{total_width}d}.gguf"
+    try:
+        identities = tuple(
+            _hash_regular_file(shard) for shard in model_part_paths(path)
         )
-        try:
-            identities.append(_hash_regular_file(shard))
-        except (OSError, ValueError):
-            raise ValueError("split shard") from None
+    except (OSError, ValueError):
+        raise ValueError("split shard") from None
     manifest = "".join(
         f"{part}:{identity.size_bytes}:{identity.sha256}\n"
         for part, identity in enumerate(identities, start=1)
     ).encode("ascii")
-    return tuple(identities), hashlib.sha256(manifest).hexdigest()
+    return identities, hashlib.sha256(manifest).hexdigest()
 
 
 def _numeric_loopback(host: str) -> str:
@@ -824,11 +842,11 @@ def _numeric_loopback(host: str) -> str:
             except (ValueError, IndexError):
                 raise ValueError("loopback") from None
             if not resolved.is_loopback:
-                raise ValueError("loopback")
+                raise ValueError("loopback") from None
             if resolved not in addresses:
                 addresses.append(resolved)
         if not addresses:
-            raise ValueError("loopback")
+            raise ValueError("loopback") from None
         address = addresses[0]
     if not address.is_loopback:
         raise ValueError("loopback")
@@ -895,6 +913,10 @@ def _descriptor(
     required_runtime_keys: frozenset[str] = frozenset(),
     model_paths: tuple[Path, ...] = (),
     projector_path: Path | None = None,
+    typed_projector: bool = False,
+    runtime_generation: RuntimeRef | None = None,
+    reviewed_fit: bool = False,
+    explicit_runtime_keys: frozenset[str] = frozenset(),
 ) -> LaunchDescriptor:
     return LaunchDescriptor(
         launch_id=launch_id,
@@ -909,6 +931,10 @@ def _descriptor(
         _required_runtime_keys=required_runtime_keys,
         _model_paths=model_paths,
         _projector_path=projector_path,
+        _typed_projector=typed_projector,
+        _runtime_generation=runtime_generation,
+        _reviewed_fit=reviewed_fit,
+        _explicit_runtime_keys=explicit_runtime_keys,
     )
 
 
@@ -917,8 +943,14 @@ def prepare_launch(
     env: Mapping[str, str],
     claim: ServerLaunchClaim,
     launch_id: str,
+    *,
+    projector_identity: FileIdentity | None = None,
 ) -> LaunchDescriptor:
-    """Capture effective argv/environment and verified pre-readiness identities."""
+    """Capture effective argv/environment and verified pre-readiness identities.
+
+    A typed projector carries the launch worker's verified digest and stamp.
+    Its exact path must still be the effective local projector in argv.
+    """
 
     try:
         inputs = _LaunchInput(command=command, env=env, launch_id=launch_id)
@@ -994,6 +1026,12 @@ def prepare_launch(
             )
 
     try:
+        runtime_generation = getattr(claim, "_runtime_ref", None)
+        if runtime_generation is not None and (
+            not isinstance(runtime_generation, RuntimeRef)
+            or not callable(getattr(claim, "_runtime_revalidate", None))
+        ):
+            raise ValueError("runtime identity unavailable")
         executable_path = _resolve_executable(command[0], captured_env)
         executable = _hash_regular_file(executable_path)
     except (OSError, ValueError):
@@ -1038,29 +1076,56 @@ def prepare_launch(
     for key, value in parsed.values.items():
         if key in COMPATIBILITY_STATE_KEYS:
             state[key] = value
-    projector_identity: FileIdentity | None = None
+    typed_projector = projector_identity is not None
     projector_value = parsed.values.get("mmproj")
-    if state["mmproj-auto"] == "on" and projector_value is not None:
-        try:
+    try:
+        if typed_projector:
+            if (
+                type(projector_identity) is not FileIdentity
+                or "mmproj" not in parsed.specified
+                or projector_value is None
+                or Path(projector_value) != projector_identity.path
+                or state["mmproj-auto"] != "on"
+                or SHA256_PATTERN.fullmatch(projector_identity.sha256) is None
+                or not projector_identity_is_current(projector_identity)
+            ):
+                raise ValueError("typed projector differs from the effective launch")
+        elif state["mmproj-auto"] == "on" and projector_value is not None:
             projector_identity = _hash_regular_file(Path(projector_value))
-        except (OSError, ValueError):
-            return _descriptor(
-                launch_id=launch_id,
-                claim=claim,
-                base_url=base_url,
-                bearer_token=bearer_token,
-                env=captured_env,
-                files=(executable, *model_identities),
-                disabled_reason="The multimodal projector identity could not be verified.",
-            )
+    except (OSError, TypeError, ValueError):
+        return _descriptor(
+            launch_id=launch_id,
+            claim=claim,
+            base_url=base_url,
+            bearer_token=bearer_token,
+            env=captured_env,
+            files=(executable, *model_identities),
+            disabled_reason=_PROJECTOR_IDENTITY_UNAVAILABLE,
+        )
 
     required_runtime = {
         key for key in ("flash-attn", "device", "gpu-layers") if state[key] == "auto"
     }
-    if state["fit"] == "on":
-        required_runtime.update({"batch-size", "ctx-size", "gpu-layers", "ubatch-size"})
     if projector_identity is not None and state["mmproj-device"] == "auto":
         required_runtime.add("mmproj-device")
+    capability = claim._fit_capability
+    reviewed_fit = (
+        state["fit"] == "on"
+        and runtime_generation is not None
+        and capability is not None
+        and capability.ref == runtime_generation
+        and capability.supports_fit(state["device"])
+        and projector_identity is None
+        and state["mmproj-auto"] == "off"
+        and state["split-mode"] == "layer"
+        and state["tensor-split"] == "@auto"
+        and state["main-gpu"] == "0"
+    )
+    if state["fit"] == "on":
+        required_runtime.update(_FIT_EFFECTIVE_FIELDS)
+    elif state["ctx-size"] in {"@model", "0"}:
+        required_runtime.add("ctx-size")
+    explicit_runtime_keys = frozenset(parsed.values) & _FIT_EFFECTIVE_FIELDS.keys()
     state_settings = tuple(sorted(state.items()))
     files = (executable, *model_identities)
     if projector_identity is not None:
@@ -1077,13 +1142,35 @@ def prepare_launch(
         required_runtime_keys=frozenset(required_runtime),
         model_paths=tuple(identity.path for identity in model_identities),
         projector_path=projector_identity.path if projector_identity else None,
+        typed_projector=typed_projector,
+        runtime_generation=runtime_generation,
+        reviewed_fit=reviewed_fit,
+        explicit_runtime_keys=frozenset(explicit_runtime_keys),
     )
 
 
 def revalidate_files(descriptor: LaunchDescriptor) -> bool:
-    """Return whether every admitted file retains its exact filesystem identity."""
+    """Check the captured runtime generation and filesystem identities."""
+
+    generation = descriptor._runtime_generation
+    claim = descriptor.claim
+    runtime_ref = getattr(claim, "_runtime_ref", None)
+    if runtime_ref != generation:
+        return False
+    if generation is not None:
+        revalidate = getattr(claim, "_runtime_revalidate", None)
+        if not callable(revalidate):
+            return False
+        try:
+            revalidate()
+        except (OSError, RuntimeError, ValueError):
+            return False
 
     for identity in descriptor.files:
+        if descriptor._typed_projector and identity.path == descriptor._projector_path:
+            if not projector_identity_is_current(identity):
+                return False
+            continue
         try:
             current = identity.path.stat()
         except OSError:
@@ -1105,6 +1192,61 @@ def revalidate_files(descriptor: LaunchDescriptor) -> bool:
         ):
             return False
     return True
+
+
+def owned_runtime_values(
+    descriptor: LaunchDescriptor, observation: ReadinessObservation
+) -> tuple[tuple[str, str], ...]:
+    """Project compatible resolved values from owned, reviewed startup evidence."""
+    capability = descriptor.claim._fit_capability
+    if (
+        capability is None
+        or not capability.reviewed_bundle
+        or capability.ref != descriptor._runtime_generation
+        or observation.build_info != _REVIEWED_FIT_SERVER_BUILD
+        or observation.model_alias != SERVED_MODEL_NAME
+    ):
+        return ()
+    sink = descriptor.claim._diagnostics
+    if not isinstance(sink, DiagnosticSink):
+        return ()
+    effective = project_effective_settings(
+        sink, ServingProperties(observation.context_per_slot, observation.total_slots)
+    )
+    if (
+        effective.per_slot is None
+        or effective.slots != len(observation.slots)
+        or any(slot.context_size != effective.per_slot for slot in observation.slots)
+    ):
+        return ()
+    if descriptor._reviewed_fit:
+        if (
+            not effective.fit_without_adjustment
+            or effective.backend != "accelerator"
+            or effective.device != dict(descriptor._state_settings)["device"]
+        ):
+            return ()
+    state = dict(descriptor._state_settings)
+    proof = []
+    for key in descriptor._required_runtime_keys & _FIT_EFFECTIVE_FIELDS.keys():
+        observed = getattr(effective, _FIT_EFFECTIVE_FIELDS[key])
+        if observed is None:
+            continue
+        expected = state[key]
+        automatic = expected in {"auto", "@model"} or (
+            key == "ctx-size" and expected == "0"
+        )
+        if key in descriptor._explicit_runtime_keys and not automatic:
+            if key == "gpu-layers":
+                maximum = effective.max_offloadable_layers
+                if maximum is None or observed != (
+                    maximum if expected == "all" else min(int(expected), maximum)
+                ):
+                    continue
+            elif str(observed) != expected:
+                continue
+        proof.append((key, str(observed)))
+    return tuple(sorted(proof))
 
 
 def finalize_launch(
@@ -1153,6 +1295,23 @@ def finalize_launch(
             disabled_reason="The observed llama.cpp slot identity is invalid.",
         )
     state = dict(descriptor._state_settings)
+    if state["fit"] == "on" and not descriptor._reviewed_fit:
+        return replace_descriptor(
+            descriptor,
+            compatibility=None,
+            disabled_reason="Fit and placement compatibility cannot be verified for this launch.",
+        )
+    if (
+        descriptor._required_runtime_keys
+        and descriptor.claim._fit_capability is not None
+    ):
+        proof = owned_runtime_values(descriptor, observation)
+        if observation.runtime_values != proof:
+            return replace_descriptor(
+                descriptor,
+                compatibility=None,
+                disabled_reason="The observed runtime settings changed before verification.",
+            )
     if state["parallel"] == "@auto":
         state["parallel"] = str(len(observation.slots))
     elif int(state["parallel"]) != len(observation.slots):
@@ -1188,6 +1347,7 @@ def finalize_launch(
             descriptor,
             compatibility=None,
             disabled_reason=f"The effective {missing[0]} setting is unavailable.",
+            _runtime_values_pending=True,
         )
     for key, value in runtime_values.items():
         if key in descriptor._required_runtime_keys:
@@ -1223,17 +1383,27 @@ def finalize_launch(
             for identity in descriptor.files
             if identity.path == descriptor._projector_path
         )
-    evidence = CompatibilityEvidence(
+    evidence_fields = dict(
         model_sha256=model_sha256,
         projector_sha256=projector_sha256,
         runtime_sha256=executable.sha256,
         build_info=observation.build_info,
         state_settings=tuple(sorted(state.items())),
     )
+    runtime_generation = descriptor._runtime_generation
+    evidence = (
+        CompatibilityEvidence(**evidence_fields)
+        if runtime_generation is None
+        else RegisteredCompatibilityEvidence(
+            **evidence_fields, runtime_generation=runtime_generation
+        )
+    )
     return replace_descriptor(
         descriptor,
         compatibility=evidence,
         disabled_reason=None,
+        _runtime_values_pending=False,
+        _startup_proof=observation.runtime_values,
     )
 
 

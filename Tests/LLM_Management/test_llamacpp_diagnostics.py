@@ -29,6 +29,24 @@ def test_fixed_categories_are_bounded_and_never_retain_private_payload():
     assert "/private" not in repr(entries)
 
 
+def test_total_context_accepts_only_unambiguous_startup_values():
+    sink = DiagnosticSink()
+    for line in (
+        b"llama_context: n_ctx_seq = 1024",
+        b"llama_context: n_ctx = 0",
+        b"llama_context: n_ctx = 2147483648",
+        b"llama_context: n_ctx = 123 /private/source.gguf",
+    ):
+        sink.feed_startup_line(line)
+    assert sink.context_total() is None
+    sink.feed_startup_line(b"0.00.000.000 i llama_context: n_ctx = 8192")
+    sink.feed_startup_line(b"llama_context: n_ctx = 8192")
+    assert sink.context_total() == 8192
+    sink.feed_startup_line(b"llama_context: n_ctx = 2048")
+    assert sink.context_total() is None
+    assert "/private" not in repr(vars(sink))
+
+
 def test_real_child_drains_both_pipes_without_newlines():
     sink = DiagnosticSink()
     process = subprocess.Popen(

@@ -8,13 +8,30 @@ import os
 import signal
 import subprocess
 import threading
-from collections.abc import Mapping
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 if TYPE_CHECKING:
-    from tldw_chatbook.LLM_Management.snapshot_models import LaunchDescriptor
+    from tldw_chatbook.LLM_Management.llamacpp_comparison_lock import ComparisonRunLock
+    from tldw_chatbook.LLM_Management.llamacpp_fit import (
+        FitCapability,
+        FitLaunchDraft,
+        RequestedLaunchSettings,
+    )
+    from tldw_chatbook.LLM_Management.llamacpp_runtime_qualification import (
+        RuntimeQualificationLaunch,
+    )
+    from tldw_chatbook.LLM_Management.llamacpp_runtimes import RuntimeRef
+    from tldw_chatbook.Utils.local_process_pins import ProcessPin
+
+    from .llm_management_events import _LlamaCppResources
+    from tldw_chatbook.LLM_Management.snapshot_models import (
+        FileIdentity,
+        LaunchDescriptor,
+    )
 
 
 SERVER_PROCESS_ATTRS = {
@@ -45,6 +62,7 @@ class ServerLaunchClaim:
         provider: Local runtime provider reserved by this claim.
         authority: Path-free label for the selected model source.
         cancel_event: Signal set when the reserved launch is cancelled.
+        purpose: Serving or an isolated comparison.
     """
 
     provider: str
@@ -52,11 +70,33 @@ class ServerLaunchClaim:
     cancel_event: threading.Event = field(default_factory=threading.Event)
     _resource: Any | None = field(default=None, repr=False)
     _spawning: bool = field(default=False, repr=False)
+    _retiring: bool = field(default=False, repr=False)
+    _projector_identity: FileIdentity | None = field(default=None, repr=False)
+    _projector_revalidate: Callable[[], None] | None = field(default=None, repr=False)
     _snapshot_context: SnapshotLaunchContext | None = field(default=None, repr=False)
     _diagnostics: Any | None = field(default=None, repr=False)
     _launch_preview: str | None = field(default=None, repr=False)
+    _configured_context: int | None = field(default=None, repr=False)
+    _requested_settings: RequestedLaunchSettings | None = field(
+        default=None, repr=False
+    )
+    _fit_request: FitLaunchDraft | None = field(default=None, repr=False)
+    _fit_capability: FitCapability | None = field(default=None, repr=False)
+    _fit_launch_label: tuple[str, str] | None = field(default=None, repr=False)
+    _fit_model_revalidate: Callable[[], None] | None = field(default=None, repr=False)
+    _process_pin: ProcessPin | None = field(default=None, repr=False)
     _connection_url: str | None = field(default=None, repr=False)
     _connection_exposed: bool = field(default=False, repr=False)
+    _runtime_ref: RuntimeRef | None = field(default=None, repr=False)
+    _runtime_revalidate: Callable[[], None] | None = field(default=None, repr=False)
+    _runtime_resources: _LlamaCppResources | None = field(default=None, repr=False)
+    _qualification_launch: RuntimeQualificationLaunch | None = field(
+        default=None, repr=False
+    )
+    _qualification_notice: str | None = field(default=None, repr=False)
+    purpose: Literal["serving", "comparison"] = field(default="serving", kw_only=True)
+    _serving_interlock: ComparisonRunLock | None = field(default=None, repr=False)
+    _comparison_stop: Callable[[float], bool] | None = field(default=None, repr=False)
 
 
 def _validate_provider(provider: str) -> str:
@@ -85,10 +125,14 @@ def reserve_server_launch(
     app: Any,
     provider: str,
     authority: str | None = None,
+    *,
+    purpose: Literal["serving", "comparison"] = "serving",
 ) -> ServerLaunchClaim | None:
     """Atomically reserve a provider launch unless it is already active."""
 
     process_attr = _validate_provider(provider)
+    if purpose != "serving" and (purpose != "comparison" or provider != "llamacpp"):
+        raise ValueError("Unsupported local server claim purpose")
     with _lock(app):
         if app._llm_server_launch_claims.get(provider) is not None:
             return None
@@ -97,9 +141,58 @@ def reserve_server_launch(
             return None
         if process is not None:
             setattr(app, process_attr, None)
-        claim = ServerLaunchClaim(provider=provider, authority=authority)
+        claim = ServerLaunchClaim(
+            provider=provider, authority=authority, purpose=purpose
+        )
         app._llm_server_launch_claims[provider] = claim
         return claim
+
+
+def attach_serving_interlock(
+    app: Any, claim: ServerLaunchClaim, interlock: ComparisonRunLock
+) -> bool:
+    """Transfer the profile lock before worker preparation or probing starts."""
+    with _lock(app):
+        if (
+            claim.purpose != "serving"
+            or app._llm_server_launch_claims.get("llamacpp") is not claim
+            or claim.cancel_event.is_set()
+            or claim._serving_interlock is not None
+        ):
+            return False
+        claim._serving_interlock = interlock
+        return True
+
+
+def attach_comparison_stop(
+    app: Any, claim: ServerLaunchClaim, stop: Callable[[float], bool]
+) -> bool:
+    """Protect a private comparison claim until its owner settles it."""
+    with _lock(app):
+        if (
+            claim.purpose != "comparison"
+            or app._llm_server_launch_claims.get("llamacpp") is not claim
+            or claim._comparison_stop is not None
+            or claim.cancel_event.is_set()
+        ):
+            return False
+        claim._comparison_stop = stop
+        return True
+
+
+def release_comparison_claim(
+    app: Any, claim: ServerLaunchClaim, stop: Callable[[float], bool]
+) -> bool:
+    """Settle the claim only from its bound exact comparison owner."""
+    with _lock(app):
+        if (
+            claim.purpose != "comparison"
+            or app._llm_server_launch_claims.get("llamacpp") is not claim
+            or claim._comparison_stop is not stop
+        ):
+            return False
+        claim._comparison_stop = None
+        return release_server_claim(app, "llamacpp", claim)
 
 
 def attach_server_claim_resource(
@@ -107,6 +200,8 @@ def attach_server_claim_resource(
     provider: str,
     claim: ServerLaunchClaim,
     resource: Any,
+    *,
+    process_resources: _LlamaCppResources | None = None,
 ) -> bool:
     """Transfer one closable resource to the exact current uncancelled claim.
 
@@ -118,6 +213,7 @@ def attach_server_claim_resource(
         provider: Local runtime provider reserved by ``claim``.
         claim: Exact launch claim that should take ownership.
         resource: Closable resource to retain for the launch lifetime.
+        process_resources: Optional process group hooks for the same owner.
 
     Returns:
         ``True`` when ownership transfers to the claim; otherwise ``False``.
@@ -131,13 +227,16 @@ def attach_server_claim_resource(
         return False
     with _lock(app):
         if (
-            claim.provider != provider
+            claim.purpose != "serving"
+            or claim.provider != provider
             or app._llm_server_launch_claims.get(provider) is not claim
             or claim.cancel_event.is_set()
             or claim._resource is not None
         ):
             return False
         claim._resource = resource
+        if process_resources is not None:
+            claim._runtime_resources = process_resources
         return True
 
 
@@ -151,10 +250,12 @@ def _begin_server_process_spawn(
     _validate_provider(provider)
     with _lock(app):
         if (
-            claim.provider != provider
+            claim.purpose != "serving"
+            or claim.provider != provider
             or app._llm_server_launch_claims.get(provider) is not claim
             or claim.cancel_event.is_set()
             or claim._spawning
+            or claim._retiring
         ):
             return False
         claim._spawning = True
@@ -200,6 +301,7 @@ def snapshot_claim_is_live(app: Any, claim: ServerLaunchClaim) -> bool:
     with _lock(app):
         if (
             claim.provider != "llamacpp"
+            or claim.purpose != "serving"
             or app._llm_server_launch_claims.get("llamacpp") is not claim
             or claim.cancel_event.is_set()
         ):
@@ -211,6 +313,13 @@ def snapshot_claim_is_live(app: Any, claim: ServerLaunchClaim) -> bool:
             return process.poll() is None
         except Exception:  # noqa: BLE001 - uncertain liveness cannot authorize management
             return False
+
+
+@contextmanager
+def qualification_claim(app: Any, claim: ServerLaunchClaim) -> Iterator[bool]:
+    """Hold exact lifecycle authority across an atomic qualification replace."""
+    with _lock(app):
+        yield snapshot_claim_is_live(app, claim)
 
 
 def _notify_snapshot_published(app: Any, claim: ServerLaunchClaim) -> None:
@@ -240,7 +349,8 @@ def publish_server_process(
     process_attr = _validate_provider(provider)
     with _lock(app):
         if (
-            claim.provider != provider
+            claim.purpose != "serving"
+            or claim.provider != provider
             or app._llm_server_launch_claims.get(provider) is not claim
             or claim.cancel_event.is_set()
         ):
@@ -269,7 +379,8 @@ def retain_cancelled_server_process(
     process_attr = _validate_provider(provider)
     with _lock(app):
         if (
-            claim.provider != provider
+            claim.purpose != "serving"
+            or claim.provider != provider
             or app._llm_server_launch_claims.get(provider) is not claim
         ):
             return False
@@ -283,6 +394,17 @@ def retain_cancelled_server_process(
         setattr(app, process_attr, process)
         claim._spawning = False
         return True
+
+
+def _server_group_gone(claim: ServerLaunchClaim) -> bool:
+    if claim._runtime_resources is not None:
+        return claim._runtime_resources.group_gone()
+    if claim._serving_interlock is not None and claim._process_pin is not None:
+        from tldw_chatbook.Utils.local_process_pins import child_group_absent
+
+        pid = claim._process_pin.child_pid
+        return pid is None or child_group_absent(pid)
+    return True
 
 
 def _detach_server_claim_resource_locked(
@@ -301,6 +423,9 @@ def _detach_server_claim_resource_locked(
         claim.provider != provider
         or app._llm_server_launch_claims.get(provider) is not claim
         or claim._spawning
+        or claim._retiring
+        or claim._comparison_stop is not None
+        or not _server_group_gone(claim)
         or (
             require_process_identity
             and (current_process is not process or process_is_running(process))
@@ -308,25 +433,58 @@ def _detach_server_claim_resource_locked(
         or (not require_process_identity and process_is_running(current_process))
     ):
         return False, None
-    setattr(app, process_attr, None)
-    del app._llm_server_launch_claims[provider]
     resource = claim._resource
-    claim._resource = None
+    if claim._serving_interlock is not None or (
+        claim._runtime_resources is not None and resource is not None
+    ):
+        claim._retiring = True
+    else:
+        _forget_server_claim_locked(app, provider, claim, process_attr)
     return True, resource
 
 
-def _close_server_claim_resource(provider: str, resource: Any | None) -> None:
-    """Close a detached claim resource without exposing failure details."""
+def _forget_server_claim_locked(
+    app: Any, provider: str, claim: ServerLaunchClaim, process_attr: str
+) -> None:
+    setattr(app, process_attr, None)
+    del app._llm_server_launch_claims[provider]
+    claim._resource = None
+    claim._serving_interlock = None
+    claim._runtime_revalidate = None
+    claim._runtime_resources = None
+    claim._projector_revalidate = None
+    claim._projector_identity = None
 
-    if resource is None:
-        return
+
+def _close_server_claim_resource(
+    app: Any, provider: str, claim: ServerLaunchClaim, resource: Any | None
+) -> bool:
+    """Close outside the lifecycle lock and retain retryable process owners."""
+    interlock = claim._serving_interlock
+    if resource is None and interlock is None:
+        return True
+    closed = False
     try:
-        resource.close()
+        if resource is not None:
+            resource.close()
+        if interlock is not None:
+            interlock.close()
+        closed = True
     except Exception:
         logger.error(
             "%s server claim resource close failed (category=resource_close_failed)",
             provider,
         )
+    settled = True
+    with _lock(app):
+        if claim._retiring and app._llm_server_launch_claims.get(provider) is claim:
+            claim._retiring = False
+            settled = closed
+            if closed:
+                _forget_server_claim_locked(
+                    app, provider, claim, SERVER_PROCESS_ATTRS[provider]
+                )
+    return settled
 
 
 def release_server_claim(
@@ -343,8 +501,7 @@ def release_server_claim(
             provider,
             claim,
         )
-    _close_server_claim_resource(provider, resource)
-    return settled
+    return settled and _close_server_claim_resource(app, provider, claim, resource)
 
 
 def clear_server_process(
@@ -364,8 +521,7 @@ def clear_server_process(
             process=process,
             require_process_identity=True,
         )
-    _close_server_claim_resource(provider, resource)
-    return settled
+    return settled and _close_server_claim_resource(app, provider, claim, resource)
 
 
 def clear_unclaimed_process(app: Any, provider: str, process: Any) -> bool:
@@ -449,12 +605,34 @@ async def stop_server_process(
 ) -> bool:
     """Cancel or stop one provider without blocking Textual's event loop."""
 
-    claim, process = server_lifecycle_snapshot(app, provider)
-    if expected_claim is not None and claim is not expected_claim:
-        return False
-    if claim is not None:
-        claim.cancel_event.set()
+    with _lock(app):
+        claim, process = server_lifecycle_snapshot(app, provider)
+        if expected_claim is not None and claim is not expected_claim:
+            return False
+        comparison_stop = None
+        if claim is not None:
+            if claim.purpose == "comparison":
+                comparison_stop = claim._comparison_stop
+            if comparison_stop is None:
+                claim.cancel_event.set()
+    if claim is not None and claim.purpose == "comparison":
+        stopped = (
+            await asyncio.to_thread(comparison_stop, 0.0)
+            if comparison_stop is not None
+            else release_server_claim(app, provider, claim)
+        )
+        sync_current_llm_destination(app, provider)
+        return stopped
     if process is None:
+        if (
+            claim is not None
+            and claim._runtime_resources is not None
+            and await asyncio.to_thread(release_server_claim, app, provider, claim)
+        ):
+            _notify_snapshot_stopped(app, claim)
+            sync_current_llm_destination(app, provider)
+            app.notify(f"{label} stopped.", severity="information")
+            return True
         sync_current_llm_destination(app, provider)
         if claim is not None:
             app.notify(
@@ -468,18 +646,50 @@ async def stop_server_process(
         stopped = await asyncio.to_thread(terminate_process_bounded, process)
     else:
         stopped = True
+    owns_resources = claim is not None and (
+        claim._runtime_resources is not None or claim._serving_interlock is not None
+    )
     if stopped and claim is not None:
-        clear_server_process(app, provider, claim, process)
-        _notify_snapshot_stopped(app, claim)
-        app.notify(f"{label} stopped.", severity="information")
+        stopped = _server_group_gone(claim)
+    if stopped and claim is not None:
+        if owns_resources:
+            settled = await asyncio.to_thread(
+                clear_server_process, app, provider, claim, process
+            )
+            if not settled:
+                with _lock(app):
+                    # The monitor may already be closing this exact dead claim.
+                    # Report stopped if it settled and pending if it is closing.
+                    owner = app._llm_server_launch_claims.get(provider)
+                    closing = owner is claim and claim._retiring
+                stopped = owner is not claim
+                if closing:
+                    app.notify(
+                        f"{label} stopped. Releasing managed resources.",
+                        severity="information",
+                    )
+                    sync_current_llm_destination(app, provider)
+                    return True
+        else:
+            clear_server_process(app, provider, claim, process)
+        if stopped:
+            _notify_snapshot_stopped(app, claim)
+            app.notify(f"{label} stopped.", severity="information")
+        else:
+            app.notify(
+                f"{label} resources could not be released. Retry Stop.",
+                severity="error",
+            )
     elif stopped:
         clear_unclaimed_process(app, provider, process)
         app.notify(f"{label} stopped.", severity="information")
     elif not stopped:
-        app.notify(
-            f"{label} did not stop; retry Stop.",
-            severity="error",
+        message = (
+            f"{label} process group is still in use. Managed files remain protected."
+            if owns_resources and not process_is_running(process)
+            else f"{label} did not stop; retry Stop."
         )
+        app.notify(message, severity="error")
     sync_current_llm_destination(app, provider)
     return stopped
 
@@ -572,20 +782,39 @@ def stop_all_server_processes(app: Any, timeout: float = 5.0) -> list[str]:
     stopped: list[str] = []
     for provider, attribute in SERVER_PROCESS_ATTRS.items():
         process = getattr(app, attribute, None)
-        if process is None or not process_is_running(process):
-            continue
+        claims = getattr(app, "_llm_server_launch_claims", {})
+        claim = claims.get(provider)
         try:
-            if terminate_process_bounded(process, timeout=timeout):
-                stopped.append(provider)
+            if claim is not None and claim.purpose == "comparison":
+                stop = claim._comparison_stop
+                if stop is not None:
+                    if stop(timeout):
+                        stopped.append(provider)
+                else:
+                    claim.cancel_event.set()
+                continue
+            if process is None:
+                continue
+            owns_resources = claim is not None and (
+                claim._runtime_resources is not None
+                or claim._serving_interlock is not None
+            )
+            running = process_is_running(process)
+            if not running and not owns_resources:
+                continue
+            dead = not running or terminate_process_bounded(process, timeout=timeout)
+            if dead and (claim is None or _server_group_gone(claim)):
+                if not owns_resources or clear_server_process(
+                    app, provider, claim, process
+                ):
+                    stopped.append(provider)
+            if not owns_resources:
+                setattr(app, attribute, None)
         except Exception:
             logger.warning(
                 "Stopping %s during shutdown failed; continuing teardown.",
                 provider,
             )
-        try:
-            setattr(app, attribute, None)
-        except Exception:
-            pass
     return stopped
 
 
@@ -620,7 +849,18 @@ def run_server_subprocess(
         *args: Any,
         status: str | None = None,
     ) -> bool:
-        """Settle app state and current presentation in one main-thread turn."""
+        """Settle the exact generation and refresh only its mounted destination."""
+
+        if (
+            resources is not None or claim._serving_interlock is not None
+        ) and callback in (
+            clear_server_process,
+            release_server_claim,
+        ):
+            settled = bool(callback(*args))
+            if settled:
+                notify_state_change(status)
+            return settled
 
         def settle_on_main_thread() -> bool:
             settled = bool(callback(*args))
@@ -642,6 +882,7 @@ def run_server_subprocess(
     published = False
     final_status = None
     diagnostic_pump = None
+    resources = None
     try:
         spawn_started = _begin_server_process_spawn(app, provider, claim)
         if not spawn_started:
@@ -666,7 +907,27 @@ def run_server_subprocess(
             kwargs["env"] = dict(env)
         if private_umask is not None and os.name == "posix":
             kwargs["umask"] = private_umask
+        resources = claim._runtime_resources
+        if resources is not None:
+            resources.prepare_spawn()
+        if claim._projector_revalidate is not None:
+            claim._projector_revalidate()
+        if claim._fit_model_revalidate is not None:
+            claim._fit_model_revalidate()
+        transient_pin = None
+        if provider == "llamacpp" and resources is None:
+            from tldw_chatbook.Utils.local_process_pins import ProcessPin
+
+            transient_pin = ProcessPin.begin()
+        if claim.cancel_event.is_set():
+            return f"{provider} launch cancelled"
         process = subprocess_module.Popen(command, **kwargs)
+        if resources is not None:
+            resources.record_child(process.pid)
+            if provider == "llamacpp":
+                claim._process_pin = getattr(resources, "process_pin", None)
+        elif transient_pin is not None and type(getattr(process, "pid", None)) is int:
+            claim._process_pin = transient_pin.with_child(process.pid)
         if diagnostics is not None:
             from tldw_chatbook.LLM_Management.llamacpp_diagnostics import DiagnosticPump
 
@@ -706,15 +967,20 @@ def run_server_subprocess(
         exception_category = type(exc).__name__
         result = f"{provider} server failed (category={exception_category})"
         if not claim.cancel_event.is_set():
-            final_status = result
+            from tldw_chatbook.LLM_Management.llamacpp_runtimes import (
+                RuntimeRegistryError,
+            )
+
+            final_status = str(exc) if isinstance(exc, RuntimeRegistryError) else result
         return result
     finally:
         if diagnostic_pump is not None:
             diagnostic_pump.close()
-        if process is not None and not published and process_is_running(process):
-            if terminate_process_bounded(process):
-                retained = False
-            else:
+        if process is not None and not published:
+            claim.cancel_event.set()
+            if process_is_running(process):
+                terminate_process_bounded(process)
+            if process_is_running(process) or not _server_group_gone(claim):
                 retained = settle_lifecycle(
                     retain_cancelled_server_process,
                     app,
@@ -722,13 +988,13 @@ def run_server_subprocess(
                     claim,
                     process,
                 )
-        if retained and not process_is_running(process):
+        if retained and not process_is_running(process) and _server_group_gone(claim):
             retained = False
         if not retained:
             if spawn_started and (process is None or not process_is_running(process)):
                 _finish_server_process_spawn(app, provider, claim)
             if process is None or not published:
-                settle_lifecycle(
+                settled = settle_lifecycle(
                     release_server_claim,
                     app,
                     provider,
@@ -736,7 +1002,7 @@ def run_server_subprocess(
                     status=final_status,
                 )
             else:
-                settle_lifecycle(
+                settled = settle_lifecycle(
                     clear_server_process,
                     app,
                     provider,
@@ -744,7 +1010,15 @@ def run_server_subprocess(
                     process,
                     status=final_status,
                 )
-            if spawn_started and (process is None or not process_is_running(process)):
+                if (
+                    not settled
+                    and (resources is not None or claim._serving_interlock is not None)
+                    and not process_is_running(process)
+                ):
+                    notify_state_change(
+                        "The server exited. Retry Stop to settle its managed resources."
+                    )
+            if spawn_started and settled:
                 try:
                     app.call_from_thread(_notify_snapshot_stopped, app, claim)
                 except Exception:  # noqa: BLE001,S110 - the closed app loop cannot accept safe cleanup

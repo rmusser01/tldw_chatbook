@@ -4919,6 +4919,16 @@ zero-margin headings, so review narrowed it to the two direct GGUF headings.
 Check the computed cascade and viewport after consolidation, then scope the
 repair to the verified consumers instead of altering the shared token.
 
+## A Textual widget's `_render` must return a visual (TASK-32734, 2026-12-11)
+
+The first mounted GGUF details run timed out waiting for the panel. Teardown
+showed the compositor calling `render_strips` on `None`. The new Collapsible
+subclass had used `_render` as the name of a method that updated its status
+child. That replaced Textual's own visual-rendering method. Renaming it to
+`_render_details` restored normal painting and the mounted source-change
+checks reached their assertions. Use a name that describes the child being
+updated when a method only changes its content.
+
 ## A mocked coordinator can hide an owner-thread violation
 
 **TASK-32764, 2026-09-17.** Settings capture tests mocked both the disclosure
@@ -27661,3 +27671,82 @@ selector after `build_css.py`; claim a shared token in the split exactly (the
 Roleplay split's `input--placeholder` is the precedent) and keep every such
 selector anchored to the screen, as `Tests/UI/test_css_generated_comments.py`
 now checks for the Library split.
+
+
+## Check the installed binary's help size before treating parsed flags as complete (TASK-32728, 2026-12-11)
+
+The fixture help for `--help` fit comfortably in the runtime registry. The Homebrew
+llama-server build 11146 returned 58,735 bytes and 410 distinct option names.
+The parser's 256-option bound correctly withheld the full set, but it also
+prevented the device check in the first implementation.
+
+Keep the full flag list unknown past the cap and observe the exact
+`--list-devices` option independently within the same bounded output. The
+large-help fixture places the device option beyond the cap, and the native
+probe confirms that the installed build reports its version and devices.
+
+## Keep capability fixtures and native deadline checks separate (TASK-32729)
+
+**Incident.** The installed llama.cpp executable returned its build, help and device
+list in a standalone check. It timed out during the same version check when
+backend tests, mounted Lab tests and CSS governance ran concurrently. The
+concurrent run did exercise the five-second deadline. It gave no evidence about
+the installed build's help or device syntax.
+
+**What to do.** Run the opt-in native capability check on its own and keep the
+application deadline. Use bounded subprocess fixtures for cap, timeout and
+cancellation tests. Keep the test profile environment intact. Replacing all of
+`os.environ` while exercising the real private registry lost the profile
+boundary and failed before the device check.
+
+## Seal managed runtime directories after the cross-parent rename (TASK-32730)
+
+**Incident.** On macOS arm64 the first real staged publication failed with
+EACCES, although both parents were writable and the bundle was owner-private.
+Moving the same directory between parents with mode 0500 reproduced the error.
+Mode 0700 allowed the kernel to update the parent entry.
+
+**What to do.** Hold the exact directory descriptor and the publication lock.
+Make the directory writable for the no-replace move, reseal it and flush both
+parents before committing the registry entry. Treat an interrupted reseal as
+uncommitted when recovering the operation. Preserve read-only member modes
+through the move.
+
+## Check the pinned server's startup log level and format (TASK-32731)
+
+**Incident.** The rollback fixtures emitted older unprefixed llama.cpp startup
+lines. The real b13145 build reached HTTP readiness while the diagnostic sink
+saw no eligible CPU facts. It printed model and context evidence only at its
+trace verbosity, with timestamp and severity prefixes.
+
+**What to do.** Capture startup evidence from the pinned native asset and use
+its exact shape in a failing regression. Admit only the required bounded fact
+lines. Verify the owned listener independently of health and model evidence.
+
+## Metal device discovery can hit the capability deadline in a mounted gate (TASK-32745)
+
+**Incident.** The isolated b13144 executable probe reported the Metal device.
+In the mounted Lab fit test, the same verified bundle returned version and
+help, but its device-list subprocess reached the five-second deadline. The
+registry correctly recorded the known facts and the Lab kept Fit unavailable.
+A repeat with a 15-second test-only child budget produced the real device
+evidence and exercised Fit, Save, Restore and Stop in the mounted Lab.
+
+**What to do.** Record device evidence separately from version and help.
+Test the production deadline and cancellation with controlled subprocesses.
+Use an explicit harness-only budget if the mounted native acceptance test
+needs more time to qualify the actual Metal path.
+
+## Wait for the control or presentation owned by the next assertion (TASK-32740, 2026-12-11)
+
+**Incident.** The mounted profile comparison test observed a pushed
+confirmation before Textual composed its buttons. A remount also exposed the
+history picker before it held the saved result ID. During native Cancel, the
+process owner released its claim before the Lab painted the final message.
+Those three observations produced a missing button, an invalid selection,
+and a stale progress assertion even when process cleanup had succeeded.
+
+**What to do.** Wait for the confirmation button, the exact history option,
+and the final status text at their respective steps. Prove process reaping
+and claim settlement independently. Initialize an asynchronously populated
+picker as disabled and enable it when its options are ready. [Mounted comparison verification](../../Docs/superpowers/reviews/2026-12-11-llamacpp-profile-comparison-verification.md)

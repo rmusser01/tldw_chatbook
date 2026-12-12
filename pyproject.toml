@@ -608,6 +608,7 @@ exclude = [
 "tldw_chatbook.Image_Generation" = ["workflows/*.json"]
 "tldw_chatbook.Video_Generation" = ["workflows/*.json"]
 "tldw_chatbook.Backup_Recovery" = ["native_qualification.json"]
+"tldw_chatbook.LLM_Management" = ["llamacpp_runtime_releases.json"]
 "tldw_chatbook.Audio" = [
     "voice_qualification_manifest.json",
     "voice_build_identity.json",

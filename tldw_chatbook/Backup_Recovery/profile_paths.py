@@ -14,6 +14,22 @@ from typing import Mapping
 from tldw_chatbook.Utils.platform_files import os
 
 
+LLAMACPP_RUNTIME_DIRECTORY = "llamacpp_runtimes"
+LLAMACPP_ASSOCIATIONS_DIRECTORY = "llamacpp_associations"
+LLAMACPP_COMPARISONS_DIRECTORY = "llamacpp_comparisons"
+MODEL_SERVER_CLAIMS_DIRECTORY = "local-server-claims"
+
+
+def local_server_private_roots(data_dir: Path) -> tuple[Path, ...]:
+    """Return device-bound llama.cpp storage and managed process state roots."""
+    return (
+        data_dir / LLAMACPP_RUNTIME_DIRECTORY,
+        data_dir / "models" / "managed" / "locks" / MODEL_SERVER_CLAIMS_DIRECTORY,
+        data_dir / LLAMACPP_ASSOCIATIONS_DIRECTORY,
+        data_dir / LLAMACPP_COMPARISONS_DIRECTORY,
+    )
+
+
 def lexical_path(value: str | Path) -> Path:
     """Expand home and make absolute without resolving links or probing parents."""
     return Path(os.path.abspath(os.path.expanduser(str(value))))

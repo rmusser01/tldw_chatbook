@@ -36,6 +36,18 @@ with `--no-mmproj-offload`. These are examples, not universal model recommendati
 SWA models require `--swa-full` for prefix reuse; Chatbook does not add it
 automatically. Unknown or incompatible settings remain disabled rather than guessed.
 
+A launch using **Fit on next Start** can manage snapshots when the same live
+child supplies complete effective settings and placement evidence. The Lab
+currently recognizes the reviewed b13144 Metal text lane. A changed or
+unobserved effective setting makes Save and Restore unavailable. Stop and
+start a verified compatible launch to manage its prompt cache. [Lab launch fit](../User_Guide/lab.md#fit-the-next-llamacpp-launch)
+
+For a registered runtime, snapshots also record its exact generation ID and
+fingerprint. Re-registering an executable creates a new generation. Use the
+original intact generation to restore its snapshots. Legacy snapshots can still
+be browsed and deleted, and an equivalent manual launch can restore them after
+the original compatibility checks pass.
+
 Private storage currently requires POSIX ownership and permission semantics.
 Windows ACL equivalence is not claimed. An unavailable snapshot store does not
 prevent ordinary snapshot-disabled launches.

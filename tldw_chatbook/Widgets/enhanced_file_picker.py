@@ -1285,6 +1285,8 @@ class EnhancedFileDialog(BaseFileDialog):
         default_file: Optional[Union[str, Path]] = None,
         context: str = "default",
         multi_select: bool = False,
+        remember_location: bool = True,
+        preserve_selected_path: bool = False,
         id: Optional[str] = None,
         classes: Optional[str] = None,
         name: Optional[str] = None,
@@ -1295,7 +1297,9 @@ class EnhancedFileDialog(BaseFileDialog):
         # dialog can safely read ``self.filters.selections`` during compose.
         filters = self._normalize_filters(filters)
         self.context = context
-        remembered_directory = self._get_last_directory()
+        self._remember_location = remember_location
+        self._preserve_selected_path = preserve_selected_path
+        remembered_directory = self._get_last_directory() if remember_location else None
         caller_location = Path(location)
         effective_location: Union[str, Path]
         if caller_location == Path("."):
@@ -1708,7 +1712,8 @@ class EnhancedFileDialog(BaseFileDialog):
             if not path.is_absolute():
                 path = self.query_one(SearchableDirectoryNavigation).location / path
 
-            path = path.resolve()
+            if not self._preserve_selected_path or self.multi_select:
+                path = path.resolve()
 
             if not path.exists():
                 self.notify(f"Path does not exist: {path}", severity="error", timeout=3)
@@ -1880,13 +1885,14 @@ class EnhancedFileDialog(BaseFileDialog):
         try:
             if file_name.value.startswith("~"):
                 # ...let's simply expand and go with that.
-                chosen = MakePath.of(file_name.value).expanduser().resolve()
+                chosen = MakePath.of(file_name.value).expanduser()
             else:
                 # It's not a home directory path, so let's combine with the
                 # location of the directory navigator widget.
-                chosen = (
-                    self.query_one(DirectoryNavigation).location / file_name.value
-                ).resolve()
+                chosen = self.query_one(DirectoryNavigation).location / file_name.value
+            # Callers with a no-follow admission step need the selected leaf.
+            if not self._preserve_selected_path:
+                chosen = chosen.resolve()
         except (RuntimeError, OSError) as error:
             self._set_error(str(error))
             return
@@ -2397,6 +2403,9 @@ class EnhancedFileDialog(BaseFileDialog):
         both recent-locations and the last directory is coalesced into one
         deferred, off-loop write via `_persist_recent_and_last_directory`.
         """
+        if not self._remember_location:
+            super().dismiss(result)
+            return
         if self.context == "character_import":
             if isinstance(result, Path) and result.is_file():
                 self.recent_locations.add(result, "file", persist=False)
@@ -2446,6 +2455,8 @@ class EnhancedFileOpen(EnhancedFileDialog):
         must_exist: bool = True,
         multi_select: bool = False,
         context: str = "file_open",
+        remember_location: bool = True,
+        preserve_selected_path: bool = False,
         select_button: Optional[str] = None,
         cancel_button: str = "Cancel",
         id: Optional[str] = None,
@@ -2465,6 +2476,8 @@ class EnhancedFileOpen(EnhancedFileDialog):
             filters=filters,
             context=context,
             multi_select=multi_select,
+            remember_location=remember_location,
+            preserve_selected_path=preserve_selected_path,
             id=id,
             classes=classes,
             name=name,

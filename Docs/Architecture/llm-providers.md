@@ -178,6 +178,52 @@ Config (`[model_catalog]`): `auto_refresh_enabled` (default true), `refresh_cons
 
 Local handlers read the immutable `[api_settings]` runtime snapshot. Managed server starts live in `Event_Handlers/LLM_Management_Events/`: per-backend command builders (`--model/-m --host --port` for llamacpp/llamafile), a claim-based lifecycle (`reserve_server_launch`, `run_server_subprocess`, bounded terminate) keyed to app-held `Popen` handles, and the Lab/Models UI for start/stop. Transformers/ONNX participate via local summarization/embedding paths rather than the chat handlers.
 
+For llama.cpp, `LLM_Management/llamacpp_connection.py::local_launch_target` derives the canonical readiness root from the same arguments and frozen child environment admitted by Start. It recognizes TLS key/certificate pairs and API prefixes; incomplete, repeated, option-value-ambiguous or noncanonical transport evidence yields no automatic target. The exact claim retains the target and the setup view reuses it on launch/remount, without rebuilding an HTTP root. A missing target leaves a bounded recovery state and permits explicit existing-endpoint verification with `external_server` authority. Process Stop authority remains in the lifecycle claim. HTTP probes retain normal certificate validation, no redirects, exact-endpoint credentials, and request-generation/liveness fences. ADR-119's snapshot envelope still excludes TLS/custom prefixes. See [Lab transport checks](../User_Guide/lab.md#llamacpp-transport-checks).
+
+`llamacpp_observations.py` reads model-specific `/props` and optional `/metrics` after an explicit Lab refresh. GETs use the verified prefix and model with `autoload=false`. Legacy properties without an alias require `/v1/models` to confirm a sole exact model. One worker has a four-second aggregate deadline and caps each body at 64 KiB. Publication requires the same current target, credential and mounted panel. The Lab keeps the latest UTC timestamp and allowlisted numbers in the view. Console and Lab share the `/props` per-slot parser. The Lab gets the requested size from captured Start inputs and the observed total from the owned child's bounded startup evidence. The rate gauges belong to the server's scrape window, and cache gauges describe occupancy. [Lab runtime observations](../User_Guide/lab.md#view-runtime-observations) · [ADR-114](../../backlog/decisions/114-llamacpp-lab-console-connection-authority.md) · [ADR-052](../../backlog/decisions/052-console-conversation-memory-and-compaction-policy.md)
+
+**Launch fit** binds a session-only request to checked option syntax from the
+selected runtime generation. Preview and Start share the same validator.
+The worker rechecks the runtime, device, and admitted GGUF before one spawn.
+The Lab reads bounded startup and serving facts from the same process pin,
+and displays them alongside the frozen Start inputs. Snapshot readiness and
+operations require the owned listener and complete state-affecting runtime
+evidence. [ADR-390](../../backlog/decisions/390-llamacpp-launch-fit-and-profile-comparison.md) · [Lab launch fit](../User_Guide/lab.md#fit-the-next-llamacpp-launch)
+
+The llama.cpp Lab stores custom runtime selections in a revisioned private registry. Start pins the selected registration and revalidates its locator, file identity and contents before spawning. Registered launches write their runtime and managed model claims before spawn so deletion and replacement can honor them after an app restart. The snapshot sidecar records the exact registered generation for Save and Restore. [ADR-378](../../backlog/decisions/378-llamacpp-runtime-ownership.md)
+
+The Lab’s GGUF details use `Model_Artifacts/gguf_admission.py` to read the bounded local header. An external read uses its selected regular-file descriptor. A managed read resolves the single declared GGUF under its exact ready artifact lease. The view holds one source-bound observation in memory and rechecks file identity while it is visible. Training context and file-local tensor elements are structural evidence. Serving observations and memory estimates keep their own inputs. [Lab model details](../User_Guide/lab.md#read-the-selected-ggufs-model-details) · [Artifact ownership](../../backlog/decisions/025-shared-stt-artifacts-and-runtime-routing.md)
+
+The **Projector** picker binds one explicit companion to the current GGUF source. Managed choices come from purpose-tagged dependency manifests. External choices carry an in-memory file stamp. Preview and Start share option conflict validation. The worker hashes the exact projector, checks the launch file again before spawn and transfers one lease set and durable artifact marker to the exact process claim. The marker covers the managed model closure and projector, including launches from a manual binary. Snapshot admission uses the captured projector digest in the existing sidecar schema and rechecks the file during readiness, Save and Restore. [Lab projector selection](../User_Guide/lab.md#choose-a-projector-for-a-gguf) · [ADR-385](../../backlog/decisions/385-llamacpp-model-associations-and-projector-authority.md) · [ADR-119](../../backlog/decisions/119-llamacpp-prompt-cache-snapshot-ownership.md)
+
+`llamacpp_associations.py` owns a private revisioned map from exact managed GGUF refs to profile IDs and optional registered runtime generations. Runtime defaults and an independent runtime choice each use a null reference. Recall resolves current owner evidence before the Lab updates tuning and uses runtime registry CAS for a changed next-Start selection. The mounted draft fences publication on source change or departure. Backup discovery and external restore treat this directory as device-local. [ADR-385](../../backlog/decisions/385-llamacpp-model-associations-and-projector-authority.md) · [Lab saved setups](../User_Guide/lab.md#remember-a-setup-for-a-managed-gguf)
+
+`llamacpp_runtime_install.py` acquires a reviewed release using a credential-free GitHub transfer with a restricted redirect policy. The installer verifies its archive digest and complete layout, then writes a private per-generation manifest and publishes the sealed directory with a no-replace rename before committing the registry. An independent installer lock serializes transfers. The registry lock covers publication and the revision commit. Recovery reconciles the operation marker against the current registry, previous revision and process claims. An installed runtime uses the absolute executable and working directory from that manifest, and its Start claim validates every reviewed payload file before spawn.
+
+Runtime qualification captures the registered launch and GGUF file identities before spawn. The explicit Lab action ties a bounded completion from the reserved alias to the live child's listener, model digest, observed CPU tuning and build. The receipt is published within the current connection and process authority. The registry retains two distinct good generations per model and settings. Rollback revalidates the target and changes the next selection. Owned removal first retires launch authority in both recoverable revisions, then removes only the stamped bundle members. An interrupted deletion retains a tombstone for reconciliation. [ADR-378](../../backlog/decisions/378-llamacpp-runtime-ownership.md)
+
+The native gate qualified b13144 and b13145 for the same GGUF and CPU settings on macOS 26.5.2 (25F84) arm64. The mounted Lab exercised both kinds of rollback, exact Stop after monitor failure, Console adoption and removal. [Native release gate](../superpowers/reviews/2026-12-11-llamacpp-native-release-gate.md)
+
+`llamacpp_profile_comparison.py` runs fixed, single-slot SSE requests against
+purpose-scoped children from `llamacpp_comparison_owner.py`. The Lab captures
+exact model and checked runtime refs and two immutable tuning arms at
+confirmation. The run holds a per-profile exclusive lock and run-wide
+artifact and runtime leases. Each fresh child receives separate process pins,
+numeric loopback listener attestation and a new credential. Serving owners
+hold the shared side of the interlock on the reviewed platform. Retained
+process evidence fences starts until exit is proven. The comparison validates
+per-request counts, first-token timing, cache reuse and effective tuning before
+publishing a result. The comparison claim stays outside serving readiness,
+Console adoption, qualification and snapshot ownership.
+
+`llamacpp_comparison_store.py` writes a revisioned catalog of at most 20
+complete results inside the private profile root. The publication boundary
+serializes the atomic replacement with cancellation while the run leases
+are held. Private roots also exclude the catalog from portable backup and
+recovery destinations. [ADR-390](../../backlog/decisions/390-llamacpp-launch-fit-and-profile-comparison.md) · [Lab comparison workflow](../User_Guide/lab.md#compare-two-llamacpp-launch-profiles)
+
+An explicit executable check caches a bounded build token and option names against the registered generation. Only complete help can establish that a structured tuning flag is absent. Preview and Start use the same argument builder, including observed aliases and the advertised Flash Attention form. The Lab observes file stamps off the UI thread and drops stale evidence. Device choices come from a bounded check in the mounted Lab and reach the server argv only after Start confirms the chosen selector on the exact lease. The server claim freezes the redacted launch summary. [ADR-165](../../backlog/decisions/165-llamacpp-tuning-profiles-and-startup-diagnostics.md)
+
 The shared local OpenAI-compatible sender fixes SSE decoding to UTF-8 before
 iterating response lines, including when the response omits or misstates its
 charset. Requests otherwise defaults charset-less `text/event-stream` to

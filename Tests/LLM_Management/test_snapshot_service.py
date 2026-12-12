@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
+import os
 import threading
 from types import SimpleNamespace
+from uuid import uuid4
 
 import pytest
 
@@ -13,8 +16,10 @@ from Tests.app_module_patches import set_app_global
 from tldw_chatbook.Event_Handlers.LLM_Management_Events.server_lifecycle import (
     ServerLaunchClaim,
 )
+from tldw_chatbook.LLM_Management.llamacpp_runtimes import RuntimeRef, RuntimeRepository
 from tldw_chatbook.LLM_Management.snapshot_admission import prepare_launch
 from tldw_chatbook.LLM_Management.snapshot_models import (
+    FileIdentity,
     ReadinessObservation,
     SlotObservation,
     SlotReceipt,
@@ -83,13 +88,43 @@ def harness(tmp_path, monkeypatch):
 
     runtime, model = tmp_path / "llama-server", tmp_path / "model.gguf"
     runtime.write_bytes(b"runtime")
+    runtime.chmod(0o700)
     model.write_bytes(b"model")
     store = SnapshotStore(tmp_path / "snapshots")
-    state = SimpleNamespace(current=None, clients={}, store=store)
+    state = SimpleNamespace(current=None, clients={}, store=store, runtime=runtime)
 
-    def descriptor(launch_id, *, parallel=1):
+    def descriptor(
+        launch_id,
+        *,
+        parallel=1,
+        runtime_ref=None,
+        runtime_revalidate=None,
+        typed_projector=None,
+    ):
         claim = ServerLaunchClaim("llamacpp")
+        if runtime_ref is not None:
+            claim._runtime_ref = runtime_ref
+            claim._runtime_revalidate = runtime_revalidate or (lambda: None)
         state.current = claim
+        projector_args = ("--no-mmproj",)
+        identity = None
+        if typed_projector is not None:
+            info = typed_projector.stat()
+            identity = FileIdentity(
+                typed_projector,
+                info.st_dev,
+                info.st_ino,
+                info.st_size,
+                info.st_mtime_ns,
+                info.st_ctime_ns,
+                hashlib.sha256(typed_projector.read_bytes()).hexdigest(),
+            )
+            projector_args = (
+                "--mmproj",
+                str(typed_projector),
+                "--mmproj-device",
+                "none",
+            )
         return prepare_launch(
             (
                 str(runtime),
@@ -111,11 +146,12 @@ def harness(tmp_path, monkeypatch):
                 "none",
                 "--n-gpu-layers",
                 "0",
-                "--no-mmproj",
+                *projector_args,
             ),
             {},
             claim,
             launch_id,
+            projector_identity=identity,
         )
 
     def client_factory(value):
@@ -130,7 +166,9 @@ def harness(tmp_path, monkeypatch):
         lambda: SnapshotPreferences(enabled=True, keep_count=1),
     )
     state.service = module.LlamaCppSnapshotService(
-        store, lambda claim: state.current is claim and not claim.cancel_event.is_set()
+        store,
+        lambda claim: state.current is claim and not claim.cancel_event.is_set(),
+        owns_listener=lambda _marker, _url: True,
     )
     state.descriptor = descriptor
     state.first = descriptor("launch-a")
@@ -139,12 +177,317 @@ def harness(tmp_path, monkeypatch):
 
 
 async def settled(service):
-    async with asyncio.timeout(5):
-        while (
-            service.view().operation_id is not None
-            and service.view().status != "outcome_unknown"
+    changed = asyncio.Event()
+    unsubscribe = service.subscribe(changed.set)
+    try:
+        async with asyncio.timeout(5):
+            while True:
+                view = service.view()
+                if view.operation_id is None or view.status == "outcome_unknown":
+                    return
+                await changed.wait()
+                changed.clear()
+    finally:
+        unsubscribe()
+
+
+def _runtime_ref(*, runtime_id=None, fingerprint=None):
+    return RuntimeRef(
+        runtime_id=runtime_id or str(uuid4()),
+        fingerprint=fingerprint or hashlib.sha256(b"runtime").hexdigest(),
+    )
+
+
+@pytest.fixture
+def registered_runtime(tmp_path, harness):
+    runtime = harness.runtime
+    locator = runtime.with_name("runtime-link")
+    locator.symlink_to(runtime)
+    repo = RuntimeRepository(tmp_path / "runtime-registry")
+    ref = repo.register_custom(locator, expected_revision=0)
+    use = repo.resolve_for_launch(ref)
+    try:
+        yield use, locator
+    finally:
+        use.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "transition, matching",
+    [
+        ("same_generation", True),
+        ("different_generation", False),
+        ("different_fingerprint", False),
+        ("manual_to_registered", False),
+        ("registered_to_manual", False),
+        ("manual_to_manual", True),
+    ],
+)
+async def test_snapshot_restore_requires_the_exact_registered_generation(
+    harness, transition, matching
+):
+    h = harness
+    saved_ref = None if transition.startswith("manual_to") else _runtime_ref()
+    restore_ref = saved_ref
+    if transition in ("different_generation", "manual_to_registered"):
+        restore_ref = _runtime_ref()
+    elif transition == "different_fingerprint":
+        restore_ref = _runtime_ref(
+            runtime_id=saved_ref.runtime_id, fingerprint="b" * 64
+        )
+    elif transition == "registered_to_manual":
+        restore_ref = None
+
+    try:
+        h.service.attach(h.descriptor("save-generation", runtime_ref=saved_ref))
+        await h.service.refresh()
+        h.service.start_save(0)
+        await settled(h.service)
+        saved = h.store.list_records().records[0]
+        metadata_path = h.store.catalog / f"{saved.snapshot_id}.json"
+        metadata_before = metadata_path.read_bytes()
+        metadata = json.loads(metadata_before)
+        if saved_ref is None:
+            assert metadata["schema_version"] == 1
+            assert "runtime_generation" not in metadata["compatibility"]
+        else:
+            assert metadata["schema_version"] == 2
+            assert metadata["compatibility"]["runtime_generation"] == (
+                saved_ref.model_dump(mode="json")
+            )
+        assert (
+            metadata["compatibility"]["runtime_sha256"]
+            == hashlib.sha256(b"runtime").hexdigest()
+        )
+
+        h.service.attach(h.descriptor("restore-generation", runtime_ref=restore_ref))
+        await h.service.refresh()
+        assert dict(h.service.view().snapshot_compatibility)[saved.snapshot_id] == (
+            "matching" if matching else "different"
+        )
+        h.service.start_restore(saved.snapshot_id, 0)
+        await settled(h.service)
+
+        calls = h.clients["restore-generation"].calls
+        assert [call[0] for call in calls] == (["restore"] if matching else [])
+        if not matching:
+            assert h.service.view().message == "compatibility_mismatch"
+        assert metadata_path.read_bytes() == metadata_before
+        assert h.store.list_records().records == (saved,)
+        assert h.store.delete(saved.snapshot_id) == ()
+        assert h.store.list_records().records == ()
+    finally:
+        await h.service.shutdown()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("registered", [False, True])
+async def test_typed_projector_content_controls_restore_across_paths(
+    harness, tmp_path, registered
+):
+    h = harness
+    runtime = _runtime_ref() if registered else None
+    original = tmp_path / "managed-projector.gguf"
+    original.write_bytes(b"projector bytes")
+    same = tmp_path / "external-projector.gguf"
+    same.write_bytes(original.read_bytes())
+    different = tmp_path / "different-projector.gguf"
+    different.write_bytes(b"different projector")
+    try:
+        h.service.attach(
+            h.descriptor("save-media", runtime_ref=runtime, typed_projector=original)
+        )
+        await h.service.refresh()
+        h.service.start_save(0)
+        await settled(h.service)
+        record = h.store.list_records().records[0]
+        sidecar = h.store.catalog / f"{record.snapshot_id}.json"
+        original_metadata = sidecar.read_bytes()
+        metadata = json.loads(original_metadata)
+        expected_sha256 = hashlib.sha256(original.read_bytes()).hexdigest()
+        assert metadata["schema_version"] == (2 if registered else 1)
+        assert metadata["compatibility"]["projector_sha256"] == expected_sha256
+        assert str(original).encode() not in original_metadata
+
+        for launch, projector, matches in (
+            ("same", same, True),
+            ("different", different, False),
+            ("text-only", None, False),
         ):
-            await asyncio.sleep(0.001)
+            h.service.attach(
+                h.descriptor(launch, runtime_ref=runtime, typed_projector=projector)
+            )
+            await h.service.refresh()
+            assert dict(h.service.view().snapshot_compatibility)[
+                record.snapshot_id
+            ] == ("matching" if matches else "different")
+            h.service.start_restore(record.snapshot_id, 0)
+            await settled(h.service)
+            assert [call[0] for call in h.clients[launch].calls] == (
+                ["restore"] if matches else []
+            )
+            if not matches:
+                assert h.service.view().message == "compatibility_mismatch"
+        assert sidecar.read_bytes() == original_metadata
+        assert h.store.list_records().records == (record,)
+    finally:
+        await h.service.shutdown()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("invalidated", ["projector", "owner"])
+async def test_typed_projector_invalidated_save_keeps_old_record(
+    harness, tmp_path, invalidated
+):
+    h = harness
+    projector = tmp_path / "projector.gguf"
+    projector.write_bytes(b"projector bytes")
+    try:
+        h.service.attach(h.descriptor("save-media", typed_projector=projector))
+        await h.service.refresh()
+        h.service.start_save(0)
+        await settled(h.service)
+        previous = h.store.list_records().records
+        assert len(previous) == 1
+
+        def invalidate():
+            if invalidated == "projector":
+                projector.write_bytes(b"replaced projector")
+            else:
+                h.current = None
+
+        h.clients["save-media"].after_ack = invalidate
+        h.service.start_save(0)
+        await settled(h.service)
+
+        assert h.store.list_records().records == previous
+        assert len(tuple(h.store.catalog.glob("*.json"))) == 1
+        assert (h.store.catalog / previous[0].filename).read_bytes() == b"saved cache"
+        if invalidated == "projector":
+            assert h.service.view().message == "publication_invalidated"
+    finally:
+        await h.service.shutdown()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("invalidated", ["projector", "owner"])
+async def test_typed_projector_invalidated_before_restore_submits_no_post(
+    harness, monkeypatch, tmp_path, invalidated
+):
+    h = harness
+    projector = tmp_path / "projector.gguf"
+    projector.write_bytes(b"projector bytes")
+    try:
+        h.service.attach(h.descriptor("save-media", typed_projector=projector))
+        await h.service.refresh()
+        h.service.start_save(0)
+        await settled(h.service)
+        previous = h.store.list_records().records
+        assert len(previous) == 1
+        original_set_state = h.store.set_operation_state
+
+        def invalidate_before_post(working, state):
+            result = original_set_state(working, state)
+            if state == "unknown":
+                if invalidated == "projector":
+                    projector.write_bytes(b"replaced projector")
+                else:
+                    h.current = None
+            return result
+
+        monkeypatch.setattr(h.store, "set_operation_state", invalidate_before_post)
+        h.service.start_restore(previous[0].snapshot_id, 0)
+        await settled(h.service)
+
+        assert [call[0] for call in h.clients["save-media"].calls] == ["save"]
+        assert h.store.list_records().records == previous
+        if invalidated == "projector":
+            assert h.service.view().message == "compatibility_changed"
+    finally:
+        await h.service.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_registered_save_revalidates_runtime_before_publication(
+    harness, registered_runtime
+):
+    h = harness
+    use, locator = registered_runtime
+    replacement = locator.with_name("replacement")
+    replacement.write_bytes(locator.read_bytes())
+    replacement.chmod(0o700)
+    retarget = locator.with_name("retarget")
+    retarget.symlink_to(replacement)
+
+    try:
+        await h.service.refresh()
+        h.service.start_save(0)
+        await settled(h.service)
+        previous = h.store.list_records().records
+        assert len(previous) == 1
+
+        h.service.attach(
+            h.descriptor(
+                "registered",
+                runtime_ref=use.ref,
+                runtime_revalidate=use.revalidate,
+            )
+        )
+        await h.service.refresh()
+        h.clients["registered"].after_ack = lambda: os.replace(retarget, locator)
+        h.service.start_save(0)
+        await settled(h.service)
+
+        assert locator.resolve() == replacement
+        assert h.service.view().message == "publication_invalidated"
+        assert h.store.list_records().records == previous
+        assert not any(h.store.working.rglob("*.bin"))
+    finally:
+        await h.service.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_registered_restore_revalidates_runtime_at_dispatch(harness, monkeypatch):
+    h = harness
+    changed = threading.Event()
+
+    def revalidate():
+        if changed.is_set():
+            raise RuntimeError("private runtime locator changed")
+
+    try:
+        h.service.attach(
+            h.descriptor(
+                "registered",
+                runtime_ref=_runtime_ref(),
+                runtime_revalidate=revalidate,
+            )
+        )
+        await h.service.refresh()
+        h.service.start_save(0)
+        await settled(h.service)
+        previous = h.store.list_records().records
+        assert len(previous) == 1
+        original_set_state = h.store.set_operation_state
+
+        def set_state(working, state):
+            result = original_set_state(working, state)
+            if state == "unknown":
+                changed.set()
+            return result
+
+        monkeypatch.setattr(h.store, "set_operation_state", set_state)
+        h.service.start_restore(previous[0].snapshot_id, 0)
+        await settled(h.service)
+
+        assert changed.is_set()
+        assert h.service.view().message == "compatibility_changed"
+        assert [call[0] for call in h.clients["registered"].calls] == ["save"]
+        assert h.store.list_records().records == previous
+        assert not any(h.store.working.rglob("*.bin"))
+    finally:
+        await h.service.shutdown()
 
 
 @pytest.mark.asyncio
@@ -730,11 +1073,7 @@ async def test_background_readiness_during_staging_only_blocks_on_lost_evidence(
             h.first.claim.cancel_event.set()
         release_stage.set()
         if observation == "pending_success":
-            async with asyncio.timeout(5):
-                while (
-                    not client.dispatched.is_set() and h.service.view().message is None
-                ):
-                    await asyncio.sleep(0.001)
+            await asyncio.wait_for(client.dispatched.wait(), 5)
         else:
             await settled(h.service)
         assert client.dispatched.is_set() is (observation == "pending_success")

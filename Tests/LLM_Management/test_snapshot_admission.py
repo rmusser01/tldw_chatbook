@@ -3,8 +3,10 @@ from __future__ import annotations
 import hashlib
 import socket
 from collections import UserDict
+from dataclasses import replace
 from pathlib import Path
-from types import MappingProxyType
+from types import MappingProxyType, SimpleNamespace
+from uuid import uuid4
 
 import pytest
 from pydantic import ValidationError
@@ -12,6 +14,7 @@ from pydantic import ValidationError
 from tldw_chatbook.Event_Handlers.LLM_Management_Events.server_lifecycle import (
     ServerLaunchClaim,
 )
+from tldw_chatbook.LLM_Management.llamacpp_runtimes import RuntimeRef
 from tldw_chatbook.LLM_Management.snapshot_admission import (
     compatibility_matches,
     finalize_launch,
@@ -21,6 +24,7 @@ from tldw_chatbook.LLM_Management.snapshot_admission import (
 from tldw_chatbook.LLM_Management.snapshot_models import (
     CatalogPage,
     CompatibilityEvidence,
+    FileIdentity,
     ManagerView,
     ReadinessObservation,
     SaveResult,
@@ -170,6 +174,49 @@ def _finalized(tmp_path: Path, *extra: str):
         "launch-1",
     )
     return finalize_launch(prepared, _ready(model))
+
+
+@pytest.mark.parametrize("invalid", ["identity", "no_revalidation"])
+def test_missing_or_invalid_registered_runtime_evidence_disables_snapshots(
+    tmp_path, invalid
+):
+    executable, model = _launch_files(tmp_path)
+    claim = _claim()
+    claim._runtime_ref = (
+        SimpleNamespace(runtime_id="invalid")
+        if invalid == "identity"
+        else RuntimeRef(
+            runtime_id=str(uuid4()),
+            fingerprint=hashlib.sha256(executable.read_bytes()).hexdigest(),
+        )
+    )
+    claim._runtime_revalidate = None if invalid == "no_revalidation" else lambda: None
+
+    descriptor = prepare_launch(
+        _explicit_command(executable, model), {}, claim, "registered"
+    )
+
+    assert (
+        descriptor.disabled_reason
+        == "The llama.cpp runtime identity could not be verified."
+    )
+    assert finalize_launch(descriptor, _ready(model)).compatibility is None
+
+
+def test_late_runtime_registration_cannot_relabel_an_admitted_manual_launch(tmp_path):
+    executable, model = _launch_files(tmp_path)
+    claim = _claim()
+    prepared = prepare_launch(_explicit_command(executable, model), {}, claim, "manual")
+    assert revalidate_files(prepared)
+
+    claim._runtime_ref = RuntimeRef(
+        runtime_id=str(uuid4()),
+        fingerprint=hashlib.sha256(executable.read_bytes()).hexdigest(),
+    )
+    claim._runtime_revalidate = lambda: None
+
+    assert not revalidate_files(prepared)
+    assert finalize_launch(prepared, _ready(model)).compatibility is None
 
 
 def test_last_host_and_port_arguments_win(tmp_path: Path) -> None:
@@ -758,6 +805,134 @@ def test_invalid_or_empty_key_file_disables_manager(kind: str, tmp_path: Path) -
     assert "key file" in descriptor.disabled_reason.lower()
 
 
+def _typed_projector_identity(path: Path) -> FileIdentity:
+    info = path.stat()
+    return FileIdentity(
+        path=path.resolve(),
+        device=info.st_dev,
+        inode=info.st_ino,
+        size_bytes=info.st_size,
+        mtime_ns=info.st_mtime_ns,
+        ctime_ns=info.st_ctime_ns,
+        sha256=hashlib.sha256(path.read_bytes()).hexdigest(),
+    )
+
+
+def test_typed_projector_reuses_exact_verified_digest_across_source_modes(
+    tmp_path, monkeypatch
+):
+    from tldw_chatbook.LLM_Management import snapshot_admission
+
+    executable, model = _launch_files(tmp_path)
+    first = _write(tmp_path / "managed-projector.gguf", b"same projector")
+    second = _write(tmp_path / "external-projector.gguf", first.read_bytes())
+    one, two = (_typed_projector_identity(path) for path in (first, second))
+
+    original_hash = snapshot_admission._hash_regular_file
+
+    def hash_runtime_or_model(path):
+        assert path in (executable, model), "the verified projector was hashed twice"
+        return original_hash(path)
+
+    monkeypatch.setattr(snapshot_admission, "_hash_regular_file", hash_runtime_or_model)
+    finalized = []
+    for identity in (one, two):
+        command = _explicit_command(
+            executable,
+            model,
+            "--mmproj-auto",
+            "-mm",
+            str(identity.path),
+            "--mmproj-device",
+            "none",
+        )
+        prepared = prepare_launch(
+            command, {}, _claim(), "typed", projector_identity=identity
+        )
+        assert prepared.disabled_reason is None
+        assert prepared.files[-1] is identity
+        finalized.append(finalize_launch(prepared, _ready(model)).compatibility)
+
+    assert all(item is not None for item in finalized)
+    assert compatibility_matches(*finalized)
+    assert finalized[0].projector_sha256 == one.sha256
+    text_only = finalize_launch(
+        prepare_launch(_explicit_command(executable, model), {}, _claim(), "text-only"),
+        _ready(model),
+    ).compatibility
+    assert text_only is not None
+    assert text_only.projector_sha256 is None
+    assert not compatibility_matches(text_only, finalized[0])
+
+
+@pytest.mark.parametrize(
+    "scenario", ["wrong-path", "replaced", "symlink", "disabled", "env-only", "digest"]
+)
+def test_unverified_typed_identity_cannot_become_text_only_evidence(tmp_path, scenario):
+    executable, model = _launch_files(tmp_path)
+    projector = _write(tmp_path / "selected.gguf", b"chosen projector")
+    other = _write(tmp_path / "different.gguf", b"different projector")
+    identity = _typed_projector_identity(projector)
+    args = ["--mmproj-auto", "--mmproj-device", "none"]
+    environment = {}
+    if scenario == "env-only":
+        environment["LLAMA_ARG_MMPROJ"] = str(projector)
+    else:
+        args.extend(("--mmproj", str(other if scenario == "wrong-path" else projector)))
+    if scenario == "replaced":
+        other.replace(projector)
+    elif scenario == "symlink":
+        projector.unlink()
+        projector.symlink_to(other)
+    elif scenario == "disabled":
+        args.append("--no-mmproj")
+    elif scenario == "digest":
+        identity = replace(identity, sha256="not-a-digest")
+
+    prepared = prepare_launch(
+        _explicit_command(executable, model, *args),
+        environment,
+        _claim(),
+        "typed",
+        projector_identity=identity,
+    )
+
+    assert (
+        prepared.disabled_reason
+        == "The multimodal projector identity could not be verified."
+    )
+    assert finalize_launch(prepared, _ready(model)).compatibility is None
+
+
+def test_typed_projector_revalidates_the_exact_path_after_launch(tmp_path):
+    executable, model = _launch_files(tmp_path)
+    projector = _write(tmp_path / "selected.gguf", b"chosen projector")
+    identity = _typed_projector_identity(projector)
+    prepared = prepare_launch(
+        _explicit_command(
+            executable,
+            model,
+            "--mmproj-auto",
+            "--mmproj",
+            str(projector),
+            "--mmproj-device",
+            "none",
+        ),
+        {},
+        _claim(),
+        "typed",
+        projector_identity=identity,
+    )
+    assert revalidate_files(prepared)
+    current = finalize_launch(prepared, _ready(model))
+    assert current.compatibility.projector_sha256 == identity.sha256
+
+    renamed = projector.rename(tmp_path / "same-node.gguf")
+    projector.symlink_to(renamed)
+    assert not revalidate_files(current)
+    assert finalize_launch(current, _ready(model)).compatibility is None
+
+
 def test_model_and_projector_identity_changes_require_readmission(
     tmp_path: Path,
 ) -> None:
@@ -1023,33 +1198,16 @@ def test_upstream_truthy_falsey_domains_are_canonicalized(tmp_path: Path) -> Non
     assert settings["fit"] == "off"
 
 
-def test_fit_on_requires_observed_values_for_every_adjustable_setting(
-    tmp_path: Path,
-) -> None:
-    """Fit must not turn launch defaults into guessed effective compatibility state."""
+def test_unreviewed_fit_cannot_publish_a_compatibility_fingerprint(tmp_path):
     executable, model = _launch_files(tmp_path)
     command = list(_explicit_command(executable, model))
-    fit_index = command.index("off", command.index("--fit"))
-    command[fit_index] = "on"
+    command[command.index("--fit") + 1] = "on"
+
     prepared = prepare_launch(tuple(command), {}, _claim(), "launch-fit")
 
-    incomplete = finalize_launch(prepared, _ready(model, ("fit", "on")))
-    complete_values = tuple(
-        sorted(
-            {
-                "batch-size": "2048",
-                "ctx-size": "4096",
-                "fit": "on",
-                "gpu-layers": "0",
-                "ubatch-size": "512",
-            }.items()
-        )
-    )
-    complete = finalize_launch(prepared, _ready(model, *complete_values))
-
-    assert incomplete.compatibility is None
-    assert incomplete.disabled_reason is not None
-    assert complete.disabled_reason is None
+    finalized = finalize_launch(prepared, _ready(model))
+    assert finalized.compatibility is None
+    assert "Fit and placement" in finalized.disabled_reason
 
 
 def test_invalid_observed_runtime_value_fails_closed(tmp_path: Path) -> None:

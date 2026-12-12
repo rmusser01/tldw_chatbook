@@ -17,7 +17,7 @@ from textual.events import Key
 from textual.widgets import Button, Checkbox, Collapsible, DataTable, Input, Static
 
 from tldw_chatbook.LLM_Management import snapshot_settings as preferences
-from tldw_chatbook.LLM_Management.snapshot_models import SnapshotError
+from tldw_chatbook.LLM_Management.snapshot_models import ManagerView, SnapshotError
 from tldw_chatbook.LLM_Management.snapshot_service import LlamaCppSnapshotService
 from tldw_chatbook.Widgets.confirmation_dialog import ConfirmationDialog
 
@@ -203,6 +203,15 @@ class LlamaCppSnapshotManager(Vertical):
         if not self.is_mounted or self._attachment is None:
             return
         view = self.service.view()
+        if view.disabled_reason and any(
+            not self.query_one(selector, Button).disabled
+            for selector in ("#snapshot-save", "#snapshot-restore")
+        ):
+            self._paint()
+            return
+        self._paint_operation_status(view)
+
+    def _paint_operation_status(self, view: ManagerView) -> None:
         elapsed = (
             ""
             if view.started_at is None
@@ -398,7 +407,7 @@ class LlamaCppSnapshotManager(Vertical):
         if record:
             details += f"\n{record.model_label} · {record.tokens} tokens · {record.bytes} bytes · source slot {record.source_slot}"
         self.query_one("#snapshot-details", Static).update(details)
-        self._paint_elapsed()
+        self._paint_operation_status(view)
 
     @on(Collapsible.Expanded, "#snapshot-details-panel")
     @on(Collapsible.Collapsed, "#snapshot-details-panel")

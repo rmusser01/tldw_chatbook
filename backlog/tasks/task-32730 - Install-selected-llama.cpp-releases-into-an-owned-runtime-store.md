@@ -1,10 +1,11 @@
 ---
 id: TASK-32730
 title: Install selected llama.cpp releases into an owned runtime store
-status: To Do
-assignee: []
-created_date: '2026-09-17 17:28'
-updated_date: '2026-09-17 17:28'
+status: Done
+assignee:
+  - '@codex'
+created_date: '2026-09-17T17:28:00Z'
+updated_date: '2026-12-11T20:58:24Z'
 labels:
   - llamacpp
   - catapult-review
@@ -15,6 +16,11 @@ dependencies:
 documentation:
   - Docs/superpowers/plans/2026-09-17-llamacpp-management-roadmap.md
   - Docs/superpowers/reviews/2026-09-17-catapult-llamacpp-management-review.md
+  - backlog/decisions/378-llamacpp-runtime-ownership.md
+  - Docs/superpowers/specs/2026-12-10-llamacpp-runtime-management-design.md
+  - Docs/superpowers/plans/2026-12-10-llamacpp-runtime-management.md
+  - Docs/User_Guide/lab.md
+  - Docs/superpowers/reviews/2026-12-11-llamacpp-pinned-install-verification.md
 priority: high
 ---
 
@@ -33,7 +39,7 @@ No background updates, source compilation, arbitrary repository/package executio
 
 ### Architecture gate
 
-ADR required: yes, supplied by the TASK-32727 decision. ADR path: N/A until that decision is published; implementation must link the published path. Reason: acquisition trust and installation lifecycle are governed by that decision.
+ADR required: no additional ADR. ADR path: backlog/decisions/378-llamacpp-runtime-ownership.md. Reason: implement its release trust, installation and recovery contract.
 
 ### Affected areas
 
@@ -59,9 +65,33 @@ This is a scoped To Do ticket. Read its dependencies and the linked roadmap befo
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 An explicit selected release/asset can be installed only within the approved source and platform policy; UI records exact release/build/source and the verification actually available.
-- [ ] #2 Interrupted/cancelled/corrupt downloads and interrupted extraction never publish an executable installation or alter the active/last-known-good runtime.
-- [ ] #3 Archive traversal, escaping links, decompression/entry limits, insufficient space and unexpected layouts fail safely with bounded diagnostics and owned staging cleanup.
-- [ ] #4 Published installations are immutable under their identity and cannot overwrite an in-use runtime; executable capability checks do not imply model qualification.
-- [ ] #5 Fixture transfer/extraction/crash-recovery tests and mounted install/cancel/retry flow pass; an opt-in real supported release install is recorded with exact provenance before shipping the supported lane.
+- [x] #1 An explicit selected release/asset can be installed only within the approved source and platform policy; UI records exact release/build/source and the verification actually available.
+- [x] #2 Interrupted/cancelled/corrupt downloads and interrupted extraction never publish an executable installation or alter the active/last-known-good runtime.
+- [x] #3 Archive traversal, escaping links, decompression/entry limits, insufficient space and unexpected layouts fail safely with bounded diagnostics and owned staging cleanup.
+- [x] #4 Published installations are immutable under their identity and cannot overwrite an in-use runtime; executable capability checks do not imply model qualification.
+- [x] #5 Fixture transfer/extraction/crash-recovery tests and mounted install/cancel/retry flow pass; an opt-in real supported release install is recorded with exact provenance before shipping the supported lane.
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+ADR required: yes (covered by existing ADR)
+ADR path: backlog/decisions/378-llamacpp-runtime-ownership.md
+Reason: the existing ADR defines executable trust, bounded acquisition, atomic publication and recovery.
+
+1. Inspect one official macOS arm64 release archive and record exact upstream identities, SHA-256, layout, licenses, minimum OS and backend evidence in the reviewed catalog. Keep qualification pending until the native lifecycle gate.
+2. Extend the shared streaming fetcher with a caller-owned hop policy. Test the pinned GitHub route, HTTPS-only CDN redirects, limits, cancellation, and credential-free requests.
+3. Write fixtures for reviewed extraction, interruption, concurrent retry, and publication boundaries. Verify archive and every installed member, publish a fresh immutable generation, bind runtime leases to its full manifest, and recover only identifiable owned data.
+4. Add explicit release choice, install progress, cancellation and retry to the Lab. Verify keyboard flow and existing selection and launch authority.
+5. Build a wheel, run the native install in an isolated store, and record the exact evidence and track completion.
+<!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+- The Lab offers an explicit install of official b13145 for macOS arm64, with exact source, build, asset and verification details. It shows progress, cancel and retry. Choose Select for Start in Registered runtimes after verifying the executable.
+- The installer pins the public GitHub route, verifies the archive and every reviewed file, preserves the upstream MIT license and publishes a sealed side-by-side generation before the registry commit. Recovery removes only identified staging or unreferenced bundles, including after an interrupted rename. Installation grants no selection or launch authority.
+- Managed Start uses the verified bundle directory and an admitted environment. Expert input files require absolute paths. Flags that invoke external runtimes require a manual or custom executable.
+- 430 targeted backend and 49 UI, preview and CSS cases passed across runs, including scoped loopback reruns. Ruff gates, formatting for new modules, the sdist and wheel validator, native download and executable probing passed. The [verification report](../../Docs/superpowers/reviews/2026-12-11-llamacpp-pinned-install-verification.md) records digests and rerun evidence. Publisher signature verification and model inference qualification remain pending.
+- Implemented the existing trust and recovery contract in [ADR-378](../decisions/378-llamacpp-runtime-ownership.md). Updated runtime acquisition, registry and launch paths, shared transfer, Lab controls, packaging, targeted tests and the user guide.
+<!-- SECTION:NOTES:END -->

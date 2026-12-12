@@ -15,18 +15,27 @@ import sys
 import tempfile
 import uuid
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
-from typing import Generic, Literal, NoReturn, Self, TypeVar
+from typing import TYPE_CHECKING, Generic, Literal, NoReturn, Self, TypeVar
 from urllib.parse import urlsplit
 
 from tldw_chatbook.Utils.atomic_file_ops import atomic_write_json
 from tldw_chatbook.Utils.path_validation import validate_path_simple
 from . import leases as _leases
 from .maintenance import model_call
-from .gguf_admission import GGUFMetadata, inspect_gguf_structure, open_local_gguf
+from .gguf_admission import (
+    MAX_GGUF_SHARDS,
+    MAX_PROJECTOR_BYTES,
+    GGUFMetadata,
+    inspect_gguf_structure,
+    inspect_projector_structure,
+    model_part_paths,
+    open_local_gguf,
+)
 from .leases import (
+    ArtifactLeaseCancelledError,
     ArtifactLeaseError,
     ArtifactLeaseKey,
     ArtifactLeaseTimeoutError,
@@ -34,6 +43,12 @@ from .leases import (
     ArtifactOperationLeaseSet,
     LeaseMode,
 )
+
+
+if TYPE_CHECKING:
+    from tldw_chatbook.Utils.local_process_pins import ProcessPin
+
+    from .local_server_pins import LocalServerArtifactPin
 
 
 _CANONICAL_COMPONENT = re.compile(
@@ -124,6 +139,7 @@ _READINESS_KEYS = frozenset(
 )
 _LOCAL_COPY_CHUNK_BYTES = 1024 * 1024
 _LOCAL_COPY_PROGRESS_BYTES = 64 * _LOCAL_COPY_CHUNK_BYTES
+LLAMACPP_PROJECTOR_CONSUMER = "llamacpp-projector"
 
 
 def _never_cancelled() -> bool:
@@ -255,6 +271,10 @@ class ArtifactError(RuntimeError):
 
 class ArtifactPathError(ArtifactError):
     """Raised when a managed or source path is unsafe or invalid."""
+
+
+class ManagedProjectorPathError(ArtifactPathError):
+    """Raised when typed external selection tries to use a managed path."""
 
 
 class ArtifactIntegrityError(ArtifactError):
@@ -1083,6 +1103,7 @@ def _local_gguf_descriptor(
     *,
     digest: str,
     size_bytes: int,
+    projector: bool = False,
 ) -> ArtifactDescriptor:
     """Build one path-private descriptor from staged GGUF facts."""
 
@@ -1092,14 +1113,16 @@ def _local_gguf_descriptor(
         if metadata.file_type is not None
         else "imported"
     )
-    label = (metadata.model_name or "").strip() or f"Imported GGUF {digest[:8]}"
-    reference = ArtifactRef(f"local-gguf-{digest[:16]}", revision, variant)
+    identity = "local-projector" if projector else "local-gguf"
+    kind = "projector" if projector else "GGUF"
+    label = (metadata.model_name or "").strip() or f"Imported {kind} {digest[:8]}"
+    reference = ArtifactRef(f"{identity}-{digest[:16]}", revision, variant)
     return ArtifactDescriptor(
         reference=reference,
         model_id=label,
-        role=ArtifactRole.ROOT,
+        role=ArtifactRole.DEPENDENCY if projector else ArtifactRole.ROOT,
         format=ArtifactFormat.GGUF,
-        consumer="unassigned",
+        consumer=LLAMACPP_PROJECTOR_CONSUMER if projector else "unassigned",
         model_family=metadata.architecture,
         upstream_repository="local-import",
         upstream_revision=revision,
@@ -1117,8 +1140,31 @@ def _local_gguf_descriptor(
         supported_os=("unassigned",),
         supported_architectures=("unassigned",),
         provenance=(ProvenanceClass.LOCAL_INTEGRITY_RECORDED,),
-        files=(ArtifactFile("model.gguf", size_bytes, digest),),
+        files=(
+            ArtifactFile(
+                "projector.gguf" if projector else "model.gguf", size_bytes, digest
+            ),
+        ),
     )
+
+
+def projector_manifest_file(descriptor: ArtifactDescriptor) -> ArtifactFile | None:
+    """Recognize an installed projector role and its unique bounded GGUF payload."""
+    if not (
+        descriptor.role is ArtifactRole.DEPENDENCY
+        and descriptor.format is ArtifactFormat.GGUF
+        and descriptor.consumer == LLAMACPP_PROJECTOR_CONSUMER
+        and not descriptor.dependencies
+        and len(descriptor.files) == 1
+    ):
+        return None
+    payload = descriptor.files[0]
+    if not (
+        Path(payload.path).suffix.casefold() == ".gguf"
+        and 0 < payload.size_bytes <= MAX_PROJECTOR_BYTES
+    ):
+        return None
+    return payload
 
 
 @dataclass(frozen=True)
@@ -1216,7 +1262,26 @@ class _ReadinessRecord:
         }
 
 
-_HandleT = TypeVar("_HandleT", ArtifactHandle, ArtifactDependencyHandle)
+@dataclass(frozen=True)
+class LlamaCppArtifactHandle:
+    """One model closure and optional projector under a shared lease set."""
+
+    closure: tuple[ArtifactRef, ...]
+    model_paths: tuple[Path, ...] = field(repr=False)
+    projector_path: Path | None = field(repr=False)
+    projector_sha256: str | None = None
+    projector_size_bytes: int | None = None
+    single_model_file: ArtifactFile | None = field(default=None, repr=False)
+
+    @property
+    def lease_keys(self) -> tuple[ArtifactLeaseKey, ...]:
+        """Return the combined exact closure lease keys in canonical order."""
+        return tuple(reference.lease_key() for reference in self.closure)
+
+
+_HandleT = TypeVar(
+    "_HandleT", ArtifactHandle, ArtifactDependencyHandle, LlamaCppArtifactHandle
+)
 
 
 class _LeasedArtifactHandle(Generic[_HandleT]):
@@ -1269,6 +1334,10 @@ class LeasedArtifactHandle(_LeasedArtifactHandle[ArtifactHandle]):
 
 class LeasedArtifactDependencyHandle(_LeasedArtifactHandle[ArtifactDependencyHandle]):
     """Own shared operation leases for verified exact dependencies."""
+
+
+class LeasedLlamaCppArtifacts(_LeasedArtifactHandle[LlamaCppArtifactHandle]):
+    """Own one shared operation lease set over model and projector artifacts."""
 
 
 class ArtifactRemovalAuthority:
@@ -1610,6 +1679,31 @@ class ModelArtifactService:
         _validate_canonical_component("artifact_id", artifact_id)
         return self._active_path / f"{artifact_id}.json"
 
+    def refuse_managed_projector_path(self, path: Path) -> None:
+        """Require the managed picker for a projector within this store."""
+        try:
+            selected = Path(os.path.abspath(path.expanduser()))
+            resolved = selected.resolve(strict=True)
+            # Native identity also covers alternate casing on case-insensitive
+            # volumes, where resolved path strings may still compare unequal.
+            managed = (
+                selected.is_relative_to(self._root)
+                or resolved.is_relative_to(self._root)
+                or any(
+                    _node_identity(parent.stat())
+                    == self._managed_root_identities[self._root]
+                    for parent in resolved.parents
+                )
+            )
+        except (OSError, RuntimeError, ValueError):
+            raise ArtifactPathError(
+                "The external projector path is unavailable."
+            ) from None
+        if managed:
+            raise ManagedProjectorPathError(
+                "Choose a managed projector through the managed picker."
+            )
+
     @model_call
     def delete(self, reference: ArtifactRef) -> None:
         """Delete one exact artifact after invalidating affected derived state."""
@@ -1656,6 +1750,9 @@ class ModelArtifactService:
                 timeout_seconds=NONBLOCKING_LEASE_TIMEOUT_SECONDS,
             )
             target_lease.acquire()
+            timed_out = self._local_server_artifact_pinned(
+                reference, NONBLOCKING_LEASE_TIMEOUT_SECONDS
+            )
         except ArtifactLeaseTimeoutError:
             timed_out = True
         except BaseException as error:
@@ -1752,6 +1849,8 @@ class ModelArtifactService:
                 timeout_seconds=self._lease_timeout_seconds,
             )
             target_lease.acquire()
+            if self._local_server_artifact_pinned(reference, self._lease_timeout_seconds):
+                raise ArtifactInUseError("artifact is in use and cannot be deleted")
         except BaseException as error:
             primary_error = error
         if primary_error is not None:
@@ -1809,7 +1908,7 @@ class ModelArtifactService:
             )
             if cleanup_owner._has_cleanup():
                 _raise_removal_cleanup_failure(cleanup_owner)
-            if isinstance(primary_error, ArtifactLeaseTimeoutError):
+            if isinstance(primary_error, (ArtifactInUseError, ArtifactLeaseTimeoutError)):
                 raise ArtifactInUseError(
                     "artifact is in use and cannot be deleted"
                 ) from None
@@ -2848,6 +2947,246 @@ class ModelArtifactService:
             raise
 
     @model_call(execution=True)
+    def acquire_llamacpp_artifacts(
+        self,
+        model_ref: ArtifactRef | None,
+        projector_ref: ArtifactRef | None,
+        *,
+        cancelled: Callable[[], bool] = _never_cancelled,
+    ) -> LeasedLlamaCppArtifacts:
+        """Acquire the exact ready model closure and selected managed projector.
+
+        Args:
+            model_ref: The exact managed root, if any.
+            projector_ref: The exact managed projector, if any.
+            cancelled: Caller-owned preparation cancellation probe.
+
+        Returns:
+            Ordered contained model paths and projector manifest evidence under
+            one shared lease set. The launcher hashes the selected projector.
+
+        Raises:
+            ArtifactError: An exact resource cannot be safely resolved.
+            ArtifactLeaseError: The shared lease is busy or cancelled.
+        """
+        if model_ref is not None and type(model_ref) is not ArtifactRef:
+            raise TypeError("model_ref must be an ArtifactRef or None")
+        if projector_ref is not None and type(projector_ref) is not ArtifactRef:
+            raise TypeError("projector_ref must be an ArtifactRef or None")
+        if model_ref is None and projector_ref is None:
+            raise ValueError("an exact managed model or projector is required")
+        if cancelled():
+            raise ArtifactLeaseCancelledError("managed launch preparation cancelled")
+
+        record = self._read_readiness(model_ref) if model_ref is not None else None
+        references = set(record.closure) if record is not None else set()
+        if projector_ref is not None:
+            references.add(projector_ref)
+        closure = tuple(sorted(references))
+        self._assert_managed_path(self._locks_path)
+        lease_set = ArtifactOperationLeaseSet(
+            self._locks_path,
+            tuple(reference.lease_key() for reference in closure),
+            LeaseMode.SHARED,
+            timeout_seconds=self._lease_timeout_seconds,
+            cancelled=cancelled,
+        )
+        lease_set.acquire()
+        try:
+            model_paths: tuple[Path, ...] = ()
+            single_model_file = None
+            if record is not None:
+                if (
+                    self._read_readiness(record.root) != record
+                    or self._resolve_closure(record.root) != record.closure
+                ):
+                    raise ArtifactStateError("managed model changed during acquisition")
+                descriptor = self._load_installed_descriptor(
+                    record.root, ArtifactRole.ROOT
+                )
+                model_paths = self._declared_llamacpp_model_paths(descriptor)
+                if len(model_paths) == 1:
+                    relative = model_paths[0].relative_to(
+                        self.artifact_path(record.root)
+                    )
+                    single_model_file = next(
+                        item
+                        for item in descriptor.files
+                        if item.path == relative.as_posix()
+                    )
+
+            projector_path = None
+            projector_sha256 = None
+            projector_size_bytes = None
+            if projector_ref is not None:
+                try:
+                    descriptor = self._load_installed_descriptor(
+                        projector_ref, ArtifactRole.DEPENDENCY
+                    )
+                except ArtifactDependencyError:
+                    raise ArtifactIntegrityError(
+                        "managed projector is unavailable"
+                    ) from None
+                payload = projector_manifest_file(descriptor)
+                if payload is None:
+                    raise ArtifactIntegrityError(
+                        "managed projector manifest is invalid"
+                    )
+                root = self.artifact_path(projector_ref)
+                self._verify_declared_launch_tree(descriptor)
+                projector_path = root / payload.path
+                projector_sha256 = payload.sha256
+                projector_size_bytes = payload.size_bytes
+
+            if cancelled():
+                raise ArtifactLeaseCancelledError(
+                    "managed launch preparation cancelled"
+                )
+            return LeasedLlamaCppArtifacts(
+                LlamaCppArtifactHandle(
+                    closure,
+                    model_paths,
+                    projector_path,
+                    projector_sha256,
+                    projector_size_bytes,
+                    single_model_file,
+                ),
+                lease_set,
+            )
+        except BaseException as error:
+            try:
+                lease_set.release()
+            except BaseException as cleanup_error:
+                error.add_note(f"lease rollback cleanup failed: {cleanup_error!r}")
+                for note in getattr(cleanup_error, "__notes__", ()):
+                    error.add_note(note)
+            raise
+
+    def _declared_llamacpp_model_paths(
+        self, descriptor: ArtifactDescriptor
+    ) -> tuple[Path, ...]:
+        root = self.artifact_path(descriptor.reference)
+        paths = frozenset(
+            root / item.path
+            for item in descriptor.files
+            if Path(item.path).suffix.casefold() == ".gguf"
+        )
+        if descriptor.format is not ArtifactFormat.GGUF or not (
+            0 < len(paths) <= MAX_GGUF_SHARDS
+        ):
+            raise ArtifactIntegrityError("managed model GGUF manifest is invalid")
+        try:
+            ordered = tuple(model_part_paths(min(paths), max_parts=MAX_GGUF_SHARDS))
+        except ValueError:
+            raise ArtifactIntegrityError(
+                "managed model shard group is invalid"
+            ) from None
+        if frozenset(ordered) != paths:
+            raise ArtifactIntegrityError(
+                "managed model shard group is incomplete or ambiguous"
+            )
+        self._verify_declared_launch_tree(descriptor)
+        return ordered
+
+    def _verify_declared_launch_tree(self, descriptor: ArtifactDescriptor) -> None:
+        root = self.artifact_path(descriptor.reference)
+        self._assert_managed_path(root)
+        try:
+            snapshots = dict(
+                self._validate_payload_tree(
+                    root, descriptor.files, allowed_files=frozenset({"manifest.json"})
+                )
+            )
+        except ArtifactPathError:
+            raise ArtifactIntegrityError(
+                "managed launch payload is unavailable"
+            ) from None
+        if any(snapshots[item.path][3] != item.size_bytes for item in descriptor.files):
+            raise ArtifactIntegrityError("managed launch payload size changed")
+
+    @model_call
+    def declared_root_file(
+        self, leased: LeasedArtifactHandle, *, suffix: str
+    ) -> tuple[Path, ArtifactFile]:
+        """Resolve the sole declared file of a given suffix under this store's lease.
+
+        Args:
+            leased: An active shared handle for this service's exact ready root.
+            suffix: Extension to match, including its leading dot.
+
+        Returns:
+            The contained local path and its manifest file record.
+
+        Raises:
+            ValueError: If suffix is not a file extension.
+            ArtifactError: If the lease, manifest, or payload path is unavailable.
+        """
+        if not isinstance(suffix, str) or not suffix.startswith(".") or suffix == ".":
+            raise ValueError("a file extension is required")
+        lease_set = leased._lease_set if type(leased) is LeasedArtifactHandle else None
+        if (
+            lease_set is None
+            or not lease_set.acquired
+            or lease_set._lock_root != self._locks_path
+            or lease_set.mode is not LeaseMode.SHARED
+            or lease_set.keys != tuple(sorted(leased.handle.lease_keys))
+        ):
+            raise ArtifactStateError("an active shared root lease is required")
+        reference = leased.handle.root
+        descriptor = self._load_installed_descriptor(reference, ArtifactRole.ROOT)
+        suffix = suffix.casefold()
+        files = tuple(
+            item
+            for item in descriptor.files
+            if Path(item.path).suffix.casefold() == suffix
+        )
+        if len(files) != 1:
+            raise ArtifactIntegrityError("the root has no unique declared payload")
+        file = files[0]
+        path = self.artifact_path(reference) / file.path
+        self._assert_managed_path(path, target_must_be_directory=False)
+        return path, file
+
+    @model_call
+    def pin_local_server_artifacts(
+        self, leased: LeasedArtifactHandle | LeasedLlamaCppArtifacts, marker: ProcessPin
+    ) -> LocalServerArtifactPin:
+        """Persist the complete exact closure before a local server spawns."""
+        from .local_server_pins import publish_claim
+
+        lease_set = (
+            leased._lease_set
+            if type(leased) in {LeasedArtifactHandle, LeasedLlamaCppArtifacts}
+            else None
+        )
+        if (
+            lease_set is None
+            or not lease_set.acquired
+            or lease_set._lock_root != self._locks_path
+            or lease_set.mode is not LeaseMode.SHARED
+            or lease_set.keys != tuple(sorted(leased.handle.lease_keys))
+        ):
+            raise ArtifactStateError("model_local_server_lease_required")
+        self._assert_managed_path(self._locks_path)
+        return publish_claim(
+            self._locks_path, leased.handle.closure, marker, self._lease_timeout_seconds
+        )
+
+    @model_call
+    def has_retained_local_server(self) -> bool:
+        """Check existing model-backed server pins under the profile interlock."""
+        from .local_server_pins import has_retained_claims
+
+        self._assert_managed_path(self._locks_path)
+        return has_retained_claims(self._locks_path, self._lease_timeout_seconds)
+
+    def _local_server_artifact_pinned(self, reference: ArtifactRef, timeout: float) -> bool:
+        from .local_server_pins import is_pinned
+
+        self._assert_managed_path(self._locks_path)
+        return is_pinned(self._locks_path, reference, timeout)
+
+    @model_call(execution=True)
     def acquire_installed_root(
         self,
         reference: ArtifactRef,
@@ -3282,6 +3621,10 @@ class ModelArtifactService:
                         self._verify_existing_destination(destination, descriptor)
                         self._discard_download_stage(checked)
                         return descriptor.reference
+                    if self._local_server_artifact_pinned(
+                        descriptor.reference, self._lease_timeout_seconds
+                    ):
+                        raise ArtifactInUseError("artifact is in use and cannot be replaced")
                     atomic_write_json(
                         manifest_path,
                         {
@@ -3370,13 +3713,13 @@ class ModelArtifactService:
             try:
                 self._validate_download_stage_handle_by_marker_after_promotion(stage)
             except ArtifactPathError:
-                raise full_stage_error
+                raise full_stage_error from None
         try:
             shutil.rmtree(self._retire_download_stage_operation(stage.operation))
         except FileNotFoundError:
             raise ArtifactPathError(
                 "download staging operation disappeared during discard"
-            )
+            ) from None
         except OSError as error:
             raise ArtifactStateError(
                 "failed to discard download staging operation"
@@ -3937,8 +4280,14 @@ class ModelArtifactService:
             ):
                 _raise_if_install_cancelled(cancelled)
                 if self._managed_path_exists(destination):
-                    self._verify_existing_destination(destination, descriptor)
+                    self._verify_existing_destination(
+                        destination, descriptor, cancelled=cancelled
+                    )
                     return True
+                if self._local_server_artifact_pinned(
+                    descriptor.reference, self._lease_timeout_seconds
+                ):
+                    raise ArtifactInUseError("artifact is in use and cannot be replaced")
                 self._verify_payload(
                     staging,
                     descriptor.files,
@@ -3994,6 +4343,33 @@ class ModelArtifactService:
             GGUFError: The source path or staged GGUF structure is invalid.
         """
 
+        return self._import_local_gguf(
+            source_file, cancelled=cancelled, progress=progress, projector=False
+        )
+
+    @model_call
+    def import_local_projector(
+        self,
+        source_file: Path,
+        *,
+        cancelled: Callable[[], bool] = _never_cancelled,
+    ) -> LocalGGUFImportResult:
+        """Copy an explicit local clip GGUF into the exact projector namespace."""
+        return self._import_local_gguf(
+            source_file,
+            cancelled=cancelled,
+            progress=_ignore_local_import_progress,
+            projector=True,
+        )
+
+    def _import_local_gguf(
+        self,
+        source_file: Path,
+        *,
+        cancelled: Callable[[], bool],
+        progress: Callable[[LocalGGUFImportProgress], None],
+        projector: bool,
+    ) -> LocalGGUFImportResult:
         if not isinstance(source_file, Path):
             raise TypeError("source_file must be a Path")
         if not callable(cancelled):
@@ -4007,29 +4383,38 @@ class ModelArtifactService:
         try:
             staging, staging_lease = self._create_install_staging()
             self._assert_managed_path(staging)
-            target = staging / "model.gguf"
+            filename = "projector.gguf" if projector else "model.gguf"
+            target = staging / filename
             with open_local_gguf(source_file) as opened, open(target, "xb") as output:
+                if projector and opened.identity.size_bytes > MAX_PROJECTOR_BYTES:
+                    raise ArtifactIntegrityError(
+                        "A projector GGUF must fit within 8 GiB."
+                    )
                 digest = hashlib.sha256()
                 copied = 0
                 last_progress = 0
                 progress(
                     LocalGGUFImportProgress(
                         "copy",
-                        "model.gguf",
+                        filename,
                         copied,
                         opened.identity.size_bytes,
                     )
                 )
                 while chunk := opened.handle.read(_LOCAL_COPY_CHUNK_BYTES):
                     _raise_if_install_cancelled(cancelled)
+                    copied += len(chunk)
+                    if projector and copied > MAX_PROJECTOR_BYTES:
+                        raise ArtifactIntegrityError(
+                            "A projector GGUF must fit within 8 GiB."
+                        )
                     output.write(chunk)
                     digest.update(chunk)
-                    copied += len(chunk)
                     if copied - last_progress >= _LOCAL_COPY_PROGRESS_BYTES:
                         progress(
                             LocalGGUFImportProgress(
                                 "copy",
-                                "model.gguf",
+                                filename,
                                 copied,
                                 opened.identity.size_bytes,
                             )
@@ -4039,7 +4424,7 @@ class ModelArtifactService:
                     progress(
                         LocalGGUFImportProgress(
                             "copy",
-                            "model.gguf",
+                            filename,
                             copied,
                             opened.identity.size_bytes,
                         )
@@ -4051,13 +4436,17 @@ class ModelArtifactService:
             _raise_if_install_cancelled(cancelled)
             progress(LocalGGUFImportProgress("inspect", None, 0, copied))
             with target.open("rb", buffering=0) as staged:
-                metadata = inspect_gguf_structure(staged, file_size=copied)
+                inspect = (
+                    inspect_projector_structure if projector else inspect_gguf_structure
+                )
+                metadata = inspect(staged, file_size=copied)
             descriptor = _local_gguf_descriptor(
                 metadata,
                 digest=digest.hexdigest(),
                 size_bytes=copied,
+                projector=projector,
             )
-            progress(LocalGGUFImportProgress("verify", "model.gguf", 0, copied))
+            progress(LocalGGUFImportProgress("verify", filename, 0, copied))
             already_installed = self._commit_verified_staging(
                 descriptor,
                 staging,
@@ -4138,7 +4527,7 @@ class ModelArtifactService:
         Raises:
             TypeError: An argument has the wrong public API type.
             ArtifactPathError: The source or managed destination is unsafe, or
-                consume_source with a source outside the service root.
+                consume_source with a source outside managed staging.
             ArtifactIntegrityError: A declared file fails size or digest checks.
             ArtifactConflictError: The immutable destination conflicts.
             ArtifactStateError: Artifact storage or lease operations fail.
@@ -4161,6 +4550,8 @@ class ModelArtifactService:
         except ValueError as error:
             raise ArtifactPathError("source directory path is invalid") from error
         source_directory = Path(os.path.abspath(source_directory))
+        if consume_source and self._staging_path not in source_directory.parents:
+            raise ArtifactPathError("consume_source requires a managed staging source")
         source_snapshot = self._validate_payload_tree(
             source_directory,
             descriptor.files,
@@ -4744,7 +5135,7 @@ class ModelArtifactService:
             source: Source directory containing payload files.
             staging: Destination staging directory.
             consume_source: Move files with os.replace when the source lies
-                inside this service's root (both stagings share it). EXDEV
+                inside this service's staging directory. EXDEV
                 (bind-mount inside the root) degrades to copy+delete for that
                 file — correctness over the disk optimization.
             cancelled: Cancellation probe polled at fixed copy chunks.
@@ -4818,6 +5209,8 @@ class ModelArtifactService:
         self,
         destination: Path,
         descriptor: ArtifactDescriptor,
+        *,
+        cancelled: Callable[[], bool] = _never_cancelled,
     ) -> None:
         existing = self._read_manifest(destination)
         if existing != descriptor:
@@ -4829,6 +5222,7 @@ class ModelArtifactService:
                 destination,
                 descriptor.files,
                 allowed_files=frozenset({"manifest.json"}),
+                cancelled=cancelled,
             )
         except ArtifactPathError as error:
             raise ArtifactIntegrityError(

@@ -16,7 +16,7 @@ import time
 from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
-from typing import BinaryIO, Callable, Iterable, Iterator, TextIO, TypeAlias
+from typing import BinaryIO, Callable, ContextManager, Iterable, Iterator, TextIO, TypeAlias
 
 from tldw_chatbook.Utils.platform_files import os
 
@@ -1516,8 +1516,14 @@ def atomic_private_write_bytes(
     *,
     application_owned_directory: PathInput | None = None,
     target_precondition: PrivateFileWritePrecondition | None = None,
+    publication_scope: Callable[[], ContextManager[None]] | None = None,
 ) -> PrivatePathResult:
-    """Atomically replace a private file without following its target."""
+    """Atomically replace a private file without following its target.
+
+    On POSIX, an optional caller scope can reject or serialize the final
+    replace after the temporary file is flushed. Enter the scope only when
+    ready to publish and release it before the final durability flush.
+    """
 
     import secrets
     import tempfile
@@ -1533,7 +1539,7 @@ def atomic_private_write_bytes(
     _prepare_application_owned_parent(selected, application_owned_directory)
 
     if not _atomic_posix_guards_available():
-        if target_precondition is not None:
+        if target_precondition is not None or publication_scope is not None:
             raise PrivatePathError(
                 PrivatePathResult(
                     selected,
@@ -1729,24 +1735,25 @@ def atomic_private_write_bytes(
             state = raw.check(operation)
             if raw.mcp_sources.history_operation(state):
                 raw.mcp_sources.check_destination(state, selected)
-        try:
-            os.replace(
-                temporary_leaf,
-                leaf,
-                src_dir_fd=parent_fd,
-                dst_dir_fd=parent_fd,
-            )
-        except BaseException:
-            voice = _voice_operation()
-            if voice is not None:
-                voice.uncertain = True
-            if operation is not None:
-                raw.operation_state(operation).uncertain = True
-            raise
+        with publication_scope() if publication_scope else contextlib.nullcontext():
+            try:
+                os.replace(
+                    temporary_leaf,
+                    leaf,
+                    src_dir_fd=parent_fd,
+                    dst_dir_fd=parent_fd,
+                )
+            except BaseException:
+                voice = _voice_operation()
+                if voice is not None:
+                    voice.uncertain = True
+                if operation is not None:
+                    raw.operation_state(operation).uncertain = True
+                raise
+            temporary_exists = False
+            published = True
         if _voice_operation() is not None:
             _voice_operation().changed += 1
-        temporary_exists = False
-        published = True
         if operation is not None:
             raw.check(operation).created_files.pop(selected.parent / temporary_leaf)
         os.fsync(parent_fd)

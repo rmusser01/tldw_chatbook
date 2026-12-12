@@ -11,8 +11,13 @@ from tldw_chatbook.Backup_Recovery.models import (
     discovery_context,
     storage_logical_id,
 )
-from tldw_chatbook.Backup_Recovery.profile_paths import user_data_dir
+from tldw_chatbook.Backup_Recovery.profile_paths import (
+    MODEL_SERVER_CLAIMS_DIRECTORY,
+    user_data_dir,
+)
 from tldw_chatbook.Backup_Recovery.recovery_files import _RawDeclaration
+
+_CLAIMS_LAYOUT = ("managed", "locks", MODEL_SERVER_CLAIMS_DIRECTORY)
 
 
 def managed_artifact_root(data_dir: Path) -> Path:
@@ -45,6 +50,8 @@ class _Artifacts(_RawDeclaration):
         ):
             return ("invalid_dependency_context",)
         layout = Path(meta.relative_path).parts
+        if tuple(part.casefold() for part in layout[:3]) == _CLAIMS_LAYOUT:
+            return ("model_local_server_claim_device_local",)
         if meta.kind != "file" or not layout or layout[-1] != "manifest.json":
             return ()
         if len(layout) != 6 or layout[:2] != ("managed", "artifacts"):
@@ -201,7 +208,11 @@ class _Artifacts(_RawDeclaration):
 
         context = discovery_context(config)
         root = managed_artifact_root(user_data_dir(config))
-        entries = self._tree(config, root.parent)
+        entries = self._tree(
+            config,
+            root.parent,
+            prune=lambda relative: Path(relative).parts == _CLAIMS_LAYOUT,
+        )
         selected = set(context.selections.model_ids)
         descriptors = {}
         malformed = set()

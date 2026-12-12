@@ -6,6 +6,7 @@ from typing import NoReturn
 
 import pytest
 
+from Tests.Model_Artifacts.gguf_test_helpers import UINT32, MetadataFixture, make_gguf
 from tldw_chatbook.Event_Handlers.LLM_Management_Events.gguf_source_modes import (
     GGUFSourceError,
     GGUFSourceMode,
@@ -14,7 +15,9 @@ from tldw_chatbook.Event_Handlers.LLM_Management_Events.gguf_source_modes import
     acquire_managed_gguf,
     gguf_source_failure_message,
     initial_gguf_selection,
+    inspect_selected_gguf,
     managed_gguf_choices,
+    selected_gguf_identity,
 )
 from tldw_chatbook.Model_Artifacts import (
     ArtifactDescriptor,
@@ -28,9 +31,10 @@ from tldw_chatbook.Model_Artifacts import (
     ArtifactRole,
     ArtifactStateError,
     InstalledArtifact,
+    ModelArtifactService,
     ProvenanceClass,
 )
-from tldw_chatbook.Model_Artifacts.gguf_admission import GGUFParseError
+from tldw_chatbook.Model_Artifacts.gguf_admission import GGUFParseError, GGUFPathError
 
 
 REF = ArtifactRef("local-gguf-example", "sha256-abc", "q4-k-m")
@@ -131,6 +135,58 @@ def _lease(reference: ArtifactRef, root: Path) -> _Lease:
             paths=((reference, root),),
         )
     )
+
+
+def test_external_model_details_use_the_explicit_file_without_a_store(tmp_path):
+    def unexpected_store() -> NoReturn:
+        pytest.fail("External metadata reads must use only the selected file")
+
+    original = tmp_path / "private-external.gguf"
+    metadata = (MetadataFixture("llama.context_length", UINT32, 8192),)
+    body = make_gguf(architecture="llama", extra_metadata=metadata)
+    original.write_bytes(body)
+    selection = GGUFSourceSelection(
+        GGUFSourceMode.EXTERNAL, managed_ref=REF, external_path=original
+    )
+    details = inspect_selected_gguf(selection, unexpected_store)
+    assert details.metadata.training_context == 8192
+    assert details.identity == selected_gguf_identity(selection, unexpected_store)
+    assert str(original) not in repr(details)
+
+    replacement = tmp_path / "replacement.gguf"
+    replacement.write_bytes(body)
+    replacement.replace(original)
+    assert selected_gguf_identity(selection, unexpected_store) != details.identity
+    original.unlink()
+    with pytest.raises(GGUFPathError, match="unavailable"):
+        selected_gguf_identity(selection, unexpected_store)
+
+
+def test_managed_model_details_hold_a_short_lease_for_the_exact_reference(tmp_path):
+    source = tmp_path / "private-managed-import.gguf"
+    body = make_gguf(
+        architecture="llama",
+        extra_metadata=(MetadataFixture("llama.context_length", UINT32, 4096),),
+    )
+    source.write_bytes(body)
+    service = ModelArtifactService(tmp_path / "store", lease_timeout_seconds=0.01)
+    descriptor = service.import_local_gguf(source)
+    reference = descriptor.reference
+    service.activate(reference)
+    selection = GGUFSourceSelection(
+        GGUFSourceMode.MANAGED,
+        managed_ref=reference,
+        external_path=tmp_path / "absent.gguf",
+    )
+    details = inspect_selected_gguf(selection, lambda: service)
+    assert details.metadata.training_context == 4096
+    assert details.identity == selected_gguf_identity(selection, lambda: service)
+    assert str(tmp_path) not in repr(details)
+
+    service.delete(reference)
+    with pytest.raises(ArtifactNotReadyError):
+        selected_gguf_identity(selection, lambda: service)
+    assert source.read_bytes() == body
 
 
 def test_legacy_source_values_map_without_importing() -> None:
