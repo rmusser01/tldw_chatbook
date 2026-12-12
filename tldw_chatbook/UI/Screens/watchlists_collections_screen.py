@@ -11803,6 +11803,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         is_current: Callable[[], bool],
         commit: Callable[[], None],
         atomic_batch: bool = False,
+        authoritative: bool = True,
     ) -> bool:
         """Mount rows and commit their authority together, with rollback."""
         notify = getattr(self.app_instance, "notify", None)
@@ -11830,7 +11831,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
                     try:
                         pane = self.query_one("#watchlists-items-pane", ArticleListPane)
                         prior_authority = pane.search_results_authoritative
-                        pane.search_results_authoritative = True
+                        pane.search_results_authoritative = authoritative
                         await pane.apply_page_items(rows, focus_first=focus_first)
                     except NoMatches:
                         pane = None
@@ -12036,6 +12037,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         self._item_detail_generation += 1
         generation = self._items_snapshot_generation
         rows = self._published_page_rows(snapshot.page(index))
+        authoritative = self._snapshot_answers_search(snapshot)
 
         def current() -> bool:
             return (
@@ -12047,13 +12049,29 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
             self._loaded_items = rows
             self._items_page_index = index
             self._items_has_next = snapshot.has_next(index)
-            self._items_search_results_authoritative = True
+            self._items_search_results_authoritative = authoritative
             self._items_page_loading = False
             self._push_items_pager_state()
             self._restore_items_view_state()
 
         return await self._publish_items_rows(
-            rows, focus_first=focus_first, is_current=current, commit=commit
+            rows,
+            focus_first=focus_first,
+            is_current=current,
+            commit=commit,
+            authoritative=authoritative,
+        )
+
+    def _snapshot_answers_search(self, snapshot: ReaderItemSnapshot) -> bool:
+        """Whether a snapshot's rows are backend results for the typed term.
+
+        TASK-45982: a failed search reload leaves the old query's snapshot
+        committed under the new term. Paging it must not give that term
+        authority over rows its search never matched.
+        """
+        searched = str(snapshot.query.as_kwargs().get("search") or "")
+        return _normalize_items_search(searched) == _normalize_items_search(
+            self._items_search_query
         )
 
     _MAX_DUPLICATE_CONTINUATIONS = 100
@@ -12124,13 +12142,14 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
                 rows = self._published_page_rows(
                     candidate.page(candidate.page_count - 1)
                 )
+                authoritative = self._snapshot_answers_search(candidate)
 
                 def commit() -> None:
                     self._items_snapshot = candidate
                     self._loaded_items = rows
                     self._items_page_index = candidate.page_count - 1
                     self._items_has_next = candidate.has_next(self._items_page_index)
-                    self._items_search_results_authoritative = True
+                    self._items_search_results_authoritative = authoritative
                     self._items_page_loading = False
                     self._push_items_pager_state()
                     self._restore_items_view_state()
@@ -12140,6 +12159,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
                     focus_first=True,
                     is_current=current,
                     commit=commit,
+                    authoritative=authoritative,
                 )
                 return result
             if current():

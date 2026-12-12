@@ -864,6 +864,63 @@ async def test_status_then_search_ends_on_the_final_query_whichever_reload_runs(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("direction", ["next", "previous"])
+async def test_paging_after_a_failed_search_reload_keeps_the_typed_term_filtering(
+    direction,
+):
+    """TASK-45982 review: paging grants authority only over the typed term.
+
+    The committed snapshot answers the empty query and has two pages. The
+    typed term's reload fails, so that snapshot stays committed under the
+    term. Paging it used to set authority again, and the pane showed the old
+    query's page unfiltered as the term's result.
+    """
+    controller = AsyncMock()
+    controller.list_reader_items_page.side_effect = [
+        _page([4, 3], high_water=4, snapshot_count=4, has_more=True),
+        _page([2, 1], high_water=4),
+    ]
+
+    async with _open_screen(controller) as (screen, pilot):
+        assert await screen._replace_items_snapshot(reason="initial") is True
+        if direction == "previous":
+            assert await screen._load_next_items_page() is True
+        pane = screen.query_one("#watchlists-items-pane", ArticleListPane)
+        searches: list[dict[str, object]] = []
+
+        async def list_page(**kwargs):
+            if "after" in kwargs:
+                return _page([2, 1], high_water=4)
+            searches.append(kwargs)
+            raise RuntimeError("search unavailable")
+
+        controller.list_reader_items_page.side_effect = list_page
+        pane.query_one("#items-search-input", Input).value = "Item 3"
+        await _wait_until(
+            pilot, lambda: len(searches) == 1 and not screen._items_page_loading
+        )
+        assert searches[0].get("search") == "Item 3"
+        assert screen._items_search_results_authoritative is False, (
+            "precondition: the failed reload left the old page parked"
+        )
+
+        if direction == "next":
+            screen.post_message(NextItemsPageRequested())
+            await _wait_until(pilot, lambda: screen._items_page_index == 1)
+            expected: list[int] = []
+        else:
+            screen.post_message(PreviousItemsPageRequested())
+            await _wait_until(pilot, lambda: screen._items_page_index == 0)
+            expected = [3]
+
+        assert screen._items_search_results_authoritative is False
+        assert pane.search_results_authoritative is False, (
+            "the old query's page must not be presented as the term's result"
+        )
+        assert [row["item_id"] for row in pane.displayed_items()] == expected
+
+
+@pytest.mark.asyncio
 async def test_a_whitespace_or_case_only_search_edit_keeps_the_committed_results():
     """TASK-45982 review: the query's own normalisation decides a term change.
 
