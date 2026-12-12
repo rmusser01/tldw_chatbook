@@ -8,7 +8,9 @@ it back and forth, with the Textual process still running while hidden?
 Answer on Windows: yes, if the held `App.suspend()` is guarded (see
 `handoff_child.py::_hold_hidden`). Without the guard the Textual app freezes.
 The real application kept a streamed reply and a pending approval going while
-hidden ([below](#the-full-application-with-a-live-turn)).
+hidden ([below](#the-full-application-with-a-live-turn)). The same turn with
+no terminal UI at all cost about a sixth of the CPU it cost on screen
+([the floor](#the-same-turn-with-no-terminal-ui)).
 
 Environment: Windows 10 19045, Python 3.12.10, Textual 8.2.8, Rust 1.100.1,
 ratatui 0.30.2, crossterm 0.29.0, driven through a pseudo-terminal
@@ -78,10 +80,10 @@ Other work kept the machine at 51 to 84% CPU.
 | Shell to app visible, while a reply streams | median 102 ms (71 to 204) | 8 switches in `stream-1`, `stream-2` |
 | App to shell visible, while a reply streams | median 126 ms (43 to 388) | 9 switches, same runs |
 | App to shell visible, no reply streaming | median 133 ms (64 to 350) | 16 switches, all runs |
-| Shell to app visible after the reply ended hidden | 62 to 103 ms; the reply's last line was on screen 154 to 529 ms after the key | `hidden-1`, `hidden-2`, `stream-2` |
+| Shell to app visible after the reply ended hidden | median 102 ms (62 to 312); the reply's last line was on screen 154 to 529 ms after the key (median 220) | `hidden-1` to `hidden-4`, `hidden-nocap-1`, `hidden-nocap-2`, `stream-2` |
 | Shell to app visible with an approval waiting | 95 to 356 ms; the card was on screen 162 to 471 ms after the key | `card-1`, `approve-1`, `approve-2` |
-| First show after the hidden start | 1.4 to 4.2 s (median 2.3 s) | 14 runs |
-| Launch until the shell draws, new profile | 30 to 45 s (median 37 s); 79 s the first time in a new environment | 11 runs |
+| First show after the hidden start | 1.4 to 4.7 s (median 2.2 s) | 20 runs |
+| Launch until the shell draws, new profile | 30 to 45 s (median 42 s); 79 s the first time in a new environment | 17 runs |
 | Launch until the shell draws, existing profile | 28.4 s, 28.6 s | `boot2-1`, `boot2-2` |
 
 The launch time is the application's own start, before the handoff does
@@ -95,8 +97,9 @@ because the Console is drawn for the first time then.
 
 | Run | What happened |
 | --- | --- |
-| `visible-1`, `visible-2` | Control: the app stayed on screen for the whole reply. It used 13.0 and 11.7 CPU-seconds, and its 250 ms report was up to 723 ms late. |
-| `hidden-1`, `hidden-2` | The app was hidden for the whole reply and for 2.7 s after it. It used 7.6 and 8.3 CPU-seconds; its report was at most 307 ms apart. On return the whole reply was there. |
+| `visible-1` to `visible-4` | Control: the app stayed on screen for the whole reply. It used 13.0, 11.7, 15.2 and 13.9 CPU-seconds, and its 250 ms report was up to 816 ms apart. |
+| `hidden-1` to `hidden-4` | The app was hidden for the whole reply and for 2.3 to 2.8 s after it. It used 7.6, 8.3, 8.7 and 9.3 CPU-seconds; during the reply its report was at most 362 ms apart. On return the whole reply was there. |
+| `hidden-nocap-1`, `hidden-nocap-2` | The same with `[console] exchange_capture = false`: 9.4 and 9.9 CPU-seconds. The profile's trace tables held no call or event, so the setting was in force. |
 | `stream-1`, `stream-2` | The app came and went while the reply streamed (5 and 3 round trips). In `stream-2` the reply then ended while hidden. 12.9 and 12.7 CPU-seconds. |
 | `approve-2` | The user left for the shell before the tool call arrived. The approval waited 30 s with the app hidden and the run did not move on. After the return the card was on screen; Alt+A, Tab, Tab, Enter allowed the call, the provider received the tool result 1.4 s later, and the note was in the profile's database. |
 | `approve-1` | Same, up to the card (30 s waiting, card on screen 471 ms after the key). The driver then looked for the wrong button id and stopped; that is a fault in `live_turn.py`, fixed before `approve-2`. |
@@ -115,9 +118,10 @@ What this adds to the findings above:
   its end and saved while hidden, and an approval raised while hidden was
   still waiting 30 s later.
 - **Hiding the UI removed about a third of the turn's CPU cost, not most of
-  it.** About 12 to 13 CPU-seconds on screen against about 8 hidden, for the
-  same 20 s reply; idle is about 1. The hidden runs had less other load (51
-  to 54% against 61 to 64%), and two runs a side is a small sample.
+  it.** 11.7 to 15.2 CPU-seconds on screen (mean 13.4) against 7.6 to 9.3
+  hidden (mean 8.5), for the same 20 s reply, four runs a side; idle is about
+  1. Other load was 61 to 73% on screen and 51 to 68% hidden.
+  [The floor](#the-same-turn-with-no-terminal-ui) splits what remains.
 - **Nothing was drawn while hidden.** With both guards no write was even
   attempted in any hidden stretch.
 - **The shell knows nothing about a waiting approval.** The spike shell shows
@@ -128,8 +132,72 @@ hidden app reads a provider faster or slower. The CPU figures cover the time
 from typing the prompt to the provider's last word, so they include the send
 (1.6 to 6.0 s from Enter to the provider's request, on screen in every run).
 
+## The same turn with no terminal UI
+
+The floor: what the turn costs when no Textual application runs at all.
+`child_headless.py` builds `MobileChatService`, the engine behind the mobile
+companion (ADR-234), the way `Web_Server/serve.py` does: the real Console
+controller, store, agent bridge and provider gateway. `floor_turn.py` sends
+it the same two prompts (a short warm-up, then the 400-word reply) against
+the same stand-in and measures the same window, from handing the prompt over
+to the provider's last word. There is no pseudo-terminal and no shell. Each
+run used a new private profile. The runs alternated with `hidden-3`,
+`visible-3`, `hidden-4`, `visible-4` and the two `hidden-nocap` runs; the
+machine was at 51 to 75% CPU. The tables also count the earlier `hidden` and
+`visible` runs.
+
+### Times per action
+
+| Action | No terminal UI (`floor-1` to `floor-4`) | Textual application |
+| --- | --- | --- |
+| First send until the request reaches the provider | 3.6 to 4.5 s | 4.0 to 7.4 s (17 runs) |
+| Second send until the request reaches the provider | 0.59, 0.70, 0.82, 0.76 s | 1.6 to 3.0 s, median 2.3 s (10 runs) |
+| Provider's last word until the turn is finished | 205 to 260 ms, until the engine reports the run complete | 630 to 1,153 ms, until the last line is on screen (4 on-screen runs) |
+| Launch until ready for a turn, new profile | 15.9, 17.9, 18.0, 17.9 s | 30 to 45 s (17 runs) |
+
+The Textual sends were typed with the app on screen in every run, and are
+timed from the Enter key through the pseudo-terminal; the headless sends are
+timed from the command line written to the child.
+
+### What it costs
+
+| Cost | No terminal UI | Textual hidden | Textual on screen |
+| --- | --- | --- | --- |
+| CPU-seconds for the 20 s reply | 2.0, 2.4, 2.4, 2.0 | 7.6, 8.3, 8.7, 9.3; with capture off 9.4, 9.9 | 13.0, 11.7, 15.2, 13.9 |
+| CPU-seconds for 20 s with no turn | 0.02, 0.00, 0.00, 0.00 | 0.9 to 1.1 | 0.7 to 1.2 |
+| Resident memory after the turn | 222 to 224 MB | 455 to 478 MB | 455 to 487 MB |
+| Machine CPU in use during the reply | 57 to 75% | 51 to 69% | 61 to 73% |
+
+In every headless run the whole reply (1,909 characters, last line included)
+was in the session's saved messages and the child exited with code 0.
+
+What this adds:
+
+- **The engine's own work is about a sixth of what the turn costs on
+  screen.** Mean 2.2 CPU-seconds against 13.4. About 5 of the 13.4 is
+  painting, which the hidden hold removes; about 6 is work the hidden
+  application still does for the turn.
+- **That 6 is not exchange capture.** The mobile engine keeps no trace store,
+  which was the largest known difference in host work, so the hidden run was
+  repeated with capture off. It used no less.
+- **Where the 6 goes was not profiled.** Candidates: widget updates and
+  layout with painting held back; Console work the mobile posture leaves out
+  (it offered `calculator` and `get_current_datetime` but not `ask_user`, and
+  it dispatches no project instructions); and the spike's own 20 Hz beat,
+  which is inside the idle figure of about 1.
+- **This is a floor for the host, not a figure for a client.** A ratatui
+  client adds its own drawing and the protocol between the two; neither was
+  measured.
+- **The headless child still imported Textual** (136 modules, `textual.app`
+  among them), because the engine's modules do. No application object ran.
+- **The engine reports a streamed reply in steps of half a second** (40 or 41
+  delta events for the 20 s reply): its pump polls. A terminal client that
+  wants each word as it arrives needs a different feed.
+
 ## Not tested
 
+- What a ratatui client adds on top of the headless engine, and where the
+  hidden application's CPU goes.
 - A real provider, more than one tool call in a turn, several chats or agents
   at once, voice, and a hide longer than 30 s during a turn.
 - A finite approval timeout. The default (`[mcp] approval_timeout_seconds = 0`)
@@ -154,7 +222,10 @@ from typing the prompt to the provider's last word, so they include the send
 | `handoff_child.py` | The Textual side: suspend, hold, resume, guards, counters. A mixin. |
 | `child_min.py` | Minimal Textual app using the mixin. |
 | `child_prod.py` | Production `TextualAppGuards`, full app CSS and `LogsScreen` in a private profile, isolated as `qa/windows-terminal-resize-2026-10-28/native_probe.py` is. |
-| `child_full.py` | The real application in a private profile, with the mixin added. Refuses to start if any profile path resolves outside that profile. |
+| `private_profile.py` | Puts a child in a private profile and saves the few settings the runs need. Refuses to go on if any profile path resolves outside that profile. |
+| `child_full.py` | The real application in a private profile, with the mixin added. |
+| `child_headless.py` | The app's own Console engine (`MobileChatService`) in a private profile, with no Textual application. Takes `send` and `quit` on stdin. |
+| `floor_turn.py` | Drives `child_headless.py` through the same two turns and measures them. No pseudo-terminal. |
 | `stub_provider.py` | Loopback stand-in for a llama.cpp server: a paced streamed reply, or one tool call. Logs every request. |
 | `live_turn.py` | Drives `child_full.py` through a streamed turn or an approval, on top of `harness_conpty.py`. |
 | `collect_live.py` | Copies a live run's summary into `results/` without local paths. |
@@ -209,5 +280,12 @@ C:\path\to\hvenv\Scripts\python.exe qa\ratatui-terminal-handoff-2026-12-11\live_
 - `--scenario visible` is the control; `--scenario stream --max-cycles 0` hides
   the app for the whole reply; `--scenario idle` runs no turn.
 - The approval run: `--scenario approval --tool-name create_note --tool-args "{\"title\":\"handoff spike\",\"content\":\"written after approval\"}" --set tools:create_note_enabled=true --tool-delay 6 --hide-first --approve`.
+- Add `--set console:exchange_capture=false` for the capture-off run.
 - Use a new profile directory for each run, and delete it afterwards. Nothing
   leaves the machine: the provider stand-in listens on 127.0.0.1 only.
+
+The floor needs only `psutil` in the harness interpreter:
+
+```powershell
+C:\path\to\hvenv\Scripts\python.exe qa\ratatui-terminal-handoff-2026-12-11\floor_turn.py --python .venv\Scripts\python.exe --profile C:\path\to\private\profile --out C:\path\to\runs --label floor-1
+```

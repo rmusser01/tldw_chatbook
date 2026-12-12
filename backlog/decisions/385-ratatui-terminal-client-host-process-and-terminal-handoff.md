@@ -65,16 +65,38 @@ A spike on 2026-12-11 ran a ratatui 0.30.2 / crossterm 0.29.0 shell that spawned
 | --- | --- | --- |
 | Shell to application visible, while a reply streams | median 102 ms, worst 204 ms | 8 switches in 2 runs |
 | Application to shell visible, while a reply streams | median 126 ms, worst 388 ms | 9 switches in the same runs |
-| Shell to application visible after the reply ended hidden | 62 to 103 ms | 3 runs; the reply's last line was on screen 154 to 529 ms after the key |
+| Shell to application visible after the reply ended hidden | median 102 ms, worst 312 ms | 7 runs; the reply's last line was on screen 154 to 529 ms after the key |
 | Shell to application visible with an approval waiting | 95 to 356 ms | 3 runs; the card was on screen 162 to 471 ms after the key |
-| First show after the hidden start | 1.4 to 4.2 s | 14 runs; the Console is drawn for the first time then |
-| Launch until the host attaches | 28 to 45 s | 13 runs, existing and new profiles; this is the application's own start, and the plain application was not timed under the same load |
+| First show after the hidden start | 1.4 to 4.7 s | 20 runs; the Console is drawn for the first time then |
+| Launch until the host attaches | 28 to 45 s | 19 runs, existing and new profiles; this is the application's own start, and the plain application was not timed under the same load |
 
 - **A turn ran to its end with Textual hidden.** In every streamed run the whole reply was saved in the profile database and was on screen after the return, with no streaming status left.
 - **An approval raised while hidden waited.** The user left for the shell before the tool call arrived; 30 s later the run had not moved on. After the return the card was allowed from the keyboard, the tool ran and its note was saved. The approval timeout was the default, which waits for ever.
-- **Hiding Textual removed about a third of the turn's CPU cost.** From typing the prompt to the provider's last word the application used 11.7 and 13.0 CPU-seconds on screen and 7.6 and 8.3 hidden; idle is about 1 per 20 s either way. The hidden runs had less other load, and two runs a side is a small sample. What remains is host work plus Textual widget work that is not painting; the runs do not split the two.
-- **The application's own report slipped less while hidden:** a 250 ms report was at most 307 ms apart hidden and up to 723 ms on screen.
+- **Hiding Textual removed about a third of the turn's CPU cost.** From typing the prompt to the provider's last word the application used 11.7 to 15.2 CPU-seconds on screen (4 runs, mean 13.4) and 7.6 to 9.3 hidden (4 runs, mean 8.5); idle is about 1 per 20 s either way. The next block splits what remains.
+- **The application's own report slipped less while hidden:** a 250 ms report was at most 362 ms apart hidden (6 runs) and up to 816 ms on screen (4 runs).
 - **The spike shell gave no sign of the waiting approval.** Rule 3 requires one.
+
+**The same turn with no terminal UI, the same day.** A third set of runs sent the same two prompts through `MobileChatService`, the engine behind the mobile companion (ADR-234): the real Console controller, store, agent bridge and provider gateway, built as `Web_Server/serve.py` builds them, with no Textual application running. Same stand-in and reply, a new private profile per run, alternated with new hidden and on-screen runs of the full application; the machine was at 51 to 75% CPU. The tables also count the earlier runs.
+
+| Action | No terminal UI (4 runs) | Textual application |
+| --- | --- | --- |
+| First send until the request reaches the provider | 3.6 to 4.5 s | 4.0 to 7.4 s (17 runs) |
+| Second send until the request reaches the provider | 0.6 to 0.8 s | 1.6 to 3.0 s, median 2.3 s (10 runs) |
+| Provider's last word until the turn is finished | 0.20 to 0.26 s, until the engine reports it | 0.6 to 1.2 s, until the last line is on screen (4 runs) |
+| Launch until ready for a turn, new profile | 16 to 18 s | 30 to 45 s (17 runs) |
+
+| Cost | No terminal UI | Textual hidden | Textual on screen |
+| --- | --- | --- | --- |
+| CPU-seconds for the 20 s reply | 2.0, 2.0, 2.4, 2.4 | 7.6, 8.3, 8.7, 9.3; with exchange capture off 9.4, 9.9 | 11.7, 13.0, 13.9, 15.2 |
+| CPU-seconds for 20 s with no turn | 0.00 to 0.02 | 0.9 to 1.1 | 0.7 to 1.2 |
+| Memory after the turn | 222 to 224 MB | 455 to 478 MB | 455 to 487 MB |
+| Machine CPU in use during the reply | 57 to 75% | 51 to 69% | 61 to 73% |
+
+- **The engine's own work is about a sixth of what the turn costs on screen.** Of the 13.4 CPU-seconds on screen, about 5 is painting, which the hidden hold removes; about 2.2 is the engine; about 6 is work the hidden application still does for the turn.
+- **That 6 is not exchange capture.** The mobile engine keeps no trace store, which was the largest known difference in host work. With `[console] exchange_capture = false` the hidden runs used no less, and the profile's trace tables held no call or event.
+- **Where the 6 goes was not profiled.** Candidates: widget updates and layout with painting held back, Console work the mobile posture leaves out (it offers no `ask_user` tool and dispatches no project instructions), and the spike's own 20 Hz beat, which is inside the idle figure of about 1.
+- **This is a floor for the host, not a figure for a client.** A ratatui client adds its drawing and the protocol; neither was measured. The headless child still imported Textual (136 modules), because the engine's modules do; no application object ran.
+- **Hiding is not enough.** A flipped route whose Textual screen kept following the turn would pay the hidden cost and the new client's. Rule 5 covers this.
 
 Not tested: a real provider, several tool calls or chats at once, voice, a finite approval timeout, and a hide longer than 30 s during a turn; Linux and macOS (Textual's Linux driver uses the same writer thread, by reading only); mouse input (the pseudo-terminal on this Windows build delivered typed mouse reports as key presses); a hand-driven terminal window; killing either process mid-switch.
 
@@ -98,7 +120,7 @@ The spike code, its run instructions and one result summary per run are in [`qa/
 
 - **One reader at a time.** The side that gives up the terminal stops reading input and undoes the terminal modes it set before it signals the other side.
 - **Shell side.** Take: raw mode, alternate screen, mouse capture, clear. Release: the reverse. After the key that hands over, the shell reads nothing more, so later keys stay queued for Textual.
-- **Textual side.** Hidden means the guarded hold from "Evidence", both halves. The host starts hidden, so Textual does not paint before the shell's first frame. The first show of a Textual destination then pays for its first paint (1.4 to 4.2 s for Console in the spike); whether the host should draw once while hidden to avoid that is not decided here.
+- **Textual side.** Hidden means the guarded hold from "Evidence", both halves. The host starts hidden, so Textual does not paint before the shell's first frame. The first show of a Textual destination then pays for its first paint (1.4 to 4.7 s for Console in the spike); whether the host should draw once while hidden to avoid that is not decided here.
 - **Late keys.** Keys that Textual reads after the user asked to return to the shell must never act on a hidden widget. Whether they are forwarded to the shell or dropped is Q3.
 - **Mode repair.** The shell re-asserts its terminal modes whenever the host exits. The host can exit from the hidden state without resuming first.
 - **Work continues while hidden.** A turn that is streaming, an approval that is pending and a run that ends must all make progress with Textual hidden. Code on those paths must not wait for a layout pass or for a widget to be mounted.
@@ -126,6 +148,7 @@ The spike code, its run instructions and one result summary per run are in [`qa/
 5. Its Textual screen and that screen's tests are deleted, after a soak period and only once rule 6 allows it.
 
 - **One owner per route.** Under the shell a route opens in exactly one UI. Flipping back is the rollback.
+- **A flipped route's Textual screen stops following it.** Under the shell that screen is not mounted, or is not subscribed to the route's state. In the spike a turn cost about four times the engine's own work while a hidden Textual Console followed it (see "Evidence").
 - **Order follows readiness.** Logs is first because it is the smallest screen and only reads. Console is second because its seams for a client that is not Textual already exist. No other order is fixed here.
 
 ### 6. Opt-in first, and what blocks deletion
@@ -186,7 +209,7 @@ The spike code, its run instructions and one result summary per run are in [`qa/
 
 | # | Question | Recommendation |
 | --- | --- | --- |
-| Q1 | Is the purpose lower latency and CPU cost, or something else such as a single binary? | Confirm latency and CPU. Another purpose changes the order and reopens the PyO3 alternative. If CPU is the purpose, first measure the same turn with no UI at all (`MobileChatService`): hiding Textual saved about a third in the spike, and that measurement is the floor a new client can reach. |
+| Q1 | Is the purpose lower latency and CPU cost, or something else such as a single binary? | Confirm latency and CPU. Another purpose changes the order and reopens the PyO3 alternative. The spike supports that purpose: with no terminal UI the same turn cost 2.0 to 2.4 CPU-seconds against 11.7 to 15.2 on screen, and the second send reached the provider in under 1 s against 1.6 to 3.0 s. Hiding Textual alone saved about a third, so the gain comes from flipping a route (rule 5), not from the handoff. What a ratatui client adds on top is not measured. |
 | Q2 | When a destination's Textual screen is deleted, what does served mode show for it? Keep the Textual screen, serve the shell through a web terminal, or retire the served terminal in favour of `/m`? | Decide before the first deletion, not now. Logs and Console can be built and flipped without it. |
 | Q3 | Keys typed in the about 110 ms after "return to shell": forward them to the shell, or drop them? | Forward, in order. Dropping loses keystrokes for a fast typist. The spike only proved dropping. |
 | Q4 | Will PR #3345 land in its present form? | If not, say so: rule 4's Console clause then needs its remote modules extracted on their own. |
