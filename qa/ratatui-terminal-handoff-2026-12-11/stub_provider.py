@@ -5,6 +5,13 @@ every request, so the driver can count what reached the provider and when.
 
     python stub_provider.py --log <jsonl> --port-file <file> [--tokens 400] [--interval 0.05]
 
+``--chunked`` streams with ``Transfer-Encoding: chunked``, one HTTP chunk per
+event. Without it the stream has no length and ends when the connection
+closes, which is how every run before the trace was made; a client that reads
+such a body in fixed-size pieces gets the words late and in groups.
+``--nodelay`` sets TCP_NODELAY on each connection. ``--log-chunks`` adds each
+word's send time to the ``done`` record.
+
 Modes, chosen per request from the conversation it receives:
     text   stream ``--tokens`` words, one per ``--interval`` seconds, then a sentinel
            (12 words when the user's message contains ``[short]``)
@@ -109,35 +116,49 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.send_header("Cache-Control", "no-cache")
-        self.send_header("Connection", "close")
+        if ARGS.chunked:
+            self.send_header("Transfer-Encoding", "chunked")
+        else:
+            self.send_header("Connection", "close")
         self.end_headers()
         try:
-            self.wfile.write(chunk({"role": "assistant", "content": ""}))
+            self._event(chunk({"role": "assistant", "content": ""}))
             self.wfile.flush()
             if wants_tool:
                 self._stream_tool_call(request_no)
             else:
                 self._stream_text(request_no, short=short)
-            self.wfile.write(b"data: [DONE]\n\n")
+            self._event(b"data: [DONE]\n\n")
+            if ARGS.chunked:
+                self.wfile.write(b"0\r\n\r\n")
             self.wfile.flush()
         except (BrokenPipeError, ConnectionError) as error:
             log(kind="client_gone", n=request_no, error=type(error).__name__)
         self.close_connection = True
 
+    def _event(self, data: bytes) -> None:
+        """Write one server-sent event, as its own HTTP chunk when chunking."""
+        if ARGS.chunked:
+            data = f"{len(data):X}\r\n".encode("ascii") + data + b"\r\n"
+        self.wfile.write(data)
+
     def _stream_text(self, request_no: int, short: bool) -> None:
         count = 12 if short else ARGS.tokens
         log(kind="first_chunk", n=request_no, mode="text", tokens=count)
+        sent: list[int] = []
         for index in range(count):
-            self.wfile.write(chunk({"content": f"w{index} "}))
+            sent.append(time.time_ns())
+            self._event(chunk({"content": f"w{index} "}))
             self.wfile.flush()
             if index % 20 == 0:
                 log(kind="progress", n=request_no, sent=index + 1)
             time.sleep(ARGS.interval)
         # The request number makes each reply's last line unique on screen.
-        self.wfile.write(chunk({"content": f"\n\n{SENTINEL}-{request_no}"}))
-        self.wfile.write(chunk({}, finish="stop"))
+        self._event(chunk({"content": f"\n\n{SENTINEL}-{request_no}"}))
+        self._event(chunk({}, finish="stop"))
         self.wfile.flush()
-        log(kind="done", n=request_no, mode="text", tokens=count)
+        extra = {"chunk_t": sent} if ARGS.log_chunks else {}
+        log(kind="done", n=request_no, mode="text", tokens=count, **extra)
 
     def _stream_tool_call(self, request_no: int) -> None:
         if ARGS.tool_delay:
@@ -145,8 +166,8 @@ class Handler(BaseHTTPRequestHandler):
         log(kind="first_chunk", n=request_no, mode="tool", tool=ARGS.tool_name)
         call = {"index": 0, "id": "call_stub_1", "type": "function",
                 "function": {"name": ARGS.tool_name, "arguments": ARGS.tool_args}}
-        self.wfile.write(chunk({"tool_calls": [call]}))
-        self.wfile.write(chunk({}, finish="tool_calls"))
+        self._event(chunk({"tool_calls": [call]}))
+        self._event(chunk({}, finish="tool_calls"))
         self.wfile.flush()
         log(kind="done", n=request_no, mode="tool")
 
@@ -176,12 +197,16 @@ def main() -> int:
     parser.add_argument("--tool-name", default="")
     parser.add_argument("--tool-args", default="{}")
     parser.add_argument("--tool-delay", type=float, default=0.0)
+    parser.add_argument("--nodelay", action="store_true")
+    parser.add_argument("--chunked", action="store_true")
+    parser.add_argument("--log-chunks", action="store_true")
     ARGS = parser.parse_args()
+    Handler.disable_nagle_algorithm = ARGS.nodelay  # read by socketserver's setup()
     server = Server(("127.0.0.1", 0), Handler)
     port = server.server_address[1]
     with open(ARGS.port_file, "w", encoding="utf-8") as handle:
         handle.write(str(port))
-    log(kind="listening", port=port)
+    log(kind="listening", port=port, nodelay=ARGS.nodelay, chunked=ARGS.chunked)
     try:
         server.serve_forever()
     except KeyboardInterrupt:

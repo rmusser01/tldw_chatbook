@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import statistics
 import subprocess
 import time
 
@@ -22,6 +23,63 @@ import psutil
 
 from harness_conpty import SPIKE, StepFailed, load
 from live_turn import SENTINEL, LiveHarness, first_words
+
+
+def stage_times(sent: list[int], trace: dict) -> dict:
+    """How long each word of a reply spent between one stage and the next.
+
+    ``sent`` holds the provider's send time for each word; ``trace`` is the
+    host's record (``child_host.py --trace``). A word counts as past a stage
+    once the stage has handled its last character.
+    """
+    def running(marks: list, size) -> list[tuple[int, int]]:
+        total, out = 0, []
+        for mark in marks:
+            total += size(mark)
+            out.append((mark[0], total))
+        return out
+
+    stages = {
+        "http_line": running(trace["http"], lambda mark: mark[1]),
+        "gate_in": running(trace["gate"], lambda mark: mark[1]),
+        "gate_out": running(trace["gate"], lambda mark: mark[2]),
+        "host_sent": [(mark[0], mark[1] + mark[2]) for mark in trace["emit"]],
+    }
+
+    def when(stage: list[tuple[int, int]], chars: int) -> int | None:
+        return next((t for t, total in stage if total >= chars), None)
+
+    names = ["provider_to_http_line", "http_line_to_gate", "held_by_gate", "gate_to_host_sent"]
+    rows, total = [], 0
+    for index, t_sent in enumerate(sent):
+        total += len(f"w{index} ")
+        times = [t_sent] + [when(stage, total - 1) for stage in stages.values()]
+        if None in times:
+            continue
+        rows.append([(later - earlier) / 1e6 for earlier, later in zip(times, times[1:])]
+                    + [(times[-1] - times[0]) / 1e6])
+    if not rows:
+        return {"words": 0}
+
+    def spread(column: int) -> dict:
+        values = [row[column] for row in rows]
+        return {"mean": round(statistics.fmean(values), 1),
+                "median": round(statistics.median(values), 1),
+                "max": round(max(values), 1)}
+
+    arrivals = [mark[0] for mark in trace["http"]]
+    groups = 1 + sum(1 for earlier, later in zip(arrivals, arrivals[1:])
+                     if later - earlier > 5_000_000)
+    return {
+        "words": len(rows),
+        "library": trace.get("library"),
+        "http_lines": len(arrivals),
+        "http_arrival_groups": groups,  # lines less than 5 ms apart count as one arrival
+        "first_word_ms": dict(zip(names + ["provider_to_host_sent"],
+                                  [round(value, 1) for value in rows[0]])),
+        "all_words_ms": {name: spread(column)
+                         for column, name in enumerate(names + ["provider_to_host_sent"])},
+    }
 
 
 class ClientHarness(LiveHarness):
@@ -46,6 +104,8 @@ class ClientHarness(LiveHarness):
                  "--provider-url", url]
         if self.args.delta_interval is not None:
             child += ["--delta-interval", str(self.args.delta_interval)]
+        if self.args.trace:
+            child.append("--trace")
         child += sum((["--set", item] for item in self.args.set), [])
         self.args.child_args = "|".join(child)
         self.spawn()
@@ -178,6 +238,10 @@ class ClientHarness(LiveHarness):
         if windows:
             self.results["profile"] = phases
             self.results["main_thread"] = self.host("start")[0].get("main_thread")
+        if self.args.trace:
+            marks = self.wait(lambda: len(self.host("trace")) > turns
+                              and self.host("trace")[turns], 10, "the host's trace record")
+            result["trace"] = stage_times(done.get("chunk_t") or [], marks)
         return result
 
     def idle(self) -> dict:
@@ -273,6 +337,12 @@ def main() -> int:
     parser.add_argument("--py-spy", default=None,
                         help="py-spy executable: also sample the host's stacks during the reply")
     parser.add_argument("--py-spy-mode", default="idle", choices=["idle", "gil"])
+    parser.add_argument("--trace", action="store_true",
+                        help="time the reply's text at each stage inside the host")
+    parser.add_argument("--provider-nodelay", action="store_true",
+                        help="the provider stand-in sets TCP_NODELAY")
+    parser.add_argument("--provider-chunked", action="store_true",
+                        help="the provider stand-in streams with chunked transfer encoding")
     parser.add_argument("--env", action="append")
     parser.add_argument("--boot-timeout", type=float, default=240.0)
     parser.add_argument("--send-timeout", type=float, default=60.0)

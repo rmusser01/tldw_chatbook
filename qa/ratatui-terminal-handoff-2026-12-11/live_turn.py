@@ -59,6 +59,14 @@ class LiveHarness(Harness):
         if self.args.tool_name:
             argv += ["--tool-name", self.args.tool_name, "--tool-args", self.args.tool_args,
                      "--tool-delay", str(self.args.tool_delay)]
+        if getattr(self.args, "provider_nodelay", False):
+            argv.append("--nodelay")
+        if getattr(self.args, "provider_chunked", False):
+            argv.append("--chunked")
+        self.results["provider_chunked"] = bool(getattr(self.args, "provider_chunked", False))
+        if getattr(self.args, "trace", False):
+            argv.append("--log-chunks")
+        self.results["provider_nodelay"] = bool(getattr(self.args, "provider_nodelay", False))
         self.stub = subprocess.Popen(argv, stdin=subprocess.DEVNULL)
         deadline = time.monotonic() + 15
         while time.monotonic() < deadline:
@@ -483,6 +491,9 @@ def main() -> int:
     parser.add_argument("--tool-name", default="")
     parser.add_argument("--tool-args", default="{}")
     parser.add_argument("--tool-delay", type=float, default=0.0)
+    parser.add_argument("--provider-chunked", action="store_true",
+                        help="the provider stand-in streams with chunked transfer encoding")
+    parser.add_argument("--provider-nodelay", action="store_true")
     parser.add_argument("--hide-first", action="store_true",
                         help="approval: leave for the shell before the tool call arrives")
     parser.add_argument("--pending-hold", type=float, default=30.0)

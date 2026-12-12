@@ -17,6 +17,12 @@ that module's envelope checks, bounds and broker are not used here.
 ``--delta-interval`` sets how often the engine's delta pump scans the turn
 (its own value is 0.5 s). It is a module constant, changed here for the run.
 
+``--trace`` times a reply's text at each stage on its way through the host:
+the HTTP library handing over a line, the tool-call fence gate taking it and
+releasing it, and the delta sent to the client. It wraps two library methods
+and the fence gate's ``feed``; it changes nothing they return. Use it for
+times only: it adds work to every chunk.
+
 Usage: python child_host.py --profile <dir> --provider-url http://127.0.0.1:<port>
 """
 
@@ -45,6 +51,7 @@ parser.add_argument("--provider-url", required=True)
 parser.add_argument("--log", default=os.environ.get("HANDOFF_CHILD_LOG"))
 parser.add_argument("--model", default="stub-model")
 parser.add_argument("--delta-interval", type=float, default=None)
+parser.add_argument("--trace", action="store_true")
 parser.add_argument("--set", action="append", default=[], metavar="SECTION:KEY=JSON")
 args = parser.parse_args()
 
@@ -106,6 +113,64 @@ from tldw_chatbook.Web_Server.mobile_service import (
 if args.delta_interval is not None:
     mobile_service._POLL_INTERVAL_SECONDS = args.delta_interval
 
+TRACE: dict[str, list] = {"http": [], "gate": [], "emit": [], "library": []}
+
+
+def _content_chars(line: object) -> int | None:
+    """Characters of reply text in one server-sent line, or None if it has no data."""
+    text = line.decode("utf-8", "replace") if isinstance(line, bytes) else str(line)
+    if not text.startswith("data:"):
+        return None
+    try:
+        delta = json.loads(text[5:])["choices"][0].get("delta") or {}
+        return len(delta.get("content") or "")
+    except (ValueError, KeyError, IndexError, TypeError, AttributeError):
+        return None
+
+
+def _install_trace() -> None:
+    import httpx
+    import requests
+
+    from tldw_chatbook.Agents.agent_stream import StreamGate
+
+    def seen(library: str, line: object) -> None:
+        chars = _content_chars(line)
+        if chars is not None:
+            TRACE["http"].append((time.time_ns(), chars))
+            if library not in TRACE["library"]:
+                TRACE["library"].append(library)
+
+    httpx_lines = httpx.Response.aiter_lines
+
+    async def aiter_lines(self):  # noqa: ANN001, ANN202 - the library's signature
+        async for line in httpx_lines(self):
+            seen("httpx", line)
+            yield line
+
+    httpx.Response.aiter_lines = aiter_lines
+    requests_lines = requests.models.Response.iter_lines
+
+    def iter_lines(self, *positional, **named):  # noqa: ANN001, ANN002, ANN003, ANN202
+        for line in requests_lines(self, *positional, **named):
+            seen("requests", line)
+            yield line
+
+    requests.models.Response.iter_lines = iter_lines
+    gate_feed = StreamGate.feed
+
+    def feed(self, chunk):  # noqa: ANN001, ANN202
+        taken = time.time_ns()
+        visible = gate_feed(self, chunk)
+        TRACE["gate"].append((taken, len(chunk) if isinstance(chunk, str) else 0, len(visible)))
+        return visible
+
+    StreamGate.feed = feed
+
+
+if args.trace:
+    _install_trace()
+
 
 async def main() -> int:
     host, _, port = ADDR.rpartition(":")
@@ -142,11 +207,18 @@ async def main() -> int:
             if event.type == "delta":
                 turn["deltas"] += 1
                 turn["chars"] += len(str(event.payload.get("text") or ""))
+                if args.trace:
+                    TRACE["emit"].append((time.time_ns(), int(event.payload.get("offset") or 0),
+                                          len(str(event.payload.get("text") or ""))))
                 continue
             log(kind="event", type=event.type, payload=event.payload)
             if event.type in TERMINAL and event.session_id == session_id:
                 log(kind="turn_done", turn=turn["n"], delta_events=turn["deltas"],
                     delta_chars=turn["chars"])
+                if args.trace:
+                    log(kind="trace", turn=turn["n"], library=list(TRACE["library"]),
+                        http=list(TRACE["http"]), gate=list(TRACE["gate"]),
+                        emit=list(TRACE["emit"]))
 
     watcher = asyncio.create_task(watch())
     textual = sorted(name for name in sys.modules if name.split(".")[0] == "textual")
@@ -171,6 +243,8 @@ async def main() -> int:
             await writer.drain()
             continue
         turn.update(n=turn["n"] + 1, deltas=0, chars=0)
+        for marks in (TRACE["http"], TRACE["gate"], TRACE["emit"]):
+            marks.clear()
         log(kind="send", turn=turn["n"], id=command_id)
         try:
             await service.send(session_id, text)
