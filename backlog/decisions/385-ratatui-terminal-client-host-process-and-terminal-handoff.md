@@ -141,6 +141,7 @@ The spike code, its run instructions and one result summary per run are in [`qa/
 
 - **Framing.** The shell and host exchange the envelope, length-prefixed frames, version field and bounds of `Canvas/control_protocol.py`. No second framing is introduced.
 - **Console.** The terminal client uses ADR-244's projection, commands with stable IDs, and receipts (`console_remote_*`). It gets no separate Console vocabulary, and it never replays a command blindly after a reconnect.
+- **Reply text does not wait on a timer.** The host publishes the change event when text is appended to a reply, and the client then fetches the tail of that reply through a read that names its target and has it checked. Events stay without content. The owner chose this on 2026-12-11 (Q6). It is an addition to ADR-244's projection and serves the phone as well (rule 8). It is not built: the Console slice measures the time from the provider's word to the screen before and after (rule 9).
 - **Other destinations.** Each adds typed read models and commands in Python. Their JSON shapes are exported as fixture files that both the Python tests and the Rust tests load, so the two sides cannot drift unnoticed.
 - **Version check.** The two sides compare protocol versions when the host attaches. On a mismatch the shell does not attach.
 - **The host validates every command** at this boundary as it would any other input: identifiers, sizes, and paths through `path_validation.py`. Permissions, approvals and tool gates stay in the host. The client is never the place where a check happens.
@@ -180,6 +181,7 @@ The spike code, its run instructions and one result summary per run are in [`qa/
 ### 8. Amendment to ADR-244
 
 - **Client set.** A native terminal client joins the phone as a client of the runtime-owned snapshots, events and commands.
+- **Prompt events for reply text.** PR #3345's publisher finds changes on a 0.5 s timer. For appended reply text the event is published at the append, and the tail of a reply can be fetched by itself through a target-checked read (rule 4, Q6). Events still carry no content, and overflow is handled as ADR-244 rule 4 says.
 - **Headless host.** ADR-244's rejection stands as written: no second runtime, no new scheduler, no new engine. This record adds that the existing runtime's host may run with its Textual presentation hidden and, when the last screen is deleted, with none.
 - **Everything else in ADR-244 is unchanged,** including the execution fence, exclusive native-or-served execution per profile, and command tickets.
 
@@ -207,6 +209,7 @@ The spike code, its run instructions and one result summary per run are in [`qa/
 - **Two UI toolkits for the length of the migration.** Contributors to a migrated destination need Rust. No date is given: there is no measured ratio of Rust to Python work until Logs and Console are done.
 - **Most of the work is in Python.** Each destination first needs its logic moved out of its screen. That work is already on the roadmap and is worth having on its own.
 - **Console depends on PR #3345** or on its `console_remote_*` modules landing some other way (Q4).
+- **The Console slice adds to ADR-244's projection:** an event at the moment reply text is appended, and a read of a reply's tail (rule 4, Q6). The phone can use both.
 - **The hidden hold depends on Textual internals.** A Textual upgrade can break it; rule 3's test is the tripwire.
 - **Hidden destinations do not lay out.** A Textual screen that relied on layout while not shown needs a fix before the shell can hide it.
 - **Features with no ratatui equivalent yet:** served mode in the browser, custom splash cards written in Python, and user-saved themes. Each needs its own decision before its destination's screen is deleted.
@@ -216,20 +219,20 @@ The spike code, its run instructions and one result summary per run are in [`qa/
 
 ## Questions for the owner
 
-| # | Question | Recommendation |
-| --- | --- | --- |
-| Q1 | Is the purpose lower latency and CPU cost, or something else such as a single binary? | Confirm latency and CPU. Another purpose changes the order and reopens the PyO3 alternative. The spike supports that purpose: with no terminal UI the same turn cost 2.0 to 2.4 CPU-seconds against 11.7 to 15.2 on screen, and the second send reached the provider in under 1 s against 1.6 to 3.0 s. Hiding Textual alone saved about a third, so the gain comes from flipping a route (rule 5), not from the handoff; with the hidden Console's poll paused as well, the reply cost about what the headless engine's does. A small plain-text ratatui client drawing that reply used 0.00 to 0.22 CPU-seconds of its own; a full Console view is not measured. |
-| Q2 | When a destination's Textual screen is deleted, what does served mode show for it? Keep the Textual screen, serve the shell through a web terminal, or retire the served terminal in favour of `/m`? | Decide before the first deletion, not now. Logs and Console can be built and flipped without it. |
-| Q3 | Keys typed in the about 110 ms after "return to shell": forward them to the shell, or drop them? | Forward, in order. Dropping loses keystrokes for a fast typist. The spike only proved dropping. |
-| Q4 | Will PR #3345 land in its present form? | If not, say so: rule 4's Console clause then needs its remote modules extracted on their own. |
-| Q5 | Does the repository take a second toolchain now, in one top-level directory with a non-required CI job? | Yes, from the first shell PR, so the Rust code is never unbuilt on `dev`. |
-| Q6 | Does reply text reach the terminal client without waiting on a timer, or does the client's feed read the store on one? | No timer. A timer costs a word about half its interval (measured: 108 ms at 0.2 s, 252 and 259 ms at 0.5 s) where the client's drawing costs 1 to 3 ms. PR #3345's projection has a 0.5 s timer and then a fetch (Evidence), so as written it would show text later than Textual does now. Its events carry no content on purpose. First choice, which keeps that: send the event when text is appended instead of on the timer, and let the client fetch the tail of the reply through a read that checks its target. Second choice: a text event scoped to a checked target. Either is an addition to ADR-244's projection, for the phone as well, not a second vocabulary, and rule 8 would then list it. Neither was built or measured. |
+| # | Question | Recommendation | Owner's answer |
+| --- | --- | --- | --- |
+| Q1 | Is the purpose lower latency and CPU cost, or something else such as a single binary? | Confirm latency and CPU. Another purpose changes the order and reopens the PyO3 alternative. The spike supports that purpose: with no terminal UI the same turn cost 2.0 to 2.4 CPU-seconds against 11.7 to 15.2 on screen, and the second send reached the provider in under 1 s against 1.6 to 3.0 s. Hiding Textual alone saved about a third, so the gain comes from flipping a route (rule 5), not from the handoff; with the hidden Console's poll paused as well, the reply cost about what the headless engine's does. A small plain-text ratatui client drawing that reply used 0.00 to 0.22 CPU-seconds of its own; a full Console view is not measured. | Open |
+| Q2 | When a destination's Textual screen is deleted, what does served mode show for it? Keep the Textual screen, serve the shell through a web terminal, or retire the served terminal in favour of `/m`? | Decide before the first deletion, not now. Logs and Console can be built and flipped without it. | Open |
+| Q3 | Keys typed in the about 110 ms after "return to shell": forward them to the shell, or drop them? | Forward, in order. Dropping loses keystrokes for a fast typist. The spike only proved dropping. | Open |
+| Q4 | Will PR #3345 land in its present form? | If not, say so: rule 4's Console clause then needs its remote modules extracted on their own. | Open |
+| Q5 | Does the repository take a second toolchain now, in one top-level directory with a non-required CI job? | Yes, from the first shell PR, so the Rust code is never unbuilt on `dev`. | Open |
+| Q6 | Does reply text reach the terminal client without waiting on a timer, or does the client's feed read the store on one? | No timer. A timer costs a word about half its interval (measured: 108 ms at 0.2 s, 252 and 259 ms at 0.5 s) where the client's drawing costs 1 to 3 ms. PR #3345's projection has a 0.5 s timer and then a fetch (Evidence), so as written it would show text later than Textual does now. Its events carry no content on purpose. First choice, which keeps that: send the event when text is appended instead of on the timer, and let the client fetch the tail of the reply through a read that checks its target. Second choice: a text event scoped to a checked target. Either is an addition to ADR-244's projection, for the phone as well, not a second vocabulary, and rule 8 would then list it. Neither was built or measured. | **Event, then fetch** (2026-12-11): the first choice. Rules 4 and 8 now say so. |
 
 ## Before acceptance
 
 These are TASK-46013's open criteria.
 
-- The owner's answers to Q1 to Q6 are recorded here.
+- The owner's answers to Q1 to Q5 are recorded here. Q6 was answered on 2026-12-11.
 - The remaining handoff checks are run and recorded: Linux; a hand-driven terminal with mouse and paste; killing each process in the middle of a switch. The full application with a streaming turn and a pending approval across a hide was run on Windows on 2026-12-11 (see "Evidence").
 - The number is re-verified against `origin/dev` and open branches at merge time. On 2026-12-11 the highest number on `dev` was 375 and open branches claimed up to 382.
 
