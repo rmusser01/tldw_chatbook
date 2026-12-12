@@ -7,8 +7,8 @@ markup: the border title, the current-path ``Label``, breadcrumb ``Button``
 labels and tooltips, the recent-locations ``Label`` rows and ``notify()`` toasts.
 A title holding ``[/]`` or a folder named ``[x=y]z`` raised ``MarkupError``
 while the dialog was drawn (render-time errors exit the app); ``[b]x`` painted
-a bold ``x``; ``[@click=app.quit]x`` painted a live click action. TASK-34401
-fixed the same surfaces in ``EnhancedFileDialog`` only.
+a bold ``x``; ``[@click=app.quit]x`` painted a live click action. PR #4122
+(TASK-34401) fixes the same surfaces in ``EnhancedFileDialog`` only.
 
 Each test drives a real dialog over real folders under ``tmp_path`` and reads
 what is painted. The names are legal on Windows and POSIX; ``/`` cannot be
