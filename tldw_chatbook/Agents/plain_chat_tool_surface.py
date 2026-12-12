@@ -169,6 +169,58 @@ def light_surface_budget(budget: Any) -> Any:
     return dataclasses.replace(budget, max_subagents=0)
 
 
+def light_fallback_flags(
+    session_system_prompt: str | None, workspace_note: str, *, eligible: bool
+) -> dict[str, Any]:
+    """The planner inputs for full mode's last rung: the light set.
+
+    TASK-34100.5.3.1 (ADR-104, 2026-12-11 amendment). With Full agent tools
+    on, a send that fits neither the full surface nor compact discovery tries
+    the light set, runtime-free, before the tool-less request. Only an
+    ordinary send is ``eligible``: a ``$skill`` turn, a goal iteration and a
+    workflow child keep ADR-253's plain fallback. The send and the meter's
+    re-plan both build these here, so they size the same request.
+
+    Args:
+        session_system_prompt: The session's own system prompt.
+        workspace_note: The workspace note built for the rung's own tools
+            (none of the light tools reads files or folders).
+        eligible: Whether this send may take the rung at all.
+
+    Returns:
+        ``build_first_request_schema_plan`` keyword arguments.
+    """
+    return {
+        "light_fallback_tools": LIGHT_SURFACE_TOOL_NAMES if eligible else (),
+        "light_fallback_prompt": light_surface_prompts(session_system_prompt)[1],
+        "light_fallback_note": workspace_note,
+    }
+
+
+def light_fallback_run_config(
+    config: Any, schemas: Any, schema_flags: Mapping[str, Any]
+) -> Any:
+    """The run config for a planned send: a light rung runs as light mode does.
+
+    TASK-34100.5.3.1. A rung's run gets ``light_surface_budget`` (no
+    sub-agents, so a hallucinated ``spawn_subagent`` is refused), an
+    allow-list of exactly the tools it carries (as light mode narrows its
+    own, so any other catalog or skill name is "not permitted" rather than
+    "not loaded"), and the workspace note built for the rung's own tools,
+    which sized its request. Any other plan's config is returned unchanged.
+    """
+    if not getattr(schemas, "light_fallback", False):
+        return config
+    return dataclasses.replace(
+        config,
+        allowed_tools=tuple(schema.name for schema in schemas.active_schemas),
+        budget=light_surface_budget(config.budget),
+        workspace_context_note=schema_flags.get(
+            "light_fallback_note", config.workspace_context_note
+        ),
+    )
+
+
 def _is_canonical_surface_disabled_key(item: object) -> bool:
     """Return True when ``item`` is a valid non-runtime canonical disabled key."""
     if (

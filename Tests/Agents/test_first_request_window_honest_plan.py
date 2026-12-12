@@ -601,3 +601,330 @@ def test_a_plan_without_discovery_never_carries_find_load_guidance(flags) -> Non
         assert not plan.offer_find_load, tokens
         assert "find_tools" not in plan.system_prompt, (tokens, plan.system_prompt)
         assert "load_tools" not in plan.system_prompt, (tokens, plan.system_prompt)
+
+
+# ----------------------------------------------------------------------------
+# TASK-34100.5.3.1 (ADR-104, 2026-12-11 amendment): the light set is full
+# mode's last rung. With Full agent tools on, a send that fits neither the
+# full surface nor ADR-253's compact discovery carries plain chat's light set
+# when that fits, and only then no tools.
+#
+# Every conversation length here comes from the planner itself: the shortest
+# message (in words) at which compact discovery stops fitting a verified
+# 8,192-token llama.cpp window. A schema change moves that boundary, not the
+# claim. The light tools are the real ones: ``BuiltinToolProvider``'s
+# calculator and date/time, and ``ask_user`` with its real schema.
+# ----------------------------------------------------------------------------
+
+_LIGHT_NO_ASK = {"calculator", "get_current_datetime"}
+_COMPACT = {"find_tools", "load_tools", "read_agent_messages"}
+
+
+class _AskUserProvider:
+    """``ask_user`` with its real schema, as the local provider lists it."""
+
+    def __init__(self) -> None:
+        from tldw_chatbook.Agents.local_tool_provider import (
+            light_surface_local_schemas,
+        )
+
+        self._schemas = {
+            schema.id: schema for schema in light_surface_local_schemas(("ask_user",))
+        }
+
+    def list_catalog(self):
+        return [
+            ToolCatalogEntry(
+                id=schema.id,
+                name=schema.name,
+                one_line_description=schema.description,
+                source="local",
+            )
+            for schema in self._schemas.values()
+        ]
+
+    def load_schema(self, tool_id):
+        return self._schemas[tool_id]
+
+    def invoke(self, tool_id, args):  # pragma: no cover - planning only
+        raise AssertionError("planning only")
+
+
+def _rung_registry(*, ask_user: bool) -> ToolCatalogRegistry:
+    from tldw_chatbook.Agents.tool_catalog import BuiltinToolProvider
+
+    registry = ToolCatalogRegistry()
+    registry.register_provider(BuiltinToolProvider())
+    registry.register_provider(_BuiltinLikeProvider())
+    if ask_user:
+        registry.register_provider(_AskUserProvider())
+    return registry
+
+
+def _rung_plan(
+    words: int,
+    *,
+    ask_user: bool = False,
+    light_surface: bool = False,
+    workflow_child: bool = False,
+    **over,
+):
+    """A full-mode plan (unless ``light_surface``) for a ``words``-word message."""
+    registry = _rung_registry(ask_user=ask_user)
+    allowed = tuple(entry.name for entry in registry.list_catalog())
+    resolution = SimpleNamespace(
+        model=_MODEL,
+        execution_key="llama_cpp",
+        provider="llama_cpp",
+        max_tokens=4096,
+        context_window=ContextWindowResolution(8192, "server metadata", True),
+    )
+    kwargs = dict(
+        shared_registry=registry,
+        shared_allowed_tools=allowed,
+        context={},
+        skills_present=False,
+        mcp_provider=None,
+        builtin_gate=None,
+        local_provider=None,
+        library_provider=None,
+        library_authority=None,
+        workspace_id=None,
+        ephemeral=False,
+        diff_sink=None,
+        scratch_root=None,
+        scratch_lease=None,
+        resolution=resolution,
+        fallback_model=_MODEL,
+        session_system_prompt=_SESSION_PROMPT,
+        native_tools=False,
+        turn_skill_bindings=(),
+        turn_bundle_block="",
+        install_skill_enabled=True,
+        run_skill_script_enabled=True,
+        fork_chat_enabled=True,
+        new_chat_enabled=True,
+        worktree_merge_enabled=True,
+        agent_messages=[{"role": "user", "content": " ".join(["word"] * words)}],
+        fleet_max_live=4,
+        light_surface=light_surface,
+    )
+    if workflow_child:
+        # A workflow child plans over the catalog its preparation bound.
+        builtin = tuple(
+            entry.name for entry in registry.list_catalog() if entry.source == "builtin"
+        )
+        kwargs["_catalog"] = (registry, allowed, builtin, (), frozenset())
+    kwargs.update(over)
+    return build_console_first_request_plan(**kwargs)
+
+
+def _shape(plan) -> str:
+    schemas = getattr(plan, "schemas", plan)
+    if getattr(schemas, "light_fallback", False):
+        return "rung"
+    if schemas.offer_find_load:
+        return "compact" if schemas.schema_input_budget_tokens is not None else "discovery"
+    return "direct" if schemas.active_schemas else "none"
+
+
+def _names(schemas) -> set[str]:
+    return {schema.name for schema in (*schemas.runtime_schemas, *schemas.active_schemas)}
+
+
+def _compact_boundary(plan_for=None, **kwargs) -> int:
+    """The shortest message, in words, beside which compact discovery no
+    longer fits (and neither does anything larger)."""
+    plan_for = plan_for or (lambda words: _rung_plan(words, **kwargs))
+    fits = {"discovery", "compact"}
+    low, high = 1, 4000
+    assert _shape(plan_for(low)) in fits
+    assert _shape(plan_for(high)) not in fits
+    while high - low > 1:
+        middle = (low + high) // 2
+        if _shape(plan_for(middle)) in fits:
+            low = middle
+        else:
+            high = middle
+    return high
+
+
+def test_full_mode_carries_the_light_set_where_compact_discovery_stops_fitting():
+    """AC#1 (a): ask_user off, so the light set is calculator and date/time.
+    Where compact discovery no longer fits, the send used to carry no tools,
+    fewer than light mode would send; it now carries exactly the light set,
+    runtime-free, on the light prompt, frozen like a compact plan."""
+    from tldw_chatbook.Agents.plain_chat_tool_surface import light_surface_prompts
+
+    boundary = _compact_boundary()
+    plan = _rung_plan(boundary)
+    schemas = plan.schemas
+
+    assert _shape(plan) == "rung", (_shape(plan), sorted(_names(schemas)))
+    assert {schema.name for schema in schemas.active_schemas} == _LIGHT_NO_ASK
+    # Runtime-free: no sub-agent, fleet, skill, chat, run-log or discovery
+    # schema, no definitions, and a fleet of one.
+    assert schemas.runtime_schemas == ()
+    assert not schemas.offer_find_load
+    assert not schemas.log_active
+    assert schemas.agent_definitions == ()
+    assert schemas.fleet_max_live == 1
+    assert schemas.request_fits
+    # Frozen like a compact plan, so no late progress reader joins it.
+    assert schemas.schema_input_budget_tokens is not None
+    # The light prompt, never the agent operating prompt.
+    direct = light_surface_prompts(_SESSION_PROMPT)[1]
+    assert schemas.system_prompt == direct
+    assert plan.config.system_prompt == direct
+    assert "spawn_subagent" not in _system_content(plan)
+    assert "find_tools" not in _system_content(plan)
+
+    # (b) Control above the rung: one word shorter, compact discovery as before.
+    above = _rung_plan(boundary - 1)
+    assert _shape(above) == "compact", _shape(above)
+    assert _names(above.schemas) == _COMPACT
+
+
+def test_with_ask_user_on_the_light_set_outgrows_compact_and_the_send_stays_tool_less():
+    """AC#1 (c): with Ask a question on, the light set is larger than compact
+    discovery, so wherever compact no longer fits the light set does not
+    either, and the send carries no tools, as light mode would send it. The
+    size comparison is asserted, so a schema change flips this on purpose."""
+    from tldw_chatbook.Agents.agent_service import catalog_schema_tokens
+
+    boundary = _compact_boundary(ask_user=True)
+    plan = _rung_plan(boundary, ask_user=True)
+    compact = _rung_plan(boundary - 1, ask_user=True)
+    registry = _rung_registry(ask_user=True)
+    light = tuple(
+        registry.load_schema(entry.id)
+        for entry in registry.list_catalog()
+        if entry.name in _LIGHT_NO_ASK | {"ask_user"}
+    )
+
+    def measure(schemas):
+        return catalog_schema_tokens(
+            tuple(schemas), model=_MODEL, api_endpoint="llama_cpp", native_tools=False
+        )
+
+    assert _shape(compact) == "compact" and _names(compact.schemas) == _COMPACT
+    assert measure(light) > measure(compact.schemas.runtime_schemas), (
+        measure(light),
+        measure(compact.schemas.runtime_schemas),
+    )
+    assert _shape(plan) == "none", (_shape(plan), sorted(_names(plan.schemas)))
+    assert plan.schemas.system_prompt == _SESSION_PROMPT
+
+
+@pytest.mark.parametrize("ask_user", [False, True], ids=["ask-user-off", "ask-user-on"])
+def test_light_mode_keeps_its_own_ladder(ask_user):
+    """AC#1 (d): light mode is unchanged. At the full-mode boundary its own
+    plan is light mode's direct set (or none), never the full-mode rung."""
+    boundary = _compact_boundary(ask_user=ask_user)
+    plan = _rung_plan(boundary, ask_user=ask_user, light_surface=True)
+
+    assert not getattr(plan.schemas, "light_fallback", False)
+    assert plan.schemas.schema_input_budget_tokens is None
+    assert plan.schemas.runtime_schemas == ()
+    if ask_user:
+        assert _shape(plan) == "none", sorted(_names(plan.schemas))
+    else:
+        assert _shape(plan) == "direct"
+        assert _names(plan.schemas) == _LIGHT_NO_ASK
+
+
+@pytest.mark.parametrize("turn", ["skill", "goal", "workflow-child"])
+def test_only_an_ordinary_full_send_gets_the_light_rung(turn, monkeypatch):
+    """AC#1: the rung is for ordinary sends with Full agent tools on. A
+    ``$skill`` turn, a goal iteration and a workflow child keep today's
+    fallback, plain chat, where compact discovery does not fit."""
+    boundary = _compact_boundary()
+    over: dict = {}
+    if turn == "skill":
+        over["turn_skill_bindings"] = ("summarize",)
+    elif turn == "goal":
+        from tldw_chatbook.Agents import automatic_work_runtime
+
+        goal = SimpleNamespace(
+            narrow_config=lambda config, registry, catalog_entries=None: config
+        )
+        monkeypatch.setattr(
+            automatic_work_runtime,
+            "current_automatic_work",
+            lambda: SimpleNamespace(goal=goal),
+        )
+    else:
+        over["workflow_child"] = True
+
+    plan = _rung_plan(boundary, **over)
+
+    assert _shape(plan) == "none", (turn, _shape(plan), sorted(_names(plan.schemas)))
+
+
+def test_a_review_bound_run_keeps_the_plain_fallback():
+    """AC#1: a review-bound run keeps ADR-253's plain fallback even when the
+    caller hands the planner the rung's inputs."""
+    import dataclasses
+
+    from tldw_chatbook.Agents.agent_models import AgentConfig
+    from tldw_chatbook.Agents.agent_service import build_first_request_schema_plan
+    from tldw_chatbook.Agents.plain_chat_tool_surface import (
+        LIGHT_SURFACE_TOOL_NAMES,
+        light_surface_prompts,
+    )
+
+    registry = _rung_registry(ask_user=False)
+    allowed = tuple(entry.name for entry in registry.list_catalog())
+    config = AgentConfig(
+        model=_MODEL,
+        system_prompt=_SESSION_PROMPT,
+        allowed_tools=allowed,
+        response_reserve_tokens=4096,
+    )
+    plan_kwargs = dict(
+        skill_file_enabled=False,
+        install_skill_enabled=False,
+        run_skill_script_enabled=False,
+        run_log_active=False,
+        progress_available=True,
+        plain_system_prompt=_SESSION_PROMPT,
+        context_window=ContextWindowResolution(8192, "server metadata", True),
+        light_fallback_tools=LIGHT_SURFACE_TOOL_NAMES,
+        light_fallback_prompt=light_surface_prompts(_SESSION_PROMPT)[1],
+    )
+
+    def plan_for(words, run_config=config):
+        return build_first_request_schema_plan(
+            registry,
+            allowed,
+            run_config,
+            "llama_cpp",
+            [{"role": "user", "content": " ".join(["word"] * words)}],
+            **plan_kwargs,
+        )
+
+    boundary = _compact_boundary(plan_for)
+    ordinary = plan_for(boundary)
+    reviewed = plan_for(
+        boundary, dataclasses.replace(config, review_binding=object())
+    )
+
+    assert ordinary.light_fallback  # the same inputs do reach the rung
+    # Without the progress reader a review-bound compact plan is smaller, so
+    # it may still fit here; either way it is ADR-253's ladder, not the rung.
+    assert not reviewed.light_fallback
+    assert _shape(reviewed) in {"compact", "none"}, _shape(reviewed)
+    assert reviewed.active_schemas == ()
+
+
+def test_a_light_tool_disabled_for_the_session_is_not_carried():
+    """AC#1 / ADR-375: the rung is drawn from the send's allowed tools after
+    session overrides, so ask_user switched off for this session is left out
+    even though its gate is on."""
+    boundary = _compact_boundary()
+    plan = _rung_plan(
+        boundary, ask_user=True, session_disabled_tools=frozenset({"local:ask_user"})
+    )
+
+    assert _shape(plan) == "rung", (_shape(plan), sorted(_names(plan.schemas)))
+    assert _names(plan.schemas) == _LIGHT_NO_ASK

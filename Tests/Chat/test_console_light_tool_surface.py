@@ -1393,3 +1393,212 @@ async def test_a_goal_iteration_whose_plan_offers_find_and_load_runs_them(
     )
     assert "builtin:calculator" in found, found
     assert "calculator" in offered(requests[2])
+
+
+# ----------------------------------------------------------------------------
+# TASK-34100.5.3.1 (ADR-104, 2026-12-11 amendment): full mode's light rung.
+#
+# With Full agent tools on, a send that fits neither the full surface nor
+# compact discovery carries plain chat's light set when that fits. The rung is
+# runtime-free: its request names only the tools it carries (the light prompt,
+# no agent operating prompt, a workspace note built for its own tools), and no
+# sub-agent, skill install or chat fork it does not disclose can run -- with
+# the Console's review hook (every Console send has one) and without it
+# (workflow runs have none: TASK-34100.5.3.3.1).
+#
+# The sends use a verified 8,192-token llama.cpp window (fenced tools) and
+# compose the local tools with ask_user off, so the light set is the real
+# calculator and date/time, not the harness's one-word ask_user. The message
+# length is the planner's own boundary, found through the meter on a separate
+# bridge: the shortest message at which compact discovery stops fitting.
+# ----------------------------------------------------------------------------
+
+#: The scratch-file built-ins. Switched on, the full surface's workspace note
+#: names them ("Relative paths in list_directory, read_file, write_file ..."),
+#: which the rung, carrying none of them, must not.
+_SCRATCH_GATES = ("read_file_enabled", "list_directory_enabled", "write_file_enabled")
+_SCRATCH_TOOLS = ("read_file", "list_directory", "write_file")
+_RUNG = {"calculator", "get_current_datetime"}
+
+
+def _llama_8k():
+    from tldw_chatbook.Utils.token_counter import ContextWindowResolution
+
+    return _test_resolution(
+        provider="llama_cpp",
+        execution_key="llama_cpp",
+        model="qwen2.5-0.5b-instruct-q4_k_m.gguf",
+        max_tokens=4096,
+        context_window=ContextWindowResolution(8_192, "server metadata", True),
+    )
+
+
+def _message(words: int) -> list[dict]:
+    return [{"role": "user", "content": " ".join(["word"] * words)}]
+
+
+def _rung_length(tmp_path) -> tuple[int, str]:
+    """The rung's message length, and the system row one word shorter (compact
+    discovery's), measured on a bridge of its own."""
+    from Tests.Chat.test_console_light_surface_context_meter import (
+        _capacity_request,
+        _no_ask_user,
+        _past_compact,
+    )
+
+    probe_dir = tmp_path / "probe"
+    probe_dir.mkdir()
+    bridge, _gateway, session, assistant_id = _production_bridge(probe_dir, [["hi"]])
+    _send(bridge, session, assistant_id, _llama_8k(), **_no_ask_user())
+
+    def system_row(words: int) -> str:
+        rows, _tools = _capacity_request(bridge, _llama_8k(), session.id, _message(words))
+        return str(rows[0]["content"])
+
+    def fenced(words: int) -> list[dict]:
+        names = re.findall(r'^  "name": "([^"]+)"', system_row(words), re.MULTILINE)
+        return [{"function": {"name": name}} for name in names]
+
+    words = _past_compact(fenced)
+    return words, system_row(words - 1)
+
+
+def _rung_send(tmp_path, script, **over):
+    """A Full-agent-tools send at the rung's length on a fresh bridge, whose
+    model answers ``script`` first."""
+    from Tests.Chat.test_console_light_surface_context_meter import _no_ask_user
+
+    assert save_setting_to_cli_config("tools", "full_agent_tools_enabled", True)
+    for key in _SCRATCH_GATES:
+        assert save_setting_to_cli_config("tools", key, True)
+    words, compact_system = _rung_length(tmp_path)
+    send_dir = tmp_path / "send"
+    send_dir.mkdir()
+    bridge, gateway, session, assistant_id = _production_bridge(
+        send_dir, [script, ["done"]]
+    )
+    outcome = _send(
+        bridge,
+        session,
+        assistant_id,
+        _llama_8k(),
+        agent_messages=_message(words),
+        **{**_no_ask_user(), **over},
+    )
+    return bridge, gateway, outcome, compact_system
+
+
+def test_a_rung_request_names_only_the_tools_it_carries(tmp_path):
+    """AC#1/AC#2: the rung's request carries the light set and the light
+    prompt, and its system row names no tool it does not carry: no runtime
+    tool, no agent-only tool, and no scratch-file tool from the full
+    surface's workspace note (which the compact request one word shorter
+    does name)."""
+    from tldw_chatbook.Agents.agent_models import RUNTIME_TOOL_NAMES
+
+    bridge, gateway, outcome, compact_system = _rung_send(tmp_path, ["hi"])
+
+    assert outcome.status == "done"
+    assert set(_fenced_names(gateway, 0)) == _RUNG, _fenced_names(gateway, 0)
+    system = str(gateway.messages_seen[0][0]["content"])
+    assert system.startswith(
+        "You are a helpful assistant.\n\nAnswer directly; call a tool only "
+        "when the request needs one."
+    ), system[:200]
+    # Control: the full surface's note names the scratch-file tools.
+    assert "find_tools" in compact_system
+    assert all(name in compact_system for name in _SCRATCH_TOOLS), compact_system[-600:]
+    for name in sorted(set(RUNTIME_TOOL_NAMES) | AGENT_ONLY | set(_SCRATCH_TOOLS)):
+        assert name not in system, (name, system[-800:])
+    assert "delegate" not in system.lower()
+    # A runtime-free run: no fleet coordinator, no sub-agent.
+    assert "conv-light" not in bridge._fleet_coordinators
+    assert bridge._db.list_runs("conv-light", agent_kind="subagent") == []
+
+
+@pytest.mark.parametrize("hooked", [True, False], ids=["review-hook", "no-hook"])
+@pytest.mark.parametrize(
+    ("tool", "args"),
+    [
+        ("spawn_subagent", {"task": "say hi"}),
+        ("install_skill", {"url": "https://example.com/skills/hello.zip"}),
+        ("fork_chat", {"title": "a fork"}),
+    ],
+    ids=["spawn-subagent", "install-skill", "fork-chat"],
+)
+def test_a_rung_send_runs_no_runtime_tool_it_did_not_disclose(
+    tmp_path, tool, args, hooked
+):
+    """AC#2: a model naming a sub-agent, skill install or chat fork on a rung
+    send runs nothing -- no child run, no install or fork prompt, no fork.
+    With the review hook the call is refused before review; without it the
+    run has no closure for it, no sub-agent budget, and an allow-list of the
+    rung's own tools."""
+    # Each prompt records and declines, so a call that did get this far would
+    # show here without installing (no fetch) or forking anything.
+    asked: list[tuple[str, object]] = []
+    over = dict(
+        request_skill_install_confirm=lambda url: asked.append(("install", url)) or False,
+        request_chat_create_confirm=lambda payload: (
+            asked.append(("chat", payload)) or {"approved": False}
+        ),
+        execute_agent_chat_create=lambda payload: asked.append(("fork", payload)) or {},
+    )
+    if hooked:
+        over["review_tool_calls"] = _review_nothing
+
+    bridge, gateway, outcome, _compact = _rung_send(tmp_path, [_fence(tool, args)], **over)
+
+    assert set(_fenced_names(gateway, 0)) == _RUNG  # the rung, without the tool
+    assert tool not in str(gateway.messages_seen[0][0]["content"])
+    assert asked == []
+    assert outcome.subagents_spawned == 0
+    assert [step for step in outcome.steps if step.kind == "spawn"] == []
+    assert bridge._db.list_runs("conv-light", agent_kind="subagent") == []
+    assert "conv-light" not in bridge._fleet_coordinators
+    trace = _tool_trace(outcome, tool)
+    assert trace and trace[-1][0] == "tool_result", trace
+    assert f"Tool not permitted: {tool}" in str(trace[-1][2]), trace
+    assert outcome.status == "done"
+
+
+def test_the_rung_request_preview_never_gains_the_progress_reader(
+    tmp_path, monkeypatch
+):
+    """AC#3: the project-instruction request preview builds the request the
+    send would make. On a rung plan, which is frozen like a compact plan and
+    opens no fleet, it never appends ``read_agent_messages`` or its
+    instructions, even for a session whose earlier full send opened a
+    progress inbox."""
+    from Tests.Agents.conftest import pin_agent_settings
+    from Tests.Chat.test_console_agent_project_instructions import _candidate
+    from Tests.Chat.test_console_light_surface_context_meter import _no_ask_user
+
+    pin_agent_settings(monkeypatch, run_log_enabled=False)  # a preview needs it off
+    assert save_setting_to_cli_config("tools", "full_agent_tools_enabled", True)
+    for key in _SCRATCH_GATES:
+        assert save_setting_to_cli_config("tools", key, True)
+    words, _compact = _rung_length(tmp_path)
+    bridge, _gateway, session, assistant_id = _production_bridge(tmp_path, [["hi"]])
+    # A full send first, so the session has agent work's progress inbox.
+    _send(bridge, session, assistant_id, _llama_8k(), **_no_ask_user())
+
+    preview = bridge.build_project_instruction_preview_request(
+        candidate=_candidate(tmp_path),
+        session_id=session.id,
+        resolution=_llama_8k(),
+        fallback_model="test-model",
+        session_system_prompt="",
+        agent_messages=_message(words),
+        mcp_provider=_SourcedMCPProvider(),
+        builtin_gate=object(),
+        **_no_ask_user(),
+    )
+
+    assert preview is not None
+    payload, _snapshot = preview
+    system = str(payload["messages"][0]["content"])
+    names = set(re.findall(r'^  "name": "([^"]+)"', system, re.MULTILINE))
+    assert names == _RUNG, (sorted(names), system[:400])
+    assert "read_agent_messages" not in str(payload)
+    assert "tools" not in payload  # fenced: the tools are in the system row

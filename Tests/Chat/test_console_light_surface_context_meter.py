@@ -766,6 +766,9 @@ def _words(count: int) -> str:
         # Too long beside the full discovery surface: ADR-253 sends compact
         # discovery (find/load plus the progress reader), not plain chat.
         (True, 8_192, 0, 600, "compact"),
+        # TASK-34100.5.3.1: where compact discovery stops fitting, the light
+        # set (ask_user off). ``None``: the planner's own boundary.
+        (True, 8_192, 0, None, "rung"),
         (False, 8_192, 0, 5, "light"),
         # Under the 3,584-token ceiling alone, over it beside the light set.
         (False, 8_192, 0, 3300, "none"),
@@ -775,6 +778,7 @@ def _words(count: int) -> str:
         "full-short-32k",
         "full-short",
         "full-medium",
+        "full-light-rung",
         "light-short",
         "light-long-message",
         "light-long-session-prompt",
@@ -797,8 +801,19 @@ def test_the_preflight_counts_what_the_send_carries_for_this_conversation(
     bridge, gateway, session, assistant_id = _production_bridge(
         tmp_path, [["hi"], ["hi"]]
     )
+    # The rung case composes the local tools with ask_user off.
+    providers = _no_ask_user() if shape == "rung" else {}
     if full:
-        _send(bridge, session, assistant_id, _roomy_native())
+        _send(bridge, session, assistant_id, _roomy_native(), **providers)
+    if user_words is None:
+        user_words = _past_compact(
+            lambda words: _preflight_tools(
+                bridge,
+                _gpt4_8k(window),
+                session_id=session.id,
+                messages=[{"role": "user", "content": _words(words)}],
+            )
+        )
     session_prompt = _words(system_words) if system_words else ""
     request = [{"role": "user", "content": _words(user_words)}]
     system = [{"role": "system", "content": session_prompt}] if session_prompt else []
@@ -815,7 +830,7 @@ def test_the_preflight_counts_what_the_send_carries_for_this_conversation(
     # (the shared harness's local stand-in has a one-word schema, which fits
     # where the real one does not). A full send keeps the harness provider
     # the remembered full surface was composed from.
-    light_provider = {} if full else {"local_provider": _AskUserProvider()}
+    light_provider = providers if full else {"local_provider": _AskUserProvider()}
     _send(
         bridge,
         session,
@@ -834,6 +849,8 @@ def test_the_preflight_counts_what_the_send_carries_for_this_conversation(
         assert "find_tools" in sent, sorted(sent)
     elif shape == "compact":
         assert sent == {"find_tools", "load_tools", "read_agent_messages"}, sorted(sent)
+    elif shape == "rung":
+        assert sent == LIGHT_NO_ASK, sorted(sent)
     elif shape == "light":
         assert sent == LIGHT, sorted(sent)
     else:
@@ -1124,8 +1141,18 @@ async def _history_preflight(
         # last row alone leaves room for discovery. ADR-253 then sends
         # compact discovery (find/load plus the progress reader).
         (True, 150, False, "compact"),
+        # TASK-34100.5.3.1: a history compact discovery no longer fits beside
+        # carries the light set (ask_user off). ``None``: the planner's own
+        # boundary.
+        (True, None, False, "rung"),
     ],
-    ids=["light-short-history", "light-long-history", "light-memory", "full-medium"],
+    ids=[
+        "light-short-history",
+        "light-long-history",
+        "light-memory",
+        "full-medium",
+        "full-light-rung",
+    ],
 )
 def test_the_history_preflight_counts_what_the_send_carries(
     tmp_path, full, words_per_row, memory, shape
@@ -1143,9 +1170,16 @@ def test_the_history_preflight_counts_what_the_send_carries(
     bridge, gateway, session, assistant_id = _production_bridge(
         tmp_path, [["hi"], ["hi"]]
     )
+    # The rung case composes the local tools with ask_user off.
+    providers = _no_ask_user() if shape == "rung" else {}
     if full:
-        _send(bridge, session, assistant_id, _roomy_native())
+        _send(bridge, session, assistant_id, _roomy_native(), **providers)
     resolution = _gpt4_8k()
+    if words_per_row is None:
+        words_per_row = _past_compact(
+            lambda words: asyncio.run(_history_preflight(bridge, resolution, words))[0],
+            high=800,
+        )
 
     sized, request = asyncio.run(
         _history_preflight(bridge, resolution, words_per_row, memory=memory)
@@ -1153,7 +1187,7 @@ def test_the_history_preflight_counts_what_the_send_carries(
     if memory:
         assert "Earlier facts." in str(request)
         assert _words(words_per_row) not in str(request)
-    light_provider = {} if full else {"local_provider": _AskUserProvider()}
+    light_provider = providers if full else {"local_provider": _AskUserProvider()}
     _send(
         bridge,
         session,
@@ -1167,6 +1201,8 @@ def test_the_history_preflight_counts_what_the_send_carries(
     assert _row_names(sized) == sent, (sorted(_row_names(sized)), sorted(sent))
     if shape == "light":
         assert sent == LIGHT, sorted(sent)
+    elif shape == "rung":
+        assert sent == LIGHT_NO_ASK, sorted(sent)
     elif shape == "compact":
         assert sent == {"find_tools", "load_tools", "read_agent_messages"}, sorted(sent)
     else:
@@ -1270,6 +1306,13 @@ def test_review_full_preview_uses_current_session_prompt(
 
 
 def test_review_full_plain_fallback_never_resurrects_progress_reader(tmp_path):
+    """A frozen fallback never gets the progress reader back. TASK-34100.5.3.1
+    changed what this 3,300-word request carries on purpose: it used to fall
+    back to no tools; now the light set fits there (with the harness's
+    one-word ask_user), so it carries that instead. The point stands either
+    way: no ``read_agent_messages`` and no runtime schema, in the meter's
+    request and the send's alike."""
+    from tldw_chatbook.Agents.agent_models import RUNTIME_TOOL_NAMES
     from tldw_chatbook.Chat.console_provider_gateway import ConsoleProviderGateway
 
     assert save_setting_to_cli_config("tools", "full_agent_tools_enabled", True)
@@ -1279,8 +1322,11 @@ def test_review_full_plain_fallback_never_resurrects_progress_reader(tmp_path):
     resolution = _gpt4_8k()
     rows, tools = _capacity_request(bridge, resolution, session.id, request)
     _send(bridge, session, assistant, resolution, agent_messages=request)
-    assert (gateway.tools_seen[-1] or []) == []
-    assert tools == []
+    sent = gateway.tools_seen[-1] or []
+    assert _row_names(sent) == LIGHT, sorted(_row_names(sent))
+    assert not _row_names(sent) & set(RUNTIME_TOOL_NAMES)
+    assert "read_agent_messages" not in str(gateway.messages_seen[-1])
+    assert tools == sent
     assert rows == gateway.messages_seen[-1]
     assert (
         not ConsoleProviderGateway(environ={})
@@ -1469,3 +1515,175 @@ def test_review_remembered_prompt_delta_uses_prepared_raw_and_rendered_cost(
     )
     assert changed.next_request_tokens == state.next_request_tokens + 2000
     assert changed.breakdown_rows == state.breakdown_rows
+
+
+# ----------------------------------------------------------------------------
+# TASK-34100.5.3.1 (ADR-104, 2026-12-11 amendment): with Full agent tools on,
+# a send that fits neither the full surface nor compact discovery carries the
+# light set when that fits. The meter re-plans with the same inputs, so it
+# counts the light set too (the "full-light-rung" cases above, metered ==
+# sent == the light set, first message and history alike).
+#
+# The harness's local stand-in has a one-word ``ask_user`` schema, which fits
+# where the real one (780 fenced tokens with the rest of the light set) does
+# not. The rung cases therefore compose the local tools with ask_user off, as
+# ``[tools] ask_user_enabled = false`` does, so the light set is the real
+# calculator and date/time and the result does not depend on the stand-in.
+# Every length is the planner's own boundary: the shortest conversation at
+# which compact discovery no longer fits.
+# ----------------------------------------------------------------------------
+
+LIGHT_NO_ASK = LIGHT - {"ask_user"}
+
+
+def _no_ask_user() -> dict:
+    """``_send`` overrides: the local tools a profile composes with ask_user off."""
+    from Tests.Chat.test_console_light_tool_surface import _LocalLikeProvider
+
+    class _NoAskUserLocalProvider(_LocalLikeProvider):
+        names = tuple(name for name in _LocalLikeProvider.names if name != "ask_user")
+
+    return {"local_provider": _NoAskUserLocalProvider()}
+
+
+def _past_compact(rows_for, *, low: int = 1, high: int = 4000) -> int:
+    """The smallest word count at which neither the full surface nor compact
+    discovery fits any more: the planned tools (``rows_for(words)`` returns
+    tool rows) are then only light ones, or none."""
+
+    def full_or_compact(words: int) -> bool:
+        return bool(_row_names(rows_for(words)) - LIGHT)
+
+    assert full_or_compact(low), sorted(_row_names(rows_for(low)))
+    assert not full_or_compact(high), sorted(_row_names(rows_for(high)))
+    while high - low > 1:
+        middle = (low + high) // 2
+        if full_or_compact(middle):
+            low = middle
+        else:
+            high = middle
+    return high
+
+
+def _llama_fenced_8k():
+    from Tests.Chat.test_console_agent_bridge import _test_resolution
+
+    return _test_resolution(
+        provider="llama_cpp",
+        execution_key="llama_cpp",
+        model="qwen2.5-0.5b-instruct-q4_k_m.gguf",
+        max_tokens=4096,
+        context_window=ContextWindowResolution(8_192, "server metadata", True),
+    )
+
+
+def _shared_system_row(bridge, session_id, words: int) -> str:
+    """The system row the meter plans before any full send (fenced tools)."""
+    rows, tools = _capacity_request(
+        bridge, _llama_fenced_8k(), session_id, [{"role": "user", "content": _words(words)}]
+    )
+    assert tools == []  # fenced: the tools are in the system row
+    return str(rows[0]["content"])
+
+
+def _shared_fenced_rows(bridge, session_id, words: int) -> list[dict]:
+    import re
+
+    system = _shared_system_row(bridge, session_id, words)
+    names = re.findall(r'^  "name": "([^"]+)"', system, re.MULTILINE)
+    return [{"function": {"name": name}} for name in names]
+
+
+def test_before_any_full_send_the_meter_counts_the_light_rung(tmp_path):
+    """AC#3: before the first full send the meter plans over the shared
+    registry (``shared_registry_plan_inputs``). Where its compact discovery
+    stops fitting it counts the light set, as the send would carry it, not
+    no tools. Ask a question is off here (leg 1's profile), so the light set
+    is calculator and date/time.
+
+    Sized fenced (llama.cpp, a verified 8,192 window): the shared catalog is
+    only calculator and date/time, whose compact discovery is as small as the
+    light set in native rows, but larger fenced. The send itself is not
+    compared here: the shared inputs carry no workspace note, so this
+    pre-send estimate is short by the note for every shape (ADR-104, 2026-10-31:
+    a qualified estimate until dispatch); the cases above compare sends."""
+    assert save_setting_to_cli_config("tools", "full_agent_tools_enabled", True)
+    assert save_setting_to_cli_config("tools", "ask_user_enabled", False)
+    bridge, _gateway, session, _assistant = _production_bridge(tmp_path, [])
+
+    boundary = _past_compact(lambda words: _shared_fenced_rows(bridge, session.id, words))
+    system = _shared_system_row(bridge, session.id, boundary)
+
+    assert _row_names(_shared_fenced_rows(bridge, session.id, boundary)) == LIGHT_NO_ASK, (
+        system[:600]
+    )
+    assert "Answer directly; call a tool only when the request needs one." in system
+    assert "find_tools" not in system and "read_agent_messages" not in system
+
+
+def test_before_any_full_send_the_meter_never_counts_part_of_the_light_set(tmp_path):
+    """AC#3, found live (evidence g22v6-live 35): with Ask a question on, the
+    first full send of a session carried no tools while the Context view
+    counted "tool schemas 134" -- calculator and date/time. Before any full
+    send the meter plans over the shared registry, which lists the built-ins
+    but not ``ask_user``, a local tool every send composes; its rung fit
+    without ask_user where the send's, all or nothing, did not. An over-count
+    there can hold a first message that fits. The shared inputs now carry the
+    light set as config composes it, so with ask_user on (the default) the
+    meter's rung needs room for ask_user too, exactly as the send's does."""
+    assert save_setting_to_cli_config("tools", "full_agent_tools_enabled", True)
+    bridge, _gateway, session, _assistant = _production_bridge(tmp_path, [])
+
+    boundary = _past_compact(lambda words: _shared_fenced_rows(bridge, session.id, words))
+    counted = _row_names(_shared_fenced_rows(bridge, session.id, boundary))
+
+    # Fenced, the light set with ask_user (780 tokens) is larger than compact
+    # discovery, so where compact stops fitting nothing does.
+    assert counted == set(), sorted(counted)
+    assert "ask_user" in _row_names(_shared_fenced_rows(bridge, session.id, 1))
+
+
+def test_the_meter_rebuilds_the_rung_prompt_from_the_current_session_prompt(
+    tmp_path,
+):
+    """AC#3: the rung's prompt is the light prompt built from the session's
+    CURRENT prompt, in the meter's re-plan as in the send. After a send under
+    one session prompt, the user changes it; at the rung's length the
+    request the meter counts is the request the send then makes, row for
+    row."""
+    assert save_setting_to_cli_config("tools", "full_agent_tools_enabled", True)
+    bridge, gateway, session, assistant = _production_bridge(tmp_path, [["hi"], ["hi"]])
+    providers = _no_ask_user()
+    _send(bridge, session, assistant, _roomy_native(), **providers)
+    prompt = "You answer in one short sentence."
+    resolution = _gpt4_8k()
+
+    def capacity(words: int):
+        return _capacity_request(
+            bridge,
+            resolution,
+            session.id,
+            [
+                {"role": "system", "content": prompt},
+                {"role": "user", "content": _words(words)},
+            ],
+        )
+
+    words = _past_compact(lambda count: capacity(count)[1])
+    rows, tools = capacity(words)
+    _send(
+        bridge,
+        session,
+        assistant,
+        resolution,
+        session_system_prompt=prompt,
+        agent_messages=[{"role": "user", "content": _words(words)}],
+        **providers,
+    )
+
+    assert _row_names(tools) == LIGHT_NO_ASK, sorted(_row_names(tools))
+    assert tools == (gateway.tools_seen[-1] or [])
+    assert rows == gateway.messages_seen[-1]
+    assert rows[0]["content"].startswith(
+        prompt + "\n\nAnswer directly; call a tool only when the request needs one."
+    ), rows[0]["content"][:200]

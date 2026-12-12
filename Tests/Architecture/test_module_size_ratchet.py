@@ -1525,7 +1525,10 @@ _BUDGETS: dict[str, int] = {
     # 10,485 -> 10,491, exact measurement.
     # 2026-12-10, owner decision 2026-10-04 (expand limits): TASK-34100.3.1 rebased onto
     # dev 2fc70869d4 -- dev measures 10189, this branch adds 314: 10503, exact.
-    "tldw_chatbook/Chat/console_agent_bridge.py": 10503,
+    # owner decision 2026-10-04 (expand limits), 2026-12-11: TASK-34100.5.3.1 +15
+    # (full mode's light rung: its planner inputs, the rung's own workspace
+    # note, its run config, no fleet), 10,503 -> 10,518, exact measurement.
+    "tldw_chatbook/Chat/console_agent_bridge.py": 10518,
     # 2026-12-05, TASK-43260 (owner rule 2026-10-04: raise by the change's own
     # lines; dev 1337f4e2fb measures exactly its row): +4, exact measurement.
     # The service finds git with Utils.path_programs, never in the current
@@ -1579,6 +1582,9 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-08, TASK-33620.1.1 (PR #3820): 7,783 -> 7,777 (-6), exact.
     # 2026-12-12, dev red at eea35844d4 (measured): +12 -> 7,789.
     # Grew on #4079 (a merge on the light tier, which skips this file).
+    # owner decision 2026-10-04 (expand limits), 2026-12-11: TASK-34100.5.3.1
+    # +39 on dev 647f3e6484's 7,755 (the planner's light rung after compact
+    # discovery), 7,777 -> 7,794, exact measurement.
     "tldw_chatbook/Agents/agent_service.py": 7789,
     # 2026-10-31, PR #3259: explicit user size-limit waiver. Pin the
     # actual current-base N-32 file-body F6 integration at 9,541 lines.

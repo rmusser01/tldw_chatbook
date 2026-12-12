@@ -1017,6 +1017,10 @@ class FirstRequestSchemaPlan:
     request_fits: bool = True
     # Compact disclosure keeps this ceiling through all request additions.
     schema_input_budget_tokens: int | None = None
+    # TASK-34100.5.3.1 (ADR-104, 2026-12-11): full mode's last rung -- plain
+    # chat's light set, runtime-free, before the tool-less request. Dispatch
+    # and the meter read it to narrow the run exactly as light mode's.
+    light_fallback: bool = False
 
 
 def validate_agent_definition(defn: AgentDefinition) -> list[str]:

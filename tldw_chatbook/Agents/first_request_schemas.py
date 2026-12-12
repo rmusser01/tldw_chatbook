@@ -293,6 +293,43 @@ def build_compact_schema_plan(
     )
 
 
+def build_light_fallback_plan(
+    active: tuple[ToolSchema, ...],
+    system_prompt: str,
+    *,
+    context_limit: int,
+    response_reserve_tokens: int,
+) -> FirstRequestSchemaPlan:
+    """Full mode's last rung: the light set, runtime-free and frozen.
+
+    TASK-34100.5.3.1 (ADR-104, 2026-12-11 amendment). Built with every runtime
+    flag off -- no sub-agent, fleet, skill, chat, run-log, discovery or progress
+    schema, no definitions, a fleet of one -- because the full-mode runtime
+    flags would disclose tools this rung's budget never counted. Like a compact
+    plan it keeps its input ceiling, so no late progress schema joins it.
+
+    Args:
+        active: The light tools, disclosed directly.
+        system_prompt: The light surface's direct prompt.
+        context_limit: The planning window the rung was admitted against.
+        response_reserve_tokens: The reply reserve within that window.
+
+    Returns:
+        The rung's plan, marked ``light_fallback``.
+    """
+    return FirstRequestSchemaPlan(
+        active_schemas=active,
+        runtime_schemas=(),
+        offer_find_load=False,
+        log_active=False,
+        system_prompt=system_prompt,
+        agent_definitions=(),
+        fleet_max_live=1,
+        schema_input_budget_tokens=context_limit - response_reserve_tokens,
+        light_fallback=True,
+    )
+
+
 def apply_late_progress_schemas(
     runtime_schemas: tuple[ToolSchema, ...] | list[ToolSchema],
     config: AgentConfig,
