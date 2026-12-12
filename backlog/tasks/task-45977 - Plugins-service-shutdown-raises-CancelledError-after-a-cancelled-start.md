@@ -79,14 +79,15 @@ By reading (not yet reproduced in isolation): `_call` awaits `asyncio.wrap_futur
 - With the fix: 4 passed.
 - The `cancelled()` guards cannot be reached once the shield is in, so no test pins them.
 
-**Runs (macOS, scratch-profile runner):**
-- `Tests/Plugins` at -n 4: 1297 passed, 4 failed. Three of the four are dev reds that #4109 fixes. The fourth, `test_mcp_initialization.py::test_owned_result_currentness_after_required_post_join[definition]`, passed 4 of 4 serially with the new tests, and flakes on dev's service too under EPERM.
-- The six size-matrix nodes, with TASK-45973's re-pinned destination tables from `arch/bl-wlui-rest` laid over this tree, passed 6 of 6 in each of 5 serial runs.
-- One early run logged a "never retrieved" start failure, from a `_call` waiter abandoned at teardown; the retrieval callback was added after it. The last 3 runs logged none.
+**Runs (macOS, scratch-profile runner), at 2a963ece23:**
+- `Tests/Plugins` at -n 4: 1300 passed and 3 failed. The 3 failures are dev reds that #4109 fixes.
+- The six size-matrix nodes, with TASK-45973's re-pinned destination tables from `arch/bl-wlui-rest` laid over this tree: 6 of 6 in each of 3 serial runs, with no "never retrieved" log. The earlier fix (3bf4521fd2) passed them 6 of 6 in 5 serial runs.
 
-**Linux (ubuntu:24.04 aarch64 container, Python 3.12.3, CI-like install, network off; run by another session on 3bf4521fd2):** the six nodes, serial, with the same two test files.
-- With the fix: 18 of 18 at load 1 to 2, and 6 of 6 in two more runs at load 26 to 28, with no `aclose` frame in any log.
-- Plain dev 02768d14b8: 1 of 18; all 17 failures were `CancelledError`.
+**Linux (ubuntu:24.04 aarch64 container, Python 3.12.3, CI-like install, network off; run by another session on 2a963ece23, with the same two test files):**
+- The six nodes, serial: with the fix, 18 of 18 at load 1 to 2 and 6 of 6 twice at load 27 to 29. Plain dev 02768d14b8: 5 of 18, and all 13 failures were `CancelledError`.
+- The new tests: 3 passed and 1 skipped (the `@managed_runtime` one) in every run. With dev's `service.py` all 3 that run fail; the cancelled-close test fails with `TimeoutError`.
+- Whole `Tests/Plugins`: the same 45 tests fail on both trees. 42 of them are the platform's runtime-owner refusal.
+- No "never retrieved", "Task was destroyed", "never awaited" or "Event loop is closed" in the fix's logs.
+- An earlier Linux run, on 3bf4521fd2, found the platform refusal behind the `@managed_runtime` split.
 
-That run also found the platform refusal behind the test split above. It covered 3bf4521fd2's `service.py`; the later close rework was re-run on Linux (see below).
 <!-- SECTION:NOTES:END -->
