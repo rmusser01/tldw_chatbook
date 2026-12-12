@@ -2140,6 +2140,7 @@ class ConsoleMessageController:
         position 0, `get_attachments_for_messages` for positions >= 1 --
         per the HARD interface contract split addressing.
         """
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
         import mimetypes as _mimetypes
         from datetime import datetime as _datetime
 
@@ -2208,7 +2209,9 @@ class ConsoleMessageController:
                             )
                 return fetched
 
-            fetched = await asyncio.to_thread(_fetch_persisted_attachment_data)
+            fetched = await asyncio.to_thread(
+                run_finite_local_worker, _fetch_persisted_attachment_data
+            )
             if fetched:
                 attachments = [
                     replace(

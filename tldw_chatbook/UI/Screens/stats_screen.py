@@ -178,6 +178,11 @@ class StatsScreen(BaseAppScreen):
     @work(thread=True)
     def load_statistics(self) -> None:
         """Load user statistics in a background thread."""
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
+
+        run_finite_local_worker(self.load_statistics_sync)
+
+    def load_statistics_sync(self) -> None:
         stats_data: Optional[Dict[str, Any]] = None
         error_message: Optional[str] = None
 

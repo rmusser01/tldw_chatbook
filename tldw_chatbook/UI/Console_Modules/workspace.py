@@ -3976,6 +3976,7 @@ class ConsoleWorkspaceController:
         offset: int = 0,
     ) -> tuple[list[ConsoleConversationBrowserInputRow], int | None, str]:
         """Return persisted global/workspace rows for grouped browser search."""
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
         runtime = self._workspace_availability_runtime()
         if getattr(self.app_instance, "_shutting_down", False) or (
             runtime is not None and runtime._disposed
@@ -4083,6 +4084,7 @@ class ConsoleWorkspaceController:
                         list_conversations
                     ):
                         result = await asyncio.to_thread(
+                            run_finite_local_worker,
                             list_conversations, **list_kwargs
                         )
                     elif include_mode:
@@ -8785,6 +8787,7 @@ class ConsoleWorkspaceController:
         store = self._console_chat_store
 
         async def _run() -> None:
+            from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
             lifecycle = self._screen_lifecycle_token()
 
             def view_is_current() -> bool:
@@ -8821,7 +8824,9 @@ class ConsoleWorkspaceController:
                         else nullcontext(None)
                     )
                     with admission as publish:
-                        write_task = asyncio.create_task(asyncio.to_thread(_write))
+                        write_task = asyncio.create_task(asyncio.to_thread(
+                            run_finite_local_worker, _write
+                        ))
                         # Cancellation cannot stop the SQLite thread. Keep the
                         # serialization/admission scope until it settles, then
                         # publish into its captured store even if the view or
@@ -8954,6 +8959,7 @@ class ConsoleWorkspaceController:
         label = conversation_title or "Conversation"
 
         async def _run() -> None:
+            from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
             def _write() -> None:
                 current = db.get_conversation_by_id(conversation_id)
                 if not current:
@@ -8963,7 +8969,7 @@ class ConsoleWorkspaceController:
                 )
 
             try:
-                await asyncio.to_thread(_write)
+                await asyncio.to_thread(run_finite_local_worker, _write)
             except LookupError:
                 self.app_instance.notify(
                     f"{label} was already removed.", severity="warning"

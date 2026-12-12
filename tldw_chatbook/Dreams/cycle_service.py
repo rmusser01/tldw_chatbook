@@ -568,12 +568,14 @@ async def _refresh_profile_signals(
     ``profile_sources.read_guardian_topics``'s join), written under origin
     ``'guardian'`` so the profile keeps the provenance of every row.
     """
+    from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
     notes: list[str] = []
     collected: list[tuple[str, list[dict]]] = []
     notes_db = deps.chachanotes_db_getter()
     if notes_db is not None:
         try:
             collected.append(("notes", await asyncio.to_thread(
+                run_finite_local_worker,
                 profile_sources.read_note_topics, notes_db)))
         except Exception as exc:  # noqa: BLE001 - a dead source degrades
             notes.append(f"profile signals: notes failed: {exc}")
@@ -581,6 +583,7 @@ async def _refresh_profile_signals(
     if media_db is not None:
         try:
             collected.append(("media", await asyncio.to_thread(
+                run_finite_local_worker,
                 profile_sources.read_media_topics, media_db)))
         except Exception as exc:  # noqa: BLE001
             notes.append(f"profile signals: media failed: {exc}")
@@ -594,6 +597,7 @@ async def _refresh_profile_signals(
     if guardian_db is not None:
         try:
             collected.append(("guardian", await asyncio.to_thread(
+                run_finite_local_worker,
                 profile_sources.read_guardian_topics, guardian_db)))
         except Exception as exc:  # noqa: BLE001
             notes.append(f"profile signals: guardian failed: {exc}")
@@ -608,6 +612,7 @@ async def _refresh_profile_signals(
         else:
             # Never raises (lock-tolerant reader with the cache above).
             collected.append(("personal_context", await asyncio.to_thread(
+                run_finite_local_worker,
                 profile_sources.read_personal_context_topics, pc_service,
                 cache_path=cache_path)))
     # Stored form FIRST, then merge (round 4, I2).
@@ -615,6 +620,7 @@ async def _refresh_profile_signals(
     merged = interest_profile.merge_signals([rows for _, rows in collected])
     try:
         await asyncio.to_thread(
+            run_finite_local_worker,
             _upsert_profile_signals, deps.dreams_db, merged,
             _preferred_sources(collected), now_iso=to_utc_iso(now),
             dropped=dropped)
@@ -898,6 +904,7 @@ async def run_cycle(deps: CycleDeps, *, trigger: str) -> dict:
         ``status`` is the collection's final status, or one of the
         no-run markers ``"disabled"``/``"inflight"``/``"date_taken"``.
     """
+    from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
     # The master switch is checked HERE, where every trigger arrives, and
     # again before each spend below (Qodo #15, PR #2921): callers gate on
     # ``[dreams] enabled`` before they start a cycle, but a cycle runs for
@@ -1215,7 +1222,7 @@ async def run_cycle(deps: CycleDeps, *, trigger: str) -> dict:
             [discovery.normalize_url(c.url) for c in candidates])
         fresh = [c for c in candidates
                  if discovery.normalize_url(c.url) in unseen]
-        library_urls = await asyncio.to_thread(_library_urls, deps)
+        library_urls = await asyncio.to_thread(run_finite_local_worker, _library_urls, deps)
         picked = discovery.dedupe_and_rank(
             fresh, seen_urls=set(),
             library_urls=library_urls | existing_urls,

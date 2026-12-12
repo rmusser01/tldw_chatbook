@@ -279,6 +279,7 @@ def _library_character_authority_is_current(self, authority: str) -> bool:
 
 async def _validate_library_character_admission(self, admission) -> bool:
     """Read transactional authority off-loop, then retain only a current snapshot."""
+    from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
     import asyncio
 
     from ..Navigation.character_conversation_navigation import (
@@ -311,7 +312,9 @@ async def _validate_library_character_admission(self, admission) -> bool:
     )
 
     try:
-        authority = await asyncio.to_thread(admission.database.get_local_authority_id)
+        authority = await asyncio.to_thread(
+            run_finite_local_worker, admission.database.get_local_authority_id
+        )
     except Exception as error:  # noqa: BLE001 - navigation rejects unavailable storage
         logger.warning(
             "Could not validate Library character navigation authority "

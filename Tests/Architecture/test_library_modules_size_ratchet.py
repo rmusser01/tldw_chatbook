@@ -1377,7 +1377,10 @@ _SLACK_TOLERANCE_LINES = 50
 # 2026-10-04, expand-the-limits rule): the unmounted note deep link is a plain
 # open, so it clears ``link_origin`` like every other (I-1): 840 -> 841
 # (measured).
-_BUDGETS["tldw_chatbook/UI/Library_Modules/library_unavailable_navigation.py"] = 841
+#
+# 2026-12-12, # owner decision 2026-10-04 (expand limits): TASK-34100.16.1.5: the character authority read runs through
+# run_finite_local_worker: 841 -> 844 (measured).
+_BUDGETS["tldw_chatbook/UI/Library_Modules/library_unavailable_navigation.py"] = 844
 
 
 # ADR-172 / TASK-32870–32872: initial exact pins for the new artifact owners.

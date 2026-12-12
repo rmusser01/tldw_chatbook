@@ -6816,10 +6816,12 @@ class ChatScreen(BaseAppScreen):
 
     async def _copy_console_conversation_markdown(self, target, fidelity: str) -> None:
         """Copy one conversation to the clipboard as markdown."""
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
 
         # PR #2262 review: the paginated read + render are blocking work;
         # coroutine workers still run on the UI loop, so push them off it.
         markdown = await asyncio.to_thread(
+            run_finite_local_worker,
             self._render_console_conversation_markdown, target, fidelity
         )
         if markdown is None:

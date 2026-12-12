@@ -258,6 +258,7 @@ async def _resolve_scope_with_current_ids(
     retain_display_reads: bool = False,
 ) -> EffectiveScope:
     """Resolve scope while routing each existence read for its own store."""
+    from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
 
     candidate_scope = resolve_effective_scope(
         conv_scope,
@@ -280,7 +281,9 @@ async def _resolve_scope_with_current_ids(
         else:
             survivors[source_type] = await _await_scope_read(
                 db,
-                asyncio.to_thread(_existing_ids_sync, storage, source_type, ids),
+                asyncio.to_thread(
+                    run_finite_local_worker, _existing_ids_sync, storage, source_type, ids
+                ),
                 retain=retain_display_reads,
             )
 
@@ -719,6 +722,7 @@ async def _current_local_evidence_ids(
     ids_by_source: Dict[CanonicalSourceKind, frozenset[str]],
 ) -> Optional[frozenset[tuple[CanonicalSourceKind, str]]]:
     """Read each backing store on the thread required by that store."""
+    from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
 
     found: set[tuple[CanonicalSourceKind, str]] = set()
     media_ids = ids_by_source.get(CanonicalSourceKind.MEDIA_DB, frozenset())
@@ -730,6 +734,7 @@ async def _current_local_evidence_ids(
             media_found = _current_media_evidence_ids_sync(media_db, media_ids)
         else:
             media_found = await asyncio.to_thread(
+                run_finite_local_worker,
                 _current_media_evidence_ids_sync, media_db, media_ids
             )
         if media_found is None:
@@ -748,6 +753,7 @@ async def _current_local_evidence_ids(
             )
         else:
             chacha_found = await asyncio.to_thread(
+                run_finite_local_worker,
                 _current_chacha_evidence_ids_sync,
                 db,
                 note_ids,

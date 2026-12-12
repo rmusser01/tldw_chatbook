@@ -62,6 +62,7 @@ async def _review_buddy_character(
     screen: Any, *, archive: bool, archive_path: Path | None = None
 ) -> None:
     """Review one immutable source against the captured local destination."""
+    from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
     from ...Character_Chat.buddy_conversion import suggest_buddy_mappings
     from ...Persona_Visual.repository import PersonaVisualRepository
     from ...Persona_Visual.snapshot import read_buddy_archive, read_saved_buddy
@@ -135,9 +136,12 @@ async def _review_buddy_character(
                 )
             if not path or not current():
                 return
-            snapshot = await asyncio.to_thread(read_buddy_archive, Path(path))
+            snapshot = await asyncio.to_thread(
+                run_finite_local_worker, read_buddy_archive, Path(path)
+            )
         else:
             snapshot = await asyncio.to_thread(
+                run_finite_local_worker,
                 read_saved_buddy,
                 PersonaVisualRepository(db),
                 source_authority.persona_id,
@@ -148,8 +152,10 @@ async def _review_buddy_character(
                 "Buddy or destination changed. Start a fresh review.", "warning"
             )
             return
-        rows = await asyncio.to_thread(suggest_buddy_mappings, snapshot)
-        if not await asyncio.to_thread(snapshot.is_current) or not current():
+        rows = await asyncio.to_thread(run_finite_local_worker, suggest_buddy_mappings, snapshot)
+        if not await asyncio.to_thread(
+            run_finite_local_worker, snapshot.is_current
+        ) or not current():
             screen._notify(
                 "Buddy or destination changed. Start a fresh review.", "warning"
             )

@@ -1805,7 +1805,10 @@ _BUDGETS: dict[str, tuple[str, int, int]] = {
     #: names what its Enter does ("ask <model>" on the Search canvas in RAG
     #: Answer, "run search" elsewhere): 33650 -> 33658 lines, methods
     #: unchanged at 1318 (measured).
-    "tldw_chatbook/UI/Screens/library_screen.py": ("LibraryScreen", 33658, 1318),
+    #: 2026-12-15, owner decision 2026-10-04 (expand limits): TASK-34100.16.1.5: the export-count and ingest-preflight thread workers run their bodies through run_finite_local_worker;
+    #: re-measured after rebasing onto dev 4091f528aa (dev's row 33658/1318):
+    #: 33658 -> 33690 lines, 1318 -> 1320 methods (measured).
+    "tldw_chatbook/UI/Screens/library_screen.py": ("LibraryScreen", 33690, 1320),
 }
 
 # Retired 2026-09-19 (core-review TASK-32809.1). This was a one-time guard

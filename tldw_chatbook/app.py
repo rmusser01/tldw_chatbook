@@ -4673,10 +4673,12 @@ class TldwCli(
         """
 
         def start_full_agent_tools_upgrade() -> Worker:
+            from functools import partial
+            from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
             # TASK-34100.5.3.2: keep Full agent tools on for an upgraded
             # profile that uses agent features. thread=True: blocking sqlite.
             return self.run_worker(
-                self._run_full_agent_tools_upgrade,
+                partial(run_finite_local_worker, self._run_full_agent_tools_upgrade),
                 name="_run_full_agent_tools_upgrade",
                 group="full-agent-tools-upgrade",
                 thread=True,

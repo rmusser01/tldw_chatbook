@@ -1774,6 +1774,7 @@ class PersonasScreen(BaseAppScreen):
         refresh_revision: bool = False,
     ) -> CharacterConversationLinkOutcome:
         """Consume one validated deep link only after exact authority revalidation."""
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
 
         link = self._pending_character_conversation_link
         if link is None:
@@ -1805,12 +1806,15 @@ class PersonasScreen(BaseAppScreen):
             db = self._character_db()
             # task-32804.12: these reads ran inline while siblings below already
             # thread the same db -- hop them off the loop too.
-            authority_id = await asyncio.to_thread(db.get_local_authority_id)
+            authority_id = await asyncio.to_thread(
+                run_finite_local_worker, db.get_local_authority_id
+            )
             if authority_id != link.character.data_authority_id:
                 self._notify("The active Data Profile changed.", "warning")
                 self._show_character_link_recovery("The active Data Profile changed.")
                 return CharacterConversationLinkOutcome.REJECTED
             card = await asyncio.to_thread(
+                run_finite_local_worker,
                 db.get_character_card_by_id, link.character.character_id
             )
             if not card:
@@ -1824,11 +1828,13 @@ class PersonasScreen(BaseAppScreen):
                     link = dataclasses.replace(
                         link,
                         data_revision=await asyncio.to_thread(
+                            run_finite_local_worker,
                             db.get_character_conversation_search_revision
                         ),
                     )
                     self._pending_character_conversation_link = link
                 problem = await asyncio.to_thread(
+                    run_finite_local_worker,
                     self.conversations.exact_link_problem, link
                 )
                 if problem is not None:
@@ -2455,6 +2461,7 @@ class PersonasScreen(BaseAppScreen):
         runtime_source: str,
     ) -> tuple[CharacterRef, str | None, object | None]:
         """Resolve exact local/server authority without guessing identity."""
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
 
         if not self._character_tts_request_is_current(
             request_generation,
@@ -2468,7 +2475,9 @@ class PersonasScreen(BaseAppScreen):
             if not callable(get_local_authority_id):
                 raise _CharacterTTSAuthorityUnavailable
             try:
-                authority_id = await asyncio.to_thread(get_local_authority_id)
+                authority_id = await asyncio.to_thread(
+                    run_finite_local_worker, get_local_authority_id
+                )
                 character_ref = CharacterRef(
                     source="local",
                     authority_id=authority_id,
@@ -2586,6 +2595,7 @@ class PersonasScreen(BaseAppScreen):
         snapshot: _CharacterTTSControlSnapshot,
     ) -> bool:
         """Revalidate exact authority before publishing or using a snapshot."""
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
 
         if not self._character_tts_snapshot_context_is_current(snapshot):
             return False
@@ -2596,7 +2606,7 @@ class PersonasScreen(BaseAppScreen):
         if not callable(get_local_authority_id):
             return False
         try:
-            authority_id = await asyncio.to_thread(get_local_authority_id)
+            authority_id = await asyncio.to_thread(run_finite_local_worker, get_local_authority_id)
         except asyncio.CancelledError:
             raise
         except Exception:
@@ -3561,6 +3571,7 @@ class PersonasScreen(BaseAppScreen):
             with no total, a full page may hide more (its list says ``100+``;
             the cap exists on dev).
         """
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
         query = fence.query.strip()
         needle = query.lower()
         if kind == "character" and fence.runtime_source == "server":
@@ -3581,6 +3592,7 @@ class PersonasScreen(BaseAppScreen):
             if db is None:
                 raise RuntimeError("No character database.")
             count = await asyncio.to_thread(
+                run_finite_local_worker,
                 db.count_character_cards, search_term=quote_fts5_prefix(query)
             )
             return count, False
@@ -3606,7 +3618,9 @@ class PersonasScreen(BaseAppScreen):
             manager = self._lore_manager()
             if manager is None:
                 raise RuntimeError("No lore database.")
-            books = await asyncio.to_thread(manager.list_world_books, True)
+            books = await asyncio.to_thread(
+                run_finite_local_worker, manager.list_world_books, True
+            )
             names = [book.get("name", "") for book in books]
         return sum(1 for name in names if needle in str(name).lower()), False
 
@@ -3626,6 +3640,7 @@ class PersonasScreen(BaseAppScreen):
 
     async def _list_window(self, request: frame_state.ListWindowRequest) -> None:
         """One window run: fetch until the request is met, fence, apply once."""
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
         fence = request.fence
         if fence.mode == "dictionaries":
             await self._append_dictionary_window(request)
@@ -3655,6 +3670,7 @@ class PersonasScreen(BaseAppScreen):
         try:
             if request.replace and self._count_cache_key != cache_key:
                 total = await asyncio.to_thread(
+                    run_finite_local_worker,
                     count_character_page, db, search_term=search, tag=fence.tag
                 )
             else:
@@ -3663,11 +3679,13 @@ class PersonasScreen(BaseAppScreen):
                 # The title's "of M" (spec 1.5.1); counted once, then cached
                 # until a write or a source change.
                 self._character_unfiltered_total = await asyncio.to_thread(
+                    run_finite_local_worker,
                     count_character_page, db
                 )
             offset = request.offset
             while True:
                 window = await asyncio.to_thread(
+                    run_finite_local_worker,
                     get_character_page_for_ui,
                     db,
                     limit=PERSONAS_LIBRARY_PAGE_SIZE,
@@ -4186,13 +4204,14 @@ class PersonasScreen(BaseAppScreen):
 
     async def _tag_filter_worker(self) -> None:
         """List tags off-thread, prompt for one, and apply the pick."""
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
         try:
             if self.state.runtime_source == "server":
                 return
             db = self._character_db()
             if db is None:
                 return
-            tags = await asyncio.to_thread(list_character_tags, db)
+            tags = await asyncio.to_thread(run_finite_local_worker, list_character_tags, db)
             picked = await self.app.push_screen_wait(
                 TagFilterPicker(tags, self.state.tag_filter)
             )
@@ -4530,6 +4549,7 @@ class PersonasScreen(BaseAppScreen):
 
     async def _render_lore_rows(self, query: str = "") -> None:
         """Fetch and render lore/world-book rows; degrade to recovery copy on failure."""
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
         expected_mode = "lore"
         expected_query = query.strip()
         if not self._library_render_snapshot_is_current(
@@ -4550,6 +4570,7 @@ class PersonasScreen(BaseAppScreen):
         else:
             try:
                 records = await asyncio.to_thread(
+                    run_finite_local_worker,
                     self._list_world_books_with_counts, manager
                 )
             except Exception:
@@ -5758,6 +5779,7 @@ class PersonasScreen(BaseAppScreen):
         *,
         raise_on_mount_failure: bool = False,
     ) -> None:
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
         self._bump_import_intent()
         self._advance_persona_buddy_session()
         """Load one lore/world book into the center detail; inspector shows the selection."""
@@ -5769,6 +5791,7 @@ class PersonasScreen(BaseAppScreen):
             return
         try:
             record, entries = await asyncio.to_thread(
+                run_finite_local_worker,
                 self._load_lore_book_and_entries, manager, int(entity_id)
             )
         except Exception as exc:
@@ -5813,6 +5836,7 @@ class PersonasScreen(BaseAppScreen):
 
     async def _refresh_lore_attachments(self) -> None:
         """Reload the Attachments tab for the selected lore book."""
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
         entity_id = self.state.selected_entity_id
         if self.state.selected_entity_kind != "lore" or not entity_id:
             return
@@ -5821,6 +5845,7 @@ class PersonasScreen(BaseAppScreen):
             return
         try:
             rows = await asyncio.to_thread(
+                run_finite_local_worker,
                 manager.get_conversations_for_world_book, int(entity_id)
             )
         except Exception as exc:
@@ -6125,6 +6150,7 @@ class PersonasScreen(BaseAppScreen):
         self.run_worker(self._dictionary_attach_worker(), group="personas-io")
 
     async def _dictionary_attach_worker(self) -> None:
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
         try:
             entity_id = self.state.selected_entity_id
             service = self._dictionary_scope_service()
@@ -6132,7 +6158,9 @@ class PersonasScreen(BaseAppScreen):
                 return
             detail = self.query_one(PersonasDictionaryDetailWidget)
             try:
-                convs = await asyncio.to_thread(self._list_attachable_conversations)
+                convs = await asyncio.to_thread(
+                    run_finite_local_worker, self._list_attachable_conversations
+                )
             except Exception as exc:
                 logger.opt(exception=True).warning(
                     "Could not load conversations for the attach picker."
@@ -6244,6 +6272,7 @@ class PersonasScreen(BaseAppScreen):
 
     async def _refresh_character_worldbooks(self) -> None:
         """Re-feed the character world-books panel (best-effort)."""
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
         if self.state.runtime_source == "server":
             return
         entity_id = self.state.selected_entity_id
@@ -6254,6 +6283,7 @@ class PersonasScreen(BaseAppScreen):
             return
         try:
             rows = await asyncio.to_thread(
+                run_finite_local_worker,
                 manager.get_world_books_for_character, int(entity_id)
             )
         except Exception:
@@ -6289,6 +6319,7 @@ class PersonasScreen(BaseAppScreen):
         self.run_worker(self._character_dictionary_attach_worker(), group="personas-io")
 
     async def _character_dictionary_attach_worker(self) -> None:
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
         try:
             if not self._local_character_actions_allowed():
                 return
@@ -6299,6 +6330,7 @@ class PersonasScreen(BaseAppScreen):
             char_id = int(entity_id)
             try:
                 dicts = await asyncio.to_thread(
+                    run_finite_local_worker,
                     self._list_attachable_dictionaries, char_id
                 )
             except Exception:
@@ -6361,6 +6393,7 @@ class PersonasScreen(BaseAppScreen):
 
     async def _sync_character_editor_dictionaries(self, character_id: int) -> None:
         """Keep the editor's base coherent after an out-of-band attach/detach."""
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
         if not self._local_character_actions_allowed():
             return
         db = getattr(self.app_instance, "chachanotes_db", None)
@@ -6368,6 +6401,7 @@ class PersonasScreen(BaseAppScreen):
             return
         try:
             record = await asyncio.to_thread(
+                run_finite_local_worker,
                 db.get_character_card_by_id, int(character_id)
             )
         except Exception:
@@ -6440,6 +6474,7 @@ class PersonasScreen(BaseAppScreen):
         self.run_worker(self._character_worldbook_attach_worker(), group="personas-io")
 
     async def _character_worldbook_attach_worker(self) -> None:
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
         try:
             if not self._local_character_actions_allowed():
                 return
@@ -6450,6 +6485,7 @@ class PersonasScreen(BaseAppScreen):
             char_id = int(entity_id)
             try:
                 books = await asyncio.to_thread(
+                    run_finite_local_worker,
                     self._list_attachable_world_books, char_id
                 )
             except Exception:
@@ -6471,6 +6507,7 @@ class PersonasScreen(BaseAppScreen):
                 return
             try:
                 await asyncio.to_thread(
+                    run_finite_local_worker,
                     manager.attach_world_book_to_character, int(picked), char_id
                 )
             except ConflictError:
@@ -6512,6 +6549,7 @@ class PersonasScreen(BaseAppScreen):
 
     async def _sync_character_editor_worldbooks(self, character_id: int) -> None:
         """Keep the editor's base coherent after an out-of-band attach/detach."""
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
         if not self._local_character_actions_allowed():
             return
         db = getattr(self.app_instance, "chachanotes_db", None)
@@ -6519,6 +6557,7 @@ class PersonasScreen(BaseAppScreen):
             return
         try:
             record = await asyncio.to_thread(
+                run_finite_local_worker,
                 db.get_character_card_by_id, int(character_id)
             )
         except Exception:
@@ -6543,6 +6582,7 @@ class PersonasScreen(BaseAppScreen):
     async def _handle_character_worldbook_detach(
         self, message: CharacterWorldBookDetachRequested
     ) -> None:
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
         message.stop()
         if not self._local_character_actions_allowed():
             return
@@ -6555,6 +6595,7 @@ class PersonasScreen(BaseAppScreen):
         char_id = int(entity_id)
         try:
             await asyncio.to_thread(
+                run_finite_local_worker,
                 manager.detach_world_book_from_character, char_id, str(message.name)
             )
         except ConflictError:
@@ -6804,6 +6845,7 @@ class PersonasScreen(BaseAppScreen):
             surfaced via ``detail.set_status``), so callers know not to
             clobber that status with a blanket "".
         """
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
         entity_id = self.state.selected_entity_id
         manager = self._lore_manager()
         if (
@@ -6815,6 +6857,7 @@ class PersonasScreen(BaseAppScreen):
         detail = self.query_one(PersonasLoreDetailWidget)
         try:
             entries = await asyncio.to_thread(
+                run_finite_local_worker,
                 manager.get_world_book_entries, int(entity_id)
             )
         except Exception as exc:
@@ -6989,6 +7032,7 @@ class PersonasScreen(BaseAppScreen):
 
     async def _lore_export_worker(self) -> None:
         """Save the selected world book to a user-chosen JSON path."""
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
         from ...Widgets.enhanced_file_picker import EnhancedFileSave, Filters
 
         try:
@@ -6998,6 +7042,7 @@ class PersonasScreen(BaseAppScreen):
                 return
             try:
                 data = await asyncio.to_thread(
+                    run_finite_local_worker,
                     manager.export_world_book, int(entity_id)
                 )
             except Exception as exc:
@@ -7065,6 +7110,7 @@ class PersonasScreen(BaseAppScreen):
 
     @on(LoreBookEnableToggled)
     async def _handle_lore_enable_toggled(self, message: LoreBookEnableToggled) -> None:
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
         message.stop()
         if (
             self.state.selected_entity_kind != "lore"
@@ -7078,6 +7124,7 @@ class PersonasScreen(BaseAppScreen):
         detail = self.query_one(PersonasLoreDetailWidget)
         try:
             await asyncio.to_thread(
+                run_finite_local_worker,
                 manager.update_world_book, int(entity_id), enabled=message.enabled
             )
         except Exception as exc:
@@ -7093,7 +7140,9 @@ class PersonasScreen(BaseAppScreen):
         # subsequent "Save settings" in the same selection doesn't send a stale
         # expected_version and hit a spurious ConflictError.
         try:
-            record = await asyncio.to_thread(manager.get_world_book, int(entity_id))
+            record = await asyncio.to_thread(
+                run_finite_local_worker, manager.get_world_book, int(entity_id)
+            )
         except Exception:
             logger.opt(exception=True).warning(
                 f"Could not reload lore book {entity_id} after toggle."
@@ -7124,13 +7173,16 @@ class PersonasScreen(BaseAppScreen):
         self.run_worker(self._lore_attach_worker(), group="personas-io")
 
     async def _lore_attach_worker(self) -> None:
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
         try:
             entity_id = self.state.selected_entity_id
             manager = self._lore_manager()
             if manager is None or not entity_id:
                 return
             try:
-                convs = await asyncio.to_thread(self._list_attachable_conversations)
+                convs = await asyncio.to_thread(
+                    run_finite_local_worker, self._list_attachable_conversations
+                )
             except Exception as exc:
                 logger.opt(exception=True).warning(
                     "Could not list conversations for attach."
@@ -7148,6 +7200,7 @@ class PersonasScreen(BaseAppScreen):
                 return
             try:
                 await asyncio.to_thread(
+                    run_finite_local_worker,
                     manager.associate_world_book_with_conversation,
                     str(picked),
                     int(entity_id),
@@ -7163,6 +7216,7 @@ class PersonasScreen(BaseAppScreen):
 
     @on(LoreDetachRequested)
     async def _handle_lore_detach(self, message: LoreDetachRequested) -> None:
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
         message.stop()
         entity_id = self.state.selected_entity_id
         if self.state.selected_entity_kind != "lore" or not entity_id:
@@ -7172,6 +7226,7 @@ class PersonasScreen(BaseAppScreen):
             return
         try:
             await asyncio.to_thread(
+                run_finite_local_worker,
                 manager.disassociate_world_book_from_conversation,
                 str(message.conversation_id),
                 int(entity_id),
@@ -8034,6 +8089,7 @@ class PersonasScreen(BaseAppScreen):
 
     async def _begin_create_actor_pack(self) -> None:
         """Open the canonical editor in one local pack-ready creation mode."""
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
 
         if self.state.active_mode == "characters":
             if not self._local_character_actions_allowed():
@@ -8052,6 +8108,7 @@ class PersonasScreen(BaseAppScreen):
             self._notify("No eligible local portrait Character.", "warning")
             return
         outcome = await _drain_to_thread(
+            run_finite_local_worker,
             list_cards,
             limit=256,
             offset=0,
@@ -8070,6 +8127,7 @@ class PersonasScreen(BaseAppScreen):
             self._notify("Portrait Characters are unavailable.", "error")
             return
         eligibility = await _drain_to_thread(
+            run_finite_local_worker,
             self._eligible_actor_pack_portraits,
             outcome.value,
             task_name="personas-actor-pack-portrait-validation",
@@ -8486,6 +8544,7 @@ class PersonasScreen(BaseAppScreen):
         the same helper Save-as-new-character already calls) rather than a
         new duplication engine.
         """
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
         if not self._local_character_actions_allowed():
             return
         entity_id = self.state.selected_entity_id
@@ -8494,6 +8553,7 @@ class PersonasScreen(BaseAppScreen):
             return
         try:
             source = await asyncio.to_thread(
+                run_finite_local_worker,
                 ccp_character_handler.fetch_character_by_id, self._character_db(), entity_id
             )
         except Exception as exc:
@@ -8538,6 +8598,7 @@ class PersonasScreen(BaseAppScreen):
             if not self._local_character_actions_allowed():
                 return
             new_id = await asyncio.to_thread(
+                run_finite_local_worker,
                 ccp_character_handler.create_character, self._character_db(), payload
             )
         except ConflictError:
@@ -8649,6 +8710,7 @@ class PersonasScreen(BaseAppScreen):
         return f"{base} {suffix}"
 
     async def _begin_create_lore(self) -> None:
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
         manager = self._lore_manager()
         if manager is None:
             self._notify(
@@ -8660,7 +8722,9 @@ class PersonasScreen(BaseAppScreen):
             return
         name = self._unique_lore_name("Untitled world book")
         try:
-            book_id = await asyncio.to_thread(manager.create_world_book, name)
+            book_id = await asyncio.to_thread(
+                run_finite_local_worker, manager.create_world_book, name
+            )
         except ConflictError:
             self._notify("A lore book with that name already exists.", "error")
             return
@@ -8680,6 +8744,7 @@ class PersonasScreen(BaseAppScreen):
             pass
 
     async def _duplicate_selected_lore(self) -> None:
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
         manager = self._lore_manager()
         entity_id = self.state.selected_entity_id
         if (
@@ -8690,7 +8755,9 @@ class PersonasScreen(BaseAppScreen):
             self._notify("Select a lore book to duplicate.", "warning")
             return
         try:
-            source = await asyncio.to_thread(manager.export_world_book, int(entity_id))
+            source = await asyncio.to_thread(
+                run_finite_local_worker, manager.export_world_book, int(entity_id)
+            )
         except Exception as exc:
             logger.opt(exception=True).warning(
                 f"Could not load lore book {entity_id} to duplicate."
@@ -8706,6 +8773,7 @@ class PersonasScreen(BaseAppScreen):
             suffix += 1
         try:
             new_id = await asyncio.to_thread(
+                run_finite_local_worker,
                 manager.import_world_book, source, name_override=name
             )
         except ConflictError:
@@ -8777,6 +8845,7 @@ class PersonasScreen(BaseAppScreen):
         on. An open book's detail switch and tracked version follow, as
         ``_handle_lore_enable_toggled`` does for the switch itself.
         """
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
         manager = self._lore_manager()
         if manager is None:
             return
@@ -8789,6 +8858,7 @@ class PersonasScreen(BaseAppScreen):
         target = not bool(record.get("enabled", True))
         try:
             await asyncio.to_thread(
+                run_finite_local_worker,
                 manager.update_world_book, int(entity_id), enabled=target
             )
         except Exception as exc:
@@ -8807,7 +8877,9 @@ class PersonasScreen(BaseAppScreen):
         ) == str(entity_id)
         if is_selected:
             try:
-                fresh = await asyncio.to_thread(manager.get_world_book, int(entity_id))
+                fresh = await asyncio.to_thread(
+                    run_finite_local_worker, manager.get_world_book, int(entity_id)
+                )
             except Exception:
                 logger.opt(exception=True).warning(
                     f"Could not reload lore book {entity_id} after toggle."
@@ -11355,6 +11427,7 @@ class PersonasScreen(BaseAppScreen):
         oversized-Pixels cropping those helpers already solve. Clears the box
         for selections with no embedded portrait.
         """
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
         try:
             inspector = self.query_one(PersonasInspectorPane)
         except QueryError:
@@ -11376,6 +11449,7 @@ class PersonasScreen(BaseAppScreen):
             return
         try:
             record = await asyncio.to_thread(
+                run_finite_local_worker,
                 db.get_character_card_by_id, int(selected_id_raw)
             )
         except Exception:
@@ -12851,6 +12925,7 @@ class PersonasScreen(BaseAppScreen):
             character_id: The character's row id.
             state: One of ``EXPRESSION_IMAGE_STATES``.
         """
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
         try:
             editor = self.query_one(PersonasCharacterEditorWidget)
         except QueryError:
@@ -12862,6 +12937,7 @@ class PersonasScreen(BaseAppScreen):
         token = self._character_editor_generation
         try:
             data = await asyncio.to_thread(
+                run_finite_local_worker,
                 db.get_character_expression_image, character_id, state
             )
         except Exception:
@@ -12973,6 +13049,7 @@ class PersonasScreen(BaseAppScreen):
         render (the P3d-1 render-race). Every write here shares a single fresh
         token before the (single) re-render pass.
         """
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
         from ...Character_Chat.expression_set_io import (
             apply_expression_images_to_db,
             ExpressionSetApplyResult,
@@ -13003,6 +13080,7 @@ class PersonasScreen(BaseAppScreen):
         # three -> DB (immediate), off-thread
         if db is not None:
             db_applied, db_skipped = await asyncio.to_thread(
+                run_finite_local_worker,
                 apply_expression_images_to_db, db, character_id, images
             )
             applied.extend(db_applied)
@@ -13028,6 +13106,7 @@ class PersonasScreen(BaseAppScreen):
             overstated its count even though the user already saw this
             method's own error notify.
         """
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
         if not self._local_character_actions_allowed():
             return False
         db = getattr(self.app_instance, "chachanotes_db", None)
@@ -13036,6 +13115,7 @@ class PersonasScreen(BaseAppScreen):
             return False
         try:
             await asyncio.to_thread(
+                run_finite_local_worker,
                 db.set_character_expression_image, character_id, state, image, mime
             )
         except Exception as exc:
@@ -13052,6 +13132,7 @@ class PersonasScreen(BaseAppScreen):
 
     async def _clear_expression_slot(self, character_id: int, state: str) -> None:
         """Soft-delete an expression-state image and clear its slot's thumbnail."""
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
         if not self._local_character_actions_allowed():
             return
         db = getattr(self.app_instance, "chachanotes_db", None)
@@ -13060,6 +13141,7 @@ class PersonasScreen(BaseAppScreen):
             return
         try:
             await asyncio.to_thread(
+                run_finite_local_worker,
                 db.delete_character_expression_image, character_id, state
             )
         except Exception as exc:
@@ -13704,6 +13786,7 @@ class PersonasScreen(BaseAppScreen):
         (mirrors ``_render_character_expression_slot``'s own read) -
         stopping at the first hit.
         """
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
         if not self._local_character_actions_allowed():
             return True
         if editor.has_avatar_image():
@@ -13714,6 +13797,7 @@ class PersonasScreen(BaseAppScreen):
         for state in EXPRESSION_IMAGE_STATES:
             try:
                 data = await asyncio.to_thread(
+                    run_finite_local_worker,
                     db.get_character_expression_image, character_id, state
                 )
             except Exception:
@@ -13987,6 +14071,7 @@ class PersonasScreen(BaseAppScreen):
             The written file's path, or ``None`` when there is nothing to
             export (already surfaced via ``_notify``).
         """
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
         if not self._local_character_actions_allowed():
             return None
         from ...Character_Chat.expression_set_io import build_expression_set_zip
@@ -14003,6 +14088,7 @@ class PersonasScreen(BaseAppScreen):
         if db is not None:
             for state in EXPRESSION_IMAGE_STATES:
                 data = await asyncio.to_thread(
+                    run_finite_local_worker,
                     db.get_character_expression_image, character_id, state
                 )
                 if data:
@@ -14576,6 +14662,7 @@ class PersonasScreen(BaseAppScreen):
             intent: ``_import_intent_now()`` when its picker opened; None
                 means now (a caller with no picker).
         """
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
         if intent is None:
             intent = self._import_intent_now()
         if not self._local_character_actions_allowed():
@@ -14592,6 +14679,7 @@ class PersonasScreen(BaseAppScreen):
                 )
             source_bytes = await asyncio.to_thread(source.read_bytes)
             inspection = await asyncio.to_thread(
+                run_finite_local_worker,
                 ccp_character_handler.inspect_character_card_tts_attachment,
                 source_bytes,
             )
@@ -14641,6 +14729,7 @@ class PersonasScreen(BaseAppScreen):
 
         try:
             outcome = await asyncio.to_thread(
+                run_finite_local_worker,
                 ccp_character_handler.import_character_card_with_outcome,
                 self._character_db(),
                 source_bytes,
@@ -14689,6 +14778,7 @@ class PersonasScreen(BaseAppScreen):
         loaded = None
         try:
             loaded = await asyncio.to_thread(
+                run_finite_local_worker,
                 ccp_character_handler.fetch_character_by_id, self._character_db(), imported_id
             )
         except Exception as error:
@@ -14744,11 +14834,12 @@ class PersonasScreen(BaseAppScreen):
         self,
         character_id: int,
     ) -> CharacterRef:
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
         db = self._character_db()
         get_authority = getattr(db, "get_local_authority_id", None)
         if not callable(get_authority):
             raise RuntimeError("local_authority_unavailable")
-        authority_id = await asyncio.to_thread(get_authority)
+        authority_id = await asyncio.to_thread(run_finite_local_worker, get_authority)
         return CharacterRef(
             source="local",
             authority_id=authority_id,
@@ -14868,10 +14959,12 @@ class PersonasScreen(BaseAppScreen):
     async def _imported_lorebook_note(self, character_id: str) -> str:
         """Return a " Lorebook 'X' attached (N entries)." suffix, or "" when
         the just-imported character has no embedded world book (task-429)."""
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
         if not self._local_character_actions_allowed():
             return ""
         try:
             record = await asyncio.to_thread(
+                run_finite_local_worker,
                 ccp_character_handler.fetch_character_by_id, self._character_db(), character_id
             )
         except Exception:
@@ -14896,6 +14989,7 @@ class PersonasScreen(BaseAppScreen):
             intent: ``_import_intent_now()`` when its picker opened; None
                 means now (a caller with no picker).
         """
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
         if intent is None:
             intent = self._import_intent_now()
         manager = self._lore_manager()
@@ -14950,6 +15044,7 @@ class PersonasScreen(BaseAppScreen):
         name = self._unique_lore_name(base)
         try:
             new_id = await asyncio.to_thread(
+                run_finite_local_worker,
                 manager.import_world_book, data, name_override=name
             )
         except ConflictError:
@@ -15126,6 +15221,7 @@ class PersonasScreen(BaseAppScreen):
         self, marks: tuple[tuple[str, str, str], ...]
     ) -> None:
         """Export each marked character/persona as its own JSON file (F-040)."""
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
         from ...Widgets.enhanced_file_picker import EnhancedSelectDirectory
 
         try:
@@ -15168,6 +15264,7 @@ class PersonasScreen(BaseAppScreen):
                         # The TTS-include checkbox is a per-selection export
                         # decision; bulk export writes plain cards.
                         await asyncio.to_thread(
+                            run_finite_local_worker,
                             self._export_character_json_sync,
                             int(str(entity_id)),
                             target_path,
@@ -15280,6 +15377,7 @@ class PersonasScreen(BaseAppScreen):
 
     async def _export_selected_character(self, target_path: str, *, fmt: str) -> None:
         """Export the current selection to ``target_path`` as JSON or PNG."""
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
         kind = self.state.selected_entity_kind
         entity_id = self.state.selected_entity_id
         if kind == "character" and not self._local_character_actions_allowed():
@@ -15303,6 +15401,7 @@ class PersonasScreen(BaseAppScreen):
                         return
                 if fmt == "png":
                     await asyncio.to_thread(
+                        run_finite_local_worker,
                         self._export_character_png_sync,
                         character_id,
                         target_path,
@@ -15310,6 +15409,7 @@ class PersonasScreen(BaseAppScreen):
                     )
                 else:
                     await asyncio.to_thread(
+                        run_finite_local_worker,
                         self._export_character_json_sync,
                         character_id,
                         target_path,
@@ -15560,16 +15660,19 @@ class PersonasScreen(BaseAppScreen):
 
     async def _delete_marked_backend(self, kind: str, entity_id: str) -> None:
         """One marked item's backend delete, no UI churn; raises on failure."""
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
         if kind == "character":
             # Per-item fetch: the handler's loaded record only covers the
             # current selection, and the sparse list rows carry no version.
             record = await asyncio.to_thread(
+                run_finite_local_worker,
                 ccp_character_handler.fetch_character_by_id, self._character_db(), entity_id
             )
             if not record:
                 raise ValueError(f"character {entity_id} not found")
             version = int(record.get("version") or 1)
             ok = await asyncio.to_thread(
+                run_finite_local_worker,
                 ccp_character_handler.delete_character, self._character_db(), entity_id, version
             )
             if not ok:
@@ -15625,6 +15728,7 @@ class PersonasScreen(BaseAppScreen):
         )
         raw_version = (record or {}).get("version")
         ok = await asyncio.to_thread(
+            run_finite_local_worker,
             manager.delete_world_book,
             int(entity_id),
             expected_version=int(raw_version) if raw_version is not None else None,
@@ -15740,6 +15844,7 @@ class PersonasScreen(BaseAppScreen):
         self, kind: str, entity_id: str, version: int | None
     ) -> None:
         """Perform the confirmed delete, then clean up selection-coupled state."""
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
         conflict_copy = (
             "Delete failed: the {noun} changed since it was loaded. "
             "Reselect and try again."
@@ -15750,6 +15855,7 @@ class PersonasScreen(BaseAppScreen):
             try:
                 # Sync DB call; same threading choice as import/export.
                 ok = await asyncio.to_thread(
+                    run_finite_local_worker,
                     ccp_character_handler.delete_character,
                     self._character_db(),
                     entity_id,
@@ -15820,6 +15926,7 @@ class PersonasScreen(BaseAppScreen):
                 return
             try:
                 ok = await asyncio.to_thread(
+                    run_finite_local_worker,
                     manager.delete_world_book, int(entity_id), expected_version=version
                 )
             except ConflictError:
@@ -16062,6 +16169,7 @@ class PersonasScreen(BaseAppScreen):
         submitted_snapshot: tuple | None = None,
     ) -> None:
         """Persist via the legacy module-level helpers off the UI thread."""
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
         if not self._local_character_actions_allowed():
             self._character_save_inflight = False
             return
@@ -16091,6 +16199,7 @@ class PersonasScreen(BaseAppScreen):
             return str(selected_id)
 
         outcome = await _drain_to_thread(
+            run_finite_local_worker,
             persist_character, task_name="personas-character-save-persist"
         )
         try:
@@ -16172,6 +16281,7 @@ class PersonasScreen(BaseAppScreen):
         submitted_snapshot: tuple | None = None,
         submitted_attachment_snapshot: tuple | None = None,
     ) -> None:
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
         reconciliation_authority = authority
 
         def is_current() -> bool:
@@ -16208,6 +16318,7 @@ class PersonasScreen(BaseAppScreen):
         # reconciliation.
         try:
             saved_record = await asyncio.to_thread(
+                run_finite_local_worker,
                 ccp_character_handler.fetch_character_by_id, self._character_db(), saved_id
             )
         except Exception:

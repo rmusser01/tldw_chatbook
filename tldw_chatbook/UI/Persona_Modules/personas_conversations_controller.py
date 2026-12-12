@@ -303,12 +303,14 @@ class PersonasConversationsController:
         return attempt
 
     def _schedule_conversation_page(self, *, initial: bool, attempt: object) -> None:
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
         character_id = self._list_character_id
         if character_id is None or self._conversation_list_attempt is not attempt:
             return
         cursor = self._next_conversation_cursor
         self.screen.run_worker(
             partial(
+                run_finite_local_worker,
                 self._load_conversations_sync,
                 character_id,
                 cursor,
@@ -551,6 +553,7 @@ class PersonasConversationsController:
         page_cursor: CharacterConversationCursor | None = None,
     ) -> None:
         """Validate, present, and then commit one still-owned page."""
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
         from ...Chat.console_conversation_activation import (
             CharacterConversationActivationRequest,
         )
@@ -560,7 +563,9 @@ class PersonasConversationsController:
 
         link = getattr(self.screen, "_pending_character_conversation_link", None)
         if link is not None and link.conversation_id is not None:
-            problem = await asyncio.to_thread(self.exact_link_problem, link)
+            problem = await asyncio.to_thread(
+                run_finite_local_worker, self.exact_link_problem, link
+            )
             if not self._owns_conversation_page(character_id, cursor, attempt):
                 return
             if problem is not None:
@@ -740,7 +745,9 @@ class PersonasConversationsController:
         if not self._owns_conversation_page(character_id, cursor, attempt):
             return
         if link is not None and link.conversation_id is not None:
-            problem = await asyncio.to_thread(self.exact_link_problem, link)
+            problem = await asyncio.to_thread(
+                run_finite_local_worker, self.exact_link_problem, link
+            )
             if not self._owns_conversation_page(character_id, cursor, attempt):
                 return
             if problem is not None:
@@ -873,8 +880,10 @@ class PersonasConversationsController:
             character_name: Historical speaker label used while shaping messages.
             preview_attempt: Exact ownership token for this preview load.
         """
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
         self.screen.run_worker(
             partial(
+                run_finite_local_worker,
                 self._load_conversation_messages_sync,
                 conversation_id,
                 character_name,
