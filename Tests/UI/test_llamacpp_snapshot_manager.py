@@ -319,7 +319,10 @@ async def test_busy_unknown_counts_and_unknown_operation_recovery(snapshot_ui):
         h.unknown = True
         await h.service.refresh()
         manager.query_one("#snapshot-save", Button).press()
-        await settle_ui(pilot, h.service)
+        async with asyncio.timeout(10):
+            while h.service.view().status != "outcome_unknown":
+                await pilot.pause(0.01)
+        await pilot.pause()
         assert h.service.view().status == "outcome_unknown"
         assert manager.query_one("#snapshot-save", Button).disabled
         assert "Stop the server" in str(
@@ -415,13 +418,21 @@ async def test_launcher_refresh_does_not_advance_dirty_preference_baseline(snaps
         await pilot.pause()
         manager = h.app.screen.query_one(LlamaCppSnapshotManager)
         manager.query_one(Collapsible).collapsed = False
+        async with asyncio.timeout(10):
+            while manager.query_one("#snapshot-keep", Input).value != "10":
+                await pilot.pause(0.01)
         manager.query_one("#snapshot-keep", Input).value = "20"
         newer = preferences.SnapshotPreferences(enabled=True, keep_count=12)
         await asyncio.to_thread(preferences.save_snapshot_preferences, newer)
         manager.request_refresh()
-        await pilot.pause(0.2)
+        async with asyncio.timeout(10):
+            while manager._effective_keep != newer.keep_count:
+                await pilot.pause(0.01)
         manager.query_one("#snapshot-apply", Button).press()
-        await pilot.pause(0.2)
+        result = manager.query_one("#snapshot-preferences-result")
+        async with asyncio.timeout(10):
+            while "Reload" not in str(result.render()):
+                await pilot.pause(0.01)
         assert preferences.load_snapshot_preferences() == newer
         assert "Reload" in str(
             manager.query_one("#snapshot-preferences-result").render()
@@ -695,6 +706,7 @@ async def test_details_observation_is_absolute_and_elapsed_timer_does_not_refres
         await pilot.pause()
         manager = h.app.screen.query_one(module.LlamaCppSnapshotManager)
         manager.query_one("#snapshot-details-panel", Collapsible).collapsed = False
+        await h.service.refresh()
         h.hold.clear()
         h.service.start_save(0)
         try:
