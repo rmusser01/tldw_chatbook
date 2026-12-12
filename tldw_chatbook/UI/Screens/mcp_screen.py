@@ -159,7 +159,14 @@ class MCPScreen(BaseAppScreen):
         return legacy if isinstance(legacy, dict) else None
 
     def apply_navigation_context(self, context: Mapping[str, object]) -> None:
-        """Accept one bounded Settings deep-link into an exact profile."""
+        """Open permission review or accept a validated Settings profile link."""
+        if context == {"mode": "permissions"}:
+            # Open the existing selection. Never infer or bind a profile.
+            if self.workbench is None:
+                self.state_data["mcp_hub_view_state"] = {"mode": "permissions"}
+            else:
+                self._activate_mode("permissions")
+            return
         allowed = {
             "mode",
             "tool_policy_profile_id",

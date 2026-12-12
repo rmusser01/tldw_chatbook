@@ -196,6 +196,8 @@ class BuddyConversationModal(SafeModalDismissMixin, ModalScreen[None]):
                 round_id=approval.get("round_id"),
                 phase=approval.get("phase", "approval"),
                 summary=approval.get("summary"),
+                view=approval.get("view"),
+                presentation_state=approval.get("presentation_state"),
             )
         else:
             card.display = False

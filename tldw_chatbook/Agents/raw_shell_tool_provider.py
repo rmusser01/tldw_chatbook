@@ -323,7 +323,14 @@ class RawShellToolProvider:
             return None
         if state != "ask" or session_granted:
             return None
+        from tldw_chatbook.Chat.approval_presentation import ApprovalAuthority
+
         return MCPPendingCall(
+            requires_individual_review=True,
+            presentation_authority=ApprovalAuthority(
+                "raw_shell", None, "This chat", RAW_SHELL_SERVER_LABEL,
+                "console_chat", "call", "Disarm",
+            ),
             llm_name=RAW_SHELL_TOOL_NAME,
             server_key=RAW_SHELL_SERVER_KEY,
             tool_name=RAW_SHELL_TOOL_NAME,

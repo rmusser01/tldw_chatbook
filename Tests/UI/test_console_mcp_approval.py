@@ -966,9 +966,15 @@ async def test_changed_ordinary_one_row_reuses_only_noncommitting_widgets():
         )
         assert "Writing the new target" in _text(context)
 
-        app.query_one(".approval-row-fast-approve", Button).press()
+        # This replacement request explicitly excludes approval once.
+        once = app.query_one(".approval-row-fast-approve", Button)
+        assert once.disabled
+        once.press()
         await pilot.pause()
-        assert app.decided == [{"mcp__srv_b__write": "approve_once"}]
+        assert not app.decided
+        app.query_one(".approval-row-fast-deny", Button).press()
+        await pilot.pause()
+        assert app.decided == [{"mcp__srv_b__write": "deny"}]
         assert app.decided_round_ids == ["round-reuse-new"]
 
 

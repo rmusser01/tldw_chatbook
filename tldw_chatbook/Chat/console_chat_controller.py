@@ -2986,7 +2986,14 @@ def _build_approval_payload(
     and is filled by the advisory summarizer -- payload-carried so any
     remount re-renders it rather than depending on a live patch surviving.
     """
+    from tldw_chatbook.Chat.approval_presentation import capture_approval_view
+
+    view = capture_approval_view(
+        pending, round_id=round_id, session_id=session_id, run_id=run_id, revision=1
+    )
     return {
+        "view": view,
+        "presentation_state": {},
         "round_id": round_id,
         "session_id": session_id,
         "run_id": run_id,
@@ -3441,8 +3448,13 @@ def build_tool_review_hook(
                 # exactly as undecided-but-not-needed-this-turn MCP calls
                 # already work (see this function's own docstring).
                 continue
+            from tldw_chatbook.Chat.approval_presentation import profile_authority
+
             builtin_pending.append(
                 MCPPendingCall(
+                    presentation_authority=profile_authority(
+                        "builtin", "default", "Built-in", "call"
+                    ),
                     llm_name=call.name,
                     server_key=BUILTIN_TOOL_SERVER_KEY,
                     tool_name=call.name,

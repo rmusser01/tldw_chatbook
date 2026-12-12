@@ -388,7 +388,12 @@ class VirtualCliProvider:
             # `_arg_rule_allows_safe` short-circuit) -- non-matching
             # arguments for the same command still ask.
             return None
+        from tldw_chatbook.Chat.approval_presentation import profile_authority
+
         return MCPPendingCall(
+            presentation_authority=profile_authority(
+                "virtual_cli", "default", VIRTUAL_CLI_SERVER_LABEL, "call"
+            ),
             llm_name=VIRTUAL_CLI_TOOL_NAME,
             server_key=VIRTUAL_CLI_SERVER_KEY,
             tool_name=command,

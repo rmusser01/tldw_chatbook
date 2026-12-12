@@ -308,60 +308,84 @@ appears above the transcript:
 
 ![The "Approval required" card with a pending tool call](../images/console/approval-card.svg)
 
-*(The card above shows a countdown because the screenshot generator
-(`scripts/regen_approval_card_svg.py`) hardcodes a 120-second deadline
-directly on the card, the same way a positive `[mcp] approval_timeout_seconds`
-would; the setting itself defaults to `0`, which waits indefinitely and shows
-no countdown — see below.)*
+Read the action and target first. **Model context** is the model's explanation.
+Check the actual command and working directory or the file and proposed changes
+before deciding. A local edit shows the requested removal (−) and insertion (+).
+Write previews show proposed contents and patch previews show supplied patch text.
+These bounded excerpts use the request alone. The file may have changed and no
+file is opened for preview. Use **Details** to inspect the redacted inputs,
+including omitted lines. For grouped actions check every listed target.
 
-Each pending tool call gets its own row, one full-width line at a time: the
-`server · tool` header, the arguments the call wants to run with, the decision
-controls, and — under the controls — a line spelling out what the decision
-you have highlighted actually commits you to.
+For keyboard review, focus **Keys** on the row and press Enter. The hint line
+shows available commands. Leaving Keys ends the mode. A new request always
+requires entering it again.
+
+| Key | Action in keyboard review |
+|---|---|
+| a / d | Allow once or deny a single request immediately when available |
+| ↑ / ↓ | Move between rows |
+| n | Jump to the next row still requiring explicit review |
+| i | Inspect the request |
+| m | Show options and focus the row’s choice |
+| e | Edit instructions to send on denial |
+| Esc | Leave keyboard review |
+
+Use Tab and Enter for ordinary controls. In the instruction field Esc closes
+the editor and retains the text. Choose **Discard instructions** to clear the text without deciding.
+Escape also closes Details or the options panel without submitting.
+
+For one call, **Allow once** and **Deny** answer immediately. **More options**
+reveals supported broader choices and their scope; the selected broader choice
+requires an explicit Apply. The available choices depend on the provider and
+current policy:
+
+| Choice | What it covers |
+|---|---|
+| **Allow once** | The captured call only, or all calls sharing this verdict. |
+| **Allow until exit** | Ordinary MCP-backed, local and built-in grants cover this tool across chats using the exact displayed permission profile, until exit or revocation. Raw-shell grants cover future commands in this Console chat until Disarm or exit. |
+| **Remember inputs** | A supported exact-input rule in the displayed profile. Matching uses original captured arguments, not redacted previews or normalized inputs. Remove it under Settings ▸ Tools & MCP ▸ Tools ▸ this tool. |
+| **Always allow tool** | A persistent tool-level rule in the displayed profile. Change it under Settings ▸ Tools & MCP ▸ Permissions. Default rules may affect named profiles inheriting that policy. |
+| **Deny** | Deny this captured call or group, retaining the model-facing refusal. |
+
+**Grants** opens MCP → Permissions for profile-backed
+requests. Use the Tools view for temporary grants and exact-input rules.
+Opening Settings leaves the request pending. A configured deadline keeps running.
+If saved input rules exist but did not authorize this request, compare the
+inputs in Details. Policy checks or changed inputs can still require review.
+
+Existing mandatory checks still apply after approval. Not every row offers all
+choices: built-ins do not persist an Always rule from this card; ordinary local
+tools do not store exact-input rules; raw shell offers once, until-exit and denial.
+High-risk tools cannot use exact-input rules to silence their risk floor.
+Repeated-tool requests also withhold independent remembered-input choices when
+shared stamps cannot honor them. The card explains this and keeps one-time
+approval available.
+
+The batch heading counts requests by action or provider. Each row retains
+its original decision scope. **Review individually** moves to the first
+required choice when available. The hint identifies remaining reviews.
+
+For an eligible ordinary batch, counted **Allow all N once** and **Deny all N**
+answer the complete captured batch immediately. **More options** opens staged row
+choices; **Review individually** opens that same area for an ineligible batch
+without deciding. Closing it preserves selections. Bulk approval never substitutes
+a broader scope and cannot cover raw-shell or explicit-review rows. Mixed
+choices stay staged until **Apply**; its summary includes the complete allowed
+and denied counts and any broader scopes. Ordinary rows start on Once. A raw
+row starts on Deny but still needs a deliberate choice, including reselecting
+Deny; **Deny all** is an explicit negative choice when every row supports it.
+
+Expand **Add instructions if denied** to add up to 1,000 characters before
+answering. Immediate Deny and counted Deny all keep each denied row's own reason;
+staged decisions send it when you press Apply. The model receives quoted,
+explicitly user-authored text for that refusal. A blank reason preserves the
+existing refusal and never adds a required step or changes permission scope.
+
 
 While a call runs, supported skill scripts show stdout/stderr and native MCP stdio tools show their progress messages. The existing three-line preview and expandable **Live output** details refresh without replacing the row. MCP progress is status information, not a partial result. Other tools continue to show their result when they finish.
 
 Live text is bounded and kept only in the current session. The final result replaces it; Stop or timeout keeps captured partial text in the expanded details with the interruption outcome. A stopped Console wait does not claim that an abandoned worker was killed.
 
-Expand **Reason if denied (optional)** on a row to add a reason. Enter up to 1,000 characters
-before using the row's fast **Deny** button, or select **Deny** and **Submit**.
-**Deny all** keeps each row's own reason; review the rows and then **Submit**.
-The model receives the reason as quoted, explicitly user-authored text in that
-call's refusal. Leaving it empty keeps the existing refusal. A reason does not
-change permissions, apply to an approved sibling, or create a new audit log.
-
-The five decisions, with the scope line each one shows:
-
-| Decision | Scope line |
-|---|---|
-| **Once** | This call only. |
-| **This session** | Every call to this tool until Chatbook exits. |
-| **Always · these args** | Remembered for exactly these arguments. Remove it under MCP ▸ Tools ▸ this tool. |
-| **Always** | Remembered for this tool. Change it under MCP ▸ Permissions. |
-| **Deny** | This call only; the model is told not to retry. |
-
-- Not every row offers all five. MCP tool rows do, except a high-risk tool
-  (tagged `mutates` or `process`), whose row does **not** offer **Always ·
-  these args** — the risk floor would make a stored exact-argument rule
-  inert, so the card never offers it; see [Exact-input allow
-  rules](../mcp.md#exact-input-allow-rules). A **local workspace tool**
-  offers **Once**, **This session**, **Always** and **Deny** — no
-  exact-argument rule, since nothing stores one for local tools. A
-  **built-in** tool offers **Once**, **This session** and **Deny** only:
-  **Always** is the one decision that writes a permission to disk, and a
-  built-in never does that from this card. The model's raw shell capability
-  is its own shape again — **Run once**, **All shell · session**, **Deny** —
-  and it starts on **Deny** rather than on the usual Once.
-- Bulk controls: **Approve all** sets every row to **Once**, **Submit**
-- Each pending tool call gets a row with a decision select: **Approve once**
-  (the default), **Approve for session**, **Always allow**, or **Deny**.
-  Built-in tools don't offer "Always allow" — decisions for them last at most
-  the session.
-- Bulk controls: **Approve all** sets every row to Approve once, **Submit**
-  applies each row's selected decision and resumes the run, **Deny all** sets
-  every row to Deny.
-- When exactly one tool call is pending, the row also gets fast **Approve
-  once** and **Deny** buttons that resume immediately, skipping Submit.
 - Watch the badges on a row's header: **(definition changed)** means the
   tool's definition differs from what you previously approved; **(high risk)**
   flags a tool the permission store floors to Ask; and a path warning —
@@ -373,8 +397,6 @@ The five decisions, with the scope line each one shows:
   and always asks first.", or — for a tool whose declared effects include a
   local mutation — "High risk: this tool changes local data and always asks
   first."
-- A row you left undecided when you pressed Submit is marked in text, not
-  just in colour: its header gains a `needs decision · ` prefix.
 - Some local-tool rows also state their code-owned effects: they may read
   private local data, modify local data, access the network, or incur LLM
   usage costs. These labels come from the registered tool descriptor, never
@@ -405,30 +427,7 @@ Buddy interaction card can keep its own decision answerable.
 
 #### Reaching a card from the keyboard
 
-**Alt+A** jumps to the pending approval from anywhere in Console — the
-composer included, where Tab alone never reached it. The footer advertises it
-as **Approval**, and F1's Navigation list carries it as "Review pending
-approval"; the inspector's **Review approval** button is the same route. A
-session tab wearing the **◆** marker (the status legend reads "● running · ◆
-needs approval · ✓ finished · ✗ failed") routes straight to whichever
-decision card is actually pending — approval, question, skill-install, or
-skill-script confirm, checked in that precedence (a worktree-merge confirm
-has no card wired on this screen) — when you press it: the session is
-activated first — a parked round only mounts its card once its session is
-the one you are viewing — and the usual "press the active tab to rename it"
-gesture is pre-empted only when a card is actually found. When none is (a
-stale marker, or a pending worktree-merge confirm), the press falls back to
-the ordinary tab press instead of warning "No approval is pending." (rename
-stays available from the session switcher either way).
-
-While a card is up, the assistant's live activity line names the kind
-that's waiting — **Waiting for your approval · 12s**, **Waiting for your
-answer · 12s**, or **Waiting for your confirmation · 12s**. That state
-outranks every other one — a stale tool name, or a fleet of sub-agents
-still nominally working — because a card waiting on you is the most
-important thing on screen. See [the activity
-line](#layout-tour--what-you-see-during-a-run) for the other states,
-including `Connecting tools…`.
+Press **Alt+A** to reach the pending card. On a captured request the first control is **Details**. Pressing Enter there inspects the request without submitting. Move to **Keys** and press Enter to use the review commands above.
 
 #### After you decide
 

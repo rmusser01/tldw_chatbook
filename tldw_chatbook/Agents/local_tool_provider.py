@@ -1965,7 +1965,12 @@ class LocalToolProvider:
                 # full field text off the card.
                 logger.warning("Local tool approval summary failed")
                 approval_arguments = {"summary": "unavailable"}
+        from tldw_chatbook.Chat.approval_presentation import profile_authority
+
         gate = MCPPendingCall(
+            presentation_authority=profile_authority(
+                "local", "default", LOCAL_SERVER_LABEL, "call"
+            ),
             llm_name=name,
             server_key=LOCAL_SERVER_KEY,
             tool_name=name,
