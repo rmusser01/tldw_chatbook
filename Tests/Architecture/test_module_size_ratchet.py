@@ -2086,7 +2086,9 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-11, TASK-34794 (owner rule: raise by the change's own lines):
     # 6007 -> 6066 (+59), measured on dev 82280a724f. A completed entry whose
     # write never landed is retried under a derived id, not reported done.
-    "tldw_chatbook/Notes/notes_sync_executor.py": 6066,
+    # Review r1, same day: a failed database read while deciding holds the
+    # folder instead of answering completed: 6066 -> 6090 (+24).
+    "tldw_chatbook/Notes/notes_sync_executor.py": 6090,
     "tldw_chatbook/MCP/unified_control_plane_service.py": 6049,
     # PR3295, 2026-10-31: user size waiver; exact integrated measurement.
     # 2026-11-02, TASK-37655 (owner rule: a fix over a size ratchet raises the
