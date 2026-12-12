@@ -321,12 +321,17 @@ class LibraryMediaFormFocusTarget:
             knows a rebuild now owns it.
         fallback: What the capture would have returned without the target,
             restored instead when the rebuild did not compose ``selector``.
+        owner: The viewer mounted when a capture took the target. If a later
+            capture finds another viewer, the one that queued the restore
+            was torn down before its rebuild, so the target is dropped
+            (review M1, fix round 1).
     """
 
     item_id: str
     selector: str
     captured: bool = False
     fallback: str | None = None
+    owner: Widget | None = None
 
 
 @dataclass

@@ -813,6 +813,11 @@ _MEDIA_FORM_FIRST_FIELD: dict[str, str] = {
     "analysis": "#library-media-analysis-edit-text",
     "edit": "#library-media-edit-title",
 }
+#: ...and the container that holds each form (review I1, fix round 1).
+_MEDIA_FORM_CONTAINER: dict[str, str] = {
+    "analysis": "library-media-analysis-edit-form",
+    "edit": "library-media-edit-form",
+}
 
 
 # TASK-41757 (owner ruling 2026-11-22: "the screen implements protocols"):
@@ -5102,7 +5107,12 @@ class LibraryMediaController:
     def _library_media_form_focus_selector(self, fallback: str | None) -> str | None:
         """The pending form target a capture should return, marked captured.
 
-        A target for another item (the Reader moved on) is dropped.
+        A target for another item (the Reader moved on) is dropped. So is one
+        an earlier capture took for a viewer that is no longer mounted (review
+        M1, fix round 1): that viewer was torn down before its rebuild, so the
+        restore it queued never ran, and an unrelated later rebuild must not
+        land it. A second capture from the same viewer (two syncs before one
+        rebuild, whose restore replaces the first) still gets it.
 
         Args:
             fallback: What the capture would return without the target;
@@ -5111,11 +5121,14 @@ class LibraryMediaController:
         pending = self._media_state.form_focus_target
         if pending is None:
             return None
-        if pending.item_id != (self._media_state.reader_session.loaded_id or ""):
+        viewer = self._mounted_library_media_viewer()
+        if pending.item_id != (self._media_state.reader_session.loaded_id or "") or (
+            pending.captured and pending.owner is not None and pending.owner is not viewer
+        ):
             self._media_state.form_focus_target = None
             return None
         self._media_state.form_focus_target = dataclasses.replace(
-            pending, captured=True, fallback=fallback
+            pending, captured=True, fallback=fallback, owner=viewer
         )
         return pending.selector
 
@@ -5143,16 +5156,33 @@ class LibraryMediaController:
             if pending is not None and not pending.captured:
                 self._media_state.form_focus_target = None
 
-    def _library_media_form_holds_focus(self) -> bool:
-        """Whether focus is still the form's: inside the Reader, on a parked
-        pane grip, or nowhere -- not a control the user moved to."""
+    def _library_media_form_holds_focus(self, kind: Literal["analysis", "edit"]) -> bool:
+        """Whether focus is still ``kind``'s form's: inside that form's own
+        container, or parked (a pane grip, or nowhere) with no Reader rebuild
+        in flight.
+
+        Review I1 (fix round 1): any other control -- including the other
+        form, a Reader tab, More or the document body -- is one the user
+        moved to while the write ran, and a late Save must leave it there.
+        The saved form is still mounted when this runs (its rebuild is the
+        post-save sync this guards), so its container still answers. Focus
+        parked while a rebuild is in flight is that rebuild's to restore --
+        measured: a More press handled as the write landed had parked focus
+        on a grip with More's own follow-up still queued.
+        """
         focused = self.focused
-        if focused is None or not focused.is_attached:
-            return True
-        if focused.has_class(LIBRARY_ADAPTIVE_READER_GRIP_CLASS):
-            return True
-        viewer = self._mounted_library_media_viewer()
-        return viewer is not None and viewer in focused.ancestors_with_self
+        if (
+            focused is None
+            or not focused.is_attached
+            or focused.has_class(LIBRARY_ADAPTIVE_READER_GRIP_CLASS)
+        ):
+            viewer = self._mounted_library_media_viewer()
+            return viewer is None or not (
+                getattr(viewer, "_recompose_required", False)
+                or viewer.has_pending_recompose_callback
+            )
+        container = _MEDIA_FORM_CONTAINER[kind]
+        return any(node.id == container for node in focused.ancestors_with_self)
 
     def _return_library_media_form_focus_after_save(
         self, kind: Literal["analysis", "edit"], item_id: str
@@ -5164,8 +5194,14 @@ class LibraryMediaController:
         row. This synchronous sync IS that rebuild: the deferred one then
         finds the detail already composed and skips (task-15458's identity
         guard), so no target outlives this call. Skipped when the user
-        moved focus while the write ran, or the Reader moved to another
-        item or left the viewer meanwhile.
+        moved focus out of the saved form while the write ran (anywhere:
+        the rail, another Reader control, the other form), or the Reader
+        moved to another item or left the viewer meanwhile.
+
+        Args:
+            kind: The form that was saved.
+            item_id: The item the Save wrote -- the Reader's item when the
+                Save started, so a Reader that moved during the write skips.
         """
         session = self._media_state.reader_session
         if (
@@ -5173,7 +5209,7 @@ class LibraryMediaController:
             or self._media_state.view != "viewer"
             or (session.loaded_id or "") != item_id
             or not isinstance(self._media_state.detail, Mapping)
-            or not self._library_media_form_holds_focus()
+            or not self._library_media_form_holds_focus(kind)
         ):
             return
         self._sync_library_media_viewer_focusing(self._library_media_form_opener(kind))
@@ -5841,7 +5877,13 @@ class LibraryMediaController:
         if self._library_media_editor_dirty():
             self._notify_media_editor_dirty_veto()
             return
-        if self._media_state.editing:
+        # TASK-34000.32 (review M3, fix round 1): with both forms open, the
+        # one on the Analysis tab is the one the user can be in there, so
+        # Escape closes it first; otherwise the metadata form goes first.
+        analysis_first = self._media_state.editing_analysis and (
+            self._media_state.reader_session.mode == "analysis"
+        )
+        if self._media_state.editing and not analysis_first:
             self._media_state.editing = False
             self._media_state.edit_draft = None
             self._sync_library_media_viewer_focusing(self._library_media_form_opener("edit"))
@@ -7388,11 +7430,10 @@ class LibraryMediaController:
             # TASK-34000.22: the form closes on every outcome (the re-fetch
             # shows what is saved), so the draft goes with it.
             self._media_state.edit_draft = None
-            # TASK-34000.32 (L-07, AC#2): the item the form belongs to,
-            # read before the re-fetch can move the Reader.
-            item_id = self._media_state.reader_session.loaded_id or ""
             await self._refresh_library_media_detail(media_id)
-            self._return_library_media_form_focus_after_save("edit", item_id)
+            # TASK-34000.32 (L-07, AC#2): ``media_id`` is the Reader's item
+            # when the Save started (review M2), never a later read.
+            self._return_library_media_form_focus_after_save("edit", media_id)
         finally:
             self._complete_library_media_mutation(
                 committed=committed,
@@ -9053,13 +9094,10 @@ class LibraryMediaController:
             # Outside the try above on purpose: this is a READ, and a read
             # that fails must not be reported as a failed save.
             await self._reproject_library_media_analysis_row(media_id)
-        item_id = ""
         if viewer_owned:
             self._media_state.editing_analysis = False
             # TASK-34000.22: the Reader's form closes on every outcome.
             self._media_state.analysis_draft = None
-            # TASK-34000.32 (L-07, AC#2): see the metadata twin.
-            item_id = self._media_state.reader_session.loaded_id or ""
         if viewer_owned or media_id == self._media_state.selected_media_id:
             # A bulk item nobody is reading needs no detail re-fetch (that
             # call pulls the whole document and then discards it for any id
@@ -9067,7 +9105,8 @@ class LibraryMediaController:
             # so the Reader never shows a stale analysis.
             await self._refresh_library_media_detail(media_id)
         if viewer_owned:
-            self._return_library_media_form_focus_after_save("analysis", item_id)
+            # TASK-34000.32 (L-07, AC#2): see the metadata twin (review M2).
+            self._return_library_media_form_focus_after_save("analysis", media_id)
         return saved
 
     async def _reproject_library_media_analysis_row(self, media_id: str) -> None:

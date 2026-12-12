@@ -640,7 +640,13 @@ _BUDGETS: dict[str, int] = {
     # amended to name Escape): a clean Escape out of either form lands its
     # opener like Cancel; two docstring lines say so: 11436 -> 11438
     # (measured).
-    "tldw_chatbook/UI/Library_Modules/library_media_controller.py": 11438,
+    # 2026-12-11, same task and owner decision, review fix round 1: the
+    # post-save focus check is scoped to the saved form's own container
+    # (and stands down while a Reader rebuild is in flight), a stale
+    # captured target is dropped, both Saves pass the item they wrote, and
+    # Escape closes the visible analysis form first: 11438 -> 11477
+    # (measured).
+    "tldw_chatbook/UI/Library_Modules/library_media_controller.py": 11477,
     # 2026-09-08, wave-8 task 2 (notes controller PR, notes series 2/N):
     # born governed. 185 moved methods carrying 3,934 source lines of body,
     # plus the module docstring, imports, the constructor's 93 keyword-only

@@ -574,6 +574,58 @@ class _HeldAnalysisSaveService(StaticLibraryMediaScopeService):
         return await super().save_analysis_version(media_id=media_id, **kwargs)
 
 
+class _HeldUpdateService(StaticLibraryMediaScopeService):
+    """Hold the metadata write in its worker thread until released."""
+
+    def __init__(self, media_items):
+        super().__init__(media_items)
+        self.update_entered = threading.Event()
+        self.update_release = threading.Event()
+
+    async def update_media_item(self, *, media_id, **kwargs):
+        self.update_entered.set()
+        await asyncio.to_thread(self.update_release.wait, 15)
+        return await super().update_media_item(media_id=media_id, **kwargs)
+
+
+def _save_follow_through_done(screen) -> bool:
+    """Both Saves' worker tails have run (the write interlock and the
+    analysis guard are free) and the Reader has rebuilt on the saved detail
+    with no rebuild or post-rebuild restore still queued: the point by which
+    a late focus move would already have happened. A condition, never a
+    pause count."""
+    state = screen._media_state
+    viewers = screen.query("#library-media-viewer")
+    if not viewers:
+        return False
+    viewer = viewers.first()
+    return (
+        not state.bulk_delete_in_flight
+        and state.saving_analysis is None
+        and state.detail is not None
+        and state.composed_detail is state.detail
+        and not getattr(viewer, "_recompose_required", False)
+        and not viewer.has_pending_recompose_callback
+        and _settled(screen)
+    )
+
+
+def _writes_other_than(writes, *keep_ids: str) -> list:
+    """Recorded focus writes to anything but ``keep_ids`` and the pane grips.
+
+    A Reader rebuild that removes the focused control makes Textual park
+    focus on a pane grip for one turn before the task-31567 restore lands
+    it back (base behaviour on every rebuild); that re-pick is not a move
+    to another control, so it is left out."""
+    return [
+        getattr(w, "id", w)
+        for w in writes
+        if w is not None
+        and getattr(w, "id", None) not in keep_ids
+        and not w.has_class("library-adaptive-reader-pane-grip")
+    ]
+
+
 @pytest.mark.parametrize("size", [(160, 45), (80, 24)], ids=["160x45", "80x24"])
 async def test_add_analysis_by_keyboard_puts_focus_in_the_editor_and_letters_type(
     monkeypatch, size
@@ -789,9 +841,22 @@ async def test_after_a_save_the_next_reader_rebuild_restores_focus_normally(monk
         assert _row_writes(writes) == [], writes
 
 
-async def test_a_save_that_lands_after_the_user_moved_leaves_their_focus(monkeypatch):
-    """Guard (AC#2's other half): a Save whose write finishes after the user
-    clicked the rail search box never yanks focus back to the opener.
+@pytest.mark.parametrize(
+    "destination",
+    ["#library-search-input", "#library-media-reader-more"],
+    ids=["rail-search", "reader-more"],
+)
+async def test_a_save_that_lands_after_the_user_moved_leaves_their_focus(
+    monkeypatch, destination
+):
+    """AC#2's other half: a Save whose write finishes after the user clicked
+    away -- the rail search box, or More inside the Reader itself -- never
+    yanks focus back to the opener.
+
+    [rail-search] is a guard. [reader-more] is review I1 (fix round 1), RED
+    on 3eca30fa0a: the post-save check counted any focus inside the Reader
+    as the saved form's, so the late Save moved focus from More to "Add
+    analysis".
 
     The held write is released inside ``run_test`` (lesson TASK-36729: a
     release in an outer ``finally`` cannot unblock the app's teardown)."""
@@ -812,10 +877,31 @@ async def test_a_save_that_lands_after_the_user_moved_leaves_their_focus(monkeyp
 
             await pilot.press("ctrl+s")
             assert await asyncio.to_thread(service.save_entered.wait, 15)
-            search = screen.query_one("#library-search-input", Input)
-            await _terminal_click(host, pilot, search)
+            target_id = destination.removeprefix("#")
+            more_open = screen._media_state.reader_session.more_open
+            await _terminal_click(host, pilot, screen.query_one(destination))
+
+            def on_target() -> bool:
+                return getattr(screen.focused, "id", None) == target_id
+
+            def move_done() -> bool:
+                # MouseDown focuses More a turn before its press is handled;
+                # the move is the user's only once the toggle's rebuild has
+                # landed (the in-flight case is pinned at the seam below).
+                if target_id != "library-media-reader-more":
+                    return on_target()
+                viewer = screen.query_one("#library-media-viewer")
+                return (
+                    on_target()
+                    and screen._media_state.reader_session.more_open is not more_open
+                    and not getattr(viewer, "_recompose_required", False)
+                    and not viewer.has_pending_recompose_callback
+                )
+
             await _wait_for_condition(
-                pilot, lambda: screen.focused is search, message="the click never focused search"
+                pilot,
+                move_done,
+                message=lambda: f"the click never focused {destination}: {screen.focused!r}",
             )
             writes = _record_focus_writes(monkeypatch, screen)
             service.save_release.set()
@@ -823,13 +909,69 @@ async def test_a_save_that_lands_after_the_user_moved_leaves_their_focus(monkeyp
                 pilot,
                 lambda: not screen._media_state.editing_analysis
                 and bool(screen.query("#library-media-analysis-edit"))
-                and _settled(screen),
+                and _save_follow_through_done(screen),
                 message="the held save never completed",
             )
-            assert screen.focused is search, screen.focused
-            assert [w for w in writes if w is not None and w is not search] == [], writes
+            assert on_target(), screen.focused
+            assert _writes_other_than(writes, target_id) == [], writes
         finally:
             service.save_release.set()
+
+
+async def test_a_late_metadata_save_leaves_a_newly_opened_analysis_editor_focused(
+    monkeypatch,
+):
+    """Review I1 (fix round 1): while a metadata Save's write runs, the user
+    opens the Analysis tab and "Add analysis" by key and is typing in the
+    TextArea. The Save landing must leave them there -- after it, typed
+    letters would hit the Reader's own keys (l, c, t, n).
+
+    RED on 3eca30fa0a: the post-save check counted any focus inside the
+    Reader as the metadata form's, so the late Save moved focus from the
+    TextArea to Edit metadata."""
+    host, app, _ = _host()
+    service = _HeldUpdateService(_media_items())
+    app.media_reading_scope_service = service
+    async with host.run_test(size=SIZE) as pilot:
+        try:
+            screen = _active_library_screen(host)
+            await _wait_for_library_shell(screen, pilot)
+            await _open_row_1(screen, pilot)
+            await _show_more(screen, pilot)
+            await _open_form_by_key(
+                host, screen, pilot, "#library-media-edit", "#library-media-edit-title"
+            )
+            await pilot.press("end")
+            await pilot.press("exclamation_mark")
+            await pilot.press("ctrl+s")
+            assert await asyncio.to_thread(service.update_entered.wait, 15)
+
+            await _press_by_key(screen, pilot, "#library-media-reader-select-analysis")
+            await _open_form_by_key(
+                host,
+                screen,
+                pilot,
+                "#library-media-analysis-edit",
+                "#library-media-analysis-edit-text",
+            )
+            writes = _record_focus_writes(monkeypatch, screen)
+            service.update_release.set()
+            await _wait_for_condition(
+                pilot,
+                lambda: bool(service.update_calls)
+                and not screen._media_state.editing
+                and _save_follow_through_done(screen),
+                message="the held metadata save never completed",
+            )
+            area_id = "library-media-analysis-edit-text"
+            assert getattr(screen.focused, "id", None) == area_id, (
+                f"the late metadata Save moved focus off the TextArea to "
+                f"{screen.focused!r}; writes {[getattr(w, 'id', w) for w in writes]}"
+            )
+            assert _writes_other_than(writes, area_id) == [], writes
+            assert screen._media_state.editing_analysis is True
+        finally:
+            service.update_release.set()
 
 
 async def test_a_form_target_no_rebuild_captured_never_outlives_the_sync():
@@ -868,6 +1010,10 @@ async def test_a_form_target_no_rebuild_captured_never_outlives_the_sync():
             self._media_state.reader_session = _loaded(1)
             self.rebuilds = rebuilds
             self.captured: list[str | None] = []
+            self.viewer = object()
+
+        def _mounted_library_media_viewer(self):
+            return self.viewer
 
         def _sync_library_media_viewer_or_recompose(self) -> None:
             if self.rebuilds:
@@ -885,11 +1031,13 @@ async def test_a_form_target_no_rebuild_captured_never_outlives_the_sync():
     busy = _Host(rebuilds=True)
     LibraryMediaController._sync_library_media_viewer_focusing(busy, title)
     assert busy.captured == [title]
-    assert busy._media_state.form_focus_target == LibraryMediaFormFocusTarget(
-        item_id=ROW_1,
-        selector=title,
-        captured=True,
-        fallback="#library-media-reader-more",
+    target = busy._media_state.form_focus_target
+    assert isinstance(target, LibraryMediaFormFocusTarget)
+    assert (target.item_id, target.selector, target.captured, target.fallback) == (
+        ROW_1,
+        title,
+        True,
+        "#library-media-reader-more",
     )
 
     busy._media_state.reader_session = _loaded(2)
@@ -897,6 +1045,19 @@ async def test_a_form_target_no_rebuild_captured_never_outlives_the_sync():
         LibraryMediaController._library_media_form_focus_selector(busy, None) is None
     )
     assert busy._media_state.form_focus_target is None
+
+    # Review M1 (fix round 1): a captured target whose restore never ran --
+    # the viewer that queued it was torn down before its rebuild -- is
+    # dropped by the next capture, never landed by some unrelated later
+    # rebuild. A second capture from the SAME viewer (two syncs before one
+    # rebuild; the second restore replaces the first) still gets it.
+    # RED on 3eca30fa0a: the stale capture returned the selector.
+    torn = _Host(rebuilds=True)
+    LibraryMediaController._sync_library_media_viewer_focusing(torn, title)
+    assert LibraryMediaController._library_media_form_focus_selector(torn, "#x") == title
+    torn.viewer = object()
+    assert LibraryMediaController._library_media_form_focus_selector(torn, "#x") is None
+    assert torn._media_state.form_focus_target is None
 
 
 @pytest.mark.parametrize("form", ["analysis", "edit"])
@@ -933,3 +1094,133 @@ async def test_a_clean_escape_returns_focus_to_the_opener(monkeypatch, form):
         )
         assert _row_writes(writes) == [], writes
         assert screen._media_state.form_focus_target is None
+
+
+async def test_escape_with_both_forms_open_closes_the_one_holding_focus(monkeypatch):
+    """Review M3 (fix round 1): Edit metadata stays open behind the Info tab
+    while the user opens "Add analysis" on the Analysis tab and stands in the
+    TextArea. Escape closes the ANALYSIS form -- the one holding focus -- and
+    lands its opener; the metadata form stays open behind its tab.
+
+    RED on 3eca30fa0a: Escape closed the hidden metadata form first and
+    moved focus from the TextArea to Edit metadata."""
+    host, _app, _service = _host()
+    async with host.run_test(size=SIZE) as pilot:
+        screen = _active_library_screen(host)
+        await _wait_for_library_shell(screen, pilot)
+        await _open_row_1(screen, pilot)
+        await _show_more(screen, pilot)
+        await _open_form_by_key(
+            host, screen, pilot, "#library-media-edit", "#library-media-edit-title"
+        )
+        await _press_by_key(screen, pilot, "#library-media-reader-select-analysis")
+        await _open_form_by_key(
+            host,
+            screen,
+            pilot,
+            "#library-media-analysis-edit",
+            "#library-media-analysis-edit-text",
+        )
+        assert screen._media_state.editing is True
+        writes = _record_focus_writes(monkeypatch, screen)
+
+        await pilot.press("escape")
+        await _wait_for_condition(
+            pilot,
+            lambda: not screen._media_state.editing_analysis
+            and getattr(screen.focused, "id", None) == "library-media-analysis-edit",
+            message=lambda: (
+                f"Escape left focus on {screen.focused!r} with "
+                f"editing_analysis={screen._media_state.editing_analysis}, "
+                f"editing={screen._media_state.editing}"
+            ),
+        )
+        assert screen._media_state.editing is True
+        assert _writes_other_than(
+            writes, "library-media-analysis-edit", "library-media-analysis-edit-text"
+        ) == [], writes
+
+
+async def test_edit_metadata_by_mouse_open_and_mouse_cancel(monkeypatch):
+    """Review M4 (fix round 1), guard: the mouse twin of the keyboard pins.
+    A terminal-shaped click on More ▸ Edit metadata puts focus in Title, and
+    a click on the form's Cancel returns it to Edit metadata, with no stop on
+    an Items row. (At 160x45 the Cancel row is on screen; the 80x24 clip is
+    why the keyboard pin above reaches it by Tab.)"""
+    host, _app, _service = _host()
+    async with host.run_test(size=SIZE) as pilot:
+        screen = _active_library_screen(host)
+        await _wait_for_library_shell(screen, pilot)
+        await _open_row_1(screen, pilot)
+        await _show_more(screen, pilot)
+        writes = _record_focus_writes(monkeypatch, screen)
+
+        await _terminal_click(host, pilot, screen.query_one("#library-media-edit", Button))
+        title = await _wait_for_selector(screen, pilot, "#library-media-edit-title")
+        await _wait_for_condition(
+            pilot,
+            lambda: screen.focused is title,
+            message=lambda: f"the click left focus on {screen.focused!r}",
+        )
+        await _terminal_click(
+            host, pilot, screen.query_one("#library-media-edit-cancel", Button)
+        )
+        await _wait_for_condition(
+            pilot,
+            lambda: not screen._media_state.editing
+            and getattr(screen.focused, "id", None) == "library-media-edit",
+            message=lambda: f"the Cancel click left focus on {screen.focused!r}",
+        )
+        assert _row_writes(writes) == [], writes
+        assert screen._media_state.form_focus_target is None
+
+
+async def test_a_parked_focus_is_the_forms_only_with_no_rebuild_in_flight():
+    """Review I1 (fix round 1), at the seam: after a Save, focus is still the
+    saved form's when it sits inside THAT form's container, or is parked (a
+    pane grip, or nowhere) with no Reader rebuild in flight. The other form,
+    More, or a parked focus while a rebuild is in flight (that rebuild's own
+    follow-up restores the user's control -- measured: a More press handled
+    as the write landed) are not, and a late Save leaves them alone.
+
+    Capability-absent RED on 3eca30fa0a: no per-form predicate (it took no
+    ``kind`` and counted any focus inside the Reader)."""
+    from types import SimpleNamespace
+
+    from tldw_chatbook.UI.Library_Modules.library_media_controller import (
+        LibraryMediaController,
+    )
+
+    def node(node_id, *, grip=False, parents=()):
+        widget = SimpleNamespace(id=node_id, is_attached=True)
+        widget.has_class = lambda name: grip and name == "library-adaptive-reader-pane-grip"
+        widget.ancestors_with_self = (widget, *parents)
+        return widget
+
+    analysis_form = node("library-media-analysis-edit-form")
+    edit_form = node("library-media-edit-form")
+    area = node("library-media-analysis-edit-text", parents=(analysis_form,))
+    title = node("library-media-edit-title", parents=(edit_form,))
+    more = node("library-media-reader-more")
+    grip = node("library-browse-items-grip", grip=True)
+
+    class _Host:
+        def __init__(self, focused, *, in_flight: bool = False) -> None:
+            self.focused = focused
+            self.viewer = SimpleNamespace(
+                _recompose_required=in_flight, has_pending_recompose_callback=False
+            )
+
+        def _mounted_library_media_viewer(self):
+            return self.viewer
+
+    holds = LibraryMediaController._library_media_form_holds_focus
+    assert holds(_Host(area), "analysis") is True
+    assert holds(_Host(title), "edit") is True
+    assert holds(_Host(title), "analysis") is False
+    assert holds(_Host(area), "edit") is False
+    assert holds(_Host(more), "analysis") is False
+    assert holds(_Host(None), "edit") is True
+    assert holds(_Host(grip), "analysis") is True
+    assert holds(_Host(grip, in_flight=True), "analysis") is False
+    assert holds(_Host(None, in_flight=True), "edit") is False
