@@ -1140,11 +1140,26 @@ async def test_the_open_item_survives_a_same_page_rebuild():
         screen, pane = await _mount_items_screen(pilot, host)
 
         pane.status_filter = "unread"
-        await pilot.pause(0.3)
+        # TASK-45973: since #2113 (0bde972ca8) a status filter re-pages from
+        # the backend. Fixed pauses (0.3 s, then 0.5 s for the mark-read
+        # write) lost to that under load (Linux, -n 4), so wait for the
+        # filtered page to commit, then for the write, both bounded.
+        for _ in range(100):
+            await pilot.pause(0.05)
+            if (
+                screen._items_status_filter == "unread"
+                and not screen._items_page_loading
+                and [row["id"] for row in pane.items]
+                == [row["id"] for row in screen._loaded_items]
+            ):
+                break
         open_item = pane.displayed_items()[0]
 
         pane.select_and_reveal(open_item)
-        await pilot.pause(0.5)
+        for _ in range(100):
+            await pilot.pause(0.05)
+            if str(open_item.get("status")).lower() == "reviewed":
+                break
         assert str(open_item.get("status")).lower() == "reviewed", (
             "opening the item must have marked it read -- the precondition"
         )
@@ -1238,7 +1253,12 @@ async def test_opening_an_item_repaints_its_row_in_the_list():
         )
 
         pane.select_item_by_id(item_id)
-        await pilot.pause(0.6)
+        # TASK-45973: a fixed 0.6 s pause lost to the mark-read write under
+        # load (red once serially); wait, bounded, for the repaint.
+        for _ in range(100):
+            await pilot.pause(0.05)
+            if not _row_text(pane, item_id).startswith("● "):
+                break
 
         assert not _row_text(pane, item_id).startswith("● "), (
             "the row must stop showing unread the moment the user has read it"

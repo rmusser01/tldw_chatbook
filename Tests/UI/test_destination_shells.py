@@ -1769,8 +1769,11 @@ async def test_library_destination_service_failure_uses_recovery_copy():
     host = DestinationHarness(app, "library")
 
     async with host.run_test(size=(180, 50)) as pilot:
-        await pilot.pause(0.2)
         screen = _active_destination_screen(host)
+        # TASK-45973: a fixed 0.2 s pause lost to the async source load under
+        # load; `_library_loaded` is set on the failure path too
+        # (library_screen.py, with `_library_lookup_error`).
+        await _wait_for_library_snapshot(screen, pilot, timeout=10.0)
         button = screen.query_one("#library-use-in-console", Button)
 
         assert (
