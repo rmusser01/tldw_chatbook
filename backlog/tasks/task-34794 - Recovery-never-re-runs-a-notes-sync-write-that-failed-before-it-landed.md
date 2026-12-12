@@ -69,16 +69,18 @@ When an automatic notes sync write fails after it was admitted but before its by
   - a failed database read (`find_operation` or `get_binding`) held rather than answered completed;
   - an absent binding keeping the completed answer.
 
-**What runs these tests in CI.** Checked with `scripts/ci/tier_policy.py` (`select_changes`) and the workflows:
+**What runs these tests in CI.** Checked with `scripts/ci/tier_policy.py` (`select_changes`), the workflows and `gh run list`:
 - A dev PR that edits this test file (Dev smoke and affected contracts).
 - Release qualification's whole-suite run (`pytest Tests --ignore=Tests/UI`): PRs into main, release dispatches and PyPI publishes.
-- Not importer sampling. Above `IMPORTER_CAP` (8) dependents, only laned files are sampled, and this file is on no lane. The selector confirms it: a dev PR that changes only `notes_sync_executor.py` selects, among notes-sync tests, only `test_notes_sync_models.py`.
-- Not the derived-artifacts full or nightly lanes, which run fixed lists. `pr-fast-lane-admission`, where the other real-stack notes-sync files are pinned, needs the full run, which a dev PR never gets under the tier policy.
+- Not a later dev PR that changes the executor. `select_changes` samples no importers for a changed application module: an A/M file under `tldw_chatbook/` only gets the subsystem smoke list (for Notes: `test_notes_library_unit.py`, `test_notes_sync_models.py` and the Ctrl-S contract, from `SUBSYSTEM_TESTS["tldw_chatbook/Notes/"]`) and the UI-gate census files that import it. The laned-only sampling under `IMPORTER_CAP` applies only to changed `Tests/` files and removed modules.
+- Running `select_changes([("M", "tldw_chatbook/Notes/notes_sync_executor.py")])` confirms it: six targets, none of them a real-stack notes-sync file.
+- Lanes are not the lever. Six real-stack files on the admission lane import the executor directly (`crlf_single_line`, `delete_restore_signal`, `resave_window`, `source_moved_settle`, `tail_edit`, `watcher_after_heal`), and an executor-only dev PR runs none of them.
+- `nightly-deep.yml` would run `pytest ./Tests/` daily on dev, but its last run was 2026-09-27 (a failure). It is dormant, not a live safety net.
 
-So nothing re-runs these pins on a later dev PR that changes the executor. Per-PR protection for the lasting-sync real-stack files is a tier-policy question for the owner.
+So nothing re-runs these pins on a later dev PR that changes the executor. Two levers would work, and the owner decides: add the real-stack files to `SUBSYSTEM_TESTS["tldw_chatbook/Notes/"]`, or make the selector sample the test files that import a modified module.
 
 **Verification (2026-12-11).** Lasting sync writes are POSIX-only (`supports_writes()` is False on Windows), so the real-stack tests skip natively here.
-- **Linux CI.** Run 48898586053, "Dev smoke and affected contracts", head dfbee47e09: the file ran 15 passed in 6.33 s, no skips, so the first five real-stack tests ran unmodified. The nine tests added in review r1 have not run on Linux yet; they run at the next push because the PR edits the file.
+- **Linux CI.** Run 48898586053, "Dev smoke and affected contracts", head dfbee47e09: the file ran 15 passed in 6.33 s, no skips, so the first five real-stack tests ran unmodified. The nine tests added in review r1, including the real-stack restart test, have run only on Windows, the restart test only under the local stand-in harness. Done stands on one condition: the push's Linux run must show `test_notes_sync_unlanded_write_recovery.py` at 24 passed, 0 skipped. If it does not, the status goes back to In Progress.
 - **Native Windows run of the new file (base 82280a724f).** Dev code: 6 failed, 4 passed, 5 skipped. First fix: 10 passed, 5 skipped. Review r1, on 647f3e6484: 18 passed, 6 skipped. The four failed-read tests fail on the first fix's broad catch and pass now.
 - **Local-only harness (not committed).** A pytest plugin swaps in a portable `PinnedSyncRoot` (real files, temp file plus `os.replace`, real `_before_commit` seam), an always-owner coordinator, and euid 0.
   - On dev: 9 failed, 6 passed. The real-stack runs end with no open entry, the folder `up_to_date`/`sync_now`, and the old bytes in the file: the reported defect.
