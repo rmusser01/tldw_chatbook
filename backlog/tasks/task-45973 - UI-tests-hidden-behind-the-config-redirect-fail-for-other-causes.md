@@ -75,7 +75,7 @@ One QA node, moved here from TASK-45911: `Tests/QA/test_console_watchlists_workf
 
 ## Acceptance Criteria
 - [x] Each listed node is traced to its cause, either test drift (the product changed on purpose) or a product defect, with the evidence named
-- [ ] Test drift is re-pinned to the shipped behaviour, and product defects are fixed or filed, with no assertion weakened
+- [x] Test drift is re-pinned to the shipped behaviour, and product defects are fixed or filed, with no assertion weakened
 - [x] The QA briefing-defaults node passes with its config selected through a supported seam
 - [ ] All 12 files keep the bootstrap profile (module marker, or `@private_profile_test` for writer nodes) and pass on macOS and in a Linux run with no different-cause red left
 - [x] The files green afterwards are proposed for the UI pull-request lane
@@ -84,7 +84,7 @@ One QA node, moved here from TASK-45911: `Tests/QA/test_console_watchlists_workf
 
 1. Start from the marker-only change (8b69ae2111, staged on `arch/bl-wlui-rest` at b93081dca2) and list every red node in the 12 files, the QA file and the mounted UAT, with serial macOS re-runs to separate load and read-denial noise from real reds.
 2. For each node, find the commit that changed the behaviour it pins (`git log -S` on the selector, copy or API; product code read end to end). Drift is re-pinned to the shipped behaviour, citing the commit next to the change; nothing is skipped or xfailed, and no assertion is loosened.
-3. Product defects that need a product decision are filed as TASK-45975..45979 and their nodes are left red, each with the reason recorded here.
+3. Each product defect is filed as its own task, and its nodes are left red, with the reason recorded here.
 4. QA briefing node: find which modules kept the collection-time config source, and select the test's config with `select_config_source`, binding those modules' namespaces; add `cached_context_window` to `_ScriptedWatchlistsGateway`.
 5. Mounted UAT: find why the Linux run stalled at stage 5 and fix it through the product's own seams.
 6. Verify: every changed file twice at -n 4 on macOS plus serial re-runs of failures, a Linux run (CI image, no network, read-only tree), one negative control per kind of fix, the PR smoke selection from `tier_policy`, preflight, and ruff.
@@ -105,8 +105,8 @@ Branch `arch/bl-wlui-rest`, rebased onto dev 3a9adfec6a (#4143), on top of b4033
   - Workflows copy and ids follow session execution (12a15a36ea) and the authoring restore in a mount worker (c7fe03ab08, 47a0526ae5). The empty-state node now waits for the authoring panes, and asserts the old "No active workflow run" copy is gone.
   - Schedules follow buttons are enabled at the end of `load_tasks` (48d01048ae, #2354); a bounded wait for the enable replaces the immediate read.
 - content_pane:
-  - `j` skip: a published page is search-authoritative (1c095a91c6), so the node types into the search box instead of setting `search_query` behind it, then waits for the reload's commit.
-  - Mark-unread: #2113 (0bde972ca8) patches the reader's dict after every status write, so the "cache is stale" precondition became "the dict follows the Ingest". The refusal under test is still the backend gate's.
+  - `j` skip: a published page is search-authoritative (1c095a91c6), so the node types into the search box instead of setting `search_query` behind it. It holds the debounced reload back (`list_reader_items_page` gated) and presses `j` in that window, the only one in which the rendered rows and `_loaded_items` differ. After the reload commits, both have lost 'Hide me', so a `j` that walked `_loaded_items` would also pass (the review's finding; the earlier version of this node did pass with that regression). The node is red on TASK-45982 (below).
+  - Mark-unread: #2113 (0bde972ca8) patches the reader's dict after every status write, so the dict is no longer stale on its own. The node checks that patch, then sets the dict back to the stale `reviewed` before pressing, so the refusal can only come from the backend gate (`_item_status_write_allowed`).
 - create_form_destination and source_create_form: since 0e86631706, the backend- and type-dependent fields stay mounted and are hidden in place. `display` is asserted instead of absence. On a server backend the destination is disabled, offers only Unassigned, keeps the draft destination, and drops out of the tab walk.
 - destination_shell (10):
   - Tree scopes commit only after the items snapshot publishes (56b9cc51ad, #2138); the scope nodes wait for the commit (`_wait_for_committed_scope`).
@@ -135,12 +135,13 @@ Branch `arch/bl-wlui-rest`, rebased onto dev 3a9adfec6a (#4143), on top of b4033
 - content_pane `_select_first_item_with_inspector` (all 4 snapshot nodes; red once at -n 4 after the rebase, `NoMatches '#inspector-full-page-button'`): a fixed 0.3 s pause raced the inspector rebuild. It now waits for the snapshot buttons.
 - destination_shell `test_a_background_tree_reload_repaints_the_artifacts_scope_note` (red once in the Linux run after the rebase): it switched to Artifacts before the Read scope committed (56b9cc51ad), so the note showed the unscoped copy. It now waits for the commit like the other scope nodes. The product is right here: `watch_tree_scope` refreshes the briefings (and the note) when a late commit lands on Artifacts.
 - destination_shell, four Runs nodes (`test_a_running_run_poll_cannot_resurrect_a_cleared_tree_scope`, `test_moving_the_tree_disarms_run_actions_selected_before_the_move`, `test_rerun_busy_state_survives_a_mounted_runs_pane_rebuild`, `test_external_local_check_now_paints_the_selected_run_as_checking`; the last red once in the smoke run): they hand-set rows right after switching to Runs. The section's own `_load_runs` (started synchronously by the switch) could publish the database's empty list after that, wiping the row before `select_run_by_id`, so nothing was selected and the Re-run button read 'Re-run source'. A probe that gated `list_runs` until just after the rows were set reproduced it every time (op key None), and passed with the wait. They now wait for `_pending_runs_refresh_generation is None` (`_wait_for_runs_load`), and two also assert the selection reached the screen.
-- destination_shell `test_scope_survives_a_region_toggle` (red once serially): it scoped to watchlist 7, which never existed. Since #2138 (56b9cc51ad) `_reconcile_tree_navigation` sends a scope naming a missing watchlist back to All, and a Read scope commits only after its page publishes, so the node passed only when the tree snapshot landed first. It now scopes a real watchlist and waits for the commit.
+- destination_shell `test_scope_survives_a_region_toggle` (red once serially) and `test_tree_selection_sets_the_screen_scope` (same shape, found in review): both scoped to watchlist 7, which never existed. Since #2138 (56b9cc51ad) `_reconcile_tree_navigation` sends a scope naming a missing watchlist back to All, and a Read scope commits only after its page publishes, so the nodes passed only when the tree snapshot landed first. They now scope a real watchlist and wait for the commit. `test_scoped_rows_follow_the_tree_scope` no longer waits for the All scope it starts in; that wait synchronised nothing.
 - destination_shell `test_console_briefing_inspect_navigates_shell_to_exact_loaded_row` (red once serially, once at -n 4): its poll called `query_one` for `#artifacts-table`, which ArtifactsPane rebuilds on every `recompose=True` write (`briefings`, `scope_label`, `can_generate`). The poll now keeps going while the table is absent; the assertions are unchanged.
 - destination_shells `test_library_destination_service_failure_uses_recovery_copy` (red once at -n 4) and content_pane `test_opening_an_item_repaints_its_row_in_the_list` (red once serially): fixed pauses (0.2 s, 0.6 s) replaced by `_wait_for_library_snapshot` (the file's helper; `_library_loaded` is set on the failure path too) and a bounded wait for the repaint.
 - content_pane `test_the_open_item_survives_a_same_page_rebuild` (red once at -n 4 and once on Linux): its unread filter re-pages from the backend since #2113 (0bde972ca8), and fixed pauses (0.3 s, 0.5 s) lost to that page and to the mark-read write. It now waits for the filtered page to commit, then for the write, both bounded.
 - content_pane `_mount_items_screen` (the shared setup of most content_pane nodes): 0.3 s plus 40 bare pauses ran out before the first page published at load ~56 on Linux (`test_opening_an_item_does_not_cancel_unrelated_background_work`, 0 of 3 items). It now polls for up to 10 s, re-querying the pane, until the committed page (`screen._loaded_items`) matches the pane, with the same assertion. Without the old fixed pause the pane could hold rows before the screen committed them (an IndexError on `_loaded_items[0]` on Linux). It may also explain part of the one-off content_pane cluster in the load ~29 macOS run (not proven).
-- content_pane `test_mark_unread_refuses_to_overwrite_an_item_ingested_by_the_real_gesture` (red once on Linux): the Ingest patch to the reader's dict (#2113) lands on the UI side after the DB write the node waited for, so read at once it could still say `reviewed`. It now waits for the patch, bounded, then asserts it as before.
+- content_pane `test_mark_unread_refuses_to_overwrite_an_item_ingested_by_the_real_gesture` (red once on Linux): the Ingest patch to the reader's dict (#2113) lands on the UI side after the DB write the node waited for, so read at once it could still say `reviewed`. It now waits for the patch, bounded, then asserts it as before. Its first step read `selected_entity` after a fixed 0.5 s pause, which lost once serially at load ~25 to the reader's hydrate worker (`_load_item_content`; then 3 of 3); it now waits, bounded.
+- content_pane `test_a_workbench_rebuild_keeps_the_items_filter_search_and_selection` (red once at -n 4 during the review round, "the selection must survive"): its status filter re-pages from the backend (#2113), and a selection made before that page commits is dropped, because the hydrate worker started by `handle_item_selected` publishes only while the snapshot generation is unchanged (attributed by reading). Fixed 0.4 s and 0.5 s pauses are replaced by bounded waits for the filtered page's commit and for the reader's selection, as in the open-item node.
 
 **The Meetings teardown red (destination_shells, on the original list)**
 - `test_primary_destination_wrappers_mount[meetings]`, `test_destination_action_buttons_explain_their_outcome[meetings]`, `test_meetings_workbench_and_transcript_pane_have_real_height`: the first Meetings node of a run failed teardown with "Native app workers remain uncertain; config retirement refused" and an executor-join timeout. `MeetingsScreen._run_prepare` (a thread worker started on mount) builds the transcription facade by importing `Local_Ingestion.transcription_service` (`meeting_owner.py` `_default_facade_factory`, b497c00a6c). A probe sampled that thread still importing 3.1 s after mount on macOS, past the 3.0 s executor join in `retire_test_app_owners`; Linux imports in time. CoreAudio was ruled out (a timed `sounddevice` import and device query took 0.54 s). The three nodes now wait for the screen's own `meetings-prepare` worker (`_wait_for_meetings_prepare`). Control: with the wait reverted the first Meetings node errored in teardown in 2 of 2 serial runs; with it, 9 of 9 passed at load 31-37.
@@ -151,11 +152,12 @@ Branch `arch/bl-wlui-rest`, rebased onto dev 3a9adfec6a (#4143), on top of b4033
 - TASK-45977: Plugins `aclose` raises `CancelledError` after a cancelled worker start. Since the matrices visit Plugins, the size-matrix nodes fail in app teardown. After the rebase: serial macOS fails 5 of 6 every time (3 runs; phase1 `compact` passes), -n 4 varies (0 to 2 of 6), and the second Linux run failed all 6. Its notes carry this.
 - TASK-45978: completed Watchlists receipt cards fill the auto-height task surface (e7380ff815, task-32287) and push the final reply off screen. The mounted UAT now runs the whole loop and fails at its screenshot assertion.
 - TASK-45979: the QA round-trip node's loopback feeds are refused by the egress guard: agent-created sources have unknown provenance since cd65558bc9. This is drift outside this task's node list, and the re-pin is not a one-liner.
+- TASK-45982 (filed later, below): content_pane `test_j_skips_items_hidden_by_a_filter_and_does_not_mark_them_read`, 1 node. It fails at "the search filter must hide 'Hide me'": while the reload is held, the pane shows the unfiltered page as the search result.
 
-**Found but not filed (the five task IDs this task was given are used up)**
+**Found later and filed separately (this task's five task IDs were used up)**
 - llama.cpp snapshot manager: `LlamaCppSnapshotManager._paint` (a service subscription and 1 s timer callback) checks `is_mounted` and then `query_one("#snapshot-slots")`. Two size-matrix nodes failed once at -n 4 with that NoMatches as the matrix left the model-management destination. This looks like a paint during removal; it is attributed by reading and was seen in one run only. It sits outside these files; filed as TASK-45983.
 - Watchlists daily-report banner: `_resolve_daily_report_banner` (5a7c1c38ba, TASK-21513) awaits `list_briefing_schedules` on a thread and then calls `self.mount(banner, ...)` without checking the screen is still attached. Two destination_shell nodes that leave the screen after 0.1 s (`test_centre_hosts_the_tab_strip`, `test_the_selected_object_block_sits_above_console_actions`) failed once each at -n 4 under load above 29 with `WorkerFailed: MountError("Can't mount widget(s) before WatchlistsCollectionsScreen ... is mounted")`. The error names the screen as the mount target, and this is the only `self.mount` on it; attributed by reading, not reproduced on demand. Both pass serially (3 of 3 each). A guard before the mount would fix it; it predates #4143. Filed as TASK-45981.
-- Watchlists Read search: `_supersede_items_query_intent` calls `_push_items_pager_state()` without clearing `_items_search_results_authoritative`. Typing a search term therefore re-seeds the pane with the previous page's authority, and the unfiltered page shows (including rows the term excludes) until the debounced reload lands. A Linux probe showed `auth=True` with the unfiltered rows 0.06 s after typing. j_skips now waits on the reload's commit, so it does not depend on this. Filed as TASK-45982.
+- Watchlists Read search: `_supersede_items_query_intent` calls `_push_items_pager_state()` without clearing `_items_search_results_authoritative`. Typing a search term therefore re-seeds the pane with the previous page's authority, and the unfiltered page shows (including rows the term excludes) until the debounced reload lands. A Linux probe showed `auth=True` with the unfiltered rows 0.06 s after typing. j_skips now presses `j` while the reload is held, and is red on this. Filed as TASK-45982.
 
 **Environmental or load, not counted**
 - macOS read denial (EPERM): tools_hub nodes, character-session seed nodes, an architecture import scan, run collection deaths, and one preflight check. Re-run each time; never counted.
@@ -185,9 +187,23 @@ Branch `arch/bl-wlui-rest`, rebased onto dev 3a9adfec6a (#4143), on top of b4033
   - marker-only revert (above): 10 of 11 red.
   - Runs-load race: a probe that gated `list_runs` failed without the wait and passed with it.
   - Meetings wait (above): revert 2 of 2 red; with the wait, 9 of 9 green.
-  - The workflows race does not reproduce on macOS; its control is the Linux before/after (red in lx1, green since), as for clean-run and j_skips (Linux loop 4 of 4).
+  - The workflows race does not reproduce on macOS; its control is the Linux before/after (red in lx1, green since), as for clean-run and the earlier j_skips version (Linux loop 4 of 4; j_skips now has its own control, below).
 - Preflight: 9 of 12 checks passed in the full run. The 3 that hit EPERM were re-run alone: the textual worker contract and timestamp writers passed on macOS; the diagnostic inventory hit EPERM three more times on macOS and passed in the Linux image (read-only tree). The final full run (with this task file in place) exited 0, with all 12 checks passing.
 - Ruff: `ruff check --select F` on the changed files gives the same 3 F401 as the base (pre-existing: `inspect`/`AsyncMock` in destination_shells, `App` in destination_headers). `Tests/lint/ruff_gate.py`: RATCHET OK (1065 findings, all at or under baseline).
+
+### Review round (2026-12-12)
+A local review of b4033c6b74..c35bcef8d8 found the j-skip node no longer tested skipping, the mark-unread node had lost its stale-dict proof, the tree-selection node had the region-toggle node's unseeded scope, and one scope wait synchronised nothing. All four are fixed above. Controls (each product patch was local only; the screen file was restored afterwards, sha256 OK):
+- j-skip: on the shipped product, red at the TASK-45982 assertion every run. With a local TASK-45982 fix (`_supersede_items_query_intent` clearing the authority), 3 of 3 passed. With that fix plus `_navigate_item` walking `_loaded_items`, 2 of 2 failed at the `j` assertion (it opened 'Hide me'), while the previous version of the node passed with the same regression.
+- Mark-unread: with a guard that decides from `event.item` (and no backend gate) patched in, the new node fails (the Ingest is overwritten); the previous version passed.
+- Scope seeding: a temporary probe that lands a tree snapshot while the scope's first page is held failed for the unseeded watchlist 7 and passed for a seeded one. The probe was deleted.
+
+Runs on the final test tree:
+- macOS, the two changed files at -n 4, twice: 1 failed, 161 passed each time (j-skip, TASK-45982). The two runs before the rebuild-node fix: 1 failed, 161 passed; then 3 failed, 159 passed (j-skip, the rebuild node, 1 EPERM).
+- macOS serial, the four nodes fixed in this round, 3 times: 12 of 12.
+- Linux (CI image, `--network none`, read-only tree, -n 4), the two changed files: 1 failed (j-skip, TASK-45982), 161 passed.
+- PR smoke: `tier_policy.select_changes` on `git diff --name-status b4033c6b74 HEAD` (22 changed files, 77 targets, the same list as before), at -n 4: 11 failed, 476 passed, 1 skipped. All 11 are filed nodes: TASK-45975 ×3, 45976, 45977 ×4 (size matrix, `CancelledError`), 45978, 45979, 45982. No EPERM, helper or banner red in this run.
+- Ruff `--select F` on the changed files: the same 3 pre-existing F401 as the base. `Tests/lint/ruff_gate.py`: RATCHET OK (1065 findings).
+- Preflight (`scripts/preflight.sh`, this task file in place): exited 0, all derived-artifact checks passed, first run.
 
 ### Proposed UI pull-request lane entries (not applied; `scripts/ui_pr_gate_census.txt` untouched)
 - Green now on macOS and Linux, apart from the load and EPERM noise above:
@@ -195,7 +211,6 @@ Branch `arch/bl-wlui-rest`, rebased onto dev 3a9adfec6a (#4143), on top of b4033
   - `Tests/UI/test_watchlists_create_form_destination.py`
   - `Tests/UI/test_watchlists_source_create_form.py`
   - `Tests/UI/test_watchlists_source_row_click_selects.py`
-  - `Tests/UI/test_watchlists_content_pane.py`
   - `Tests/UI/test_product_maturity_phase1_empty_setup_states.py`
 - `Tests/UI/test_watchlists_destination_shell.py`: green, but it should join after the banner guard lands (TASK-45981); its two quick-exit nodes can hit that MountError under load.
 - Join after their tasks land:
@@ -203,9 +218,10 @@ Branch `arch/bl-wlui-rest`, rebased onto dev 3a9adfec6a (#4143), on top of b4033
   - test_destination_shells: TASK-45975;
   - test_watchlists_select_option_overlays: TASK-45976;
   - test_console_watchlists_mounted_uat: TASK-45978;
+  - test_watchlists_content_pane: TASK-45982 (its j-skip node);
   - `Tests/QA/test_console_watchlists_workflow_uat.py`: TASK-45979 (if QA joins a lane).
 
 ### Acceptance criteria status
-- AC1, AC3 and AC5 are met.
-- AC2 is not: every drift is re-pinned with no assertion weakened, and five defects are filed (TASK-45975..45979), and the three found later are filed too: the daily-report banner mount (TASK-45981), Read search authority (TASK-45982) and the llama.cpp snapshot paint (TASK-45983). It stays unticked until the local review confirms no assertion was weakened.
-- AC4 is not: the filed defects keep 11 nodes in the 12 files red (TASK-45975 ×3, 45976, 45977 ×6, 45978), plus the QA round-trip node (TASK-45979). The banner race can still fail two destination_shell nodes under load.
+- AC1, AC2, AC3 and AC5 are met.
+- AC2: every drift is re-pinned to the shipped behaviour, and the two assertions the local review found weakened (j-skip, mark-unread) test what they were written for again, each with a control. Every product defect found is filed: TASK-45975..45979, then the daily-report banner mount (TASK-45981), Read search authority (TASK-45982) and the llama.cpp snapshot paint (TASK-45983).
+- AC4 is not: the filed defects keep 12 nodes in the 12 files red (TASK-45975 ×3, 45976, 45977 ×6, 45978, 45982), plus the QA round-trip node (TASK-45979). The banner race (TASK-45981) can still fail two destination_shell nodes under load.
