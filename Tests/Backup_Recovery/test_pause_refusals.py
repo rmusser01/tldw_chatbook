@@ -241,6 +241,12 @@ def test_unsaved_work_detail_names_only_save_or_discard_work_as_unsaved() -> Non
         "Save or discard unsaved work before continuing in recovery mode. "
         + unsaved_work_detail(issues)
     )
+    assert recovery_restart_notice(
+        (UnsavedEditor("Console composer", "needs-user-save-discard"),)
+    ) == (
+        "Save or discard unsaved work before continuing in recovery mode. "
+        "Unsaved work: Console composer."
+    )
     assert recovery_restart_notice((UnsavedEditor("Console", "unknown-editor-state"),)) == (
         "Check for unsaved work before continuing in recovery mode. "
         "Could not check for unsaved work in: Console."
