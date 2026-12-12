@@ -3585,7 +3585,11 @@ MCPSchemaForm Checkbox.-on > .toggle--button {
   height: auto;
   width: $ds-width-fill;
 }
+#approval-title {
+  text-style: $ds-text-strong;
+}
 #approval-request-summary:focus {
+  border: none;
   background: $ds-focus-bg;
 }
 .approval-more-options {
@@ -3655,6 +3659,19 @@ MCPSchemaForm Checkbox.-on > .toggle--button {
     min-width: $ds-size-0;
     padding: $ds-space-0 $ds-space-1;
     color: $ds-text-primary;
+}
+
+.approval-review-tools {
+  width: $ds-width-fill;
+  height: auto;
+}
+.approval-review-tools ApprovalActionButton {
+  width: auto;
+  min-width: $ds-size-0;
+  padding: $ds-space-0 $ds-space-1;
+}
+.approval-row-header {
+  text-style: $ds-text-strong;
 }
 
 ConsoleScopePickerModal {

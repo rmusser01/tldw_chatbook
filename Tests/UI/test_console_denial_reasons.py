@@ -61,12 +61,14 @@ async def test_denial_paths_deliver_each_rows_reason(route):
         await pilot.pause()
         fields = list(card.query(".approval-row-denial-reason").results(Input))
         fields[0].value = "Use the public file instead."
+        await pilot.pause()
         if route == "bulk":
             fields[1].value = "Leave this file alone."
             # Since a2fcbe61bc (#3036) Deny all sets every row AND commits the
             # round (`_commit_bulk`); there is no Apply step after it.
             assert await pilot.click("#approval-deny-all")
         elif route == "fast":
+            assert str(card._batch_fast_buttons[1].label) == "Deny and send"
             assert await pilot.click(card._batch_fast_buttons[1])
         else:
             # Since a2fcbe61bc (#3036) the row's Select and Apply are hidden

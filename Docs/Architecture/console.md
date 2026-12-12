@@ -520,6 +520,14 @@ command APIs. Full qualification receipts retain their source and platform scope
 
 ## Approvals
 
+[ADR-401](../../backlog/decisions/401-console-permission-review.md) covers
+focused keyboard review and request-only previews. The worker captures
+bounded proposed edits from dispatch arguments. MCP asks carry only a boolean
+for existing input rules. Failed rule lookups omit that hint. Neither fact
+participates in authorization. The mounted Keys control owns printable
+shortcuts for one generation and loses that mode on blur or replacement.
+The settings shortcut posts normal navigation without resolving the round.
+
 Approval requests surface as `ChatApprovalCard` widgets in the session surface's task-card region. Card decisions (`approve_once`, `approve_session`, `always_allow`, deny, timeout) resolve the pending round; permission persistence itself flows through the MCP permission store (see [mcp-hub.md](./mcp-hub.md)). Approval waits are indefinite by default (`[mcp] approval_timeout_seconds = 0`, ADR-314); headless runs return all keys unresolved-deny without a card.
 
 ## Saved archive recovery (ADR166)
