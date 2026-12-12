@@ -333,3 +333,76 @@ def test_preparation_reaps_its_helper_and_leaks_no_parent_descriptor(tmp_path):
                 continue
             surviving.add((info.st_dev, info.st_ino))
         assert not pipes & surviving
+
+
+def _entry_with_refused_listing(refusals: int) -> subprocess.Popen:
+    """Launch the fixed entry with its first ``refusals`` package listings refused.
+
+    TASK-45990: on macOS a read under ``~/Documents`` is now and then refused
+    for a moment (``Operation not permitted``). The import system lists a
+    package's folder through ``posix.listdir`` and keeps a refused listing as an
+    empty one, so a helper whose first listing of ``tldw_chatbook/DB`` is
+    refused cannot find its own serving loop. ``-1`` refuses every listing.
+    """
+    database_package = str(_entry().parent)
+    code = f"""
+import os, posix, runpy
+real_listdir = posix.listdir
+left = [{refusals}]
+def listdir(path=".", *rest):
+    if os.fspath(path) == {database_package!r} and left[0] != 0:
+        left[0] -= 1
+        raise PermissionError(1, "Operation not permitted", path)
+    return real_listdir(path, *rest)
+posix.listdir = listdir
+runpy.run_path({str(_entry())!r}, run_name="__main__")
+"""
+    environment = os.environ.copy()
+    environment["_TLDW_PRIVATE_SQLITE_PARENT_PID"] = str(os.getpid())
+    return subprocess.Popen(
+        [sys.executable, "-I", "-S", "-c", code],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        bufsize=0,
+        env=environment,
+    )
+
+
+def _close_reply(child: subprocess.Popen) -> dict[str, object] | None:
+    codec = importlib.import_module("tldw_chatbook.DB.private_sqlite_protocol")
+    try:
+        child.stdin.write(codec.encode_frame({"version": 1, "operation": "close"}))
+        child.stdin.flush()
+    except BrokenPipeError:
+        return None
+    try:
+        return codec.read_frame(child.stdout)
+    finally:
+        child.stdin.close()
+        try:
+            child.wait(timeout=10)
+        finally:
+            if child.poll() is None:
+                child.kill()
+                child.wait(timeout=10)
+            child.stdout.close()
+
+
+def test_helper_answers_after_a_refused_listing_of_its_own_package():
+    """A refused listing at startup is waited out, not fatal (fails on origin/dev)."""
+    child = _entry_with_refused_listing(1)
+    reply = _close_reply(child)
+    assert reply == {"version": 1, "operation": "close", "status": "ok"}
+    assert child.returncode == 0
+
+
+def test_helper_that_is_refused_throughout_ends_without_a_reply_in_bounded_time():
+    """A refusal that does not pass still ends the helper, within the parent's budget."""
+    child = _entry_with_refused_listing(-1)
+    started = time.monotonic()
+    reply = _close_reply(child)
+    elapsed = time.monotonic() - started
+    assert reply is None
+    assert child.returncode == 1
+    assert elapsed < 5.0, f"the helper took {elapsed:.1f}s to give up"
