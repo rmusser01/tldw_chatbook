@@ -1,9 +1,10 @@
 """Watchlists Read helpers kept outside `WatchlistsCollectionsScreen`.
 
 Moved verbatim from `UI/Screens/watchlists_collections_screen.py`, which is
-held under its module size ratchet: the Reader's query normalisation, the
-page-row detachment its surfaces share, and the item-status write intent.
-The names are unchanged; the screen imports them back.
+over its module size budget, so the branch that moved them adds no net lines
+to it: the Reader's query normalisation, the page-row detachment its
+surfaces share, and the item-status write intent. The names are unchanged;
+the screen imports them back.
 """
 
 from __future__ import annotations
@@ -33,8 +34,11 @@ def _normalize_items_search(value: str) -> str:
     """The search term as both Reader search modes see it (TASK-45982).
 
     FTS5's default tokenizer folds case but not `ß` to `ss`, and the LIKE
-    fallback folds ASCII case only: only edge whitespace and ASCII case
-    leave the matched rows unchanged in both.
+    fallback folds ASCII case only, so this folds edge whitespace and ASCII
+    case and nothing else. Some other edits match the same rows too (the
+    backend splits the term on whitespace and ANDs the words, so inner
+    whitespace runs and word order do not matter); they still count as a
+    new query and cost one re-fetch, never a wrong result.
     """
     return "".join(c.lower() if c.isascii() else c for c in value.strip())
 
