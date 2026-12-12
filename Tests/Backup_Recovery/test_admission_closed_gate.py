@@ -13,7 +13,11 @@ def test_uncancellable_busy_gate_wait_uses_native_blocking_lock(
 ):
     from tldw_chatbook.Backup_Recovery import admission as module
 
-    root = tmp_path / "source"
+    # f177f84302 (TASK-42115): a file deleted from a folder that is still there
+    # holds nothing; a file whose folder is gone stays strict, so the removal
+    # takes the folder too.
+    root = tmp_path / "held" / "source"
+    root.parent.mkdir()
     root.write_bytes(b"original")
     authority = Admission(tmp_path / "control")
     authority.register("source", (root,))
@@ -63,6 +67,7 @@ def test_uncancellable_busy_gate_wait_uses_native_blocking_lock(
             assert len(attempts) == observed, "blocked native wait kept polling"
             if remove_root:
                 root.unlink()
+                root.parent.rmdir()
         assert done.wait(5), "native wait did not resume after gate release"
     finally:
         child.join(timeout=5)
@@ -78,7 +83,11 @@ def test_uncancellable_busy_gate_wait_uses_native_blocking_lock(
 def test_normal_waits_at_closed_requested_gate_before_scanning_roots(
     tmp_path, monkeypatch, remove_root
 ):
-    root = tmp_path / "source"
+    # f177f84302 (TASK-42115): a file deleted from a folder that is still there
+    # holds nothing; a file whose folder is gone stays strict, so the removal
+    # takes the folder too.
+    root = tmp_path / "held" / "source"
+    root.parent.mkdir()
     root.write_bytes(b"original")
     authority = Admission(tmp_path / "control")
     authority.register("source", (root,))
@@ -119,6 +128,7 @@ def test_normal_waits_at_closed_requested_gate_before_scanning_roots(
             assert not entered.is_set()
             if remove_root:
                 root.unlink()
+                root.parent.rmdir()
         assert completed.wait(5), "normal admission did not resume"
         assert scanned.is_set(), "resumed admission omitted fresh alias validation"
     finally:
