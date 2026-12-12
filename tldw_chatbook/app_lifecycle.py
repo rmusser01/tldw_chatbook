@@ -718,17 +718,11 @@ class LifecycleMixin:
             self._chunking_lab_coordinator = owner
             return owner
 
-    async def _shutdown_app_owned_lifecycles(self) -> None:
+    async def _shutdown_app_owned_lifecycles(self, _index_closed=False) -> None:
         """Drain durable app-owned work before Textual closes screen state."""
-        from .Workspaces.project_index.runtime import close_project_index_service
-
-        project_index_cancellation = None
-        try:
-            await close_project_index_service(self)
-        except asyncio.CancelledError as cancelled:
-            # The index service has drained; surface its cancellation after
-            # every later owner retires, as the recovery steps below do.
-            project_index_cancellation = cancelled
+        if not _index_closed:
+            from .Workspaces.project_index.runtime import close_index_first as first
+            return await first(self, LifecycleMixin._shutdown_app_owned_lifecycles)
         actor_recovery_cancellation = await self._shutdown_actor_pack_recovery()
         await self._shutdown_workflow_session()
         self._mcp_local_config_saves_closed = True
@@ -746,10 +740,7 @@ class LifecycleMixin:
         recovery_cancellation = await TldwCli._shutdown_recovery_service(self)
         monitor_cancellation = await TldwCli._stop_backup_maintenance_monitor(self)
         recovery_cancellation = (
-            project_index_cancellation
-            or actor_recovery_cancellation
-            or recovery_cancellation
-            or monitor_cancellation
+            actor_recovery_cancellation or recovery_cancellation or monitor_cancellation
         )
         workflow_error = None
         workflow_authoring = getattr(self, "_workflow_authoring", None)
