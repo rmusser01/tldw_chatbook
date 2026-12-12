@@ -1,11 +1,11 @@
 ---
 id: TASK-44735
 title: Classify a configuration once before selecting its TOML encoder
-status: In Progress
+status: Done
 assignee:
   - '@codex'
 created_date: '2026-12-03 01:50'
-updated_date: '2026-12-03 04:36'
+updated_date: '2026-12-12 23:52'
 labels:
   - code-audit
 dependencies: []
@@ -48,8 +48,8 @@ Evidence locations
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Both public encoders round-trip ordinary and literal-backslash-x inputs with the same bytes/errors, including unsupported values, custom mappings and path strings.
-- [ ] #2 The ordinary config read/save still avoids importing the optional encoder; the special route visits at most one classification walk per serialization, measured at two document sizes.
+- [x] #1 Both public encoders round-trip ordinary and literal-backslash-x inputs with the same bytes/errors, including unsupported values, custom mappings and path strings.
+- [x] #2 The ordinary config read/save still avoids importing the optional encoder; the special route visits at most one classification walk per serialization, measured at two document sizes.
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -69,4 +69,6 @@ Reason: Restore the existing public behavior and ownership contract identified i
 
 <!-- SECTION:NOTES:BEGIN -->
 All 19 encoder and subprocess lifetime tests passed. Both public writers make one classification pass at 8 and 2,048 additional values, and ordinary settings saves leave the special encoder unloaded. [Implementation PR #3935](https://github.com/rmusser01/tldw_chatbook/pull/3935).
+
+On December 12, 2026, verified the fix delivered by [#3999](https://github.com/rmusser01/tldw_chatbook/pull/3999) on [dev at abf3c256bf](https://github.com/rmusser01/tldw_chatbook/commit/abf3c256bf6d59cde568090daac2b0a7768e85e0). Focused regression checks passed in `Tests/Utils/test_toml_serialization.py`. The existing plan applies. Closing this record changes no architecture.
 <!-- SECTION:NOTES:END -->

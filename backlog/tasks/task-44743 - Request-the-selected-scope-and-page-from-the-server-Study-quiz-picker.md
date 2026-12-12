@@ -1,11 +1,11 @@
 ---
 id: TASK-44743
 title: Request the selected scope and page from the server Study quiz picker
-status: In Progress
+status: Done
 assignee:
   - '@codex'
 created_date: '2026-12-03 02:17'
-updated_date: '2026-12-03 04:36'
+updated_date: '2026-12-12 23:52'
 labels:
   - code-audit
 dependencies: []
@@ -48,9 +48,9 @@ Evidence locations
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 With global records and records in two different workspaces, the production client request for one workspace returns its quizzes and excludes other scopes. Global mode returns only global quizzes. The test checks the actual outgoing query and server scope semantics.
-- [ ] #2 With at least 500 and 5,000 quizzes, requesting a 100-item first or later page performs one scoped list request at the requested offset and deserializes at most 100 items. Search, ordering and last-page behavior are preserved.
-- [ ] #3 Local Study behavior and the typed question, attempt and write results from TASK-44245 keep their existing contracts.
+- [x] #1 With global records and records in two different workspaces, the production client request for one workspace returns its quizzes and excludes other scopes. Global mode returns only global quizzes. The test checks the actual outgoing query and server scope semantics.
+- [x] #2 With at least 500 and 5,000 quizzes, requesting a 100-item first or later page performs one scoped list request at the requested offset and deserializes at most 100 items. Search, ordering and last-page behavior are preserved.
+- [x] #3 Local Study behavior and the typed question, attempt and write results from TASK-44245 keep their existing contracts.
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -70,4 +70,6 @@ Reason: Restore the existing public behavior and ownership contract identified i
 
 <!-- SECTION:NOTES:BEGIN -->
 Six regression cases and 92 Study tests passed. A live companion FastAPI and SQLite service returned the selected workspace. The picker made one request at 500, 1,000 and 5,000 quizzes. [Implementation PR #3922](https://github.com/rmusser01/tldw_chatbook/pull/3922).
+
+On December 12, 2026, verified the fix delivered by [#3999](https://github.com/rmusser01/tldw_chatbook/pull/3999) on [dev at abf3c256bf](https://github.com/rmusser01/tldw_chatbook/commit/abf3c256bf6d59cde568090daac2b0a7768e85e0). Focused regression checks passed in `Tests/Study_Interop/test_quiz_scope_service.py`, `Tests/Study_Interop/test_typed_quiz_and_deck_contract.py`. No new ADR is needed for this status update. The implementation plan retains the original ADR reference.
 <!-- SECTION:NOTES:END -->

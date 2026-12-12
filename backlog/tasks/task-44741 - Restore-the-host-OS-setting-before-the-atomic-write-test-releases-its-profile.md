@@ -1,11 +1,11 @@
 ---
 id: TASK-44741
 title: Restore the host OS setting before the atomic-write test releases its profile
-status: In Progress
+status: Done
 assignee:
   - '@codex'
 created_date: '2026-12-03 01:54'
-updated_date: '2026-12-03 04:36'
+updated_date: '2026-12-12 23:52'
 labels:
   - code-audit
 dependencies: []
@@ -42,8 +42,8 @@ Evidence locations
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Running the atomic-file suite on a POSIX host with the real profile teardown returns success for the Windows directory-fsync case.
-- [ ] #2 The Windows simulation still verifies no directory open is attempted and restores both os.name and os.open before the profile cleanup runs.
+- [x] #1 Running the atomic-file suite on a POSIX host with the real profile teardown returns success for the Windows directory-fsync case.
+- [x] #2 The Windows simulation still verifies no directory open is attempted and restores both os.name and os.open before the profile cleanup runs.
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -63,4 +63,6 @@ Reason: Restore the existing public behavior and ownership contract identified i
 
 <!-- SECTION:NOTES:BEGIN -->
 All 32 atomic file operations tests passed on macOS, including the Windows no-op probe and real host teardown. [Implementation PR #3928](https://github.com/rmusser01/tldw_chatbook/pull/3928).
+
+On December 12, 2026, verified the fix delivered by [#3999](https://github.com/rmusser01/tldw_chatbook/pull/3999) on [dev at abf3c256bf](https://github.com/rmusser01/tldw_chatbook/commit/abf3c256bf6d59cde568090daac2b0a7768e85e0). Focused regression checks passed in `Tests/Utils/test_atomic_file_ops.py`. The existing plan applies. Closing this record changes no architecture.
 <!-- SECTION:NOTES:END -->

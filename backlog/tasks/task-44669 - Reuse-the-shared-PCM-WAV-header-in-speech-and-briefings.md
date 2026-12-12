@@ -1,11 +1,11 @@
 ---
 id: TASK-44669
 title: Reuse the shared PCM WAV header in speech and briefings
-status: In Progress
+status: Done
 assignee:
   - '@codex'
 created_date: '2026-12-02 23:01'
-updated_date: '2026-12-03 04:36'
+updated_date: '2026-12-12 23:52'
 labels:
   - code-audit
   - audio
@@ -40,9 +40,9 @@ TASK-1719 covers briefing audio test residuals. Searched WAV header reuse and th
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 TTS and Briefings use the existing WAV header constructor or its single canonical equivalent without importing optional audio dependencies for header construction.
-- [ ] #2 Output bytes, mono 16-bit PCM format and caller-specific sample rates remain identical.
-- [ ] #3 Tests pin representative headers and both conversion call sites.
+- [x] #1 TTS and Briefings use the existing WAV header constructor or its single canonical equivalent without importing optional audio dependencies for header construction.
+- [x] #2 Output bytes, mono 16-bit PCM format and caller-specific sample rates remain identical.
+- [x] #3 Tests pin representative headers and both conversion call sites.
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -62,4 +62,6 @@ Reason: Restore the existing public behavior and ownership contract identified i
 
 <!-- SECTION:NOTES:BEGIN -->
 Both conversion paths produced identical PCM bytes at 8, 16, 24 and 44.1 kHz, including an empty stream. The standard library WAV reader confirmed sample rate, width and channels. [Implementation PR #3934](https://github.com/rmusser01/tldw_chatbook/pull/3934).
+
+On December 12, 2026, verified the fix delivered by [#3999](https://github.com/rmusser01/tldw_chatbook/pull/3999) on [dev at abf3c256bf](https://github.com/rmusser01/tldw_chatbook/commit/abf3c256bf6d59cde568090daac2b0a7768e85e0). Focused regression checks passed in `Tests/Audio/test_wav_writer.py`. No new ADR is needed for this status update. The implementation plan retains the original ADR reference.
 <!-- SECTION:NOTES:END -->
