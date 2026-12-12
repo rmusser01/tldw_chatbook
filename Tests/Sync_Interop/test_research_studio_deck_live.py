@@ -197,7 +197,11 @@ async def test_linked_images_and_audio_between_native_studio_readers(
         updated = assert_originals(update, home_image, voice, 1)
         assert updated["slides"][1]["metadata"]["studio"]["manual_duration_ms"] == 7500
         assert "duration_ms" not in updated["slides"][1]["metadata"]["studio"]["audio"]
-        assert read(after[local_row.title]) == native
+        replaced = json.loads(read(after[local_row.title]))
+        history = replaced.pop("history")
+        assert replaced == json.loads(native)
+        assert history["versions"][-1]["slides"] == json.loads(outgoing)["slides"]
+        assert len(history["assets"]) == 2
         await studio.exchange(device)
         assert after == rows() and await studio.exchange(device, review=True) == []
 

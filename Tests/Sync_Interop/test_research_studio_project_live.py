@@ -22,6 +22,16 @@ pytestmark = decks.pytestmark
 reading_home = decks.reading_home
 
 
+def append_snapshot(document):
+    """Expected project after a change that keeps all media links."""
+    previous = json.loads(document)
+    past = previous.setdefault("history", {"versions": []})
+    past["versions"].append(
+        {k: v for k, v in previous.items() if k not in ("history", "assets")}
+    )
+    return past
+
+
 def specialist_history(tmp_path):
     # Read the separate library independently, including all prior versions.
     path = tmp_path / "home/users/1/Slides.db"
@@ -160,6 +170,7 @@ async def test_editable_presentations_on_both_workspace_owners(
 
         # Reverse the direction for all three cards. Move the narrated slide
         # in each editor and replace a recording on the pinned generated card.
+        earlier = append_snapshot(original(saved))
         outgoing = json.loads(read(there["Local"]))
         outgoing["slides"].reverse()
         for index, slide in enumerate(outgoing["slides"]):
@@ -205,7 +216,9 @@ async def test_editable_presentations_on_both_workspace_owners(
             == source["id"]
         )
         assert specialist_history(tmp_path) == before
+        outgoing["history"] = earlier
         assert json.loads(original(here()["Local"])) == outgoing
+        assert len(outgoing["history"]["versions"]) == 5
         moved = json.loads(read(after["Server"]))["slides"][0]
         assert (moved["title"], moved["speaker_notes"]) == ("From Chatbook", "Pause")
         assert moved["metadata"]["studio"]["manual_duration_ms"] == 7500
@@ -213,11 +226,52 @@ async def test_editable_presentations_on_both_workspace_owners(
         await studio.exchange(device)
         assert rows() == after and await studio.exchange(device, review=True) == []
 
+        # Both edits made between runs survive. Restore the exact generated
+        # project in Chatbook, including its earlier recording, then bring back
+        # the intervening workspace version through the home file API.
+        project = DeckProject(store, wid, edited)
+        assert len(project.versions()) == 3
+        assert project.read(1)["title"] == json.loads(imported)["title"]
+        restored = project.restore(1)
+        assert DeckMedia(store, wid, restored).read(1, 1) == talk
+        await studio.exchange(device)
+        pinned = rows()["Home slides"]
+        state = json.loads(read(pinned))
+        assert read(pinned) == original(restored)
+        assert len(state["history"]["versions"]) == 3
+        assert {k: v for k, v in state.items() if k != "history"} == json.loads(
+            imported
+        )
+        assert write(after["Home slides"], independent).status_code == 409
+        previous = state["history"]["versions"][2]
+        assert previous["title"] == "Route"
+        # Reconstruct this earlier version using current and historical assets.
+        assets = {**state["assets"], **state["history"]["assets"]}
+        early = previous["slides"]
+        refs = {img["asset_ref"] for s in early for img in s["metadata"]["images"]}
+        refs.add(early[1]["metadata"]["studio"]["audio"]["asset_ref"])
+        replay = {**previous, "assets": {ref: assets[ref] for ref in refs}}
+        write(pinned, replay).raise_for_status()
+        await studio.exchange(device)
+        after = rows()
+        arrived = here()["Home slides"]
+        assert original(arrived) == read(after["Home slides"])
+        local_project = DeckProject(store, wid, arrived)
+        assert len(local_project.versions()) == 5
+        assert local_project.read(4) == local_project.read(1)
+        assert local_project.read(3) == local_project.read()
+        assert DeckMedia(store, wid, arrived).read(1, 1) == voice
+        assert specialist_history(tmp_path) == before
+        await studio.exchange(device)
+        assert rows() == after and await studio.exchange(device, review=True) == []
+
         # Racing changes to one project are held until an explicit review.
         offline = DeckProject(store, wid, received).remove(1)
         competing = json.loads(read(after["Server"]))
         competing["slides"][0]["content"] = "Home edit"
+        previous_history = append_snapshot(read(after["Server"]))
         write(after["Server"], competing).raise_for_status()
+        competing["history"] = previous_history
         await studio.exchange(device)
         [conflict] = await studio.exchange(device, review=True)
         assert conflict["reason"] == "independent_edits"
@@ -239,6 +293,10 @@ async def test_editable_presentations_on_both_workspace_owners(
     ):
         store = ResearchStudioStore(registry)
         assert {name: original(item) for name, item in here().items()} == expected
+        reopened = DeckProject(store, wid, here()["Home slides"])
+        assert len(reopened.versions()) == 5
+        assert reopened.read(1) == reopened.read(4)
+        assert reopened.read(3) == reopened.read()
         for name, index, png, wav in (
             ("Local", 1, image, voice),
             ("Server", 0, picture, talk),

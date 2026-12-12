@@ -15,6 +15,7 @@ from tldw_chatbook.Sync_Interop.research_studio_contract import (
     encoded,
     validate_artifact,
 )
+from tldw_chatbook.Sync_Interop.research_studio_deck import current_copy, revise_deck
 from tldw_chatbook.Sync_Interop.research_studio_files import describe_file, verify_file
 
 from .models import DEFAULT_WORKSPACE_ID, WorkspaceAuthority
@@ -296,7 +297,12 @@ class ResearchStudioStore:
             return _snapshot(row) if row else None
 
     def read_file(
-        self, workspace_id: str, artifact_id: str, *, expected_version: int
+        self,
+        workspace_id: str,
+        artifact_id: str,
+        *,
+        expected_version: int,
+        current_only: bool = False,
     ) -> bytes:
         """Read a verified original from the selected live workspace revision."""
         with self._workspace(workspace_id) as conn:
@@ -308,7 +314,14 @@ class ResearchStudioStore:
             ):
                 raise ValueError("Studio artifact changed or was removed")
             artifact = validate_artifact(json.loads(row["artifact_json"]))
-            return _file_bytes(conn, row["uid"], artifact)
+            data = _file_bytes(conn, row["uid"], artifact)
+            if (
+                current_only
+                and artifact["artifact_type"] == "slides"
+                and artifact["file"]["mime_type"] == "application/json"
+            ):
+                return current_copy(data)
+            return data
 
     def list(
         self,
@@ -364,6 +377,19 @@ class ResearchStudioStore:
                     descriptor = describe_file(
                         artifact["artifact_type"], name, file_bytes
                     )
+                    if (
+                        artifact["artifact_type"] == "slides"
+                        and artifact["file"]["mime_type"] == "application/json"
+                    ):
+                        if descriptor["mime_type"] != "application/json":
+                            raise ValueError(
+                                "Save a PDF or PPTX on a separate card to keep this project's history"
+                            )
+                        previous = _file_bytes(conn, row["uid"], artifact)
+                        revised = revise_deck(previous, file_bytes)
+                        if revised is not file_bytes:
+                            file_bytes = revised
+                            descriptor = describe_file("slides", name, file_bytes)
                     if artifact["content_type"] == artifact["file"]["mime_type"]:
                         artifact["content_type"] = descriptor["mime_type"]
                     artifact["file"] = descriptor

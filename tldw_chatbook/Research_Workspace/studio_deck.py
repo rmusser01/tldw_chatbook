@@ -8,6 +8,7 @@ from ..Sync_Interop.research_studio_deck import (
     DeckAssets,
     MAX_IMAGES_PER_SLIDE,
     asset_bytes,
+    deck_version,
     media_extension,
     media_mime,
 )
@@ -66,6 +67,8 @@ class _SavedDeck:
         return json.loads(data)
 
     def _save(self, deck: dict, assets: DeckAssets) -> StudioArtifact:
+        # The owner transaction adds history from the pinned previous file.
+        deck.pop("history", None)
         return self._store.update(
             self._workspace_id,
             self._saved.id,
@@ -116,9 +119,36 @@ def _media(deck: dict, slide: dict, number: int) -> list[dict]:
 class DeckProject(_SavedDeck):
     """Author the saved workspace revision, preserving independent card metadata."""
 
-    def read(self) -> dict:
+    def versions(self) -> list[dict]:
+        """List portable version numbers, oldest to current, without inline media."""
+        deck = self._open()
+        versions = [*deck.get("history", {}).get("versions", []), deck]
+        return [
+            {
+                "number": number,
+                "title": item["title"],
+                "slide_count": len(item["slides"]),
+                "first_slide": item["slides"][0].get("title") or "Slide 1",
+            }
+            for number, item in enumerate(versions, 1)
+        ]
+
+    def restore(self, version: int) -> StudioArtifact:
+        """Save a prior project state on this card without replacing later history."""
+        deck = self._open()
+        selected = deck_version(deck, version)
+        current = deck_version(
+            deck, len(deck.get("history", {}).get("versions", [])) + 1
+        )
+        if selected == current:
+            return self._saved
+        return self._save(selected, _remaining(selected))
+
+    def read(self, version: int | None = None) -> dict:
         """Read a text and media index without passing large media buffers to the UI."""
         deck = self._open()
+        if version is not None:
+            deck = deck_version(deck, version)
         return {
             "title": deck["title"],
             "slides": [

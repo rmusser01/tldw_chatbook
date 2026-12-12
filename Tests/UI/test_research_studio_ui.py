@@ -463,6 +463,144 @@ def saved_project(store, uid):
     return json.loads(store.read_file("a", uid, expected_version=saved.version))
 
 
+async def test_restore_previewed_deck_preserves_card_draft_and_intervening_save(
+    studio, deck
+):
+    from tldw_chatbook.Research_Workspace.studio_deck import DeckMedia, DeckProject
+
+    store, saved = deck.store, deck.saved
+    for file in (deck.image, deck.audio):
+        saved = DeckMedia(store, "a", saved).link(
+            0, file_name=file.name, file_bytes=file.read_bytes()
+        )
+    saved = DeckProject(store, "a", saved).edit(
+        0,
+        project_title="Route [/b]",
+        title="Arrival",
+        content="Meet at noon",
+        speaker_notes="Bring a map",
+    )
+    original = saved_project(store, saved.id)
+    current = DeckProject(store, "a", saved).remove(0)
+    app = StudioApp(studio)
+    async with app.run_test(size=(80, 24)) as pilot:
+        editor = await open_deck(pilot, deck)
+        label = editor.query_one("#research-studio-title", Input)
+        text = editor.query_one("#research-studio-content", TextArea)
+        label.value, text.text = "Draft label", "Draft description"
+
+        def frame():
+            return "\n".join(strip.text for strip in editor._compositor.render_strips())
+
+        assert "Versions" in frame(), frame()
+        await press(pilot, "#research-studio-versions")
+        picker = editor.query_one("#research-studio-version", Select)
+        preview = editor.query_one("#research-studio-version-preview", TextArea)
+        restore = editor.query_one("#research-studio-restore", Button)
+        await wait_for(pilot, lambda: picker.focusable and picker.value == 5)
+        assert preview.read_only and "Field notes" in preview.text
+        assert "Meet at noon" not in preview.text and restore.disabled
+        picker.focus()
+        await pilot.press("enter", "down", "enter")
+        await wait_for(pilot, lambda: restore.focusable)
+        assert picker.value == 4
+        assert all(
+            part in frame()
+            for part in (
+                "Route [/b]",
+                "Meet at noon",
+                "Bring a map",
+                ".png",
+                ".wav",
+                "Restore",
+            )
+        ), frame()
+        assert preview.text.index("Arrival") < preview.text.index("Map [/b]")
+        await pilot.resize_terminal(120, 36)
+        await pilot.pause()
+        assert "Field notes" in frame(), frame()
+        await pilot.resize_terminal(80, 24)
+        await press(pilot, "#research-studio-restore")
+        await press(pilot, "#cancel-button")
+        await wait_for(pilot, lambda: app.screen is editor)
+        assert store.get("a", saved.id) == current
+        await press(pilot, "#research-studio-restore")
+        await press(pilot, "#confirm-button")
+        await wait_for(pilot, lambda: app.screen is editor and label.focusable)
+        assert (label.value, text.text) == ("Draft label", "Draft description")
+        assert store.get("a", saved.id).title == "Survey"
+        restored = saved_project(store, saved.id)
+        assert restored["slides"] == original["slides"]
+        assert restored["assets"] == original["assets"]
+        assert "Arrival" in frame(), frame()
+        await press(pilot, "#research-studio-versions")
+        await wait_for(pilot, lambda: picker.focusable and picker.value == 6)
+        picker.value = 5
+        await wait_for(pilot, lambda: restore.focusable)
+        assert "Field notes" in preview.text and "Meet at noon" not in preview.text
+        await pilot.press("escape")
+        await wait_for(pilot, lambda: label.focusable)
+        await press(pilot, "#research-studio-save")
+        await wait_for(pilot, lambda: app.screen is app.workspace)
+        assert store.get("a", saved.id).title == "Draft label"
+        assert saved_project(store, saved.id) == restored
+
+
+@pytest.mark.parametrize("switch_workspace", [False, True])
+async def test_restore_rechecks_open_revision_and_workspace_after_confirmation(
+    studio, deck, switch_workspace
+):
+    from tldw_chatbook.Research_Workspace.studio_deck import DeckProject
+
+    store = deck.store
+    saved = DeckProject(store, "a", deck.saved).remove(0)
+    app = StudioApp(studio)
+    async with app.run_test(size=(80, 24)) as pilot:
+        editor = await open_deck(pilot, deck)
+        assert list(editor.query("#research-studio-versions"))
+        await press(pilot, "#research-studio-versions")
+        picker = editor.query_one("#research-studio-version", Select)
+        await wait_for(pilot, lambda: picker.focusable and picker.value == 2)
+        picker.value = 1
+        await press(pilot, "#research-studio-restore")
+        await wait_for(pilot, lambda: app.screen is not editor)
+        if switch_workspace:
+            studio.controller.select_workspace(
+                QualifiedWorkspaceRef(WorkspaceDataSource.LOCAL, "b")
+            )
+        else:
+            saved = store.update(
+                "a", saved.id, title="Received", expected_version=saved.version
+            )
+        await press(pilot, "#confirm-button")
+        status = editor.query_one("#research-studio-status", Static)
+        expected = "workspace changed" if switch_workspace else "reopen"
+        await wait_for(pilot, lambda: expected in str(status.render()).lower())
+        assert store.get("a", saved.id) == saved
+        assert store.list("b") == ((), 0)
+
+
+async def test_deck_copy_omits_removed_slide_and_its_media(studio, deck, tmp_path):
+    from tldw_chatbook.Research_Workspace.studio_deck import DeckMedia, DeckProject
+
+    store = deck.store
+    saved = DeckMedia(store, "a", deck.saved).link(
+        0, file_name=deck.image.name, file_bytes=deck.image.read_bytes()
+    )
+    saved = DeckProject(store, "a", saved).remove(0)
+    assert "history" in saved_project(store, saved.id)
+    app = StudioApp(studio)
+    async with app.run_test(size=(80, 24)) as pilot:
+        editor = await open_deck(pilot, deck)
+        editor.query_one("#research-studio-folder", Input).value = str(tmp_path)
+        await press(pilot, "#research-studio-export")
+        copy = tmp_path / "Survey.json"
+        await wait_for(pilot, copy.exists)
+        exported = json.loads(copy.read_bytes())
+        assert "history" not in exported and "assets" not in exported
+        assert [slide["content"] for slide in exported["slides"]] == ["Field notes"]
+
+
 async def test_create_presentation_without_a_file_then_edit_and_reopen(studio):
     from tldw_chatbook.Workspaces.research_studio import ResearchStudioStore
 

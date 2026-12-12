@@ -1,5 +1,9 @@
 # Lessons: what counts as evidence a change works
 
+## Test restore limits against the final UTF-8 file (TASK-1602.16.9, 2026-12-11)
+
+An imported presentation with 120 tree emoji fit the Studio structure budget in UTF-8. During restore, an intermediate ASCII serialization expanded each emoji from four bytes to twelve and rejected the slide before combining it with its history. The first small test limit also excluded a legitimate second copy of the slide in history. The [regression test](../../Tests/Workspaces/test_research_studio_history.py) now sets the limit to the measured size of the final UTF-8 project, including all versions, and checks that the ASCII-escaped slide alone would exceed it.
+
 ## The Research mode strip can mount before its first workspace read finishes (TASK-1602.16.7, 2026-12-11)
 
 The Studio import test passed in isolation and timed out waiting for **New** at 80×24 during a concurrent sync run. The mode button was already mounted and clickable while the initial workspace catalog was still changing the layout. The Studio list reads even when hidden. Wait for that read to enable **New** before clicking the mode strip, then check the target’s actual visible region and inherited disabled state. The mounted suite exercised the same sequence again without increasing the timeout.
