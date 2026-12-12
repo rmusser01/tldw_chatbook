@@ -32,14 +32,19 @@ from Tests.UI.test_product_maturity_gate1_core_loop_screen_adaptation import (
 )
 from tldw_chatbook.Agents.fleet_coordinator import FleetCoordinator
 from tldw_chatbook.Chat.attachment_core import PendingAttachment
+from tldw_chatbook.Chat.console_agent_bridge import SubAgentSummary
 from tldw_chatbook.Chat.console_environment_state import (
+    _MAX_FILE_ROWS,
     ENV_ROW_BRANCH,
     ENV_ROW_CHANGES,
     ENV_ROW_CHECKS,
     ENV_ROW_LOCAL,
+    ENV_ROW_PR,
+    MAX_TASK_LIST_ROWS,
     TASKS_ENTRY_ROW_PREFIX,
     TASKS_ROW_HEAD,
     BacklogTaskEntry,
+    BranchTaskState,
     EnvironmentSnapshot,
     EnvSourceAvailability,
     GitEnvState,
@@ -53,13 +58,21 @@ from tldw_chatbook.Chat.console_inspector_state import (
     ConsoleInspectorSectionState,
     InspectorSectionRow,
 )
-from tldw_chatbook.UI.Console_Modules.agent import _fleet_row_from_handle
+from tldw_chatbook.UI.Console_Modules.agent import (
+    _fleet_row_from_handle,
+    _fleet_row_from_summary,
+)
 from tldw_chatbook.Widgets.Console import ConsoleComposerBar
 from tldw_chatbook.Widgets.Console.console_inspector_section import (
     ConsoleInspectorSection,
     ConsoleInspectorSectionRow,
+    resolved_primary_text,
 )
-from tldw_chatbook.Widgets.glyph_fallback import set_ascii_glyph_mode
+from tldw_chatbook.Widgets.glyph_fallback import (
+    ASCII_GLYPH_FALLBACKS,
+    resolve_glyph_text,
+    set_ascii_glyph_mode,
+)
 
 #: A staged file whose own name holds two characters the table maps.
 _FILE_NAME = "todo ✓ ▸ v2.md"
@@ -312,3 +325,166 @@ def test_a_row_refuses_markers_that_are_not_its_ends(text, leading, trailing):
             leading_marker=leading,
             trailing_marker=trailing,
         )
+
+
+def test_an_app_text_row_declares_no_markers():
+    with pytest.raises(ValueError, match="app_text already resolves the whole line"):
+        InspectorSectionRow(
+            row_id="r", primary_text="✓ Changes", leading_marker="✓", app_text=True
+        )
+
+
+# --- the app's own glyphs, on every row kind ---------------------------------
+#
+# Review round 1: the fix must not stop any app-authored glyph from resolving.
+# These build the Environment and Tasks sections (and fleet rows) across their
+# row kinds -- every availability state, long names that force truncation,
+# stale rows, the "N more", surface and insert rows, fixed copy such as
+# "Settings ▸ Workspaces" -- and require that ASCII mode leaves no glyph from
+# the fallback table anywhere outside the user's own substrings.
+
+#: Heads every user-provided string, so it survives truncation and can be
+#: told apart from anything the app drew.
+_MARK = "◂✓▸●◂"
+_LONG = "-a-name-long-enough-that-the-row-must-cut-it"
+
+
+def _review_states(mark: str) -> dict[str, tuple[InspectorSectionRow, ...]]:
+    """Rows of every kind, with each user string starting with ``mark``."""
+    git_full = GitEnvState(
+        availability=EnvSourceAvailability.OK,
+        root="/w",
+        branch=f"{mark}feat/task-1{_LONG}",
+        upstream="origin/feat",
+        ahead=2,
+        behind=1,
+        adds=40,
+        dels=3,
+        files=tuple(
+            _changed_file(f"{mark}docs/{index}{_LONG}.md")
+            for index in range(_MAX_FILE_ROWS + 2)
+        ),
+        worktree_name=f"{mark}wt",
+        stale=True,
+    )
+    pr_full = PrEnvState(
+        availability=EnvSourceAvailability.OK,
+        number=7,
+        title=f"{mark}Pricing{_LONG}",
+        state="OPEN",
+        is_draft=True,
+        checks=(
+            PrCheck(name=f"{mark}lint{_LONG}", conclusion="failure"),
+            PrCheck(name="build", conclusion="pending"),
+            PrCheck(name="docs", conclusion="success"),
+        ),
+        stale=True,
+    )
+    git_ahead = GitEnvState(
+        availability=EnvSourceAvailability.OK, root="/w", branch=f"{mark}main", ahead=3
+    )
+    pending_pr = PrEnvState(
+        availability=EnvSourceAvailability.OK,
+        number=8,
+        title=f"{mark}Docs",
+        state="OPEN",
+        checks=(PrCheck(name="build", conclusion="pending"),),
+    )
+    merged_pr = PrEnvState(
+        availability=EnvSourceAvailability.OK,
+        number=9,
+        title=f"{mark}Done",
+        state="MERGED",
+        merged_at=_NOW,
+        checks=(PrCheck(name="build", conclusion="success"),),
+    )
+    every_env_row = frozenset(
+        {ENV_ROW_CHANGES, ENV_ROW_LOCAL, ENV_ROW_BRANCH, ENV_ROW_PR, ENV_ROW_CHECKS}
+    )
+
+    def env(git, pr=None, expanded=every_env_row):
+        snapshot = EnvironmentSnapshot(git=git, pr=pr or PrEnvState())
+        return project_environment_section(snapshot, expanded, now=_NOW).rows
+
+    def tasks(state, expanded=frozenset({TASKS_ROW_HEAD})):
+        return project_tasks_section(EnvironmentSnapshot(tasks=state), expanded).rows
+
+    statuses = ("In Progress", "To Do", "Done")
+    entries = tuple(
+        BacklogTaskEntry(str(index), f"{mark}Task{_LONG}", statuses[index % 3])
+        for index in range(MAX_TASK_LIST_ROWS + 2)
+    )
+    ok = EnvSourceAvailability.OK
+    states = {
+        f"env-{availability.name.lower()}": env(GitEnvState(availability=availability))
+        for availability in EnvSourceAvailability
+        if availability is not ok
+    }
+    states.update({
+        "env-full": env(git_full, pr_full),
+        "env-ahead-pending": env(git_ahead, pending_pr),
+        "env-merged-collapsed": env(git_ahead, merged_pr, frozenset()),
+        "tasks-scanning": tasks(TasksEnvState(availability=ok, scanning=True)),
+        "tasks-branch-task": tasks(TasksEnvState(
+            availability=ok,
+            branch_task=BranchTaskState("7", f"{mark}Task", "In Progress", 1, 3),
+            entries=entries,
+        )),
+        "tasks-backlog": tasks(TasksEnvState(availability=ok, entries=entries[:3])),
+        "tasks-backlog-collapsed": tasks(
+            TasksEnvState(availability=ok, entries=entries[:3]), frozenset()
+        ),
+    })
+    coordinator = FleetCoordinator(max_live=4, clock=time.monotonic)
+    handle = coordinator.reserve("find pricing", f"{mark}pricing{_LONG}")
+    coordinator.attach_run(handle.handle_id, "run-1")
+    (live,) = coordinator.snapshot()
+    states["fleet"] = (_fleet_row_from_handle(live, now=time.monotonic()),) + tuple(
+        _fleet_row_from_summary(
+            SubAgentSummary(
+                text=f"{mark}saved{_LONG}",
+                status=status,
+                run_id=f"run-{status}",
+                created_at="2026-09-04T00:00:00+00:00",
+                updated_at="2026-09-04T00:01:30+00:00",
+            ),
+            index,
+        )
+        for index, status in enumerate(("done", "error", "cancelled", "running"))
+    )
+    return states
+
+
+_REVIEW_STATE_IDS = tuple(_review_states(""))
+
+
+@pytest.mark.parametrize("state", _REVIEW_STATE_IDS)
+def test_app_copy_paints_as_it_did_before_in_ascii_mode(ascii_glyphs, state):
+    """With user text free of mapped characters, every row resolves exactly
+    as the old whole-line conversion did: the fix changes only user text."""
+    rows = _review_states("")[state]
+    assert rows, f"{state} built no rows"
+    for row in rows:
+        assert resolved_primary_text(row) == resolve_glyph_text(row.primary_text), (
+            row.row_id
+        )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("state", _REVIEW_STATE_IDS)
+async def test_no_app_glyph_survives_ascii_mode_outside_user_text(ascii_glyphs, state):
+    rows = _review_states(_MARK)[state]
+    app = _SectionHost(rows)
+    async with app.run_test(size=(80, 120)) as pilot:
+        await pilot.pause()
+        for row in rows:
+            painted = _painted_text(app, _primary_static(app, row.row_id))
+            assert painted.count(_MARK) == row.primary_text.count(_MARK), (
+                row.row_id,
+                painted,
+            )
+            leftover = painted.replace(_MARK, "")
+            assert not [c for c in leftover if c in ASCII_GLYPH_FALLBACKS], (
+                row.row_id,
+                painted,
+            )

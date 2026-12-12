@@ -86,11 +86,12 @@ CONSOLE_RAIL_COLLAPSED = "_console_rail_collapsed"
 def resolved_primary_text(row: InspectorSectionRow) -> str:
     """The row's primary line as painted in the current glyph mode.
 
-    TASK-34675: only the app-authored ends the row declares
-    (``leading_marker``/``trailing_marker``) go through the ASCII fallback;
-    the text between them is caller text -- a branch, file, check, task or
-    agent name -- and keeps every character, including a "✓" or "▸" of its
-    own. Identity while ASCII mode is off.
+    TASK-34675: only what the row declares as the app's goes through the
+    ASCII fallback: the whole line for ``app_text`` copy, else the
+    ``leading_marker``/``trailing_marker`` ends. The text between those ends
+    is caller text -- a branch, file, check, task or agent name -- and keeps
+    every character, including a "✓" or "▸" of its own. Identity while ASCII
+    mode is off.
 
     Args:
         row: The row whose ``primary_text`` to resolve.
@@ -99,6 +100,8 @@ def resolved_primary_text(row: InspectorSectionRow) -> str:
         ``row.primary_text`` with its declared markers resolved.
     """
     text = row.primary_text
+    if row.app_text:
+        return resolve_glyph_text(text)
     head, tail = len(row.leading_marker), len(row.trailing_marker)
     middle = text[head : len(text) - tail]
     return (
@@ -880,10 +883,13 @@ class ConsoleInspectorSection(RecomposeCaptureGuard, Vertical):
         # running -> done flips it without changing row identity/order), so
         # it too is always re-synced here, unconditionally.
         row_widget.cancellable = row.cancellable
-        if (row.primary_text, row.leading_marker, row.trailing_marker) != (
+        if (
+            row.primary_text, row.leading_marker, row.trailing_marker, row.app_text
+        ) != (
             previous_row.primary_text,
             previous_row.leading_marker,
             previous_row.trailing_marker,
+            previous_row.app_text,
         ):
             # TASK-31664 I3: resolved at this render seam, not in the
             # (pure) projection that built `row.primary_text` -- see
