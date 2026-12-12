@@ -16,6 +16,7 @@ class Harness(App):
     _dispatch_screen_navigation = TldwCli._dispatch_screen_navigation
     handle_screen_navigation = TldwCli.handle_screen_navigation
     _retain_unfinished_flush = TldwCli._retain_unfinished_flush
+    _flush_accepts_destination = staticmethod(TldwCli._flush_accepts_destination)
     NAVIGATION_FLUSH_TIMEOUT_SECONDS = 10
 
 async def main():
@@ -45,6 +46,9 @@ async def main():
         await release.wait()
     app._handle_screen_navigation_locked = navigate
     app._notify_navigation_failure = lambda route: None
+    # A vetoed flush rolls the nav bar back (TASK-34000.27, 71d599ccde); this
+    # harness has no nav bar, as it has no failure toast.
+    app._restore_nav_bar_highlight = lambda screen, *, screen_name: None
     async with app.run_test() as pilot:
         message = NavigateToScreen("chat")
         if sys.argv[1] == "worker":
