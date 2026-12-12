@@ -1606,62 +1606,66 @@ def refuse_real_profile_writes():
 # TASK-45911 continuation. Unlaned Tests/ subdirectories whose reds were
 # RecoveryRequired("raw_source_selection_changed"): the per-test
 # TLDW_CONFIG_PATH redirect no longer matches the config source selected at
-# collection (#2642). Found by the sweep of dev 4d35801ee9, attributed node
-# by node with a raise-site probe, fixed on dev 9fa0329ed0. A directory
-# matches on its FIRST component under Tests/, so a nested directory of the
-# same name elsewhere is not enrolled. Enrolled tests that write the shared
-# config (app start-up stamps it, settings saves) get its bytes back after
-# each test from _restore_bootstrap_profile_config; the probe's write hook saw
-# that restore after every such write. Tests that re-selected config with a
-# bare TLDW_CONFIG_PATH setenv now call select_config_source. Counts: red nodes in
-# the directory's -n 4 run on dev 9fa0329ed0 without -> with this block (the
-# worse of two shuffled runs), of its total. Every red left has a different
-# cause; the task notes list them.
+# collection (#2642). Found by the sweep of dev 4d35801ee9 and attributed
+# node by node with a raise-site probe. A directory matches on its FIRST
+# component under Tests/, so a nested directory of the same name elsewhere is
+# not enrolled. Enrolled tests share the worker's bootstrap profile, so none
+# may leave state there that changes a later test's outcome:
+# _restore_bootstrap_profile_config hands the config bytes back after each
+# test, and a test that writes elsewhere in the profile (HOME, the tool
+# sandbox, a data directory) points that write at its own tmp_path, or stays
+# in _T45911_NOT_ENROLLED. A scratch probe that snapshots the profile around
+# every test checked this. A test that re-selects config calls
+# select_config_source, never a bare TLDW_CONFIG_PATH setenv. Counts: red
+# nodes in one unshuffled -n 4 run over the same paths, dev 647f3e6484
+# without this block -> with it (EPERM reds left out), of the entry's total.
+# "fd-exhaustion victims" pass alone; they failed only after their xdist
+# worker held over 1024 open files. The task notes group the reds left by
+# cause.
 _T45911_DIRECTORIES = frozenset(
     {
-        "Chatbooks",  # 76 -> 19 of 774
-        "Chunking",  # 300 -> 3 of 885
+        "Chatbooks",  # 76 -> 8 of 774
+        "Chunking",  # 297 -> 0 of 878
         "Collections",  # 1 -> 0 of 15
         "Diarization",  # 2 -> 0 of 26
-        "Evals",  # 64 -> 6 of 937
+        "Evals",  # 65 -> 8 of 937
         "Evaluations_Interop",  # 1 -> 0 of 46
         "Event_Handlers",  # 17 -> 0 of 57
         "External_Connectors",  # 1 -> 0 of 10
         "Feedback",  # 1 -> 0 of 15
-        "integration",  # 40 -> 19 of 164
-        "Internal_Prompts",  # 15 -> 13 of 88
-        "Library",  # 47 -> 9 of 4189
-        "LLM_Calls",  # 7 -> 4 of 2560
-        "MCP",  # 45 -> 21 of 2081
+        "integration",  # 39 -> 18 of 162
+        "Internal_Prompts",  # 15 -> 14 of 88
+        "Library",  # 45 -> 8 of 4186
+        "LLM_Calls",  # 7 -> 5 of 2560 (1 of them fd-exhaustion victims)
+        "MCP",  # 23 -> 156 of 1989 (149 of them fd-exhaustion victims)
         "MCP_Governance",  # 1 -> 0 of 14
         "Media",  # 5 -> 0 of 358
         "Outputs",  # 1 -> 0 of 12
-        "ProductionApp",  # 35 -> 19 of 106
-        "QA",  # 8 -> 7 of 90
+        "ProductionApp",  # 35 -> 19 of 106 (1 of them fd-exhaustion victims)
         "RAG_Admin",  # 21 -> 0 of 89
         "RAG_Eval",  # 4 -> 3 of 372
-        "RAG_Search",  # 99 -> 6 of 528
-        "Research",  # 8 -> 1 of 268
-        "RuntimePolicy",  # 33 -> 1 of 445
-        "Scheduling",  # 54 -> 11 of 1130
+        "RAG_Search",  # 101 -> 51 of 528 (48 of them fd-exhaustion victims)
+        "Research",  # 8 -> 0 of 268
+        "RuntimePolicy",  # 33 -> 2 of 445 (1 of them fd-exhaustion victims)
+        "Scheduling",  # 59 -> 11 of 1130 (2 of them fd-exhaustion victims)
         "Server_Runtime",  # 2 -> 0 of 13
-        "Skills",  # 52 -> 6 of 602
-        "STT",  # 36 -> 1 of 946
+        "Skills",  # 51 -> 3 of 581
+        "STT",  # 37 -> 1 of 946
         "Study_Interop",  # 2 -> 0 of 146
-        "Sync_Interop",  # 3 -> 1 of 680
+        "Sync_Interop",  # 6 -> 1 of 680
         "Text2SQL_Interop",  # 1 -> 0 of 12
-        "Tools",  # 218 -> 36 of 2535
+        "Tools",  # 198 -> 48 of 2449 (41 of them fd-exhaustion victims)
         "Tools_Interop",  # 1 -> 0 of 10
         "Transcription",  # 69 -> 43 of 237
         "Translation",  # 1 -> 0 of 11
         "User_Governance",  # 1 -> 0 of 10
-        "Utils",  # 40 -> 76 of 2616
-        "Web_Scraping",  # 125 -> 22 of 387
+        "Utils",  # 10 -> 7 of 2542 (1 of them fd-exhaustion victims)
+        "Web_Scraping",  # 125 -> 17 of 387
         "Web_Scraping_Interop",  # 1 -> 0 of 11
-        "Web_Server",  # 1 -> 0 of 335
+        "Web_Server",  # 2 -> 0 of 333
         "WebClipper",  # 1 -> 0 of 11
-        "Widgets",  # 15 -> 9 of 884
-        "Workspaces",  # 11 -> 28 of 1118
+        "Widgets",  # 13 -> 6 of 881
+        "Workspaces",  # 38 -> 8 of 1118
         "Writing_Interop",  # 1 -> 0 of 58
     }
 )
@@ -1680,25 +1684,25 @@ _T45911_FILES = frozenset(
         "Local_Ingestion/test_local_file_ingestion.py",  # 6 -> 0 of 34
         "Local_Ingestion/test_parse_url_routing.py",  # 3 -> 0 of 3
         "Local_Ingestion/test_transcribe_cpp_ingestion.py",  # 4 -> 0 of 5
-        "Local_Ingestion/test_video_download_cookies.py",  # 9 -> 1 of 9
+        "Local_Ingestion/test_video_download_cookies.py",  # 9 -> 0 of 9
         "Local_Ingestion/test_video_egress_guard.py",  # 5 -> 0 of 7
         "Local_Ingestion/test_web_article_ingestion.py",  # 11 -> 0 of 13
         "Notes/test_note_backlink_query.py",  # 10 -> 0 of 11
-        "Notes/test_note_import_executor.py",  # 135 -> 6 of 141
-        "Notes/test_notes_scope_service_library_canvas.py",  # 14 -> 2 of 16
+        "Notes/test_note_import_executor.py",  # 135 -> 0 of 141
+        "Notes/test_notes_scope_service_library_canvas.py",  # 14 -> 0 of 16
         "Notes/test_notes_sync_legacy_migration.py",  # 2 -> 0 of 33
         "Notes/test_notes_sync_version_states.py",  # 1 -> 0 of 9
-        "RAG/simplified/test_chroma_persist_directory.py",  # 2 -> 1 of 9
+        "RAG/simplified/test_chroma_persist_directory.py",  # 3 -> 1 of 9
         "RAG/simplified/test_chunking_algorithms.py",  # 16 -> 0 of 17
         "RAG/simplified/test_collection_fingerprint.py",  # 1 -> 0 of 13
-        "RAG/simplified/test_collection_indexes.py",  # 1 -> 0 of 10
+        "RAG/simplified/test_collection_indexes.py",  # 6 -> 0 of 10
         "RAG/simplified/test_compatibility.py",  # 10 -> 0 of 10
-        "RAG/simplified/test_index_isolation_integration.py",  # 1 -> 0 of 8
+        "RAG/simplified/test_index_isolation_integration.py",  # 8 -> 0 of 8
         "RAG/simplified/test_rag_service_basic.py",  # 23 -> 1 of 26
         "RAG/simplified/test_search_service.py",  # 1 -> 0 of 27
-        "RAG/simplified/test_search_signature_contract.py",  # 2 -> 0 of 5
-        "RAG/simplified/test_store_error_degradation.py",  # 5 -> 0 of 7
-        "RAG/simplified/test_vector_store_selection.py",  # 6 -> 0 of 32
+        "RAG/simplified/test_search_signature_contract.py",  # 3 -> 0 of 5
+        "RAG/simplified/test_store_error_degradation.py",  # 7 -> 0 of 7
+        "RAG/simplified/test_vector_store_selection.py",  # 7 -> 0 of 32
         "RAG/test_active_config_resolution.py",  # 22 -> 0 of 37
         "RAG/test_chunking_service.py",  # 10 -> 0 of 17
         "RAG/test_config_profiles.py",  # 42 -> 0 of 46
@@ -1706,13 +1710,13 @@ _T45911_FILES = frozenset(
         "RAG/test_first_run_import.py",  # 25 -> 0 of 27
         "RAG/test_lazy_embeddings_rag_dependency_check.py",  # 1 -> 0 of 6
         "RAG/test_parent_child_adapter.py",  # 7 -> 0 of 7
-        "RAG/test_scope_store_filtering.py",  # 11 -> 2 of 25
+        "RAG/test_scope_store_filtering.py",  # 24 -> 2 of 25
         "Subscriptions/test_app_watchlists_db_wiring.py",  # 2 -> 0 of 2
-        "Subscriptions/test_briefing_cast.py",  # 21 -> 4 of 67
+        "Subscriptions/test_briefing_cast.py",  # 21 -> 2 of 67
         "Subscriptions/test_briefing_presets_db.py",  # 3 -> 1 of 25
         "Subscriptions/test_briefing_selection.py",  # 17 -> 0 of 26
         "Subscriptions/test_briefing_service.py",  # 24 -> 0 of 42
-        "Subscriptions/test_daily_report_demo.py",  # 13 -> 1 of 17
+        "Subscriptions/test_daily_report_demo.py",  # 13 -> 0 of 17
         "Subscriptions/test_feed_server.py",  # 1 -> 0 of 51
         "Subscriptions/test_item_persist.py",  # 9 -> 0 of 9
         "Subscriptions/test_server_watchlists_service.py",  # 1 -> 0 of 17
@@ -1721,22 +1725,22 @@ _T45911_FILES = frozenset(
         "Subscriptions/test_watchlist_check_in_flight_guard.py",  # 6 -> 1 of 6
         "Subscriptions/test_watchlist_check_now_source_id.py",  # 2 -> 0 of 2
         "Subscriptions/test_watchlist_content_kind_producer.py",  # 13 -> 0 of 24
-        "Subscriptions/test_watchlist_failure.py",  # 35 -> 9 of 84
-        "Subscriptions/test_watchlist_feed_api_in_flight_guard.py",  # 5 -> 4 of 5
+        "Subscriptions/test_watchlist_failure.py",  # 35 -> 0 of 84
+        "Subscriptions/test_watchlist_feed_api_in_flight_guard.py",  # 5 -> 3 of 5
         "Subscriptions/test_watchlist_preview_service.py",  # 4 -> 0 of 4
-        "Subscriptions/test_watchlist_scope_service.py",  # 3 -> 1 of 19
+        "Subscriptions/test_watchlist_scope_service.py",  # 3 -> 0 of 19
         "Subscriptions/test_watchlists_db_instance_and_off_loop.py",  # 11 -> 0 of 17
         "Subscriptions/test_watchlists_operation_coordinator.py",  # 11 -> 0 of 15
-        "Subscriptions/test_watchlists_service_off_loop.py",  # 22 -> 3 of 22
-        "test_database_path_privacy.py",  # 26 -> 23 of 57
+        "Subscriptions/test_watchlists_service_off_loop.py",  # 22 -> 2 of 22
+        "test_database_path_privacy.py",  # 25 -> 2 of 57
         "test_websearch_config.py",  # 1 -> 0 of 1
         "TTS/test_alltalk_backend.py",  # 4 -> 0 of 4
         "TTS/test_legacy_backend_registry.py",  # 1 -> 0 of 15
-        "TTS/test_legacy_bridge.py",  # 1 -> 1 of 82
+        "TTS/test_legacy_bridge.py",  # 1 -> 0 of 82
         "TTS/test_local_provider_contracts.py",  # 21 -> 4 of 25
         "TTS/test_openai_compatible_endpoint.py",  # 12 -> 0 of 88
         "TTS/test_stts_audio_cpp_generation.py",  # 6 -> 0 of 78
-        "TTS/test_tts_app_ownership.py",  # 4 -> 4 of 45
+        "TTS/test_tts_app_ownership.py",  # 4 -> 2 of 45
         "TTS/test_tts_connection_error_copy.py",  # 1 -> 0 of 4
         "TTS/test_tts_logging_privacy.py",  # 4 -> 0 of 23
     }
@@ -1748,10 +1752,6 @@ _T45911_NOT_ENROLLED = frozenset(
         "integration/test_first_run_pocket_tts_flow.py",  # selects its own config
         "Library/test_library_collections_config.py",  # selects its own config
         "MCP/test_permission_store.py",  # patches Path.read_bytes past the restore
-        "QA/test_console_notes_workspace_uat.py",  # selects its own config
-        # TASK-45973 owns this file: any edit to it would pull its red importer
-        # (Tests/UI/test_console_watchlists_mounted_uat.py) into the PR smoke.
-        "QA/test_console_watchlists_workflow_uat.py",
         # Patches os.name to "nt" for the whole test, so the bootstrap
         # teardown's receipt cleanup builds a WindowsPath and errors; still
         # red enrolled at 647f3e6484, after #4092.
