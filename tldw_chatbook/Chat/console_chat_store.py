@@ -9865,11 +9865,13 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
         return written
 
     async def _drain_agent_handoff_writer(self, pending: dict[str, Any]) -> bool:
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
         while pending["durable_revision"] != pending["revision"]:
             # Snapshot on the owning loop; the worker must never read typing state.
             revision, draft = pending["revision"], pending["draft"]
             try:
                 written = await asyncio.to_thread(
+                    run_finite_local_worker,
                     self.persistence.update_agent_handoff_draft,
                     pending["conversation_id"],
                     expected_revision=pending["durable_revision"],

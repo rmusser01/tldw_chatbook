@@ -266,6 +266,7 @@ async def _persist_console_settings_components_locked(
     the newest live revision is durable (or fails) before any joined waiter
     returns.
     """
+    from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
     written: set[host.ConsoleSettingsComponent] = set()
     failed: set[host.ConsoleSettingsComponent] = set()
     stale: set[host.ConsoleSettingsComponent] = set()
@@ -559,6 +560,7 @@ async def _persist_console_settings_components_locked(
                 )
                 try:
                     result = await host.asyncio.to_thread(
+                        run_finite_local_worker,
                         self.persistence.save_conversation_mixin_preferences,
                         conversation_id=conversation_id,
                         expected_revision=base,

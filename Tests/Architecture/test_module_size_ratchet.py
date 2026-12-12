@@ -93,7 +93,9 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-03, TASK-43744 review (owner rule: raise by the change's own
     # lines; dev 6b4da075a2 measures exactly its row): the generation and
     # context writes run through run_owned_db_call, 788 + 4 = 792.
-    "tldw_chatbook/Chat/console_settings_persistence.py": 792,
+    # 2026-12-12, # owner decision 2026-10-04 (expand limits): TASK-34100.16.1.5 +2: the mixin preference save runs through run_finite_local_worker
+    # (792 -> 794, measured).
+    "tldw_chatbook/Chat/console_settings_persistence.py": 794,
     "tldw_chatbook/Chat/console_memory_banner.py": 207,
     "tldw_chatbook/Chat/console_trace_maintenance_runtime.py": 185,
     "tldw_chatbook/DB/prompt_export.py": 241,
@@ -571,6 +573,7 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-14, rebased onto dev a687dcc72b (29,243 measured): TASK-34100.28's
     # +13 on top, 29,256, exact.
     # PR #4140 on dev b2b8d24ce4: exact size after integrating portable sync.
+    # 2026-12-15, owner decision 2026-10-04 (expand limits): TASK-34100.16.1.5: trace privacy and emote actor-pack reads run through run_finite_local_worker.
     "tldw_chatbook/Chat/console_chat_controller.py": 29248,
     # ADR-220: existing interrupt and compaction owners gain explicit coordination.
     # TASK-41637, 2026-11-18: +9, a round armed with no running app and no
@@ -678,9 +681,8 @@ _BUDGETS: dict[str, int] = {
     # +4 on top, 22,432, exact.
     # PR #4140 on dev b2b8d24ce4: exact size after integrating portable sync.
     # TASK-48053 shares receipt validation with the promotion owner.
-    # 2026-12-12, # owner decision 2026-10-04 (expand limits): TASK-34100.16.1.5 +2: the roleplay projection write runs
-    # through run_finite_local_worker (rebased onto dev).
-    "tldw_chatbook/Chat/console_chat_store.py": 22413,
+    # 2026-12-15, owner decision 2026-10-04 (expand limits): TASK-34100.16.1.5: the roleplay projection write and the agent handoff draft write run through run_finite_local_worker.
+    "tldw_chatbook/Chat/console_chat_store.py": 22417,
     # TASK-33622.14: the aggregate Roleplay draft guard moved to
     # UI/Persona_Modules/roleplay_draft_guard.py (dev had grown to 16,533,
     # over this row; the move brings it to 16,397).
@@ -827,9 +829,9 @@ _BUDGETS: dict[str, int] = {
     # TASK-47523 moved the delete reload and latch check out (measured).
     # 2026-12-19, TASK-47842 (owner waiver, the TASK-41630 rule): 17,102 ->
     # 17,106 (+4, measured), the first-row auto-select skips a dialog on top.
-    # 2026-12-12, # owner decision 2026-10-04 (expand limits): TASK-34100.16.1.5 +111: each ChaChaNotes offload on the
+    # 2026-12-12, # owner decision 2026-10-04 (expand limits): TASK-34100.16.1.5 +126: each ChaChaNotes offload on the
     # Roleplay screen runs through run_finite_local_worker (rebased onto dev).
-    "tldw_chatbook/UI/Screens/personas_screen.py": 17217,
+    "tldw_chatbook/UI/Screens/personas_screen.py": 17232,
     # Roleplay frame B1: recipient ceiling for the moved header code (spec 5.4).
     # Roleplay frame B1 (TASK-33910.2), owner decision 2026-10-04 ("expand the
     # limits"), applied 2026-10-09: the final-review fix that puts a name and a
@@ -1880,10 +1882,10 @@ _BUDGETS: dict[str, int] = {
     # 2026-11-19: re-measured after rebasing onto dev a6df4d8d48 (owner rule: exact, or dev's row + this branch's growth where dev exceeds it): 9231 -> 9230.
     # 2026-11-20: re-measured after rebasing onto dev d85e90bc9e (owner rule: exact, or dev's row + this branch's growth where dev exceeds it): 9230 -> 9233.
     # 2026-11-22: re-measured after rebasing onto dev 2f7790873a (owner rule: exact, or dev's row + this branch's growth where dev exceeds it): 8958 -> 9230.
-    # 2026-12-12, # owner decision 2026-10-04 (expand limits): TASK-34100.16.1.5 +2: the conversation rename, state and unread
-    # writes and the browser's local list run through run_finite_local_worker
-    # (9,230 -> 9,232, measured).
-    "tldw_chatbook/UI/Console_Modules/workspace.py": 9232,
+    # 2026-12-12, # owner decision 2026-10-04 (expand limits): TASK-34100.16.1.5 +8: the conversation rename, state and unread
+    # writes and reads and the browser's local list run through run_finite_local_worker
+    # (9,230 -> 9,238, measured).
+    "tldw_chatbook/UI/Console_Modules/workspace.py": 9238,
     # 2026-11-29, TASK-42655 (owner rule 2026-10-04: a fix over a size ratchet
     # raises the row): crosses 4000 at 4000 (+21: dev 3979), exact measurement.
     # The ordinary send route captures the chat's mix-ins and their revision
@@ -2412,7 +2414,9 @@ _BUDGETS: dict[str, int] = {
     # 2026-11-19, rebased onto dev a6df4d8d48: 5167 -> 5220 (polish-1b's
     # own +53; same owner decision: expand limits, don't contort code).
     # 2026-12-03, dev ratchet catch-up after 1765b512b2 (+33): 5,220 -> 5,253.
-    "tldw_chatbook/Notes/notes_sync_runtime.py": 5253,
+    # 2026-12-12, # owner decision 2026-10-04 (expand limits): TASK-34100.16.1.5 +4: the runtime adapter's note reads run through run_finite_local_worker
+    # (5,253 -> 5,257, measured).
+    "tldw_chatbook/Notes/notes_sync_runtime.py": 5257,
     # 2026-12-03, dev ratchet catch-up after 4d53af8742 (+6): 4,997 -> 5,003.
     "tldw_chatbook/Personal_Context/repository.py": 5003,
     # owner decision 2026-11-06 (expand limits, never contort code): TASK-39040

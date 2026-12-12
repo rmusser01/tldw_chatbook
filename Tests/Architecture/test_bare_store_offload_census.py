@@ -460,6 +460,26 @@ class _Module:
         return result
 
 
+def _standard_attributes() -> frozenset[str]:
+    """Attribute names of the built-in and common standard-library types."""
+    import asyncio
+    import io
+    import pathlib
+    import sqlite3
+    import threading
+
+    types = (
+        str, bytes, bytearray, dict, list, set, tuple, int, float, object,
+        pathlib.Path, io.StringIO, io.BytesIO, threading.Event, threading.Thread,
+        threading.Lock().__class__, asyncio.Queue, asyncio.Event,
+        sqlite3.Connection, sqlite3.Cursor,
+    )
+    return frozenset(name for kind in types for name in dir(kind))
+
+
+_STANDARD_ATTRIBUTES = _standard_attributes()
+
+
 class _Package:
     """Every parsed module, its classes and defs, and the store methods."""
 
@@ -513,10 +533,10 @@ class _Package:
     def reached_unique(self, name: str, depth: int) -> frozenset[str]:
         """Markers of the one def named ``name`` in the package, if exactly one.
 
-        Only a private name (``_picker_options``): a public one may as well be a
-        standard-library method (``path.read_text``) as the package's one def.
+        Never a dunder, and never a name the standard types answer to
+        (``path.read_text``): that receiver may as well be one of them.
         """
-        if depth < 0 or not name.startswith("_") or name.startswith("__"):
+        if depth < 0 or name.startswith("__") or name in _STANDARD_ATTRIBUTES:
             return frozenset()
         key = (name, depth)
         cached = self._unique.get(key)
@@ -722,6 +742,20 @@ ALLOWLIST: dict[tuple[str, str, str], tuple[str, str]] = {
         NO_STORE_HANDLE, "renames the export file (UI/Screens/personas_screen.py _export_expression_set)"),
     ("UI/Screens/personas_screen.py", "PersonasScreen._export_expression_set", "temp.write_bytes"): (
         NO_STORE_HANDLE, "writes the export file (UI/Screens/personas_screen.py _export_expression_set)"),
+    ("UI/Screens/llm_screen.py", "LLMScreen._run_curated_preflight", "@work(thread=True, group='llm_curated_preflight', exit_on_error=False)"): (
+        NO_STORE_HANDLE, "provisions or probes a local model; reads no ChaChaNotes or Media (UI/Screens/llm_screen.py)"),
+    ("UI/Screens/llm_screen.py", "LLMScreen._run_curated_provision", "@work(thread=True, group='llm_curated_install', exit_on_error=False)"): (
+        NO_STORE_HANDLE, "provisions or probes a local model; reads no ChaChaNotes or Media (UI/Screens/llm_screen.py)"),
+    ("UI/Screens/llm_screen.py", "LLMScreen._run_remote_preflight", "@work(thread=True, group='llm_remote_preflight', exit_on_error=False)"): (
+        NO_STORE_HANDLE, "provisions or probes a local model; reads no ChaChaNotes or Media (UI/Screens/llm_screen.py)"),
+    ("UI/Screens/llm_screen.py", "LLMScreen._run_remote_provision", "@work(thread=True, group='llm_remote_install', exit_on_error=False)"): (
+        NO_STORE_HANDLE, "provisions or probes a local model; reads no ChaChaNotes or Media (UI/Screens/llm_screen.py)"),
+    ("UI/Screens/llm_screen.py", "LLMScreen._start_audio_cpp_operation.runner", "lambda: asyncio.run(self._preflight_curated(reference))"): (
+        NO_STORE_HANDLE, "provisions or probes a local model; reads no ChaChaNotes or Media (UI/Screens/llm_screen.py)"),
+    ("UI/Screens/llm_screen.py", "LLMScreen._start_audio_cpp_operation.runner", "self._audio_cpp_installed_result"): (
+        NO_STORE_HANDLE, "provisions or probes a local model; reads no ChaChaNotes or Media (UI/Screens/llm_screen.py)"),
+    ("Widgets/Settings_Widgets/personal_context_provenance.py", "PersonalContextProvenanceDetails._read", "@work(thread=True, group='personal-context-provenance-read', exit_on_error=False)"): (
+        NO_STORE_HANDLE, "reads Personal Context settings provenance, not ChaChaNotes or Media (Widgets/Settings_Widgets/personal_context_provenance.py _read)"),
     ("UI/Screens/personas_screen.py", "PersonasScreen._render_inspector_avatar", "cache.prepare"): (
         NO_STORE_HANDLE, "image render cache over bytes already read (UI/Screens/personas_screen.py _render_inspector_avatar)"),
     ("UI/Screens/personas_screen.py", "PersonasScreen._render_character_expression_slot", "cache.prepare"): (
