@@ -134,7 +134,16 @@ def _shared_case(root, *, held):
     from tldw_chatbook.Notes.file_notes_replica import FileNotesReplica
     from tldw_chatbook.Study_Interop.recovery import recovery_adapters
 
-    generator = study_store.__wrapped__(root)
+    from contextlib import ExitStack
+
+    # study_store takes the `opened` closer since TASK-41035 (ae24fc151e).
+    handles = ExitStack()
+
+    def keep(closable):
+        handles.callback(closable.close)
+        return closable
+
+    generator = study_store.__wrapped__(root, keep)
     source, _asset = next(generator)
     try:
         config = context(source, "chachanotes_db_path")
@@ -208,6 +217,7 @@ def _shared_case(root, *, held):
         assert journal.recover() == "recovery_required"
     finally:
         generator.close()
+        handles.close()
 
 
 def test_interrupted_wait_retires_callback_before_cleanup_or_native_release(
