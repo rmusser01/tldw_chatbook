@@ -131,7 +131,9 @@ async def test_tool_cost_pending_max_merge_and_repaint_on_load(
 
 
 @pytest.mark.asyncio
-async def test_console_asks_the_app_accessors_not_its_flags_by_name(monkeypatch) -> None:
+async def test_console_asks_the_app_accessors_not_its_flags_by_name(
+    monkeypatch,
+) -> None:
     """TASK-46180: TldwCli answers for its quit and boot flags; the Console asks it."""
     import asyncio
     from types import SimpleNamespace
@@ -156,11 +158,18 @@ async def test_console_asks_the_app_accessors_not_its_flags_by_name(monkeypatch)
 
     loop = asyncio.get_running_loop()
     submissions = []
-    monkeypatch.setattr(loop, "run_in_executor", lambda *args: submissions.append(args))
+
+    def run_in_executor(*args):
+        submissions.append(args)
+        return loop.create_future()  # a started load fails the assert, not the double
+
+    monkeypatch.setattr(loop, "run_in_executor", run_in_executor)
     ctrl = object.__new__(ConsoleContextSpendController)
     ctrl._screen = SimpleNamespace(app_instance=app)
     ctrl._console_tool_costs_busy = False
     ctrl._console_tool_costs_dirty = False
+    ctrl._console_tool_costs_disk = None
+    ctrl._console_tool_costs_pending = {}
     ctrl._console_tool_costs_io("load")  # the app is quitting: no load starts
     assert submissions == [] and not ctrl._console_tool_costs_busy
     assert app._deferred_console_tool_cost_loads == [print]
