@@ -34,6 +34,7 @@ from tldw_chatbook.DB.Client_Media_DB_v2 import MediaDatabase
 from tldw_chatbook.Library.library_media_state import (
     MediaBrowseScope,
     MediaTrashScope,
+    build_media_browse_result,
     build_media_trash_result,
 )
 from tldw_chatbook.Media import LocalMediaReadingService, MediaReadingScopeService
@@ -293,8 +294,15 @@ def _assert_media_reader_geometry(screen: LibraryScreen) -> dict[str, int]:
         else:
             assert pane.display is False
             assert pane.region.area == 0
-    assert shell.reader.display is True
-    assert shell.reader.region.area > 0
+    if layout.reader_width:
+        assert shell.reader.display is True
+        assert shell.reader.region.area > 0
+    else:
+        # 92540a6542 (TASK-45400.2, LIB-02): with no item open, a stage too
+        # narrow for list and work pane (80x24) goes to the Items list whole.
+        assert layout.items_open is True
+        assert shell.reader.display is False
+        assert shell.reader.region.area == 0
 
     row_width = 0
     items_chrome = 0
@@ -702,10 +710,16 @@ async def _walk_size(
             normal_retained = normal.retained_items
             assert len(normal_retained) == 20
             selected_normal_id = str(normal_retained[7]["id"])
+            # The applied scope moves to page 2 before the rows remount, so
+            # wait for page 2's own rows, not just any 20.
             await _wait_for_condition(
                 pilot,
                 lambda: (
-                    len(screen.query(".library-media-row")) == 20
+                    tuple(
+                        getattr(row, "media_id", None)
+                        for row in screen.query(".library-media-row")
+                    )
+                    == tuple(str(item["id"]) for item in normal_retained)
                     and int(
                         screen.query_one("#library-media-row-scroll").max_scroll_y
                     )
@@ -724,9 +738,8 @@ async def _walk_size(
             assert saved_scroll[1] > 0
             assert screen._media_state.selected_media_id != selected_normal_id
 
-            # Prove the normal viewer's retained-return policy while the
-            # page is fresh. Restore later marks this retained page stale,
-            # and stale rows intentionally reject viewer actions.
+            # Prove the normal viewer's retained-return policy before any
+            # Trash mutation: Restore later re-reads this page (task-31275).
             viewer_row = _normal_media_row(screen, selected_normal_id)
             viewer_row.press()
             await _wait_for_condition(
@@ -735,6 +748,9 @@ async def _walk_size(
                     screen._media_state.view == "viewer"
                     and screen._media_state.reader_session.pending_request is None
                     and screen._media_state.reader_session.loaded_id
+                    == selected_normal_id
+                    # The mounted viewer takes the loaded item a refresh later.
+                    and screen.query_one("#library-media-viewer").viewer.canonical_id
                     == selected_normal_id
                 ),
                 message="Normal Media row never loaded its exact viewer target.",
@@ -1275,10 +1291,33 @@ async def _walk_size(
                 expected_ids=after_restore_ids,
             )
             assert db.get_media_by_id(44, include_trash=False) is not None
-            assert normal.freshness == "stale"
-            assert normal.retained_items is normal_retained
-            assert all(
-                str(item["id"]) != restore_id for item in normal.retained_items
+            # 99aad792d2 (task-31275): the app's own Trash mutations re-read
+            # the normal Media page instead of leaving it stale behind a
+            # manual Retry, so the retained page is replaced by a fresh read
+            # of the same scope.
+            await _wait_for_condition(
+                pilot,
+                lambda: (
+                    normal.freshness == "fresh"
+                    and not normal.loading
+                    and normal.applied_scope == MediaBrowseScope(page=2)
+                    and normal.retained_items is not normal_retained
+                ),
+                message="Restore never re-read the normal Media page.",
+            )
+            current_page_two = build_media_browse_result(
+                MediaBrowseScope(page=2),
+                await scope_service.search_media(
+                    mode="local",
+                    query="",
+                    limit=20,
+                    offset=20,
+                    library_summary=True,
+                    sort_by=MediaBrowseScope(page=2).sort_by,
+                ),
+            )
+            assert tuple(str(item["id"]) for item in normal.retained_items) == (
+                tuple(str(item["id"]) for item in current_page_two.items)
             )
             trash_return = screen._media_state.trash_return
             assert trash_return is not None
