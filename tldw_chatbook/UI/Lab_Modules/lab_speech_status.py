@@ -20,11 +20,13 @@ from tldw_chatbook.UI.destination_recovery import optional_dependency_recovery_s
 from tldw_chatbook.UI.Speech.speech_runtime_status import (
     SpeechLocalDependencyAvailability,
 )
-from tldw_chatbook.Utils.optional_deps import DEPENDENCIES_AVAILABLE
 
 #: Stable selector the recovery state reports against, unchanged from when
 #: this rendered inside the sidebar.
 SPEECH_CAPABILITY_SELECTOR = "speech-capability-status"
+
+#: The most recent probe result, reused by ``refresh=False`` calls.
+_last_snapshot: SpeechLocalDependencyAvailability | None = None
 
 _LOCAL_CAPABILITIES = (
     ("Local transcription", "stt", "transcription_faster_whisper"),
@@ -57,15 +59,21 @@ def speech_local_dependency_availability(
     """Return independent local dependency facts without provider inference.
 
     Args:
-        refresh: Re-run non-importing local module-presence probes.
+        refresh: Re-run the non-importing local module-presence probes. When
+            False, reuse the last probe's snapshot (probing if none exists).
 
     Returns:
         A four-capability snapshot. External provider readiness is deliberately
         absent because local imports cannot prove it.
     """
 
-    if refresh:
-        return SpeechLocalDependencyAvailability(
+    # TASK-25704: without ``refresh`` this used to return the raw
+    # ``DEPENDENCIES_AVAILABLE`` flags, which start False and stay False until
+    # a checker runs -- so installed backends read as missing. It now reuses
+    # the last probe instead, probing once if there is none.
+    global _last_snapshot
+    if refresh or _last_snapshot is None:
+        _last_snapshot = SpeechLocalDependencyAvailability(
             stt=any(
                 _speech_dependency_installed(module_name)
                 for module_name in (
@@ -81,13 +89,7 @@ def speech_local_dependency_availability(
             omnivoice=_speech_dependency_installed("onnxruntime")
             and _speech_dependency_installed("tokenizers"),
         )
-    return SpeechLocalDependencyAvailability(
-        stt=bool(DEPENDENCIES_AVAILABLE.get("stt_processing", False)),
-        kokoro=bool(DEPENDENCIES_AVAILABLE.get("kokoro_onnx", False)),
-        chatterbox=bool(DEPENDENCIES_AVAILABLE.get("chatterbox", False)),
-        higgs=bool(DEPENDENCIES_AVAILABLE.get("higgs_tts", False)),
-        omnivoice=bool(DEPENDENCIES_AVAILABLE.get("omnivoice_tts", False)),
-    )
+    return _last_snapshot
 
 
 def _speech_dependency_installed(module_name: str) -> bool:
