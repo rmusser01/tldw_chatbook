@@ -1041,9 +1041,9 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         self._tree_expanded_watchlist_ids: frozenset[int] = frozenset()
         self._tree_active_tag: str | None = None
         self._tree_load_generation = 0
-        # False until a tree load has read the source rows: until then the
-        # cached rows above are empty, not a count of zero (TASK-46050).
-        self._tree_sources_loaded = False
+        # Which source-row branches a tree load has read: until then the cached
+        # rows above are empty, not a count of zero (TASK-46050).
+        self._tree_branches_read: set[str] = set()
         self._tree_snapshot = TreeDataSnapshot((), (), (), {}, {})
         self._tree_snapshot_failures: frozenset[str] = frozenset()
         self._tree_failure_episode_active = False
@@ -1626,8 +1626,10 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
             for source_id, values in snapshot.source_counts.items()
         }
         self._tree_snapshot_failures = snapshot.failures
-        if not snapshot.failures & {"all_sources", "unassigned_sources"}:
-            self._tree_sources_loaded = True
+        self._tree_branches_read |= {
+            "all_sources",
+            "unassigned_sources",
+        } - snapshot.failures
         notify = getattr(self.app_instance, "notify", None)
         if snapshot.failures and not self._tree_failure_episode_active:
             self._tree_failure_episode_active = True
@@ -1784,7 +1786,6 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         # single reactive assignment onto whichever pane happens to be
         # mounted, never a rebuild -- an open create form is not even queried.
         self._push_scoped_sources_to_pane()
-        self._push_attach_state()
 
     def _resolve_breadcrumb_labels(self, scope: TreeScope) -> list[str]:
         """Display names for `scope`'s ancestor chain, for the Inspector.
@@ -1861,9 +1862,8 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
 
         The Inspector's two snapshot-derived widgets are patched rather than
         rebuilt, following `_repaint_item_status_cell`'s discipline: the
-        `State:` line is one `Static.update`, and the Console attach control
-        is one `disabled`/`tooltip` pair straight off `_wc_attach_state()` —
-        the same tuple `compose_content` hands `_build_inspector_pane`.
+        `State:` line here, and the Console attach control with the header
+        (`_show_centre_status`).
         """
         if not self._dom_is_live:
             return
@@ -1874,7 +1874,6 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
             pass
         else:
             summary.update(self._watchlists_state_summary_text())
-        self._push_attach_state()
 
     def _push_attach_state(self) -> None:
         """Bring the mounted Console attach control up to date."""
@@ -2005,9 +2004,16 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         """Whether `scoped_source_rows()` is an answer, not an unloaded cache.
 
         A watchlist scope queries its rows; every other scope reads the tree's
-        (TASK-46050).
+        (TASK-46050). Server-backed Read has no local rows to answer with.
         """
-        return self._tree_sources_loaded or self.tree_scope.watchlist_id is not None
+        if self.active_section == "items" and self._read_recovery_active:
+            return False
+        scope = self.tree_scope
+        if scope.watchlist_id is not None:
+            return True
+        unassigned = "unassigned" in (scope.kind, scope.parent_context)
+        branch = "unassigned_sources" if unassigned else "all_sources"
+        return branch in self._tree_branches_read
 
     def _staging_summary_line(self, rows: Sequence[Mapping[str, Any]]) -> Text:
         """The one line the Console-staging block collapses to.
@@ -2096,6 +2102,12 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         `compose_content` can get it without constructing (and discarding) a
         pane widget just to read it.
         """
+        if self.active_section == "items" and self._read_recovery_active:
+            return (
+                True,
+                "Server-backed Read has no local sources to stage. "
+                "Switch to Local in Reader.",
+            )
         if not self._wc_loaded:
             return (
                 True,
@@ -2541,7 +2553,14 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
     async def _show_centre_status(
         self, workbench: WatchlistsWorkbench, section: str, markers: list[Widget]
     ) -> None:
-        """Show ``markers`` in the mounted header, or rebuild a missing one."""
+        """Show ``markers`` in the mounted header, or rebuild a missing one.
+
+        The Console attach control follows here too: everything that changes
+        what staging would send also updates this header -- a snapshot, a tree
+        load, a scope move, a section switch, server-backed Read -- so the line
+        and the button cannot disagree (TASK-46050).
+        """
+        self._push_attach_state()
         try:
             header = workbench.query_one(WatchlistsCentreStatus)
         except NoMatches:
@@ -4732,7 +4751,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         Record intent, drain serially, never cancel (TASK-1541's lesson,
         applied here to DOM swaps rather than durable writes). Both
         `WatchlistsWorkbench.refresh_region_content` and
-        `refresh_header_content` are remove-then-mount pairs with an `await`
+        `WatchlistsCentreStatus.show` are remove-then-mount pairs with an `await`
         between the two halves -- Textual's `NodeList._ensure_unique_id`
         refuses to mount the replacement while the old widget still holds the
         same id, so there is no atomic single-await swap available. A worker

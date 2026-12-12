@@ -102,6 +102,14 @@ class WatchlistsConsoleHandoff:
                     severity="warning",
                 )
             return
+        # The button shows this too, but may be a step behind: never send a
+        # count of sources that are not known yet (TASK-46050).
+        blocked, reason = screen._wc_attach_state()
+        if blocked:
+            notify = getattr(self.app_instance, "notify", None)
+            if callable(notify):
+                notify(reason, severity="warning", markup=False)
+            return
         open_chat_with_handoff = getattr(
             self.app_instance, "open_chat_with_handoff", None
         )

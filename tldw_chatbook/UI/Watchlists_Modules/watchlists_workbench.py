@@ -574,13 +574,6 @@ class WatchlistsWorkbench(Vertical):
             await child.remove()
         await container.mount(replacement)
 
-    async def refresh_header_content(self) -> None:
-        """Replace only header factory output, leaving the body untouched."""
-        if self._header is None:
-            return
-        replacement = self._header()
-        await self.replace_header(replacement)
-
     async def replace_header(self, replacement: Widget) -> None:
         """Commit one already-built header replacement."""
         try:

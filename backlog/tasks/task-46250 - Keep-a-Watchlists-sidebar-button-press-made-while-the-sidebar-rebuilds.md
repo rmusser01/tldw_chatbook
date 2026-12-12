@@ -23,5 +23,5 @@ The local review of the Watchlists follow-ups reproduced it on 2026-12-12 with `
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
 - [ ] #1 A press on a sidebar button made while a sidebar rebuild is pending has its normal effect, shown by a test that fails on the current product
-- [ ] #2 The sidebar keeps its expansion, tag filter, selection and focus across a reload, as today
+- [ ] #2 The sidebar keeps its expansion, tag filter and selection across a reload, as today, and focus stays on the entry that had it (today it falls back to the sidebar itself)
 <!-- AC:END -->

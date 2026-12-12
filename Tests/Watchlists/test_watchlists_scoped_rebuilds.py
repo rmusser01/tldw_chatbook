@@ -24,7 +24,7 @@ from contextlib import asynccontextmanager
 from collections import Counter
 from datetime import datetime, timedelta, timezone
 import threading
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 from textual.containers import VerticalScroll
@@ -2694,6 +2694,51 @@ async def test_the_all_scope_summary_names_no_count_until_the_tree_has_loaded():
                 [b.disabled for b in screen.query("#wc-attach-to-console")] == [False]
             ),
         ), "the tree load must bring the mounted Stage button up to date"
+
+
+async def test_stage_follows_the_scope_when_only_some_rows_are_known(monkeypatch):
+    """TASK-46050: the Stage button says what the header says, scope by scope.
+
+    With the all-sources rows unreadable, a watchlist still queries its own and
+    Unassigned was read, so only All must wait. A press that gets through a
+    button one step behind must not send a count either.
+    """
+    app = _build_test_app()
+    watchlist_id = _seed(app)
+
+    def _unreadable():
+        raise RuntimeError("source rows unavailable")
+
+    monkeypatch.setattr(
+        app.watchlist_bundle_service, "list_all_source_rows", _unreadable
+    )
+    app.open_chat_with_handoff = Mock()
+    host = DestinationHarness(app, "watchlists_collections")
+    async with host.run_test(size=(180, 50)) as pilot:
+        screen = host.screen_stack[-1]
+        await _wait_for_mount_loads(screen, pilot)
+        if not screen.query("#wc-attach-to-console"):
+            screen.action_toggle_right_rail()
+
+        async def stage_disabled(scope: TreeScope, expected: bool) -> bool:
+            screen.tree_scope = scope
+            return await wait_until(
+                pilot,
+                lambda: (
+                    [b.disabled for b in screen.query("#wc-attach-to-console")]
+                    == [expected]
+                ),
+            )
+
+        everything = TreeScope(kind="all")
+        watchlist = TreeScope(kind="watchlist", watchlist_id=watchlist_id)
+        assert await stage_disabled(everything, True)
+        screen._console_handoff.attach_to_console(screen)
+        app.open_chat_with_handoff.assert_not_called()
+
+        assert await stage_disabled(watchlist, False)
+        assert await stage_disabled(everything, True)
+        assert await stage_disabled(TreeScope(kind="unassigned"), False)
 
 
 async def test_a_failed_first_tree_load_still_names_no_count(monkeypatch):

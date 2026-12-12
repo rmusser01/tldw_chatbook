@@ -700,41 +700,23 @@ async def test_refresh_region_content_preserves_heading_on_factory_failure() -> 
 
 
 @pytest.mark.asyncio
-async def test_refresh_header_replaces_only_header_and_is_failure_safe() -> None:
-    calls = 0
-    fail = False
-
-    def header() -> Label:
-        nonlocal calls
-        calls += 1
-        if fail:
-            raise RuntimeError("header failed")
-        return Label(f"header-{calls}", id="wl-centre-status")
-
+async def test_replace_header_replaces_only_the_header() -> None:
     class _App(App[None]):
         def compose(self) -> ComposeResult:
             yield WatchlistsWorkbench(
                 RegionLayout(),
-                header=header,
+                header=lambda: Label("old", id="wl-centre-status"),
                 read_mode=True,
                 id="wl-workbench",
             )
 
     app = _App()
     async with app.run_test() as pilot:
-        workbench = app.query_one(WatchlistsWorkbench)
         body = app.query_one("#wl-workbench-body")
-        old_header = app.query_one("#wl-centre-status")
-        await workbench.refresh_header_content()
+        fresh = Label("new", id="wl-centre-status")
+        await app.query_one(WatchlistsWorkbench).replace_header(fresh)
         await pilot.pause()
-        fresh_header = app.query_one("#wl-centre-status")
-        assert fresh_header is not old_header
-        assert app.query_one("#wl-workbench-body") is body
-
-        fail = True
-        with pytest.raises(RuntimeError, match="header failed"):
-            await workbench.refresh_header_content()
-        assert app.query_one("#wl-centre-status") is fresh_header
+        assert app.query_one("#wl-centre-status") is fresh
         assert app.query_one("#wl-workbench-body") is body
 
 

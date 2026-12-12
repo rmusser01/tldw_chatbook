@@ -1039,6 +1039,12 @@ async def test_entering_server_read_hides_local_reader_navigation_without_querie
             and not screen.query(f"#wl-tree-node-watchlist-{watchlist['id']}"),
         )
         assert not screen.query(f"#wl-tree-node-source-{watchlist['id']}-{source_id}")
+        # Read shows no local rows here, so staging them would say "0 sources".
+        app.open_chat_with_handoff = Mock()
+        assert screen._wc_attach_state()[0] is True
+        assert all(b.disabled for b in screen.query("#wc-attach-to-console"))
+        screen._console_handoff.attach_to_console(screen)
+        app.open_chat_with_handoff.assert_not_called()
         rendered = host.export_screenshot()
         assert "Cross-tab local watchlist" not in rendered
         assert "Local counted feed" not in rendered

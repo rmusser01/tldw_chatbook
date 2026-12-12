@@ -3549,7 +3549,7 @@ async def test_switching_backend_clears_the_mounted_panes_selection():
 async def test_a_surface_refresh_requested_mid_drain_is_served_by_the_same_drainer():
     """TASK-2200: record intent, drain serially, never cancel.
 
-    `refresh_region_content`/`refresh_header_content` are remove-then-mount
+    `refresh_region_content`/`replace_header` are remove-then-mount
     pairs with an `await` between the halves, so a worker cancelled in that
     window (what `exclusive=True` does to its predecessor) leaves the region
     stripped and never refilled. Three call sites now want those swaps, so the
