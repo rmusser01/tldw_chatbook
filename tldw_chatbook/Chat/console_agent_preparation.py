@@ -1195,6 +1195,8 @@ def _prepare_native_reply(
         preset_fallback_state=self._db.get_run_fallback_state,
     )
 
+    adapter._external_files = getattr(local_provider, "_external_files", None)
+
     # PR3a-1 Task 6b (audit F1): this turn's own key into
     # `self._live[conversation_id]`. Minted here because `run_turn`
     # only hands back the primary run id when the turn ENDS, and the

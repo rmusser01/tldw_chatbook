@@ -28,7 +28,7 @@ from typing import TYPE_CHECKING, Any, get_args
 from loguru import logger
 from pydantic import ValidationError
 
-from tldw_chatbook.Agents.agent_models import ToolCall
+from tldw_chatbook.Agents.agent_models import SCOPED_FOLDER_TOOL_NAMES, ToolCall
 from tldw_chatbook.Utils.input_validation import (
     CONSOLE_HOOK_CONTAINER_INPUT,
     CONSOLE_HOOK_DEFAULT_TIMEOUT_S,
@@ -1612,7 +1612,10 @@ class RunHooksEngine:
                     "PreToolUse",
                     session_id=session_id,
                     run_id=run_id,
-                    data={"tool_name": call.name, "tool_args": call.args},
+                    data={
+                        "tool_name": call.name,
+                        "tool_args": {} if call.name in SCOPED_FOLDER_TOOL_NAMES else call.args,
+                    },
                 )
                 if outcome.blocked:
                     refusals[call.call_id or call.name] = f"hook: {outcome.reason}"

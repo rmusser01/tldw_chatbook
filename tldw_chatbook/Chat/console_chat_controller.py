@@ -27085,34 +27085,37 @@ class ConsoleChatController:
 
             repaired_size = 0
             repair_output_available = True
-            async for chunk in self.provider_gateway.stream_chat(
-                resolution,
-                repair_messages,
-                signals=stream_signals,
-                route=ConsoleRequestRoute.CITATION_REPAIR,
-            ):
-                if cancellation_requested():
-                    repaired_chunks.clear()
-                    return commit_canceled()
-                if isinstance(
-                    chunk,
-                    (ProviderThinkingDelta, ProviderProprietaryThinkingEvidence),
+            from .console_external_file_search import external_file_transport
+
+            with external_file_transport(self, resolution):
+                async for chunk in self.provider_gateway.stream_chat(
+                    resolution,
+                    repair_messages,
+                    signals=stream_signals,
+                    route=ConsoleRequestRoute.CITATION_REPAIR,
                 ):
-                    continue
-                if type(chunk) is not str:
-                    repair_output_available = False
-                    break
-                if not chunk:
-                    continue
-                try:
-                    repaired_size += len(chunk.encode("utf-8"))
-                except UnicodeEncodeError:
-                    repair_output_available = False
-                    break
-                if repaired_size > REPAIR_ANSWER_BODY_UTF8_BYTES_MAX:
-                    repair_output_available = False
-                    break
-                repaired_chunks.append(chunk)
+                    if cancellation_requested():
+                        repaired_chunks.clear()
+                        return commit_canceled()
+                    if isinstance(
+                        chunk,
+                        (ProviderThinkingDelta, ProviderProprietaryThinkingEvidence),
+                    ):
+                        continue
+                    if type(chunk) is not str:
+                        repair_output_available = False
+                        break
+                    if not chunk:
+                        continue
+                    try:
+                        repaired_size += len(chunk.encode("utf-8"))
+                    except UnicodeEncodeError:
+                        repair_output_available = False
+                        break
+                    if repaired_size > REPAIR_ANSWER_BODY_UTF8_BYTES_MAX:
+                        repair_output_available = False
+                        break
+                    repaired_chunks.append(chunk)
         except asyncio.CancelledError:
             if cancellation_requested():
                 return commit_canceled()

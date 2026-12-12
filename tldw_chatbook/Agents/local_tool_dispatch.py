@@ -78,6 +78,16 @@ def _invoke_detailed(
             dispatch_started=False,
             provider_terminal=native_host.LocalProviderTerminal.NOT_STARTED,
         )
+    if name in self._external_tool_names:
+        result = spec.handler(args)
+        return native_host.LocalToolInvocationResult(
+            result=result,
+            final_gate="scoped_review",
+            approval_consumed=False,
+            reason_code=native_host.LocalToolInvocationReason.HANDLER_RETURNED,
+            dispatch_started=True,
+            provider_terminal=native_host.LocalProviderTerminal.RETURNED,
+        )
     try:
         authority, clean_args = self._select_admitted_root(name, args)
     except ValueError as exc:

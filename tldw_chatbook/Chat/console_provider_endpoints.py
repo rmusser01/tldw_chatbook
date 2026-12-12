@@ -237,6 +237,22 @@ def effective_provider_discovery_endpoint(
     return urlunparse((parsed.scheme, parsed.netloc, "/v1", "", "", ""))
 
 
+def huggingface_router_chat_url(endpoint: object) -> str | None:
+    """Resolve the official router URL used by the Hugging Face chat adapter."""
+    if not isinstance(endpoint, str) or not (candidate := endpoint.strip()):
+        return None
+    if "://" not in candidate:
+        candidate = f"https://{candidate}"
+    from tldw_chatbook.Utils.input_validation import validate_url
+
+    if not validate_url(candidate):
+        return None
+    parsed = urlparse(candidate)
+    if (parsed.hostname or "").lower() != "router.huggingface.co":
+        return None
+    return f"{parsed.scheme}://{parsed.netloc}/v1/chat/completions"
+
+
 def builtin_provider_endpoint(
     provider_key: str,
     provider_settings: Mapping[str, object] | None = None,
@@ -488,6 +504,16 @@ def adapter_api_base_url(execution_key: str, base_url: str | None) -> str | None
     if execution_key == "custom-hosted" and base_url is not None:
         base_url = base_url.rstrip("/").removesuffix("/chat/completions")
     return base_url or None
+
+
+def scoped_adapter_base_url(execution_key: str, base_url: str | None) -> str | None:
+    """Pin the reviewed destination for adapter dispatch and trace verification."""
+    from tldw_chatbook.Utils.sensitive_llm_logging import scoped_provider_endpoint
+
+    endpoint = scoped_provider_endpoint()
+    if endpoint:
+        return adapter_api_base_url(execution_key, base_url) or endpoint
+    return None
 
 
 def meaningful_adapter_base_url(execution_key: str, base_url: str | None) -> str | None:

@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import time
 from collections.abc import Callable
+from contextlib import nullcontext
 from dataclasses import replace
 from threading import RLock
 from typing import TYPE_CHECKING, Any
@@ -478,6 +479,13 @@ class ResponseRuleRuntime:
             )
             assessment = await self._owned(session_id, self.assess_completed(source))
             if assessment is not None and assessment.outcome == "violation":
+                from tldw_chatbook.Chat.console_external_file_search import (
+                    current_external_file_route,
+                )
+
+                if current_external_file_route(self.controller) is not None:
+                    self._project(session_id, reason="external_folder_correction_requires_review")
+                    return
                 if session_id in self._goal_inputs:
                     # ADR227 gives this accepted Goal attempt exactly one native run.
                     # No settled-run continuation seam can own a second generation.
@@ -563,6 +571,7 @@ class ResponseRuleRuntime:
         # Read before "checking" is shown: a cancellation during this read
         # (a Stop or a teardown cancelling the check) leaves no stale chip.
         judge_held = None
+        transport = nullcontext()
         if semantic:
             from tldw_chatbook.Chat.console_automatic_submission import (
                 emergency_stop_turn_refusal,
@@ -570,6 +579,16 @@ class ResponseRuleRuntime:
 
             if await emergency_stop_turn_refusal() is not None:
                 judge_held = EMERGENCY_STOP_UNVERIFIED_REASON
+            else:
+                from tldw_chatbook.Chat.console_external_file_search import (
+                    ExternalDeliveryRefused,
+                    external_file_transport,
+                )
+
+                try:
+                    transport = external_file_transport(self.controller, resolution)
+                except ExternalDeliveryRefused:
+                    judge_held = "external_folder_destination_changed"
             if not self.acceptance_current(source):
                 return None
         self._project(source.session_id, phase="checking", reason="")
@@ -592,14 +611,15 @@ class ResponseRuleRuntime:
             else None
         )
         try:
-            assessment = await self.evaluator.assess(
-                source,
-                inputs,
-                rules,
-                resolution=resolution,
-                lease=lease,
-                judge_held=judge_held,
-            )
+            with transport:
+                assessment = await self.evaluator.assess(
+                    source,
+                    inputs,
+                    rules,
+                    resolution=resolution,
+                    lease=lease,
+                    judge_held=judge_held,
+                )
         except asyncio.CancelledError:
             if lease is not None:
                 lease.cancel_acceptance("cancelled")

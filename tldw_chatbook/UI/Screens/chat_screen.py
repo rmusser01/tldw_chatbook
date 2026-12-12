@@ -1267,6 +1267,7 @@ CONSOLE_FLEET_MARKER_LEGEND = (
 #: `set_pending_worktree_merge` is never wired on this screen, so no such
 #: card is ever mounted here. Add its selector the day it is.
 CONSOLE_DECISION_CARD_SELECTORS: tuple[str, ...] = (
+    "#console-folder-access-card",
     "#chat-approval-card",
     "#chat-question-card",
     "#chat-skill-install-card",
@@ -23209,9 +23210,11 @@ class ChatScreen(BaseAppScreen):
         """Push native Console task-resume state into its task cards."""
         try:
             task_cards = self.query_one("#console-task-surface", ChatTaskCards)
+            controller = self._console_chat_controller
             return task_cards.sync_state(
                 self._task_resume_state,
                 operation_rows=self._watchlists_operation_rows,
+                folder_access_host=getattr(controller, "_interrupt_host", None),
             )
         except QueryError:
             return False

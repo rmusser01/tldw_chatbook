@@ -648,6 +648,46 @@ async def test_capture_on_sanitizes_verified_shadow_before_adapter_entry() -> No
 
 
 @pytest.mark.asyncio
+async def test_capture_on_with_scoped_evidence_pins_the_shipped_endpoint() -> None:
+    from tldw_chatbook.Chat.console_provider_endpoints import builtin_provider_endpoint
+    from tldw_chatbook.Utils.sensitive_llm_logging import scoped_provider_transport
+
+    base = builtin_provider_endpoint("openai")
+    resolution = ConsoleProviderResolution(
+        provider="openai",
+        base_url=base,
+        model="gpt-4.1",
+        ready=True,
+        execution_key="openai",
+        streaming=False,
+    )
+    calls, shadows = [], []
+
+    def adapter(**kwargs):
+        calls.append(kwargs)
+        return {"choices": [{"message": {"content": "ok"}}]}
+
+    gateway = ConsoleProviderGateway(
+        chat_api_call_fn=adapter, trace_shadow_sink=shadows.append
+    )
+    prepared = _capture_on_prepared_request(gateway, resolution)
+    with scoped_provider_transport(base):
+        result = [
+            item
+            async for item in gateway.stream_chat(
+                resolution,
+                prepared,
+                route=ConsoleRequestRoute.FRESH,
+                capture_mode=ConsoleTraceCaptureMode.CAPTURE_ON,
+            )
+        ]
+
+    assert result == ["ok"]
+    assert calls[0]["api_base_url"] == base
+    assert shadows[0].available
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("execution_key", ["vllm", "local_vllm"])
 async def test_ephemeral_vllm_capture_on_keeps_live_target_out_of_durable_shadows(
     execution_key: str,

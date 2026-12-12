@@ -810,6 +810,7 @@ class LocalToolProvider:
         project_index_service: Any = None,
         project_index_scopes: Mapping[str, Any] | None = None,
         presentation_authority: ApprovalAuthority | None = None,
+        external_files: Any = None,
     ) -> None:
         self._presentation_authority = presentation_authority
         self._root = workspace_root
@@ -989,7 +990,16 @@ class LocalToolProvider:
                 for spec in selected_specs
                 if LocalApprovalEffect.MUTATES_LOCAL not in spec.approval_effects
             ]
-        self._specs = {s.name: s for s in selected_specs}
+        self._external_files = external_files
+        scoped_specs = _external_file_specs(external_files, self) if external_files else ()
+        self._external_tool_names = frozenset(spec.name for spec in scoped_specs)
+        self._specs = {spec.name: spec for spec in (*selected_specs, *scoped_specs)}
+        self._external_read_spec = None
+        if external_files is not None:
+            self._external_read_spec = self._specs.get("fs_read") or next(
+                spec for spec in _filesystem_specs(selected_executor)
+                if spec.name == "fs_read"
+            )
         self._native_ordinary_specs = (
             dict(self._specs)
             if specs is None and _default_specs is _NATIVE_DEFAULT_SPECS
@@ -1505,7 +1515,13 @@ class LocalToolProvider:
         Raises:
             KeyError: If ``name`` is not a registered local tool.
         """
-        spec = self._specs[name]
+        return self._hub_for_spec(self._specs[name])
+
+    def external_read_policy_tool(self) -> HubTool:
+        return self._hub_for_spec(self._external_read_spec)
+
+    @staticmethod
+    def _hub_for_spec(spec: LocalToolSpec) -> HubTool:
         return HubTool(
             server_key=LOCAL_SERVER_KEY,
             server_label=LOCAL_SERVER_LABEL,
@@ -2080,7 +2096,7 @@ class LocalToolProvider:
         # hook resolves by LLM-facing name ("fs_list").
         name = name.split(":", 1)[1] if ":" in name else name
         spec = self._specs.get(name)
-        if spec is None:
+        if spec is None or name in self._external_tool_names:
             return None
         try:
             authority, _clean_args = self._select_admitted_root(name, args)
@@ -3751,6 +3767,9 @@ _NATIVE_WORKTREE_EFFECTS = _ORDINARY_NATIVE_EFFECTS = MappingProxyType(
         "git_log": "read",
         "git_blame": "read",
         "git_branches": "read",
+        "search_external_files": "none",
+        "read_external_match": "none",
+        "propose_workspace_folder": "none",
         "web_fetch": "none",
         "web_search": "none",
         "web_crawl": "none",
@@ -3779,6 +3798,87 @@ _NATIVE_WORKTREE_EFFECTS = _ORDINARY_NATIVE_EFFECTS = MappingProxyType(
         "character_save": "none",
     }
 )
+
+
+def _external_file_specs(access: Any, provider: LocalToolProvider) -> tuple[LocalToolSpec, ...]:
+    from tldw_chatbook.Chat.console_external_file_search import (
+        PROPOSE_WORKSPACE_FOLDER,
+        READ_EXTERNAL_MATCH,
+        SEARCH_EXTERNAL_FILES,
+    )
+    from tldw_chatbook.Tools.external_file_scan import external_file_worker_available
+
+    pin = LocalToolSpec(
+        name=PROPOSE_WORKSPACE_FOLDER,
+        description=(
+            "Propose a read-only folder binding for future turns in this workspace. "
+            "The user reviews the exact folder and separately chooses whether to pin it."
+        ),
+        parameters={
+            "type": "object",
+            "properties": {
+                "reason": {"type": "string", "maxLength": 1024},
+                "path": {"type": "string", "description": "Absolute local folder path."},
+                "folder_id": {"type": "string", "description": "Folder reference from search in this turn."},
+                "match_id": {"type": "string", "description": "Pin the containing folder of this match."},
+            },
+            "required": ["reason"],
+            "additionalProperties": False,
+        },
+        handler=lambda args: access.invoke(provider, PROPOSE_WORKSPACE_FOLDER, args),
+        exposure=LocalToolExposure.CONSOLE_ONLY,
+        approval_effects=(LocalApprovalEffect.MUTATES_LOCAL,),
+        execution_policy=ToolExecutionPolicy.DEFINITIVE_AFTER_START,
+        operation="workspace.pin_folder",
+        worktree_effect="none",
+    )
+    if not external_file_worker_available():
+        return (pin,)
+
+    return (
+        pin,
+        LocalToolSpec(
+            name=SEARCH_EXTERNAL_FILES,
+            description=(
+                "Search selected local folders outside captured workspace roots. The user "
+                "reviews folders once for this turn; refine freely within that scope."
+            ),
+            parameters={
+                "type": "object",
+                "properties": {
+                    "query": {"type": "string", "maxLength": 1024},
+                    "mode": {"type": "string", "enum": ["name", "text"], "default": "text"},
+                    "expand_scope": {"type": "boolean", "default": False},
+                },
+                "required": ["query"],
+                "additionalProperties": False,
+            },
+            handler=lambda args: access.invoke(provider, SEARCH_EXTERNAL_FILES, args),
+            exposure=LocalToolExposure.CONSOLE_ONLY,
+            approval_effects=(LocalApprovalEffect.PRIVATE_READ,),
+            operation="file.external_search",
+            worktree_effect="none",
+        ),
+        LocalToolSpec(
+            name=READ_EXTERNAL_MATCH,
+            description="Read a bounded line range from a match found by external folder search this turn.",
+            parameters={
+                "type": "object",
+                "properties": {
+                    "match_id": {"type": "string"},
+                    "start_line": {"type": "integer", "minimum": 1, "default": 1},
+                    "line_count": {"type": "integer", "minimum": 1, "maximum": 200, "default": 200},
+                },
+                "required": ["match_id"],
+                "additionalProperties": False,
+            },
+            handler=lambda args: access.invoke(provider, READ_EXTERNAL_MATCH, args),
+            exposure=LocalToolExposure.CONSOLE_ONLY,
+            approval_effects=(LocalApprovalEffect.PRIVATE_READ,),
+            operation="file.external_read",
+            worktree_effect="none",
+        ),
+    )
 
 
 def _filesystem_specs(

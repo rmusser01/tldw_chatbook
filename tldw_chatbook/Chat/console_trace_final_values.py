@@ -21,6 +21,7 @@ from tldw_chatbook.Chat.console_provider_endpoints import (
     CONFIG_READING_LOCAL_EXECUTION_KEYS,
     adapter_api_base_url,
     meaningful_adapter_base_url,
+    scoped_adapter_base_url,
 )
 from tldw_chatbook.Chat.console_provider_support import (
     CUSTOM_OPENAI_EXECUTION_KEYS,
@@ -1378,6 +1379,8 @@ def reconstruct_provider_gateway_kwargs(
         pinned_base_url = meaningful_adapter_base_url(execution_key, base_url)
         if pinned_base_url is not None:
             kwargs["api_base_url"] = pinned_base_url
+    if scoped_base := scoped_adapter_base_url(execution_key, resolution.base_url):
+        kwargs["api_base_url"] = scoped_base
     if execution_key in _ENGINE_EXECUTION_KEYS and request.continuation_groups:
         kwargs["provider_continuations"] = [
             group.checkpoint for group in request.continuation_groups

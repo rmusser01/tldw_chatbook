@@ -182,6 +182,59 @@ def test_failed_remembering_keeps_actual_call_and_feedback_honest(
     assert len(transport.execute_calls) == 1
 
 
+@pytest.mark.parametrize("has_external_evidence", [False, True])
+def test_scoped_evidence_stays_local_during_later_approval(
+    tmp_path, running_loop, monkeypatch, has_external_evidence
+):
+    import threading
+    from types import SimpleNamespace
+
+    from tldw_chatbook.Agents.execution_capacity import set_current_ordinary_tree
+    from tldw_chatbook.Chat import permission_summary_service
+
+    controller, session, provider, _, _ = owner_journey(tmp_path, running_loop)
+    tool = provider.list_catalog()[0].id
+    args = {"query": "synthetic file excerpt"}
+    pending = provider.pending_gate_for(tool, args)
+    monkeypatch.setattr(
+        permission_summary_service,
+        "resolve_permission_summary",
+        lambda _: permission_summary_service.PermissionSummaryResolution(
+            mode="always", active=True
+        ),
+    )
+    started = []
+    real_thread = threading.Thread
+
+    def record_summary_thread(*values, **kwargs):
+        if str(kwargs.get("name", "")).startswith("permission-summary-"):
+            payload = kwargs["args"][1]
+            return SimpleNamespace(start=lambda: started.append(payload["calls"]))
+        return real_thread(*values, **kwargs)
+
+    monkeypatch.setattr(
+        controller._interrupt_host,
+        "read_global_threading",
+        lambda: SimpleNamespace(Thread=record_summary_thread, Event=threading.Event),
+    )
+    set_current_ordinary_tree(
+        SimpleNamespace(
+            session=session,
+            external_file_route=object() if has_external_evidence else None,
+        )
+    )
+    try:
+        decisions = answer_round(controller, session, [pending], {tool: "deny"})
+    finally:
+        set_current_ordinary_tree(None)
+
+    assert dict(decisions) == {tool: "deny"}
+    if has_external_evidence:
+        assert started == []
+    else:
+        assert [row["arguments"] for row in started[0]] == [args]
+
+
 def test_deep_native_mcp_arguments_fail_closed_without_leaving_an_approval_round(
     tmp_path, running_loop
 ):

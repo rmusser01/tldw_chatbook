@@ -266,6 +266,27 @@ class RuntimeCapacity:
 
 
 _current_ordinary_tree = ContextVar("ordinary_console_tree", default=None)
+_current_tool_operation: ContextVar[OwnedOperation | None] = ContextVar(
+    "native_tool_operation", default=None
+)
+
+
+def current_tool_operation() -> OwnedOperation | None:
+    """Return the original physical operation on this tool worker."""
+    return _current_tool_operation.get()
+
+
+@contextmanager
+def bind_tool_operation(
+    operation: OwnedOperation | None, *, abandon_event: Event | None = None
+) -> Iterator[None]:
+    if operation is not None:
+        operation._abandon_event = abandon_event
+    token = _current_tool_operation.set(operation)
+    try:
+        yield
+    finally:
+        _current_tool_operation.reset(token)
 
 
 def current_ordinary_tree(controller=None):
@@ -601,7 +622,15 @@ class OwnedOperation:
         self.owner = owner
         self.kind = kind
         self._stopping = False
+        self._abandon_event: Event | None = None
         self.retention: UnprovenRetention | None = None
+
+    @property
+    def stopping(self) -> bool:
+        with self.owner.capacity._lock:
+            return self._stopping or (
+                self._abandon_event is not None and self._abandon_event.is_set()
+            )
 
     def mark_stopping(self) -> None:
         with self.owner.capacity._lock:

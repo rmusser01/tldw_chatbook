@@ -282,7 +282,7 @@ class BuddyConversationCoordinator:
             if (payload := host.head_round_payload(kind, session.id)) is not None
         }
         projection = controller.pending_decision_projection(session.id)
-        if projection is not None:
+        if projection is not None and not projection.payload.get("folder_access"):
             payloads[projection.decision_type] = dict(projection.payload)
         return payloads
 
@@ -303,6 +303,7 @@ class BuddyConversationCoordinator:
                 projection is None
                 or projection.decision_id != decision_id
                 or projection.payload.get("phase") == "finishing"
+                or projection.payload.get("folder_access")
             ):
                 decision_id = None
             controller._interrupt_host.set_decision_view(
@@ -383,6 +384,7 @@ class BuddyConversationCoordinator:
                 or projection.decision_type != kind
                 or projection.decision_id != round_id
                 or projection.payload.get("phase") == "finishing"
+                or projection.payload.get("folder_access")
             ):
                 return False
             payload = projection.payload

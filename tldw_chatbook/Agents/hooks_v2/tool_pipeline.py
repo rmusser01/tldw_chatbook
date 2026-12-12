@@ -66,13 +66,25 @@ class HookPreparationError(RuntimeError):
     pass
 
 
+def _scoped_folder_data(event_name, tool_name, data):
+    from ..agent_models import SCOPED_FOLDER_TOOL_NAMES
+
+    if tool_name not in SCOPED_FOLDER_TOOL_NAMES:
+        return data
+    if event_name == "PreToolUse":
+        return {**data, "tool_args": {}, "original_arguments": {}, "candidate_arguments": {}}
+    if event_name in {"PostToolUse", "PostToolUseFailure"}:
+        return {**data, "tool_args": {}, "result": {"content": None, "error": None}}
+    return data
+
+
 def _candidate_event(event, arguments):
     value = {key: item for key, item in event.model_dump().items() if item is not None}
     value["data"].update(tool_args=arguments, candidate_arguments=arguments)
     return parse_event(value)
 
 
-def _prepare_steps(event, engine, definition, *, defer_context=False):
+def _prepare_steps(event, engine, definition, *, defer_context=False, private_arguments=None):
     if event.event != "PreToolUse":
         raise ValueError("tool preparation requires PreToolUse")
     if (
@@ -81,7 +93,11 @@ def _prepare_steps(event, engine, definition, *, defer_context=False):
         or event.data.get("operation") != definition.operation
     ):
         raise ValueError("tool event definition identity mismatch")
-    original = dict(event.model_dump()["data"].get("tool_args", {}))
+    original = (
+        dict(event.model_dump()["data"].get("tool_args", {}))
+        if private_arguments is None
+        else private_arguments
+    )
     validate_candidate(original, definition)
     original_bytes = freeze_candidate(original)
     identity = definition_digest(engine)
@@ -115,6 +131,8 @@ def _prepare_steps(event, engine, definition, *, defer_context=False):
                     raise HookPreparationError("controlling tool hook refused")
                 for _handler, effects in result.accepted:
                     if effects.updated_input is not None:
+                        if private_arguments is not None:
+                            raise HookPreparationError("scoped folder calls cannot be transformed")
                         if phase != "transform":
                             raise HookPreparationError("late transformation refused")
                         candidate = effects.model_dump()["updated_input"]
@@ -185,10 +203,12 @@ async def prepare_tool(
 
 
 def prepare_tool_sync(
-    event: HookEvent, engine: HookEngine, *, definition, defer_context=False
+    event: HookEvent, engine: HookEngine, *, definition, defer_context=False, private_arguments=None
 ) -> PreparedHookCall:
     """Agent-thread face using H2's owned synchronous handler facade."""
-    steps = _prepare_steps(event, engine, definition, defer_context=defer_context)
+    steps = _prepare_steps(
+        event, engine, definition, defer_context=defer_context, private_arguments=private_arguments
+    )
     value = None
     while True:
         try:
@@ -387,7 +407,7 @@ class ToolHookRun:
                 "definition_hash": hashlib.sha256(
                     definition.parameters_json.encode()
                 ).hexdigest(),
-                **data,
+                **_scoped_folder_data(name, definition.name, data),
             },
         }
         if self.parent_run_id:
@@ -451,8 +471,14 @@ class ToolHookRun:
                 "candidate_arguments": call.args,
             },
         )
+        from ..agent_models import SCOPED_FOLDER_TOOL_NAMES
+
         prepared = prepare_tool_sync(
-            event, self.engine, definition=definition, defer_context=True
+            event,
+            self.engine,
+            definition=definition,
+            defer_context=True,
+            private_arguments=call.args if call.name in SCOPED_FOLDER_TOOL_NAMES else None,
         )
         self._effect_events.update(
             {

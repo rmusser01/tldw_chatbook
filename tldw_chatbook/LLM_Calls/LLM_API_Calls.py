@@ -28,7 +28,6 @@ import time
 from collections.abc import Generator, Mapping
 from copy import deepcopy
 from typing import TYPE_CHECKING, List, Any, Optional, Tuple, Dict, Union
-from urllib.parse import urlparse
 
 #
 # Import 3rd-Party Libraries
@@ -53,7 +52,10 @@ from tldw_chatbook.Provider_Contract import (
     ChatProviderError,
     ChatConfigurationError,
 )
-from tldw_chatbook.Chat.console_provider_endpoints import builtin_provider_endpoint
+from tldw_chatbook.Chat.console_provider_endpoints import (
+    builtin_provider_endpoint,
+    huggingface_router_chat_url as _huggingface_router_chat_url,
+)
 from tldw_chatbook.LLM_Calls.LLM_API_Calls_Local import _refuse_a_refused_endpoint
 from tldw_chatbook.Provider_Contract.provider_continuation import ProviderContinuationCheckpoint
 from tldw_chatbook.config import (
@@ -84,7 +86,6 @@ from tldw_chatbook.model_capabilities import (
     openai_model_rejects_sampling_params,
     openai_model_requires_max_completion_tokens,
 )
-from tldw_chatbook.Utils.input_validation import validate_url
 from tldw_chatbook.Utils.log_sanitizer import REDACTION_MARKER, redact_log_line
 from tldw_chatbook.Utils.sensitive_llm_logging import (
     is_sensitive_llm_request,
@@ -157,32 +158,6 @@ def _optional_config_string(value: Any, default: str = "") -> str:
         stripped = value.strip()
         return stripped or default
     return str(value).strip() or default
-
-
-def _huggingface_router_chat_url(base_url: Any) -> Optional[str]:
-    """Return the OpenAI-compatible HuggingFace router chat URL.
-
-    Args:
-        base_url: Raw HuggingFace router base URL from configuration.
-
-    Returns:
-        Normalized ``/v1/chat/completions`` URL for HuggingFace router bases,
-        or ``None`` when the URL is invalid or points to another host.
-    """
-    stripped_base_url = _optional_config_string(base_url)
-    if not stripped_base_url:
-        return None
-    candidate = (
-        stripped_base_url
-        if "://" in stripped_base_url
-        else f"https://{stripped_base_url}"
-    )
-    if not validate_url(candidate):
-        return None
-    parsed = urlparse(candidate)
-    if (parsed.hostname or "").lower() != "router.huggingface.co":
-        return None
-    return f"{parsed.scheme}://{parsed.netloc}/v1/chat/completions"
 
 
 def extract_text_from_segments(segments):

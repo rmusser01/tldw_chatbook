@@ -91,6 +91,20 @@
    19 + 8, and `Tests/UI/test_chat_approval_card.py` reads this number back
    out of this file so the two cannot drift apart again. */
 .approval-row-decision{width:$ds-approval-decision-width;}
+
+/* Let each folder action use its label width without indexing every Button. */
+.folder-access-button {
+  min-width: $ds-size-0;
+}
+/* The auto-height row uses the grid's default auto rows and equal columns. */
+.folder-access-stacked {
+  layout: grid;
+  grid-size: $ds-size-2;
+}
+#folder-access-remove {
+  column-span: $ds-size-2;
+}
+
 /* Fleet-UX expert review F5 (task-1234): single-row cards additionally
    mount two compact fast-path buttons after the decision Select --
    "Approve once"/"Deny" submit immediately, bypassing Select+Submit for

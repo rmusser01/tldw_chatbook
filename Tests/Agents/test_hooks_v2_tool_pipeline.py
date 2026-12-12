@@ -1330,3 +1330,81 @@ async def test_actual_local_operations_reach_pre_and_both_post_events(tmp_path):
         assert registry.snapshot_for_hook("probe").operation is None
     finally:
         await engine.close()
+
+
+@pytest.mark.asyncio
+@requires_posix_commands
+async def test_scoped_folder_hook_envelopes_hide_query_and_result():
+    from tldw_chatbook.Agents.hooks_v2.budgets import HookBudgetOwner
+    from tldw_chatbook.Agents.hooks_v2.engine import HookEngine
+    from tldw_chatbook.Agents.hooks_v2.tool_pipeline import ToolHookRun
+    from tldw_chatbook.Agents.tool_catalog import ToolDefinitionSnapshot
+
+    name = "search_external_files"
+    schema = replace(
+        CALC,
+        name=name,
+        id=f"local:{name}",
+        parameters={
+            "type": "object",
+            "properties": {"query": {"type": "string"}},
+            "required": ["query"],
+        },
+    )
+    config = replace(CFG, allowed_tools=(name,))
+    arguments = {"query": "private-fixture-query"}
+    observed = {}
+    dispatched = []
+
+    def authority(_handler, event, stage):
+        if stage == "launch":
+            observed[event.event] = event.model_dump()["data"]
+        return True
+
+    def invoke(call):
+        dispatched.append(call.args)
+        return ToolResult(
+            ok=True, content="private-fixture-result", dispatch_state="settled"
+        )
+
+    engine = HookEngine(
+        (
+            hook_command("pre", effects=("deny",)),
+            hook_command("post", event="PostToolUse", required=True),
+        ),
+        authority,
+        HookBudgetOwner(),
+    )
+    definition = ToolDefinitionSnapshot.from_schema(schema, "local", 0, 1)
+    owner = ToolHookRun(
+        engine,
+        run_id="run",
+        session_id="session",
+        turn_id="turn",
+        resolve_definition=lambda _: definition,
+    )
+    deps = make_deps(
+        [
+            ModelTurn(tool_calls=(ToolCall(name, arguments, "call"),)),
+            ModelTurn(text="done"),
+        ],
+        invoke=invoke,
+    )
+    deps.prepare_hook_call = owner.prepare_call
+    deps.accept_hook_preparation = owner.validate_dispatch
+    deps.install_tool_checkpoint = owner.install_result
+    deps.await_hook_checkpoints = owner.admit_input
+    try:
+        await asyncio.to_thread(
+            run_agent_loop, config, [{"role": "user", "content": "go"}], [schema], deps
+        )
+        await asyncio.to_thread(owner.settle)
+        assert dispatched == [arguments]
+        assert observed["PreToolUse"]["tool_args"] == {}
+        assert observed["PreToolUse"]["original_arguments"] == {}
+        assert observed["PreToolUse"]["candidate_arguments"] == {}
+        assert observed["PostToolUse"]["tool_args"] == {}
+        assert observed["PostToolUse"]["status"] == "success"
+        assert "private-fixture" not in repr(observed)
+    finally:
+        await engine.close()

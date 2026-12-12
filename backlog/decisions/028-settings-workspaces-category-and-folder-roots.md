@@ -2,7 +2,7 @@
 
 Date: 2026-07-26
 Status: accepted
-Amended by: [ADR-210](210-console-region-ownership.md) (accepted 2026-10-01)
+Amended by: [ADR-210](210-console-region-ownership.md) (accepted 2026-10-01) and [ADR-382](382-console-approved-external-folder-access.md)
 Relates to: spec `2026-07-26-settings-workspaces-category-design.md`; supersedes the Stage-5 read-only boundary in `Docs/superpowers/plans/2026-05-29-settings-configuration-hub.md`
 
 ## Context
@@ -31,6 +31,14 @@ OpenAI Codex's `workspace-write` sandbox allows reads anywhere and confines only
 ### (d) Canonical locators as the external-runtime export surface
 
 Canonical folder locators (resolved paths with symlinks dereferenced) are the roots handed to external agent runtimes — the shape that Codex's app-server takes as `runtimeWorkspaceRoots` at thread/turn start. The future ACP/app-server handoff will consume workspace bindings as-is via this export surface; no separate roots model is needed.
+
+### (e) Console-approved search and pins
+
+Settings remains the management home. Console may propose a read-only pin
+that saves a normal workspace binding after exact user review. Console and
+Settings add through the same registry transaction. A later turn can admit the
+saved binding. Console may also, through a separate decision, search and read
+in user-selected folders for one turn. [ADR-382](382-console-approved-external-folder-access.md)
 
 ## Consequences
 

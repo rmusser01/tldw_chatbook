@@ -992,6 +992,56 @@ def activate_semantic_and_deterministic(native):
     rules.store.activate(judged, validation, scope, expected_binding_revision=0)
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("destination_changed", [False, True])
+async def test_scoped_answer_is_judged_at_the_reviewed_destination(native, destination_changed):
+    from contextlib import nullcontext
+    from types import SimpleNamespace
+
+    from tldw_chatbook.Agents.execution_capacity import bind_ordinary_tree
+    from tldw_chatbook.Chat.console_external_file_search import ScopedProviderRoute
+
+    runtime, rules, _chats, session, gateway, controller = native
+    activate_semantic_and_deterministic(native)
+    finish = rules.finish_generation
+    judge = gateway.complete_auxiliary
+    judge_calls = []
+
+    async def counted(request_, **kwargs):
+        judge_calls.append(request_)
+        return await judge(request_, **kwargs)
+
+    async def finish_scoped(session_id, message_id):
+        original = rules._boundaries[session_id][1]
+        route = ScopedProviderRoute()
+        approved = (
+            replace(original, base_url="https://fixture.invalid/fallback")
+            if destination_changed
+            else original
+        )
+        route.before_send(approved, primary=True)
+        route.mark_evidence()
+        tree = SimpleNamespace(
+            controller=controller,
+            external_file_route=route,
+            owner=SimpleNamespace(activate=nullcontext),
+        )
+        with bind_ordinary_tree(tree):
+            await finish(session_id, message_id)
+
+    gateway.complete_auxiliary = counted
+    rules.finish_generation = finish_scoped
+    gateway.reply = "Evidence: result from the approved fixture"
+    result = await runtime.wait_for_turn(runtime.accept_turn(request(native)))
+
+    assert result.accepted
+    checks = {check.rule_id: check for check in rules.state(session.id).assessment.checks}
+    assert checks["rule"].verdict == "pass"
+    assert len(judge_calls) == (0 if destination_changed else 1)
+    if destination_changed:
+        assert checks["judged"].reason == "external_folder_destination_changed"
+
+
 @pytest.mark.parametrize("stopped", [False, True])
 @pytest.mark.asyncio
 async def test_a_reply_finishing_during_the_emergency_stop_gets_no_judge_call(

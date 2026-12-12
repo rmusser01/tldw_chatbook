@@ -29,10 +29,18 @@ import time
 import weakref
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import nullcontext
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any, Literal
 
 if TYPE_CHECKING:
+    from pathlib import Path
+
+    from tldw_chatbook.Chat.console_external_file_access import (
+        FolderAccessDecision,
+        FolderAccessRequest,
+        FolderAccessReview,
+        _FolderReviewState,
+    )
     from tldw_chatbook.Agents.hook_permissions import HookPermissions
     from tldw_chatbook.Chat.console_chat_controller import (
         BuiltinToolGate,
@@ -2239,7 +2247,13 @@ class InterruptRoundHost(InitialHookReviewMixin):
             if kind == "worktree_merge"
             else payload.get("run_id") or state.get("run_id")
         )
-        if kind == "approval":
+        if kind == "approval" and payload.get("folder_access"):
+            name = (
+                "propose_workspace_folder" if payload.get("folder_operation") == "pin"
+                else "search_external_files"
+            )
+            calls = [{"name": name, "args_summary": {}}]
+        elif kind == "approval":
             calls = [
                 {
                     "name": row.get("llm_name") or row.get("tool_name") or "",
@@ -3799,6 +3813,306 @@ class InterruptRoundHost(InitialHookReviewMixin):
                     "Failed to marshal chat-create remount during teardown"
                 )
 
+    def request_folder_access(
+        self, request: FolderAccessRequest
+    ) -> FolderAccessDecision | None:
+        """Wait for one foreground Console review on the owning run's worker."""
+        from tldw_chatbook.Agents.execution_capacity import current_tool_operation
+        from tldw_chatbook.Chat.console_external_file_access import (
+            FolderAccessReview,
+            _FolderReviewState,
+            display_value,
+        )
+        from tldw_chatbook.Workspaces.change_review_consent import ChangeReviewState
+
+        access, pin = request.access, request.pin
+        app = self.read_controller_app()
+        run_id = self.read_global_current_run_id()()
+        cancel_event = self.read_controller__bind_round_cancel_signal()(
+            access.session_id
+        )
+        if (
+            app is None
+            or getattr(app, "served_relay_publisher", None) is not None
+            or not run_id
+            or not access.workspace_id
+            or cancel_event is None
+            or cancel_event.is_set()
+            or (pin is not None and pin.workspace.workspace_id != access.workspace_id)
+            or not access._open_review(pin)
+        ):
+            return None
+        operation = current_tool_operation()
+        if operation is not None:
+            turn_cancel = cancel_event
+
+            class FolderRoundCancellation:
+                def is_set(self) -> bool:
+                    return turn_cancel.is_set() or operation.stopping
+
+            cancel_event = FolderRoundCancellation()
+
+        grant = access.grant if pin is None else None
+        approved = grant.directories if grant is not None else ()
+        review = _FolderReviewState(
+            request,
+            FolderAccessReview(
+                request_id=self.read_global_uuid4()().hex,
+                attempt_id=access.attempt_id,
+                workspace_name=(
+                    access.workspace_name if pin is None else pin.workspace.name
+                ),
+                destination=access.route.display,
+                reason=display_value(request.reason[:1000]),
+                approved_paths=tuple(chain.canonical_root for chain in approved),
+                operation="search" if pin is None else "pin",
+                paths=() if pin is None else (pin.proposed_path,),
+                change_review_enabled=pin is not None
+                and pin.change_review.state is ChangeReviewState.ENABLED,
+                error=pin.error if pin is not None else "",
+            ),
+            directories=(pin.directory,)
+            if pin is not None and pin.directory is not None
+            else (),
+            approved_directories=approved,
+        )
+        request_id = review.review.request_id
+        state = {
+            "event": threading.Event(),
+            "session_id": access.session_id,
+            "run_id": run_id,
+            "cancel_event": cancel_event,
+            "visit_event": self.read_controller__bind_visit_cancel_signal()(),
+            "folder_review": review,
+        }
+        decision = None
+        try:
+            outcome = self.run_round(
+                "approval",
+                request_id,
+                {
+                    "round_id": request_id,
+                    "session_id": access.session_id,
+                    "run_id": run_id,
+                    "folder_access": True,
+                    "folder_operation": review.review.operation,
+                    "timeout_seconds": self.read_controller__resolve_mcp_approval_timeout_seconds()(),
+                },
+                state,
+                session_id=access.session_id,
+                owning_session_id=access.session_id,
+                deadline=None,
+                is_parked=access.session_id != self._active_session_id(),
+                human_wait_run_id=run_id,
+            )
+            if outcome == "decided" and not self._folder_round_cancelled(state):
+                decision = review.decision
+        finally:
+            accepted = access._close_review(
+                decision, review.directories, review.exclusions, pin
+            )
+        return accepted
+
+    def _folder_round_cancelled(self, state: dict) -> bool:
+        return self.read_controller__is_session_cancelled()(
+            state["session_id"],
+            cancel_event=state["cancel_event"],
+            visit_event=state["visit_event"],
+        )
+
+    def _folder_review_locked(self, request_id: str) -> _FolderReviewState | None:
+        state = self.registries["approval"].get(request_id)
+        if state is None or not (review := state.get("folder_review")):
+            return None
+        if (
+            state.get("revoked")
+            or state.get("settled")
+            or self._folder_round_cancelled(state)
+        ):
+            return None
+        session_id = state["session_id"]
+        if (
+            session_id != self._active_session_id()
+            or not review.request.access.current()
+        ):
+            return None
+        head = self._pending_decision_payloads_locked(session_id)
+        if not head or head[0].get("_decision_id") != request_id:
+            return None
+        return review
+
+    def claim_folder_access_presentation(
+        self, request_id: str
+    ) -> tuple[object, FolderAccessReview] | None:
+        """Bind an individual native Console card to this exact FIFO head."""
+        with self.lock:
+            review = self._folder_review_locked(request_id)
+            if review is None or self.view_visible is False:
+                return None
+            review.token = object()
+            return review.token, review.review
+
+    def release_folder_access_presentation(
+        self, request_id: str, token: object
+    ) -> None:
+        """Release the presentation without answering its pending request."""
+        with self.lock:
+            state = self.registries["approval"].get(request_id) or {}
+            review = state.get("folder_review")
+            if review is not None and review.token is token:
+                review.token = None
+
+    def folder_access_review(
+        self, request_id: str, token: object
+    ) -> FolderAccessReview | None:
+        with self.lock:
+            review = self._folder_review_locked(request_id)
+            return (
+                review.review if review is not None and review.token is token else None
+            )
+
+    def stage_folder_selection(
+        self,
+        request_id: str,
+        presentation_token: object,
+        paths: tuple[Path, ...],
+        *,
+        expected_revision: int | None = None,
+    ) -> FolderAccessReview | None:
+        """Validate selected folders off the UI thread and publish one exact edit."""
+        with self.lock:
+            review = self._folder_review_locked(request_id)
+            if review is None or review.token is not presentation_token:
+                return None
+            before = review.review
+            if before.operation == "pin":
+                return None
+            previous = {str(chain.canonical_root): chain for chain in review.directories}
+            approved = review.approved_directories
+            if expected_revision is not None and expected_revision != before.revision:
+                return None
+        from tldw_chatbook.Chat.console_external_file_access import (
+            _new_directories,
+            display_value,
+            review_directory,
+        )
+        from tldw_chatbook.Workspaces.registry_service import (
+            WorkspaceRegistryServiceError,
+        )
+
+        directories = []
+        errors = []
+        for spelling, path in {str(path): path for path in paths}.items():
+            try:
+                chain = review_directory(path)
+            except (OSError, RuntimeError, ValueError, WorkspaceRegistryServiceError):
+                errors.append(display_value(path))
+                continue
+            original = previous.get(spelling)
+            if original is not None and chain != original:
+                errors.append(display_value(path))
+                continue
+            directories.append(chain)
+        additions = _new_directories(approved, tuple(directories))
+        error = (
+            f"Choose an available folder. Check {', '.join(errors)}" if errors else ""
+        )
+        with self.lock:
+            review = self._folder_review_locked(request_id)
+            if (
+                review is None
+                or review.token is not presentation_token
+                or review.review is not before
+            ):
+                return None
+            return review.update(additions, error)
+
+    def resolve_folder_access(
+        self, decision: FolderAccessDecision, *, presentation_token: object
+    ) -> bool:
+        """Settle an exact typed selection after checking its current identities."""
+        from tldw_chatbook.Chat.console_external_file_access import (
+            FolderAccessDecision,
+            _same_directory,
+            display_value,
+        )
+
+        if not isinstance(decision, FolderAccessDecision):
+            return False
+        request_id = decision.request_id
+        with self.lock:
+            review = self._answerable_folder_review_locked(decision, presentation_token)
+            if review is None:
+                return False
+            pin = review.request.pin
+            allowed = {"pin", "skip"} if pin is not None else {"allow_search", "deny"}
+            if decision.action not in allowed:
+                return False
+            directories = review.directories
+            if decision.action in {"allow_search", "pin"} and not directories:
+                return False
+        invalid = ()
+        exclusions = frozenset()
+        if decision.action in {"allow_search", "pin"}:
+            invalid = tuple(
+                chain for chain in directories if not _same_directory(chain)
+            )
+            capture_exclusions = review.request.access.exclusions
+            if pin is None and capture_exclusions is not None:
+                try:
+                    exclusions = capture_exclusions()
+                except Exception:
+                    return False
+        with self.lock:
+            review = self._answerable_folder_review_locked(decision, presentation_token)
+            if review is None:
+                return False
+            if invalid:
+                paths = ", ".join(
+                    display_value(chain.canonical_root) for chain in invalid
+                )
+                if pin is None:
+                    review.update(
+                        tuple(chain for chain in directories if chain not in invalid),
+                        f"Folder changed or became unavailable. Choose it again. {paths}",
+                    )
+                else:
+                    review.directories = ()
+                    review.review = replace(
+                        review.review,
+                        revision=review.review.revision + 1,
+                        error="The folder changed or became unavailable. Request a new proposal.",
+                    )
+                return False
+            state = self.registries["approval"][request_id]
+            review.decision = decision
+            review.exclusions = exclusions
+            state.update(settled=True, terminal_reason="user")
+            state["event"].set()
+            return True
+
+    def _answerable_folder_review_locked(
+        self, decision: FolderAccessDecision, token: object
+    ) -> _FolderReviewState | None:
+        review = self._folder_review_locked(decision.request_id)
+        if (
+            review is None
+            or review.token is not token
+            or review.review.attempt_id != decision.attempt_id
+            or review.review.revision != decision.revision
+            or self.view_visible is False
+            or not review.request.access.is_current()
+        ):
+            return None
+        state = self.registries["approval"][decision.request_id]
+        active_since = state.get("active_since")
+        remaining = state.get("remaining_active_seconds")
+        if active_since is not None and remaining is not None:
+            now = self.read_controller_decision_monotonic_clock()()
+            if now - active_since >= remaining:
+                return None
+        return review
+
     def request_mcp_approvals(
         self, pending: list[MCPPendingCall], *, session_id: str | None
     ) -> dict[str, str]:
@@ -3926,6 +4240,7 @@ class InterruptRoundHost(InitialHookReviewMixin):
         round_cancel_event = self.read_controller__bind_round_cancel_signal()(
             session_id
         )
+        from tldw_chatbook.Agents.execution_capacity import current_ordinary_tree
         from tldw_chatbook.Agents.mcp_tool_provider import (
             current_mcp_invocation_policies,
         )
@@ -3948,6 +4263,9 @@ class InterruptRoundHost(InitialHookReviewMixin):
             round_cancel_event = HookRoundCancellation()
         visit_cancel_event = self.read_controller__bind_visit_cancel_signal()()
         owning_run_id = self.read_global_current_run_id()()
+        tree = current_ordinary_tree()
+        # Later tool arguments can contain text from a scoped file result.
+        # Suppress the independent summarizer even if the card is remounted.
         round_state: dict[str, Any] = {
             "event": event,
             "decisions": decisions,
@@ -3957,7 +4275,7 @@ class InterruptRoundHost(InitialHookReviewMixin):
             "calls": tuple(pending),
             "revoked": False,
             "summary": None,
-            "summary_fired": False,
+            "summary_fired": getattr(tree, "external_file_route", None) is not None,
             "cancel_event": round_cancel_event,
             "visit_event": visit_cancel_event,
         }
@@ -4775,7 +5093,11 @@ class InterruptRoundHost(InitialHookReviewMixin):
             return
         with self.lock:
             round_state = self.registries["approval"].get(round_id)
-            if round_state is None or round_state.get("settled"):
+            if (
+                round_state is None
+                or round_state.get("settled")
+                or round_state.get("folder_review") is not None
+            ):
                 return
             round_state["settled"] = True
             round_state["terminal_reason"] = "user"
