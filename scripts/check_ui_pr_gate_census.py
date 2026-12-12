@@ -1629,6 +1629,8 @@ MINIMUM_FILES = 3214
 MINIMUM_FILES = 3215
 # TASK-34100.5 code review item 3 (2026-12-10): register the 'no reply' recovery-action file.
 MINIMUM_FILES = 3216
+# TASK-43700 (2026-12-12): register the Backup pause-refusal 80x24 status file.
+MINIMUM_FILES = 3217
 def read_census(path: Path) -> list[str]:
     """Read the census, dropping comments and blank lines.
 

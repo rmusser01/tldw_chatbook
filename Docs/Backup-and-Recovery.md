@@ -42,9 +42,22 @@ establish that a particular selection can be captured or restored.
 
 A backup fails, as **Failed: capturing**, while a screen holds unsaved work or
 work whose state cannot be told yet, such as a save still running or an open
-dialog with fields. Nothing waits, and the backup is not tried again: save or
-discard the work, or close the dialog, and start a new backup. Settings counts an
-unsaved edit in any of its categories, shown or not.
+dialog with fields. The status names the unsaved work and asks you to save or
+discard it. A Console draft, including text dictation just put into the
+composer, reads "Unsaved work: Console drafts and attachments, Console
+composer." A screen whose state Chatbook could not check is named on its own
+("Could not check for unsaved work in: Console."). It does not wait for the
+pause deadline, and the backup is not tried again: save or discard the work, or
+close the dialog, and start a new backup. Settings counts an unsaved edit in any
+of its categories, shown or not.
+
+A backup also fails when a speech model is still in use, and the status says
+what holds it and when to run Backup ("A meeting is still transcribing; run
+Backup after it ends."). If hands-free voice has ended but Chatbook could not
+confirm its voice process stopped, the model stays in use until Chatbook
+restarts, and the status says to restart Chatbook, then run Backup. "The
+application could not pause background work in time" is kept for other work
+that did not finish in time.
 
 Groups contain whole data stores. Conversations, notes, and personas share a
 database and are backed up together. Required linked groups appear in the review.
@@ -151,7 +164,9 @@ bytes: this does not register, migrate, or open a working profile.
 Choose **Replace selected stored data** and identify the existing local profile
 configuration. From the normal application, **Continue in recovery mode** closes
 Chatbook before replacement review. While a screen holds unsaved work, as under
-**Create a backup**, it only asks you to save or discard that work first. Enter
+**Create a backup**, it only names that work and asks you to save or discard it
+first. If it only found screens it could not check, it names them and asks you
+to check them for unsaved work. Enter
 passwords and inspect the archive again in the fresh recovery screen; approval
 does not carry across the restart.
 

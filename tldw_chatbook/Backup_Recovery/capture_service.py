@@ -18,6 +18,7 @@ from .capture import (
 from .control_records import UNBOUND_NAMESPACE, admission_authority
 from .inventory import discover
 from .owner_registry import install_adapters
+from .pause_refusals import refusable_pause
 from .profile_paths import default_config_path, effective_config_path, lexical_path
 from .storage_admission import _preview_reads
 
@@ -266,7 +267,11 @@ def capture(
             )
     names = _capture_names(authority, maintenance_inventory)
     _check(cancel)
-    with authority.maintenance(names, 60, cancel=cancel) as session:
+    # TASK-43700: this app's refusal to pause for unsaved work or a speech
+    # model in use ends the wait at once, as that refusal, not at 60 s.
+    with refusable_pause(cancel), authority.maintenance(
+        names, 60, cancel=cancel
+    ) as session:
         session._discover_capture_inventory(
             selectors,
             selections,

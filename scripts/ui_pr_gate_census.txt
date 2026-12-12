@@ -4590,3 +4590,6 @@ Tests/UI/test_console_no_reply_new_chat_default.py
 Tests/UI/test_home_no_reply_readiness.py
 # TASK-34100.5 code review item 3 (2026-12-10): 'no reply' offers no model switch as its fix.
 Tests/UI/test_console_no_reply_recovery_action.py
+# TASK-43700 (2026-12-12): a Backup pause refusal's code line stays visible in the
+# 80x24 status box (plain draft, draft plus an unchecked screen, stranded hands-free; three cases, ~8 s locally).
+Tests/UI/test_backup_pause_refusal_status_fits.py

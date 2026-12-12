@@ -105,6 +105,55 @@ def _app_hook(app, prefix):
     return _bind(app, "app", "TldwCli", prefix)
 
 
+#: Probe reasons that mean the user can save or discard something; both
+#: spellings are in use (unsaved_editors, rag_definition_participant).
+_SAVE_DISCARD_REASONS = frozenset({"needs-user-save-discard", "needs_user_save_discard"})
+
+
+def _unsaved_and_unchecked(issues):
+    """Split probe issues into unsaved and not-checked labels (TASK-43700).
+
+    Only a save-or-discard reason is unsaved work. Any other reason (an owner
+    whose state is unknown, an unqualified RAG source) may hold nothing to
+    save, so it is named as not checked instead.
+    """
+    unsaved, unchecked = {}, {}
+    for issue in issues:
+        label = getattr(issue, "label", None)
+        if isinstance(label, str):
+            reason = getattr(issue, "reason", None)
+            (unsaved if reason in _SAVE_DISCARD_REASONS else unchecked)[label] = None
+    return list(unsaved), [label for label in unchecked if label not in unsaved]
+
+
+def unsaved_work_detail(issues) -> str:
+    """Name what kept the app from pausing (TASK-43700); labels are app-owned."""
+    unsaved, unchecked = _unsaved_and_unchecked(issues)
+    parts = []
+    if unsaved:
+        parts.append("Unsaved work: " + ", ".join(unsaved) + ".")
+    if unchecked:
+        parts.append("Could not check for unsaved work in: " + ", ".join(unchecked) + ".")
+    return " ".join(parts)
+
+
+def recovery_restart_notice(issues) -> str:
+    """The recovery-restart pre-check's warning (TASK-43700).
+
+    It asks the user to save or discard only when unsaved work was found;
+    with only unchecked owners it asks them to check.
+    """
+    unsaved, unchecked = _unsaved_and_unchecked(issues)
+    action = "Check for" if unchecked and not unsaved else "Save or discard"
+    return f"{action} unsaved work before continuing in recovery mode. {unsaved_work_detail(issues)}".strip()
+
+
+def _unsaved_refusal(issues):
+    from .pause_refusals import refused_pause
+
+    return refused_pause("needs_user_save_discard", unsaved_work_detail(issues) or None)
+
+
 def _console_hooks(app, screens):
     from .unsaved_editors import _exact
 
@@ -307,8 +356,8 @@ class RuntimeMaintenance:
             self.closed,
             deadline,
         )
-        if self.unsaved_editors():
-            raise RecoveryRequired("needs_user_save_discard")
+        if unsaved := self.unsaved_editors():
+            raise _unsaved_refusal(unsaved)
         # Fence delivery before producers settle: accepted completions may
         # publish autoplay while draining. Resume it after service/handler gates.
         delivery = _app_hook(app, "_speech_delivery")
@@ -579,8 +628,8 @@ class RuntimeMaintenance:
             service = None if handler is None else getattr(handler, name)
             if service is not None and service is not app.tts_service:
                 raise RecoveryRequired("runtime_owner_unqualified")
-        if self.unsaved_editors():
-            raise RecoveryRequired("needs_user_save_discard")
+        if unsaved := self.unsaved_editors():
+            raise _unsaved_refusal(unsaved)
         self._settled = True
 
     async def resume(self):
@@ -713,7 +762,8 @@ def _maintenance_refusal(error: BaseException) -> tuple[str, str | None]:
     """The code a view may show for a refused pause, and its fixed detail.
 
     ``speech_model_in_use`` (TASK-33621.110.1) carries the busy holder's
-    app-owned reason as ``detail``; any other refusal has none.
+    app-owned reason as ``detail``, ``needs_user_save_discard`` the unsaved
+    work's names (TASK-43700); any other refusal has none.
     """
     if type(error) is RecoveryRequired and error.args in (
         ("needs_user_save_discard",),
@@ -733,6 +783,7 @@ async def monitor_app(app):
     retrying, preserving user work and avoiding repeated pause/resume cycles.
     """
     from .participants import retire_current_thread_caches
+    from .pause_refusals import refuse_pause
 
     refused = False
     while True:
@@ -772,6 +823,8 @@ async def monitor_app(app):
                 app._backup_maintenance_error,
                 app._backup_maintenance_detail,
             ) = _maintenance_refusal(error)
+            # TASK-43700: an in-process Backup stops waiting and says why.
+            refuse_pause(app._backup_maintenance_error, app._backup_maintenance_detail)
             refused = True
         finally:
             # The same task must retain local-pause authority throughout native
