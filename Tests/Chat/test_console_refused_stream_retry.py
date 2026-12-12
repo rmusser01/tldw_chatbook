@@ -15,9 +15,10 @@ These tests are joined end to end: the real ``ConsoleProviderGateway``
 resolves each provider from config and dispatches through the real
 ``chat_api_call`` and its real adapter (``chat_with_custom_openai``, the
 strict hosted engine for a custom endpoint, ``chat_with_vllm``,
-``chat_with_anthropic``, a hosted engine preset), driven by the real
-``ConsoleAgentBridge`` a Console send uses. The server is a loopback OpenAI-compatible endpoint that refuses
-``"stream": true`` the way such servers do. Only the socket is local.
+``chat_with_anthropic``, ``chat_with_openai``, a hosted engine preset),
+driven by the real ``ConsoleAgentBridge`` a Console send uses. The server is
+a loopback OpenAI-compatible endpoint that refuses ``"stream": true`` the way
+such servers do. Only the socket is local.
 """
 
 from __future__ import annotations
