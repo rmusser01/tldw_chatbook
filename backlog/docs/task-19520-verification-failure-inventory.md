@@ -279,6 +279,15 @@ The inventory is fully assigned as follows. Counts are node counts, including se
 | Server-client provider migration audit | 1 | existing `TASK-18610` AC 6 |
 | **Total** | **301** | `TASK-19642` parent tracker |
 
+### Resolution status (2026-12-11)
+
+Read from the task files on dev `647f3e6484`:
+
+- All 37 `TASK-19642` tasks in the table above are Done. Each task file holds its closing evidence.
+- Six of them were closed by the 2026-10-11 board-prune audit on criterion 1 alone (their inventory nodes pass), with criteria 2 and 3 left unticked: `TASK-19642.9`, `.13`, `.15`, `.17`, `.26` and `.28`.
+- `TASK-19642.8.3` records that its four nodes pass with no production repair, but not why they had failed. Its tracking parent `TASK-19642.8` stays In Progress for that reason (see that task's notes). The other tracking parents, `TASK-19642.19` and `.21`, are Done.
+- Existing tasks: `TASK-18801`, `TASK-3070` and `TASK-3070.11` are Done. `TASK-18610` criterion 6, which holds the migration-audit node, is still open.
+
 ## Cross-cutting contamination signal
 
 The run-end sentinel reported **open file descriptors grew by 956** (`start=25`, `end=981`, limit 200). This is evidence of session contamination and may explain later HTTP/socket-heavy cascades, but the interrupted run did not bisect the owning test. Do not assign downstream failures to TASK-19520 or to the FD leak without a clean identical baseline/focused reproduction.

@@ -1,7 +1,7 @@
 ---
 id: TASK-40637
 title: "Eight test_console_headless_approval.py nodes pass or fail run to run, on dev and on a branch, under load"
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-11-12 15:21'
 labels:
@@ -37,6 +37,23 @@ The first two share a shape, and the others may too. The test waits until a work
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Each of the eight nodes passes 20 of 20 consecutive runs, alone and in file order, on a loaded host (for example beside a `-n 8` run of another suite)
-- [ ] #2 Each fix waits on the state it asserts rather than on an earlier signal from the same worker thread, and adds no fixed sleep and no wider timeout
+- [x] #1 Each of the eight nodes passes 20 of 20 consecutive runs, alone and in file order, on a loaded host (for example beside a `-n 8` run of another suite)
+- [x] #2 Each fix waits on the state it asserts rather than on an earlier signal from the same worker thread, and adds no fixed sleep and no wider timeout
 <!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Close-out, 2026-12-11 (branch docs/backlog-close-out-fixed-flake-tasks, base origin/dev 647f3e6484). No code changed here. The fix is ad868f2481 (TASK-41058).
+
+**AC#1.** Windows 10, private-profile runner (`run_private.py <worktree> ...` -> `Tests.windows_private_fixture_runner`). `pytest-repeat` is not installed, so the file path is passed 20 times with `--keep-duplicates`, which repeats the selection in one process the way `--count` would.
+- Alone: one process per node, each running only that node 20 times in a row: `-q -p no:xdist --keep-duplicates Tests/UI/test_console_headless_approval.py` (20 times) `-k "<node>"`. All eight printed `20 passed, 1200 deselected`. For the three parametrised nodes, `-k` was `test_reprojection_never_renders_an_exhausted_head and over-approval`, `... and exact-skill_script` and `... and over-skill_script`. Times 15:52 to 16:09.
+- File order: one process ran the whole 61-node file 20 times in order: `-q -p no:xdist --keep-duplicates -rA Tests/UI/test_console_headless_approval.py` (20 times). Result `1220 passed in 2962.94s`, 16:09 to 16:59. The `-rA` lines show every node of the file, the eight included, PASSED 20 times, with no FAILED or ERROR result. The eight other nodes this description calls always red passed too.
+- Load, from `typeperf "\Processor(_Total)\% Processor Time"` every 10 s on 20 logical CPUs. Alone runs: each node's median was 77-95 % (overall min 70, max 98 %). File-order run: min 29, p25 55, median 60, p75 67, max 91 %, and at least 50 % in 92 % of the 298 samples. Other sessions' test runs made most of it; this work added two pytest processes at most. That is at least as heavy as a `-n 8` run of another suite on this machine.
+
+**AC#2, read from ad868f2481.**
+- The three reprojection nodes and `test_hidden_announcer_rejects_session_type_and_id_mismatch` wait for the answerable head (`_wait_for_answerable`).
+- `test_background_decision_updates_runtime_attention_until_resolution` waits until `runtime.console_needs_attention` is True and the last attention update is True.
+- The notice, two-rapid-rounds and mixed-rounds nodes wait for their announcement markers (`_wait_for_announced`).
+- Every wait keeps the 5.0 s `_settle` default, or the 3.0 s the call had before. No sleep was added.
+<!-- SECTION:NOTES:END -->

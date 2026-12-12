@@ -1851,8 +1851,10 @@ rediscover the same red from scratch.
     A Persona-visual module-boundary check with no Library relationship;
     it surfaced only because task 1 ran the whole `Tests/Architecture`
     root rather than a Library-filtered slice.
-- **Wave-7 Task 3 (media cleanup) surfaced two more names; both earn their
-  place for the METHOD they illustrate, not only for the name.**
+- **Wave-7 Task 3 (media cleanup) surfaced a name already on this list; it
+  stays here for the METHOD it illustrates, not only for the name.** (Its
+  second name, the media route round trip, was closed by TASK-31881 and its
+  entry removed.)
   - `Tests/UI/test_library_selection_updates.py::test_tier1_toggle_falls_
     back_to_recompose_on_query_one_failure` is **already documented above**
     (found by Task 9, wave 1) — recorded here only because wave-7 task 3
@@ -1867,18 +1869,6 @@ rediscover the same red from scratch.
     already warns about, now with a second incident: a red that fails on
     BOTH sides of a paired sweep is invisible to the sweep's DIFF, and only
     a per-file run finds it.**
-  - `Tests/UI/test_screen_navigation.py::test_media_route_round_trips_to_
-    the_library_media_row` — a route-landing race, `assert 'Screen' ==
-    'LibraryScreen'`. **5 failed / 5 runs alone on the branch; 2 failed / 3
-    runs alone at the isolated parent `78186d159`**, same assertion. It is
-    the same family this file already contributes to this list across waves
-    3 and 5 (`test_search_route_round_trips_to_the_library_rag_row`,
-    `test_library_screen_round_trip_returns_to_landing_with_rag_draft`,
-    `test_generic_library_entry_lands_hub_on_first_visit`, …), and in the
-    run that surfaced it a RAG-named sibling was the BASELINE-unique name
-    while this media-named one was the branch-unique — §7's own
-    bidirectional signature of run-to-run flakiness. Filed as
-    **TASK-31881**; remove this entry when that lands.
 - **Wave-7 Task 4 (wave close) found 1 more, deterministic on both trees:**
   `Tests/UI/test_study_origin_navigation.py::test_home_origin_does_not_leak_
   into_later_library_entry` — **10 failed / 10 isolated runs on the branch
