@@ -15,6 +15,7 @@ ADRs explain why significant architectural decisions were made. Backlog tasks, S
 | [ADR-379](379-reading-list-content-sync.md) | Accepted | Separately enroll Reading List content, resolve scoped links and verify explicitly kept copies. |
 | [ADR-381](381-prompt-library-artifact-sync.md) | Accepted | Native Prompt Library records and recipe formats. |
 | [ADR-382](382-owned-workspace-sync.md) | Accepted | Exchange named workspace identity, metadata and archive state with the personal home. |
+| [ADR-383](383-research-studio-snapshot-sync.md) | Accepted | Exchange saved Research Studio outputs without publishing new specialist records. |
 | [ADR-367](367-watchlist-article-listening-and-controlled-playback.md) | Accepted; Windows-first gate passed | Keep saved article listening and bookmarks in SubscriptionsDB, with source-owned WAVs, serialized output ownership and native playback qualification before dependent implementation. |
 | [ADR-001](001-adopt-backlog-decisions-as-canonical-adrs.md) | Accepted | Use `backlog/decisions/` as the canonical ADR location and require ADR checks for significant architectural choices. |
 | [ADR-002](002-openai-compatible-model-discovery.md) | Accepted | Keep OpenAI-compatible model discovery local, manual, and scoped to configured providers with explicit user persistence. |

@@ -10952,7 +10952,7 @@ PersonalCollectionsEditor #pc-dialog {
     border: round $ds-control-edge;
 }
 PersonalCollectionsEditor #pc-body {
-    height: 1fr;
+    height: $ds-height-fill;
 }
 PersonalCollectionsEditor #pc-list {
     height: $ds-size-10;
@@ -18414,6 +18414,21 @@ ResearchScreen #research-window.window {
     max-width: $ds-size-50;
 }
 
+.research-studio-toolbar Button,
+#research-studio-generate {
+    width: auto;
+    min-width: $ds-size-0;
+    height: $ds-control-height-compact;
+    min-height: $ds-control-height-compact;
+    padding: $ds-space-0 $ds-space-inline;
+    border: none;
+}
+
+#research-studio-status {
+    color: $ds-text-primary;
+    height: auto;
+}
+
 ResearchPaneHandle {
     width: $ds-size-4;
     min-width: $ds-size-4;
@@ -18801,6 +18816,7 @@ ResearchQuickNotesSection Button:focus {
 }
 
 ResearchAddSourceModal,
+StudioEditor,
 ResearchSourceInspectorModal,
 ResearchOverlayConflictModal,
 ResearchNoteConflictModal,
@@ -18810,6 +18826,7 @@ ResearchNoteSwitchRecoveryModal {
 }
 
 #research-add-source-dialog,
+#research-studio-editor,
 #research-source-inspector-dialog,
 #research-overlay-conflict-dialog,
 #research-note-conflict-dialog,

@@ -62,7 +62,7 @@ class ResearchHeaderRegion(Vertical):
             )
         with Horizontal(id="research-processing-summary"):
             yield Static("Processing: not configured", id="research-processing-route")
-            yield Static("Sources: 0 ready", id="research-readiness-summary")
+            yield Static("", id="research-readiness-summary")
         yield Static(
             "",
             id="research-authority-recovery",
@@ -75,6 +75,12 @@ class ResearchHeaderRegion(Vertical):
         """Paint the explicit selected authority without changing it implicitly."""
 
         selected = WorkspaceDataSource(data_source)
+        self.query_one("#research-processing-route", Static).update(
+            "Processing: Studio on device"
+            if selected is WorkspaceDataSource.LOCAL
+            else "Processing: not configured"
+        )
+        self.query_one("#research-readiness-summary", Static).update("")
         for candidate in WorkspaceDataSource:
             self.query_one(
                 f"#research-data-source-{candidate.value}", Button

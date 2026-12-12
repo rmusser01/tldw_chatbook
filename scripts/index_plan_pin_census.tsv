@@ -392,3 +392,9 @@ idx_console_mixin_attempt_assistant	plan-pinned	Tests/DB/test_console_prompt_mix
 idx_workflow_conversation	plan-pinned	Tests/DB/test_workflow_runs.py: production queries without sqlite_stat1; dropped-index controls
 idx_workflow_open_interval	plan-pinned	Tests/DB/test_workflow_runs.py: production queries without sqlite_stat1; dropped-index controls
 idx_workflow_task_phase	plan-pinned	Tests/DB/test_workflow_runs.py: production queries without sqlite_stat1; dropped-index controls
+idx_local_note_graph_links_from	plan-pinned	Tests/DB/test_sync_library_query_plans.py
+idx_local_note_graph_links_to	plan-pinned	Tests/DB/test_sync_library_query_plans.py
+idx_local_prompt_collections_deleted_name	plan-pinned	Tests/DB/test_sync_library_query_plans.py
+idx_research_source_positions	plan-pinned	Tests/DB/test_sync_library_query_plans.py
+idx_research_studio_workspace	plan-pinned	Tests/DB/test_sync_library_query_plans.py
+media_original_changes_owner	plan-pinned	Tests/DB/test_sync_library_query_plans.py
