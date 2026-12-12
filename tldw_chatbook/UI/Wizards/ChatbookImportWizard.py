@@ -463,12 +463,16 @@ class PreviewValidationStep(WizardStep):
         if not self.manifest:
             return
 
-        self.query_one("#chatbook-title", Static).update(f"📚 {self.manifest.name}")
+        # Name, description and author are bundle text: shown, not parsed as
+        # markup (TASK-46458; a ``[/]`` raised MarkupError).
+        self.query_one("#chatbook-title", Static).update(
+            f"📚 {escape_markup(self.manifest.name)}"
+        )
         self.query_one("#chatbook-description", Static).update(
-            self.manifest.description or "No description"
+            escape_markup(self.manifest.description or "No description")
         )
         self.query_one("#chatbook-author", Static).update(
-            self.manifest.author or "Unknown"
+            escape_markup(self.manifest.author or "Unknown")
         )
         self.query_one("#chatbook-created", Static).update(
             self.manifest.created_at.strftime("%Y-%m-%d %H:%M")
@@ -621,7 +625,11 @@ class PreviewValidationStep(WizardStep):
         validation_list = self.query_one("#validation-list", Container)
         validation_list.remove_children()
         validation_list.mount(
-            Static(f"❌ {error}", classes="validation-item validation-error")
+            # The error can quote bundle text or an exception's message.
+            Static(
+                f"❌ {escape_markup(error)}",
+                classes="validation-item validation-error",
+            )
         )
         self.validation_passed = False
         self.wizard.refresh_current_step()

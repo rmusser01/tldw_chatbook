@@ -27,10 +27,10 @@ _WINDOWS_DEVICE_STEMS = frozenset(
 _REFUSED_NAME_CHARACTERS = frozenset('<>:"|?*')
 _CONTROL_CHARACTERS = frozenset(map(chr, range(32)))
 #: Shown as ``?`` when a warning echoes bundle text: C0 and C1 controls,
-#: DEL, and the bidi marks and overrides, which can make a path read as a
-#: different one.
+#: DEL, the line and paragraph separators, and the bidi marks (U+061C
+#: included) and overrides, which can make a path read as a different one.
 _WARNING_UNSAFE_CHARACTERS = dict.fromkeys(
-    [*range(32), *range(0x7F, 0xA0), 0x200E, 0x200F]
+    [*range(32), *range(0x7F, 0xA0), 0x061C, 0x200E, 0x200F, 0x2028, 0x2029]
     + [*range(0x202A, 0x202F), *range(0x2066, 0x206A)],
     "?",
 )
@@ -117,14 +117,16 @@ def is_past_member_limits(
 
     In UTF-8 (``surrogatepass``), as PR #4160 counts. Checked by name: on
     Linux ``is_file()`` raises ENAMETOOLONG past these, naming the profile.
+    Components are split as Windows splits them (at a backslash and ``/``)
+    and as POSIX does (at ``/`` only), so a backslash cannot hide a long one.
     """
-    parts = PureWindowsPath(text).parts
+    windows_parts = PureWindowsPath(text).parts
     return (
         len(text.encode("utf-8", "surrogatepass")) > max_bytes
-        or len(parts) > max_depth
+        or len(windows_parts) > max_depth
         or any(
             len(part.encode("utf-8", "surrogatepass")) > max_component_bytes
-            for part in parts
+            for part in (*windows_parts, *PurePosixPath(text).parts)
         )
     )
 

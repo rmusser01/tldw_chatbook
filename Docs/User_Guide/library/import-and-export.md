@@ -279,14 +279,15 @@ holds `:`, `<`, `>`, `"`, `|`, `?` or `*`, ends in a dot or a space, or is
 stored with a NUL character. A file named after a Windows device (`CON`,
 `AUX`, `NUL`, `COM1`, `LPT1` and so on, with or without an extension) or
 holding a control character is left out instead, and the rest of the bundle
-opens: the import wizard's preview lists it ("Skipped bundle file(s) with a
-reserved Windows name: …") and the import reports the same warning, so a
-note stored in such a file imports as missing. Older exports wrote such a
-file for a note titled, say, "Aux". A current export names the file of a
-note whose title is a device name or holds a control character
-`note-<hash>.md`, and the note imports under its own title. A bundle
-unzipped, edited and zipped again with Windows' built-in tool stores `\`
-between folder names; it imports normally.
+opens. The import wizard's preview step names each left-out file ("Skipped
+bundle file(s) with a reserved Windows name: …") before you import; the
+import itself shows only its counts, where a note stored in such a file is
+counted as failed. Older exports wrote such a file for a note titled, say,
+"Aux". A current export names the file of a note whose title is a device
+name or holds a control character `note-<hash>.md`, and the note imports
+under its own title. A bundle unzipped, edited and zipped again with
+PowerShell's `Compress-Archive` stores `\` between folder names; it imports
+normally.
 
 | Import control | What it does |
 |---|---|

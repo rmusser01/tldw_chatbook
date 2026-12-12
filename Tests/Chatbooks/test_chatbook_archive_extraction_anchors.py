@@ -658,6 +658,10 @@ _LIMIT = "zz-limit"
         pytest.param(
             "content/" + "/".join([_LIMIT] * 32) + "/x.png", id="deeper-than-32"
         ),
+        pytest.param(
+            f"content/conversations/attachments/{_LIMIT}{'a' * 192}\\{'b' * 200}.png",
+            id="component-over-255-bytes-on-linux-only",
+        ),
     ],
 )
 def test_an_attachment_path_past_the_member_limits_is_skipped_by_name(
@@ -667,7 +671,9 @@ def test_an_attachment_path_past_the_member_limits_is_skipped_by_name(
     extracted. On Linux ``is_file()`` raised ENAMETOOLONG, which failed the
     conversation with an error naming the profile path; here the attachment
     is skipped before any path call (on Windows it used to read as missing)
-    and the rest of the conversation imports."""
+    and the rest of the conversation imports. The last row's components are
+    200 and 204 bytes split at ``\\``, but Linux reads it as one 405-byte
+    component."""
     tampered = _tamper_attachment(
         _image_bundle(tmp_path), tmp_path / "t.zip", 1, file_value
     )
@@ -1001,6 +1007,12 @@ def test_a_note_titled_with_a_device_name_exports_under_its_id_and_round_trips(
             "content/conversations/attachments/x?gnp.exe",
             id="bidi-override",
         ),
+        pytest.param(
+            "content/conversations/attachments/x\u061cy\u2028z\u2029.png",
+            "Attachment file missing from chatbook: "
+            "content/conversations/attachments/x?y?z?.png",
+            id="arabic-letter-mark-and-line-separators",
+        ),
     ],
 )
 def test_an_echoed_attachment_path_shows_controls_and_bidi_marks_as_question_marks(
@@ -1073,3 +1085,68 @@ async def test_the_import_wizard_lists_the_preview_warnings_as_plain_text(
             for item in step.query("#validation-list Static").results(Static)
         ]
     assert f"⚠️ {warning}" in shown, shown
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("case", ["manifest", "error"])
+async def test_the_import_wizard_shows_bundle_text_holding_markup_as_written(
+    monkeypatch, case
+):
+    """The preview step shows the bundle's name, description and author, and
+    a preview error, as written: ``[/]`` used to raise MarkupError and
+    ``[b]`` was parsed as bold."""
+    from Tests.Chatbooks.test_chatbook_wizard_blocking_work_off_event_loop import (
+        _FakeWizard,
+        _StepHost,
+    )
+    from tldw_chatbook.Chatbooks.chatbook_models import ChatbookManifest
+    from tldw_chatbook.UI.Wizards import ChatbookImportWizard as wizard_module
+    from tldw_chatbook.UI.Wizards.BaseWizard import WizardStepConfig
+    from textual.widgets import Static
+
+    class _Importer:
+        def __init__(self, db_paths):
+            pass
+
+        def preview_chatbook(self, path, warnings=None):
+            if case == "error":
+                return None, "Bad bundle: x [/] y"
+            manifest = ChatbookManifest(
+                version=ChatbookVersion.V1,
+                name="x [/] y",
+                description="has [b]bold[/b] text",
+                author="a [i]b",
+            )
+            return manifest, None
+
+    monkeypatch.setattr(wizard_module, "ChatbookImporter", _Importer)
+    monkeypatch.setattr(wizard_module, "get_chatbook_database_paths", lambda: {})
+    step = wizard_module.PreviewValidationStep(
+        wizard=_FakeWizard(**{"file-selection": {"file_path": "b.zip"}}),
+        config=WizardStepConfig(id="preview-validation", title="P", step_number=2),
+    )
+    step.run_worker = lambda work, **kwargs: None  # type: ignore[method-assign]
+    async with _StepHost(step).run_test(size=(120, 60)) as pilot:
+        await step._load_and_validate_chatbook()
+        await pilot.pause()
+        listed = [
+            str(item.render())
+            for item in step.query("#validation-list Static").results(Static)
+        ]
+        header = {
+            selector: str(step.query_one(selector, Static).render())
+            for selector in (
+                "#chatbook-title",
+                "#chatbook-description",
+                "#chatbook-author",
+            )
+        }
+    if case == "error":
+        assert listed == ["❌ Bad bundle: x [/] y"], listed
+    else:
+        assert header == {
+            "#chatbook-title": "📚 x [/] y",
+            "#chatbook-description": "has [b]bold[/b] text",
+            "#chatbook-author": "a [i]b",
+        }
+        assert not any(text.startswith("❌") for text in listed), listed

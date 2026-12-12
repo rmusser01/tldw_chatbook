@@ -484,9 +484,13 @@ class ChatbookImporter:
     def _validated_archive_parts(member: zipfile.ZipInfo) -> tuple[str, ...]:
         """Return safe relative path components for one archive member."""
 
-        # ``\`` separates on every platform (TASK-46458): Windows' own
+        # ``\`` separates on every platform (TASK-46458): PowerShell's
         # Compress-Archive writes it, and ZipInfo reads it as ``/`` only on
-        # Windows. ZipInfo cuts ``filename`` at NUL; ``orig_filename`` keeps it.
+        # Windows. ``orig_filename`` is the header name, NUL included.
+        # ``filename`` is cut at NUL, and Python 3.12's zipfile takes it from
+        # a 0x7075 Unicode Path extra field whose CRC matches the header
+        # name. The cut ``filename`` is the name validated here and written;
+        # opening a member checks its local header against ``orig_filename``.
         filename = member.filename.replace("\\", "/")
         if not filename or "\x00" in member.orig_filename:
             raise ValueError("Unsafe archive member path.")
@@ -2623,8 +2627,13 @@ class ChatbookImporter:
         for entry in raw_entries:
             if not isinstance(entry, dict):
                 continue
-            relative = str(entry.get("file") or "")
-            shown = bundle_text_for_warning(relative)
+            # ``\`` as ``/``, as the members were extracted (TASK-46458): no
+            # extracted file holds a ``\``. The limits measure the stored
+            # text, where Linux would read ``a\b`` as one component, and the
+            # warnings echo it.
+            stored = str(entry.get("file") or "")
+            relative = stored.replace("\\", "/")
+            shown = bundle_text_for_warning(stored)
             try:
                 position = int(entry.get("position"))
             except (TypeError, ValueError):
@@ -2646,7 +2655,7 @@ class ChatbookImporter:
                 is_anchored_path(relative)
                 or has_unsafe_component(relative)
                 or is_past_member_limits(
-                    relative,
+                    stored,
                     _MAX_ARCHIVE_PATH_BYTES,
                     _MAX_ARCHIVE_PATH_DEPTH,
                     _MAX_ARCHIVE_PATH_COMPONENT_BYTES,
