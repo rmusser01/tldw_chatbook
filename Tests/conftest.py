@@ -342,6 +342,7 @@ def pytest_runtest_teardown(
         selected-source consumer bindings are restored.
     """
     yield
+    _t45911_restore_after_teardown(item)
     from Tests.Backup_Recovery.config_test_support import (
         restore_config_source_consumers,
     )
@@ -1610,13 +1611,18 @@ def refuse_real_profile_writes():
 # node by node with a raise-site probe. A directory matches on its FIRST
 # component under Tests/, so a nested directory of the same name elsewhere is
 # not enrolled. Enrolled tests share the worker's bootstrap profile, so none
-# may leave state there that changes a later test's outcome:
+# may leave state there that changes a later test's outcome.
 # _restore_bootstrap_profile_config hands the config bytes back after each
-# test, _t45911_restore_profile_state does the same for the state files in
-# _T45911_PROFILE_STATE, and a test that writes elsewhere in the profile
-# (HOME, the tool sandbox, a data directory) points that write at its own
-# tmp_path, or stays in _T45911_NOT_ENROLLED. A scratch probe that snapshots
-# the profile around every test checked this. A test that re-selects config
+# test. _t45911_restore_profile_state records the files in
+# _T45911_PROFILE_STATE and the trees in _T45911_PROFILE_TREES, and
+# pytest_runtest_teardown puts them back once the test's fixtures are torn
+# down. A test that writes elsewhere in the profile (HOME, the tool sandbox, a
+# data directory) points that write at its own tmp_path or removes it, or
+# stays in _T45911_NOT_ENROLLED. A scratch probe hashed the worker's bootstrap
+# root around every test of every entry (-n 4, 2026-12-12) and was run again
+# on the entries fixed after it. What it still finds left is app databases,
+# lock files, the app log, and empty directories the app creates on first
+# use. A test that re-selects config
 # calls select_config_source, never a bare TLDW_CONFIG_PATH setenv. Counts: red
 # nodes in one unshuffled -n 4 run over the same paths, dev 647f3e6484
 # without this block -> with it (EPERM reds left out), of the entry's total.
@@ -1793,56 +1799,142 @@ def _t45911_keeps_bootstrap_profile(path: Path) -> bool:
 
 # Shared-profile files that enrolled tests change and the config restore does
 # not cover, as globs under the worker's bootstrap root ("*" is the data
-# directory's user folder). The probe saw full-app tests leave the runtime
-# policy in server mode, add MCP server targets and create the hook
-# permission store, scheduler tests leave their heartbeat, and RAG tests pile
+# directory's user folder). Full-app tests leave the runtime policy in server
+# mode, add MCP server targets, create the hook permission store and the
+# crash-forensics file; scheduler tests leave their heartbeat; RAG tests pile
 # their tmp databases into the projection dependencies of the profile's
-# default collection. The app log and the flock instance lock it also leaves
-# carry no state a later test reads.
+# default collection.
 _T45911_PROFILE_STATE = (
     "config/runtime_policy.json",
+    "config/ui_state.toml",
     "home/.local/share/tldw_cli/*/hook_permissions.json",
     "home/.local/share/tldw_cli/*/research_paste_staging/index.json",
     "home/.local/share/tldw_cli/*/mcp_server_targets.json",
     "home/.local/share/tldw_cli/*/scheduler_heartbeat.json",
+    "home/.local/share/tldw_cli/*/faulthandler.log",
     "home/.config/tldw_cli/recovery-bootstrap/projection-dependencies/*.json",
 )
+# Directories full-app and native-runtime tests add to: the persona visual
+# pack the RuntimePolicy coordinator-store-failure test keeps, the Collections
+# offline archive a full app creates, and the shadow git repositories native
+# change review keeps per workspace (its root comes from the data directory
+# through several modules, so no one patch moves it). Whatever a test adds
+# under them is removed after it.
+_T45911_PROFILE_TREES = (
+    "home/.local/share/tldw_cli/*/persona_visual",
+    "home/.local/share/tldw_cli/*/collections_archives",
+    "home/.local/share/tldw_cli/*/change_review",
+)
+
+
+def _t45911_profile_snapshot() -> tuple[dict, set[str] | None]:
+    """Read the files ``_T45911_PROFILE_STATE`` names and list the trees.
+
+    Plain ``glob``/``open``/``os.walk``, not ``Path`` methods, which tests
+    patch. A file that cannot be read is recorded as ``None`` so the restore
+    never removes or rewrites it, and a tree listing that fails is dropped
+    whole, since a partial one would make existing paths look new.
+    """
+    import glob
+    import stat
+
+    root = str(_BOOTSTRAP_CONFIG_ROOT)
+    files: dict[str, tuple[bytes, int] | None] = {}
+    for pattern in _T45911_PROFILE_STATE:
+        for name in glob.glob(os.path.join(root, pattern)):
+            try:
+                with open(name, "rb") as handle:
+                    files[name] = (
+                        handle.read(),
+                        stat.S_IMODE(os.fstat(handle.fileno()).st_mode),
+                    )
+            except FileNotFoundError:
+                continue
+            except OSError:
+                files[name] = None
+
+    def refuse(error: OSError) -> None:
+        raise error
+
+    tree: set[str] | None = set()
+    try:
+        for pattern in _T45911_PROFILE_TREES:
+            for top in glob.glob(os.path.join(root, pattern)):
+                tree.add(top)
+                for dirpath, dirnames, filenames in os.walk(top, onerror=refuse):
+                    tree.update(
+                        os.path.join(dirpath, name) for name in (*dirnames, *filenames)
+                    )
+    except OSError:
+        tree = None
+    return files, tree
+
+
+def _t45911_restore_profile_snapshot(before: tuple[dict, set[str] | None]) -> None:
+    """Hand the shared-profile state back as ``before`` recorded it.
+
+    Files the test created are removed; files it changed or removed get their
+    bytes back at their old mode, staged and renamed into place like
+    ``_restore_bootstrap_profile_config``; paths it added under the trees are
+    removed.
+    """
+    import contextlib
+
+    files_before, tree_before = before
+    files_after, tree_after = _t45911_profile_snapshot()
+    for name in files_after.keys() - files_before.keys():
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(name)
+    for name, kept in files_before.items():
+        if kept is None or files_after.get(name) == kept:
+            continue
+        data, mode = kept
+        parent = os.path.dirname(name)
+        os.makedirs(parent, mode=0o700, exist_ok=True)
+        staged = os.path.join(parent, f".{os.path.basename(name)}.t45911-restore")
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(staged)
+        descriptor = os.open(staged, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode)
+        with os.fdopen(descriptor, "wb") as handle:
+            os.fchmod(handle.fileno(), mode)
+            handle.write(data)
+        os.replace(staged, name)
+    if tree_before is None or tree_after is None:
+        return
+    added = tree_after - tree_before
+    for name in sorted(added):
+        if os.path.dirname(name) in added:
+            continue
+        if os.path.isdir(name) and not os.path.islink(name):
+            shutil.rmtree(name, ignore_errors=True)
+        else:
+            with contextlib.suppress(FileNotFoundError):
+                os.unlink(name)
 
 
 @pytest.fixture(autouse=True)
 def _t45911_restore_profile_state(request, isolate_test_environment):
-    """Hand an enrolled test's shared-profile state files back as it found them.
+    """Record an enrolled test's shared-profile state before it runs.
 
-    A per-test sandbox starts every test without these files; here the next
-    test in the worker would read what this one left. Files the test created
-    are removed and files it changed get their bytes back.
+    A per-test sandbox starts every test without this state; here the next
+    test in the worker would read what this one left. The restore runs in
+    ``pytest_runtest_teardown`` after every fixture, so no monkeypatch of the
+    test's is still active when it reads and writes the profile.
     """
     from Tests.private_profile import is_private_profile_child
 
-    if not _t45911_keeps_bootstrap_profile(request.node.path) or (
+    if _t45911_keeps_bootstrap_profile(request.node.path) and not (
         is_private_profile_child(request)
     ):
-        yield
-        return
-
-    def snapshot() -> dict[Path, bytes]:
-        found = {}
-        for pattern in _T45911_PROFILE_STATE:
-            for path in _BOOTSTRAP_CONFIG_ROOT.glob(pattern):
-                try:
-                    found[path] = path.read_bytes()
-                except OSError:
-                    continue
-        return found
-
-    before = snapshot()
+        request.node._t45911_profile_before = _t45911_profile_snapshot()
     yield
-    after = snapshot()
-    for path in after.keys() - before.keys():
-        path.unlink(missing_ok=True)
-    for path, data in before.items():
-        if after.get(path) != data:
-            path.write_bytes(data)
+
+
+def _t45911_restore_after_teardown(item: pytest.Item) -> None:
+    """Run the TASK-45911 profile restore once ``item``'s teardown is done."""
+    before = item.__dict__.pop("_t45911_profile_before", None)
+    if before is not None:
+        _t45911_restore_profile_snapshot(before)
 
 
 @pytest.fixture(autouse=True)
