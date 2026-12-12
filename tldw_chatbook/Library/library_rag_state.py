@@ -199,7 +199,7 @@ LIBRARY_RAG_USE_IN_CONSOLE_LOCKED_NOTICE = (
 LIBRARY_RAG_SCOPE_SUMMARY_PREFIX = "Scope"
 _ALL_LOCAL_SOURCES_SUMMARY_TAIL = "all local sources"
 LIBRARY_RAG_SCOPE_ALL_LOCAL_COPY = (
-    f"{LIBRARY_RAG_SCOPE_SUMMARY_PREFIX}: {_ALL_LOCAL_SOURCES_SUMMARY_TAIL}"
+    f"{LIBRARY_RAG_SCOPE_SUMMARY_PREFIX}: all available search types"
 )
 LIBRARY_RAG_QUERY_MAX_LENGTH = 2_000
 LIBRARY_RAG_DISPLAY_MAX_LENGTH = 1_000
@@ -1206,6 +1206,7 @@ def library_rag_scope_summary(scope: LibraryRagScopeState) -> str:
     """
     return library_rag_source_scope_summary(
         scope.selected_source_types,
+        all_selected_copy=LIBRARY_RAG_SCOPE_ALL_LOCAL_COPY,
         available_source_types=[
             source_type
             for source_type in LIBRARY_RAG_SCOPE_TOGGLE_SOURCE_TYPES
@@ -1219,6 +1220,7 @@ def library_rag_source_scope_summary(
     *,
     available_source_types: Sequence[str] = LIBRARY_RAG_SCOPE_TOGGLE_SOURCE_TYPES,
     prefix: str = LIBRARY_RAG_SCOPE_SUMMARY_PREFIX,
+    all_selected_copy: str | None = None,
 ) -> str:
     """Return the source-scope summary line for a raw source-type selection.
 
@@ -1240,6 +1242,7 @@ def library_rag_source_scope_summary(
             the Console passes "Sources" because its own "Scope:" already
             names the retrieval ITEM scope (conversation ∩ workspace),
             which this line has nothing to do with.
+        all_selected_copy: Optional caller-specific wording for the full scope.
 
     Returns:
         The user-facing summary line, e.g. `Scope: Notes, Conversations
@@ -1254,7 +1257,7 @@ def library_rag_source_scope_summary(
         if source_type in available_values
     ]
     if not toggle_types:
-        return f"{prefix}: {_ALL_LOCAL_SOURCES_SUMMARY_TAIL}"
+        return all_selected_copy or f"{prefix}: {_ALL_LOCAL_SOURCES_SUMMARY_TAIL}"
     selected_values = {
         _clean_text(source_type).lower() for source_type in selected_source_types
     }
@@ -1262,7 +1265,7 @@ def library_rag_source_scope_summary(
         source_type for source_type in toggle_types if source_type in selected_values
     ]
     if len(selected_types) == len(toggle_types):
-        return f"{prefix}: {_ALL_LOCAL_SOURCES_SUMMARY_TAIL}"
+        return all_selected_copy or f"{prefix}: {_ALL_LOCAL_SOURCES_SUMMARY_TAIL}"
     if not selected_types:
         return f"{prefix}: no sources selected"
     off_types = [
