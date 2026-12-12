@@ -3469,6 +3469,22 @@ jobs:
             --timeout=300 \
             --tb=short
 
+      # TASK-46110: the private SQLite helper's installed-wheel audit (19
+      # tests). Only release qualification ran it, so its import-closure list
+      # stayed stale, and 13 of its tests red, for three months. It is here
+      # because this job already installs the wheel build tools. Serial, so the
+      # wheel is built once. The job took 19 of its 40 min on the 12-12 nightly
+      # (run 48959954247).
+      - name: Run the private SQLite helper distribution audit
+        # As below: a red first step must not skip it.
+        if: ${{ !cancelled() }}
+        timeout-minutes: 10
+        run: |
+          pytest \
+            Tests/Packaging/test_private_sqlite_helper_distribution.py \
+            --timeout=300 \
+            --tb=short
+
       # TASK-33621.173 (round 30 review): the durable-turn round-1 file's
       # 1000-send cleanup test, marked slow (Tests/conftest.py skips it without
       # --run-slow), so it runs here alone: 455 s serially at load ~18. It has
