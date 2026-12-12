@@ -303,8 +303,8 @@ def _assert_media_reader_geometry(
             assert pane.display is False
             assert pane.region.area == 0
     if layout.reader_width or size not in LIST_STAGE_SIZES:
-        assert shell.reader.display is True
-        assert shell.reader.region.area > 0
+        assert shell.reader.display is True, f"reader hidden at {size}"
+        assert shell.reader.region.area > 0, f"reader has no area at {size}"
     else:
         assert layout.items_open is True
         assert shell.reader.display is False
@@ -407,7 +407,7 @@ def test_reader_geometry_rejects_a_hidden_reader_outside_the_list_stage_band() -
             shell if selector == ".library-media-route" else rows
         )
     )
-    with pytest.raises(AssertionError, match="reader"):
+    with pytest.raises(AssertionError, match=r"reader hidden at \(100, 30\)"):
         _assert_media_reader_geometry(screen, (100, 30))
 
 
