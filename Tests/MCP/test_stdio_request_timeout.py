@@ -16,6 +16,12 @@ from typing import Any
 import pytest
 
 from tldw_chatbook.MCP import client as client_module
+
+# Imported before any test swaps client_module._StdioJSONRPCConnection:
+# StreamableHTTPConnection subclasses it at import, and client.py imports this
+# module lazily, so a first import inside that patch built the HTTP class on
+# the fake for the rest of the process (TASK-45914).
+from tldw_chatbook.MCP import streamable_http  # noqa: F401
 from tldw_chatbook.MCP.client import MCPClient
 
 FIXTURE = Path(__file__).parent / "fixtures" / "stdio_timeout_server.py"
@@ -152,6 +158,8 @@ async def test_configured_timeout_reaches_stdio_session(monkeypatch: pytest.Monk
         assert client.sessions["explicit"].request_timeout_seconds == 7.0
     finally:
         await client.disconnect_all()
+    # No class may be built on the fake while it stands in (TASK-45914).
+    assert _RecordingSession.__subclasses__() == []
 
 
 @pytest.mark.asyncio
