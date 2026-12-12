@@ -233,7 +233,11 @@ class ResearchWindow(Vertical):
                 id="research-providers-input",
             )
             yield Button("Create Run", id="research-create-run", variant="primary")
-        yield Static(self.status_message, id="research-status")
+        # Status copy interpolates run ids, artifact names and errors, and
+        # none of it is intended markup ("Check [SearchSettings]" is literal);
+        # a `[/x]` would raise inside update() and set_status_line swallows it,
+        # leaving the previous status painted (TASK-37330).
+        yield Static(self.status_message, id="research-status", markup=False)
         with Horizontal(id="research-body"):
             yield ListView(id="research-run-list")
             with Vertical(id="research-detail-panel"):
