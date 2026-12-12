@@ -46,6 +46,8 @@ The history preview reads passive tool results and citation snapshots as plain t
 
 [ADR-383](../../backlog/decisions/383-research-studio-snapshot-sync.md) extends the workspace owner to saved snapshots. Generation reads selected, ready local previews through the controller. The editor binds a draft to that workspace and saves through `ResearchStudioStore` with version checks. An arriving snapshot has no generation, publishing or scheduling side effects. See [Studio exchange](server-sync.md#research-studio-artifacts).
 
+`Research_Workspace/studio_files.py` reads a user-specified regular file in the save worker. Import retains its validated basename and verified bytes. The editor exports the version the user opened to a chosen folder with exclusive creation. File paths never enter a Studio snapshot. [ADR-384](../../backlog/decisions/384-research-studio-files.md)
+
 ## Quick notes (write path)
 
 Local saves hold a note-write lock, reconcile receipts first, then write through the notes scope with provenance encoded as base64 keywords. The receipt machine walks `pending → owner_committed → projection_committed` (+ `blocked`), each transition revision-checked and CHECK-floored. Owner proofs (64-hex) live in a **deliberately local-only** ChaChaNotes table with no sync/FTS/export triggers; legacy `research-receipt-proof:` keywords are filtered from visible tags forever. Stale optimistic updates raise a conflict error surfaced as a modal; a dirty editor on owner switch flushes first, with a recovery modal (retry/discard/cancel — cancel keeps the draft and blocks the switch).

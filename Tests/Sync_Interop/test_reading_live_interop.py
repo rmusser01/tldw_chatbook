@@ -125,7 +125,7 @@ def reading_home(tmp_path, request):
         routes.extend(("workspaces", "notes", "--notes-ledger"))
     if profile in ("owned_workspaces", "shared_workspaces"):
         routes.append("workspaces")
-    if profile in ("research_sources", "shared_research_sources", "research_chat_details"):
+    if profile in ("research_sources", "shared_research_sources", "research_chat_details", "research_studio_files"):
         if "workspaces" not in routes:
             routes.append("workspaces")
         routes.append("media")
@@ -170,7 +170,14 @@ def reading_home(tmp_path, request):
             with httpx.Client(
                 base_url=url, headers={"X-API-KEY": key}, trust_env=False, timeout=45
             ) as home:
-                yield home, url, key
+                if profile == "research_studio_files":
+                    from functools import partial
+
+                    from Tests.Sync_Interop.studio_native_writers import write_studio_files
+
+                    yield home, url, key, partial(write_studio_files, storage, python, env)
+                else:
+                    yield home, url, key
         finally:
             process.terminate()
             try:

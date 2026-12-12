@@ -19110,13 +19110,9 @@ class SettingsScreen(BaseAppScreen):
                         with Horizontal(classes="settings-action-row"):
                             yield Button("Prompts and recipes…", id="settings-prompts")
                             yield Button("Review prompt changes…", id="settings-prompts-review")
-                        for subject, key, review in (
-                            ("Owned workspaces", "owned-workspaces", "workspace"),
-                            ("Research workspace sources", "research-workspace-sources", "source"),
-                            ("Research workspace Chat", "research-workspace-chat", "workspace Chat"),
-                            ("Research Chat details", "research-workspace-chat-details", "Chat detail"),
-                            ("Research Quick Notes", "research-quick-notes", "Quick Note"),
-                            ("Research Studio artifacts", "research-studio", "Studio artifact")):
+                        from ..Settings_Modules.reading_sync import WORKSPACE_SYNC_ACTIONS
+
+                        for subject, key, review in WORKSPACE_SYNC_ACTIONS:
                             with Horizontal(classes="settings-action-row"):
                                 yield Button(f"{subject}…", id=f"settings-{key}", classes="workspace-sync-action")
                                 yield Button(f"Review {review} changes…", id=f"settings-{key}-review", classes="workspace-sync-action")

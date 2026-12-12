@@ -214,10 +214,28 @@ on each device, then open it again and choose **Sync**. Changes to workspaces
 you own and share may be visible to collaborators.
 [Setup and conflict review](../Development/Owned-workspace-sync.md#research-studio-artifacts)
 
+### Audio, video, presentations and generated images
+
+In **Local → Studio → New output**, choose Audio overview, Video overview,
+Presentation or Generated image. Enter a title and the absolute path to an
+existing file. The text field can hold a script, transcript or description.
+**Save** copies the file into the workspace. To export it later, open the
+output, enter an existing folder and choose **Save a copy**. Chatbook keeps the
+original name and refuses to overwrite another file. You can replace the
+original by entering a new file path and choosing **Save**.
+
+After enabling Studio artifacts, enable **Research Studio files…** on each
+device that should exchange originals. Run **Sync** from either Studio control.
+This includes workspaces you own and share. A text-only device keeps its
+existing selection. Files can take up to 128 MiB each, plus room for edits,
+pending transfers and backups. You can read or save a copy offline after sync.
+
+[Supported formats and transfer limits](../Development/Owned-workspace-sync.md#research-studio-files)
+
 ## Current limitations
 
 - The Workspace Chat pane previews saved messages, filenames, recorded tool activity and cited passages. Use Chat for original attachments and new messages.
-- Audio, video, slides and other specialist outputs remain in their originating product.
+- Generator jobs, live presentation editing and decks requiring separate linked media stay in the originating product.
 - Cross-authority Move/Copy is not implemented in this phase.
 - Server web search availability appears beside the control.
 

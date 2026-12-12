@@ -1055,6 +1055,8 @@ class _Restrictions:
                     "studio_sync_state",
                     "studio_sync_receipts",
                     "studio_sync_reviews",
+                    "research_studio_file_ids",
+                    "research_studio_file_bytes",
                 }
                 allowed = (
                     action == sqlite3.SQLITE_ALTER_TABLE

@@ -33,6 +33,7 @@ from tldw_chatbook.DB.workspace_sync_migration import (
     owned_workspace_migration,
     research_quick_note_migration,
     research_source_migration,
+    research_studio_files_migration,
     research_studio_migration,
 )
 
@@ -240,6 +241,21 @@ _WORKSPACES_SCHEMA = (
 )
 
 
+_WORKSPACES_RESEARCH_V14_TO_V15_SQL = research_studio_files_migration()
+_WORKSPACES_SCHEMA = (
+    (
+        15,
+        tuple(
+            sorted(
+                _WORKSPACES_SCHEMA[0][1] + _WORKSPACES_RESEARCH_V14_TO_V15_SQL[:-1],
+                key=_installed_schema_order,
+            )
+        ),
+    ),
+    *_WORKSPACES_SCHEMA,
+)
+
+
 class _WorkspacesAdapter(_SQLiteDeclaration):
     def schema_policy(self) -> SchemaPolicy:
         return SchemaPolicy(
@@ -252,6 +268,7 @@ class _WorkspacesAdapter(_SQLiteDeclaration):
                 (11, 12, _WORKSPACES_RESEARCH_V11_TO_V12_SQL),
                 (12, 13, _WORKSPACES_RESEARCH_V12_TO_V13_SQL),
                 (13, 14, _WORKSPACES_RESEARCH_V13_TO_V14_SQL),
+                (14, 15, _WORKSPACES_RESEARCH_V14_TO_V15_SQL),
             ),
         )
 
@@ -1439,7 +1456,7 @@ def recovery_adapters() -> tuple[OwnerAdapter, ...]:
             "db.workspaces",
             "workspaces_db_path",
             "tldw_chatbook_workspaces.db",
-            (14, 13, 12, 11, 10, 9, 8),
+            (15, 14, 13, 12, 11, 10, 9, 8),
             _WORKSPACES_SCHEMA,
             (),
         ),

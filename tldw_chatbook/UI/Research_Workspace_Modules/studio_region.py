@@ -15,11 +15,10 @@ from ...Research_Workspace import (
     ResearchWorkspaceController,
     WorkspaceDataSource,
 )
-from ...Research_Workspace.studio_drafts import KIND_LABELS
 from ...Workspaces.registry_service import LocalWorkspaceRegistryService
 from ...Workspaces.research_studio import ResearchStudioStore
 from .quick_notes_section import ResearchQuickNotesSection
-from .studio_editor import StudioEditor
+from .studio_editor import OUTPUT_LABELS, StudioEditor
 
 _PAGE_SIZE = 12
 
@@ -134,7 +133,7 @@ class ResearchStudioRegion(VerticalScroll):
             return
         picker = self.query_one("#research-studio-list", Select)
         picker.set_options(
-            (Text(f"{KIND_LABELS[row.artifact_type]} · {row.title[:90]}"), row.id)
+            (Text(f"{OUTPUT_LABELS[row.artifact_type]} · {row.title[:90]}"), row.id)
             for row in rows
         )
         if selected and any(row.id == selected for row in rows):

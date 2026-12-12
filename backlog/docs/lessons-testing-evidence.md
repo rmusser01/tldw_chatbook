@@ -27690,3 +27690,9 @@ TASK-1602.16.4 upgraded Chatbook to ChaChaNotes v100. Fresh construction and det
 ### Assert the product selection after a Settings confirmation
 
 TASK-1602.16.5 received HTTP 200 from the Studio enable route but the paired test stopped because the Settings helper checked the global Manual Sync status. The disposable home supported Media and workspaces and its separate Database Notes preview was blocked. Allow that unrelated hold only when the test also checks the captured Studio selection, verifies that enabling moves no records, and reads both native libraries after exchanging them.
+
+### Reopen saved Studio media in each native reader
+
+TASK-1602.16.6 exchanged the original files correctly and passed the paired API and WorkspaceDB checks. Hydrating the resulting server rows in the web client still showed a generated infographic as pending. Native image and video jobs use `complete` and can lack both text and a completion timestamp. The web client recognized `completed` and fell back to checking those optional fields. Test the job spelling with empty content, then verify that the visible files retain their types, versions and digests after removal and reload.
+
+The same change reached a detached-recovery limit that a small upload could never exercise. The maximum 128 MiB original exceeds the recovery limit for a single SQLite row. The WorkspaceDB migration stores 512 KiB parts. A full-size disposable WAV reopened with the same digest after restricted detached validation.

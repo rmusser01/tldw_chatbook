@@ -94,6 +94,7 @@ async def perform_library_product(
         research_chat_details,
         research_quick_note_contract,
         research_studio_contract,
+        research_studio_transfer,
         workspace_contract,
     )
 
@@ -106,6 +107,8 @@ async def perform_library_product(
             singular, plural = "workspace conversation", "Research Chat details"
         elif protocol is research_chat_contract:
             singular, plural = "workspace conversation", "Research workspace Chat"
+        elif protocol is research_studio_transfer:
+            singular, plural = "Studio artifact", "Research Studio files"
         elif protocol is research_studio_contract:
             singular, plural = "Studio artifact", "Research Studio artifacts"
         elif protocol is research_quick_note_contract:

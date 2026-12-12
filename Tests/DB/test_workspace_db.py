@@ -91,6 +91,41 @@ def test_studio_upgrade_keeps_populated_workspace_and_acknowledgement(
         assert sync.registry.list_workspace_media_source_ids(native) == ("42",)
 
 
+@pytest.mark.parametrize("detached", [False, True])
+def test_v15_upgrade_preserves_v14_studio_snapshots(tmp_path, detached):
+    from threading import Event
+
+    from tldw_chatbook.Backup_Recovery.sqlite_validation import validate_candidate
+    from tldw_chatbook.DB.recovery_operations import recovery_adapters
+    from tldw_chatbook.Workspaces.research_studio import ResearchStudioStore
+
+    path = tmp_path / "studio-v14.sqlite"
+    with closing(_installed_workspace_predecessor(path, 14)) as old:
+        registry = LocalWorkspaceRegistryService(old)
+        registry.create_workspace(workspace_id="local", name="Existing")
+        saved = ResearchStudioStore(registry).create(
+            "local", title="Report", content="Existing text", artifact_type="report"
+        )
+    adapter = next(a for a in recovery_adapters() if a.owner_id == "db.workspaces")
+    assert adapter.validate(path) == ()
+    if detached:
+        assert validate_candidate(adapter, path, Event(), migrate=True) == ()
+    else:
+        WorkspaceDB(path).close()
+    with closing(sqlite3.connect(path)) as conn:
+        assert conn.execute(
+            "SELECT count(*) FROM research_studio_file_ids"
+        ).fetchone() == (0,)
+        assert conn.execute(
+            "SELECT count(*) FROM research_studio_file_bytes"
+        ).fetchone() == (0,)
+    assert adapter.validate(path) == ()
+    with closing(WorkspaceDB(path)) as current:
+        store = ResearchStudioStore(LocalWorkspaceRegistryService(current))
+        assert store.list("local") == ((saved,), 1)
+        assert saved.file is None
+
+
 def test_v12_research_order_preserves_existing_rows_and_appends_new_sources(tmp_path):
     path = tmp_path / "v11.sqlite"
     old = _installed_workspace_predecessor(path, 11)

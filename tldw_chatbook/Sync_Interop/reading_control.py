@@ -207,6 +207,7 @@ class ReadingSyncControl:
         from .workspace_contract import FEATURE as workspace_feature
 
         from .research_studio_contract import FEATURE as studio_feature
+        from .research_studio_files import FEATURE as studio_files_feature
         from .research_chat_contract import DETAILS_FEATURE, FEATURE as research_chat_feature
         from .research_quick_note_contract import FEATURE as quick_notes_feature
         from .research_source_contract import FEATURE as sources_feature
@@ -218,6 +219,7 @@ class ReadingSyncControl:
             research_chat_feature,
             DETAILS_FEATURE,
             studio_feature,
+            studio_files_feature,
         ):
             db = getattr(self.app.workspace_registry_service, "db", None)
             if db is None:
@@ -236,6 +238,9 @@ class ReadingSyncControl:
         return "db.library_collections", repo.authority_key, repo.db
 
     def capture(self, *, feature: str = FEATURE):
+        return self._capture_profile(feature)[0]
+
+    def _capture_profile(self, feature: str) -> tuple[ReadingAction, dict]:
         from ..Backup_Recovery.activation import replacement_data_identity
         from ..runtime_policy.server_event_scope import (
             event_principal_id_from_active_context,
@@ -315,7 +320,7 @@ class ReadingSyncControl:
             session,
             selection,
             feature,
-        )
+        ), metadata
 
     def _check(self, action):
         if self.capture(feature=action.feature) != action:
@@ -413,6 +418,11 @@ class ReadingSyncControl:
 
         return capture_research_sources(self, review=review)
 
+    def capture_research_studio_files(self, *, review: bool = False):
+        from .research_studio_control import capture_studio
+
+        return capture_studio(self, review=review, files=True)
+
     def capture_research_studio(self, *, review: bool = False):
         from .research_studio_control import capture_studio
 
@@ -456,9 +466,12 @@ class ReadingSyncControl:
             research_quick_note_contract,
             research_source_contract,
             research_studio_contract,
+            research_studio_transfer,
             workspace_contract,
         )
         from ..runtime_policy.bootstrap import build_runtime_api_client
+
+        from .research_studio_control import ResearchStudioAction
 
         content = action if isinstance(action, ReadingContentAction) else None
         personal = action if isinstance(action, LibraryProductAction) else None
@@ -488,7 +501,10 @@ class ReadingSyncControl:
             context = app.server_context_provider.get_active_context()
 
             def check():
-                self._check(action)
+                if isinstance(personal, ResearchStudioAction):
+                    personal.require_current(self)
+                else:
+                    self._check(action)
                 actions = (
                     ("sync.v2.dry_run.server", "sync.v2.profile.bootstrap.server")
                     if action.selected is None
@@ -528,6 +544,7 @@ class ReadingSyncControl:
                     research_chat_contract,
                     research_chat_details,
                     research_studio_contract,
+                    research_studio_transfer,
                 )
                 protocol = next((item for item in protocols if item.FEATURE == action.feature), None)
                 if personal is not None and protocol is None:
@@ -560,7 +577,7 @@ class ReadingSyncControl:
                         source_owner, check = stack.enter_context(
                             research_chat_owner(self, personal, selection, check)
                         )
-                    elif protocol is research_studio_contract:
+                    elif protocol in (research_studio_contract, research_studio_transfer):
                         from .research_studio_control import studio_owner
 
                         source_owner, check = studio_owner(
