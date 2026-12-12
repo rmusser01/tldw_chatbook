@@ -2675,12 +2675,13 @@ class ChatbookImporter:
 
         Raises:
             ValueError: The path has an anchor (a root, a drive, a UNC or
-                device prefix), a component over 255 bytes, a ``..``
-                component (or, with ``strict_names``, an unsafe name or a
-                Windows device name), or resolves outside
-                ``base_dir``. The containment message names neither the base
-                nor the resolved path; in strict mode, ``validate_filename``'s
-                reserved-name message quotes the offending component.
+                device prefix), is over 1,024 bytes or 32 components, has a
+                component over 255 bytes or a ``..`` component (or, with
+                ``strict_names``, an unsafe name or a Windows device name),
+                or resolves outside ``base_dir``. The containment message
+                names neither the base nor the resolved path; in strict mode,
+                ``validate_filename``'s reserved-name message quotes the
+                offending component.
         """
         path = Path(relative_path)
         # Refuse any anchor before the filesystem is touched: ``resolve()``
@@ -2691,6 +2692,11 @@ class ChatbookImporter:
         # an anchored path.
         if path.is_absolute() or path.drive or path.root:
             raise ValueError("Chatbook manifest file paths must be relative")
+        # The archive preflight's member limits, so no member is longer. On
+        # Linux a longer path made ``is_file()`` raise ENAMETOOLONG.
+        size = len(relative_path.encode("utf-8", "surrogatepass"))
+        if size > _MAX_ARCHIVE_PATH_BYTES or len(path.parts) > _MAX_ARCHIVE_PATH_DEPTH:
+            raise ValueError("Chatbook manifest file path is too long")
         for part in path.parts:
             # Linux: ``is_file()`` raised ``ENAMETOOLONG`` with the full path.
             if is_name_too_long(part):

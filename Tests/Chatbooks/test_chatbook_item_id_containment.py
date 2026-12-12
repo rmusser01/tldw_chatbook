@@ -810,6 +810,39 @@ def test_a_manifest_component_over_255_bytes_is_refused_before_the_filesystem(
     assert _LONG_COMPONENT[:20] not in str(refused.value)
 
 
+# Short components, so only the whole-path limits apply: 29 components and
+# 1,086 bytes, then 33 components and 70 bytes.
+_OVER_1024_BYTES = "content/notes/" + "/".join(["a" * 40] * 26) + "/x.json"
+_DEEPER_THAN_32 = "/".join(["d"] * 32) + "/x.json"
+
+
+@pytest.mark.parametrize("strict_names", [True, False], ids=["strict", "note"])
+@pytest.mark.parametrize(
+    "relative",
+    [
+        pytest.param(_OVER_1024_BYTES, id="over_1024_bytes"),
+        pytest.param(_DEEPER_THAN_32, id="deeper_than_32"),
+    ],
+)
+def test_a_manifest_path_over_the_archive_limits_is_refused_before_the_filesystem(
+    tmp_path, monkeypatch, relative, strict_names
+):
+    """The archive preflight extracts no member over 1,024 bytes or 32
+    components, so a longer manifest path names nothing in the bundle. On
+    Linux a path past ``PATH_MAX`` made ``is_file()`` raise
+    ``ENAMETOOLONG`` quoting the full path; Windows reports it as missing.
+    Either way it is refused by name, with fixed text."""
+    with pytest.raises(ValueError, match="file path is too long") as refused:
+        _call_without_filesystem(
+            monkeypatch,
+            lambda: ChatbookImporter._safe_manifest_relative_path(
+                tmp_path, relative, strict_names=strict_names
+            ),
+        )
+
+    assert relative[:20] not in str(refused.value)
+
+
 @pytest.mark.parametrize(
     ("resolver", "item_dir"),
     [
