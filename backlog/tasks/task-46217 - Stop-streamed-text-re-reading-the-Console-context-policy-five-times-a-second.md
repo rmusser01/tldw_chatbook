@@ -53,7 +53,7 @@ Measured on 2026-12-11 (dev 2ea33145bc, Windows, real app on screen, 400 words s
 **A read that text streamed under** is kept only if it agrees with the value held. If it disagrees the value is withdrawn and the screen told; with nothing held it is shown and re-read at the next call; a re-read that fails after the token moved leaves no value. `_refresh` announces a withdrawn value, and a value restored by a read that queued behind the withdrawal.
 
 **Decisions and trade-offs.**
-- The reader asks the run poll (one more tick at most) instead of the stop path flushing a waiting change. That leaves the poll's code untouched but couples a display memo to the poll's stop decision; raised in the PR for the owner, with ADR-231.
+- The reader asks the run poll (one more tick at most) instead of the stop path flushing a waiting change. That leaves the poll's code untouched but couples a display memo to the poll's stop decision, which ADR-231 asks to preserve. Put to the owner with the alternative (flush a waiting change from `settle_stopped_poll`); the owner chose to keep the ask on 2026-12-12.
 - Stricter than before in one place (a read raced after an age expiry used to keep the held value) and looser in one (a raced first read is shown for one call interval before it is confirmed).
 - The key walks the chat's path on every call: 7.9 microseconds at 64 messages, 150 at 1,000 (measured in isolation).
 - Not fixed, same as before the change: a refresh cancelled before its first step, or a `schedule` that raises, leaves `pending_key` set until the key changes.
