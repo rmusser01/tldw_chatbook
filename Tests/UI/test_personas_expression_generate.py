@@ -2539,6 +2539,7 @@ async def test_visual_identity_first_clear_admits_one_candidate_and_cancel_reach
     await asyncio.sleep(0)
     operation = screen._visual_identity_operation_event
     assert operation is not None
+    assert not operation.is_set()
     browser.query_one("#personas-visual-identity-cancel", Button).press()
     await _until(operation.is_set, "the Cancel press to signal the running clear")
     release.set()
