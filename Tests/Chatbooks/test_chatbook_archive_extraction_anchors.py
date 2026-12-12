@@ -1,0 +1,517 @@
+"""Chatbook member names and bundle paths are refused by name (TASK-46458).
+
+A chatbook is a ZIP someone else made: every member name and every path its
+manifest or conversation files name is untrusted text.
+
+* The archive check refused only a FIRST member component ending in ``:``.
+  ``x/D:dir/evil.txt`` passed, and on Windows ``extract_dir.joinpath(*parts)``
+  became ``D:dir\\evil.txt``, outside the extraction directory. Preview
+  extracts too. Device names (``NUL``, ``CONIN$``, ``COM1.txt``), stream names
+  (``a:b``) and trailing dots or spaces passed as well.
+* The attachment reader resolved the attachment path before its containment
+  check, so on Windows ``//host/share/x.png`` was opened, which sends the
+  user's credentials to that host, and a failed read echoed the OSError text.
+  The note reader and the conversation/kept-briefing path helper made the
+  same kind of call on an anchored path before refusing it.
+
+Every test drives real ZIPs through the real entry points. None opens a
+Windows device or contacts a host: the extraction's two write seams are
+guarded so a device-named or outside target is recorded and refused without
+the real call, and the path probes record and refuse any call on a path that
+names ``host.invalid`` (a reserved name) or leaves the bundle.
+
+Platforms: the drive-letter rows and the lexical-containment row are
+Windows-only, since POSIX has no drives. The colon, device-name and
+trailing-dot rows run on Linux too and pin the name rule there; on Linux
+those names are plain file names, so the rows guard portability, not an
+escape. The attachment and note rows run everywhere: ``//host...`` is an
+absolute POSIX path, and the backslash forms are refused by the Windows rule
+on every platform.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import pathlib
+import zipfile
+from datetime import datetime, timezone
+from pathlib import Path
+
+import pytest
+
+from Tests.Chatbooks.factories import ContentItemFactory, ManifestFactory
+from Tests.Chatbooks.test_chatbook_keywords_round_trip import (
+    _add_note,
+    _db_trio,
+    _export,
+)
+from tldw_chatbook.Chatbooks import chatbook_importer as importer_module
+from tldw_chatbook.Chatbooks.chatbook_importer import ChatbookImporter, ImportStatus
+from tldw_chatbook.Chatbooks.chatbook_models import ChatbookVersion, ContentType
+from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
+
+# ``bootstrap_profile``: the importer resolves its private temp root through
+# ``get_user_data_dir()`` at construction.
+pytestmark = [pytest.mark.integration, pytest.mark.bootstrap_profile]
+
+UNC_HOST = "host.invalid"
+PNG_LEGACY = b"png-bytes-position-0"
+PNG_POS1 = b"png-bytes-position-1"
+PNG_POS2 = b"png-bytes-position-2"
+
+# The test's own copy, so a broken product list cannot weaken the guard.
+_GUARD_DEVICE_STEMS = {"CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"} | {
+    f"{port}{digit}" for port in ("COM", "LPT") for digit in "0123456789¹²³"
+}
+
+
+class _GuardRefused(Exception):
+    """Raised by a guard in place of a write or path call it must not make."""
+
+
+def _device_like(part: str) -> bool:
+    return part.split(".", 1)[0].rstrip(" ").upper() in _GUARD_DEVICE_STEMS
+
+
+def _path_text(path: object) -> str:
+    try:
+        return os.fsdecode(path)  # type: ignore[arg-type]
+    except TypeError:  # an int file descriptor
+        return ""
+
+
+def _guard_writes(monkeypatch: pytest.MonkeyPatch, root: Path) -> list[str]:
+    """Guard the extraction's write seams; return the refused targets.
+
+    A target outside ``root``, or with a device-named or colon component, is
+    recorded and refused without the real call. Anything else proceeds: it
+    is inside the importer's private temp root.
+    """
+    attempts: list[str] = []
+    root_parts = Path(root).parts
+    real_open = os.open
+    real_secure = importer_module.secure_private_directory
+
+    def refused(path: object) -> bool:
+        parts = Path(_path_text(path)).parts
+        if parts[: len(root_parts)] != root_parts:
+            return True
+        return any(
+            ":" in part or _device_like(part) for part in parts[len(root_parts) :]
+        )
+
+    def guarded_open(path, flags, mode=0o777, *args, **kwargs):
+        if refused(path):
+            attempts.append(_path_text(path))
+            raise _GuardRefused(f"os.open {_path_text(path)!r}")
+        return real_open(path, flags, mode, *args, **kwargs)
+
+    def guarded_secure(path, *args, **kwargs):
+        if refused(path):
+            attempts.append(_path_text(path))
+            raise _GuardRefused(f"secure_private_directory {_path_text(path)!r}")
+        return real_secure(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "open", guarded_open)
+    monkeypatch.setattr(importer_module, "secure_private_directory", guarded_secure)
+    return attempts
+
+
+def _record_path_calls(monkeypatch: pytest.MonkeyPatch, flagged) -> list[str]:
+    """Record and refuse ``resolve``/``stat``/``lstat`` on a flagged path."""
+    calls: list[str] = []
+    real_resolve = pathlib.Path.resolve
+    real_stat = os.stat
+    real_lstat = os.lstat
+
+    def check(name: str, path: object) -> None:
+        text = _path_text(path)
+        if text and flagged(text):
+            calls.append(f"{name} {text}")
+            raise _GuardRefused(f"{name} reached {text!r}")
+
+    def resolve(self, strict=False):
+        check("resolve", self)
+        return real_resolve(self, strict=strict)
+
+    def stat_(path, *args, **kwargs):
+        check("stat", path)
+        return real_stat(path, *args, **kwargs)
+
+    def lstat_(path, *args, **kwargs):
+        check("lstat", path)
+        return real_lstat(path, *args, **kwargs)
+
+    monkeypatch.setattr(pathlib.Path, "resolve", resolve)
+    monkeypatch.setattr(os, "stat", stat_)
+    monkeypatch.setattr(os, "lstat", lstat_)
+    return calls
+
+
+def _names_host(text: str) -> bool:
+    return UNC_HOST in text
+
+
+def _unused_drive_letter(*taken: str) -> str:
+    """A drive letter that is neither ``taken`` nor mounted (a stat only)."""
+    for letter in "QRSTUVWXYZ":
+        if f"{letter}:" not in taken and not os.path.exists(f"{letter}:\\"):
+            return letter
+    pytest.skip("no unused drive letter on this machine")
+
+
+def _dest_db_paths(tmp_path: Path) -> dict[str, str]:
+    dest_dir = tmp_path / "dest"
+    dest_dir.mkdir()
+    return {
+        "ChaChaNotes": str(dest_dir / "ChaChaNotes.db"),
+        "Media": str(dest_dir / "Client_Media_DB.db"),
+        "Prompts": str(dest_dir / "Prompts_DB.db"),
+    }
+
+
+def _bundle_with_member(path: Path, member: str) -> None:
+    """A valid empty-manifest bundle plus one extra member."""
+    manifest = ManifestFactory.create(
+        name="Member names", version=ChatbookVersion.V1
+    ).to_dict()
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("manifest.json", json.dumps(manifest))
+        archive.writestr(member, b"payload written by a crafted member")
+
+
+# --- P1: member names ---------------------------------------------------------
+
+_DRIVE_MEMBERS = [
+    pytest.param("x/{L}:dir/evil.txt", id="mid-path-drive"),
+    pytest.param("{L}:x/evil.txt", id="drive-relative-first-part"),
+]
+_NAME_MEMBERS = [
+    pytest.param("x/a:b", id="stream-or-drive-a"),
+    pytest.param("x/ab:stream", id="alternate-data-stream"),
+    pytest.param("content/NUL", id="device-nul"),
+    pytest.param("content/conin$.json", id="device-conin-extension-lowercase"),
+    pytest.param("content/COM¹.txt", id="device-superscript-com"),
+    pytest.param("content/lpt0", id="device-lpt0"),
+    pytest.param("content/aux .md", id="device-trailing-space-before-dot"),
+    pytest.param("NUL/x.txt", id="device-directory-component"),
+    pytest.param("content/trailing.", id="trailing-dot"),
+    pytest.param("content/trailing ", id="trailing-space"),
+]
+
+
+def _member_for(template: str, importer: ChatbookImporter) -> str:
+    if "{L}" not in template:
+        return template
+    if os.name != "nt":
+        pytest.skip("drive letters are Windows-only")
+    return template.replace("{L}", _unused_drive_letter(Path(importer.temp_dir).drive))
+
+
+@pytest.mark.parametrize("template", _DRIVE_MEMBERS + _NAME_MEMBERS)
+def test_a_crafted_member_name_is_refused_by_preview_and_import_before_any_write(
+    tmp_path, monkeypatch, template
+):
+    """Preflight, preview and import all refuse the bundle before anything is
+    written: no guarded write was even attempted, and the importer's temp
+    root holds what it held before."""
+    importer = ChatbookImporter(_dest_db_paths(tmp_path))
+    member = _member_for(template, importer)
+    bundle = tmp_path / "crafted.zip"
+    _bundle_with_member(bundle, member)
+    temp_root = Path(importer.temp_dir)
+    before = sorted(os.listdir(temp_root))
+    attempts = _guard_writes(monkeypatch, temp_root)
+
+    with pytest.raises(ValueError, match="Unsafe archive member path"):
+        importer._preflight_archive(bundle)
+
+    manifest, preview_error = importer.preview_chatbook(bundle)
+    assert manifest is None
+    assert preview_error is not None and "Unsafe archive member path" in preview_error
+
+    status = ImportStatus()
+    ok, message = importer.import_chatbook(bundle, import_status=status)
+    assert ok is False
+    assert "Unsafe archive member path" in message, message
+
+    assert attempts == []
+    assert sorted(os.listdir(temp_root)) == before
+
+
+@pytest.mark.skipif(os.name != "nt", reason="drive letters are Windows-only")
+def test_extraction_checks_the_joined_target_by_name_even_if_the_name_rule_misses(
+    tmp_path, monkeypatch
+):
+    """Second line of defence: with the component rule switched off, the
+    extraction still refuses a member whose join leaves the directory, before
+    it creates or opens anything."""
+    importer = ChatbookImporter(_dest_db_paths(tmp_path))
+    letter = _unused_drive_letter(Path(importer.temp_dir).drive)
+    bundle = tmp_path / "crafted.zip"
+    _bundle_with_member(bundle, f"x/{letter}:dir/evil.txt")
+    monkeypatch.setattr(
+        importer_module,
+        "is_unsafe_member_component",
+        lambda _part: False,
+        raising=False,
+    )
+    extract_dir = importer._create_extract_dir("anchors_")
+    attempts = _guard_writes(monkeypatch, Path(importer.temp_dir))
+    try:
+        with pytest.raises(ValueError, match="Unsafe archive member path"):
+            importer._extract_private_archive(bundle, extract_dir)
+        assert attempts == []
+        assert os.listdir(extract_dir) == []
+    finally:
+        os.rmdir(extract_dir)
+
+
+def test_a_real_export_with_a_dotted_and_colon_title_still_previews_and_imports(
+    tmp_path,
+):
+    """The new name rule refuses no name the creator writes: the creator
+    drops ``:`` from a note title and keeps its dots."""
+    source = _db_trio(tmp_path / "source", "anchors-source")
+    title = "Ideas... for later: part 1"
+    note_id = _add_note(source["chachanotes_db"], title, [])
+    bundle = _export(source, {ContentType.NOTE: [note_id]}, tmp_path / "real.zip")
+
+    db_paths = _dest_db_paths(tmp_path)
+    importer = ChatbookImporter(db_paths)
+    manifest, error = importer.preview_chatbook(bundle)
+    assert error is None and manifest is not None
+    status = ImportStatus()
+    ok, message = importer.import_chatbook(bundle, import_status=status)
+    assert ok is True, message
+    assert status.errors == [], status.errors
+    titles = [
+        row["title"]
+        for row in CharactersRAGDB(db_paths["ChaChaNotes"], "anchors-check").list_notes(
+            limit=10
+        )
+    ]
+    assert titles == [title]
+
+
+# --- P2: attachment paths -----------------------------------------------------
+
+
+def _image_bundle(tmp_path: Path) -> Path:
+    """A real export of one message carrying three images."""
+    source = _db_trio(tmp_path / "source", "anchors-images")
+    db = source["chachanotes_db"]
+    conv_id = db.add_conversation({"title": "Anchored Attachments"})
+    db.add_message(
+        {
+            "conversation_id": conv_id,
+            "sender": "user",
+            "content": "look at these",
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "image_data": PNG_LEGACY,
+            "image_mime_type": "image/png",
+        }
+    )
+    message_id = str(db.get_messages_for_conversation(conv_id)[0]["id"])
+    db.set_message_attachments(
+        message_id,
+        [
+            {"position": 1, "data": PNG_POS1, "mime_type": "image/png"},
+            {"position": 2, "data": PNG_POS2, "mime_type": "image/png"},
+        ],
+    )
+    return _export(
+        source, {ContentType.CONVERSATION: [conv_id]}, tmp_path / "images.zip"
+    )
+
+
+def _tamper_attachment(bundle: Path, out: Path, position: int, file_value: str) -> Path:
+    with zipfile.ZipFile(bundle) as src, zipfile.ZipFile(out, "w") as dst:
+        for item in src.infolist():
+            payload = src.read(item.filename)
+            if item.filename.startswith(
+                "content/conversations/"
+            ) and item.filename.endswith(".json"):
+                conv = json.loads(payload)
+                for entry in conv["messages"][0]["attachments"]:
+                    if entry["position"] == position:
+                        entry["file"] = file_value
+                payload = json.dumps(conv).encode()
+            dst.writestr(item, payload)
+    return out
+
+
+@pytest.mark.parametrize(
+    "unc",
+    [
+        pytest.param(f"//{UNC_HOST}/share/x.png", id="forward-slash-unc"),
+        pytest.param(f"\\\\{UNC_HOST}\\share\\x.png", id="backslash-unc"),
+    ],
+)
+def test_a_unc_attachment_is_refused_without_any_path_call(tmp_path, monkeypatch, unc):
+    """The import skips the anchored attachment with a warning and never
+    resolves or stats it; the message and its other images still land."""
+    tampered = _tamper_attachment(_image_bundle(tmp_path), tmp_path / "t.zip", 1, unc)
+    db_paths = _dest_db_paths(tmp_path)
+    importer = ChatbookImporter(db_paths)
+    calls = _record_path_calls(monkeypatch, _names_host)
+
+    status = ImportStatus()
+    ok, message = importer.import_chatbook(tampered, import_status=status)
+
+    assert calls == []
+    assert ok is True, message
+    assert any(
+        "Skipped attachment outside chatbook archive" in w for w in status.warnings
+    )
+    dest = CharactersRAGDB(db_paths["ChaChaNotes"], "anchors-check")
+    conversation = dest.get_conversation_by_name("Anchored Attachments")[0]
+    imported = dest.get_messages_for_conversation(conversation["id"])[0]
+    assert imported["image_data"] == PNG_LEGACY
+    rows = dest.get_attachments_for_messages([str(imported["id"])]).get(
+        str(imported["id"]), []
+    )
+    assert [(row["position"], row["data"]) for row in rows] == [(2, PNG_POS2)]
+
+
+@pytest.mark.parametrize(
+    "anchored",
+    [
+        pytest.param(f"\\\\{UNC_HOST}", id="server-only"),
+        pytest.param(f"//{UNC_HOST}", id="server-only-forward"),
+        pytest.param(f"\\\\?\\UNC\\{UNC_HOST}\\share\\x.png", id="extended-unc"),
+        pytest.param(f"//?/UNC/{UNC_HOST}/share/x.png", id="extended-unc-forward"),
+        pytest.param(f"\\\\.\\{UNC_HOST}\\x.png", id="device-prefix"),
+        pytest.param("\\rooted.png", id="rooted-backslash"),
+        pytest.param("/rooted.png", id="rooted-slash"),
+        pytest.param("Q:drive-relative.png", id="drive-relative"),
+    ],
+)
+def test_every_anchored_attachment_form_is_refused_before_any_path_call(
+    tmp_path, monkeypatch, anchored
+):
+    """Only the extraction root itself is resolved; the anchored entry is
+    refused by name."""
+    extract_dir = tmp_path / "extract"
+    extract_dir.mkdir()
+    allowed = str(extract_dir)
+    status = ImportStatus()
+    # A context, not the test-wide patch: fixture teardown stats other paths.
+    with monkeypatch.context() as patch:
+        calls = _record_path_calls(patch, lambda text: text != allowed)
+        image_kwargs, rows = ChatbookImporter._load_message_attachments(
+            extract_dir, {"attachments": [{"file": anchored, "position": 1}]}, status
+        )
+    assert calls == []
+    assert (image_kwargs, rows) == ({}, [])
+    assert status.warnings == [
+        f"Skipped attachment outside chatbook archive: {anchored}"
+    ]
+
+
+def test_an_attachment_read_failure_reports_fixed_text(tmp_path, monkeypatch):
+    """The read error's text names the resolved profile path; the warning
+    carries only the bundle's own relative path."""
+    extract_dir = tmp_path / "extract"
+    relative = "content/conversations/attachments/m-1.png"
+    (extract_dir / relative).parent.mkdir(parents=True)
+    (extract_dir / relative).write_bytes(PNG_POS1)
+    secret = str(tmp_path / "profile-secret-46458")
+
+    def failing_read(self):
+        raise PermissionError(13, "Permission denied", secret)
+
+    status = ImportStatus()
+    with monkeypatch.context() as patch:
+        patch.setattr(pathlib.Path, "read_bytes", failing_read)
+        ChatbookImporter._load_message_attachments(
+            extract_dir, {"attachments": [{"file": relative, "position": 1}]}, status
+        )
+    assert status.warnings == [f"Failed to read attachment file: {relative}"]
+    assert not any("profile-secret-46458" in w for w in status.warnings)
+
+
+def test_a_very_long_attachment_path_is_bounded_in_the_warning(tmp_path):
+    extract_dir = tmp_path / "extract"
+    extract_dir.mkdir()
+    status = ImportStatus()
+    ChatbookImporter._load_message_attachments(
+        extract_dir,
+        {"attachments": [{"file": "../" + "a" * 5000, "position": 1}]},
+        status,
+    )
+    assert len(status.warnings) == 1
+    assert len(status.warnings[0]) < 300
+
+
+# --- P2's class: manifest file paths ------------------------------------------
+
+
+def test_a_drive_relative_manifest_path_is_refused_before_resolve(
+    tmp_path, monkeypatch
+):
+    """``D:x`` is not absolute and ``validate_filename`` accepts ``D:``, so it
+    reached ``resolve()``, which opens a path on that drive (a mapped network
+    drive included). The conversation and kept-briefing helper refuses it by
+    name now."""
+    letter = _unused_drive_letter() if os.name == "nt" else "Q"
+    base = tmp_path / "extract"
+    base.mkdir()
+    with monkeypatch.context() as patch:
+        calls = _record_path_calls(patch, lambda text: f"{letter}:" in text)
+        with pytest.raises(ValueError, match="must be relative"):
+            ChatbookImporter._safe_manifest_relative_path(base, f"{letter}:conv.json")
+    assert calls == []
+
+
+def _note_bundle(path: Path, escaping_file_path: str) -> None:
+    stamp = datetime(2026, 12, 12, 12, 0, tzinfo=timezone.utc)
+    items = [
+        ContentItemFactory.create(
+            ContentType.NOTE,
+            item_id=item_id,
+            title=title,
+            tags=[],
+            created_at=stamp,
+            updated_at=stamp,
+            file_path=file_path,
+        )
+        for item_id, title, file_path in (
+            ("inside-note", "Inside Note", "content/notes/inside-note.md"),
+            ("unc-note", "UNC Note", escaping_file_path),
+        )
+    ]
+    manifest = ManifestFactory.create(
+        name="Note anchors", content_items=items, version=ChatbookVersion.V1
+    ).to_dict()
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("manifest.json", json.dumps(manifest))
+        archive.writestr(
+            "content/notes/inside-note.md",
+            "---\nid: inside-note\ntitle: Inside Note\n---\n\nInside body\n",
+        )
+
+
+@pytest.mark.parametrize(
+    "unc",
+    [
+        pytest.param(f"//{UNC_HOST}/share/n.md", id="forward-slash-unc"),
+        pytest.param(f"\\\\{UNC_HOST}\\share\\n.md", id="backslash-unc"),
+    ],
+)
+def test_a_unc_note_path_is_refused_without_any_path_call(tmp_path, monkeypatch, unc):
+    db_paths = _dest_db_paths(tmp_path)
+    importer = ChatbookImporter(db_paths)
+    bundle = tmp_path / "notes.zip"
+    _note_bundle(bundle, unc)
+    calls = _record_path_calls(monkeypatch, _names_host)
+
+    status = ImportStatus()
+    ok, message = importer.import_chatbook(bundle, import_status=status)
+
+    assert calls == []
+    assert ok is True, message
+    note_result = status.result_for(ContentType.NOTE)
+    assert (note_result.successful, note_result.failed) == (1, 1)
+    assert any("unc-note" in e and "must be relative" in e for e in status.errors)
