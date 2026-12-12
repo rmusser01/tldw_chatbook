@@ -1,0 +1,193 @@
+"""A chatbook note's manifest ``file_path`` cannot read outside its bundle.
+
+TASK-46240: ``ChatbookImporter._import_notes`` opened
+``extract_dir / note_item.file_path`` with no containment check, while the
+conversation and kept-briefing paths route the same manifest field through
+``_safe_manifest_relative_path``. The archive preflight validates ZIP member
+names only, never the manifest's ``file_path`` strings, so a crafted bundle
+whose note item names ``../<somewhere>/secret.txt`` or an absolute path made
+the importer read that local file into the user's notes database.
+
+These tests build a real bundle ZIP, import it through the real
+``ChatbookImporter.import_chatbook`` into real file-backed SQLite, and read
+the destination ``notes`` table: the claim is that no byte of the outside
+file reaches it, that the escaping item is refused on its own (the bundle's
+other note still lands), and that nothing the importer reports carries the
+outside file's contents.
+
+The last test pins the other side: the creator names a note's file from its
+title, so ``Ideas... for later.md`` is a legitimate bundle path. The
+conversation helper's strict per-name check refuses any ``..`` substring, so
+notes keep the containment checks without it; a real export of such a note
+must still import.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import zipfile
+from datetime import datetime, timezone
+from pathlib import Path
+
+import pytest
+
+from Tests.Chatbooks.factories import ContentItemFactory, ManifestFactory
+from Tests.Chatbooks.test_chatbook_keywords_round_trip import (
+    _add_note,
+    _db_trio,
+    _export,
+    _import,
+    _manifest_items,
+)
+from tldw_chatbook.Chatbooks.chatbook_importer import ChatbookImporter, ImportStatus
+from tldw_chatbook.Chatbooks.chatbook_models import ChatbookVersion, ContentType
+from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
+
+# ``bootstrap_profile``: the importer resolves its private temp root through
+# ``get_user_data_dir()`` at construction (the sibling round-trip files carry
+# the same marker for the same reason).
+pytestmark = [pytest.mark.integration, pytest.mark.bootstrap_profile]
+
+SECRET_MARKER = "TASK-46240 outside-the-bundle secret 7f3c9e"
+INSIDE_BODY = "Body of the note that lives inside the bundle"
+
+
+def _note_markdown(note_id: str, title: str, body: str) -> str:
+    return f"---\nid: {note_id}\ntitle: {title}\n---\n\n{body}\n"
+
+
+def _write_bundle(path: Path, escaping_file_path: str) -> None:
+    """One note inside the bundle, one whose manifest path escapes it."""
+    stamp = datetime(2026, 12, 11, 12, 0, tzinfo=timezone.utc)
+    items = [
+        ContentItemFactory.create(
+            ContentType.NOTE,
+            item_id="inside-note",
+            title="Inside Note",
+            tags=[],
+            created_at=stamp,
+            updated_at=stamp,
+            file_path="content/notes/inside-note.md",
+        ),
+        ContentItemFactory.create(
+            ContentType.NOTE,
+            item_id="escaping-note",
+            title="Escaping Note",
+            tags=[],
+            created_at=stamp,
+            updated_at=stamp,
+            file_path=escaping_file_path,
+        ),
+    ]
+    manifest = ManifestFactory.create(
+        name="Note path containment", content_items=items, version=ChatbookVersion.V1
+    ).to_dict()
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("manifest.json", json.dumps(manifest, indent=2))
+        archive.writestr(
+            "content/notes/inside-note.md",
+            _note_markdown("inside-note", "Inside Note", INSIDE_BODY),
+        )
+
+
+def _escaping_path(kind: str, secret: Path, importer: ChatbookImporter) -> str:
+    """The manifest ``file_path`` that points at ``secret`` from the bundle.
+
+    The importer extracts into a fresh ``<temp_dir>/import_*`` directory, so
+    one ``..`` lands in ``temp_dir`` and the rest is the ordinary relative
+    path from there to the secret. ``rooted_without_drive`` (Windows only) is
+    neither absolute nor ``..``-bearing, so only the resolved containment
+    check stands between it and the secret.
+    """
+    if kind == "absolute":
+        return secret.as_posix()
+    if kind == "rooted_without_drive":
+        return str(secret)[len(secret.drive) :]
+    relative = Path(os.path.relpath(secret, importer.temp_dir)).as_posix()
+    return f"../{relative}"
+
+
+@pytest.mark.parametrize(
+    "kind",
+    [
+        "relative_traversal",
+        "absolute",
+        pytest.param(
+            "rooted_without_drive",
+            marks=pytest.mark.skipif(
+                os.name != "nt", reason="a drive-less rooted path is Windows-only"
+            ),
+        ),
+    ],
+)
+def test_a_note_file_path_outside_the_bundle_is_refused_and_never_read(tmp_path, kind):
+    secret = tmp_path / "outside" / "secret.txt"
+    secret.parent.mkdir()
+    secret.write_text(
+        _note_markdown("escaping-note", "Escaping Note", SECRET_MARKER),
+        encoding="utf-8",
+    )
+
+    dest_dir = tmp_path / "dest"
+    dest_dir.mkdir()
+    db_paths = {
+        "ChaChaNotes": str(dest_dir / "ChaChaNotes.db"),
+        "Media": str(dest_dir / "Client_Media_DB.db"),
+        "Prompts": str(dest_dir / "Prompts_DB.db"),
+    }
+    importer = ChatbookImporter(db_paths)
+    escaping = _escaping_path(kind, secret, importer)
+    # Negative control: the crafted path really does name the secret from an
+    # extraction directory, so a pass below is the importer refusing it, not
+    # a path that would have missed anyway.
+    probe_extract_dir = importer.temp_dir / "import_probe"
+    assert (probe_extract_dir / escaping).resolve() == secret.resolve()
+
+    bundle = tmp_path / "crafted.zip"
+    _write_bundle(bundle, escaping)
+
+    status = ImportStatus()
+    ok, message = importer.import_chatbook(bundle, import_status=status)
+
+    db = CharactersRAGDB(db_paths["ChaChaNotes"], "containment-check")
+    try:
+        rows = [
+            dict(row)
+            for row in db.execute_query("SELECT title, content FROM notes").fetchall()
+        ]
+    finally:
+        db.close_connection()
+
+    # The outside file's contents reached no note row.
+    assert not any(SECRET_MARKER in (row["content"] or "") for row in rows), rows
+    # The escaping item alone is refused; the bundle's other note still lands.
+    assert ok is True, message
+    assert [row["title"] for row in rows] == ["Inside Note"], rows
+    assert rows[0]["content"] == INSIDE_BODY
+    note_result = status.result_for(ContentType.NOTE)
+    assert (note_result.successful, note_result.failed) == (1, 1)
+    assert any("escaping-note" in error for error in status.errors), status.errors
+    # Nothing the importer reports carries the outside file's contents.
+    for reported in [message, *status.errors, *status.warnings]:
+        assert SECRET_MARKER not in reported, reported
+
+
+def test_a_note_whose_title_holds_dots_still_round_trips(tmp_path):
+    title = "Ideas... for later"
+    source = _db_trio(tmp_path / "source", "containment-src")
+    note_id = _add_note(source["chachanotes_db"], title, [])
+    bundle = _export(source, {ContentType.NOTE: [note_id]}, tmp_path / "dots.zip")
+    # Negative control: the exported path really holds the ``..`` substring
+    # the strict per-name check refuses.
+    (item,) = _manifest_items(bundle, ContentType.NOTE)
+    assert ".." in item["file_path"], item["file_path"]
+
+    dest = _db_trio(tmp_path / "dest", "containment-dest")
+    status = _import(dest, bundle)
+
+    note_result = status.result_for(ContentType.NOTE)
+    assert (note_result.successful, note_result.failed) == (1, 0)
+    note = dest["chachanotes_db"].get_note_by_title(title)
+    assert note is not None
+    assert note["content"] == f"Body of {title}"
