@@ -55,6 +55,29 @@ async def test_banner_mounts_when_no_schedule_exists():
 
 
 @pytest.mark.asyncio
+async def test_banner_resolution_after_the_screen_detached_mounts_nothing(monkeypatch):
+    """TASK-45981: the schedule read runs on a thread. If the screen is no
+    longer attached when it returns (`is_attached` turns False as soon as the
+    app starts exiting), the resolver must mount nothing: Textual's `mount`
+    raises MountError on a detached node, and the worker fails."""
+    app = _build_test_app(configured_default="watchlists_collections")
+    async with _open(app) as (screen, pilot):
+        db = screen._briefings_db()
+        assert db is not None and not db.list_briefing_schedules()
+        for banner in screen.query("#watchlists-daily-report-banner"):
+            await banner.remove()
+        with monkeypatch.context() as patch:
+            patch.setattr(
+                WatchlistsCollectionsScreen, "is_attached", property(lambda _: False)
+            )
+            # The worker body, resumed after the screen detached.
+            await WatchlistsCollectionsScreen._resolve_daily_report_banner.__wrapped__(
+                screen
+            )
+        assert not screen.query("#watchlists-daily-report-banner")
+
+
+@pytest.mark.asyncio
 async def test_banner_absent_when_a_schedule_exists():
     app = _build_test_app(configured_default="watchlists_collections")
     _seed_schedule(app)
