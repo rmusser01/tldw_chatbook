@@ -3,7 +3,7 @@ id: TASK-39072
 title: >-
   Console: two UI tests race the loop after their own action (the fleet
   pause-copy toggle and the workspace switcher open)
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-11-06 17:16'
 labels:
@@ -22,7 +22,33 @@ Two Console UI tests fail on dev intermittently because they act before work the
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 The pause-copy test waits until the fleet section's sync has settled before closing it, and fails if the click does not open the section showing the pause notice
-- [ ] #2 The workspace lifecycle tests wait for the switcher's rows (or its mount) instead of a fixed pause, and still fail when the Rename or Archive control is missing
+- [x] #1 The pause-copy test waits until the fleet section's sync has settled before closing it, and fails if the click does not open the section showing the pause notice
+- [x] #2 The workspace lifecycle tests wait for the switcher's rows (or its mount) instead of a fixed pause, and still fail when the Rename or Archive control is missing
 - [ ] #3 Each file passes 10 of 10 whole-file runs on dev with two other pytest processes running
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. Part 1 (pause-copy test): check whether 2503743e9b (TASK-39044) already met AC 1 on origin/dev: it waits for the populated fleet's one auto-open before closing, waits for the closed section's toggle, and asserts the pause notice is laid out after the click before reading the painted copy.
+2. Part 2: replace `_open_switcher`'s `pause(0.2)` in `Tests/UI/test_console_workspace_lifecycle.py` with a bounded wall-clock wait (the shared `Tests/UI/pump_probe.until`) for the switcher modal on top, mounted, with its rows composed; the Rename/Archive assertions stay in each test, so a missing control still fails.
+3. Evidence: a temporary mutation that delays the worker's `push_screen` makes the old helper fail and the new helper pass (mutation reverted).
+4. Repeat runs: whole-file runs of the lifecycle file with two other pytest processes running; the same for the pause-copy file if its run time allows.
+5. ruff gate, preflight.
+<!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Part 1 (pause-copy test) was already fixed by 2503743e9b (TASK-39044): `test_pause_copy_is_painted_with_no_live_children_and_survives_view_clear` waits for the populated fleet's one auto-open (`_console_fleet_section_auto_opened`) before `set_open(False)`, waits for the closed section's toggle, and after the click asserts the pause notice is laid out (`notice.region.area > 0`) before checking the painted copy; its diagnostic no longer raises on the App. No change here. Checked here: one whole-file run of that file (unchanged dev code) passed all 8 params of that test; a negative control that removes the expanding click fails it with "the pause notice was never laid out after the expanding click".
+
+Part 2: `Tests/UI/test_console_workspace_lifecycle.py`'s `_open_switcher` no longer pauses 0.2 s after Alt+W. It waits, bounded at 10 s with the shared `Tests/UI/pump_probe.until`, for a mounted `ConsoleWorkspaceSwitcherModal` on top with its rows composed, then one `pilot.pause()`; the tests still assert their Rename/Archive controls, so a missing control fails. The same file's archive confirmation raced the same way (a worker pushes `ConfirmationDialog` after an off-loop registry read) and Undo's restore raced a fixed 0.4 s pause, so for AC 3 those now also wait, bounded: `_wait_for_archive_confirmation` keeps each test's old pause and then waits for the dialog's `#confirm-button`; Undo waits for the workspace to read unarchived. The old pauses before the confirmation stay on purpose: answering the dialog sooner (a first version without them) raised a product `DuplicateIds` in 7 of 10 runs (below).
+
+Evidence (Windows, base origin/dev `647f3e6484`, private-profile runner with a throwaway plugin marking items `bootstrap_profile`, because without it every test in this file fails here at `_build_test_app` with `RecoveryRequired: raw_source_selection_changed`):
+- Mutation: `await asyncio.sleep(2.0)` before the switcher's `push_screen` in `UI/Console_Modules/workspace.py` (reverted): dev's helper failed 6 of the 8 switcher-opening tests at `assert isinstance(modal, ConsoleWorkspaceSwitcherModal)`; the new helper failed none at the switcher. With a 2.0 s delay before the confirmation push as well, the first version of the new waits failed none at either wait (its one failure was the `DuplicateIds` below).
+- Ten whole-file runs, two parallel streams while other sessions ran 8-14 pytest python processes (CPU near 100 %): dev's file passed 0 of 10 (rechecks-draft 8 at the confirmation, receipt-undo 4 at the confirmation and 3 at Undo, archive-flow 2 at the confirmation and 2 `DuplicateIds`, no-lifecycle-buttons 1 at `_open_switcher`). This change: 9 of 10; the one failure is `DuplicateIds: 'console-active-workspace'` raised from `ConsoleWorkspaceContextTray.recompose` during `test_archive_flow_confirms_and_falls_back_to_default`.
+
+AC 3 is not met: that `DuplicateIds` is a product race (two overlapping recomposes of the Console workspace tray after an archive; also `console-workspace-conversations` once on dev), not a test wait, and fixing it is outside this task. Reported as a follow-up. For the pause-copy file AC 3 was not measured over 10 runs (one run took 17.7 minutes here); that one run had 3 failures in other tests of the file (`test_run_history_and_manual_send_leave_old_paused_chain_unchanged`, `test_mount_seed_discovers_saved_results_without_badges`, `test_legacy_completion_intake_repaints_the_pause_without_recovery`), not investigated.
+
+Files: `Tests/UI/test_console_workspace_lifecycle.py`. Checks: ruff gate (0.16.6) passed; preflight: every check but the known local Canvas Mermaid one.
+<!-- SECTION:NOTES:END -->

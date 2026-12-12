@@ -10,6 +10,7 @@ from textual.css.query import QueryError
 from textual.widgets import Button, Input
 
 from Tests.UI.background_signals import wait_for_signal
+from Tests.UI.pump_probe import until
 from Tests.UI.test_product_maturity_gate1_core_loop_screen_adaptation import (
     ConsoleHarness,
 )
@@ -22,12 +23,64 @@ from tldw_chatbook.Widgets.Console import (
 from tldw_chatbook.Workspaces import DEFAULT_WORKSPACE_ID
 
 
-async def _open_switcher(host, pilot):
-    await pilot.press("alt+w")
-    await pilot.pause(0.2)
+#: Bound on worker-driven UI landing: generous for a loaded runner, short
+#: enough that something that never lands fails in seconds.
+_SETTLE_SECONDS = 10.0
+
+
+async def _wait_for_modal(host, pilot, screen_type, what, *, ready=lambda _: True):
+    """Wait, bounded, until a mounted ``screen_type`` is on top and ``ready``.
+
+    The switcher and the archive confirmation are both pushed by a worker
+    after an off-loop registry read, so they can land well after the press
+    that asked for them; a fixed pause read the Console screen or an
+    unmounted modal in some whole-file runs (TASK-39072).
+    """
+
+    def opened() -> bool:
+        top = host.screen_stack[-1]
+        return isinstance(top, screen_type) and top.is_mounted and ready(top)
+
+    assert await until(opened, _SETTLE_SECONDS), (
+        f"{what} never opened; top screen: {type(host.screen_stack[-1]).__name__}"
+    )
+    await pilot.pause()
     modal = host.screen_stack[-1]
-    assert isinstance(modal, ConsoleWorkspaceSwitcherModal)
+    assert isinstance(modal, screen_type)
     return modal
+
+
+async def _wait_for_archive_confirmation(host, pilot, pause: float):
+    """Keep the test's old pause, then wait for the confirmation's button.
+
+    The pause is pacing, not the wait: answering the dialog sooner than the
+    old pause made the Console tray's archive recompose collide with an
+    earlier one (``DuplicateIds``) far more often (TASK-39072 notes).
+    """
+    await pilot.pause(pause)
+    return await _wait_for_modal(
+        host,
+        pilot,
+        ConfirmationDialog,
+        "the archive confirmation",
+        ready=lambda dialog: bool(dialog.query("#confirm-button")),
+    )
+
+
+async def _open_switcher(host, pilot):
+    """Press Alt+W and wait for the switcher's rows (not a fixed pause).
+
+    Each test still asserts the Rename or Archive control it needs, so a
+    missing one fails there.
+    """
+    await pilot.press("alt+w")
+    return await _wait_for_modal(
+        host,
+        pilot,
+        ConsoleWorkspaceSwitcherModal,
+        "the workspace switcher",
+        ready=lambda modal: bool(modal.query(".console-workspace-switcher-row")),
+    )
 
 
 @pytest.mark.asyncio
@@ -85,10 +138,7 @@ async def test_archive_flow_confirms_and_falls_back_to_default() -> None:
         ]
         assert archive_buttons, "expected an Archive button for the non-default row"
         archive_buttons[0].press()
-        await pilot.pause(0.3)
-
-        confirm = host.screen_stack[-1]
-        assert isinstance(confirm, ConfirmationDialog)
+        confirm = await _wait_for_archive_confirmation(host, pilot, 0.3)
         confirm.query_one("#confirm-button", Button).press()
         await pilot.pause(0.4)
 
@@ -311,14 +361,18 @@ async def test_archive_receipt_undo_restores_without_activation() -> None:
         await pilot.pause(0.2)
         modal = await _open_switcher(host, pilot)
         next(b for b in modal.query(Button) if str(b.label) == "Archive").press()
-        await pilot.pause(0.2)
+        await _wait_for_archive_confirmation(host, pilot, 0.2)
         host.screen.query_one("#confirm-button", Button).press()
         await pilot.pause(0.4)
         assert registry.get_workspace("ws-receipt").archived
         assert "View archived" in host.export_screenshot().replace("&#160;", " ")
         host.screen.query_one("#workspace-archive-undo", Button).press()
         await pilot.pause(0.4)
-        assert not registry.get_workspace("ws-receipt").archived
+        # Undo restores on a worker; wait for its write, bounded.
+        assert await until(
+            lambda: not registry.get_workspace("ws-receipt").archived,
+            _SETTLE_SECONDS,
+        ), "Undo never restored the archived workspace"
         assert registry.get_active_workspace().workspace_id == DEFAULT_WORKSPACE_ID
 
 
@@ -336,7 +390,7 @@ async def test_workspace_archive_rechecks_draft_after_confirmation() -> None:
         store = console._ensure_console_chat_store()
         modal = await _open_switcher(host, pilot)
         next(b for b in modal.query(Button) if str(b.label) == "Archive").press()
-        await pilot.pause(0.2)
+        await _wait_for_archive_confirmation(host, pilot, 0.2)
         session = next(s for s in store.sessions() if s.workspace_id == "ws-draft")
         console._console_composer_or_none().load_draft("Keep this draft")
         host.screen.query_one("#confirm-button", Button).press()
