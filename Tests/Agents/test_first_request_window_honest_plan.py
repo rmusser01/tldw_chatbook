@@ -903,17 +903,22 @@ def test_a_review_bound_run_keeps_the_plain_fallback():
             **plan_kwargs,
         )
 
+    reviewed_config = dataclasses.replace(config, review_binding=object())
     boundary = _compact_boundary(plan_for)
     ordinary = plan_for(boundary)
-    reviewed = plan_for(
-        boundary, dataclasses.replace(config, review_binding=object())
+    # Without the progress reader a review-bound compact plan is smaller, so
+    # it stops fitting further on: measure the review-bound plan's own
+    # boundary (review round r1, G22-TE-1), where the rung would come next.
+    reviewed_boundary = _compact_boundary(
+        lambda words: plan_for(words, reviewed_config)
     )
+    reviewed = plan_for(reviewed_boundary, reviewed_config)
 
     assert ordinary.light_fallback  # the same inputs do reach the rung
-    # Without the progress reader a review-bound compact plan is smaller, so
-    # it may still fit here; either way it is ADR-253's ladder, not the rung.
+    assert reviewed_boundary > boundary, (reviewed_boundary, boundary)
+    # ADR-253's ladder, not the rung: past compact discovery, no tools.
     assert not reviewed.light_fallback
-    assert _shape(reviewed) in {"compact", "none"}, _shape(reviewed)
+    assert _shape(reviewed) == "none", (_shape(reviewed), sorted(_names(reviewed)))
     assert reviewed.active_schemas == ()
 
 
