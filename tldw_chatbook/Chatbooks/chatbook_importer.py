@@ -107,6 +107,19 @@ _MAX_V2_TOTAL_PRIVATE_BYTES = 16 * 1024 * 1024
 _MAX_V2_TOTAL_THINKING_BYTES = 16 * 1024 * 1024
 _MAX_V2_GRAPH_DEPTH = 2_048
 _MAX_IMPORT_ERROR_CHARS = 512
+# A manifest item id is bundle text with no length limit; status messages
+# quote at most this much of it (TASK-46457).
+_MAX_REPORTED_ITEM_ID_CHARS = 120
+# Base names Windows maps to a device in any directory, whatever follows the
+# first dot: ``NUL.json`` and ``CONIN$ .json`` are devices too (TASK-46457).
+_WINDOWS_DEVICE_STEMS = frozenset(
+    {"CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"}
+    | {
+        f"{port}{digit}"
+        for port in ("COM", "LPT")
+        for digit in "0123456789\u00b9\u00b2\u00b3"
+    }
+)
 
 
 class _SameIdentityConversationEnvelope(BaseModel):
@@ -123,6 +136,40 @@ def _bounded_error_text(error: BaseException) -> str:
     if len(value) <= _MAX_IMPORT_ERROR_CHARS:
         return value
     return value[: _MAX_IMPORT_ERROR_CHARS - 3] + "..."
+
+
+def _bounded_item_id(item_id: object) -> str:
+    """Return a manifest item id cut to a length a status message can quote.
+
+    Args:
+        item_id: The id as the manifest gave it (untrusted bundle text).
+
+    Returns:
+        The id, or its first characters followed by ``...``.
+    """
+    value = str(item_id)
+    if len(value) <= _MAX_REPORTED_ITEM_ID_CHARS:
+        return value
+    return value[: _MAX_REPORTED_ITEM_ID_CHARS - 3] + "..."
+
+
+def _is_windows_device_name(name: str) -> bool:
+    """Return whether Windows would open ``name`` as a device.
+
+    Windows ignores trailing dots and spaces, then maps the part before the
+    first ``.`` or ``:`` (trailing spaces dropped) to a device when it is a
+    reserved name, in any case: ``nul``, ``NUL.json``, ``CON .json`` and
+    ``CONIN$`` all name devices. ``validate_filename`` misses ``CONIN$``,
+    ``CONOUT$``, ``COM0``, the superscript ports and a trailing space.
+
+    Args:
+        name: One path component.
+
+    Returns:
+        True when the component names a Windows device.
+    """
+    stem = re.split(r"[.:]", name.rstrip(". "), maxsplit=1)[0].rstrip(" ")
+    return stem.upper() in _WINDOWS_DEVICE_STEMS
 
 
 # Outcome vocabulary shared by ``ImportTypeResult`` and ``ImportStatus``
@@ -2101,9 +2148,15 @@ class ChatbookImporter:
                         raise CanvasArchiveValidationError("same_identity_conflict")
                     for attachment in message.get("attachments", []):
                         relative = attachment["file"]
+                        incoming_path = extract_dir / relative
+                        if not incoming_path.is_file():
+                            # Missing, a directory or a device: no archived
+                            # attachment to compare, and no error that
+                            # names the extraction path.
+                            raise CanvasArchiveValidationError("same_identity_conflict")
                         with (
                             (root / relative).open("rb") as stored,
-                            (extract_dir / relative).open("rb") as incoming,
+                            incoming_path.open("rb") as incoming,
                         ):
                             while True:
                                 block = stored.read(_ARCHIVE_COPY_CHUNK_BYTES)
@@ -2677,6 +2730,12 @@ class ChatbookImporter:
         for part in path.parts:
             if strict_names:
                 validate_filename(part)
+                # By name, before ``resolve()`` opens a handle to it. Strict
+                # names come from ids, so no real export names a device.
+                if _is_windows_device_name(part):
+                    raise ValueError(
+                        "Chatbook manifest file paths cannot name a device"
+                    )
             elif part == "..":
                 raise ValueError(
                     "Chatbook manifest file paths cannot contain parent "
@@ -2700,9 +2759,12 @@ class ChatbookImporter:
     ) -> Path:
         """Resolve a file named from a manifest item id inside the bundle.
 
-        The id is bundle text (TASK-46457): ``validate_filename`` refuses a
-        separator or ``..`` in the built name, as the conversation fallback
-        does, and the strict containment check resolves it inside
+        The id is bundle text (TASK-46457). A built name over 255 bytes is
+        refused first: Linux allows no longer component, and ``is_file()``
+        would raise ``ENAMETOOLONG`` with the full path. ``validate_filename``
+        refuses a separator or ``..``, as the conversation fallback does. The
+        strict containment check then refuses an anchor or a device name
+        before anything touches the filesystem, and resolves the rest inside
         ``extract_dir``.
 
         Args:
@@ -2712,14 +2774,17 @@ class ChatbookImporter:
 
         Returns:
             The resolved path, inside ``extract_dir``. A caller reads it only
-            after ``is_file()``: a Windows device name (``CONIN$``, which
-            ``validate_filename`` accepts) resolves inside the bundle and
-            ``exists()``, but it is no file.
+            after ``is_file()``: a directory there exists but is no file.
 
         Raises:
-            ValueError: The name is not one safe path component, or the path
-                resolves outside ``extract_dir``.
+            ValueError: The name is too long, is not one safe path component,
+                names a device, or the path resolves outside ``extract_dir``.
         """
+        if (
+            len(file_name.encode("utf-8", errors="surrogatepass"))
+            > _MAX_ARCHIVE_PATH_COMPONENT_BYTES
+        ):
+            raise ValueError("Chatbook item file name is too long")
         validate_filename(file_name)
         relative = (item_dir / file_name).relative_to(extract_dir)
         return ChatbookImporter._safe_manifest_relative_path(
@@ -3137,7 +3202,7 @@ class ChatbookImporter:
                         f"ChatbookImporter._import_characters: Failed to parse character card for {char_id} (format: {format_name})"
                     )
                     status.add_error(
-                        f"Failed to parse character card for {char_id} (format: {format_name})"
+                        f"Failed to parse character card for {_bounded_item_id(char_id)} (format: {format_name})"
                     )
                     status.record_failure(ContentType.CHARACTER)
                     continue
@@ -3267,7 +3332,8 @@ class ChatbookImporter:
             except Exception as e:
                 status.record_failure(ContentType.CHARACTER)
                 status.add_error(
-                    f"Error importing character {char_id}: {_bounded_error_text(e)}"
+                    f"Error importing character {_bounded_item_id(char_id)}: "
+                    f"{_bounded_error_text(e)}"
                 )
                 logger.opt(exception=True).error(
                     "ChatbookImporter._import_characters: Error importing character {}",
@@ -3534,7 +3600,8 @@ class ChatbookImporter:
             except Exception as e:
                 status.record_failure(ContentType.MEDIA)
                 status.add_error(
-                    f"Error importing media {media_id}: {_bounded_error_text(e)}"
+                    f"Error importing media {_bounded_item_id(media_id)}: "
+                    f"{_bounded_error_text(e)}"
                 )
                 logger.error(f"Error importing media {media_id}: {e}")
 
@@ -3814,7 +3881,10 @@ class ChatbookImporter:
 
             except Exception as e:
                 status.record_failure(ContentType.KEPT_BRIEFING)
-                status.add_error(f"Error importing kept briefing {kept_id}: {str(e)}")
+                status.add_error(
+                    f"Error importing kept briefing {_bounded_item_id(kept_id)}: "
+                    f"{_bounded_error_text(e)}"
+                )
                 logger.opt(exception=True).error(
                     "ChatbookImporter._import_kept_briefings: Error importing kept briefing {}",
                     kept_id,

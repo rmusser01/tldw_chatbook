@@ -7,7 +7,7 @@ status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-12 02:30'
-updated_date: '2026-12-12 04:30'
+updated_date: '2026-12-12 07:30'
 labels:
   - chatbooks
   - security
@@ -35,8 +35,10 @@ PR #4157's review then showed that a path inside the bundle can still be no file
 - [x] #2 Only the item with the crafted id is refused, counted as a failed item with an error naming it; the bundle's other items of the same type still import
 - [x] #3 No error, warning or result message from the import carries the outside file's contents
 - [x] #4 A regression test imports real crafted bundles through `ChatbookImporter.import_chatbook` into file-backed SQLite and fails on the code before the fix, for each of the three paths
-- [x] #5 Every reader of a bundle path (character card, media metadata and text, conversation, kept briefing, and the Canvas same-identity compare) treats a non-file there as missing (a directory, or a Windows device name such as `CONIN$`) and never opens it; a regression test shows each reader red before the fix without opening a device
-- [x] #6 Character and media import errors are length-bounded, as conversation errors already are
+- [x] #5 The character card, media metadata and media text readers, the conversation and kept-briefing readers, and the Canvas same-identity compare (its conversation file and each attachment) treat a non-file at their path (a directory, or a Windows device name such as `CONIN$`) as missing or as a conflict, and never open it; a regression test shows each red before the fix without opening a device (the prompt reader keeps `exists()`: its id must match a numeric pattern)
+- [x] #6 Character, media and kept-briefing import errors are length-bounded, and a status message quotes at most the first 120 characters of a manifest item id
+- [x] #7 A conversation or kept-briefing manifest path with an anchor (such as the drive-relative `Q:x`) is refused as not relative, with an error that names no profile path
+- [x] #8 An id-built file name over 255 bytes, and a strict manifest path component that names a Windows device (`CONIN$`, `CONOUT$`, `COM0`, the superscript ports, or a trailing-space form such as `NUL .json`), are refused by name before anything touches the filesystem
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -49,29 +51,51 @@ PR #4157's review then showed that a path inside the bundle can still be no file
 5. Run `Tests/Chatbooks/` and compare the failure set with dev's; ruff gate, size ratchet, preflight; check `git merge-tree` against PR #4157.
 6. Record the TASK-46240 lesson (`validate_filename` cannot check title-built names) in `backlog/docs/lessons-testing-evidence.md`.
 7. After PR #4157's review: switch every bundle-path reader from `exists()` to `is_file()` and bound the character and media error text. Test with directories, which pass the same checks and `exists()`, so no test opens a device. Trace whether the Canvas same-identity attachment compare can be reached with path text. Record the device-name lesson.
+8. After PR #4160's review: rebase onto PR #4157 so the shared helper refuses anchors with fixed text; bound the kept-briefing error and every quoted item id; refuse an over-255-byte built name and a strict device-named component by name; add `is_file()` to the Canvas attachment compare; unit-test `_bundle_item_file_path` and the device-name helper with the filesystem forbidden.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-A new `ChatbookImporter._bundle_item_file_path(extract_dir, item_dir, file_name)` resolves the character card (`character_<id>.json`), media metadata (`media_<id>.json`) and media text (`media_<id>.txt`). It runs the id-built name through `validate_filename`, as the conversation and kept-briefing fallbacks do (that refuses a separator or `..`), then resolves it with the strict `_safe_manifest_relative_path` containment check. A refused id raises into each item's existing `except`, which records the failure and an error naming the id. Every bundle-path reader now checks `is_file()` instead of `exists()`, and the character and media `except` blocks use `_bounded_error_text(e)`.
+Stacked on PR #4157 (TASK-46240): this branch is rebased onto `9368178b4d`, so the shared `_safe_manifest_relative_path` refuses any anchor before `resolve()` and reports a containment failure as fixed text. Land #4157 first; if this lands first it brings #4157's commits with it.
 
-**Reachable on dev `87e7233194`.** All six crafted-id tests (three paths, each with `/` and, on Windows, `\`) put the outside file's text into `character_cards` or `Media`. The media text path sits one directory above the metadata path, so one id can keep the metadata inside the bundle (`extract/<target>.json`) while the text resolves outside it. Absolute, rooted, UNC and drive-relative ids stay inside the bundle, because the fixed `character_`/`media_` prefix makes the first component relative (for example `character_C:\Users\...` lands inside `characters/`). Only a `..` walk escapes.
+**Item-id paths.** A new `ChatbookImporter._bundle_item_file_path(extract_dir, item_dir, file_name)` resolves the character card (`character_<id>.json`), media metadata (`media_<id>.json`) and media text (`media_<id>.txt`). It works in this order:
+- It refuses a built name over 255 bytes. Linux allows no longer component, and there `is_file()` raised `ENAMETOOLONG` with the full path.
+- `validate_filename` refuses a separator or `..`, as the conversation fallback does.
+- The strict helper then refuses an anchor or a device name, still before any filesystem call, and resolves the rest inside `extract_dir`.
 
-**Non-file readers (PR #4157 review).** A stat-only probe gave `exists() True`, `is_file() False`, mode `c---------` for `CONIN$`, `conin$`, `CONIN$.json` and `CONOUT$.json` as well as the classic names. `validate_filename` accepts `CONIN$`, `CONOUT$` and `CONIN$.json`. So a conversation or kept-briefing manifest path naming one of them passed the strict check, and the reader would have opened the console. The same applies to the Canvas same-identity compare, which reads the conversation file through the same helper. That compare now raises `same_identity_conflict` for a non-file. An id-built name cannot form a device name, because of its prefix, but the character and media readers check `is_file()` too, so every reader follows one rule. The tests put a directory at each path. A directory passes the same checks and `exists()`, and opening it fails with `PermissionError` naming the profile path. So no test opens a device.
+A refused id raises into the item's existing `except`, which records one failure and an error naming the id.
 
-**Canvas same-identity attachment compare (traced; not reachable from a bundle).** It opens `extract_dir / attachment["file"]` only after the archived message equals the projection of the stored one. That `file` is built by `ChatbookCreator._export_message_attachments` from the local message id (`content/conversations/attachments/<message_id>-<position><ext>`). The importer never keeps a bundle's message ids. Graph messages get `uuid5(NAMESPACE_URL, "chatbook:<new conversation id>:<old id>")`, and the others get a generated id (`add_message` without `id`). So a bundle alone cannot put path text there. One local writer does keep an outside id: `ChatSyncSource.append_chat_message` takes the message id from the Sync stable key (`conversation_id:message_id`) and checks only that it is non-empty. A message id carrying path text from a Sync server would reach this compare, and before that it would reach the creator's export, which writes `attachments/<message_id>-<position><ext>`. That is outside this task and reported as a follow-up.
+**Reachable on dev `87e7233194`.** All six crafted-id tests (three paths, each with `/` and, on Windows, `\`) put the outside file's text into `character_cards` or `Media`. The media text path sits one directory above the metadata path, so one id can keep the metadata inside the bundle while the text resolves outside it. Absolute, rooted, UNC and drive-relative ids cannot escape, because the fixed prefix makes the first component relative. Only a `..` walk escapes.
 
-**Not changed.** The kept-briefing `except` still uses `str(e)`. Its paths pass the strict check, so a containment failure cannot reach it. `_safe_manifest_relative_path` itself is unchanged here; PR #4157 adds its anchor check and fixed error text, and the two merge cleanly.
+**Non-file readers (PR #4157 review).** On Windows a device name resolves inside any directory and `exists()`. `validate_filename` accepts `CONIN$`, `CONOUT$`, `COM0`, the superscript ports and trailing-space forms (`NUL .json`). So the conversation and kept-briefing readers, and the Canvas same-identity compare that reads the conversation file through the same helper, could have opened the console. Now:
+- The character, media, conversation and kept-briefing readers check `is_file()`.
+- The Canvas compare raises `same_identity_conflict` for a non-file conversation file or attachment.
+- The strict helper refuses a device-named component by name (`_is_windows_device_name`), so `resolve()` never opens a handle to it. Strict names come from ids, so no real export is refused. The note path (non-strict, named from titles) keeps #4157's `is_file()` rule.
+- The prompt reader keeps `exists()`: its id must match `_PROMPT_ARCHIVE_ITEM_ID`.
+
+**Error text.**
+- Before the stack, a drive-relative manifest path (`Q:x`) passed `validate_filename` and was not `is_absolute()`. The conversation and kept-briefing errors then carried `relative_to`'s message naming the profile path (the kept one unbounded). After the stack it is refused as "must be relative".
+- The kept-briefing `except` now uses `_bounded_error_text`, which the notes for the previous round wrongly said it did not need.
+- Character, media and kept-briefing errors quote at most the first 120 characters of an id (`_bounded_item_id`). `ContentItem.from_dict` checks neither the type nor the length of an id.
+
+**Canvas same-identity attachment compare.** The path is built from the local message id, which a bundle cannot set: graph messages get `uuid5(...)` under the new conversation, and the others get a generated id. A missing or directory member used to surface as a fatal error naming the extraction path; it is now a conflict. `ChatSyncSource.append_chat_message` keeps a Sync-supplied message id unchecked, and that is being judged on PR #4160 separately.
+
+**Out of scope (separate security PR).** Archive extraction through a `D:` component, and the attachment reader resolving UNC paths. This rebase did not touch those lines.
 
 Files: `tldw_chatbook/Chatbooks/chatbook_importer.py`, `Tests/Chatbooks/test_chatbook_item_id_containment.py` (new), `backlog/docs/lessons-testing-evidence.md` (two entries).
 
-Verified on Windows, base `87e7233194`, private-profile runner:
-- New file, 12 tests. With dev's importer: 12 failed. The six crafted-id tests found the outside text in the DB, the five non-file rows opened the directory (error instead of the not-found warning; the media text row failed its item), and the Canvas compare raised `PermissionError` instead of `CanvasArchiveValidationError`. With this branch's first commit `728d6396a0`: the six crafted-id tests passed and the six non-file tests failed the same way. With the fix: 12 passed.
-- The crafted-id tests skip when the profile temp root and `tmp_path` are on different drives (`os.path.relpath` raises there).
-- `Tests/Chatbooks/ -n 2`: 695 passed, 8 skipped, 52 failed, 31 errors. Of those 83 nodes, 79 are in the dev failure set recorded for TASK-46240 (80 nodes; the 80th passed this time), most of them the `RecoveryRequired: raw_source_selection_changed` profile trap. The other 4 are `test_note_frontmatter_round_trip.py::test_frontmatter_separator_preserves_body_newlines` rows, which failed in the Notes vault discovery under load (`KeyError: 'notes.md'` from `_import_once`) after a worker died. The file passes 67/67 alone on this branch. None of the 83 is in the new file.
-- Both PRs' test files on the tree merged with TASK-46240's branch (`2212d07315`): 19 passed.
-- `git merge-tree` against TASK-46240's branch (local `2212d07315` and pushed `80a4da5ec5`), PR #4116 (`b97441e214`) and dev: clean.
-- Pinned ruff 0.16.6 gate: passed. Preflight: only "Canvas Mermaid generated assets" fails, as it does on every branch here (Python 3.12.10, stale CRLF copies of `-text` Canvas assets).
-- Size: `chatbook_importer.py` is 3,851 lines on dev, 3,899 here, 3,947 merged with TASK-46240, and 3,983 on PR #4116. The size ratchet requires a `_BUDGETS` row at 4,000 lines, so after #4116 lands the next of these to land needs one (or a split).
+Verified on Windows, private-profile runner:
+- Rounds 0 and 1, base `87e7233194`. Dev's importer failed all 12 tests: the crafted ids read the secret, the non-file rows opened directories, and the Canvas compare raised `PermissionError`. `728d6396a0` failed the six non-file rows. With the fix: 12 passed.
+- Round 2 (this file now has 57 tests; 9 more in the TASK-46240 file):
+  - With the importer at the pre-stack round-1 head `4538bc9805`: 42 failed. Both `Q:x` rows failed, their errors naming the profile path (`'Q:outside-46457.json' is not in the subpath of 'C:\\...\\import_...'`). The other 40 are listed in the next bullet.
+  - With the rebased round-1 head `e30b2b64ec`: 40 failed. The `Q:x` rows pass there, because the stack fixes them.
+    - The Canvas attachment rows raised `FileNotFoundError` or `PermissionError` with the extraction path.
+    - The long-id rows produced only a not-found warning, with the whole id in the name. The separator row's error quoted all 202 characters of the id.
+    - The helper and strict-path device rows touched the filesystem (`Path.resolve` was patched to fail), and so did the over-255-byte row.
+    - The 24 device-table rows failed because the helper did not exist.
+  - With the fix: 57 passed, and the TASK-46240 file passed 9.
+- `Tests/Chatbooks/ -n 2`: 732 passed, 8 skipped, 69 failed, 31 errors. All 80 nodes of the dev failure set fail. The 20 others are in `test_note_frontmatter_round_trip.py`, where the Notes vault discovery raised `ImportSelectionError` under load. That file passes 67/67 alone on this branch. None is in either new file.
+- Pinned ruff 0.16.6 gate: passed. Preflight: only "Canvas Mermaid generated assets" fails, as on every branch here. The diagnostic inventory verifies, since no logger call changed.
+- Size: `chatbook_importer.py` is 3,851 lines on dev, 3,907 with #4157, and 4,025 on this branch (#4157 plus #4160). With #4116 as well it is 4,157. `test_every_module_of_the_guard_size_has_a_row` requires a `_BUDGETS` row at 4,000 lines (`_ROW_REQUIRED_AT_LINES`), so this branch needs the row (or a split) when it lands, whatever the order. The light tier (`run_light.py` / `tier_policy.py`) never selects `test_module_size_ratchet.py` for this file, so the PR's own check stays green and dev turns red. The row is not added here; the owner decides when it lands.
 <!-- SECTION:NOTES:END -->

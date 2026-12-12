@@ -93,10 +93,14 @@ def _stem_from(base: Path, file: Path) -> str:
 
 
 def _path_forms(path: Path) -> set[str]:
-    """``path`` as plain text, as a ``repr`` writes it, and with ``/``."""
-    resolved = Path(path).resolve()
-    text = str(resolved)
-    return {text, text.replace("\\", "\\\\"), resolved.as_posix()}
+    """``path``, resolved and as given, as plain text, as a ``repr`` writes
+    it, and with ``/`` (the two differ where a parent is a link, such as
+    macOS ``/var`` and ``/private/var``)."""
+    forms = set()
+    for candidate in {Path(path), Path(path).resolve()}:
+        text = str(candidate)
+        forms |= {text, text.replace("\\", "\\\\"), candidate.as_posix()}
+    return forms
 
 
 def _character_card(name: str, description: str) -> str:
@@ -170,7 +174,8 @@ def _assert_only_the_crafted_item_was_refused(
     assert ok is True, message
     result = status.result_for(content_type)
     assert (result.successful, result.failed) == (1, 1), status.to_dict()
-    assert any(crafted_id in error for error in status.errors), status.errors
+    # Status messages quote at most the first 120 characters of an id.
+    assert any(crafted_id[:100] in error for error in status.errors), status.errors
     for reported in [message, *status.errors, *status.warnings]:
         assert SECRET_MARKER not in reported, reported
 
@@ -450,21 +455,324 @@ def test_the_canvas_same_identity_compare_refuses_a_non_file(tmp_path):
     manifest = ChatbookManifest.from_dict(
         json.loads((extracted / "manifest.json").read_text(encoding="utf-8"))
     )
-    conversation_path = next((extracted / "content" / "conversations").glob("*.json"))
-    conversation_path.unlink()
-    conversation_path.mkdir()
-
     database = CharactersRAGDB(source_path, client_id="non-file-compare")
     importer = ChatbookImporter({"ChaChaNotes": str(source_path)})
     try:
+        # Positive control: the untouched extraction compares clean, so the
+        # refusal below is the non-file, not some other difference.
+        importer._validate_same_identity_conversation(
+            database, extracted, manifest, expected["conversation_id"]
+        )
+        conversation_path = next(
+            (extracted / "content" / "conversations").glob("*.json")
+        )
+        conversation_path.unlink()
+        conversation_path.mkdir()
+
         before = tuple(database.get_connection().iterdump())
-        with pytest.raises(CanvasArchiveValidationError):
+        with pytest.raises(CanvasArchiveValidationError) as refused:
             importer._validate_same_identity_conversation(
                 database,
                 extracted,
                 manifest,
                 expected["conversation_id"],
             )
+        assert refused.value.code == "same_identity_conflict"
         assert tuple(database.get_connection().iterdump()) == before
     finally:
         database.close_connection()
+
+
+@pytest.mark.parametrize("damage", ["missing", "directory"])
+def test_the_canvas_same_identity_compare_refuses_a_non_file_attachment(
+    tmp_path, damage
+):
+    """The same compare reads each archived attachment beside the stored
+    one. A missing member or a directory there is a conflict too, not an
+    error that names the extraction path."""
+    source_path = tmp_path / "same.sqlite"
+    expected = _seed_canvas_graph(source_path)
+    seed = CharactersRAGDB(source_path, client_id="attachment-seed")
+    try:
+        seed.set_message_attachments(
+            expected["message_ids"][0],
+            [
+                {
+                    "position": 1,
+                    "data": b"\x89PNG attachment bytes",
+                    "mime_type": "image/png",
+                    "display_name": "attached.png",
+                }
+            ],
+        )
+    finally:
+        seed.close_connection()
+    archive_path = tmp_path / "same.zip"
+    creator = ChatbookCreator({"ChaChaNotes": str(source_path)})
+    assert creator.create_chatbook(
+        name="same",
+        description="same",
+        content_selections={ContentType.CONVERSATION: [expected["conversation_id"]]},
+        output_path=archive_path,
+    )[0]
+    extracted = tmp_path / "extracted"
+    with zipfile.ZipFile(archive_path) as archive:
+        archive.extractall(extracted)
+    manifest = ChatbookManifest.from_dict(
+        json.loads((extracted / "manifest.json").read_text(encoding="utf-8"))
+    )
+    (attachment,) = (extracted / "content" / "conversations" / "attachments").iterdir()
+
+    database = CharactersRAGDB(source_path, client_id="attachment-compare")
+    importer = ChatbookImporter({"ChaChaNotes": str(source_path)})
+    try:
+        # Positive control: with the attachment in place the compare is clean.
+        importer._validate_same_identity_conversation(
+            database, extracted, manifest, expected["conversation_id"]
+        )
+        attachment.unlink()
+        if damage == "directory":
+            attachment.mkdir()
+
+        with pytest.raises(CanvasArchiveValidationError) as refused:
+            importer._validate_same_identity_conversation(
+                database, extracted, manifest, expected["conversation_id"]
+            )
+        assert refused.value.code == "same_identity_conflict"
+    finally:
+        database.close_connection()
+
+
+def _unused_drive_letter(*taken: str) -> str:
+    """A drive letter that is neither ``taken`` nor mounted here."""
+    for letter in "QRSTUVWXYZ":
+        if f"{letter}:" not in taken and not os.path.exists(f"{letter}:\\"):
+            return letter
+    pytest.skip("no unused drive letter on this machine")
+
+
+@pytest.mark.skipif(os.name != "nt", reason="drive letters are Windows-only")
+@pytest.mark.parametrize(
+    ("content_type", "item_id"),
+    [
+        pytest.param(ContentType.CONVERSATION, "drive", id="conversation"),
+        pytest.param(ContentType.KEPT_BRIEFING, "drive", id="kept_briefing"),
+    ],
+)
+def test_a_drive_qualified_manifest_path_is_refused_naming_no_profile_path(
+    tmp_path, content_type, item_id
+):
+    """``Q:x`` passes ``validate_filename`` (``Q:`` holds no separator) and is
+    not absolute. Joined to the extraction directory it leaves the bundle,
+    and the containment check used to report both paths in the import's
+    errors. It is refused for its drive before anything resolves it."""
+    db_paths = _db_paths(tmp_path / "dest")
+    importer = ChatbookImporter(db_paths)
+    letter = _unused_drive_letter(Path(importer.temp_dir).drive)
+    item = ContentItemFactory.create(
+        content_type,
+        item_id=item_id,
+        title=item_id,
+        tags=[],
+        file_path=f"{letter}:outside-46457.json",
+    )
+    manifest = ManifestFactory.create(
+        name="Drive-qualified path", content_items=[item], version=ChatbookVersion.V1
+    ).to_dict()
+    bundle = tmp_path / "drive.zip"
+    with zipfile.ZipFile(bundle, "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("manifest.json", json.dumps(manifest, indent=2))
+
+    status = ImportStatus()
+    _ok, message = importer.import_chatbook(bundle, import_status=status)
+
+    result = status.result_for(content_type)
+    assert (result.successful, result.failed) == (0, 1), status.to_dict()
+    assert any("must be relative" in error for error in status.errors), status.errors
+    temp_root = _path_forms(importer.temp_dir)
+    for reported in [message, *status.errors, *status.warnings]:
+        assert not any(form in reported for form in temp_root), reported
+
+
+@pytest.mark.parametrize(
+    ("content_type", "item_id", "reason"),
+    [
+        pytest.param(
+            ContentType.CHARACTER, "\u00e9" * 200, "too long", id="character_multibyte"
+        ),
+        pytest.param(
+            ContentType.CHARACTER, "x" * 5000, "too long", id="character_ascii"
+        ),
+        pytest.param(
+            ContentType.MEDIA, "\u00e9" * 200, "too long", id="media_multibyte"
+        ),
+        pytest.param(
+            ContentType.CHARACTER,
+            "y" * 200 + "/x",
+            "path separators",
+            id="character_id_quoted_in_error",
+        ),
+    ],
+)
+def test_a_very_long_item_id_is_refused_with_bounded_text(
+    tmp_path, content_type, item_id, reason
+):
+    """A 200-character id of ``\u00e9`` builds a 415-byte name: under
+    Windows' 255-character limit, over Linux's 255 bytes, where ``is_file()``
+    raised ``ENAMETOOLONG`` with the full path. A 5,000-character id is over
+    both. Either is refused before the filesystem. The last row's built name
+    fits, so it fails on its separator, and the error used to quote the
+    whole 202-character id. No message quotes a whole long id or any
+    profile path."""
+    db_paths = _db_paths(tmp_path / "dest")
+    importer = ChatbookImporter(db_paths)
+    item = ContentItemFactory.create(
+        content_type, item_id=item_id, title="Long", tags=[]
+    )
+    manifest = ManifestFactory.create(
+        name="Long id", content_items=[item], version=ChatbookVersion.V1
+    ).to_dict()
+    bundle = tmp_path / "long.zip"
+    with zipfile.ZipFile(bundle, "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("manifest.json", json.dumps(manifest, indent=2))
+
+    status = ImportStatus()
+    _ok, message = importer.import_chatbook(bundle, import_status=status)
+
+    result = status.result_for(content_type)
+    assert (result.successful, result.failed) == (0, 1), status.to_dict()
+    assert any(reason in error for error in status.errors), status.errors
+    temp_root = _path_forms(importer.temp_dir)
+    for reported in [message, *status.errors, *status.warnings]:
+        assert item_id not in reported, reported[:300]
+        assert len(reported) < 800, reported[:300]
+        assert not any(form in reported for form in temp_root), reported[:300]
+
+
+class _FilesystemTouched(Exception):
+    """A path check reached the filesystem."""
+
+
+def _call_without_filesystem(monkeypatch, call):
+    """Run ``call`` with ``Path.resolve``/``is_file``/``exists`` failing.
+
+    The patch is undone before the result or exception leaves, so pytest's
+    own reporting can use the filesystem."""
+
+    def touched(self, *args, **kwargs):
+        raise _FilesystemTouched(f"the filesystem was touched for {self.name!r}")
+
+    with monkeypatch.context() as patched:
+        for name in ("resolve", "is_file", "exists"):
+            patched.setattr(Path, name, touched)
+        try:
+            call()
+        except _FilesystemTouched as touched_error:
+            failure = str(touched_error)
+        else:
+            return None
+    pytest.fail(failure)
+
+
+@pytest.mark.parametrize(
+    "file_name",
+    [
+        pytest.param("media_x/../../t.txt", id="separator"),
+        pytest.param("media_..x.txt", id="dot_dot"),
+        pytest.param("CONIN$ .txt", id="conin_trailing_space"),
+        pytest.param("conout$.txt", id="conout_lower"),
+        pytest.param("COM0.txt", id="com0"),
+        pytest.param("COM\u00b9.txt", id="com_superscript"),
+        pytest.param("NUL .json", id="nul_trailing_space"),
+        pytest.param("media_" + "\u00e9" * 125 + ".txt", id="over_255_bytes"),
+    ],
+)
+def test_bundle_item_file_path_refuses_before_touching_the_filesystem(
+    tmp_path, monkeypatch, file_name
+):
+    """The media text line cannot show its own guard in an import: the
+    metadata line checks the same id first. So the helper is tested alone,
+    with every filesystem call failing the test."""
+    extract_dir = tmp_path / "import_x"
+    media_dir = extract_dir / "content" / "media"
+    named_paths = _path_forms(extract_dir)
+    with pytest.raises(ValueError) as refused:
+        _call_without_filesystem(
+            monkeypatch,
+            lambda: ChatbookImporter._bundle_item_file_path(
+                extract_dir, media_dir, file_name
+            ),
+        )
+
+    message = str(refused.value)
+    for form in named_paths:
+        assert form not in message, message
+
+
+def test_bundle_item_file_path_resolves_a_plain_name_inside_the_bundle(tmp_path):
+    extract_dir = tmp_path / "import_x"
+    media_dir = extract_dir / "content" / "media"
+    media_dir.mkdir(parents=True)
+
+    resolved = ChatbookImporter._bundle_item_file_path(
+        extract_dir, media_dir, "media_7.txt"
+    )
+
+    assert resolved == (media_dir / "media_7.txt").resolve()
+
+
+@pytest.mark.parametrize(
+    "relative",
+    [
+        "content/conversations/CONIN$",
+        "content/conversations/CONIN$.json",
+        "content/kept_briefings/CONOUT$ .json",
+        "content/conversations/LPT\u00b2.json",
+    ],
+)
+def test_a_strict_manifest_path_naming_a_device_is_refused_by_name(
+    tmp_path, monkeypatch, relative
+):
+    """Conversation and kept-briefing manifest paths go through the strict
+    check, which ``CONIN$`` and ``CONOUT$`` used to pass; ``resolve()`` then
+    opened a handle to the device before ``is_file()`` refused it."""
+    with pytest.raises(ValueError, match="cannot name a device"):
+        _call_without_filesystem(
+            monkeypatch,
+            lambda: ChatbookImporter._safe_manifest_relative_path(tmp_path, relative),
+        )
+
+
+@pytest.mark.parametrize(
+    ("name", "is_device"),
+    [
+        ("NUL", True),
+        ("nul", True),
+        ("NUL.json", True),
+        ("NUL .json", True),
+        ("NUL.", True),
+        ("NUL..  ", True),
+        ("NUL:stream", True),
+        ("CON .json", True),
+        ("CONIN$", True),
+        ("conin$.json", True),
+        ("CONOUT$ .json", True),
+        ("PRN.txt", True),
+        ("AUX", True),
+        ("COM0", True),
+        ("com9.txt", True),
+        ("LPT0", True),
+        ("COM\u00b9", True),
+        ("LPT\u00b3.json", True),
+        ("COM10", False),
+        ("CONX", False),
+        (" NUL", False),
+        ("character_NUL.json", False),
+        ("media_7.txt", False),
+        ("content", False),
+    ],
+)
+def test_windows_device_names_are_recognised_by_name(name, is_device):
+    from tldw_chatbook.Chatbooks.chatbook_importer import _is_windows_device_name
+
+    assert _is_windows_device_name(name) is is_device
