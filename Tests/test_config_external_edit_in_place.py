@@ -41,6 +41,15 @@ def edit_in_place(new):
         handle.truncate()
     assert os.stat(selected).st_ino == before
 
+def replace_atomically(new):
+    # Another process saving by temp file and rename: a new inode.
+    staged = selected.with_name('config.toml.staged')
+    staged.write_text(selected.read_text().replace('"fixture"', '"' + new + '"'))
+    staged.chmod(0o600)
+    before = os.stat(selected).st_ino
+    os.replace(staged, selected)
+    assert os.stat(selected).st_ino != before
+
 def cli():
     return config.get_cli_setting('general', 'users_name')
 
@@ -101,7 +110,7 @@ _PROBES = {
 }
 
 _SETTINGS = _PROFILE + r"""
-edit_in_place('edited-in-place')
+EDIT
 WAIT
 seen = [READS]
 time.sleep(WINDOW)
@@ -112,12 +121,20 @@ assert seen == ['edited-in-place', 'edited-in-place'], 'settings_stale: ' + repo
 assert later == seen, 'settings_stale_later: ' + report
 """ + _DONE
 
+_IN_PLACE = "edit_in_place('edited-in-place')"
 _ORDERS = {
-    "settings_first": ("time.sleep(WINDOW)", "settings(), cli()"),
-    "cli_first": ("time.sleep(WINDOW)", "cli(), settings()"),
+    "settings_first": (_IN_PLACE, "time.sleep(WINDOW)", "settings(), cli()"),
+    "cli_first": (_IN_PLACE, "time.sleep(WINDOW)", "cli(), settings()"),
     # Inside the window the profile's last read opened: the bootstrap's own
     # check is not due, so only the rebuild can see that its stamp is stale.
-    "settings_inside_the_window": ("pass", "settings(), settings()"),
+    "settings_inside_the_window": (_IN_PLACE, "pass", "settings(), settings()"),
+    # TASK-34100.5.3.2.7's other route: a new inode rebuilt settings, but
+    # from the stale bootstrap, and stamped them with the new identity.
+    "atomic_replace_inside_the_window": (
+        "replace_atomically('edited-in-place')",
+        "pass",
+        "settings(), settings()",
+    ),
 }
 
 _RENAMED_BACK = _PROFILE + r"""
@@ -242,9 +259,10 @@ def test_a_probe_inside_the_window_does_not_swallow_the_edit(tmp_path, probe):
 def test_load_settings_reads_an_in_place_edit(tmp_path, order):
     """TASK-34943 AC#1: an in-place edit keeps the file's identity, which was
     all the settings cache compared. Read first, a rebuild must also re-read
-    the bootstrap rather than take its stale cache."""
-    wait, reads = _ORDERS[order]
-    script = _SETTINGS.replace("WAIT", wait).replace("READS", reads)
+    the bootstrap rather than take its stale cache; an atomic replace, which
+    did change the identity, rebuilt from that stale cache."""
+    edit, wait, reads = _ORDERS[order]
+    script = _SETTINGS.replace("EDIT", edit).replace("WAIT", wait).replace("READS", reads)
     _run(tmp_path, "settings", order, script=script, timeout=60)
 
 
