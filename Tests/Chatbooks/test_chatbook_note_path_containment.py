@@ -206,9 +206,9 @@ def _unused_drive_letter(*taken: str) -> str:
 @pytest.mark.skipif(os.name != "nt", reason="drive letters are Windows-only")
 def test_a_drive_qualified_note_path_is_refused_as_not_relative(tmp_path):
     """``D:x`` names a file relative to another drive's working directory. It
-    is neither absolute nor ``..``-bearing, and it must be refused for its
-    anchor before anything resolves it: ``resolve()`` would open the target,
-    and for ``\\\\host\\share`` that is a network host the bundle named."""
+    is not absolute and holds no ``..``, so before the anchor check it
+    reached ``resolve()``, which opens the target. It must be refused for its
+    drive before anything resolves it."""
     db_paths = _dest_db_paths(tmp_path)
     importer = ChatbookImporter(db_paths)
     letter = _unused_drive_letter(Path(importer.temp_dir).drive)
@@ -238,11 +238,13 @@ def test_a_windows_device_name_is_not_read_as_a_note(tmp_path):
     importer = ChatbookImporter(db_paths)
     bundle = tmp_path / "crafted.zip"
     _write_bundle(bundle, "content/notes/NUL")
-    # Negative control: the device really sits inside an extracted bundle and
-    # exists there (the stat only; nothing opens it).
+    # Premise: the device really sits inside an extracted bundle and exists
+    # there (the stat only; nothing opens it). A Windows that stops mapping a
+    # bare ``NUL`` inside a directory has nothing to test.
     probe = tmp_path / "probe" / "content" / "notes"
     probe.mkdir(parents=True)
-    assert (probe / "NUL").exists() and not (probe / "NUL").is_file()
+    if not (probe / "NUL").exists():
+        pytest.skip("this Windows does not map NUL inside a directory")
 
     status = ImportStatus()
     ok, message = importer.import_chatbook(bundle, import_status=status)
@@ -251,6 +253,68 @@ def test_a_windows_device_name_is_not_read_as_a_note(tmp_path):
     assert [row["title"] for row in _note_rows(db_paths)] == ["Inside Note"]
     note_result = status.result_for(ContentType.NOTE)
     assert (note_result.successful, note_result.failed) == (1, 1)
+    # The warning names the bundle's path, not the resolved one under the
+    # profile directory.
+    assert "Note file not found: content/notes/NUL" in status.warnings
+    temp_root = _path_forms(importer.temp_dir)
+    for reported in [message, *status.errors, *status.warnings]:
+        assert not any(form in reported for form in temp_root), reported
+
+
+def _link_directory(link: Path, target: Path) -> None:
+    """``link`` -> ``target``: a symlink, or on Windows without the symlink
+    privilege a junction, which ``resolve()`` follows the same way."""
+    try:
+        os.symlink(target, link, target_is_directory=True)
+        return
+    except (OSError, NotImplementedError):
+        if os.name != "nt":
+            pytest.skip("symlinks cannot be created here")
+    try:
+        import _winapi
+
+        _winapi.CreateJunction(str(target), str(link))
+    except (ImportError, AttributeError, OSError):
+        pytest.skip("neither a symlink nor a junction can be created here")
+
+
+@pytest.mark.parametrize("strict_names", [True, False], ids=["strict", "notes"])
+def test_a_path_that_resolves_outside_raises_fixed_text_naming_no_path(
+    tmp_path, strict_names
+):
+    """A relative, unanchored, ``..``-free path can still resolve outside the
+    bundle through a link. The containment check refuses it with fixed text:
+    ``relative_to``'s own message names the profile path and the target, and
+    it would land in the import's errors."""
+    base = tmp_path / "bundle"
+    base.mkdir()
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "secret.txt").write_text(SECRET_MARKER, encoding="utf-8")
+    link = base / "linked"
+    _link_directory(link, outside)
+    try:
+        # Negative control: the path really resolves to the outside file.
+        assert (base / "linked" / "secret.txt").resolve() == (
+            outside / "secret.txt"
+        ).resolve()
+
+        with pytest.raises(ValueError) as refused:
+            ChatbookImporter._safe_manifest_relative_path(
+                base, "linked/secret.txt", strict_names=strict_names
+            )
+    finally:
+        # Remove the link itself; never recurse through it.
+        if os.path.islink(link) or getattr(os.path, "isjunction", bool)(link):
+            if os.name == "nt":
+                os.rmdir(link)
+            else:
+                os.unlink(link)
+
+    message = str(refused.value)
+    assert message == "Chatbook manifest file path resolves outside the chatbook"
+    for form in _path_forms(base) | _path_forms(outside / "secret.txt"):
+        assert form not in message, message
 
 
 def test_a_note_whose_title_holds_dots_still_round_trips(tmp_path):

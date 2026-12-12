@@ -2655,12 +2655,17 @@ class ChatbookImporter:
             ValueError: The path has an anchor (a root, a drive, a UNC or
                 device prefix), has a ``..`` component (or, with
                 ``strict_names``, an unsafe name), or resolves outside
-                ``base_dir``. The message never names either path.
+                ``base_dir``. The containment message names neither the base
+                nor the resolved path; in strict mode, ``validate_filename``'s
+                reserved-name message quotes the offending component.
         """
         path = Path(relative_path)
         # Refuse any anchor before the filesystem is touched: ``resolve()``
-        # opens the target, and for ``\\host\share`` that is a network host
-        # the bundle named. No real export writes an anchored path.
+        # opens the target. ``is_absolute()`` alone let these reach it: a
+        # server-only ``\\host`` or ``\\?\UNC\host`` (an open sent to a
+        # host the bundle named), a ``\\?\C:`` or ``\\.\X`` device prefix,
+        # a rooted ``\x`` and a drive-relative ``D:x``. No real export writes
+        # an anchored path.
         if path.is_absolute() or path.drive or path.root:
             raise ValueError("Chatbook manifest file paths must be relative")
         for part in path.parts:
@@ -2782,7 +2787,10 @@ class ChatbookImporter:
                     logger.warning(
                         f"ChatbookImporter._import_notes: Note file not found: {note_file}"
                     )
-                    status.add_warning(f"Note file not found: {note_file}")
+                    # The bundle's own path, as the conversation import
+                    # names only the file: the resolved one holds the
+                    # profile directory.
+                    status.add_warning(f"Note file not found: {note_item.file_path}")
                     status.record_failure(ContentType.NOTE)
                     continue
 
