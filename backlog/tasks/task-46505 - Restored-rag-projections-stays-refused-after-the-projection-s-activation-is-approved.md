@@ -22,6 +22,6 @@ Found while burning down TASK-46190 on 2026-12-12 (branch arch/bl-br-reds, dev 0
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 The scope check that refuses the approved restored rag.projections path is identified, along with what approval or reconciliation it now requires
+- [ ] #1 A restored rag.projections root opens once its activation is approved and any required reconciliation is done, and one that is not still refuses
 - [ ] #2 Both projection_publication nodes pass, or are re-pinned to a cited product change, with a control that fails when the restored root is used without reconciliation
 <!-- AC:END -->

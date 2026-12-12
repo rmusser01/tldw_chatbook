@@ -22,6 +22,6 @@ Found while burning down TASK-46190 on 2026-12-12 (branch arch/bl-br-reds, dev 0
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 The change that made a fresh profile's capture complete is identified and cited
+- [ ] #1 The actual-app capture test asserts the completeness a fresh profile's capture is meant to have now, and cites the change that made it complete
 - [ ] #2 The test asserts the current, intended completeness of a fresh profile's capture and still proves the voice and reference bytes are captured before packaging
 <!-- AC:END -->

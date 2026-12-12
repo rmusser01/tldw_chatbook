@@ -1,6 +1,6 @@
 ---
 id: TASK-46508
-title: The fresh-process enhanced-factory recovery test binds an activation with no journal, which config import now refuses
+title: The fresh-process enhanced-factory recovery test binds an activation with no journal, which config import refuses
 status: To Do
 assignee: []
 created_date: '2026-12-12 21:00'

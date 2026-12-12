@@ -31,6 +31,6 @@ The lock route, the `tls_trust` → `config` import and the fixture all predate 
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 The cause is recorded: a fixture whose bound profile omits the data-root lock (test fix) or a product change in where that lock must be enrolled (cited)
+- [ ] #1 A bound profile's process can import the TTS backends: either the fixtures enroll every path their imports open (including the default data-root lock), or the product enrolls that lock for bound profiles, with the cause cited
 - [ ] #2 All Tests/TTS/test_loose_voice_finite_operations.py nodes and the known-constructor capture node pass, each still proving exact-root admission for loose voices
 <!-- AC:END -->

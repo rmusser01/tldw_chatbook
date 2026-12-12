@@ -22,6 +22,6 @@ Found while burning down TASK-46190 on 2026-12-12 (branch arch/bl-br-reds, dev 0
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 The cause is recorded: a lease released before the native query ends (a product defect, fixed with a red test) or a changed lease attribution (the test re-pinned with the product commit cited)
+- [ ] #1 While a cancelled startup-merge worker's native query still runs, a storage lease admits that query, or the test pins the lease's current attribution and cites the product change that moved it
 - [ ] #2 Both cancel routes pass, and a control shows the test fails when the worker's lease is released before its native query finishes
 <!-- AC:END -->
