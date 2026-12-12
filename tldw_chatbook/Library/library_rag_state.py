@@ -382,7 +382,7 @@ def library_rag_history_row_fills(mode: Any) -> bool:
     """Return whether a Recent searches row fills the query instead of running.
 
     TASK-34000.34 L-27 (AC#7, AC#8): in RAG Answer a run is a paid provider
-    call, so a row only fills the question box, ready or not; Search re-runs
+    call, so a row only fills the query box, ready or not; Search re-runs
     at once. The row handler and the row copy both ask this, so the copy can
     never say "Re-runs" for a row that only fills (coordinator ruling 4).
 

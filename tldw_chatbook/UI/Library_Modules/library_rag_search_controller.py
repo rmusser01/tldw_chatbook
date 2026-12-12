@@ -1045,21 +1045,22 @@ class LibraryRagSearchController:
 
     @on(Button.Pressed, ".library-rag-history-row")
     async def rerun_library_search_from_history(self, event: Button.Pressed) -> None:
-        """Re-run a prior Library Search/RAG query selected from history."""
+        """Re-run (Search) or fill the query box with (RAG Answer) a Recent
+        searches entry (TASK-34000.34 L-27)."""
         event.stop()
         index = self._trailing_index(event.button.id)
         if index is None or index >= len(self._library_search_history):
             return
         query = self._library_search_history[index]
+        text_changed = query != self._library_rag_query
         self._library_rag_query = query
         # Repopulate the visible query input too -- otherwise it keeps
         # whatever text (or blank) it held before the history row was
-        # clicked, even though the run underneath used the history entry.
-        # Set this before starting the run: `update_library_rag_query`'s
-        # `Input.Changed` handler is a no-op once its value already equals
-        # `_library_rag_query` (true here), so it can't clobber the new
-        # run's "searching" status either way, but setting it first keeps
-        # the widget and state in lockstep from the start of the run.
+        # clicked. Set this before the run (Search) or the fill (RAG
+        # Answer): `update_library_rag_query`'s `Input.Changed` handler is a
+        # no-op once its value already equals `_library_rag_query` (true
+        # here), so it can't clobber a new run's "searching" status either
+        # way, but setting it first keeps the widget and state in lockstep.
         try:
             self.query_one("#library-rag-query-input", Input).value = query
         except (NoMatches, QueryError):
@@ -1071,11 +1072,13 @@ class LibraryRagSearchController:
             # so the row only fills the query. Reverses TASK-32716's
             # replay-answers rule on purpose (the spec wins); Search still
             # re-runs at once (AC#8). The row copy asks the same predicate.
-            await self._fill_library_rag_query_from_history()
+            await self._fill_library_rag_query_from_history(text_changed=text_changed)
             return
         await self._start_library_rag_query()
 
-    async def _fill_library_rag_query_from_history(self) -> None:
+    async def _fill_library_rag_query_from_history(
+        self, *, text_changed: bool = True
+    ) -> None:
         """Put a Recent searches entry back in the query; ask nothing.
 
         TASK-34000.34 L-27 (AC#7). The run gate and the quiet line above Run
@@ -1086,12 +1089,22 @@ class LibraryRagSearchController:
         scope) Run cannot take focus, so the query box takes it -- the same
         landing as "Ask as RAG Answer" (pre-flight PF5) -- and the gate's
         own reason is shown, as an attempted run said before (R1).
+
+        Args:
+            text_changed: Whether the entry differs from the query box's
+                text. Only a change resets an in-flight run's status, as
+                typing does (B5's equal-value guard). The likeliest row is
+                the question being answered (Run puts it first), and a reset
+                there re-opened Run while the provider call went on, so one
+                more Enter billed again (fix round 1, I1).
         """
-        self._reset_library_rag_in_flight_status()
+        origin = self.focused
+        if text_changed:
+            self._reset_library_rag_in_flight_status()
         await self._refresh_search_rag_panel_state_widgets(
             include_results_and_history=False
         )
-        self.call_after_refresh(self._focus_library_rag_run_or_query)
+        self.call_after_refresh(self._focus_library_rag_run_or_query, origin)
         run_action = self._library_rag_panel_state().query_state.run_action
         if run_action.enabled:
             return
@@ -1099,7 +1112,7 @@ class LibraryRagSearchController:
         if callable(notify):
             notify(run_action.disabled_reason, severity="warning")
 
-    def _focus_library_rag_run_or_query(self) -> None:
+    def _focus_library_rag_run_or_query(self, origin: Any = None) -> None:
         """Land on Run with the query and its paid-mode line in view.
 
         TASK-34000.34 L-27/L-13. The query box goes to the top of the panel
@@ -1107,7 +1120,16 @@ class LibraryRagSearchController:
         question + evidence" line under it and Run itself share the
         viewport; Run is then focused without a scroll of its own. A closed
         gate disables Run, which cannot take focus, so the query box takes
-        it. A panel that is gone (the user moved on) is a silent no-op.
+        it. Nothing is scrolled or focused when the panel is gone, when
+        neither target can take focus, or when the user has moved focus
+        since the landing was asked for (fix round 1, Minor 2).
+
+        Args:
+            origin: The control focused when the landing was asked for (the
+                Recent searches row). Focus elsewhere now means the user
+                moved on, and their choice wins; `None` focus means `origin`
+                was removed. Pass `None` to skip this check (a caller whose
+                own control a recompose just removed).
         """
         try:
             panel = self.query_one("#library-search-rag-panel", LibrarySearchRagPanel)
@@ -1115,9 +1137,16 @@ class LibraryRagSearchController:
             run = panel.query_one("#library-rag-run-query", Button)
         except (NoMatches, QueryError):
             return
-        panel.scroll_to_widget(field, animate=False, top=True, immediate=True)
+        focused = self.focused
+        if origin is not None and focused is not None and focused is not origin:
+            return
         target = run if run.focusable else field
-        target.focus(scroll_visible=False)
+        if not target.focusable:
+            return
+        panel.scroll_to_widget(field, animate=False, top=True, immediate=True)
+        # Written at once, so nothing can move focus between the check above
+        # and the write (`Widget.focus` defers through `call_later`).
+        self._screen.set_focus(target, scroll_visible=False)
         target.call_after_refresh(target.scroll_visible, animate=False)
 
     async def _start_library_rag_query(self) -> None:

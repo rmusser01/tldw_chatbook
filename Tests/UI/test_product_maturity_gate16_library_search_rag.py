@@ -424,8 +424,9 @@ def test_empty_status_still_renders_the_routing_disclosure() -> None:
 
 
 def test_history_row_tooltip_names_current_mode_and_tracks_mode_changes() -> None:
-    """(RAG-38) Clicking a search-history row re-runs the query under the
-    CURRENT mode, not the mode it originally ran under -- history entries
+    """(RAG-38) Clicking a search-history row acts under the CURRENT mode
+    (Search re-runs it; RAG Answer fills the query box, TASK-34000.34), not
+    the mode it originally ran under -- history entries
     are bare strings, no mode is recorded per entry (an honest fix here is
     a tooltip, not a persistence/data-model change). Each row's tooltip
     must therefore name whichever mode is presently selected, and change
@@ -455,10 +456,10 @@ def test_history_row_tooltip_names_current_mode_and_tracks_mode_changes() -> Non
     rag_row = rag_rows["library-rag-history-0"]
     assert search_row.tooltip == "Re-runs under the current mode (Search)."
     # TASK-34000.34 AC#7 reverses TASK-32716's re-run copy for RAG Answer: a
-    # row there only fills the question box (a run is a paid call), so its
+    # row there only fills the query box (a run is a paid call), so its
     # tooltip says that, still naming the current mode.
     assert rag_row.tooltip == (
-        "Fills the question box under the current mode (RAG Answer)."
+        "Fills the query box under the current mode (RAG Answer)."
     )
     # The dynamic pin: same history entry, same index, different mode ->
     # different tooltip text. A hardcoded string could not satisfy this.

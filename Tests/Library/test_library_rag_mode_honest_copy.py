@@ -62,12 +62,12 @@ def test_answer_target_names_the_ready_rag_provider_before_the_box_is_filled():
 def test_rag_history_rows_say_they_fill_the_query_and_name_the_model():
     rows = _rows(_state(mode="rag", provider_name="openai", provider_model="gpt-4.1-mini"))
     assert str(rows["library-rag-history-hint"].renderable) == (
-        "Select an entry to put it back in the question box, then press Run to "
-        "ask openai · gpt-4.1-mini."
+        "Select an entry to put it back in the query box, then press Run to ask "
+        "openai · gpt-4.1-mini."
     )
     for row_id in ("library-rag-history-0", "library-rag-history-1"):
         assert rows[row_id].tooltip == (
-            "Fills the question box under the current mode (RAG Answer). "
+            "Fills the query box under the current mode (RAG Answer). "
             "Press Run to ask openai · gpt-4.1-mini."
         )
 
@@ -81,7 +81,7 @@ def test_rag_history_copy_names_the_model_before_the_box_holds_a_query():
     )
 
 
-_FILLS = "Fills the question box under the current mode (RAG Answer)."
+_FILLS = "Fills the query box under the current mode (RAG Answer)."
 
 
 @pytest.mark.parametrize(
@@ -94,12 +94,12 @@ _FILLS = "Fills the question box under the current mode (RAG Answer)."
         ),
         (
             dict(mode="rag"),
-            "Select an entry to put it back in the question box.",
+            "Select an entry to put it back in the query box.",
             _FILLS,
         ),
         (
             dict(mode="rag", provider_name="openai", selected_source_types=()),
-            "Select an entry to put it back in the question box.",
+            "Select an entry to put it back in the query box.",
             _FILLS,
         ),
     ],

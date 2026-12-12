@@ -485,7 +485,8 @@ does depends on the current mode:
   into the query box and focus moves to **Run**. The hint at the top of the
   list and the line above Run name the model Run will ask, for example "To
   openai · gpt-4.1-mini: question + evidence". Nothing is sent until you
-  press Enter on Run.
+  press Enter on Run. If that question is still being answered, Run stays
+  **Answering…** and focus moves to the query box instead.
 - **RAG Answer that cannot ask yet** (no provider ready, or no source
   selected): the entry still goes into the query box, focus moves to the
   query box, and a notice says why Run cannot ask.
@@ -550,7 +551,7 @@ indexes — if RAG Answer mode reports an empty index, go there to backfill.
 4. **Send evidence to Console** — press **Select evidence** on the best
    row, then the inline **Use in Console** (or press `u`). Console opens
    with "Review evidence in Console" staged.
-5. **Re-run a recent search** — Tab to **Recent searches** and press Enter
+5. **Reuse a recent search** — Tab to **Recent searches** and press Enter
    to expand it, then Tab to an entry and press Enter (or click it). In
    Search mode it runs at once with the current Sources. In RAG Answer mode
    it fills the query box and lands on **Run**; press Enter on Run to ask

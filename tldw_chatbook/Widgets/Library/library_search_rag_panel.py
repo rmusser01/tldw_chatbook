@@ -1317,7 +1317,7 @@ def library_rag_history_replay_copy(state: LibraryRagPanelState) -> tuple[str, s
     TASK-34000.34 L-27 (AC#7, AC#8; coordinator ruling 4). Whether a row
     fills or runs comes from `library_rag_history_row_fills`, the predicate
     the row handler uses. Search re-runs at once and says so. In RAG Answer
-    every row only fills the question box, so its copy says that and names
+    every row only fills the query box, so its copy says that and names
     the mode; when the fill leaves Run able to ask, it also names the model
     Run will ask (`answer_target`).
 
@@ -1334,9 +1334,9 @@ def library_rag_history_replay_copy(state: LibraryRagPanelState) -> tuple[str, s
             "Select an entry to run it again.",
             f"Re-runs under the current mode ({query_state.mode_label}).",
         )
-    hint = "Select an entry to put it back in the question box"
+    hint = "Select an entry to put it back in the query box"
     fills = (
-        f"Fills the question box under the current mode ({query_state.mode_label})."
+        f"Fills the query box under the current mode ({query_state.mode_label})."
     )
     target = query_state.answer_target
     if not target:

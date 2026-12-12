@@ -3,6 +3,8 @@
 import asyncio
 
 import pytest
+from textual import events
+from textual.pilot import _get_mouse_message_arguments
 from textual.widgets import Button, Collapsible, Input
 
 from Tests.UI.app_factory import _build_test_app
@@ -18,6 +20,7 @@ from Tests.UI.test_library_shell import (
     _wait_for_selector,
 )
 from Tests.UI.test_product_maturity_gate16_library_search_rag import (
+    RecordingAnswerChat,
     _rag_result_fixture,
     _ready_library_rag_provider,  # noqa: F401 - shared autouse fixture
     _wait_until,
@@ -160,7 +163,7 @@ async def test_keyboard_replay_uses_current_mode_scope_and_visible_focus(
         assert str(row.label) == "alpha [/archive]"
         # Ruling 4: the row says what it is about to do.
         assert row.tooltip == (
-            "Fills the question box under the current mode (RAG Answer). "
+            "Fills the query box under the current mode (RAG Answer). "
             "Press Run to ask openai · gpt-4.1-mini."
             if mode == "rag"
             else "Re-runs under the current mode (Search)."
@@ -193,7 +196,9 @@ async def test_keyboard_replay_uses_current_mode_scope_and_visible_focus(
                 f"the RAG replay never landed on Run: {writes}",
             )
             assert len(service.calls) == 2 and len(answers) == 0
-            assert not [w for w in writes if w.startswith("library-rag-scope-toggle-")]
+            # Fix round 1 (Minor 1): the fill writes focus once, onto Run --
+            # never the mode toggle, None or a Sources toggle on the way.
+            assert writes == ["library-rag-run-query"], writes
             _assert_painted(screen, run)
             _assert_painted(screen, screen.query_one("#library-rag-query-quiet-line"))
             assert PAID_LINE in _painted(screen)
@@ -389,8 +394,9 @@ async def test_rag_replay_without_a_ready_provider_fills_the_query_and_says_why(
         )
         assert str(row.label) == "alpha"
         assert row.tooltip == (
-            "Fills the question box under the current mode (RAG Answer)."
+            "Fills the query box under the current mode (RAG Answer)."
         )
+        writes = _record_focus_writes(monkeypatch, screen)
         await pilot.press("enter")
         await _settle(screen, pilot)
         field = screen.query_one("#library-rag-query-input", Input)
@@ -399,6 +405,7 @@ async def test_rag_replay_without_a_ready_provider_fills_the_query_and_says_why(
             lambda: screen.focused is field,
             "the no-provider replay did not land on the query box",
         )
+        assert writes == ["library-rag-query-input"], writes  # fix round 1, Minor 1
         assert len(service.calls) == 2
         assert answers == []
         assert field.value == "alpha"
@@ -406,3 +413,165 @@ async def test_rag_replay_without_a_ready_provider_fills_the_query_and_says_why(
         assert LIBRARY_RAG_NO_PROVIDER_BLOCKED_REASON in notices
         assert screen._rag_search_state.history == ("beta", "alpha")
         _assert_painted(screen, field)
+
+
+async def _expand_history_while_busy(screen, pilot):
+    """Open Recent searches by keyboard without `_settle`, which would wait
+    on the held answer worker. Landing results fold it shut."""
+    await _tab_to(
+        screen,
+        pilot,
+        lambda focused: (
+            type(focused).__name__ == "CollapsibleTitle"
+            and getattr(focused.parent, "id", None) == "library-rag-history"
+        ),
+    )
+    history = screen.query_one("#library-rag-history", Collapsible)
+    if history.collapsed:
+        await pilot.press("enter")
+    await _wait_until(pilot, lambda: not history.collapsed, "history never expanded")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("route", ["keyboard", "mouse"])
+async def test_selecting_the_question_being_answered_keeps_the_run_in_flight(
+    monkeypatch, route
+):
+    """Fix round 1, I1 (TASK-34000.34 L-27). Run records its query at the top
+    of Recent searches, so `history-0` IS the question being answered.
+    Selecting it mid-answer changes no text, so -- as typing the same text
+    would not (B5) -- it must not reset the in-flight state: Run stays
+    "Answering…" and disabled, the "Asking openai…" line stays, focus lands
+    on the query box, and the Enter that follows dispatches nothing. On
+    c0afae9046 the reset re-enabled Run, so one more Enter billed again."""
+    from tldw_chatbook.Library.library_rag_state import LIBRARY_RAG_ANSWERING_LABEL
+
+    host, app, service, _answers = _host("textual-dark")
+    chat = RecordingAnswerChat(gated=True)
+    chat.release_event.set()  # the first answer runs straight through
+    app.library_rag_answer_chat = chat
+    notices: list[str] = []
+    monkeypatch.setattr(app, "notify", lambda message, **_kw: notices.append(str(message)))
+    async with host.run_test(size=(170, 48)) as pilot:
+        screen = _active_library_screen(host)
+        await _open(screen, pilot)
+        screen.query_one("#library-rag-mode-toggle", Button).focus()
+        await pilot.press("enter")
+        await _settle(screen, pilot)
+        await _submit(screen, pilot, "alpha")
+        assert len(service.calls) == 1 and len(chat.calls) == 1
+        assert screen._rag_search_state.history == ("alpha",)
+        field = screen.query_one("#library-rag-query-input", Input)
+        run = screen.query_one("#library-rag-run-query", Button)
+        try:
+            chat.release_event.clear()  # hold the next answer in flight
+            field.focus()
+            await pilot.pause()
+            await pilot.press("enter")  # the user's own second ask of "alpha"
+            await _wait_until(
+                pilot,
+                lambda: len(chat.calls) == 2
+                and screen._rag_search_state.answer_in_flight
+                and str(run.label) == LIBRARY_RAG_ANSWERING_LABEL,
+                "the second answer never went in flight",
+            )
+            await _expand_history_while_busy(screen, pilot)
+            row = screen.query_one("#library-rag-history-0", Button)
+            assert str(row.label) == "alpha"
+            writes = _record_focus_writes(monkeypatch, screen)
+            if route == "mouse":
+                row.scroll_visible(animate=False)
+                await pilot.wait_for_scheduled_animations()
+                await pilot.pause()
+                _assert_painted(screen, row)
+                point = (row.region.x + 2, row.region.y)
+                arguments = _get_mouse_message_arguments(screen, point, button=1)
+                host.post_message(events.MouseDown(**arguments))
+                host.post_message(events.MouseUp(**arguments))
+            else:
+                await _tab_to(
+                    screen,
+                    pilot,
+                    lambda focused: getattr(focused, "id", None)
+                    == "library-rag-history-0",
+                )
+                writes.clear()
+                await pilot.press("enter")
+            await _wait_until(
+                pilot,
+                lambda: screen.focused in (run, field),
+                f"the fill never landed: {writes}",
+            )
+            # The run in flight is untouched: Run still says so and cannot
+            # be pressed, and the provider line above the answer stays.
+            assert run.disabled and str(run.label) == LIBRARY_RAG_ANSWERING_LABEL
+            assert "Answer generation in progress." in notices
+            assert screen._rag_search_state.answer_in_flight
+            status = screen.query_one("#library-rag-answer-status")
+            assert "Asking openai…" in str(status.render())
+            assert screen.focused is field
+            assert [w for w in writes if w != "library-rag-history-0"] == [
+                "library-rag-query-input"
+            ], writes
+            calls = (len(service.calls), len(chat.calls))
+            assert calls == (2, 2)
+            await pilot.press("enter")  # Enter in the query box: refused
+            for _ in range(10):
+                await pilot.pause(0.02)
+            assert (len(service.calls), len(chat.calls)) == calls
+            assert run.disabled
+        finally:
+            chat.release_event.set()
+        await _settle(screen, pilot)
+        assert (len(service.calls), len(chat.calls)) == (2, 2)
+        assert screen._rag_search_state.answer is not None
+        assert not run.disabled
+
+
+@pytest.mark.asyncio
+async def test_fill_landing_leaves_a_newer_focus_alone(monkeypatch):
+    """Fix round 1, Minor 2. The landing on Run runs after refresh. When the
+    user has moved focus in between, it writes no focus and scrolls nothing:
+    the newer choice wins."""
+    host, _app, service, answers = _host("textual-dark")
+    async with host.run_test(size=(170, 48)) as pilot:
+        screen = _active_library_screen(host)
+        await _open(screen, pilot)
+        await _submit(screen, pilot, "alpha")
+        await _submit(screen, pilot, "beta")
+        screen.query_one("#library-rag-mode-toggle", Button).focus()
+        await pilot.press("enter")
+        await _settle(screen, pilot)
+        await _open_history(screen, pilot)
+        await _tab_to(
+            screen,
+            pilot,
+            lambda focused: getattr(focused, "id", None) == "library-rag-history-1",
+        )
+        pending = []
+        after_refresh = screen.call_after_refresh
+
+        def defer(callback, *args, **kwargs):
+            if getattr(callback, "__name__", "") == "_focus_library_rag_run_or_query":
+                pending.append((callback, args, kwargs))
+                return True
+            return after_refresh(callback, *args, **kwargs)
+
+        monkeypatch.setattr(screen, "call_after_refresh", defer)
+        await pilot.press("enter")  # the history row: fills "alpha"
+        await _settle(screen, pilot)
+        assert pending
+        assert screen.query_one("#library-rag-query-input", Input).value == "alpha"
+        await pilot.press("slash")  # the user moves on, to the rail search
+        target = screen.query_one("#library-search-input", Input)
+        await _wait_until(pilot, lambda: screen.focused is target, "/ never moved focus")
+        panel = screen.query_one("#library-search-rag-panel")
+        offset = panel.scroll_offset
+        writes = _record_focus_writes(monkeypatch, screen)
+        for callback, args, kwargs in pending:
+            callback(*args, **kwargs)
+        await pilot.wait_for_scheduled_animations()
+        await pilot.pause()
+        assert writes == [], writes
+        assert screen.focused is target and panel.scroll_offset == offset
+        assert len(service.calls) == 2 and len(answers) == 0
