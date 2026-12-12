@@ -11,9 +11,11 @@ generic chat and a persona Chat now both titled the section
 This drives the real Console over a real file-backed ChaChaNotes database that
 holds one saved chat with one character. It reads the painted header in the
 generic session the Console opens with, after a character Chat now (the header
-still names that character and its chat count), and after a persona Chat now.
-Both Chat nows go through the production handoff consumer; only the profile
-lookup behind it is a stand-in.
+still names that character and its chat count), after that card is
+soft-deleted (no group is current, but the body still names the character, so
+the header does too), and after a persona Chat now. Both Chat nows go through
+the production handoff consumer; only the profile lookup behind it is a
+stand-in. A pure test covers every branch of the title builder.
 """
 
 from __future__ import annotations
@@ -21,6 +23,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -33,14 +36,21 @@ from Tests.UI.test_destination_shells import _wait_for_selector
 from Tests.UI.test_product_maturity_gate1_core_loop_screen_adaptation import (
     ConsoleHarness,
 )
+from tldw_chatbook.Character_Chat.character_conversation_navigation import (
+    CharacterConversationGroup,
+    ResolvedLocalCharacterKey,
+)
 from tldw_chatbook.Chat.chat_handoff_models import ChatHandoffPayload
 from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
 from tldw_chatbook.UI.Console_Modules.character_context import (
+    ConsoleCharacterContextState,
     ConsoleCharacterOperationPhase,
+    ConsoleCharacterScopeFingerprint,
 )
+from tldw_chatbook.UI.Console_Modules.left_rail import ConsoleLeftRail
 from tldw_chatbook.UI.Navigation.pending_handoff_store import HandoffChannel
 
-pytestmark = [pytest.mark.asyncio, pytest.mark.bootstrap_profile]
+pytestmark = pytest.mark.bootstrap_profile
 
 _CHARACTER = "Dungeon Master"
 _PERSONA = "Cozy Storyteller"
@@ -136,12 +146,18 @@ class _Publications:
 
         monkeypatch.setattr(controller, "_state_changed", observe)
 
-    async def settled_header(self, screen, *, current_character_id) -> str:
+    async def settled_header(
+        self,
+        screen,
+        *,
+        current_character_id,
+        also: Callable[[ConsoleCharacterContextState], bool] = lambda _state: True,
+    ) -> str:
         """Wait (bounded) for a loaded read of this scope; return the painted title.
 
         The controller publishes and re-titles the rail in one synchronous
-        call, so the title is current once the read is. The verdict is the
-        caller's assertion on the returned text.
+        call, so the title is current once the read is. ``also`` narrows the
+        read waited for. The verdict is the caller's assertion on the text.
         """
         controller = self.controller
 
@@ -155,6 +171,7 @@ class _Publications:
                 and bool(state.groups)
                 and scope is not None
                 and scope.current_character_id == current_character_id
+                and also(state)
             )
 
         deadline = time.monotonic() + 15.0
@@ -173,6 +190,7 @@ class _Publications:
         return str(screen.query_one(_TITLE, Static).content)
 
 
+@pytest.mark.asyncio
 async def test_character_header_names_only_the_current_character(
     character_chat_database, monkeypatch
 ) -> None:
@@ -214,6 +232,20 @@ async def test_character_header_names_only_the_current_character(
         assert current.total >= 1
         assert title == f"Character · {_CHARACTER} · {current.total} chats"
 
+        # Soft-deleted card: no group is current, but the scope still has the
+        # character and the body's identity line names it; so does the header.
+        card = database.get_character_card_by_id(character_id)
+        assert database.soft_delete_character_card(character_id, card["version"])
+        await screen._character_context.refresh_if_scope_changed(force=True)
+        title = await publications.settled_header(
+            screen,
+            current_character_id=character_id,
+            also=lambda state: not any(group.is_current for group in state.groups),
+        )
+        identity = str(screen.query_one("#console-character-identity", Static).content)
+        assert identity.startswith(f"{_CHARACTER} · Local · "), identity
+        assert title == f"Character · {_CHARACTER} · unavailable"
+
         # Persona Chat now: no character is current, so none is named.
         app.pending_handoffs.stage(
             HandoffChannel.CHAT, _handoff("persona", _PERSONA_ID, _PERSONA)
@@ -227,3 +259,59 @@ async def test_character_header_names_only_the_current_character(
         title = await publications.settled_header(screen, current_character_id=None)
         assert _CHARACTER not in title, f"persona chat header names {title!r}"
         assert title == "Character · none"
+
+
+def _group(character_id: int, label: str, *, total: int, current: bool):
+    return CharacterConversationGroup(
+        key=ResolvedLocalCharacterKey("local-authority", character_id),
+        character_label=label,
+        rows=(),
+        total=total,
+        is_current=current,
+    )
+
+
+def _scope(character_id: int | None, label: str = ""):
+    return ConsoleCharacterScopeFingerprint(
+        database_identity=1,
+        data_authority_id="local-authority",
+        data_revision=1,
+        current_character_id=character_id,
+        current_character_label=label,
+    )
+
+
+@pytest.mark.parametrize(
+    ("state", "title"),
+    [
+        (ConsoleCharacterContextState(), "Character · No chats"),
+        (
+            ConsoleCharacterContextState(
+                groups=(_group(2, _CHARACTER, total=3, current=False),),
+                scope_fingerprint=_scope(None),
+            ),
+            "Character · none",
+        ),
+        (
+            ConsoleCharacterContextState(
+                groups=(
+                    _group(2, _CHARACTER, total=3, current=False),
+                    _group(5, "Archivist", total=7, current=True),
+                ),
+                scope_fingerprint=_scope(5, "Archivist"),
+            ),
+            "Character · Archivist · 7 chats",
+        ),
+        (
+            ConsoleCharacterContextState(
+                groups=(_group(2, _CHARACTER, total=3, current=False),),
+                scope_fingerprint=_scope(9, "Deleted Bard"),
+            ),
+            "Character · Deleted Bard · unavailable",
+        ),
+    ],
+    ids=["no-groups", "none-current", "current-group", "current-card-without-group"],
+)
+def test_character_context_title_branches(state, title) -> None:
+    """Every branch of the title builder, without a Console (TASK-33792)."""
+    assert ConsoleLeftRail._character_context_title(state) == title

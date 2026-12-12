@@ -100,7 +100,9 @@ unavailable-character groups, with up to five recent saved conversations in
 the one expanded group. Its header names the current character and its chat
 count. With no current character (a persona or generic chat) it names none:
 "Character · none" while other characters' chats are listed, otherwise
-"Character · No chats". Only global and Default-scope character
+"Character · No chats". If the current character's card is no longer
+available (deleted, for example), it reads "Character · <name> · unavailable".
+Only global and Default-scope character
 conversations are listed and counted here: a character chat created inside a
 named workspace stays under that workspace's node in the Tree — the same
 one-owner rule the rest of the rail follows. Search returns at most eight
