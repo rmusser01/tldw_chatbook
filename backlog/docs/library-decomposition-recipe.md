@@ -1853,8 +1853,9 @@ rediscover the same red from scratch.
     root rather than a Library-filtered slice.
 - **Wave-7 Task 3 (media cleanup) surfaced a name already on this list; it
   stays here for the METHOD it illustrates, not only for the name.** (Its
-  second name, the media route round trip, stopped failing with 942ee7fe52's
-  wall-clock waits, 10/10 alone on 2026-12-11, so its entry is removed.
+  second name, the media route round trip, stopped failing after 942ee7fe52
+  (wall-clock waits) and 4a5bb0d341 (splash-free boot): 10/10 alone on
+  2026-12-11, so its entry is removed.
   TASK-31881 stays open for its remaining first-wait race, which would fail
   naming the initial screen, not `Screen`.)
   - `Tests/UI/test_library_selection_updates.py::test_tier1_toggle_falls_
