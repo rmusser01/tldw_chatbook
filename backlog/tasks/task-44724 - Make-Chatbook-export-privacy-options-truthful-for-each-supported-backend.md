@@ -1,11 +1,11 @@
 ---
 id: TASK-44724
 title: Make Chatbook export privacy options truthful for each supported backend
-status: In Progress
+status: Done
 assignee:
   - '@codex'
 created_date: '2026-12-03 01:44'
-updated_date: '2026-12-03 04:36'
+updated_date: '2026-12-12 23:52'
 labels:
   - code-audit
 dependencies: []
@@ -44,9 +44,9 @@ Evidence locations
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 When a privacy control is offered and enabled, examination of a real exported archive proves that the promised names or sensitive records are absent.
-- [ ] #2 Unsupported options cannot convey that protection is active, including on the server route. Local export still retains the documented portable character dependencies when appropriate.
-- [ ] #3 Tests exercise the wizard-to-archive path with synthetic identifiable content and the capability contract for each backend.
+- [x] #1 When a privacy control is offered and enabled, examination of a real exported archive proves that the promised names or sensitive records are absent.
+- [x] #2 Unsupported options cannot convey that protection is active, including on the server route. Local export still retains the documented portable character dependencies when appropriate.
+- [x] #3 Tests exercise the wizard-to-archive path with synthetic identifiable content and the capability contract for each backend.
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -66,4 +66,6 @@ Reason: Restore the existing public behavior and ownership contract identified i
 
 <!-- SECTION:NOTES:BEGIN -->
 All 21 targeted tests passed. Four regressions cover the supported backend options, real portable archive contents, effective filename and failed publication. [Implementation PR #3936](https://github.com/rmusser01/tldw_chatbook/pull/3936).
+
+On December 12, 2026, verified the fix delivered by [#4002](https://github.com/rmusser01/tldw_chatbook/pull/4002) on [dev at abf3c256bf](https://github.com/rmusser01/tldw_chatbook/commit/abf3c256bf6d59cde568090daac2b0a7768e85e0). Focused regression checks passed in `Tests/Chatbooks/test_chatbook_wizard_export_capabilities.py`. No new ADR is needed for this status update. The implementation plan retains the original ADR reference.
 <!-- SECTION:NOTES:END -->

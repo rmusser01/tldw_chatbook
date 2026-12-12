@@ -1,11 +1,11 @@
 ---
 id: TASK-44725
 title: 'Align Chatbook export format choices, written file and completion receipt'
-status: In Progress
+status: Done
 assignee:
   - '@codex'
 created_date: '2026-12-03 01:45'
-updated_date: '2026-12-03 04:36'
+updated_date: '2026-12-12 23:52'
 labels:
   - code-audit
 dependencies: []
@@ -44,8 +44,8 @@ Evidence locations
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Each selectable backend/format combination previews the extension it commits and reports the actual path on success.
-- [ ] #2 A real local export verifies ZIP bytes and the success receipt. Unsupported formats are unavailable or have working exporters; genuine write failures still display failure.
+- [x] #1 Each selectable backend/format combination previews the extension it commits and reports the actual path on success.
+- [x] #2 A real local export verifies ZIP bytes and the success receipt. Unsupported formats are unavailable or have working exporters; genuine write failures still display failure.
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -65,4 +65,6 @@ Reason: Restore the existing public behavior and ownership contract identified i
 
 <!-- SECTION:NOTES:BEGIN -->
 All 21 targeted tests passed. Four regressions cover the supported backend options, real portable archive contents, effective filename and failed publication. [Implementation PR #3936](https://github.com/rmusser01/tldw_chatbook/pull/3936).
+
+On December 12, 2026, verified the fix delivered by [#4002](https://github.com/rmusser01/tldw_chatbook/pull/4002) on [dev at abf3c256bf](https://github.com/rmusser01/tldw_chatbook/commit/abf3c256bf6d59cde568090daac2b0a7768e85e0). Focused regression checks passed in `Tests/Chatbooks/test_chatbook_wizard_export_capabilities.py`. No new ADR is needed for this status update. The implementation plan retains the original ADR reference.
 <!-- SECTION:NOTES:END -->

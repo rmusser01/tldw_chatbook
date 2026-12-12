@@ -1,11 +1,11 @@
 ---
 id: TASK-44714
 title: Load the selected local Kanban board without counting every other board
-status: In Progress
+status: Done
 assignee:
   - '@codex'
 created_date: '2026-12-03 01:37'
-updated_date: '2026-12-03 04:36'
+updated_date: '2026-12-12 23:52'
 labels:
   - code-audit
 dependencies: []
@@ -42,9 +42,9 @@ Evidence locations
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 F9 opens the same board in the same order and still renders its lists and cards, including the empty-board state.
-- [ ] #2 For fixed selected-board content, increasing the unrelated board count from 1 to 100 adds no count queries or rows converted for the default snapshot.
-- [ ] #3 Ordinary paginated board listing still provides correct counts.
+- [x] #1 F9 opens the same board in the same order and still renders its lists and cards, including the empty-board state.
+- [x] #2 For fixed selected-board content, increasing the unrelated board count from 1 to 100 adds no count queries or rows converted for the default snapshot.
+- [x] #3 Ordinary paginated board listing still provides correct counts.
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -64,4 +64,6 @@ Reason: Restore the existing public behavior and ownership contract identified i
 
 <!-- SECTION:NOTES:BEGIN -->
 All 37 Kanban screen and local-service tests passed. Increasing unrelated boards from one to 100 now causes zero additional board-count queries, down from 196. [Implementation PR #3931](https://github.com/rmusser01/tldw_chatbook/pull/3931).
+
+On December 12, 2026, verified the fix delivered by [#4002](https://github.com/rmusser01/tldw_chatbook/pull/4002) on [dev at abf3c256bf](https://github.com/rmusser01/tldw_chatbook/commit/abf3c256bf6d59cde568090daac2b0a7768e85e0). Focused regression checks passed in `Tests/Kanban/test_kanban_board.py`. No new ADR is needed for this status update. The implementation plan retains the original ADR reference.
 <!-- SECTION:NOTES:END -->

@@ -3,11 +3,11 @@ id: TASK-44742
 title: >-
   Avoid formatting the full plain-text fallback on each changed Console Markdown
   paint
-status: In Progress
+status: Done
 assignee:
   - '@codex'
 created_date: '2026-12-03 02:07'
-updated_date: '2026-12-03 05:32'
+updated_date: '2026-12-12 23:52'
 labels:
   - code-audit
 dependencies: []
@@ -60,9 +60,9 @@ Evidence locations
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 On a mounted default Markdown response, doubling P at a fixed B does not repeatedly format full prefixes through the plain fallback. Instrument formatter input at two or more sizes and verify zero fallback-only body characters, or linear total incremental work.
-- [ ] #2 The final visible text, Markdown append/replace behavior, selected variant, metadata-only changes, terminal status, and roleplay presentation remain correct.
-- [ ] #3 Selecting the actual plain-text renderer still produces its styled content. Unchanged polling does not trigger additional rows or formatter passes.
+- [x] #1 On a mounted default Markdown response, doubling P at a fixed B does not repeatedly format full prefixes through the plain fallback. Instrument formatter input at two or more sizes and verify zero fallback-only body characters, or linear total incremental work.
+- [x] #2 The final visible text, Markdown append/replace behavior, selected variant, metadata-only changes, terminal status, and roleplay presentation remain correct.
+- [x] #3 Selecting the actual plain-text renderer still produces its styled content. Unchanged polling does not trigger additional rows or formatter passes.
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -82,4 +82,6 @@ Reason: Restore the existing public behavior and ownership contract identified i
 
 <!-- SECTION:NOTES:BEGIN -->
 37 Console renderer, metadata, variant and roleplay checks and two size ratchets passed. Across eight and sixteen store-to-widget paints the mounted Markdown appended only 32 new characters each time. The plain-text fallback processed zero characters. All 53 Console turn-activity cases passed with cryptography. Eleven previously failing hosted Markdown cases also reproduced on clean dev. The final module passes all 24 under normal pytest selection after admitting its mounted profile. [Implementation PR #3959](https://github.com/rmusser01/tldw_chatbook/pull/3959).
+
+On December 12, 2026, verified the fix delivered by [#4002](https://github.com/rmusser01/tldw_chatbook/pull/4002) on [dev at abf3c256bf](https://github.com/rmusser01/tldw_chatbook/commit/abf3c256bf6d59cde568090daac2b0a7768e85e0). Focused regression checks passed in `Tests/UI/test_console_transcript_markdown_widget.py`. The existing plan applies. Closing this record changes no architecture.
 <!-- SECTION:NOTES:END -->
