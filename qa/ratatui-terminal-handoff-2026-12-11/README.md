@@ -1,0 +1,762 @@
+# Terminal-handoff spike for a ratatui shell beside Textual (2026-12-11)
+
+Evidence for [ADR-385](../../backlog/decisions/385-ratatui-terminal-client-host-process-and-terminal-handoff.md).
+
+Question: can a ratatui shell and the Textual UI share one terminal by trading
+it back and forth, with the Textual process still running while hidden?
+
+Answer on Windows: yes, if the held `App.suspend()` is guarded (see
+`handoff_child.py::_hold_hidden`). Without the guard the Textual app freezes.
+The real application kept a streamed reply and a pending approval going while
+hidden ([below](#the-full-application-with-a-live-turn)). The same turn with
+no terminal UI at all cost about a sixth of the CPU it cost on screen
+([the floor](#the-same-turn-with-no-terminal-ui)). During a hidden reply over
+half of the UI thread's time went to the Console screen's own 0.2 s sync,
+which runs whether or not the screen is shown
+([the profile](#where-the-hidden-applications-cpu-goes)). With that sync paused
+while hidden, the hidden reply cost about what the headless engine's does
+([the paused runs](#a-hidden-turn-with-the-console-poll-paused)). A small
+ratatui client drawing the same reply from the headless engine used 0.00 to
+0.22 CPU-seconds of its own for it
+([the client](#a-ratatui-client-drawing-the-same-reply)). The first word is
+no sooner with it: a tool-call fence gate in the engine holds back the last
+11 characters of a reply, and whatever shows the reply reads it on a timer
+([the trace](#where-the-first-word-waits)). The projection ADR-385 gives the
+terminal client has a 0.5 s timer of its own
+([PR 3345, read not run](#how-pr-3345s-projection-delivers-reply-text)).
+
+Environment: Windows 10 19045, Python 3.12.10, Textual 8.2.8, Rust 1.100.1,
+ratatui 0.30.2, crossterm 0.29.0, driven through a pseudo-terminal
+(pywinpty 3.1.2, pyte 0.8.2). Other work kept the machine at 17 to 99% CPU; each section says what it was.
+The runs in the next two sections never started the Chatbook application; the
+[section after them](#the-full-application-with-a-live-turn) does.
+
+## Times per action
+
+Production parts as the child, 20 cycles per run, shells alternated
+(`ab-stub-1`, `ab-rust-1`, `ab-stub-2`, `ab-rust-2`), 54 to 89% CPU:
+
+| Action | ratatui median | ratatui worst | Stand-in median | Stand-in worst |
+| --- | --- | --- | --- | --- |
+| Shell to Textual UI visible | 17 to 25 ms | 50 ms | 17 to 24 ms | 471 ms |
+| Textual UI to shell visible | 120 to 121 ms | 620 ms | 109 to 111 ms | 949 ms |
+| Launch to first shell frame | 4.1 to 4.5 s | | 4.4 to 6.1 s | |
+
+At 99% CPU (`rs-prod-full`, 30 cycles) the two medians were 54 ms and 232 ms,
+with a 2.2 s worst case. About 110 ms of every return is Textual's Windows
+input thread, which polls every 100 ms and is joined on suspend. Both shells
+wait for the Python child before they draw, so the launch time is the child's
+start time.
+
+## What the runs show
+
+| Run | Shell | Child | Result |
+| --- | --- | --- | --- |
+| `freeze-none` | stand-in | minimal | Unguarded hold: the event loop stopped for good after 10 ticks (0.5 s) with 29 writes queued, blocked in `WriterThread.write`. |
+| `main-batch-2` | stand-in | minimal | `batch_update` alone: passes, but one write still reached the stopped queue. |
+| `main-driver-2` | stand-in | minimal | Write-dropping driver alone: passes, but 1,181 writes were rendered and dropped in 20 s. |
+| `long-both` | stand-in | minimal | Both guards, 180 s hidden: 3,390 of 3,600 ticks, memory 42.2 to 44.7 MB. |
+| `swallow` | stand-in | minimal | Late keys dropped on the Textual side: 50 dropped, none lost elsewhere. |
+| `quit-direct`, `quitleg` | stand-in | minimal | Clean exit from the shell while hidden, and from Textual. |
+| `prod-full` | stand-in | production parts | 30 cycles, 530 keys sent and received, resize followed in both states. |
+| `min-final` | stand-in | minimal | Re-check after a refactor, at about 95% CPU. |
+| `rs-min-short`, `rs-min-full` | ratatui | minimal | 600 keys sent and received; keys typed after the handoff key reach Textual (50 of 50). |
+| `rs-prod-full` | ratatui | production parts | The same checks at 99% CPU. |
+| `rs-quit-direct`, `rs-quitleg` | ratatui | minimal | Clean exits. A hidden child that exits resets the console input mode under the shell. |
+
+In every full run: no Textual output reached the terminal while the shell
+owned it, the console modes the shell found on each return equalled the ones
+it had released, and both programs exited with code 0 with the original modes
+restored.
+
+Two things to know when reading `results/`:
+
+- Keys typed right after the return key (`ctrl+b`) reach the hidden Textual UI
+  (`legacy_keys_while_suspended`). Textual's input thread has already read them.
+- The first return after a window resize took about 0.62 s in all three
+  ratatui runs examined, and one of two stand-in A/B runs had a 0.95 s return
+  at another point. The cause was not found.
+
+## The full application with a live turn
+
+The real `TldwCli`, started through the app's own `python -m tldw_chatbook.app`
+entry with the handoff mixin on top (`child_full.py`), under the ratatui shell,
+in a pseudo-terminal of 120 by 40. Each run used a new private profile. The
+provider was a loopback stand-in for a llama.cpp server (`stub_provider.py`)
+that streams 400 words at 20 a second. `dev` at 647f3e6484, both guards on.
+Other work kept the machine at 51 to 84% CPU.
+
+### Times per action
+
+| Action | Time | Runs |
+| --- | --- | --- |
+| Shell to app visible, while a reply streams | median 102 ms (71 to 204) | 8 switches in `stream-1`, `stream-2` |
+| App to shell visible, while a reply streams | median 126 ms (43 to 388) | 9 switches, same runs |
+| App to shell visible, no reply streaming | median 133 ms (64 to 350) | 16 switches, all runs |
+| Shell to app visible after the reply ended hidden | median 102 ms (62 to 312); the reply's last line was on screen 154 to 529 ms after the key (median 220) | `hidden-1` to `hidden-4`, `hidden-nocap-1`, `hidden-nocap-2`, `stream-2` |
+| Shell to app visible with an approval waiting | 95 to 356 ms; the card was on screen 162 to 471 ms after the key | `card-1`, `approve-1`, `approve-2` |
+| First show after the hidden start | 1.4 to 4.7 s (median 2.2 s) | 20 runs |
+| Launch until the shell draws, new profile | 30 to 45 s (median 42 s); 79 s the first time in a new environment | 17 runs |
+| Launch until the shell draws, existing profile | 28.4 s, 28.6 s | `boot2-1`, `boot2-2` |
+
+The launch time is the application's own start, before the handoff does
+anything: 11 to 17 s to import it and load configuration, then 14 to 28 s
+until it is mounted (22 s and 52 s in the first run). The plain application
+was not timed under the same load,
+so these runs do not say whether the shell adds to it. The first show is slow
+because the Console is drawn for the first time then.
+
+### What the runs show
+
+| Run | What happened |
+| --- | --- |
+| `visible-1` to `visible-4` | Control: the app stayed on screen for the whole reply. It used 13.0, 11.7, 15.2 and 13.9 CPU-seconds, and its 250 ms report was up to 816 ms apart. |
+| `hidden-1` to `hidden-4` | The app was hidden for the whole reply and for 2.3 to 2.8 s after it. It used 7.6, 8.3, 8.7 and 9.3 CPU-seconds; during the reply its report was at most 362 ms apart. On return the whole reply was there. |
+| `hidden-nocap-1`, `hidden-nocap-2` | The same with `[console] exchange_capture = false`: 9.4 and 9.9 CPU-seconds. The profile's trace tables held no call or event, so the setting was in force. |
+| `stream-1`, `stream-2` | The app came and went while the reply streamed (5 and 3 round trips). In `stream-2` the reply then ended while hidden. 12.9 and 12.7 CPU-seconds. |
+| `approve-2` | The user left for the shell before the tool call arrived. The approval waited 30 s with the app hidden and the run did not move on. After the return the card was on screen; Alt+A, Tab, Tab, Enter allowed the call, the provider received the tool result 1.4 s later, and the note was in the profile's database. |
+| `approve-1` | Same, up to the card (30 s waiting, card on screen 471 ms after the key). The driver then looked for the wrong button id and stopped; that is a fault in `live_turn.py`, fixed before `approve-2`. |
+| `card-1` | The card was raised with the app on screen, the app was hidden for 5 s, and the session was then quit from the shell with the approval still waiting. Both programs exited with code 0. |
+| `idle-1`, `idle-2` | No turn running, 20 s each: 0.7 to 1.2 CPU-seconds on screen and 0.9 to 1.1 hidden, plus one 3.7 on screen right after the warm-up turn. |
+| `look-1`, `boot2-1`, `boot2-2` | One short turn with no handoff during it; the last two on a profile an earlier run had made. |
+
+In every streamed run the provider's whole reply (1,909 characters, last line
+included) was saved in the profile's database, the final screen showed its
+last line and no "Streaming" status, and both programs exited with code 0
+with the console modes restored.
+
+What this adds to the findings above:
+
+- **A turn does not need the Textual UI on screen.** The reply was read to
+  its end and saved while hidden, and an approval raised while hidden was
+  still waiting 30 s later.
+- **Hiding the UI removed about a third of the turn's CPU cost, not most of
+  it.** 11.7 to 15.2 CPU-seconds on screen (mean 13.4) against 7.6 to 9.3
+  hidden (mean 8.5), for the same 20 s reply, four runs a side; idle is about
+  1. Other load was 61 to 73% on screen and 51 to 68% hidden.
+  [The floor](#the-same-turn-with-no-terminal-ui) splits what remains.
+- **Nothing was drawn while hidden.** With both guards no write was even
+  attempted in any hidden stretch.
+- **The shell knows nothing about a waiting approval.** The spike shell shows
+  no sign of one; the user finds the card only on return.
+
+The stand-in paces the reply itself, so these runs cannot show whether a
+hidden app reads a provider faster or slower. The CPU figures cover the time
+from typing the prompt to the provider's last word, so they include the send
+(1.6 to 6.0 s from Enter to the provider's request, on screen in every run).
+
+## The same turn with no terminal UI
+
+The floor: what the turn costs when no Textual application runs at all.
+`child_headless.py` builds `MobileChatService`, the engine behind the mobile
+companion (ADR-234), the way `Web_Server/serve.py` does: the real Console
+controller, store, agent bridge and provider gateway. `floor_turn.py` sends
+it the same two prompts (a short warm-up, then the 400-word reply) against
+the same stand-in and measures the same window, from handing the prompt over
+to the provider's last word. There is no pseudo-terminal and no shell. Each
+run used a new private profile. The runs alternated with `hidden-3`,
+`visible-3`, `hidden-4`, `visible-4` and the two `hidden-nocap` runs; the
+machine was at 51 to 75% CPU. The tables also count the earlier `hidden` and
+`visible` runs.
+
+### Times per action
+
+| Action | No terminal UI (`floor-1` to `floor-4`) | Textual application |
+| --- | --- | --- |
+| First send until the request reaches the provider | 3.6 to 4.5 s | 4.0 to 7.4 s (17 runs) |
+| Second send until the request reaches the provider | 0.59, 0.70, 0.82, 0.76 s | 1.6 to 3.0 s, median 2.3 s (10 runs) |
+| Provider's last word until the turn is finished | 205 to 260 ms, until the engine reports the run complete | 630 to 1,153 ms, until the last line is on screen (4 on-screen runs) |
+| Launch until ready for a turn, new profile | 15.9, 17.9, 18.0, 17.9 s | 30 to 45 s (17 runs) |
+
+The Textual sends were typed with the app on screen in every run, and are
+timed from the Enter key through the pseudo-terminal; the headless sends are
+timed from the command line written to the child.
+
+### What it costs
+
+| Cost | No terminal UI | Textual hidden | Textual on screen |
+| --- | --- | --- | --- |
+| CPU-seconds for the 20 s reply | 2.0, 2.4, 2.4, 2.0 | 7.6, 8.3, 8.7, 9.3; with capture off 9.4, 9.9 | 13.0, 11.7, 15.2, 13.9 |
+| CPU-seconds for 20 s with no turn | 0.02, 0.00, 0.00, 0.00 | 0.9 to 1.1 | 0.7 to 1.2 |
+| Resident memory after the turn | 222 to 224 MB | 455 to 478 MB | 455 to 487 MB |
+| Machine CPU in use during the reply | 57 to 75% | 51 to 69% | 61 to 73% |
+
+In every headless run the whole reply (1,909 characters, last line included)
+was in the session's saved messages and the child exited with code 0.
+
+What this adds:
+
+- **The engine's own work is about a sixth of what the turn costs on
+  screen.** Mean 2.2 CPU-seconds against 13.4. About 5 of the 13.4 is
+  painting, which the hidden hold removes; about 6 is work the hidden
+  application still does for the turn.
+- **That 6 is not exchange capture.** The mobile engine keeps no trace store,
+  which was the largest known difference in host work, so the hidden run was
+  repeated with capture off. It used no less.
+- **Where the 6 goes** is in
+  [the next section](#where-the-hidden-applications-cpu-goes). The mobile
+  posture also leaves some Console work out: it offered `calculator` and
+  `get_current_datetime` but not `ask_user`, and it dispatches no project
+  instructions.
+- **This is a floor for the host, not a figure for a client.** A ratatui
+  client adds its own drawing and the protocol between the two;
+  [a later section](#a-ratatui-client-drawing-the-same-reply) measures a
+  small one.
+- **The headless child still imported Textual** (136 modules, `textual.app`
+  among them), because the engine's modules do. No application object ran.
+- **The engine reports a streamed reply in steps of half a second** (40 or 41
+  delta events for the 20 s reply): its pump polls. A terminal client that
+  wants each word as it arrives needs a different feed.
+
+## Where the hidden application's CPU goes
+
+The floor left about 6 CPU-seconds a turn that the hidden Textual application
+spends and the headless engine does not. Two more sets of runs split them.
+`--phases` records the CPU time of the process and of each of its threads for
+three stretches of the turn: typing, send and reply. `--py-spy` also samples
+every thread's stack 100 times a second for 18 s of the reply (py-spy 0.4.4). Same turn, same
+stand-in, a new private profile per run; the machine was at 58 to 79% CPU.
+
+### CPU by stretch and thread
+
+CPU-seconds, one figure per run, nothing attached to the process
+(`phases-floor-1` and `-2`, `phases-hidden-1` and `-2`, `phases-visible-1` and
+`-2`):
+
+| Stretch of the turn | No terminal UI | Textual hidden | Textual on screen |
+| --- | --- | --- | --- |
+| Typing the 17-character prompt, 0.7 s | none | 0.5, 0.3 | 2.2, 0.5 |
+| Send, until the request is at the provider | 1.2, 0.9 | 1.6, 2.0 | 2.4, 2.3 |
+| The 20 s reply, UI thread | 0.02, 0.08 | 4.7, 5.7 | 9.5, 8.7 |
+| The 20 s reply, all other threads | 2.0, 1.7 | 1.3, 2.4 | 2.0, 2.0 |
+
+Counting the py-spy runs too, the UI thread used 4.3 to 5.7 CPU-seconds
+during a hidden reply (5 runs) and 7.6 to 9.5 on screen (4 runs). The other
+threads together used 1.3 to 2.4 in every arm. The typing and the send were on
+screen in every Textual run. In one run the typing had 0.7 on each of two
+other threads, which these runs do not name.
+
+### What the UI thread ran during the reply
+
+From the py-spy samples, scaled to the UI thread's CPU time; CPU-seconds, one
+figure per run:
+
+| Work on the UI thread | Hidden (`pyspy-hidden-1`, `-3`, `-2`) | On screen (`pyspy-visible-1`, `-2`) |
+| --- | --- | --- |
+| Console run poll: a full Console sync every 0.2 s | 2.3, 2.9, 4.0 | 2.3, 2.5 |
+| Screen update timer: arrange the widget tree, render what changed | none | 3.5, 3.4 |
+| Message handlers | 0.7, 0.5, 0.8 | 0.6, 0.5 |
+| Other timers | 0.3, 0.2, 0.2 | 0.3, 0.3 |
+| Wake-ups from other threads | 0.3, 0.3, 0.1 | 0.2, 0.4 |
+| The spike's own 20 Hz beat and its log | 0.1, 0.2, 0.1 | 0.2, 0.3 |
+| Everything else | 0.6, 0.5, 0.4 | 0.5, 0.4 |
+| UI thread, total | 4.3, 4.5, 5.7 | 7.6, 7.6 |
+
+`pyspy-hidden-2` used py-spy's other mode, which records only the thread that
+holds the interpreter lock, as a check on the method.
+
+- **Over half of the hidden UI thread's time is the Console screen's own
+  sync** (54, 64 and 71%). While run work is live, `ChatScreen` calls
+  `_sync_native_console_chat_ui` from a 0.2 s timer
+  (`_start_console_transcript_sync_timer`), and the timer stops itself once
+  the run has settled. Each tick is a full pass: the transcript (0.6 to 1.4
+  CPU-seconds a reply), the checked projections of the rails and controls
+  (0.5 to 1.2; they already skip ticks where nothing they read moved), and
+  smaller parts for readiness, rail visibility, workspace and character
+  context and session tabs. At five ticks a second that is roughly 25 to
+  40 ms of CPU a tick. The ticks were not counted here;
+  [later runs](#a-hidden-turn-with-the-console-poll-paused) counted 99 to
+  100 a reply.
+- **The poll runs whether or not the screen can be seen.** It cost about as
+  much on screen (2.3 and 2.5) as hidden.
+- **What hiding removes is Textual's screen update.** On screen it took 3.4
+  to 3.5 CPU-seconds: arranging the widget tree 1.4 to 1.8 and rendering the
+  changed regions 1.3 to 1.8. The thread that writes to the terminal used
+  under 0.1. Hidden, that timer was in no sample.
+- **Counting tokens for the rate chip is small:** 0.03 to 0.13 CPU-seconds a
+  reply.
+- **The other threads cost about the same with or without a UI,** but not
+  on the same work. In the headless engine about nine tenths of the provider
+  thread's time (1.4 of 1.6 and 1.6 of 1.8 CPU-seconds) was the guard in
+  `LLM_Calls/recovery_review.py`, which checks storage admission by file
+  stats on every chunk. In the full application the same guard took 0.3 to
+  0.5 (5 runs); why it differs was not looked into. It is a protection, and
+  nothing here says it can go.
+- **So the 6 CPU-seconds are** 4.3 to 5.7 on the UI thread during the reply,
+  about 1 more for the send (1.6 to 2.3 against the headless 0.9 to 1.2),
+  0.3 to 0.6 for the typing, and 0.2 to 0.3 between those stretches, where
+  the hide is.
+
+About the method:
+
+- **py-spy holds the process still while it reads about sixty threads.** In
+  `pyspy-hidden-1` the app's 50 ms beat ran 330 times instead of 400, and
+  two runs logged a stalled event loop. The turn's CPU stayed in the range
+  of the runs with nothing attached, toward its top (9.3 to 10.4 CPU-seconds
+  hidden against 7.6 to 10.7). The figures above are therefore shares scaled
+  to the operating system's CPU time per thread, not timings.
+- **A sampler thread inside the process was tried first and dropped.** With
+  the default 5 ms switch interval it saw half of the UI thread's CPU time,
+  because it only gets the interpreter lock where that thread gives it up.
+  With the interval at 0.2 ms the application used three times the CPU (28.6
+  and 36.9 CPU-seconds for the hidden and the on-screen turn). Those runs
+  were not kept.
+- Two to five runs a column, one Windows machine, a stand-in provider.
+
+## A hidden turn with the Console poll paused
+
+The profile says the Console screen's run poll is most of what a hidden
+application spends on a reply. These runs test that: the same turn, with the
+poll's timer paused while the app is hidden and one tick run at once when the
+app comes back. The pause is the spike's, made from outside
+(`HANDOFF_PAUSE_POLL=1`, see `child_full.py`): it pauses Textual's timer
+object and wraps no product function. Paused runs, runs with the poll
+running and headless runs were alternated. The machine was at 48 to 52% CPU,
+less than for the sections above, and every arm used less CPU than it did
+there, so compare within this section only.
+
+### Times per action
+
+| Action | Poll paused while hidden (5 runs) | Poll running (3 runs) |
+| --- | --- | --- |
+| Shell to app visible after the reply ended hidden | 26 to 64 ms (median 28) | 59, 69, 114 ms |
+| Return key until the reply's last line is on screen | 259 to 384 ms (median 309) | 134, 166, 200 ms |
+| Approval raised while hidden: return key until the card is on screen | 151 ms (1 run) | not run in this batch |
+| Approve key until the provider has the tool result | 159 ms (1 run) | not run in this batch |
+
+### What it costs
+
+CPU-seconds, one figure per run (`paused-try`, `paused-1` to `paused-4`;
+`unpaused-1` to `unpaused-3`; `pfloor-1`, `pfloor-2`):
+
+| | Poll paused while hidden | Poll running | No terminal UI |
+| --- | --- | --- | --- |
+| The 20 s reply, whole process | 1.11, 0.69, 0.61, 0.58, 0.77 | 5.17, 3.73, 4.19 | 0.91, 1.17 |
+| The 20 s reply, UI thread | 0.33, 0.09, 0.16, 0.16, 0.31 | 3.72, 2.80, 2.88 | 0.02, 0.00 |
+| The 20 s reply, all other threads | 0.78, 0.60, 0.45, 0.42, 0.46 | 1.45, 0.93, 1.32 | 0.89, 1.17 |
+| The whole turn; typing and send were on screen | 3.3, 2.7, 1.8, 2.5, 1.7 | 6.6, 5.0, 5.6 | 1.3, 2.1 (nothing typed) |
+| Poll ticks while hidden | 0 in every run | 99, 99, 100 | none |
+
+- **With the poll paused, the hidden reply cost about what the headless
+  engine's does:** 0.58 to 1.11 CPU-seconds against 3.73 to 5.17 with the
+  poll running, and 0.91 and 1.17 with no terminal UI.
+- **More went than the poll's own share.** The UI thread fell from 2.8 to
+  3.7 CPU-seconds to 0.1 to 0.3, and the other threads from 0.9 to 1.5 to
+  0.4 to 0.8. In the one paused run sampled with py-spy (`paused-pyspy-1`,
+  UI thread 0.27) what was left there was other timers (0.08), the spike's
+  own beat (0.06) and smaller items.
+- **The poll ticked 99 to 100 times in a 20 s reply.** The UI thread's
+  difference in this batch, 2.5 to 3.6 CPU-seconds, makes that roughly 25
+  to 36 ms a tick, counting what a tick sets off.
+- **The return costs a little more.** The app was visible sooner, but the
+  reply's last line was on screen 0.26 to 0.38 s after the key against 0.13
+  to 0.20 s: the whole reply is laid out at once.
+- **Nothing was lost in these runs.** Every run saved the whole reply (1,909
+  characters) and exited with code 0. Three runs looked for loss on purpose:
+
+| Run | What happened |
+| --- | --- |
+| `paused-noreturn-1` | The reply ended while hidden and the session was quit from the shell. The app was never shown again and the poll never resumed. The whole reply was saved. |
+| `paused-cycles-1` | The app came and went three times during the reply, then left. No tick in any hidden stretch; back on screen in 28 to 37 ms each time; the whole reply was there at the end. |
+| `paused-approve-1` | The approval was raised while hidden and waited 30 s with no tick; the run did not move on. After the return the card was on screen in 151 ms, the approve key sent the tool result in 159 ms, and the note was written. |
+
+- **The headless figure is not a lower bound for the reply.** The engine's
+  per-chunk guard costs more in the headless child than in the application
+  (see the section above); the cause was not looked into.
+- **This is not a product change.** It pauses one timer on the one Console
+  screen. Not covered: several chats or sub-agents at once (the poll also
+  keeps the tab marks and the Agent rail current for other sessions), a wake
+  delivery or a review publication while hidden, other screens, and anything
+  outside the Textual screen that reads state the poll keeps current.
+- Five paused runs, three with the poll running, two headless; one Windows
+  machine; a stand-in provider.
+
+## A ratatui client drawing the same reply
+
+What a client adds on top of the engine. `shell-rs/src/console.rs` is a
+small ratatui Console view: a session rail, a transcript of plain wrapped
+text, a composer and a status line. It owns the terminal for the whole
+session and starts `child_host.py`, the engine of
+[the floor](#the-same-turn-with-no-terminal-ui) behind a loopback channel: a
+per-launch token, then frames of a 4-byte length and a JSON body, as
+`Canvas/control_protocol.py` frames them. No Textual application runs.
+`client_turn.py` types the same two prompts into the client through the
+pseudo-terminal and measures as `live_turn.py` does.
+
+Client runs alternated with Textual on screen (`tvis-1` to `tvis-4`) and
+headless runs (`cfloor-1` to `cfloor-3`), in two batches at 17 to 29% and 25
+to 44% machine CPU. That is less load than for any section above, and every
+arm used less CPU than it did there, so compare within this section only.
+
+The engine's delta pump scans the turn every 0.5 s in the product. The
+client runs used 0.5 s (`client-05-1` to `-3`), 0.2 s, which is the Textual
+Console's own poll (`client-02-1` to `-5`), and 0.05 s (`client-005-1` to
+`-4`).
+
+### Times per action
+
+| Action | ratatui client (12 runs) | Textual on screen (4 runs) |
+| --- | --- | --- |
+| Launch until the first frame is drawn | 57 to 252 ms (median 66) | 19.4 to 21.3 s, until the shell draws with the app ready behind it |
+| Launch until ready for a turn, new profile | 7.5 to 11.0 s | those 19.4 to 21.3 s, then 0.7 to 1.6 s to show the app |
+| First send: Enter until the request reaches the provider | 1.8 to 2.9 s | 2.1 to 2.6 s |
+| Second send: Enter until the request reaches the provider | 352 to 615 ms (median 397) | 559, 597, 625, 1,621 ms |
+| Provider's first word until it is on screen | 351 to 412 ms at a 0.05 s scan, 434 to 499 at 0.2 s, 309 to 778 at 0.5 s | 405, 497, 541, 569 ms |
+| Provider's last word until the last line is on screen | 77 to 194 ms (median 108) | 413, 422, 449, 629 ms |
+| Host sends a piece of the reply until it is on a drawn frame | mean 1.3 to 2.9 ms; longest 2 to 90 ms (the 6 runs of the second batch) | does not apply |
+
+The headless runs sent in 358, 442 and 512 ms (first send 1.8 to 2.3 s),
+were ready 8.3 to 11.4 s after launch, and reported the turn finished 152
+to 184 ms after the provider's last word. No time per key was taken in the
+client.
+
+### What it costs
+
+CPU-seconds for the 20 s reply, one figure per run. The client's figures
+are grouped by scan interval: 0.5 s / 0.2 s / 0.05 s.
+
+| | First batch (17 to 29% CPU) | Second batch (25 to 44% CPU) |
+| --- | --- | --- |
+| ratatui client: the host process | 0.58 / 0.56, 0.73, 0.59 / 0.66, 0.72 | 0.62, 1.03 / 0.77, 0.75 / 0.95, 0.89 |
+| ratatui client: the client process | 0.00 / 0.05, 0.08, 0.09 / 0.06, 0.06 | 0.03, 0.08 / 0.08, 0.08 / 0.22, 0.08 |
+| ratatui client: both processes | 0.58 / 0.61, 0.81, 0.68 / 0.72, 0.78 | 0.65, 1.11 / 0.85, 0.83 / 1.17, 0.97 |
+| Textual on screen | 4.81, 3.98, 4.25 | 6.91 |
+| No terminal UI | 0.66, 0.50 | 0.86 |
+
+| Cost | ratatui client (12 runs) | Textual on screen (4 runs) | No terminal UI (3 runs) |
+| --- | --- | --- | --- |
+| CPU-seconds, typing the prompt | host 0.00, client 0.00 | 0.12 to 0.30 | nothing typed |
+| CPU-seconds, Enter until the request reaches the provider | host 0.28 to 0.55, client 0.00 to 0.02 | 0.56, 0.58, 0.62, 1.50 | 0.30, 0.36, 0.38 |
+| CPU-seconds for 20 s with no turn | host 0.00 to 0.03, client 0.00 to 0.06 | not run in these batches | 0.00 (a 2 s hold) |
+| Resident memory after the turn | host 222 to 224 MB, client 7.1 to 7.2 MB | 476 to 485 MB | 223 to 224 MB |
+| Bytes written to the terminal, whole session | 20.7 to 28.3 KB | 803 to 861 KB | none |
+| Pieces of the reply (deltas) and frames drawn for it | 40 to 41 and 42 to 43 at 0.5 s; 98 to 100 and 100 to 102 at 0.2 s; 153 to 164 and 156 to 168 at 0.05 s | not counted | 40 deltas |
+
+Windows counts a process's CPU time in steps of 1/64 s, so 0.00 means under
+0.02.
+
+- **The client's own process used 0.00 to 0.22 CPU-seconds for the 20 s
+  reply** (median 0.08; eleven of the twelve runs used 0.09 or less). Its
+  draws for the reply took 26 to 351 ms of wall time in all.
+- **The host with a client attached cost about what the headless engine
+  costs:** 0.56 to 0.73 against 0.50 and 0.66 in the first batch, 0.62 to
+  1.03 against 0.86 in the second. The host sent 54 to 184 frames and 12 to
+  38 KB in a session.
+- **Client and host together used 0.58 to 0.81 CPU-seconds against 3.98 to
+  4.81 for Textual on screen in the first batch, and 0.65 to 1.17 against
+  6.91 in the second.**
+- **A faster scan did not stand out in the CPU figures.** Both processes
+  together: 0.58 to 1.11 at 0.5 s, 0.61 to 0.85 at 0.2 s, 0.72 to 1.17 at
+  0.05 s.
+- **The last line was on screen sooner:** 77 to 194 ms after the provider's
+  last word against 413 to 629 ms.
+- **The first word was not, and the client is not why.** In the six runs
+  that timed it, the host sent the reply's first words 307 to 770 ms after
+  the provider sent them (347 and 348 ms at a 0.05 s scan), and the client
+  had them on a drawn frame 0.8 to 1.8 ms later. In five of the six the
+  host first sent the single character `w`, 220 to 265 ms after the
+  provider's first word, and the words came with a later scan.
+  [The next section](#where-the-first-word-waits) follows the words through
+  the host.
+- **The words arrived in groups, and that was the stand-in.** At a 0.05 s
+  scan the host sent 153 to 164 pieces for 400 words in 20 s, about 8 a
+  second, while the stand-in wrote 20 words a second. The next section
+  shows why, and that the engine does not do this.
+- **Some single draws were slow.** A draw took 0.55 to 2.1 ms on average,
+  but four of the twelve runs had one of 16 ms or more during the reply,
+  the longest 87 ms. A draw here includes the write to the pseudo-terminal;
+  which part was slow was not looked into. The client draws at most once in
+  16 ms.
+- **Nothing was lost in these runs.** Every run had the reply's last word
+  and last line on screen, saved the whole reply (1,909 characters), and
+  ended with both processes at exit code 0 and no host process left. None
+  of the host's own output (about 105 KB of log lines a run, sent to a
+  file) reached the screen.
+- **This client is not a Console view.** It shows plain text: no Markdown,
+  no tool or approval cards, no session list, no scrolling, one session. It
+  wraps the whole transcript again for every frame, so its cost grows with
+  the transcript, and nothing longer than the 1,909-character reply was
+  drawn. A real Console view will cost more; how much was not measured.
+- **The messages are the spike's own:** the engine's mobile events, a send
+  command and a receipt. ADR-244's `console_remote_*` projection and the
+  checks of the Canvas envelope were not used, and the host is in the mobile
+  posture described under the floor (no `ask_user`, no project
+  instructions).
+- Twelve client runs, four Textual, three headless; one Windows machine; a
+  stand-in provider. `client-try`, the first check, ran alone before the
+  batches and is not counted (host 1.06, client 0.11).
+
+## Where the first word waits
+
+The client runs put the first word on screen 0.3 to 0.8 s after the provider
+sent it, nearly all of it before the host passed the words on. These runs
+follow each word through the host. `child_host.py --trace` notes when the
+HTTP library hands over a line of the reply, when the tool-call fence gate
+(`Agents/agent_stream.py`) takes that text and when it releases it, and when
+the host sends it to the client. `stub_provider.py --log-chunks` notes when
+each word was written. The trace wraps two library methods and the gate's
+`feed` and changes nothing they return. It adds work to every chunk, so its
+runs give times, not costs.
+
+Fourteen client runs (ten traced, one of which failed) and eight Textual
+runs. Other sessions' test runs had the machine at 27 to 100% CPU; each
+figure below that depends on it says so.
+
+### Times per stage
+
+Milliseconds a word spent between one stage and the next, for the 400-word
+reply at 20 words a second. "Chunked" is the stand-in streaming with chunked
+transfer encoding (`--chunked`); the other column is the stand-in as every
+earlier run used it.
+
+| Stage | Chunked stand-in (5 runs) | Stand-in as before (4 runs) |
+| --- | --- | --- |
+| Provider writes the word until the HTTP library hands its line over | mean 0.0 to 0.4 | mean 102 to 111, mostly two or three words at a time |
+| HTTP line until the fence gate takes it | mean 0.3 to 1.4 | mean 1.1 to 2.0 |
+| Held by the fence gate: the first word | 195 to 202 | 230 to 252 |
+| Held by the fence gate: every word | mean 115 to 118, median 102 to 104 | mean 115 to 117, median 139 to 148 |
+| Gate releases it until the host sends it | mean 32 and 34 at a 0.05 s scan; 108 at 0.2 s; 252 and 259 at 0.5 s | mean 34 to 51 at 0.05 s |
+| Host sends the first words until they are on a drawn frame | 1.4 to 2.6 | 1.2 to 1.9; 263 in `tp-2` (below) |
+| All of it, provider to host | mean 151 and 154 at 0.05 s; 226 at 0.2 s; 369 and 374 at 0.5 s | mean 254 to 270 at 0.05 s |
+
+### Times per action
+
+| Provider's first word until it is on screen | Chunked stand-in | Stand-in as before |
+| --- | --- | --- |
+| ratatui client, 0.05 s scan | 229, 248, 262, 278 ms | 332, 347, 354, 383, 385 ms; 553 in `tp-2` |
+| ratatui client, 0.2 s scan | 374 ms | 434 to 499 ms (the section above) |
+| ratatui client, 0.5 s scan | 291, 555 ms | 309 to 778 ms (the section above) |
+| Textual on screen, machine under 50% CPU | 350 ms (1 run) | 405 to 569 ms (the section above) |
+| Textual on screen, machine at 79 to 100% CPU | 500, 801, 902 ms | 567, 634, 679, 737 ms |
+
+### What the trace shows
+
+- **The fence gate is the engine's hold.** The gate keeps a tool-call tag
+  out of the live transcript until the whole response can be checked. To do
+  that it holds back the last 11 characters it has received, whatever they
+  are (one fewer than the length of the tag's opening), and any white space
+  after them. So nothing of a reply is shown until its 12th character has
+  arrived, and from then on the transcript is 11 characters behind until
+  the stream ends. At 20 words a second the first word waited 195 to 202 ms
+  and a word about 0.1 s. The warm-up turn, which offers no tools, was held
+  the same way (171 to 199 ms for its first word), and the gate sits below
+  any UI, so Textual pays it too.
+- **The scan is the next wait.** Whatever shows the reply reads the store on
+  a timer, and a word waits about half the interval: 252 and 259 ms at the
+  mobile pump's 0.5 s, 108 ms at 0.2 s (the Textual Console's own
+  interval), 32 and 34 ms at 0.05 s.
+- **The rest is small:** 1 to 2 ms from the HTTP line to the gate, and 1 to
+  3 ms from the host to a drawn frame when the machine had CPU to spare.
+- **The stand-in, not the engine, grouped the words in every earlier run.**
+  Its streamed reply had no chunked encoding and ended by closing the
+  connection. A turn that offers native tools is read with `requests`
+  (`iter_lines`, 512 bytes at a time), and on such a body that read waits
+  for 512 bytes. The stand-in's events are 191 bytes, so words arrived
+  mostly two or three at a time, 102 to 111 ms late on average.
+  `TCP_NODELAY` on the stand-in changed nothing (one run). With chunked
+  encoding the delay was under 1 ms and the host sent 322 to 330 pieces of
+  the reply at a 0.05 s scan instead of 147 to 173. The warm-up turn offers
+  no tools and is read with `httpx`: 0.4 to 2.5 ms with either stand-in.
+- **So the first-word figures above this section are about 0.1 s too
+  high, in every arm alike.** Comparisons between arms stand. The claim in
+  an earlier version of the section above, that the engine hands text over
+  about 8 times a second, was wrong: that was the stand-in.
+- **A real llama.cpp server was not run.** Whether it sends its stream
+  chunked was not checked here, so the 512-byte wait is shown for this
+  stand-in only.
+- **This is not a recommendation to drop the gate.** It keeps a partial
+  tool-call tag out of the transcript. Holding back only text that can be
+  the start of the tag would keep that and release other text at once.
+  That is a product change outside this spike; it was not built or tested.
+- **Under heavy load the client's draws slowed.** With the machine at 27 to
+  56% CPU a draw took 0.6 to 1.1 ms on average (3 runs). At 68 to 91% it
+  took 1.4 to 28 ms in nine runs and 219 ms in `tp-2`, and `tc-2` failed:
+  its draws took up to 1.7 s and the driver's 10 s wait for the typed
+  prompt ran out. A draw includes the write to the pseudo-terminal, and the
+  harness that reads it was short of CPU too; which part stalled was not
+  looked into. Textual in the same batch took 31 to 89 s to start and 0.7
+  to 3.9 s to show the last line.
+- The Textual runs at 79 to 100% CPU say nothing about chunking: the load
+  moved them more than the stand-in did.
+
+## How PR 3345's projection delivers reply text
+
+ADR-385 rule 4 gives the terminal client ADR-244's projection for the
+Console. That code is in PR #3345 and not on this branch. It was read at
+head `93ef7f783b` on 2026-12-11, when the PR was open and in conflict with
+`dev`. None of it was run, so this section has no times of its own.
+
+- **A 0.5 s timer in the application's process finds the change.**
+  `ServedRelayPublisher._poll_projection`
+  (`Web_Server/served_relay_publisher.py`) sleeps 0.5 s, then calls
+  `ConsoleRemoteProjection.poll_changes`. That reads a set of revision
+  values for every session in the store, among them the message count and
+  the streamed length of the last message, hashes them, and publishes a
+  `console.changed` event when the hash has moved. The task runs on the
+  application's event loop from the moment the control channel connects,
+  with or without a phone attached.
+- **The event carries no text, on purpose.** The publisher's own
+  description is "body-free invalidations". Every subscriber receives every
+  event, and a chat is named and checked only when a snapshot is requested. From the
+  publisher on the event is pushed, with no further timer: over the
+  loopback control channel to the server, into a 64-frame buffer, and out
+  on the phone's WebSocket.
+- **The text is fetched.** On an event the phone's page
+  (`static/mobile/app.js`) runs `refresh`, one at a time; an event that
+  arrives during a refresh queues one more. A refresh requests
+  `GET /console/snapshot` at least twice, for the chat list and for the open
+  chat, and each is a request to the application's process. The open chat's
+  snapshot carries its message rows, up to 100 rows or 64 KiB a page, and
+  `latest_message`: the last 2,000 characters or 8 KiB of the reply being
+  written, with its offset. If the state moves between two pages of one
+  snapshot, the phone's page drops it and tries again 1 s later.
+- **There are no deltas.** The delta pump this spike's host used
+  (`MobileChatService._pump`) is not in that PR. `mobile_service.py` is 634
+  lines there against 2,454 here, it builds no engine, and the old send
+  endpoint answers 409.
+
+What follows for the terminal client:
+
+- **As written, that projection would show reply text later than Textual
+  does today.** A word would wait for the 0.5 s timer, 252 and 259 ms on
+  average at that interval ([the trace](#where-the-first-word-waits)), and
+  then for a fetch that was not timed. The Textual Console's own poll is
+  0.2 s.
+- **The text could arrive without a timer and still stay out of events.**
+  Send the event when text is appended, not on the timer, and let the
+  client fetch the tail of the reply through a read that checks its target.
+  A text event scoped to a checked target is the other way. Either is an
+  addition to ADR-244's projection, for the phone as well. Neither was
+  built or measured. The owner chose the first on 2026-12-11 (ADR-385 Q6,
+  rules 4 and 8).
+- **On that PR the engine is built only from the application object.**
+  `ConsoleRuntime` is constructed in two places and both take the app. The
+  spike's headless host and its ratatui client ran on the engine entry
+  point that PR removes, so their figures are for the engine, not for a
+  host that exists once the PR lands.
+
+## Not tested
+
+- PR 3345's code. It was read, not run: the time from its event to the
+  fetched text, and what its 0.5 s poll costs on the application's event
+  loop, are not measured.
+- A real provider's stream: whether it is chunked, and its token sizes
+  against the fence gate's 11 characters. A fence gate that holds back
+  less.
+- A ratatui Console view with Markdown, tool and approval cards, several
+  sessions or a long transcript: the client measured here has none of them.
+  Time per key in it.
+- A product version of the poll pause, and the cases the paused runs left
+  out (listed in that section).
+- A real provider, more than one tool call in a turn, several chats or agents
+  at once, voice, and a hide longer than 30 s during a turn.
+- A finite approval timeout. The default (`[mcp] approval_timeout_seconds = 0`)
+  waits for ever, and the runs used it. The User Guide says a finite timeout
+  counts only while its card can be answered; whether a hidden app counts as
+  that was not run.
+- A user who is on another Textual screen than Console when leaving for the
+  shell.
+- Linux and macOS. `shell-rs` reads console modes through `kernel32` for its log.
+- Mouse. The pseudo-terminal on this Windows build delivered typed mouse
+  reports as key presses, so the `mouse_while_*` fields say nothing about real
+  mouse routing.
+- A hand-driven terminal window, so nothing here speaks to flicker.
+- Killing either process in the middle of a switch.
+
+## Files
+
+| File | Role |
+| --- | --- |
+| `shell-rs/` | The ratatui shell (binary `shell-rs`). Spawns the child on the same console; loopback control channel with a per-launch token. Windows only. |
+| `shell-rs/src/console.rs` | A small ratatui Console view (binary `console`). Owns the terminal, starts `child_host.py` and draws what it streams. |
+| `shell_stub.py` | Python stand-in for the shell, written before Rust was installed. Same protocol and log format. |
+| `handoff_child.py` | The Textual side: suspend, hold, resume, guards, counters. A mixin. |
+| `child_min.py` | Minimal Textual app using the mixin. |
+| `child_prod.py` | Production `TextualAppGuards`, full app CSS and `LogsScreen` in a private profile, isolated as `qa/windows-terminal-resize-2026-10-28/native_probe.py` is. |
+| `private_profile.py` | Puts a child in a private profile and saves the few settings the runs need. Refuses to go on if any profile path resolves outside that profile. |
+| `child_full.py` | The real application in a private profile, with the mixin added. Counts the Console poll's ticks; with `HANDOFF_PAUSE_POLL=1` it pauses that poll while hidden. |
+| `child_headless.py` | The app's own Console engine (`MobileChatService`) in a private profile, with no Textual application. Takes `send` and `quit` on stdin. |
+| `floor_turn.py` | Drives `child_headless.py` through the same two turns and measures them. No pseudo-terminal. |
+| `child_host.py` | The same engine behind the ratatui client's loopback channel, in a private profile. `--trace` times the reply's text at each stage inside it. |
+| `client_turn.py` | Drives the ratatui client through the same two turns and measures both processes. |
+| `profile_window.py` | CPU per thread for a stretch of a run, and py-spy for the stacks. Used by `live_turn.py` and `floor_turn.py`. |
+| `stack_summary.py` | Turns a profiled run into CPU-seconds per kind of work. Wrote `results/profile-*.json`. |
+| `stub_provider.py` | Loopback stand-in for a llama.cpp server: a paced streamed reply, or one tool call. Logs every request. `--chunked` streams with chunked transfer encoding; the runs before the trace did not use it. |
+| `live_turn.py` | Drives `child_full.py` through a streamed turn or an approval, on top of `harness_conpty.py`. |
+| `collect_live.py` | Copies a live run's summary into `results/` without local paths. |
+| `harness_conpty.py` | Drives everything under a Windows pseudo-terminal and measures. |
+| `summarize.py` | Prints one result file compactly. |
+| `results/*.json` | One summary per run; the full-application runs are `live-*.json`. Local paths are replaced. Raw per-run logs and screens were not kept. |
+
+## Run it
+
+Build the shell (Rust stable, MSVC):
+
+```powershell
+cargo build --release --manifest-path qa\ratatui-terminal-handoff-2026-12-11\shell-rs\Cargo.toml
+```
+
+By hand, in a real terminal from the repository root (`l` shows Textual,
+`ctrl+b` returns, `q` quits):
+
+```powershell
+qa\ratatui-terminal-handoff-2026-12-11\shell-rs\target\release\shell-rs.exe qa\ratatui-terminal-handoff-2026-12-11\manual-shell.jsonl -- .venv\Scripts\python.exe qa\ratatui-terminal-handoff-2026-12-11\child_min.py
+```
+
+The harness needs an interpreter with `pywinpty` and `pyte`, kept apart from
+the project environment:
+
+```powershell
+uv venv C:\path\to\hvenv --python C:\Python312\python.exe
+```
+
+```powershell
+$env:VIRTUAL_ENV="C:\path\to\hvenv"; uv pip install pywinpty pyte==0.8.2
+```
+
+```powershell
+C:\path\to\hvenv\Scripts\python.exe qa\ratatui-terminal-handoff-2026-12-11\harness_conpty.py --python .venv\Scripts\python.exe --shell-exe qa\ratatui-terminal-handoff-2026-12-11\shell-rs\target\release\shell-rs.exe --out C:\path\to\runs --label try1 --scenario main --guard both
+```
+
+- Leave out `--shell-exe` to use the Python stand-in.
+- `--scenario freeze --guard none` reproduces the freeze.
+- For `child_prod.py` add `--child prod-parts --child-args "<abs path>\child_prod.py|--profile|<private profile dir>" --real-marker "Application logs" --boot-timeout 180`.
+  The profile directory must sit under an owned private parent, not `%TEMP%`.
+  Delete it afterwards.
+
+The full application needs the project environment of this checkout (an
+editable install of another checkout would run that checkout's code in the
+app's worker processes), and `psutil` beside `pywinpty` and `pyte`:
+
+```powershell
+C:\path\to\hvenv\Scripts\python.exe qa\ratatui-terminal-handoff-2026-12-11\live_turn.py --python .venv\Scripts\python.exe --shell-exe qa\ratatui-terminal-handoff-2026-12-11\shell-rs\target\release\shell-rs.exe --profile C:\path\to\private\profile --out C:\path\to\runs --label stream-1 --scenario stream
+```
+
+- `--scenario visible` is the control; `--scenario stream --max-cycles 0` hides
+  the app for the whole reply; `--scenario idle` runs no turn.
+- The approval run: `--scenario approval --tool-name create_note --tool-args "{\"title\":\"handoff spike\",\"content\":\"written after approval\"}" --set tools:create_note_enabled=true --tool-delay 6 --hide-first --approve`.
+- Add `--set console:exchange_capture=false` for the capture-off run.
+- Add `--env HANDOFF_PAUSE_POLL=1` to pause the Console poll while the app is
+  hidden, and `--no-return` to quit from the shell without showing the app
+  again.
+- Use a new profile directory for each run, and delete it afterwards. Nothing
+  leaves the machine: the provider stand-in listens on 127.0.0.1 only.
+
+The floor needs only `psutil` in the harness interpreter. `--phases` on
+either driver adds CPU per stretch and thread; `--py-spy <path to py-spy.exe>`
+also samples stacks during the reply (`uv pip install py-spy` in the harness
+environment), and `stack_summary.py <run folder>` reads the result:
+
+```powershell
+C:\path\to\hvenv\Scripts\python.exe qa\ratatui-terminal-handoff-2026-12-11\floor_turn.py --python .venv\Scripts\python.exe --profile C:\path\to\private\profile --out C:\path\to\runs --label floor-1
+```
+
+The ratatui client is the `console` binary of the same build.
+`--delta-interval` sets how often the host scans the turn (0.5 s without
+it); `--trace` adds the times per stage, and `--provider-chunked` makes the
+stand-in stream with chunked transfer encoding (`live_turn.py` takes that
+one too). Ctrl+Q quits the client by hand:
+
+```powershell
+C:\path\to\hvenv\Scripts\python.exe qa\ratatui-terminal-handoff-2026-12-11\client_turn.py --python .venv\Scripts\python.exe --client-exe qa\ratatui-terminal-handoff-2026-12-11\shell-rs\target\release\console.exe --profile C:\path\to\private\profile --out C:\path\to\runs --label client-1 --delta-interval 0.2
+```

@@ -1,0 +1,248 @@
+{
+  "label": "unpaused-2",
+  "scenario": "stream",
+  "guard": "both",
+  "quit_mode": "resume",
+  "child": "full-app",
+  "boot_to_shell_ms": 29860.2,
+  "hello": {
+    "boot_ms": 29780.6923,
+    "guard": "both",
+    "quit_mode": "resume",
+    "textual": "8.2.8",
+    "driver": "WindowsResizeDriver/WindowsDriver",
+    "app": "HandoffTldwCli",
+    "pid": 52596
+  },
+  "shell": "ratatui",
+  "console_modes": {
+    "orig_in": 503,
+    "orig_out": 7,
+    "raw_in": 152,
+    "raw_out": 7
+  },
+  "machine_cpu_percent_at_boot": 49.2,
+  "first_show": {
+    "internal_ms": 1975.8646,
+    "resume_ms": 757.4498,
+    "observed_ms": 1349.7,
+    "size": [
+      120,
+      40
+    ]
+  },
+  "warmup_send": {
+    "enter_to_request_ms": 2680.8,
+    "stream": true,
+    "tools": [],
+    "messages": 2
+  },
+  "warmup_done_to_last_line_ms": 1546.0,
+  "send": {
+    "enter_to_request_ms": 1010.1,
+    "stream": true,
+    "tools": [
+      "calculator",
+      "get_current_datetime",
+      "ask_user"
+    ],
+    "messages": 4
+  },
+  "hidden_until_stream_end": {
+    "records": 80,
+    "seconds": 19.85,
+    "ticks": 395,
+    "poll_ticks": 99,
+    "max_report_gap_ms": 352.8,
+    "writes_held_back": 0,
+    "after_refresh_callbacks": 395,
+    "rss_mb": 478.8
+  },
+  "profile": {
+    "type": {
+      "phase": "type",
+      "seconds": 0.69,
+      "cpu_seconds": 0.31,
+      "threads": {
+        "15892": 0.188,
+        "23132": 0.062,
+        "46484": 0.047,
+        "27232": 0.016
+      }
+    },
+    "send": {
+      "phase": "send",
+      "seconds": 1.04,
+      "cpu_seconds": 0.89,
+      "threads": {
+        "15892": 0.438,
+        "27232": 0.188,
+        "23132": 0.188,
+        "6876": 0.031,
+        "25752": 0.031,
+        "51692": 0.016
+      }
+    },
+    "stream": {
+      "phase": "stream",
+      "seconds": 20.2,
+      "cpu_seconds": 3.73,
+      "threads": {
+        "15892": 2.797,
+        "25752": 0.203,
+        "46484": 0.141,
+        "31236": 0.141,
+        "23132": 0.109,
+        "6876": 0.094,
+        "51692": 0.062,
+        "32928": 0.047,
+        "59340": 0.031,
+        "6552": 0.031,
+        "41456": 0.031,
+        "27232": 0.016,
+        "3388": 0.016,
+        "16544": 0.016,
+        "13368": 0.016,
+        "19948": 0.016,
+        "27636": 0.016
+      }
+    }
+  },
+  "main_thread": 15892,
+  "stream": {
+    "provider_seconds": 20.42,
+    "words": 400,
+    "app_cpu_seconds": 4.97,
+    "machine_cpu_percent": 51.4,
+    "app_window": {
+      "records": 81,
+      "seconds": 20.11,
+      "ticks": 400,
+      "poll_ticks": 101,
+      "max_report_gap_ms": 352.8,
+      "writes_held_back": 0,
+      "after_refresh_callbacks": 400,
+      "rss_mb": 478.8
+    }
+  },
+  "cycles": [
+    {
+      "hide": {
+        "internal_ms": 112.439,
+        "suspend_ms": 106.9063,
+        "observed_ms": 128.7368
+      }
+    }
+  ],
+  "hidden_when_stream_ended": true,
+  "handoffs_during_stream": {
+    "to_shell_ms": {
+      "n": 1,
+      "median_ms": 128.7,
+      "p95_ms": 128.7,
+      "max_ms": 128.7,
+      "min_ms": 128.7
+    },
+    "to_app_ms": null
+  },
+  "hidden_after_stream_end": {
+    "records": 12,
+    "seconds": 2.89,
+    "ticks": 55,
+    "poll_ticks": 0,
+    "max_report_gap_ms": 400.0,
+    "writes_held_back": 0,
+    "after_refresh_callbacks": 55,
+    "rss_mb": 479.7
+  },
+  "show_after_stream_end": {
+    "internal_ms": 51.5242,
+    "resume_ms": 51.0596,
+    "observed_ms": 58.8,
+    "size": [
+      120,
+      40
+    ]
+  },
+  "return_to_last_line_ms": 133.7,
+  "final_screen": {
+    "last_word": true,
+    "last_line": true,
+    "still_says_streaming": false
+  },
+  "poll": [
+    {
+      "kind": "poll",
+      "at": "hidden",
+      "pause": false,
+      "poll_ticks": 0,
+      "paused": 0,
+      "resumed": 0,
+      "catch_up": 0,
+      "t": 1797046897994469300
+    },
+    {
+      "kind": "poll",
+      "at": "showing",
+      "pause": false,
+      "poll_ticks": 0,
+      "paused": 0,
+      "resumed": 0,
+      "catch_up": 0,
+      "t": 1797046900289183700
+    },
+    {
+      "kind": "poll",
+      "at": "hidden",
+      "pause": false,
+      "poll_ticks": 17,
+      "paused": 0,
+      "resumed": 0,
+      "catch_up": 0,
+      "t": 1797046917782953700
+    },
+    {
+      "kind": "poll",
+      "at": "showing",
+      "pause": false,
+      "poll_ticks": 119,
+      "paused": 0,
+      "resumed": 0,
+      "catch_up": 0,
+      "t": 1797046941165761700
+    }
+  ],
+  "hide_before_quit": {
+    "internal_ms": 123.0476,
+    "suspend_ms": 111.1214,
+    "observed_ms": 129.8445
+  },
+  "exit": {
+    "shell_alive_after": false,
+    "shell_exit_status": 0,
+    "shell_code_logged": 0,
+    "child_code": 0,
+    "modes_after_child_exit": [
+      152,
+      7
+    ],
+    "final_modes": [
+      503,
+      7
+    ],
+    "final_modes_equal_original": true,
+    "child_exit_logged": true,
+    "child_process_left_running": false
+  },
+  "saved": {
+    "messages": 4,
+    "replies_with_last_line": 2,
+    "longest_reply_chars": 1909,
+    "reply_has_needle": true,
+    "notes": []
+  },
+  "bytes_out": 304166,
+  "pyte_feed_errors": 0,
+  "shell_ticks_stopped_records": 1,
+  "shell_max_tick_gap_ms": 2574.7613
+}

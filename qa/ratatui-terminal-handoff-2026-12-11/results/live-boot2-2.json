@@ -1,0 +1,66 @@
+{
+  "label": "boot2-2",
+  "scenario": "look",
+  "guard": "both",
+  "quit_mode": "resume",
+  "child": "full-app",
+  "boot_to_shell_ms": 28582.0,
+  "hello": {
+    "boot_ms": 28415.3795,
+    "guard": "both",
+    "quit_mode": "resume",
+    "textual": "8.2.8",
+    "driver": "WindowsResizeDriver/WindowsDriver",
+    "app": "HandoffTldwCli",
+    "pid": 49684
+  },
+  "shell": "ratatui",
+  "console_modes": {
+    "orig_in": 503,
+    "orig_out": 7,
+    "raw_in": 152,
+    "raw_out": 7
+  },
+  "show": {
+    "internal_ms": 3437.0912,
+    "resume_ms": 3276.1863,
+    "observed_ms": 3862.5,
+    "size": [
+      120,
+      40
+    ]
+  },
+  "send": {
+    "enter_to_request_ms": 5435.3,
+    "stream": true,
+    "tools": [],
+    "messages": 2
+  },
+  "sentinel_on_screen": true,
+  "hide": {
+    "internal_ms": 114.4356,
+    "suspend_ms": 112.0024,
+    "observed_ms": 125.8598
+  },
+  "exit": {
+    "shell_alive_after": false,
+    "shell_exit_status": 0,
+    "shell_code_logged": 0,
+    "child_code": 0,
+    "modes_after_child_exit": [
+      152,
+      7
+    ],
+    "final_modes": [
+      503,
+      7
+    ],
+    "final_modes_equal_original": true,
+    "child_exit_logged": true,
+    "child_process_left_running": false
+  },
+  "bytes_out": 164468,
+  "pyte_feed_errors": 0,
+  "shell_ticks_stopped_records": 2,
+  "shell_max_tick_gap_ms": 3240.7882
+}

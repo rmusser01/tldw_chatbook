@@ -1,0 +1,53 @@
+{
+ "label": "rs-quitleg",
+ "scenario": "quitleg",
+ "guard": "both",
+ "quit_mode": "resume",
+ "child": "minimal",
+ "argv": [
+  "<scratch>/target/release/shell-rs.exe",
+  "<scratch>/runs/rs-quitleg/shell.jsonl",
+  "--",
+  "<repo>/.venv/Scripts/python.exe",
+  "-u",
+  "<spike>/child_min.py"
+ ],
+ "boot_to_shell_ms": 832.4,
+ "hello": {
+  "boot_ms": 669.198,
+  "guard": "both",
+  "quit_mode": "resume",
+  "textual": "8.2.8",
+  "driver": "WindowsDriver/Driver",
+  "app": "LegacyApp",
+  "pid": 46156
+ },
+ "shell": "ratatui",
+ "console_modes": {
+  "orig_in": 503,
+  "orig_out": 7,
+  "raw_in": 152,
+  "raw_out": 7
+ },
+ "exit": {
+  "shell_alive_after": false,
+  "shell_exit_status": 0,
+  "shell_code_logged": 0,
+  "child_code": 0,
+  "modes_after_child_exit": [
+   503,
+   7
+  ],
+  "final_modes": [
+   503,
+   7
+  ],
+  "final_modes_equal_original": true,
+  "child_exit_logged": true,
+  "child_process_left_running": false
+ },
+ "bytes_out": 134196,
+ "pyte_feed_errors": 0,
+ "shell_ticks_stopped_records": 0,
+ "shell_max_tick_gap_ms": 253.64179999999996
+}

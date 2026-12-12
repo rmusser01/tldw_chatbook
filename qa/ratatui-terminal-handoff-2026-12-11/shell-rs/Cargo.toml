@@ -1,0 +1,19 @@
+[package]
+name = "shell-rs"
+version = "0.0.0"
+edition = "2021"
+publish = false
+description = "ratatui shell for the terminal-handoff spike"
+
+[dependencies]
+ratatui = "0.30"
+serde_json = "1"
+
+[[bin]]
+name = "shell-rs"
+path = "src/main.rs"
+
+# A minimal Console view: owns the terminal and draws what a Python host streams.
+[[bin]]
+name = "console"
+path = "src/console.rs"

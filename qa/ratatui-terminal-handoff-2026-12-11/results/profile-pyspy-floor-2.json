@@ -1,0 +1,225 @@
+{
+ "label": "pyspy-floor-2",
+ "scenario": "headless",
+ "phases": {
+  "stream": {
+   "seconds": 20.26,
+   "cpu_seconds": 1.81,
+   "stacks": {
+    "mode": "idle",
+    "seconds": 18,
+    "rate": 100
+   },
+   "threads": [
+    {
+     "name": "asyncio_0",
+     "cpu_seconds": 1.578,
+     "samples": 1799,
+     "busy_samples": 182,
+     "groups": [
+      [
+       1.44,
+       "provider stream check (storage admission)"
+      ],
+      [
+       0.14,
+       "provider stream, the rest"
+      ]
+     ],
+     "own_by_package": [
+      [
+       0.98,
+       "python standard library"
+      ],
+      [
+       0.28,
+       "tldw_chatbook/Utils"
+      ],
+      [
+       0.2,
+       "tldw_chatbook/Backup_Recovery"
+      ],
+      [
+       0.09,
+       "tldw_chatbook/Chat"
+      ],
+      [
+       0.03,
+       "tldw_chatbook/LLM_Calls"
+      ]
+     ],
+     "started_by": [
+      [
+       1.58,
+       "tldw_chatbook/Chat/console_provider_gateway.py:ConsoleProviderGateway._stream_generic_chat.<locals>.worker"
+      ]
+     ],
+     "own": [
+      [
+       0.5,
+       "<frozen ntpath>:realpath"
+      ],
+      [
+       0.14,
+       "tldw_chatbook/Utils/windows_files.py:_Native.open_handle"
+      ],
+      [
+       0.09,
+       "pathlib.py:Path.stat"
+      ],
+      [
+       0.09,
+       "pathlib.py:PurePath.__fspath__"
+      ],
+      [
+       0.06,
+       "tldw_chatbook/Utils/windows_files.py:_parent"
+      ],
+      [
+       0.04,
+       "tldw_chatbook/Backup_Recovery/generation_witnesses.py:_witness_metadata_current"
+      ],
+      [
+       0.04,
+       "http/client.py:HTTPResponse.read"
+      ],
+      [
+       0.03,
+       "pathlib.py:PurePath._parse_path"
+      ],
+      [
+       0.03,
+       "asyncio/proactor_events.py:BaseProactorEventLoop._write_to_self"
+      ],
+      [
+       0.03,
+       "pathlib.py:PurePath.__init__"
+      ],
+      [
+       0.03,
+       "tldw_chatbook/Utils/windows_files.py:_Native.info"
+      ],
+      [
+       0.03,
+       "tldw_chatbook/Chat/console_provider_gateway.py:_decode_stream_item"
+      ]
+     ],
+     "inclusive": [
+      [
+       1.58,
+       "tldw_chatbook/Chat/console_provider_gateway.py:ConsoleProviderGateway._stream_generic_chat.<locals>.consume_provider"
+      ],
+      [
+       1.58,
+       "threading.py:Thread.run"
+      ],
+      [
+       1.58,
+       "concurrent/futures/thread.py:_worker"
+      ],
+      [
+       1.58,
+       "threading.py:Thread._bootstrap"
+      ],
+      [
+       1.58,
+       "concurrent/futures/thread.py:_WorkItem.run"
+      ],
+      [
+       1.58,
+       "threading.py:Thread._bootstrap_inner"
+      ],
+      [
+       1.58,
+       "tldw_chatbook/Chat/console_provider_gateway.py:ConsoleProviderGateway._stream_generic_chat.<locals>.worker"
+      ],
+      [
+       1.51,
+       "tldw_chatbook/Chat/console_provider_gateway.py:ConsoleProviderGateway.normalize_provider_response"
+      ],
+      [
+       1.5,
+       "tldw_chatbook/Chat/console_provider_gateway.py:_tee_tool_calls.<locals>._ToolCallTee.__next__"
+      ],
+      [
+       1.44,
+       "tldw_chatbook/LLM_Calls/recovery_review.py:_OpenAIStream.__next__"
+      ],
+      [
+       1.34,
+       "tldw_chatbook/LLM_Calls/recovery_review.py:_using"
+      ],
+      [
+       1.34,
+       "tldw_chatbook/LLM_Calls/recovery_review.py:_Operation.check"
+      ],
+      [
+       1.34,
+       "contextlib.py:_GeneratorContextManager.__enter__"
+      ],
+      [
+       1.32,
+       "tldw_chatbook/Backup_Recovery/generation_witnesses.py:_witnesses"
+      ],
+      [
+       1.32,
+       "tldw_chatbook/LLM_Calls/recovery_review.py:_history"
+      ],
+      [
+       0.88,
+       "tldw_chatbook/Backup_Recovery/storage_admission.py:StorageLease.execution_context"
+      ],
+      [
+       0.81,
+       "tldw_chatbook/Backup_Recovery/storage_admission.py:_execution_selection_for"
+      ],
+      [
+       0.75,
+       "tldw_chatbook/Backup_Recovery/storage_admission.py:_resolved"
+      ],
+      [
+       0.75,
+       "pathlib.py:Path.resolve"
+      ],
+      [
+       0.55,
+       "<frozen ntpath>:realpath"
+      ],
+      [
+       0.32,
+       "tldw_chatbook/Backup_Recovery/storage_admission.py:_current_stamps"
+      ],
+      [
+       0.32,
+       "tldw_chatbook/Backup_Recovery/storage_admission.py:_derived_before"
+      ],
+      [
+       0.3,
+       "tldw_chatbook/Backup_Recovery/storage_admission.py:_observed_stat"
+      ],
+      [
+       0.29,
+       "tldw_chatbook/Utils/windows_files.py:WindowsOS._walk_stat"
+      ]
+     ]
+    },
+    {
+     "name": "console-agent-loop",
+     "cpu_seconds": 0.141
+    },
+    {
+     "name": "MainThread",
+     "cpu_seconds": 0.078
+    },
+    {
+     "name": "asyncio_1",
+     "cpu_seconds": 0.047
+    },
+    {
+     "name": "ui-stall-persist",
+     "cpu_seconds": 0.016
+    }
+   ]
+  }
+ }
+}

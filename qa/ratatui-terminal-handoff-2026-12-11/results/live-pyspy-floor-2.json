@@ -1,0 +1,90 @@
+{
+  "label": "pyspy-floor-2",
+  "scenario": "headless",
+  "child": "headless-engine",
+  "launch_to_ready_ms": 20466.6,
+  "ready": {
+    "modules": 1458,
+    "textual_modules": 136,
+    "textual_app_loaded": true
+  },
+  "machine_cpu_percent_at_boot": 60.7,
+  "warmup": {
+    "send_to_request_ms": 5397.8,
+    "tools": [],
+    "provider_seconds": 0.65,
+    "app_cpu_seconds": 4.92,
+    "machine_cpu_percent": 72.4,
+    "provider_done_to_turn_done_ms": 674.8,
+    "delta_events": 2,
+    "delta_chars": 57
+  },
+  "profile": {
+    "send": {
+      "phase": "send",
+      "seconds": 1.73,
+      "cpu_seconds": 0.98,
+      "threads": {
+        "48204": 0.719,
+        "53780": 0.156,
+        "34708": 0.062,
+        "6496": 0.031,
+        "7900": 0.016
+      }
+    },
+    "stream": {
+      "phase": "stream",
+      "seconds": 20.26,
+      "cpu_seconds": 1.81,
+      "threads": {
+        "34708": 1.578,
+        "7900": 0.141,
+        "53780": 0.078,
+        "48204": 0.047,
+        "52632": 0.016
+      },
+      "stacks": {
+        "file": "pyspy-stream.txt",
+        "mode": "idle",
+        "seconds": 18,
+        "rate": 100,
+        "py_spy_exit": 0
+      }
+    }
+  },
+  "stream": {
+    "send_to_request_ms": 1705.5,
+    "tools": [
+      "calculator",
+      "get_current_datetime"
+    ],
+    "provider_seconds": 20.35,
+    "app_cpu_seconds": 2.8,
+    "machine_cpu_percent": 60.1,
+    "provider_done_to_turn_done_ms": 252.7,
+    "delta_events": 41,
+    "delta_chars": 1909,
+    "words": 400
+  },
+  "idle": {
+    "seconds": 2.0,
+    "app_cpu_seconds": 0.0,
+    "machine_cpu_percent": 54.3
+  },
+  "rss_mb": 223.7,
+  "saved": {
+    "messages": 4,
+    "replies_with_last_line": 2,
+    "longest_reply_chars": 1909
+  },
+  "exit": {
+    "child_code": 0,
+    "child_exit_logged": true
+  },
+  "events": {
+    "message_done": 2,
+    "run_completed": 2,
+    "run_started": 2,
+    "session_updated": 2
+  }
+}
