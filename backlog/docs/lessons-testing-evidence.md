@@ -57,6 +57,12 @@
 
 **What to do.** Build a ZIP whose raw names matter (backslash, NUL, case) in one `"w"` session, and assert the stored names (`[i.orig_filename for i in ZipFile(path).infolist()]`) before the behaviour under test. A fixture that the library normalized on the way to disk tests the normalized name, and only on the platform that normalizes.
 
+## A brief said "add the pins to the existing test file"; that file had been red on dev for 81 days, and dev-light runs a changed file whole (TASK-34100.4.1, 2026-12-12)
+
+**Incident.** The g19 brief named `Tests/Web_Scraping/test_search_backend_settings.py` as the place for the new still-encrypted search-key pins. Run on a detached base worktree first, it failed 41 of 52 tests: TASK-32894 (f25f707e6e, 2026-09-21) routed every credentialed search through `_credentialed_search_request`, which reads `is_redirect` and `iter_content`, and the file's `Mock` responses answer both with truthy Mocks, so every request is refused as a redirect. No PR lane ran the file, so it stayed red. Since TASK-42521 the light job runs a PR's own changed test files whole, so one added test there would have turned the PR's required check red on 41 failures it did not cause. The same check found `test_settings_speech_tts_panel.py` failing 115 tests locally on base (`RecoveryRequired`), so the mounted-panel pin went into the model file under `private_profile_test` instead.
+
+**What to do.** Before you add a test to an existing file, run that whole file on the base commit. If it is red there, put the new pins in a new file (or a green neighbour) and name the red file and its cause in the task notes; do not fix an unrelated red in the same PR.
+
 ## A truncated pytest diff of two thread lists was filed as "a read still made on the main thread"; it was one read too many (TASK-42575, 2026-12-11)
 
 **Incident.** TASK-42575 listed `test_builtin_only_schema_fallback_keeps_external_catalog_unused` as failing on "a read still made on the main thread", and the dispatch for #4086's smoke reds repeated it as a possible product defect. The failure line was `assert [<_MainThread... 8321080704)>] == [<_MainThread... 8321080704)>]`. pytest had cut both reprs to the same text; the next line, `Left contains one more item`, showed the real mismatch: three manifest reads where the test expected two, all on the loop, which is where the test requires them. The extra read was run start's catalog fingerprint (3aee8ca85f), so the node was test drift.
