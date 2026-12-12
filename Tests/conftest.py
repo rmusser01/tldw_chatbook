@@ -1763,6 +1763,10 @@ _T45911_NOT_ENROLLED = frozenset(
         "Utils/test_config_api_key_resolution.py",  # selects its own config
         "Utils/test_config_import_hygiene.py",  # selects its own config
         "Utils/test_config_nested_settings.py",  # selects its own config
+        # Patches get_user_data_dir, which the data-directory guard refuses
+        # (config_directory_selection_unavailable): enrolled, its one node
+        # only trades the signature for that code.
+        "Utils/test_embedding_cache_path.py",
         "Utils/test_optional_deps.py",  # asserts the per-test redirect raises
         "Widgets/test_console_endpoint_template_params.py",  # selects its own config
     }
