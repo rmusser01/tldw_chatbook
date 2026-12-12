@@ -3,11 +3,13 @@
 import pytest
 from textual.widgets import Input, Static
 
-# The mounted Library cases read config through the guarded readers; under the
-# per-test TLDW_CONFIG_PATH redirect the first read fails closed with
-# RecoveryRequired("raw_source_selection_changed") (TASK-45970's cause), and
-# the legend submit swallows it, so its preview never shows the new name. The
-# databases stay tmp_path-owned and no test selects a config of its own.
+# The two presentation cases build the test app (`_build_test_app()`) and a
+# `LibraryScreen`, which read config through the guarded readers. Under the
+# per-test TLDW_CONFIG_PATH redirect the first such read fails closed with
+# RecoveryRequired("raw_source_selection_changed") in the test's call phase
+# (the cause PR #4134, TASK-45970, open, describes); CI run 48903896008 failed
+# both that way. The databases stay tmp_path-owned and no test selects a
+# config of its own.
 pytestmark = pytest.mark.bootstrap_profile
 
 
@@ -125,29 +127,33 @@ def test_presentation_reachability_reflects_meeting_folder(
 
 
 @pytest.mark.asyncio
-async def test_speaker_legend_submit_renames_and_refreshes_preview(
+async def test_speaker_legend_submit_renames_and_keeps_preview(
     tmp_media_db, meeting_folder_media_item
 ):
     """Review item 2: submitting a legend rename input calls
     ``rename_meeting_speaker`` and the legend label picks up the new name
-    (no page reload needed). TASK-32811.4: the preview pane keeps the lines
-    compose put there; it no longer takes the rewritten transcript."""
+    (no page reload needed). TASK-32811.4: the preview pane keeps the
+    metadata lines compose put there; it no longer takes the rewritten
+    transcript."""
     from tldw_chatbook.Widgets.Library.library_media_canvas import LibraryMediaCanvas
     from tldw_chatbook.Library.library_media_state import LibraryMediaCanvasState, LibraryMediaRow
     from Tests.UI.consolidated_css import ConsolidatedCSSApp
 
     media_id, _folder = meeting_folder_media_item(names={}, segments=[("S1", "hello")])
     row = tmp_media_db.get_media_by_id(media_id)
+    # The lines `library_media_state` builds for the selected item: title,
+    # type, age and analysis, never transcript text.
     state = LibraryMediaCanvasState(
         rows=(
             LibraryMediaRow(
-                media_id=str(media_id), title="Meeting", media_type="audio",
+                media_id=str(media_id), title=row["title"], media_type="audio",
                 secondary="audio · today", selected=True,
             ),
         ),
         type_options=(None, "audio"), active_type=None, status_copy="",
         empty_copy="", selected_id=str(media_id),
-        preview_lines=tuple(row["content"].splitlines()), count=1,
+        preview_lines=(row["title"], f"Type: {row['type']}", "Updated: now", "Analysed: no"),
+        count=1,
     )
 
     class _App(ConsolidatedCSSApp):
@@ -170,6 +176,7 @@ async def test_speaker_legend_submit_renames_and_refreshes_preview(
 
         preview = app.query_one("#library-media-preview-lines", Static)
         assert str(preview.renderable) == "\n".join(state.preview_lines)
+        assert "Alice" not in str(preview.renderable)
         label = app.query_one("#library-media-speaker-label-S1", Static)
         assert str(label.renderable) == "Alice"
 
@@ -737,6 +744,16 @@ def _fts_rowids(db, term):
     return {row[0] for row in rows}
 
 
+def _assert_fts_matches_its_content(db):
+    """FTS5 ``integrity-check`` with ``rank = 1`` compares the index against
+    the ``Media`` content table: a purge with values other than the ones last
+    indexed, or an index write that outlived a rollback, fails it."""
+    with db.transaction() as conn:
+        conn.execute(
+            "INSERT INTO media_fts(media_fts, rank) VALUES('integrity-check', 1)"
+        )
+
+
 @pytest.mark.parametrize("markdown", [False, True], ids=["plain", "markdown"])
 def test_a_renamed_away_speaker_name_stops_matching_search(
     tmp_media_db, meeting_folder_media_item, markdown
@@ -766,9 +783,58 @@ def test_a_renamed_away_speaker_name_stops_matching_search(
     # Unchanged words and the title still match after the purge.
     assert media_id in _fts_rowids(tmp_media_db, "hello")
     assert media_id in _fts_rowids(tmp_media_db, "Meeting")
-    # The index agrees with its content table (``rank = 1``): a purge with
-    # values other than the ones last indexed would fail this check.
-    with tmp_media_db.transaction() as conn:
-        conn.execute(
-            "INSERT INTO media_fts(media_fts, rank) VALUES('integrity-check', 1)"
-        )
+    _assert_fts_matches_its_content(tmp_media_db)
+
+
+def test_a_word_of_the_old_name_still_in_the_transcript_keeps_matching(
+    tmp_media_db, meeting_folder_media_item
+):
+    """TASK-38615 review: the purge removes the row's old indexed values as a
+    whole and re-indexes the new content, so a word of the renamed-away name
+    that the transcript still holds elsewhere (here, another speaker's line)
+    must keep matching while the name's other word stops."""
+    from tldw_chatbook.Widgets.Library.library_media_canvas import rename_meeting_speaker
+
+    media_id, _folder = meeting_folder_media_item(
+        names={}, segments=[("S1", "hello there"), ("S2", "thanks Marchetti")],
+    )
+    assert rename_meeting_speaker(tmp_media_db, media_id, "S1", "Zanzibarion Marchetti").ok
+    assert rename_meeting_speaker(tmp_media_db, media_id, "S1", "Quetzalcoatl").ok
+
+    content = tmp_media_db.get_media_by_id(media_id)["content"]
+    assert "Zanzibarion" not in content and "thanks Marchetti" in content
+    assert media_id not in _fts_rowids(tmp_media_db, "Zanzibarion")
+    assert media_id in _fts_rowids(tmp_media_db, "Marchetti")
+    hits, _total = tmp_media_db.search_media_db(search_query="Marchetti")
+    assert any(h["id"] == media_id for h in hits)
+    _assert_fts_matches_its_content(tmp_media_db)
+
+
+def test_a_rolled_back_rename_leaves_the_index_on_the_old_name(
+    tmp_media_db, meeting_folder_media_item, monkeypatch
+):
+    """TASK-38615 review: the FTS purge and re-index run inside the rename's
+    transaction, before the Transcripts write. When that write fails, the
+    index must roll back with ``Media``: the old name still matches, the new
+    one never does, and the index still agrees with its content table."""
+    import tldw_chatbook.Library.meeting_speaker_rename as rename_module
+    from tldw_chatbook.Widgets.Library.library_media_canvas import rename_meeting_speaker
+
+    media_id, _folder = meeting_folder_media_item(
+        names={}, segments=[("S1", "hello there")],
+    )
+    assert rename_meeting_speaker(tmp_media_db, media_id, "S1", "Zanzibarion").ok
+
+    def boom(*a, **k):
+        raise RuntimeError("database is locked")
+
+    monkeypatch.setattr(rename_module, "_write_meeting_transcript_row", boom)
+    with pytest.raises(RuntimeError):
+        rename_meeting_speaker(tmp_media_db, media_id, "S1", "Quetzalcoatl")
+
+    assert "Zanzibarion:" in tmp_media_db.get_media_by_id(media_id)["content"]
+    assert media_id in _fts_rowids(tmp_media_db, "Zanzibarion")
+    assert media_id not in _fts_rowids(tmp_media_db, "Quetzalcoatl")
+    hits, _total = tmp_media_db.search_media_db(search_query="Zanzibarion")
+    assert any(h["id"] == media_id for h in hits)
+    _assert_fts_matches_its_content(tmp_media_db)
