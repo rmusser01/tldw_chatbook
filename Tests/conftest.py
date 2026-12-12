@@ -1784,6 +1784,56 @@ def _t45911_keeps_bootstrap_profile(path: Path) -> bool:
     )
 
 
+# Shared-profile files that enrolled tests change and the config restore does
+# not cover, as globs under the worker's bootstrap root ("*" is the data
+# directory's user folder). The probe saw full-app tests leave the runtime
+# policy in server mode and add MCP server targets, scheduler tests leave
+# their heartbeat, and RAG tests pile their tmp databases into the projection
+# dependencies of the profile's default collection.
+_T45911_PROFILE_STATE = (
+    "config/runtime_policy.json",
+    "home/.local/share/tldw_cli/*/mcp_server_targets.json",
+    "home/.local/share/tldw_cli/*/scheduler_heartbeat.json",
+    "home/.config/tldw_cli/recovery-bootstrap/projection-dependencies/*.json",
+)
+
+
+@pytest.fixture(autouse=True)
+def _t45911_restore_profile_state(request, isolate_test_environment):
+    """Hand an enrolled test's shared-profile state files back as it found them.
+
+    A per-test sandbox starts every test without these files; here the next
+    test in the worker would read what this one left. Files the test created
+    are removed and files it changed get their bytes back.
+    """
+    from Tests.private_profile import is_private_profile_child
+
+    if not _t45911_keeps_bootstrap_profile(request.node.path) or (
+        is_private_profile_child(request)
+    ):
+        yield
+        return
+
+    def snapshot() -> dict[Path, bytes]:
+        found = {}
+        for pattern in _T45911_PROFILE_STATE:
+            for path in _BOOTSTRAP_CONFIG_ROOT.glob(pattern):
+                try:
+                    found[path] = path.read_bytes()
+                except OSError:
+                    continue
+        return found
+
+    before = snapshot()
+    yield
+    after = snapshot()
+    for path in after.keys() - before.keys():
+        path.unlink(missing_ok=True)
+    for path, data in before.items():
+        if after.get(path) != data:
+            path.write_bytes(data)
+
+
 @pytest.fixture(autouse=True)
 def isolate_test_environment(monkeypatch, tmp_path, request):
     """Automatically isolate test environment to prevent production data access.

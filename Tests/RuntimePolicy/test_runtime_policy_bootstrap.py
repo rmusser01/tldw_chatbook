@@ -84,6 +84,7 @@ def test_config_override_does_not_read_fallback_or_migrate_default_runtime_polic
 def test_explicit_runtime_policy_path_never_gains_default_directory_authority(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path,
+    request,
 ):
     import tldw_chatbook.config as config
     from tldw_chatbook.Utils.private_paths import PrivatePathError
@@ -92,6 +93,13 @@ def test_explicit_runtime_policy_path_never_gains_default_directory_authority(
     explicit_policy_path = default_config_path.parent / "runtime_policy.json"
     monkeypatch.setattr(config, "DEFAULT_CONFIG_PATH", default_config_path)
     monkeypatch.delenv("TLDW_CONFIG_PATH", raising=False)
+    # TASK-45911: the effective config path is cached per environment (HOME,
+    # TLDW_CONFIG_PATH), not per DEFAULT_CONFIG_PATH. RuntimePolicy keeps the
+    # worker's bootstrap profile, so every test here has the same HOME: drop
+    # the cached path on both sides of the patch, or the next test without an
+    # override reads this test's tmp path.
+    config._resolve_effective_config_path.cache_clear()
+    request.addfinalizer(config._resolve_effective_config_path.cache_clear)
     app_config = {
         "tldw_api": {
             "base_url": "https://explicit-path.example.test/api",
