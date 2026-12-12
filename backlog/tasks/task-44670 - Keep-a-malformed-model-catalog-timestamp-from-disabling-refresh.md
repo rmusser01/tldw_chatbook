@@ -1,11 +1,11 @@
 ---
 id: TASK-44670
 title: Keep a malformed model catalog timestamp from disabling refresh
-status: In Progress
+status: Done
 assignee:
   - '@codex'
 created_date: '2026-12-02 23:01'
-updated_date: '2026-12-03 04:36'
+updated_date: '2026-12-12 23:52'
 labels:
   - code-audit
   - model-catalog
@@ -39,9 +39,9 @@ Prior model catalog audit addressed fsync. Searched invalid timestamp, corrupt c
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 A bad entry including a UTC boundary overflow is discarded while other valid entries load.
-- [ ] #2 A malformed cache record cannot disable opted-in refresh on future launches.
-- [ ] #3 Tests cover mixed valid and invalid entries and continued startup scheduling.
+- [x] #1 A bad entry including a UTC boundary overflow is discarded while other valid entries load.
+- [x] #2 A malformed cache record cannot disable opted-in refresh on future launches.
+- [x] #3 Tests cover mixed valid and invalid entries and continued startup scheduling.
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -61,4 +61,6 @@ Reason: Restore the existing public behavior and ownership contract identified i
 
 <!-- SECTION:NOTES:BEGIN -->
 All 30 cache tests passed. Real disk loads preserve healthy providers beside timestamps that overflow UTC at either date bound. [Implementation PR #3932](https://github.com/rmusser01/tldw_chatbook/pull/3932).
+
+On December 12, 2026, verified the fix delivered by [#3999](https://github.com/rmusser01/tldw_chatbook/pull/3999) on [dev at abf3c256bf](https://github.com/rmusser01/tldw_chatbook/commit/abf3c256bf6d59cde568090daac2b0a7768e85e0). Focused regression checks passed in `Tests/LLM_Provider_Catalog/test_model_discovery_disk_cache.py`. No new ADR is needed for this status update. The implementation plan retains the original ADR reference.
 <!-- SECTION:NOTES:END -->

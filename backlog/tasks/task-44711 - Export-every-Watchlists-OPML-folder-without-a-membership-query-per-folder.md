@@ -1,11 +1,11 @@
 ---
 id: TASK-44711
 title: Export every Watchlists OPML folder without a membership query per folder
-status: In Progress
+status: Done
 assignee:
   - '@codex'
 created_date: '2026-12-03 01:36'
-updated_date: '2026-12-03 04:36'
+updated_date: '2026-12-12 23:52'
 labels:
   - code-audit
 dependencies: []
@@ -42,9 +42,9 @@ Evidence locations
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 A successful export with at least 10,001 groups includes the final folder and its sole source.
-- [ ] #2 Unassigned feeds and feeds in multiple groups retain their expected placement and deterministic ordering.
-- [ ] #3 SQLite operation counts at two group sizes show a bounded number of reads per page of groups/members, including pages of empty groups.
+- [x] #1 A successful export with at least 10,001 groups includes the final folder and its sole source.
+- [x] #2 Unassigned feeds and feeds in multiple groups retain their expected placement and deterministic ordering.
+- [x] #3 SQLite operation counts at two group sizes show a bounded number of reads per page of groups/members, including pages of empty groups.
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -64,4 +64,6 @@ Reason: Restore the existing public behavior and ownership contract identified i
 
 <!-- SECTION:NOTES:BEGIN -->
 The 74 affected checks passed. Real SQLite restored RSS, Atom and Web pages. Export retained the last, empty, shared and unassigned entries at 25 and 10,001 folders with fixed query count. [Implementation PR #3924](https://github.com/rmusser01/tldw_chatbook/pull/3924).
+
+On December 12, 2026, verified the fix delivered by [#3999](https://github.com/rmusser01/tldw_chatbook/pull/3999) on [dev at abf3c256bf](https://github.com/rmusser01/tldw_chatbook/commit/abf3c256bf6d59cde568090daac2b0a7768e85e0). Focused regression checks passed in `Tests/Subscriptions/test_local_opml_export.py`, `Tests/Subscriptions/test_watchlist_opml_service.py`. No new ADR is needed for this status update. The implementation plan retains the original ADR reference.
 <!-- SECTION:NOTES:END -->

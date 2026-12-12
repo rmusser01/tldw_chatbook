@@ -1,11 +1,11 @@
 ---
 id: TASK-44740
 title: Drain a failed Canvas compilation after its caller cancels on Python 3.14
-status: In Progress
+status: Done
 assignee:
   - '@codex'
 created_date: '2026-12-03 01:53'
-updated_date: '2026-12-03 04:36'
+updated_date: '2026-12-12 23:52'
 labels:
   - code-audit
 dependencies: []
@@ -44,8 +44,8 @@ Evidence locations
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 On Python 3.14 the existing cancelled-then-failing-worker case exits promptly and the event-loop exception handler receives no diagnostic.
-- [ ] #2 The noncancelled path returns a successful result or propagates the original error. The available compiler slots fully recover after a cancelled worker finishes.
+- [x] #1 On Python 3.14 the existing cancelled-then-failing-worker case exits promptly and the event-loop exception handler receives no diagnostic.
+- [x] #2 The noncancelled path returns a successful result or propagates the original error. The available compiler slots fully recover after a cancelled worker finishes.
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -65,4 +65,6 @@ Reason: Restore the existing public behavior and ownership contract identified i
 
 <!-- SECTION:NOTES:BEGIN -->
 All 25 Canvas compiler scheduling tests passed on Python 3.14, including cancellation before worker failure and retained admission until worker exit. [Implementation PR #3926](https://github.com/rmusser01/tldw_chatbook/pull/3926).
+
+On December 12, 2026, verified the fix delivered by [#3999](https://github.com/rmusser01/tldw_chatbook/pull/3999) on [dev at abf3c256bf](https://github.com/rmusser01/tldw_chatbook/commit/abf3c256bf6d59cde568090daac2b0a7768e85e0). Focused regression checks passed in `Tests/Canvas/test_compiler_scheduling.py`. The existing plan applies. Closing this record changes no architecture.
 <!-- SECTION:NOTES:END -->

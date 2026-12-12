@@ -1,11 +1,11 @@
 ---
 id: TASK-44661
 title: Detach nested Chatbook registry metadata at public boundaries
-status: In Progress
+status: Done
 assignee:
   - '@codex'
 created_date: '2026-12-02 23:01'
-updated_date: '2026-12-03 04:36'
+updated_date: '2026-12-12 23:52'
 labels:
   - code-audit
   - chatbooks
@@ -37,9 +37,9 @@ Searched nested metadata, result aliasing, detached registry snapshots and exist
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Mutations to an input payload or returned nested metadata cannot affect later reads or files.
-- [ ] #2 Explicit edits retain supported nested metadata and provenance behavior.
-- [ ] #3 A public API test validates the returned data, warm cache, unrelated write and reopened persisted state.
+- [x] #1 Mutations to an input payload or returned nested metadata cannot affect later reads or files.
+- [x] #2 Explicit edits retain supported nested metadata and provenance behavior.
+- [x] #3 A public API test validates the returned data, warm cache, unrelated write and reopened persisted state.
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -59,4 +59,6 @@ Reason: Restore the existing public behavior and ownership contract identified i
 
 <!-- SECTION:NOTES:BEGIN -->
 All nine local registry tests passed, including fresh-reader verification after nested input/result mutation. The additional snapshot suite had one separate bundle-validation failure. [Implementation PR #3927](https://github.com/rmusser01/tldw_chatbook/pull/3927).
+
+On December 12, 2026, verified the fix delivered by [#3999](https://github.com/rmusser01/tldw_chatbook/pull/3999) on [dev at abf3c256bf](https://github.com/rmusser01/tldw_chatbook/commit/abf3c256bf6d59cde568090daac2b0a7768e85e0). Focused regression checks passed in `Tests/Chatbooks/test_local_chatbook_service.py`. No new ADR is needed for this status update. The implementation plan retains the original ADR reference.
 <!-- SECTION:NOTES:END -->

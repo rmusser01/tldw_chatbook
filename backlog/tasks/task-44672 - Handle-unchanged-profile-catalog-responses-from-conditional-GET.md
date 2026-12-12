@@ -1,11 +1,11 @@
 ---
 id: TASK-44672
 title: Handle unchanged profile catalog responses from conditional GET
-status: In Progress
+status: Done
 assignee:
   - '@codex'
 created_date: '2026-12-02 23:01'
-updated_date: '2026-12-03 04:36'
+updated_date: '2026-12-12 23:52'
 labels:
   - code-audit
   - api-client
@@ -36,9 +36,9 @@ Searched profile catalog ETag, conditional GET and HTTP 304 tasks. The current U
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 A conditional 304 has an explicit documented unchanged outcome accessible to the caller.
-- [ ] #2 A conditional 200 continues to return the catalog and ETag behavior remains compatible with existing callers.
-- [ ] #3 HTTP transport coverage verifies both statuses and preserves redirect credential handling.
+- [x] #1 A conditional 304 has an explicit documented unchanged outcome accessible to the caller.
+- [x] #2 A conditional 200 continues to return the catalog and ETag behavior remains compatible with existing callers.
+- [x] #3 HTTP transport coverage verifies both statuses and preserves redirect credential handling.
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -58,4 +58,6 @@ Reason: Restore the existing public behavior and ownership contract identified i
 
 <!-- SECTION:NOTES:BEGIN -->
 All seven account-client and redirect tests passed. HTTPX MockTransport exercised conditional 200, conditional 304, unconditional 304 and the server-scope result. [Implementation PR #3946](https://github.com/rmusser01/tldw_chatbook/pull/3946).
+
+On December 12, 2026, verified the fix delivered by [#3999](https://github.com/rmusser01/tldw_chatbook/pull/3999) on [dev at abf3c256bf](https://github.com/rmusser01/tldw_chatbook/commit/abf3c256bf6d59cde568090daac2b0a7768e85e0). Focused regression checks passed in `Tests/tldw_api/test_auth_user_client.py`. The existing plan applies. Closing this record changes no architecture.
 <!-- SECTION:NOTES:END -->
