@@ -1,9 +1,11 @@
 ---
 id: TASK-46110
 title: Bring the private SQLite helper distribution audit up to date with its import closure
-status: To Do
-assignee: []
+status: Done
+assignee:
+  - '@claude'
 created_date: '2026-12-12 08:29'
+updated_date: '2026-12-12 17:36'
 labels:
   - tests
   - packaging
@@ -27,7 +29,31 @@ The wheel ships the whole package, so installs are not affected. But the audit c
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 The audit's helper closure matches what the installed helper actually imports, and `platform_files` is reviewed as a helper dependency: it imports nothing outside the standard library or the approved closure
-- [ ] #2 The file passes on macOS and Linux
-- [ ] #3 A PR or routine dev lane runs the file, or a recorded decision says why only release qualification does
+- [x] #1 The audit's helper closure matches what the installed helper actually imports, and `platform_files` is reviewed as a helper dependency: it imports nothing outside the standard library or the approved closure
+- [x] #2 The file passes on macOS and Linux
+- [x] #3 A PR or routine dev lane runs the file, or a recorded decision says why only release qualification does
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. Check that `platform_files` is an acceptable helper dependency and add it to the closure.
+2. Run the file on macOS and on a CI-like Linux.
+3. Give it a nightly lane that already installs the wheel build tools.
+<!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+`Tests/Packaging/test_private_sqlite_helper_distribution.py`'s `PRIVATE_HELPER_CLOSURE` gains `Utils/platform_files.py`. On POSIX that module imports only `os` and `fcntl`. Its Windows branch loads `windows_files`, but Windows prepares in-process and starts no helper.
+
+**Lane.** A serial step of its own in the nightly-only `backup-recovery-binding-dev` job, which already installs `build` and `setuptools>=77` for another wheel fixture and took 19 of its 40 minutes on the 12-12 nightly (run 48959954247). Serial, so the wheel is built once. It follows the owner's "Nightly-only job" choice for TASK-45545. `test_backup_binding_suites_run_on_dev_pushes_only_and_are_never_required` pins it.
+
+**Runs.** All 19 pass on macOS (13 failed before). The exact nightly command passed 19 of 19 in 54 s in an ubuntu:24.04 container (Python 3.12.3) with the job's install line and the network off.
+<!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+The helper's distribution audit matches its real import closure again, passes on macOS and Linux, and runs on the nightly.
+<!-- SECTION:FINAL_SUMMARY:END -->
