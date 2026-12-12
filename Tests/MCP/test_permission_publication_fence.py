@@ -17,12 +17,12 @@ Every test runs on a real store file under ``tmp_path``. Where a test needs a
 fault: a failed write is an injected ENOSPC from the store module's
 ``json.dump``; a failed read and a corrupt-file backup that fails with an
 OSError are real (a directory where the file or its ``.bak`` should be); a
-backup that fails uncertainly is the participant module's ``backup_corrupt``
-raising what an uncertain native replace raises. One test drives
-``begin()``/``fail()``/``complete()`` by hand and injects nothing. The grant
-holders around the real ``MCPHookPermission`` are fakes whose check re-reads
-the real store. Tests on the bound (native participant) store are in
-``Tests/Backup_Recovery/test_mcp_source_lifetimes.py``.
+backup that fails with a non-OSError is the participant module's
+``backup_corrupt`` raising the refusal ``check_destination`` raises before its
+replace. One test drives ``begin()``/``fail()``/``complete()`` by hand and
+injects nothing. The grant holders around the real ``MCPHookPermission`` are
+fakes whose check re-reads the real store. Tests on the bound (native
+participant) store are in ``Tests/Backup_Recovery/test_mcp_source_lifetimes.py``.
 """
 
 from __future__ import annotations
@@ -213,16 +213,22 @@ def test_corrupt_file_publishes_no_token_while_its_backup_keeps_failing(tmp_path
 def test_corrupt_file_backup_failing_uncertainly_fences_without_sticking(
     tmp_path, monkeypatch
 ):
-    """A non-OSError from the backup leaves the fence uncertain, never stuck pending."""
+    """A non-OSError from the backup leaves the fence uncertain, never stuck pending.
+
+    The refusal is the one ``check_destination`` raises before the replace,
+    which leaves no native state behind (unlike ``raw_publication_uncertain``,
+    whose ``state.uncertain`` would refuse the next scope), so the next load's
+    real backup can land.
+    """
     store = _store(tmp_path)
     _write_corrupt_store(store)
     publication = store._permission_publication
 
-    def uncertain_backup(source):
-        raise bootstrap.RecoveryRequired("raw_publication_uncertain")
+    def refused_backup(source):
+        raise bootstrap.RecoveryRequired("raw_entry_identity_changed")
 
     with monkeypatch.context() as patch:
-        patch.setattr(mcp_sources, "backup_corrupt", uncertain_backup)
+        patch.setattr(mcp_sources, "backup_corrupt", refused_backup)
         with pytest.raises(bootstrap.RecoveryRequired):
             store.load()
     assert publication.uncertain is True
