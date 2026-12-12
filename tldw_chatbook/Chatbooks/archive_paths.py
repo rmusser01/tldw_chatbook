@@ -12,11 +12,9 @@ from __future__ import annotations
 from pathlib import PurePosixPath, PureWindowsPath
 
 #: Windows device names (Microsoft's "Naming Files, Paths, and Namespaces"
-#: list, ``COM0``/``LPT0`` and the superscript digits included). A component
-#: names the device in any directory when the part before its first dot,
-#: trailing spaces ignored, is one of these in any case: ``NUL``, ``con.json``,
-#: ``COM1 .txt``. Writing to one sends the bytes to the device; reading
-#: ``CON`` or ``CONIN$`` waits on console input.
+#: list, ``COM0``/``LPT0`` and the superscript digits included). Writing to
+#: one sends the bytes to the device; reading ``CON`` or ``CONIN$`` waits on
+#: console input.
 _WINDOWS_DEVICE_STEMS = frozenset(
     {"CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"}
     | {f"{port}{digit}" for port in ("COM", "LPT") for digit in "0123456789¹²³"}
@@ -40,6 +38,21 @@ def is_anchored_path(text: str) -> bool:
     return False
 
 
+def is_windows_device_name(name: str) -> bool:
+    """Return whether Windows opens a device for the file name ``name``.
+
+    The rule: strip trailing dots and spaces, take the part before the first
+    ``.`` or ``:``, strip trailing spaces again, and match in any case.
+    ``NUL``, ``con.json``, ``COM1 .txt`` and ``aux:x`` all name a device, in
+    any directory. PR #4160 adds the same function under the same name; the
+    two are to be merged once both land.
+    """
+    stem = name.rstrip(". ")
+    for separator in ".:":
+        stem = stem.split(separator, 1)[0]
+    return stem.rstrip(" ").upper() in _WINDOWS_DEVICE_STEMS
+
+
 def is_unsafe_member_component(part: str) -> bool:
     """Return whether one path component is not a plain Windows file name.
 
@@ -48,6 +61,4 @@ def is_unsafe_member_component(part: str) -> bool:
     dot or space (Windows drops them, so two member names can open one file),
     and a device name.
     """
-    if ":" in part or part.endswith((".", " ")):
-        return True
-    return part.split(".", 1)[0].rstrip(" ").upper() in _WINDOWS_DEVICE_STEMS
+    return ":" in part or part.endswith((".", " ")) or is_windows_device_name(part)
