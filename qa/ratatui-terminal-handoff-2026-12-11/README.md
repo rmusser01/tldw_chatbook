@@ -24,10 +24,14 @@ no sooner with it: a tool-call fence gate in the engine holds back the last
 ([the trace](#where-the-first-word-waits)). The projection ADR-385 gives the
 terminal client has a 0.5 s timer of its own
 ([PR 3345, read not run](#how-pr-3345s-projection-delivers-reply-text)).
+Keys typed just after the return key are forwarded to the shell in order, and
+arrows, Enter and Escape typed at a switch, which either side could misread,
+now arrive as typed
+([late keys](#late-keys-forwarded-to-the-shell)).
 
 Environment: Windows 10 19045, Python 3.12.10, Textual 8.2.8, Rust 1.100.1,
 ratatui 0.30.2, crossterm 0.29.0, driven through a pseudo-terminal
-(pywinpty 3.1.2, pyte 0.8.2). Other work kept the machine at 17 to 99% CPU; each section says what it was.
+(pywinpty 3.1.2, pyte 0.8.2). Other work kept the machine at 11 to 100% CPU; each section says what it was.
 The runs in the next two sections never started the Chatbook application; the
 [section after them](#the-full-application-with-a-live-turn) does.
 
@@ -71,8 +75,12 @@ restored.
 
 Two things to know when reading `results/`:
 
-- Keys typed right after the return key (`ctrl+b`) reach the hidden Textual UI
-  (`legacy_keys_while_suspended`). Textual's input thread has already read them.
+- In every run made before forwarding was built (all but `late-*`, `ab-late-*`
+  and `live-lateenter-*`), keys typed right after the return key (`ctrl+b`)
+  reach the hidden Textual UI (`legacy_keys_while_suspended`): Textual's
+  input thread has already read them. In a forwarding run that counter says
+  how many were read late, and `late_keys_forwarded` how many went to the
+  shell.
 - The first return after a window resize took about 0.62 s in all three
   ratatui runs examined, and one of two stand-in A/B runs had a 0.95 s return
   at another point. The cause was not found.
@@ -635,8 +643,174 @@ What follows for the terminal client:
   point that PR removes, so their figures are for the engine, not for a
   host that exists once the PR lands.
 
+## Late keys forwarded to the shell
+
+ADR-385 rule 3, as the owner answered Q3: a key that Textual reads after the
+user asked for the shell never acts on a hidden widget, and reaches the shell
+in the order typed. Built on 2026-12-12 in `handoff_child.py`,
+`shell-rs/src/main.rs` and `shell_stub.py`. Scenario `latekeys` tests it with
+`child_late.py`, a Textual app whose focused input field shows any key that
+gets through; scenario `lateenter` of `live_turn.py` tests it with the full
+application.
+
+### Times per action
+
+Ten runs of 20 cycles with the ratatui shell, the two arms alternated
+(`ab-late-del-*` without forwarding, `ab-late-fwd-*` with it; the minimal
+child three times each and production parts twice each), 49 to 89% CPU from
+other work:
+
+| Action | Without forwarding | With forwarding |
+| --- | --- | --- |
+| Textual UI to shell visible, median | 112 to 119 ms | 119 to 126 ms |
+| Textual UI to shell visible, worst | 613 to 635 ms | 627 to 658 ms |
+| Shell to Textual UI visible, median | 12 to 18 ms | 15 to 24 ms |
+| Shell to Textual UI visible, worst | 40 to 360 ms | 27 to 158 ms |
+
+- **The host's wait for the keys Textual had read** took 2.2 to 3.9 ms
+  (median of 31 waits a run), 3.0 to 19.4 ms at the 95th percentile.
+- **Once a run it took 508 to 516 ms.** That is the slow first return after a
+  window resize noted [above](#what-the-runs-show), and it is in both arms:
+  without forwarding the same half second (511 to 519 ms) passes between the
+  host's report and the shell's first frame. The cause is still not found.
+- **The full application:** with a draft in the composer, the return took
+  109 and 118 ms with forwarding and 122 ms without (`live-lateenter-*`,
+  33 to 38% CPU).
+- These ten runs were made before the last change to the host's read of the
+  console buffer (the order of a held Escape against an arrow). The runs in
+  the next table were made after it.
+
+### How it works
+
+1. **Capture.** From the moment the return key is handled, the host takes
+   every key event before any widget or binding sees it
+   (`HandoffMixin.on_event`).
+2. **Wait for what was already read.** Textual's Windows input thread hands
+   each key to the application through the event loop. Once the driver is
+   suspended that thread has ended, so the host sends a marker by the same
+   route and waits for the application to reach it; every key read before
+   then is in hand. The wait has a 2 s limit. Keys that turn up after the
+   report would follow in a message of their own and are counted; no run
+   had one.
+3. **Read the console's buffer.** See [the next section](#keys-in-the-consoles-buffer-at-a-switch).
+4. **A held Escape.** Textual's parser keeps a lone Escape for 100 ms to see
+   whether a sequence follows. If the thread stops first, the key is still in
+   the parser, and Textual would never report it. The host takes it from
+   there.
+5. **One report.** The `hidden` message carries the keys in order, each as
+   Textual's key name and its character. The shell takes the terminal and
+   handles those keys before it reads the console.
+6. **A late key that asks for Textual again.** If one of the late keys is the
+   shell's own key for the Textual UI, the shell sends back the keys behind
+   it with `show`, and the host delivers them before its reader starts.
+
+`HANDOFF_LATE=deliver` is Textual's own behaviour and `HANDOFF_LATE=drop`
+discards the keys; forwarding is the default.
+
+### Keys in the console's buffer at a switch
+
+The first runs with forwarding found a fault that is not about forwarding.
+The Windows console stores each key, when it is typed, in the form the
+input mode of that moment asks for. Under Textual's mode an Up arrow is
+stored as the three characters `ESC [ A` and Enter as a carriage return with
+no key code; under the shell's mode each is one key record with no
+characters. A key typed just before a switch is still in the buffer in the
+old form when the other program starts to read:
+
+- **Toward Textual:** an arrow typed right behind the shell's `l` reached
+  Textual as `ctrl+@`.
+- **Toward the shell:** arrows typed behind the return key reached the shell
+  as the letters `[` and `A`, and Enter, Tab and Ctrl+A did not reach it.
+  This needs a key to arrive between the stop of Textual's input thread and
+  the reset of the input mode: 0.3 ms at the median on a quiet machine and
+  30 and 32 ms with every core busy.
+
+Letters and digits are stored alike in both modes and were never affected,
+which is why the earlier runs' key counts did not show it.
+
+The fix in the spike is on the host's side only: whoever changes the input
+mode reads what was typed before the change.
+
+- **When Textual stops reading:** the host puts the console's input mode back
+  at once, reads what is in the buffer, decodes both forms, and adds those
+  keys to the report after the ones the thread had read
+  (`_drain_at_stop`).
+- **When Textual starts reading:** the host sets Textual's input mode, reads
+  what the shell left in the buffer, and posts those keys ahead of anything
+  Textual's reader reads (`_drain_at_start`).
+
+`HANDOFF_DRAIN=0` turns both off.
+
+### What the runs show
+
+| Run | Shell | Arm | Result |
+| --- | --- | --- | --- |
+| `late-fin-rs-1`, `late-fin-rs-2` | ratatui | forwarding | 40 cycles and 4 named-key cases each: 420 keys typed behind the return key, all at the shell, complete and in order (145 and 160 through the report, the rest read by the shell itself once it had the terminal). None acted on the Textual UI, and its field was unchanged after every cycle. 28 to 64% CPU. |
+| `late-fin-stub-1` | stand-in | forwarding | The same, 143 through the report. 12 to 30% CPU. |
+| `late-fin-load-drain-1`, `late-fin-load-drain-2` | ratatui | forwarding, with 24 busy processes added on a 20-core machine | 12 cycles each: 140 keys complete and in order, none on the Textual UI. The wait for the read keys was 16 ms at most. |
+| `late-fin-deliver-2` | ratatui | Textual's own behaviour | 8 cycles: 38 of 100 late keys acted on the hidden UI. Its field ended as `v000ahpxemub...` where `v0v1...v7` had been typed for it, and Enter, Tab, Up and Ctrl+A reached it too. |
+| `late-fin-nodrain-1` | ratatui | forwarding, buffer read off | 40 cycles at 11 to 29% CPU: letters all correct, an arrow behind `l` wrong 2 of 6 times, 2 of 3 floods of 150 arrows misread. |
+| `late-fin-load-nodrain-1`, `late-fin-load-nodrain-2` | ratatui | forwarding, buffer read off, 24 busy processes added | An arrow behind `l` wrong 12 of 12 times; arrows behind the return key wrong in 2 of 12 cases; one named-key case reached the shell as `[`, `A`, `z`. |
+| `late-fin-noheld-1` | ratatui | forwarding, buffer read off, held Escape left alone | A lone late Escape lost 3 of 3 times; floods misread 3 of 3. |
+| `live-lateenter-fwd-1`, `live-lateenter-fwd-2` | ratatui | the full application, forwarding | A draft in the composer, the return key, then Enter: no request reached the provider in 8 s hidden, the shell received the Enter, and after the return the draft was still in the composer and the next Enter sent it (843 and 976 ms to the provider's request). |
+| `live-lateenter-del-1` | ratatui | the full application, Textual's own behaviour | The hidden application sent the draft: one request reached the provider while the shell was on screen. |
+
+In the five forwarding runs with the buffer read on (the first three rows):
+
+- **An arrow typed behind the shell's `l`** reached Textual as Up 30 of 30
+  times, at 0, 2 and 6 ms between keys.
+- **Six arrows and a letter behind the return key** reached the shell
+  correctly 30 of 30 times, and a flood of 150 arrows 15 of 15 times.
+- **A late `l`** (return key, `x`, `y`, `l`, `p`, `w`): the shell handled
+  `x`, `y` and `l`, and `p` and `w` were typed into the Textual field, 20 of
+  20 times.
+- **A lone late Escape** reached the shell 15 of 15 times. Escape, an arrow
+  and a letter reached it as the same three keys Textual reports for them on
+  screen, 15 of 15 times.
+- **No wait reached the 2 s limit,** no key arrived after its report, and the
+  shell could name every key. Both programs exited with code 0 with the
+  console modes restored, in every run of the table.
+
+Also:
+
+- **A return with keys typed behind it is quicker, not slower.** An arriving
+  key ends the 100 ms wait of Textual's input thread early: the return took
+  11 to 39 ms at the median with 4 to 30 ms between keys, against 113 and
+  119 ms when all ten arrived together with the return key.
+- **With every core busy a return took 0.4 to 2.1 s at the median,** with the
+  buffer read on or off.
+- **The stand-in shell** reads every waiting console record at once, so it
+  now gives back the keys it read behind an `l`, and no longer counts a
+  modifier pressed alone as a key.
+- **One control run was set up wrongly and is not kept**
+  (`late-fin-deliver-1`): it ran the later steps, which assume forwarding,
+  and stopped at the first of them. `late-fin-deliver-2` is the same control
+  without those steps.
+
+### Limits
+
+- **It leans on Textual's internals:** `App._post_message`, the Windows
+  driver's parser (`XTermParser.tick`, `_timeout_time`), `Driver._restore_console`
+  and the `win32` module's console calls. A product version belongs in the
+  application's own Windows driver adapter (`WindowsResizeDriver`), with a
+  test against the Textual floor and the current pin, as rule 3 asks for the
+  guard.
+- **Only keys.** Mouse, focus and paste reports that arrive at a switch were
+  not tested. The host's read of the buffer discards records that are not
+  keys; both programs read the window size afresh when they take the
+  terminal.
+- **Everything came through a pseudo-terminal,** as text written to its
+  input. A keyboard in a real terminal window was not tried.
+- **Windows only.** Textual's Linux driver reads a terminal device, not key
+  records; whether a key can change form there at a switch was not looked at.
+- **The key names on the wire are Textual's,** and the messages are the
+  spike's own. A key the ratatui shell cannot name is counted and dropped;
+  no run had one. Alt combinations were not typed.
+
 ## Not tested
 
+- Late keys: mouse, focus and paste reports that arrive at a switch, Alt
+  combinations, and a keyboard in a real terminal window.
 - PR 3345's code. It was read, not run: the time from its event to the
   fetched text, and what its 0.5 s poll costs on the application's event
   loop, are not measured.
@@ -667,11 +841,12 @@ What follows for the terminal client:
 
 | File | Role |
 | --- | --- |
-| `shell-rs/` | The ratatui shell (binary `shell-rs`). Spawns the child on the same console; loopback control channel with a per-launch token. Windows only. |
+| `shell-rs/` | The ratatui shell (binary `shell-rs`). Spawns the child on the same console; loopback control channel with a per-launch token. Handles forwarded late keys before it reads the console. Windows only. |
 | `shell-rs/src/console.rs` | A small ratatui Console view (binary `console`). Owns the terminal, starts `child_host.py` and draws what it streams. |
 | `shell_stub.py` | Python stand-in for the shell, written before Rust was installed. Same protocol and log format. |
-| `handoff_child.py` | The Textual side: suspend, hold, resume, guards, counters. A mixin. |
+| `handoff_child.py` | The Textual side: suspend, hold, resume, guards, late-key capture, the read of the console's buffer at each switch, counters. A mixin. |
 | `child_min.py` | Minimal Textual app using the mixin. |
+| `child_late.py` | `child_min.py` with a focused input field, so that a key reaching the Textual UI shows in the field. |
 | `child_prod.py` | Production `TextualAppGuards`, full app CSS and `LogsScreen` in a private profile, isolated as `qa/windows-terminal-resize-2026-10-28/native_probe.py` is. |
 | `private_profile.py` | Puts a child in a private profile and saves the few settings the runs need. Refuses to go on if any profile path resolves outside that profile. |
 | `child_full.py` | The real application in a private profile, with the mixin added. Counts the Console poll's ticks; with `HANDOFF_PAUSE_POLL=1` it pauses that poll while hidden. |
@@ -682,7 +857,7 @@ What follows for the terminal client:
 | `profile_window.py` | CPU per thread for a stretch of a run, and py-spy for the stacks. Used by `live_turn.py` and `floor_turn.py`. |
 | `stack_summary.py` | Turns a profiled run into CPU-seconds per kind of work. Wrote `results/profile-*.json`. |
 | `stub_provider.py` | Loopback stand-in for a llama.cpp server: a paced streamed reply, or one tool call. Logs every request. `--chunked` streams with chunked transfer encoding; the runs before the trace did not use it. |
-| `live_turn.py` | Drives `child_full.py` through a streamed turn or an approval, on top of `harness_conpty.py`. |
+| `live_turn.py` | Drives `child_full.py` through a streamed turn, an approval or a late Enter, on top of `harness_conpty.py`. |
 | `collect_live.py` | Copies a live run's summary into `results/` without local paths. |
 | `harness_conpty.py` | Drives everything under a Windows pseudo-terminal and measures. |
 | `summarize.py` | Prints one result file compactly. |
@@ -720,6 +895,11 @@ C:\path\to\hvenv\Scripts\python.exe qa\ratatui-terminal-handoff-2026-12-11\harne
 
 - Leave out `--shell-exe` to use the Python stand-in.
 - `--scenario freeze --guard none` reproduces the freeze.
+- Late keys: `--scenario latekeys --child late --child-args "<abs path>\child_late.py" --cycles 40`.
+  `--env HANDOFF_DRAIN=0` turns the buffer read off. `--late deliver` is
+  Textual's own behaviour; add `--bounces 0 --escapes 0 --floods 0 --switch-rounds 0`
+  to it, because those steps assume forwarding. On a loaded machine raise
+  `--key-wait` and `--step-timeout`.
 - For `child_prod.py` add `--child prod-parts --child-args "<abs path>\child_prod.py|--profile|<private profile dir>" --real-marker "Application logs" --boot-timeout 180`.
   The profile directory must sit under an owned private parent, not `%TEMP%`.
   Delete it afterwards.
@@ -736,6 +916,8 @@ C:\path\to\hvenv\Scripts\python.exe qa\ratatui-terminal-handoff-2026-12-11\live_
   the app for the whole reply; `--scenario idle` runs no turn.
 - The approval run: `--scenario approval --tool-name create_note --tool-args "{\"title\":\"handoff spike\",\"content\":\"written after approval\"}" --set tools:create_note_enabled=true --tool-delay 6 --hide-first --approve`.
 - Add `--set console:exchange_capture=false` for the capture-off run.
+- The late Enter: `--scenario lateenter --late forward` (or `deliver`)
+  `--env HANDOFF_KEYLOG=1 --provider-chunked`.
 - Add `--env HANDOFF_PAUSE_POLL=1` to pause the Console poll while the app is
   hidden, and `--no-return` to quit from the shell without showing the app
   again.

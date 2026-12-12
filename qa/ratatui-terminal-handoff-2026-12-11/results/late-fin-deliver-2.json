@@ -1,0 +1,607 @@
+{
+  "label": "late-fin-deliver-2",
+  "scenario": "latekeys",
+  "guard": "both",
+  "quit_mode": "resume",
+  "child": "child_late",
+  "late": "deliver",
+  "boot_to_shell_ms": 1685.1,
+  "hello": {
+    "boot_ms": 1621.4515,
+    "guard": "both",
+    "quit_mode": "resume",
+    "textual": "8.2.8",
+    "driver": "WindowsDriver/Driver",
+    "app": "LateKeysApp",
+    "pid": 36264
+  },
+  "shell": "ratatui",
+  "console_modes": {
+    "orig_in": 503,
+    "orig_out": 7,
+    "raw_in": 152,
+    "raw_out": 7
+  },
+  "late_keys": {
+    "cycles": 8,
+    "keys_per_cycle": 10,
+    "all_complete": false,
+    "all_in_order": false,
+    "any_forwarded_after_console": false,
+    "any_reached_legacy_ui": true,
+    "all_fields_unchanged": false,
+    "keys_typed_late": 100,
+    "forwarded": 0,
+    "from_console": 62,
+    "by_pace": {
+      "0.0": {
+        "cycles": 2,
+        "forwarded": 0,
+        "from_console": 0,
+        "return_ms": {
+          "n": 2,
+          "median_ms": 63.1,
+          "p95_ms": 114.7,
+          "max_ms": 114.7,
+          "min_ms": 11.5
+        }
+      },
+      "4.0": {
+        "cycles": 2,
+        "forwarded": 0,
+        "from_console": 18,
+        "return_ms": {
+          "n": 2,
+          "median_ms": 14.9,
+          "p95_ms": 15.7,
+          "max_ms": 15.7,
+          "min_ms": 14.2
+        }
+      },
+      "12.0": {
+        "cycles": 2,
+        "forwarded": 0,
+        "from_console": 18,
+        "return_ms": {
+          "n": 2,
+          "median_ms": 24.0,
+          "p95_ms": 24.3,
+          "max_ms": 24.3,
+          "min_ms": 23.7
+        }
+      },
+      "30.0": {
+        "cycles": 2,
+        "forwarded": 0,
+        "from_console": 18,
+        "return_ms": {
+          "n": 2,
+          "median_ms": 35.7,
+          "p95_ms": 36.2,
+          "max_ms": 36.2,
+          "min_ms": 35.2
+        }
+      }
+    },
+    "return_ms": {
+      "n": 8,
+      "median_ms": 24.0,
+      "p95_ms": 114.7,
+      "max_ms": 114.7,
+      "min_ms": 11.5
+    },
+    "suspend_ms": {
+      "n": 8,
+      "median_ms": 11.5,
+      "p95_ms": 104.9,
+      "max_ms": 104.9,
+      "min_ms": 1.1
+    },
+    "late_wait_ms": null,
+    "late_read_timeouts": 0,
+    "late_stragglers": 0,
+    "input_stop_to_mode_reset_ms": {
+      "n": 13,
+      "median_ms": 0.4,
+      "p95_ms": 1.1,
+      "max_ms": 432.9,
+      "min_ms": 0.3
+    },
+    "shell_unmapped_keys": 0,
+    "legacy_late_forwarded": 0,
+    "legacy_late_held": 0,
+    "shell_forwarded": 0,
+    "shell_returned": 0,
+    "legacy_returned_delivered": 0,
+    "final_field": "v000ahpxemubv10v20v30v404wdktahpxv50v60v70z",
+    "expected_field": "v0v1v2v3v4v5v6v7",
+    "final_field_as_expected": false
+  },
+  "late_keys_rows": [
+    {
+      "pace_ms": 0.0,
+      "typed": [
+        "0",
+        "0",
+        "a",
+        "h",
+        "p",
+        "x",
+        "e",
+        "m",
+        "u",
+        "b"
+      ],
+      "shell_saw": [],
+      "in_order": false,
+      "complete": false,
+      "forwarded": 0,
+      "from_console": 0,
+      "forwarded_after_console": false,
+      "reached_legacy_ui": [
+        "0",
+        "0",
+        "a",
+        "h",
+        "p",
+        "x",
+        "e",
+        "m",
+        "u",
+        "b"
+      ],
+      "legacy_read_late": [],
+      "return_ms": 11.5,
+      "suspend_ms": 1.1,
+      "late_wait_ms": null,
+      "late_timed_out": null,
+      "field_after": "v000ahpxemub",
+      "field_unchanged": false
+    },
+    {
+      "pace_ms": 4.0,
+      "typed": [
+        "0",
+        "1",
+        "f",
+        "n",
+        "v",
+        "c",
+        "j",
+        "s",
+        "z",
+        "g"
+      ],
+      "shell_saw": [
+        "1",
+        "f",
+        "n",
+        "v",
+        "c",
+        "j",
+        "s",
+        "z",
+        "g"
+      ],
+      "in_order": false,
+      "complete": false,
+      "forwarded": 0,
+      "from_console": 9,
+      "forwarded_after_console": false,
+      "reached_legacy_ui": [
+        "0"
+      ],
+      "legacy_read_late": [],
+      "return_ms": 15.7,
+      "suspend_ms": 4.0,
+      "late_wait_ms": null,
+      "late_timed_out": null,
+      "field_after": "v000ahpxemubv10",
+      "field_unchanged": false
+    },
+    {
+      "pace_ms": 12.0,
+      "typed": [
+        "0",
+        "2",
+        "k",
+        "t",
+        "a",
+        "h",
+        "p",
+        "x",
+        "e",
+        "m"
+      ],
+      "shell_saw": [
+        "2",
+        "k",
+        "t",
+        "a",
+        "h",
+        "p",
+        "x",
+        "e",
+        "m"
+      ],
+      "in_order": false,
+      "complete": false,
+      "forwarded": 0,
+      "from_console": 9,
+      "forwarded_after_console": false,
+      "reached_legacy_ui": [
+        "0"
+      ],
+      "legacy_read_late": [],
+      "return_ms": 24.3,
+      "suspend_ms": 12.5,
+      "late_wait_ms": null,
+      "late_timed_out": null,
+      "field_after": "v000ahpxemubv10v20",
+      "field_unchanged": false
+    },
+    {
+      "pace_ms": 30.0,
+      "typed": [
+        "0",
+        "3",
+        "r",
+        "y",
+        "f",
+        "n",
+        "v",
+        "c",
+        "j",
+        "s"
+      ],
+      "shell_saw": [
+        "3",
+        "r",
+        "y",
+        "f",
+        "n",
+        "v",
+        "c",
+        "j",
+        "s"
+      ],
+      "in_order": false,
+      "complete": false,
+      "forwarded": 0,
+      "from_console": 9,
+      "forwarded_after_console": false,
+      "reached_legacy_ui": [
+        "0"
+      ],
+      "legacy_read_late": [],
+      "return_ms": 35.2,
+      "suspend_ms": 30.9,
+      "late_wait_ms": null,
+      "late_timed_out": null,
+      "field_after": "v000ahpxemubv10v20v30",
+      "field_unchanged": false
+    },
+    {
+      "pace_ms": 0.0,
+      "typed": [
+        "0",
+        "4",
+        "w",
+        "d",
+        "k",
+        "t",
+        "a",
+        "h",
+        "p",
+        "x"
+      ],
+      "shell_saw": [],
+      "in_order": false,
+      "complete": false,
+      "forwarded": 0,
+      "from_console": 0,
+      "forwarded_after_console": false,
+      "reached_legacy_ui": [
+        "0",
+        "4",
+        "w",
+        "d",
+        "k",
+        "t",
+        "a",
+        "h",
+        "p",
+        "x"
+      ],
+      "legacy_read_late": [],
+      "return_ms": 114.7,
+      "suspend_ms": 104.9,
+      "late_wait_ms": null,
+      "late_timed_out": null,
+      "field_after": "v000ahpxemubv10v20v30v404wdktahpx",
+      "field_unchanged": false
+    },
+    {
+      "pace_ms": 4.0,
+      "typed": [
+        "0",
+        "5",
+        "b",
+        "i",
+        "r",
+        "y",
+        "f",
+        "n",
+        "v",
+        "c"
+      ],
+      "shell_saw": [
+        "5",
+        "b",
+        "i",
+        "r",
+        "y",
+        "f",
+        "n",
+        "v",
+        "c"
+      ],
+      "in_order": false,
+      "complete": false,
+      "forwarded": 0,
+      "from_console": 9,
+      "forwarded_after_console": false,
+      "reached_legacy_ui": [
+        "0"
+      ],
+      "legacy_read_late": [],
+      "return_ms": 14.2,
+      "suspend_ms": 4.0,
+      "late_wait_ms": null,
+      "late_timed_out": null,
+      "field_after": "v000ahpxemubv10v20v30v404wdktahpxv50",
+      "field_unchanged": false
+    },
+    {
+      "pace_ms": 12.0,
+      "typed": [
+        "0",
+        "6",
+        "g",
+        "o",
+        "w",
+        "d",
+        "k",
+        "t",
+        "a",
+        "h"
+      ],
+      "shell_saw": [
+        "6",
+        "g",
+        "o",
+        "w",
+        "d",
+        "k",
+        "t",
+        "a",
+        "h"
+      ],
+      "in_order": false,
+      "complete": false,
+      "forwarded": 0,
+      "from_console": 9,
+      "forwarded_after_console": false,
+      "reached_legacy_ui": [
+        "0"
+      ],
+      "legacy_read_late": [],
+      "return_ms": 23.7,
+      "suspend_ms": 10.5,
+      "late_wait_ms": null,
+      "late_timed_out": null,
+      "field_after": "v000ahpxemubv10v20v30v404wdktahpxv50v60",
+      "field_unchanged": false
+    },
+    {
+      "pace_ms": 30.0,
+      "typed": [
+        "0",
+        "7",
+        "m",
+        "u",
+        "b",
+        "i",
+        "r",
+        "y",
+        "f",
+        "n"
+      ],
+      "shell_saw": [
+        "7",
+        "m",
+        "u",
+        "b",
+        "i",
+        "r",
+        "y",
+        "f",
+        "n"
+      ],
+      "in_order": false,
+      "complete": false,
+      "forwarded": 0,
+      "from_console": 9,
+      "forwarded_after_console": false,
+      "reached_legacy_ui": [
+        "0"
+      ],
+      "legacy_read_late": [],
+      "return_ms": 36.2,
+      "suspend_ms": 29.5,
+      "late_wait_ms": null,
+      "late_timed_out": null,
+      "field_after": "v000ahpxemubv10v20v30v404wdktahpxv50v60v70",
+      "field_unchanged": false
+    }
+  ],
+  "late_named_keys": [
+    {
+      "pace_ms": 0.0,
+      "typed": [
+        "enter",
+        "tab",
+        "up",
+        "ctrl+a",
+        "z"
+      ],
+      "shell_saw": [],
+      "in_order": false,
+      "complete": false,
+      "forwarded": 0,
+      "from_console": 0,
+      "forwarded_after_console": false,
+      "reached_legacy_ui": [
+        "enter",
+        "tab",
+        "up",
+        "ctrl+a",
+        "z"
+      ],
+      "legacy_read_late": [],
+      "return_ms": 116.8,
+      "suspend_ms": 112.9,
+      "late_wait_ms": null,
+      "late_timed_out": null,
+      "field_after": "v000ahpxemubv10v20v30v404wdktahpxv50v60v70z",
+      "field_unchanged": false
+    },
+    {
+      "pace_ms": 30.0,
+      "typed": [
+        "enter",
+        "tab",
+        "up",
+        "ctrl+a",
+        "z"
+      ],
+      "shell_saw": [
+        "tab",
+        "up",
+        "ctrl+a",
+        "z"
+      ],
+      "in_order": false,
+      "complete": false,
+      "forwarded": 0,
+      "from_console": 4,
+      "forwarded_after_console": false,
+      "reached_legacy_ui": [
+        "enter"
+      ],
+      "legacy_read_late": [],
+      "return_ms": 43.5,
+      "suspend_ms": 30.9,
+      "late_wait_ms": null,
+      "late_timed_out": null,
+      "field_after": "v000ahpxemubv10v20v30v404wdktahpxv50v60v70z",
+      "field_unchanged": true
+    },
+    {
+      "pace_ms": 0.0,
+      "typed": [
+        "enter",
+        "tab",
+        "up",
+        "ctrl+a",
+        "z"
+      ],
+      "shell_saw": [],
+      "in_order": false,
+      "complete": false,
+      "forwarded": 0,
+      "from_console": 0,
+      "forwarded_after_console": false,
+      "reached_legacy_ui": [
+        "enter",
+        "tab",
+        "up",
+        "ctrl+a",
+        "z"
+      ],
+      "legacy_read_late": [],
+      "return_ms": 120.4,
+      "suspend_ms": 109.7,
+      "late_wait_ms": null,
+      "late_timed_out": null,
+      "field_after": "v000ahpxemubv10v20v30v404wdktahpxv50v60v70z",
+      "field_unchanged": true
+    },
+    {
+      "pace_ms": 30.0,
+      "typed": [
+        "enter",
+        "tab",
+        "up",
+        "ctrl+a",
+        "z"
+      ],
+      "shell_saw": [
+        "tab",
+        "up",
+        "ctrl+a",
+        "z"
+      ],
+      "in_order": false,
+      "complete": false,
+      "forwarded": 0,
+      "from_console": 4,
+      "forwarded_after_console": false,
+      "reached_legacy_ui": [
+        "enter"
+      ],
+      "legacy_read_late": [],
+      "return_ms": 34.8,
+      "suspend_ms": 31.1,
+      "late_wait_ms": null,
+      "late_timed_out": null,
+      "field_after": "v000ahpxemubv10v20v30v404wdktahpxv50v60v70z",
+      "field_unchanged": true
+    }
+  ],
+  "switch_time_keys": {
+    "rows": [],
+    "to_legacy_ok": 0,
+    "to_shell_ok": 0,
+    "cases": 0
+  },
+  "late_flood": [],
+  "late_bounce": [],
+  "late_lone_escape": [],
+  "late_escape_then_arrow": [],
+  "exit": {
+    "shell_alive_after": false,
+    "shell_exit_status": 0,
+    "shell_code_logged": 0,
+    "child_code": 0,
+    "modes_after_child_exit": [
+      152,
+      7
+    ],
+    "final_modes": [
+      503,
+      7
+    ],
+    "final_modes_equal_original": true,
+    "child_exit_logged": true,
+    "child_process_left_running": false
+  },
+  "bytes_out": 724961,
+  "pyte_feed_errors": 0,
+  "shell_ticks_stopped_records": 0,
+  "shell_max_tick_gap_ms": 401.54990000000004,
+  "machine_cpu_percent_before_and_after": [
+    54.3,
+    59.5
+  ]
+}

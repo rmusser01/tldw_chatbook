@@ -12,6 +12,9 @@ Scenarios:
     stream    one streamed turn; the app is hidden and shown again while it streams,
               and is hidden when the stream ends
     approval  a turn whose tool call needs approval; the app is hidden while it waits
+    lateenter a draft is in the composer; the user presses the return key and at once
+              Enter. With --late deliver (Textual's own behaviour) the hidden app gets
+              that Enter; with --late forward the shell does.
 """
 
 from __future__ import annotations
@@ -466,6 +469,64 @@ class LiveHarness(Harness):
         self.quit_from_shell()
         self.results["saved"] = self.check_database(SENTINEL)
 
+    def scenario_lateenter(self) -> None:
+        self._start()
+        posts = len(self.provider("post"))
+        draft = "[short] late enter draft"
+        self.type(draft, pace=0.01)
+        time.sleep(0.5)
+        self.results["draft_on_screen_before"] = draft in self.shot("draft-typed")
+        key_index = len(self.shell("key"))
+        hand_index = len(self.shell("handoff_to_shell"))
+        child_index = len(self.child_keys())
+        assert self.proc is not None
+        sent = time.time_ns()
+        self.proc.write("\x02")
+        self.proc.write("\r")
+        record = self.wait(lambda: len(self.shell("handoff_to_shell")) > hand_index
+                           and self.shell("handoff_to_shell")[hand_index],
+                           self.args.step_timeout, "the shell to retake the terminal")
+        # Long enough for a send to reach the provider (0.6 to 3 s when warm).
+        time.sleep(self.args.late_hold)
+        got = self.shell("key")[key_index:]
+        child_keys = self.child_keys()[child_index:]
+        requests_hidden = len(self.provider("post")) - posts
+        self.results["late_enter"] = {
+            "mode": self.child_stats().get("late"),
+            "typed": ["ctrl+b", "enter"],
+            "provider_requests_while_hidden": requests_hidden,
+            "shell_saw": [key["key"] for key in got],
+            "shell_sources": [key["src"] for key in got],
+            "reached_app_ui": [r["key"] for r in child_keys if r.get("where") == "ui"
+                               and r["key"] != "ctrl+b"],
+            "app_read_late": [r["key"] for r in child_keys
+                              if r.get("where") in ("late", "drained", "held")],
+            "return_ms": round(record["total_ms"], 1),
+            "suspend_ms": round(record["child_suspend_ms"], 1),
+            "late_wait_ms": record.get("late_wait_ms"),
+            "late_timed_out": record.get("late_timed_out"),
+            "held_hidden_s": round((time.time_ns() - sent) / 1e9, 1),
+        }
+        self.results["show_after"] = self.show_app()
+        time.sleep(self.args.settle)
+        text = self.shot("after-return")
+        self.results["late_enter"]["draft_still_in_composer"] = draft in text
+        if requests_hidden == 0:
+            # The draft must still be the user's to send.
+            pressed = time.time_ns()
+            self.type("\r", pace=0)
+            post = self.wait(lambda: len(self.provider("post")) > posts
+                             and self.provider("post")[posts],
+                             self.args.send_timeout, "the provider to receive the draft")
+            self.results["late_enter"]["enter_after_return_ms"] = round(
+                (post["t"] - pressed) / 1e6, 1)
+        self.wait(lambda: self.provider_done(posts + 1), 120, "the provider to finish the reply")
+        time.sleep(3.0)
+        self.shot("after-reply")
+        self.results["hide_before_quit"] = self.hide_app()
+        self.quit_from_shell()
+        self.results["saved"] = self.check_database(SENTINEL)
+
     def run(self) -> int:
         try:
             code = super().run()
@@ -482,7 +543,11 @@ def main() -> int:
     parser.add_argument("--out", required=True)
     parser.add_argument("--label", required=True)
     parser.add_argument("--scenario", default="look",
-                        choices=["look", "idle", "visible", "stream", "approval"])
+                        choices=["look", "idle", "visible", "stream", "approval", "lateenter"])
+    parser.add_argument("--late", default=None, choices=["forward", "drop", "deliver"],
+                        help="what the app does with keys it reads after the return key")
+    parser.add_argument("--late-hold", type=float, default=8.0,
+                        help="lateenter: seconds hidden after the late Enter")
     parser.add_argument("--idle-hold", type=float, default=20.0)
     parser.add_argument("--guard", default="both", choices=["none", "batch", "driver", "both"])
     parser.add_argument("--quit-mode", default="resume", choices=["resume", "direct"])

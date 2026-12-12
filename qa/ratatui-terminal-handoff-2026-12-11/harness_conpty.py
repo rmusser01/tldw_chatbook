@@ -8,6 +8,8 @@ Scenarios:
     freeze   hold the child hidden and report whether its event loop keeps running
     main     long hidden hold, key routing, resize, N handoff cycles, type-ahead, quit from shell
     quitleg  hand over to the legacy UI and quit from there
+    latekeys keys typed right after the return key: the shell must get every one, in
+             the order typed, and none may reach the hidden legacy UI (child_late.py)
 """
 
 from __future__ import annotations
@@ -25,6 +27,10 @@ import pyte
 from winpty import PtyProcess
 
 SPIKE = Path(__file__).resolve().parent
+# Keys other than characters: what is written to the terminal, and the name
+# both programs give the key.
+NAMED_KEYS = [("\r", "enter"), ("\t", "tab"), ("\x1b[A", "up"), ("\x01", "ctrl+a"), ("z", "z")]
+LETTERS = "abcdefghijkmnoprstuvwxyz"  # no l and no q: the shell acts on those
 
 
 def load(path: Path) -> list[dict]:
@@ -80,7 +86,7 @@ class Harness:
         self.proc: PtyProcess | None = None
         self.results: dict[str, object] = {
             "label": args.label, "scenario": args.scenario, "guard": args.guard,
-            "quit_mode": args.quit_mode, "child": args.child,
+            "quit_mode": args.quit_mode, "child": args.child, "late": getattr(args, "late", None) or "forward",
         }
 
     # -- process
@@ -96,6 +102,10 @@ class Harness:
             PYTHONUNBUFFERED="1",
             PYTHONUTF8="1",
         )
+        if getattr(self.args, "late", None):
+            env["HANDOFF_LATE"] = self.args.late
+        if self.args.scenario == "latekeys":
+            env["HANDOFF_KEYLOG"] = "1"
         for item in self.args.env or []:
             key, _, value = item.partition("=")
             env[key] = value
@@ -174,6 +184,17 @@ class Harness:
     def child_stats(self) -> dict:
         records = [r for r in load(self.child_log) if r.get("kind") == "stats"]
         return records[-1] if records else {}
+
+    def child_keys(self) -> list[dict]:
+        """The child's key log (HANDOFF_KEYLOG=1): each key and where it went."""
+        return [r for r in load(self.child_log) if r.get("kind") == "key"]
+
+    def child_stats_after(self, stamp: int, timeout: float = 5.0) -> dict:
+        """The child's first report written after ``stamp`` (it reports every 5 ticks)."""
+        def fresh() -> dict | None:
+            stats = self.child_stats()
+            return stats if stats.get("t", 0) > stamp else None
+        return self.wait(fresh, timeout, "a fresh report from the child")
 
     def wait(self, predicate, timeout: float, what: str):
         deadline = time.monotonic() + timeout
@@ -435,8 +456,13 @@ class Harness:
                       "hidden during type-ahead")
             time.sleep(0.15)
         time.sleep(0.8)
-        shell_total = self.shell_stats().get("keys", 0)
-        child_total = self.child_stats().get("keys", 0)
+        shell_final, child_final = self.shell_stats(), self.child_stats()
+        shell_total = shell_final.get("keys", 0)
+        child_total = child_final.get("keys", 0)
+        # A late key is read by the legacy UI and handled by the shell, so it is
+        # in both totals. Count each key once, where it was read from the console.
+        shell_forwarded = shell_final.get("forwarded") or 0
+        shell_read = shell_total - shell_forwarded
         modes = self.results["console_modes"]
         self.results["handoff"] = {
             "cycles": args.cycles,
@@ -457,11 +483,26 @@ class Harness:
             "typed_to_shell": typed_shell, "typed_to_legacy": typed_child,
             "type_ahead_sent": ahead_sent,
             "total_sent": typed_shell + typed_child + ahead_sent,
-            "shell_received": shell_total, "legacy_received": child_total,
-            "total_received": shell_total + child_total,
-            "lost": typed_shell + typed_child + ahead_sent - shell_total - child_total,
-            "legacy_keys_while_suspended": self.child_stats().get("keys_while_suspended"),
-            "legacy_keys_swallowed": self.child_stats().get("swallowed"),
+            "shell_received": shell_read, "legacy_received": child_total,
+            "total_received": shell_read + child_total,
+            "lost": typed_shell + typed_child + ahead_sent - shell_read - child_total,
+            "legacy_keys_while_suspended": child_final.get("keys_while_suspended"),
+            "legacy_keys_swallowed": child_final.get("swallowed"),
+            "late_mode": child_final.get("late"),
+            "late_keys_seen_by_legacy": child_final.get("late_seen"),
+            "late_keys_forwarded": child_final.get("late_forwarded"),
+            "late_keys_handled_by_shell": shell_forwarded,
+            "late_keys_returned_to_legacy": shell_final.get("returned"),
+            "late_keys_returned_delivered": child_final.get("returned_delivered"),
+            "late_read_timeouts": child_final.get("late_read_timeouts"),
+            "late_stragglers": child_final.get("late_stragglers"),
+            "late_wait_max_ms": child_final.get("late_wait_max_ms"),
+            "input_stop_to_mode_reset_ms": summarize(
+                [r["mode_gap_ms"] for r in load(self.child_log)
+                 if r.get("kind") == "hidden" and r.get("mode_gap_ms")]),
+            "late_wait_ms": summarize([r["late_wait_ms"] for r in self.shell("handoff_to_shell")
+                                       if r.get("late_wait_ms") is not None]),
+            "shell_unmapped_keys": shell_final.get("unmapped"),
             "shell_mouse_events": self.shell_stats().get("mouse"),
             "shell_other_events": self.shell_stats().get("other"),
         }
@@ -496,6 +537,281 @@ class Harness:
         self.results[f"mouse_while_{owner}_owns"] = result
         return result["shell_keys_from_reports" if owner == "shell" else "legacy_keys_from_reports"]
 
+    # -- late keys
+    def late_burst(self, units: list[str], pace: float, expect: list[str]) -> dict:
+        """With the legacy UI on screen: press the return key, then type ``units``."""
+        key_index = len(self.shell("key"))
+        hand_index = len(self.shell("handoff_to_shell"))
+        child_index = len(self.child_keys())
+        assert self.proc is not None
+        self.proc.write("\x02")
+        for unit in units:
+            if pace:
+                time.sleep(pace)
+            self.proc.write(unit)
+        record = self.wait(lambda: len(self.shell("handoff_to_shell")) > hand_index
+                           and self.shell("handoff_to_shell")[hand_index],
+                           self.args.step_timeout, "the shell to retake the terminal")
+        try:
+            self.wait(lambda: len(self.shell("key")) - key_index >= len(expect),
+                      self.args.key_wait,
+                      "the keys typed after the return key to reach the shell")
+            complete = True
+        except StepFailed:
+            complete = False
+        time.sleep(0.3)  # a key handled twice would show up here
+        got = self.shell("key")[key_index:]
+        names = [key["key"] for key in got]
+        sources = [key["src"] for key in got]
+        first_console = sources.index("console") if "console" in sources else len(sources)
+        child_keys = self.child_keys()[child_index:]
+        return {
+            "pace_ms": round(pace * 1000, 1), "typed": expect, "shell_saw": names,
+            "in_order": names == expect, "complete": complete,
+            "forwarded": sources.count("forwarded"), "from_console": sources.count("console"),
+            "forwarded_after_console": "forwarded" in sources[first_console:],
+            "reached_legacy_ui": [r["key"] for r in child_keys if r.get("where") == "ui"
+                                  and r["key"] != "ctrl+b"],
+            "legacy_read_late": [r["key"] for r in child_keys
+                                 if r.get("where") in ("late", "drained", "held")],
+            "return_ms": round(record["total_ms"], 1),
+            "suspend_ms": round(record["child_suspend_ms"], 1),
+            "late_wait_ms": record.get("late_wait_ms"),
+            "late_timed_out": record.get("late_timed_out"),
+            "t_done": time.time_ns(),
+        }
+
+    def type_visible(self, text: str, field: str) -> str:
+        """Type into the legacy UI's field while it is on screen; return the new text."""
+        self.type(text)
+        field += text
+        self.wait(lambda: self.child_stats().get("field") == field, 10,
+                  f"{text!r} in the legacy UI's field")
+        return field
+
+    def scenario_latekeys(self) -> None:
+        args = self.args
+        self.boot()
+        paces = [0.0, 0.004, 0.012, 0.03]
+        field = ""     # what the legacy UI's field holds
+        expected = ""  # what it should hold: only what was typed for the legacy UI
+        rows: list[dict] = []
+        for cycle in range(args.cycles):
+            self.to_legacy()
+            field = self.type_visible(f"v{cycle % 10}", field)
+            expected += f"v{cycle % 10}"
+            burst = f"{cycle % 100:02d}" + "".join(
+                LETTERS[(cycle * 5 + i * 7) % len(LETTERS)] for i in range(args.burst - 2))
+            row = self.late_burst(list(burst), paces[cycle % len(paces)], list(burst))
+            row["field_after"] = self.child_stats_after(row["t_done"]).get("field")
+            row["field_unchanged"] = row["field_after"] == field
+            field = row["field_after"] if row["field_after"] is not None else field
+            rows.append(row)
+
+        # Keys that are not characters, at two paces so that both routes are likely.
+        named: list[dict] = []
+        for pace in (0.0, 0.03, 0.0, 0.03):
+            self.to_legacy()
+            row = self.late_burst([unit for unit, _ in NAMED_KEYS], pace,
+                                  [name for _, name in NAMED_KEYS])
+            row["field_after"] = self.child_stats_after(row["t_done"]).get("field")
+            row["field_unchanged"] = row["field_after"] == field
+            field = row["field_after"] if row["field_after"] is not None else field
+            named.append(row)
+
+        # Keys that are not characters, typed right at each switch. The console
+        # stores a key in the form asked for by the program that owns it at that
+        # instant, and the other program may be the one that reads it.
+        switches: list[dict] = []
+        for pace in [0.0, 0.002, 0.006] * args.switch_rounds:
+            child_index = len(self.child_keys())
+            shown_index = len(self.shell("handoff_to_legacy"))
+            assert self.proc is not None
+            self.proc.write("l")
+            for unit in ("\x1b[A", "k"):
+                if pace:
+                    time.sleep(pace)
+                self.proc.write(unit)
+            self.wait(lambda: len(self.shell("handoff_to_legacy")) > shown_index,
+                      args.step_timeout, "the legacy UI shown for a switch-time key")
+            try:
+                # "returned" = read by the shell behind the `l` and given back.
+                self.wait(lambda: len([r for r in self.child_keys()[child_index:]
+                                       if r.get("where") in ("ui", "returned")]) >= 2,
+                          args.key_wait, "the keys typed behind l to reach the legacy UI")
+            except StepFailed:
+                pass
+            time.sleep(0.3)
+            legacy_saw = [r["key"] for r in self.child_keys()[child_index:]
+                          if r.get("where") in ("ui", "returned")]
+            field = self.child_stats_after(time.time_ns()).get("field") or field
+            expected += "k"
+            row = self.late_burst(["\x1b[A"] * 6 + ["m"], pace, ["up"] * 6 + ["m"])
+            switches.append({
+                "pace_ms": round(pace * 1000, 1),
+                "to_legacy_typed": ["l", "up", "k"], "legacy_saw": legacy_saw,
+                "to_legacy_ok": legacy_saw == ["up", "k"],
+                "to_shell_typed": row["typed"], "shell_saw": row["shell_saw"],
+                "to_shell_ok": row["in_order"], "forwarded": row["forwarded"],
+                "from_console": row["from_console"],
+            })
+
+        # Many arrows with no pause behind the return key: some land after
+        # Textual's input thread has stopped and before the console leaves
+        # Textual's input mode.
+        floods: list[dict] = []
+        for _ in range(args.floods):
+            self.to_legacy()
+            row = self.late_burst(["\x1b[A"] * args.flood + ["m"], 0.0,
+                                  ["up"] * args.flood + ["m"])
+            floods.append({
+                "typed": f"{args.flood} up arrows and m", "complete": row["complete"],
+                "in_order": row["in_order"], "forwarded": row["forwarded"],
+                "from_console": row["from_console"],
+                "shell_saw_other_than_typed": [name for name in row["shell_saw"]
+                                               if name not in ("up", "m")][:30],
+                "ups_seen": row["shell_saw"].count("up"), "return_ms": row["return_ms"],
+            })
+
+        # A late `l`: the user asked for the shell and at once for the legacy UI
+        # again. What was typed after the `l` belongs to the legacy UI.
+        bounces: list[dict] = []
+        for number in range(args.bounces):
+            self.to_legacy()
+            field = self.type_visible(f"b{number % 10}", field)
+            key_index = len(self.shell("key"))
+            shown_index = len(self.shell("handoff_to_legacy"))
+            shell0, child0 = self.shell_stats(), self.child_stats()
+            self.type("\x02xylpw", pace=0.004 if number % 2 else 0)
+            self.wait(lambda: len(self.shell("handoff_to_legacy")) > shown_index,
+                      args.step_timeout, "the legacy UI shown again after a late l")
+            try:
+                self.wait(lambda: self.child_stats().get("field") == field + "pw",
+                          args.key_wait,
+                          "the keys typed after the late l in the legacy UI's field")
+            except StepFailed:
+                pass
+            time.sleep(0.3)
+            got = self.shell("key")[key_index:]
+            shell1 = self.shell_stats()
+            child1 = self.child_stats_after(time.time_ns())
+            bounces.append({
+                "pace_ms": 4.0 if number % 2 else 0.0,
+                "typed": ["ctrl+b", "x", "y", "l", "p", "w"],
+                "shell_saw": [key["key"] for key in got],
+                "shell_sources": [key["src"] for key in got],
+                "field_before": field, "field_after": child1.get("field"),
+                "field_ok": child1.get("field") == field + "pw",
+                "returned_by_shell": (shell1.get("returned") or 0) - (shell0.get("returned") or 0),
+                "returned_delivered": (child1.get("returned_delivered") or 0)
+                - (child0.get("returned_delivered") or 0),
+                "shell_state": shell1.get("state"),
+            })
+            expected += f"b{number % 10}pw"
+            field = child1.get("field") or field
+            self.to_shell()
+
+        # Escape pressed alone as the last late key. Textual's parser holds a lone
+        # escape for a moment to see whether a sequence follows; this shows what
+        # becomes of it when the input thread stops meanwhile. Reported, not judged.
+        escapes: list[dict] = []
+        for _ in range(args.escapes):
+            self.to_legacy()
+            # Control: the same key with the legacy UI on screen and staying there.
+            child_index = len(self.child_keys())
+            assert self.proc is not None
+            self.proc.write("\x1b")
+            time.sleep(0.7)
+            control = [r["key"] for r in self.child_keys()[child_index:] if r.get("where") == "ui"]
+            key_index = len(self.shell("key"))
+            row = self.late_burst(["a", "b", "\x1b"], 0.0, ["a", "b", "escape"])
+            time.sleep(0.7)
+            row["escape_alone_on_screen_reached_legacy_ui"] = control
+            row["shell_saw_within_1s"] = [key["key"] for key in self.shell("key")[key_index:]]
+            row["escape_arrived"] = "escape" in row["shell_saw_within_1s"]
+            escapes.append(row)
+
+        # Escape and then an arrow right behind the return key. What the legacy
+        # UI makes of the same keys on screen is recorded beside it.
+        escape_arrows: list[dict] = []
+        for pace in [0.0, 0.004, 0.012][:args.escapes]:
+            self.to_legacy()
+            child_index = len(self.child_keys())
+            assert self.proc is not None
+            for unit in ("\x1b", "\x1b[A", "z"):
+                if pace:
+                    time.sleep(pace)
+                self.proc.write(unit)
+            time.sleep(0.7)
+            control = [r["key"] for r in self.child_keys()[child_index:] if r.get("where") == "ui"]
+            field = self.child_stats_after(time.time_ns()).get("field") or field
+            expected += "z"
+            row = self.late_burst(["\x1b", "\x1b[A", "z"], pace, control)
+            row["same_keys_on_screen_reached_legacy_ui"] = control
+            row["same_as_on_screen"] = row["shell_saw"] == control
+            escape_arrows.append(row)
+
+        shell_final = self.shell_stats()
+        child_final = self.child_stats_after(time.time_ns())
+        by_pace: dict[str, dict] = {}
+        for row in rows:
+            entry = by_pace.setdefault(str(row["pace_ms"]), {"cycles": 0, "forwarded": 0,
+                                                             "from_console": 0, "return_ms": []})
+            entry["cycles"] += 1
+            entry["forwarded"] += row["forwarded"]
+            entry["from_console"] += row["from_console"]
+            entry["return_ms"].append(row["return_ms"])
+        for entry in by_pace.values():
+            entry["return_ms"] = summarize(entry["return_ms"])
+        checked = rows + named
+        self.results["late_keys"] = {
+            "cycles": len(rows), "keys_per_cycle": args.burst,
+            "all_complete": all(row["complete"] for row in checked),
+            "all_in_order": all(row["in_order"] for row in checked),
+            "any_forwarded_after_console": any(row["forwarded_after_console"] for row in checked),
+            "any_reached_legacy_ui": any(row["reached_legacy_ui"] for row in checked),
+            "all_fields_unchanged": all(row["field_unchanged"] for row in checked),
+            "keys_typed_late": sum(len(row["typed"]) for row in checked),
+            "forwarded": sum(row["forwarded"] for row in checked),
+            "from_console": sum(row["from_console"] for row in checked),
+            "by_pace": by_pace,
+            "return_ms": summarize([row["return_ms"] for row in rows]),
+            "suspend_ms": summarize([row["suspend_ms"] for row in rows]),
+            "late_wait_ms": summarize([row["late_wait_ms"] for row in checked
+                                       if row["late_wait_ms"] is not None]),
+            "late_read_timeouts": child_final.get("late_read_timeouts"),
+            "late_stragglers": child_final.get("late_stragglers"),
+            "input_stop_to_mode_reset_ms": summarize(
+                [r["mode_gap_ms"] for r in load(self.child_log)
+                 if r.get("kind") == "hidden" and r.get("mode_gap_ms")]),
+            "shell_unmapped_keys": shell_final.get("unmapped"),
+            "legacy_late_forwarded": child_final.get("late_forwarded"),
+            "legacy_late_held": child_final.get("late_held"),
+            "shell_forwarded": shell_final.get("forwarded"),
+            "shell_returned": shell_final.get("returned"),
+            "legacy_returned_delivered": child_final.get("returned_delivered"),
+            "final_field": child_final.get("field"), "expected_field": expected,
+            "final_field_as_expected": child_final.get("field") == expected,
+        }
+        self.results["late_keys_rows"] = [
+            {k: v for k, v in row.items() if k != "t_done"} for row in rows]
+        self.results["late_named_keys"] = [
+            {k: v for k, v in row.items() if k != "t_done"} for row in named]
+        self.results["switch_time_keys"] = {
+            "rows": switches,
+            "to_legacy_ok": sum(1 for row in switches if row["to_legacy_ok"]),
+            "to_shell_ok": sum(1 for row in switches if row["to_shell_ok"]),
+            "cases": len(switches),
+        }
+        self.results["late_flood"] = floods
+        self.results["late_bounce"] = bounces
+        self.results["late_lone_escape"] = [
+            {k: v for k, v in row.items() if k != "t_done"} for row in escapes]
+        self.results["late_escape_then_arrow"] = [
+            {k: v for k, v in row.items() if k != "t_done"} for row in escape_arrows]
+        self.type("q", pace=0)
+        self.finish()
+
     def scenario_quitleg(self) -> None:
         self.boot()
         self.to_legacy()
@@ -528,7 +844,17 @@ def main() -> int:
     parser.add_argument("--shell-exe", default=None, help="the ratatui shell; default is the stub")
     parser.add_argument("--out", required=True)
     parser.add_argument("--label", required=True)
-    parser.add_argument("--scenario", default="main", choices=["freeze", "main", "quitleg"])
+    parser.add_argument("--scenario", default="main",
+                        choices=["freeze", "main", "quitleg", "latekeys"])
+    parser.add_argument("--late", default=None, choices=["forward", "drop", "deliver"],
+                        help="what the legacy UI does with keys it reads after the return key")
+    parser.add_argument("--burst", type=int, default=10, help="latekeys: keys per cycle")
+    parser.add_argument("--bounces", type=int, default=4, help="latekeys: late-l cases")
+    parser.add_argument("--escapes", type=int, default=3, help="latekeys: lone-escape cases")
+    parser.add_argument("--floods", type=int, default=3, help="latekeys: arrow floods")
+    parser.add_argument("--flood", type=int, default=150, help="latekeys: arrows per flood")
+    parser.add_argument("--switch-rounds", type=int, default=2,
+                        help="latekeys: rounds of three arrow-at-the-switch cases")
     parser.add_argument("--guard", default="driver", choices=["none", "batch", "driver", "both"])
     parser.add_argument("--quit-mode", default="resume", choices=["resume", "direct"])
     parser.add_argument("--child", default="minimal")
@@ -543,6 +869,8 @@ def main() -> int:
     parser.add_argument("--keys", type=int, default=50)
     parser.add_argument("--boot-timeout", type=float, default=60.0)
     parser.add_argument("--step-timeout", type=float, default=20.0)
+    parser.add_argument("--key-wait", type=float, default=5.0,
+                        help="latekeys: seconds to wait for typed keys to be logged")
     parser.add_argument("--resize-on-resume", action="store_true")
     args = parser.parse_args()
     args.allow_exit = False

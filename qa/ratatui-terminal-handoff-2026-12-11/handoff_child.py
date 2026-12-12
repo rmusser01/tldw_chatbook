@@ -8,7 +8,16 @@ Environment:
     HANDOFF_TOKEN  per-launch secret
     HANDOFF_GUARD  none | batch | driver | both  (how repaints are held back while hidden)
     HANDOFF_QUIT   resume | direct               (how a quit while hidden is done)
-    HANDOFF_SWALLOW  1 = drop keys that arrive after the driver was suspended
+    HANDOFF_LATE   forward | drop | deliver      (keys Textual reads after the user asked
+                   for the shell: hand them to the shell in order, drop them, or let
+                   them reach the hidden UI as Textual would)
+    HANDOFF_SWALLOW  1 = the older name for HANDOFF_LATE=drop
+    HANDOFF_HELD   0 = do not look for a key Textual's stopped input thread was
+                   still holding (an Escape pressed alone waits there for ESCDELAY)
+    HANDOFF_DRAIN  both | stop | 0   (read what is still in the console's input
+                   buffer when this UI stops reading and when it starts again;
+                   "stop" does only the first)
+    HANDOFF_KEYLOG   1 = log every key and where it went
     HANDOFF_WINRESIZE  1 = apply the TASK-40260 resize fix here (the minimal child only)
     HANDOFF_CHILD_LOG  JSON-lines log path
 """
@@ -35,7 +44,18 @@ TOKEN = os.environ.get("HANDOFF_TOKEN", "")
 LOG_PATH = os.environ.get("HANDOFF_CHILD_LOG")
 RESIZE_ON_RESUME = os.environ.get("HANDOFF_RESIZE_ON_RESUME", "0") == "1"
 WINRESIZE = os.environ.get("HANDOFF_WINRESIZE", "1") == "1"
-SWALLOW = os.environ.get("HANDOFF_SWALLOW", "0") == "1"
+LATE = os.environ.get("HANDOFF_LATE") or (
+    "drop" if os.environ.get("HANDOFF_SWALLOW", "0") == "1" else "forward")
+KEYLOG = os.environ.get("HANDOFF_KEYLOG", "0") == "1"
+HELD = os.environ.get("HANDOFF_HELD", "1") == "1"
+DRAIN = os.environ.get("HANDOFF_DRAIN", "both")
+# Keys with no character, by Windows virtual-key code, under Textual's names.
+VK_KEYS = {0x26: "up", 0x28: "down", 0x25: "left", 0x27: "right", 0x24: "home", 0x23: "end",
+           0x21: "pageup", 0x22: "pagedown", 0x2D: "insert", 0x2E: "delete",
+           **{0x70 + n: f"f{n + 1}" for n in range(12)}}
+VK_SPACE = 0x20
+# How long the hidden report waits for the keys Textual had already read.
+LATE_READ_TIMEOUT_S = 2.0
 
 _log_lock = threading.Lock()
 
@@ -57,6 +77,42 @@ def _rss_mb() -> float | None:
         return None
 
 
+# The parser of Textual's Windows input thread, newest last. Textual keeps it
+# in a local of the thread's run(); this is the only way to reach it afterwards.
+_INPUT_PARSERS: list[object] = []
+
+
+def track_input_parser() -> None:
+    """Keep hold of the parser Textual's Windows input thread creates.
+
+    An Escape pressed alone is held in that parser for ESCDELAY (100 ms) in case
+    a sequence follows. If the thread stops first, Textual never reports the key.
+    With the parser in reach, ``HandoffMixin._held_keys`` can still read it.
+    This leans on Textual 8.2.8's private names; a product version belongs in
+    the app's own Windows driver adapter.
+    """
+    if sys.platform != "win32":
+        return
+    from textual.drivers import win32
+
+    base = win32.XTermParser
+    if getattr(base, "handoff_tracked", False):
+        return
+
+    class TrackedParser(base):  # type: ignore[misc, valid-type]
+        handoff_tracked = True
+
+        def __init__(self, *args: object, **kwargs: object) -> None:
+            super().__init__(*args, **kwargs)
+            _INPUT_PARSERS[:] = [self]
+
+    win32.XTermParser = TrackedParser  # type: ignore[misc]
+
+
+class LateKeysRead(events.Event, bubble=False):
+    """Marks, in the app's queue, the end of the keys Textual's input thread read."""
+
+
 class HandoffMixin:
     """Add BEFORE the App class in the base list. Bind a key to ``to_shell``."""
 
@@ -70,6 +126,30 @@ class HandoffMixin:
         self._keys = 0
         self._keys_while_suspended = 0
         self._swallowed = 0
+        # Keys read after the user asked for the shell (see _begin_hide).
+        self._late_capture = False
+        self._late_open = False
+        self._late_keys: list[dict[str, object]] = []
+        self._late_read = asyncio.Event()
+        self._late_seen = 0
+        self._late_forwarded = 0
+        self._late_read_timeouts = 0
+        self._late_stragglers = 0
+        self._late_wait_max_ms = 0.0
+        self._late_held = 0
+        # From Textual's input thread stopping to the console leaving Textual's
+        # input mode: a key that arrives in between is stored the way Textual
+        # reads keys, and the shell is the one that reads it.
+        self._t_input_stopped = 0.0
+        self._mode_gap_ms = 0.0
+        self._mode_gap_max_ms = 0.0
+        self._console_in_before: int | None = None
+        self._drained: list[events.Key] = []
+        self._late_drained = 0
+        self._arrival_drained = 0
+        self._returned = 0
+        self._returned_delivered = 0
+        self._returned_ids: set[int] = set()
         self._resizes = 0
         self._mouse = 0
         self._suspended_writes = 0
@@ -86,6 +166,8 @@ class HandoffMixin:
     def get_driver_class(self):  # type: ignore[no-untyped-def]
         base = super().get_driver_class()  # type: ignore[misc]
         app = self
+        if LATE == "forward" and HELD:
+            track_input_parser()
 
         class CountingDriver(base):  # type: ignore[misc, valid-type]
             def write(self, data: str) -> None:
@@ -96,8 +178,25 @@ class HandoffMixin:
                         return
                 super().write(data)
 
+            def disable_input(self) -> None:
+                super().disable_input()  # Textual's input thread is joined in here
+                app._t_input_stopped = time.perf_counter()
+                if app._late_capture and LATE == "forward" and DRAIN in ("both", "stop"):
+                    app._drain_at_stop()
+
+            def close(self) -> None:
+                super().close()
+                app._note_mode_reset()
+
             def start_application_mode(self) -> None:
+                restore = None
+                if sys.platform == "win32":
+                    restore = app._drain_at_start()
                 super().start_application_mode()
+                if restore is not None:
+                    # Textual would put back the modes it found, and it found
+                    # the input mode already changed by _drain_at_start.
+                    self._restore_console = restore
                 if sys.platform == "win32" and WINRESIZE:
                     # Same fix the real app applies (TASK-40260): Textual 8.2.8
                     # drops ENABLE_WINDOW_INPUT, so resizes are never reported.
@@ -148,6 +247,19 @@ class HandoffMixin:
             "keys": self._keys,
             "keys_while_suspended": self._keys_while_suspended,
             "swallowed": self._swallowed,
+            "late": LATE,
+            "late_seen": self._late_seen,
+            "late_forwarded": self._late_forwarded,
+            "late_read_timeouts": self._late_read_timeouts,
+            "late_stragglers": self._late_stragglers,
+            "late_wait_max_ms": self._late_wait_max_ms,
+            "late_held": self._late_held,
+            "late_drained": self._late_drained,
+            "arrival_drained": self._arrival_drained,
+            "drain": DRAIN,
+            "mode_gap_max_ms": self._mode_gap_max_ms,
+            "returned": self._returned,
+            "returned_delivered": self._returned_delivered,
             "resizes": self._resizes,
             "mouse": self._mouse,
             "size": [size.width, size.height],
@@ -177,21 +289,261 @@ class HandoffMixin:
 
     # -- input accounting
     async def on_event(self, event: events.Event) -> None:
+        if isinstance(event, LateKeysRead):
+            self._late_read.set()
+            return
         if isinstance(event, events.Key) and not event.is_forwarded:
-            # Count each press once (it comes back here when it bubbles).
-            self._keys += 1
-            if self._handoff_suspended:
-                # Read by Textual's input thread before it stopped, delivered
-                # after the driver was suspended: the user cannot see this UI.
-                self._keys_while_suspended += 1
-                if SWALLOW:
-                    self._swallowed += 1
-                    return
+            # Each press comes here once (it is "forwarded" when it bubbles back).
+            if id(event) in self._returned_ids:
+                # The shell gave this key back: it was typed after the key that
+                # asked for this UI again.
+                self._returned_ids.discard(id(event))
+                self._returned_delivered += 1
+                if KEYLOG:
+                    log(kind="key", where="returned", key=event.key)
+            else:
+                self._keys += 1
+                if self._handoff_suspended:
+                    self._keys_while_suspended += 1
+                if self._late_capture:
+                    # Typed after the user asked for the shell, but read by
+                    # Textual's input thread before it stopped. The user is
+                    # no longer typing at this UI.
+                    self._late_seen += 1
+                    if LATE == "forward":
+                        self._take_late_key(event)
+                        return
+                    if LATE == "drop":
+                        self._swallowed += 1
+                        return
+                if KEYLOG:
+                    log(kind="key", where="ui", key=event.key)
         elif isinstance(event, events.Resize):
             self._resizes += 1
         elif isinstance(event, events.MouseEvent) and not event.is_forwarded:
             self._mouse += 1
         await super().on_event(event)  # type: ignore[misc]
+
+    # -- keys read after the user asked for the shell
+    def _take_late_key(self, event: events.Key) -> None:
+        entry: dict[str, object] = {"key": event.key, "char": event.character}
+        if KEYLOG:
+            log(kind="key", where="late", key=event.key)
+        if self._late_open:
+            self._late_keys.append(entry)
+            return
+        # After the hidden report. Textual's input thread is stopped by then,
+        # so this is not expected; the key is still not lost.
+        self._late_stragglers += 1
+        self._late_forwarded += 1
+        self._send(event="late_keys", keys=[entry])
+
+    async def _collect_late_keys(self) -> tuple[list[dict[str, object]], dict[str, object]]:
+        """Wait until every key Textual has read is in ``_late_keys``; return them.
+
+        Call with the driver suspended: the input thread is joined, so it reads
+        nothing more. What it read before is still on its way here, through
+        ``run_coroutine_threadsafe(app._post_message(key))``. The marker takes
+        the same route, so it is queued behind every such key, and the app
+        handles its queue in order.
+        """
+        if LATE != "forward" or not self._late_capture:
+            self._late_open = False
+            return [], {}
+        started = time.perf_counter()
+        self._late_read.clear()
+        asyncio.run_coroutine_threadsafe(
+            self._post_message(LateKeysRead()),  # type: ignore[attr-defined]
+            asyncio.get_running_loop())
+        timed_out = False
+        try:
+            await asyncio.wait_for(self._late_read.wait(), LATE_READ_TIMEOUT_S)
+        except asyncio.TimeoutError:
+            timed_out = True
+            self._late_read_timeouts += 1
+        keys, self._late_keys = self._late_keys, []
+        self._late_open = False
+        # Then what was still in the console's buffer when the thread stopped,
+        # and last what its parser still held.
+        drained, self._drained = self._drained, []
+        self._late_drained += len(drained)
+        held = self._held_keys()
+        self._late_held += len(held)
+        for where, batch in (("drained", drained), ("held", held)):
+            for event in batch:
+                self._keys += 1
+                self._late_seen += 1
+                keys.append({"key": event.key, "char": event.character})
+                if KEYLOG:
+                    log(kind="key", where=where, key=event.key)
+        self._late_forwarded += len(keys)
+        wait_ms = round((time.perf_counter() - started) * 1000.0, 2)
+        self._late_wait_max_ms = max(self._late_wait_max_ms, wait_ms)
+        return keys, {"late_wait_ms": wait_ms, "late_timed_out": timed_out}
+
+    # -- keys left in the console's input buffer at a switch
+    #
+    # The console stores each key, when it is typed, in the form its input mode
+    # asks for at that moment. Under Textual's mode an Up arrow is stored as the
+    # three characters ESC [ A, and Enter as a bare carriage return with no key
+    # code; under the shell's mode each is one key record. A key typed just
+    # before a switch is still in the buffer in the old form when the other
+    # program starts to read, and that program reads it as something else.
+    # So whoever changes the mode reads what was typed before the change.
+
+    def _note_mode_reset(self) -> None:
+        if self._t_input_stopped:
+            gap = (time.perf_counter() - self._t_input_stopped) * 1000.0
+            self._mode_gap_ms = round(gap, 3)
+            self._mode_gap_max_ms = max(self._mode_gap_max_ms, self._mode_gap_ms)
+            self._t_input_stopped = 0.0
+
+    def _drain_at_stop(self) -> None:
+        """Right after Textual's input thread stopped: take what it did not read.
+
+        The input mode goes back first, so that keys typed from now on are
+        stored the shell's way and wait in the buffer for the shell. What is in
+        the buffer at that point was typed before, and is handed over with the
+        other late keys (``_collect_late_keys``).
+        """
+        if sys.platform != "win32" or self._console_in_before is None:
+            return
+        from textual.drivers import win32
+
+        win32.set_console_mode(sys.__stdin__, self._console_in_before)
+        self._note_mode_reset()
+        parser = _INPUT_PARSERS[-1] if _INPUT_PARSERS else None
+        self._drained.extend(self._read_pending_keys(parser))
+
+    def _drain_at_start(self):  # type: ignore[no-untyped-def]
+        """Just before Textual starts to read: take what the shell did not read.
+
+        Returns what puts the console modes back as they are now, for the
+        driver to call when it closes.
+        """
+        from textual.drivers import win32
+
+        mode_in = win32.get_console_mode(sys.__stdin__)
+        mode_out = win32.get_console_mode(sys.__stdout__)
+        self._console_in_before = mode_in
+        if LATE != "forward" or DRAIN != "both":
+            return None
+        # Keys typed from now on are stored Textual's way.
+        win32.set_console_mode(sys.__stdin__, mode_in | win32.ENABLE_VIRTUAL_TERMINAL_INPUT)
+        for event in self._read_pending_keys(None):
+            self._arrival_drained += 1
+            self.post_message(event)  # type: ignore[attr-defined]
+
+        def restore() -> None:
+            win32.set_console_mode(sys.__stdin__, mode_in)
+            win32.set_console_mode(sys.__stdout__, mode_out)
+
+        return restore
+
+    def _read_pending_keys(self, parser: object | None) -> list[events.Key]:
+        """Read every key now in the console's input buffer, in either form.
+
+        ``parser`` is the stopped input thread's parser, so that a sequence it
+        had begun is completed; without one a new parser is used and flushed.
+        """
+        from ctypes import byref, wintypes
+
+        from textual._xterm_parser import XTermParser
+        from textual.drivers import win32
+
+        handle = wintypes.HANDLE(win32.GetStdHandle(win32.STD_INPUT_HANDLE))
+        pending = wintypes.DWORD(0)
+        win32.KERNEL32.GetNumberOfConsoleInputEvents(handle, byref(pending))
+        own_parser = parser is None
+        if own_parser:
+            parser = XTermParser()
+        keys: list[events.Key] = []
+
+        def take(tokens) -> None:  # type: ignore[no-untyped-def]
+            keys.extend(token for token in tokens if isinstance(token, events.Key))
+
+        def release_held() -> None:
+            # An Escape the parser is still holding was typed before whatever
+            # comes next, so it is given up first.
+            if not own_parser and not HELD:
+                return  # the control run that leaves a held key alone
+            if getattr(parser, "_timeout_time", None) is not None:
+                parser._timeout_time = 0.0  # type: ignore[union-attr]
+                take(parser.tick())  # type: ignore[union-attr]
+
+        try:
+            take(parser.tick())  # type: ignore[union-attr]
+            if pending.value:
+                records = (win32.INPUT_RECORD * pending.value)()
+                read = wintypes.DWORD(0)
+                win32.KERNEL32.ReadConsoleInputW(handle, byref(records), pending.value,
+                                                 byref(read))
+                text: list[str] = []
+
+                def feed() -> None:
+                    if text:
+                        take(parser.feed(  # type: ignore[union-attr]
+                            "".join(text).encode("utf-16", "surrogatepass").decode("utf-16")))
+                        text.clear()
+
+                for record in records[: read.value]:
+                    if record.EventType != 0x0001:  # only key records
+                        continue
+                    key = record.Event.KeyEvent
+                    if not key.bKeyDown:
+                        continue
+                    code = key.wVirtualKeyCode
+                    if key.dwControlKeyState and code == 0:
+                        continue  # as Textual's own reader does
+                    char = key.uChar.UnicodeChar
+                    if char != "\x00" or code in (0, VK_SPACE):
+                        text.append(char)
+                    elif code in VK_KEYS:
+                        feed()
+                        release_held()
+                        keys.append(events.Key(VK_KEYS[code], None))
+                    # else a modifier on its own: nothing was typed
+                feed()
+            if own_parser:
+                release_held()  # the stopped thread's parser is left to _held_keys
+        except Exception as error:  # noqa: BLE001 - never fail the handoff over this
+            log(kind="drain_failed", error=repr(error))
+        return keys
+
+    def _held_keys(self) -> list[events.Key]:
+        """Keys the stopped input thread's parser was still holding.
+
+        Call only with the driver suspended: the thread is joined then, and
+        nothing else touches its parser.
+        """
+        if not HELD or not _INPUT_PARSERS:
+            return []
+        parser = _INPUT_PARSERS[-1]
+        if getattr(parser, "_timeout_time", None) is None:
+            return []
+        try:
+            parser._timeout_time = 0.0  # type: ignore[attr-defined]
+            return [token for token in parser.tick()  # type: ignore[attr-defined]
+                    if isinstance(token, events.Key)]
+        except Exception as error:  # noqa: BLE001 - never fail the handoff over this
+            log(kind="held_keys_failed", error=repr(error))
+            return []
+
+    def _begin_show(self, returned: list[dict[str, object]]) -> None:
+        """The shell asked for this UI. ``returned`` are late keys it did not use.
+
+        They were typed after the key that asked for this UI, so they belong
+        here, ahead of anything this UI reads once its driver is back.
+        """
+        self._late_capture = False
+        for entry in returned:
+            character = entry.get("char")
+            event = events.Key(str(entry.get("key")),
+                               character if isinstance(character, str) else None)
+            self._returned_ids.add(id(event))
+            self.post_message(event)  # type: ignore[attr-defined]
+        self._returned += len(returned)
+        self._show.set()
 
     # -- control channel
     def _send(self, **message: object) -> None:
@@ -216,7 +568,7 @@ class HandoffMixin:
             message = json.loads(line)
             command = message.get("cmd")
             if command == "show":
-                self._show.set()
+                self._begin_show(message.get("keys") or [])
             elif command == "hide":
                 self._begin_hide("shell")
             elif command == "report":
@@ -240,6 +592,11 @@ class HandoffMixin:
         if self._hold_running:
             return
         self._hold_running = True
+        if LATE != "deliver":
+            # From this moment the user is typing at the shell.
+            self._late_capture = True
+            self._late_open = True
+            self._late_keys = []
         self._t_hide_req = time.time_ns()
         self.run_worker(self._hold_hidden(reason), group="handoff", exit_on_error=False)  # type: ignore[attr-defined]
 
@@ -253,8 +610,12 @@ class HandoffMixin:
             with guard, self.suspend():  # type: ignore[attr-defined]
                 self._handoff_suspended = True
                 self._hidden_count += 1
-                self._send(event="hidden", reason=reason, t_req=self._t_hide_req, t=time.time_ns())
-                log(kind="hidden", reason=reason)
+                late, late_facts = await self._collect_late_keys()
+                self._send(event="hidden", reason=reason, t_req=self._t_hide_req,
+                           t=time.time_ns(), late_keys=late, **late_facts)
+                log(kind="hidden", reason=reason, late=len(late),
+                    mode_gap_ms=self._mode_gap_ms, late_drained=self._late_drained,
+                    **late_facts)
                 self.handoff_hidden()
                 try:
                     await self._show.wait()
@@ -267,6 +628,8 @@ class HandoffMixin:
             log(kind="suspend_not_supported", error=repr(error))
         finally:
             self._hold_running = False
+            self._late_capture = False
+            self._late_open = False
         if self._quit_requested:
             self.exit()  # type: ignore[attr-defined]
             return

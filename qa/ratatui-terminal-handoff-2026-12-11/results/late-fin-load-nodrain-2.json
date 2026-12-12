@@ -1,0 +1,1389 @@
+{
+  "label": "late-fin-load-nodrain-2",
+  "scenario": "latekeys",
+  "guard": "both",
+  "quit_mode": "resume",
+  "child": "child_late",
+  "late": "forward",
+  "boot_to_shell_ms": 10402.9,
+  "hello": {
+    "boot_ms": 9454.8314,
+    "guard": "both",
+    "quit_mode": "resume",
+    "textual": "8.2.8",
+    "driver": "WindowsDriver/Driver",
+    "app": "LateKeysApp",
+    "pid": 62024
+  },
+  "shell": "ratatui",
+  "console_modes": {
+    "orig_in": 503,
+    "orig_out": 7,
+    "raw_in": 152,
+    "raw_out": 7
+  },
+  "late_keys": {
+    "cycles": 12,
+    "keys_per_cycle": 10,
+    "all_complete": false,
+    "all_in_order": false,
+    "any_forwarded_after_console": false,
+    "any_reached_legacy_ui": false,
+    "all_fields_unchanged": true,
+    "keys_typed_late": 140,
+    "forwarded": 52,
+    "from_console": 86,
+    "by_pace": {
+      "0.0": {
+        "cycles": 3,
+        "forwarded": 30,
+        "from_console": 0,
+        "return_ms": {
+          "n": 3,
+          "median_ms": 2128.3,
+          "p95_ms": 2520.7,
+          "max_ms": 2520.7,
+          "min_ms": 289.3
+        }
+      },
+      "4.0": {
+        "cycles": 3,
+        "forwarded": 5,
+        "from_console": 25,
+        "return_ms": {
+          "n": 3,
+          "median_ms": 1783.9,
+          "p95_ms": 2176.7,
+          "max_ms": 2176.7,
+          "min_ms": 1387.4
+        }
+      },
+      "12.0": {
+        "cycles": 3,
+        "forwarded": 3,
+        "from_console": 27,
+        "return_ms": {
+          "n": 3,
+          "median_ms": 2061.6,
+          "p95_ms": 2314.7,
+          "max_ms": 2314.7,
+          "min_ms": 2023.1
+        }
+      },
+      "30.0": {
+        "cycles": 3,
+        "forwarded": 3,
+        "from_console": 27,
+        "return_ms": {
+          "n": 3,
+          "median_ms": 2213.8,
+          "p95_ms": 2252.4,
+          "max_ms": 2252.4,
+          "min_ms": 1924.1
+        }
+      }
+    },
+    "return_ms": {
+      "n": 12,
+      "median_ms": 2094.9,
+      "p95_ms": 2314.7,
+      "max_ms": 2520.7,
+      "min_ms": 289.3
+    },
+    "suspend_ms": {
+      "n": 12,
+      "median_ms": 83.8,
+      "p95_ms": 161.5,
+      "max_ms": 537.9,
+      "min_ms": 47.4
+    },
+    "late_wait_ms": {
+      "n": 16,
+      "median_ms": 3.2,
+      "p95_ms": 11.3,
+      "max_ms": 81.3,
+      "min_ms": 1.0
+    },
+    "late_read_timeouts": 0,
+    "late_stragglers": 0,
+    "input_stop_to_mode_reset_ms": {
+      "n": 40,
+      "median_ms": 30.2,
+      "p95_ms": 991.4,
+      "max_ms": 2015.5,
+      "min_ms": 0.8
+    },
+    "shell_unmapped_keys": 0,
+    "legacy_late_forwarded": 550,
+    "legacy_late_held": 5,
+    "shell_forwarded": 546,
+    "shell_returned": 4,
+    "legacy_returned_delivered": 4,
+    "final_field": "v0v1v2v3v4v5v6v7v8v9v0v1kkkkkkb0pwb1pwb2pwb3pwzzz",
+    "expected_field": "v0v1v2v3v4v5v6v7v8v9v0v1kkkkkkb0pwb1pwb2pwb3pwzzz",
+    "final_field_as_expected": true
+  },
+  "late_keys_rows": [
+    {
+      "pace_ms": 0.0,
+      "typed": [
+        "0",
+        "0",
+        "a",
+        "h",
+        "p",
+        "x",
+        "e",
+        "m",
+        "u",
+        "b"
+      ],
+      "shell_saw": [
+        "0",
+        "0",
+        "a",
+        "h",
+        "p",
+        "x",
+        "e",
+        "m",
+        "u",
+        "b"
+      ],
+      "in_order": true,
+      "complete": true,
+      "forwarded": 10,
+      "from_console": 0,
+      "forwarded_after_console": false,
+      "reached_legacy_ui": [],
+      "legacy_read_late": [
+        "0",
+        "0",
+        "a",
+        "h",
+        "p",
+        "x",
+        "e",
+        "m",
+        "u",
+        "b"
+      ],
+      "return_ms": 2128.3,
+      "suspend_ms": 158.5,
+      "late_wait_ms": 3.09,
+      "late_timed_out": false,
+      "field_after": "v0",
+      "field_unchanged": true
+    },
+    {
+      "pace_ms": 4.0,
+      "typed": [
+        "0",
+        "1",
+        "f",
+        "n",
+        "v",
+        "c",
+        "j",
+        "s",
+        "z",
+        "g"
+      ],
+      "shell_saw": [
+        "0",
+        "1",
+        "f",
+        "n",
+        "v",
+        "c",
+        "j",
+        "s",
+        "z",
+        "g"
+      ],
+      "in_order": true,
+      "complete": true,
+      "forwarded": 3,
+      "from_console": 7,
+      "forwarded_after_console": false,
+      "reached_legacy_ui": [],
+      "legacy_read_late": [
+        "0",
+        "1",
+        "f"
+      ],
+      "return_ms": 1783.9,
+      "suspend_ms": 50.4,
+      "late_wait_ms": 1.6,
+      "late_timed_out": false,
+      "field_after": "v0v1",
+      "field_unchanged": true
+    },
+    {
+      "pace_ms": 12.0,
+      "typed": [
+        "0",
+        "2",
+        "k",
+        "t",
+        "a",
+        "h",
+        "p",
+        "x",
+        "e",
+        "m"
+      ],
+      "shell_saw": [
+        "0",
+        "2",
+        "k",
+        "t",
+        "a",
+        "h",
+        "p",
+        "x",
+        "e",
+        "m"
+      ],
+      "in_order": true,
+      "complete": true,
+      "forwarded": 1,
+      "from_console": 9,
+      "forwarded_after_console": false,
+      "reached_legacy_ui": [],
+      "legacy_read_late": [
+        "0"
+      ],
+      "return_ms": 2061.6,
+      "suspend_ms": 98.7,
+      "late_wait_ms": 6.38,
+      "late_timed_out": false,
+      "field_after": "v0v1v2",
+      "field_unchanged": true
+    },
+    {
+      "pace_ms": 30.0,
+      "typed": [
+        "0",
+        "3",
+        "r",
+        "y",
+        "f",
+        "n",
+        "v",
+        "c",
+        "j",
+        "s"
+      ],
+      "shell_saw": [
+        "0",
+        "3",
+        "r",
+        "y",
+        "f",
+        "n",
+        "v",
+        "c",
+        "j",
+        "s"
+      ],
+      "in_order": true,
+      "complete": true,
+      "forwarded": 1,
+      "from_console": 9,
+      "forwarded_after_console": false,
+      "reached_legacy_ui": [],
+      "legacy_read_late": [
+        "0"
+      ],
+      "return_ms": 1924.1,
+      "suspend_ms": 47.4,
+      "late_wait_ms": 1.03,
+      "late_timed_out": false,
+      "field_after": "v0v1v2v3",
+      "field_unchanged": true
+    },
+    {
+      "pace_ms": 0.0,
+      "typed": [
+        "0",
+        "4",
+        "w",
+        "d",
+        "k",
+        "t",
+        "a",
+        "h",
+        "p",
+        "x"
+      ],
+      "shell_saw": [
+        "0",
+        "4",
+        "w",
+        "d",
+        "k",
+        "t",
+        "a",
+        "h",
+        "p",
+        "x"
+      ],
+      "in_order": true,
+      "complete": true,
+      "forwarded": 10,
+      "from_console": 0,
+      "forwarded_after_console": false,
+      "reached_legacy_ui": [],
+      "legacy_read_late": [
+        "0",
+        "4",
+        "w",
+        "d",
+        "k",
+        "t",
+        "a",
+        "h",
+        "p",
+        "x"
+      ],
+      "return_ms": 289.3,
+      "suspend_ms": 161.5,
+      "late_wait_ms": 3.28,
+      "late_timed_out": false,
+      "field_after": "v0v1v2v3v4",
+      "field_unchanged": true
+    },
+    {
+      "pace_ms": 4.0,
+      "typed": [
+        "0",
+        "5",
+        "b",
+        "i",
+        "r",
+        "y",
+        "f",
+        "n",
+        "v",
+        "c"
+      ],
+      "shell_saw": [
+        "0",
+        "5",
+        "b",
+        "i",
+        "r",
+        "y",
+        "f",
+        "n",
+        "v",
+        "c"
+      ],
+      "in_order": true,
+      "complete": true,
+      "forwarded": 1,
+      "from_console": 9,
+      "forwarded_after_console": false,
+      "reached_legacy_ui": [],
+      "legacy_read_late": [
+        "0"
+      ],
+      "return_ms": 1387.4,
+      "suspend_ms": 71.3,
+      "late_wait_ms": 6.64,
+      "late_timed_out": false,
+      "field_after": "v0v1v2v3v4v5",
+      "field_unchanged": true
+    },
+    {
+      "pace_ms": 12.0,
+      "typed": [
+        "0",
+        "6",
+        "g",
+        "o",
+        "w",
+        "d",
+        "k",
+        "t",
+        "a",
+        "h"
+      ],
+      "shell_saw": [
+        "0",
+        "6",
+        "g",
+        "o",
+        "w",
+        "d",
+        "k",
+        "t",
+        "a",
+        "h"
+      ],
+      "in_order": true,
+      "complete": true,
+      "forwarded": 1,
+      "from_console": 9,
+      "forwarded_after_console": false,
+      "reached_legacy_ui": [],
+      "legacy_read_late": [
+        "0"
+      ],
+      "return_ms": 2023.1,
+      "suspend_ms": 48.9,
+      "late_wait_ms": 1.04,
+      "late_timed_out": false,
+      "field_after": "v0v1v2v3v4v5v6",
+      "field_unchanged": true
+    },
+    {
+      "pace_ms": 30.0,
+      "typed": [
+        "0",
+        "7",
+        "m",
+        "u",
+        "b",
+        "i",
+        "r",
+        "y",
+        "f",
+        "n"
+      ],
+      "shell_saw": [
+        "0",
+        "7",
+        "m",
+        "u",
+        "b",
+        "i",
+        "r",
+        "y",
+        "f",
+        "n"
+      ],
+      "in_order": true,
+      "complete": true,
+      "forwarded": 1,
+      "from_console": 9,
+      "forwarded_after_console": false,
+      "reached_legacy_ui": [],
+      "legacy_read_late": [
+        "0"
+      ],
+      "return_ms": 2252.4,
+      "suspend_ms": 146.9,
+      "late_wait_ms": 7.52,
+      "late_timed_out": false,
+      "field_after": "v0v1v2v3v4v5v6v7",
+      "field_unchanged": true
+    },
+    {
+      "pace_ms": 0.0,
+      "typed": [
+        "0",
+        "8",
+        "s",
+        "z",
+        "g",
+        "o",
+        "w",
+        "d",
+        "k",
+        "t"
+      ],
+      "shell_saw": [
+        "0",
+        "8",
+        "s",
+        "z",
+        "g",
+        "o",
+        "w",
+        "d",
+        "k",
+        "t"
+      ],
+      "in_order": true,
+      "complete": true,
+      "forwarded": 10,
+      "from_console": 0,
+      "forwarded_after_console": false,
+      "reached_legacy_ui": [],
+      "legacy_read_late": [
+        "0",
+        "8",
+        "s",
+        "z",
+        "g",
+        "o",
+        "w",
+        "d",
+        "k",
+        "t"
+      ],
+      "return_ms": 2520.7,
+      "suspend_ms": 537.9,
+      "late_wait_ms": 3.37,
+      "late_timed_out": false,
+      "field_after": "v0v1v2v3v4v5v6v7v8",
+      "field_unchanged": true
+    },
+    {
+      "pace_ms": 4.0,
+      "typed": [
+        "0",
+        "9",
+        "x",
+        "e",
+        "m",
+        "u",
+        "b",
+        "i",
+        "r",
+        "y"
+      ],
+      "shell_saw": [
+        "0",
+        "9",
+        "x",
+        "e",
+        "m",
+        "u",
+        "b",
+        "i",
+        "r",
+        "y"
+      ],
+      "in_order": true,
+      "complete": true,
+      "forwarded": 1,
+      "from_console": 9,
+      "forwarded_after_console": false,
+      "reached_legacy_ui": [],
+      "legacy_read_late": [
+        "0"
+      ],
+      "return_ms": 2176.7,
+      "suspend_ms": 96.3,
+      "late_wait_ms": 11.3,
+      "late_timed_out": false,
+      "field_after": "v0v1v2v3v4v5v6v7v8v9",
+      "field_unchanged": true
+    },
+    {
+      "pace_ms": 12.0,
+      "typed": [
+        "1",
+        "0",
+        "c",
+        "j",
+        "s",
+        "z",
+        "g",
+        "o",
+        "w",
+        "d"
+      ],
+      "shell_saw": [
+        "1",
+        "0",
+        "c",
+        "j",
+        "s",
+        "z",
+        "g",
+        "o",
+        "w",
+        "d"
+      ],
+      "in_order": true,
+      "complete": true,
+      "forwarded": 1,
+      "from_console": 9,
+      "forwarded_after_console": false,
+      "reached_legacy_ui": [],
+      "legacy_read_late": [
+        "1"
+      ],
+      "return_ms": 2314.7,
+      "suspend_ms": 69.4,
+      "late_wait_ms": 2.55,
+      "late_timed_out": false,
+      "field_after": "v0v1v2v3v4v5v6v7v8v9v0",
+      "field_unchanged": true
+    },
+    {
+      "pace_ms": 30.0,
+      "typed": [
+        "1",
+        "1",
+        "h",
+        "p",
+        "x",
+        "e",
+        "m",
+        "u",
+        "b",
+        "i"
+      ],
+      "shell_saw": [
+        "1",
+        "1",
+        "h",
+        "p",
+        "x",
+        "e",
+        "m",
+        "u",
+        "b",
+        "i"
+      ],
+      "in_order": true,
+      "complete": true,
+      "forwarded": 1,
+      "from_console": 9,
+      "forwarded_after_console": false,
+      "reached_legacy_ui": [],
+      "legacy_read_late": [
+        "1"
+      ],
+      "return_ms": 2213.8,
+      "suspend_ms": 53.3,
+      "late_wait_ms": 1.12,
+      "late_timed_out": false,
+      "field_after": "v0v1v2v3v4v5v6v7v8v9v0v1",
+      "field_unchanged": true
+    }
+  ],
+  "late_named_keys": [
+    {
+      "pace_ms": 0.0,
+      "typed": [
+        "enter",
+        "tab",
+        "up",
+        "ctrl+a",
+        "z"
+      ],
+      "shell_saw": [
+        "enter",
+        "tab",
+        "up",
+        "ctrl+a",
+        "z"
+      ],
+      "in_order": true,
+      "complete": true,
+      "forwarded": 5,
+      "from_console": 0,
+      "forwarded_after_console": false,
+      "reached_legacy_ui": [],
+      "legacy_read_late": [
+        "enter",
+        "tab",
+        "up",
+        "ctrl+a",
+        "z"
+      ],
+      "return_ms": 2419.1,
+      "suspend_ms": 138.1,
+      "late_wait_ms": 2.21,
+      "late_timed_out": false,
+      "field_after": "v0v1v2v3v4v5v6v7v8v9v0v1",
+      "field_unchanged": true
+    },
+    {
+      "pace_ms": 30.0,
+      "typed": [
+        "enter",
+        "tab",
+        "up",
+        "ctrl+a",
+        "z"
+      ],
+      "shell_saw": [
+        "enter",
+        "tab",
+        "up",
+        "ctrl+a",
+        "z"
+      ],
+      "in_order": true,
+      "complete": true,
+      "forwarded": 1,
+      "from_console": 4,
+      "forwarded_after_console": false,
+      "reached_legacy_ui": [],
+      "legacy_read_late": [
+        "enter"
+      ],
+      "return_ms": 2339.1,
+      "suspend_ms": 236.8,
+      "late_wait_ms": 81.26,
+      "late_timed_out": false,
+      "field_after": "v0v1v2v3v4v5v6v7v8v9v0v1",
+      "field_unchanged": true
+    },
+    {
+      "pace_ms": 0.0,
+      "typed": [
+        "enter",
+        "tab",
+        "up",
+        "ctrl+a",
+        "z"
+      ],
+      "shell_saw": [
+        "enter",
+        "tab",
+        "up",
+        "ctrl+a",
+        "z"
+      ],
+      "in_order": true,
+      "complete": true,
+      "forwarded": 5,
+      "from_console": 0,
+      "forwarded_after_console": false,
+      "reached_legacy_ui": [],
+      "legacy_read_late": [
+        "enter",
+        "tab",
+        "up",
+        "ctrl+a",
+        "z"
+      ],
+      "return_ms": 2487.9,
+      "suspend_ms": 115.6,
+      "late_wait_ms": 1.93,
+      "late_timed_out": false,
+      "field_after": "v0v1v2v3v4v5v6v7v8v9v0v1",
+      "field_unchanged": true
+    },
+    {
+      "pace_ms": 30.0,
+      "typed": [
+        "enter",
+        "tab",
+        "up",
+        "ctrl+a",
+        "z"
+      ],
+      "shell_saw": [
+        "[",
+        "A",
+        "z"
+      ],
+      "in_order": false,
+      "complete": false,
+      "forwarded": 0,
+      "from_console": 3,
+      "forwarded_after_console": false,
+      "reached_legacy_ui": [],
+      "legacy_read_late": [],
+      "return_ms": 4138.0,
+      "suspend_ms": 2193.2,
+      "late_wait_ms": 5.89,
+      "late_timed_out": false,
+      "field_after": "v0v1v2v3v4v5v6v7v8v9v0v1",
+      "field_unchanged": true
+    }
+  ],
+  "switch_time_keys": {
+    "rows": [
+      {
+        "pace_ms": 0.0,
+        "to_legacy_typed": [
+          "l",
+          "up",
+          "k"
+        ],
+        "legacy_saw": [
+          "ctrl+@",
+          "k"
+        ],
+        "to_legacy_ok": false,
+        "to_shell_typed": [
+          "up",
+          "up",
+          "up",
+          "up",
+          "up",
+          "up",
+          "m"
+        ],
+        "shell_saw": [
+          "up",
+          "up",
+          "up",
+          "up",
+          "up",
+          "up",
+          "m"
+        ],
+        "to_shell_ok": true,
+        "forwarded": 7,
+        "from_console": 0
+      },
+      {
+        "pace_ms": 2.0,
+        "to_legacy_typed": [
+          "l",
+          "up",
+          "k"
+        ],
+        "legacy_saw": [
+          "ctrl+@",
+          "k"
+        ],
+        "to_legacy_ok": false,
+        "to_shell_typed": [
+          "up",
+          "up",
+          "up",
+          "up",
+          "up",
+          "up",
+          "m"
+        ],
+        "shell_saw": [
+          "up",
+          "up",
+          "[",
+          "A",
+          "[",
+          "A",
+          "[",
+          "A"
+        ],
+        "to_shell_ok": false,
+        "forwarded": 2,
+        "from_console": 6
+      },
+      {
+        "pace_ms": 6.0,
+        "to_legacy_typed": [
+          "l",
+          "up",
+          "k"
+        ],
+        "legacy_saw": [
+          "ctrl+@",
+          "k"
+        ],
+        "to_legacy_ok": false,
+        "to_shell_typed": [
+          "up",
+          "up",
+          "up",
+          "up",
+          "up",
+          "up",
+          "m"
+        ],
+        "shell_saw": [
+          "up",
+          "up",
+          "up",
+          "up",
+          "up",
+          "up",
+          "m"
+        ],
+        "to_shell_ok": true,
+        "forwarded": 1,
+        "from_console": 6
+      },
+      {
+        "pace_ms": 0.0,
+        "to_legacy_typed": [
+          "l",
+          "up",
+          "k"
+        ],
+        "legacy_saw": [
+          "ctrl+@",
+          "k"
+        ],
+        "to_legacy_ok": false,
+        "to_shell_typed": [
+          "up",
+          "up",
+          "up",
+          "up",
+          "up",
+          "up",
+          "m"
+        ],
+        "shell_saw": [
+          "up",
+          "up",
+          "up",
+          "up",
+          "up",
+          "up",
+          "m"
+        ],
+        "to_shell_ok": true,
+        "forwarded": 7,
+        "from_console": 0
+      },
+      {
+        "pace_ms": 2.0,
+        "to_legacy_typed": [
+          "l",
+          "up",
+          "k"
+        ],
+        "legacy_saw": [
+          "ctrl+@",
+          "k"
+        ],
+        "to_legacy_ok": false,
+        "to_shell_typed": [
+          "up",
+          "up",
+          "up",
+          "up",
+          "up",
+          "up",
+          "m"
+        ],
+        "shell_saw": [
+          "up",
+          "up",
+          "up",
+          "up",
+          "up",
+          "up",
+          "m"
+        ],
+        "to_shell_ok": true,
+        "forwarded": 1,
+        "from_console": 6
+      },
+      {
+        "pace_ms": 6.0,
+        "to_legacy_typed": [
+          "l",
+          "up",
+          "k"
+        ],
+        "legacy_saw": [
+          "ctrl+@",
+          "k"
+        ],
+        "to_legacy_ok": false,
+        "to_shell_typed": [
+          "up",
+          "up",
+          "up",
+          "up",
+          "up",
+          "up",
+          "m"
+        ],
+        "shell_saw": [
+          "up",
+          "up",
+          "up",
+          "up",
+          "up",
+          "up",
+          "m"
+        ],
+        "to_shell_ok": true,
+        "forwarded": 1,
+        "from_console": 6
+      }
+    ],
+    "to_legacy_ok": 0,
+    "to_shell_ok": 5,
+    "cases": 6
+  },
+  "late_flood": [
+    {
+      "typed": "150 up arrows and m",
+      "complete": true,
+      "in_order": true,
+      "forwarded": 151,
+      "from_console": 0,
+      "shell_saw_other_than_typed": [],
+      "ups_seen": 150,
+      "return_ms": 3441.9
+    },
+    {
+      "typed": "150 up arrows and m",
+      "complete": true,
+      "in_order": true,
+      "forwarded": 151,
+      "from_console": 0,
+      "shell_saw_other_than_typed": [],
+      "ups_seen": 150,
+      "return_ms": 2371.9
+    },
+    {
+      "typed": "150 up arrows and m",
+      "complete": true,
+      "in_order": true,
+      "forwarded": 151,
+      "from_console": 0,
+      "shell_saw_other_than_typed": [],
+      "ups_seen": 150,
+      "return_ms": 2122.7
+    }
+  ],
+  "late_bounce": [
+    {
+      "pace_ms": 0.0,
+      "typed": [
+        "ctrl+b",
+        "x",
+        "y",
+        "l",
+        "p",
+        "w"
+      ],
+      "shell_saw": [
+        "x",
+        "y",
+        "l"
+      ],
+      "shell_sources": [
+        "forwarded",
+        "forwarded",
+        "forwarded"
+      ],
+      "field_before": "v0v1v2v3v4v5v6v7v8v9v0v1kkkkkkb0",
+      "field_after": "v0v1v2v3v4v5v6v7v8v9v0v1kkkkkkb0pw",
+      "field_ok": true,
+      "returned_by_shell": 2,
+      "returned_delivered": 2,
+      "shell_state": "LEGACY"
+    },
+    {
+      "pace_ms": 4.0,
+      "typed": [
+        "ctrl+b",
+        "x",
+        "y",
+        "l",
+        "p",
+        "w"
+      ],
+      "shell_saw": [
+        "x",
+        "y",
+        "l"
+      ],
+      "shell_sources": [
+        "forwarded",
+        "console",
+        "console"
+      ],
+      "field_before": "v0v1v2v3v4v5v6v7v8v9v0v1kkkkkkb0pwb1",
+      "field_after": "v0v1v2v3v4v5v6v7v8v9v0v1kkkkkkb0pwb1pw",
+      "field_ok": true,
+      "returned_by_shell": 0,
+      "returned_delivered": 0,
+      "shell_state": "LEGACY"
+    },
+    {
+      "pace_ms": 0.0,
+      "typed": [
+        "ctrl+b",
+        "x",
+        "y",
+        "l",
+        "p",
+        "w"
+      ],
+      "shell_saw": [
+        "x",
+        "y",
+        "l"
+      ],
+      "shell_sources": [
+        "forwarded",
+        "forwarded",
+        "forwarded"
+      ],
+      "field_before": "v0v1v2v3v4v5v6v7v8v9v0v1kkkkkkb0pwb1pwb2",
+      "field_after": "v0v1v2v3v4v5v6v7v8v9v0v1kkkkkkb0pwb1pwb2pw",
+      "field_ok": true,
+      "returned_by_shell": 2,
+      "returned_delivered": 2,
+      "shell_state": "LEGACY"
+    },
+    {
+      "pace_ms": 4.0,
+      "typed": [
+        "ctrl+b",
+        "x",
+        "y",
+        "l",
+        "p",
+        "w"
+      ],
+      "shell_saw": [
+        "x",
+        "y",
+        "l"
+      ],
+      "shell_sources": [
+        "forwarded",
+        "console",
+        "console"
+      ],
+      "field_before": "v0v1v2v3v4v5v6v7v8v9v0v1kkkkkkb0pwb1pwb2pwb3",
+      "field_after": "v0v1v2v3v4v5v6v7v8v9v0v1kkkkkkb0pwb1pwb2pwb3pw",
+      "field_ok": true,
+      "returned_by_shell": 0,
+      "returned_delivered": 0,
+      "shell_state": "LEGACY"
+    }
+  ],
+  "late_lone_escape": [
+    {
+      "pace_ms": 0.0,
+      "typed": [
+        "a",
+        "b",
+        "escape"
+      ],
+      "shell_saw": [
+        "a",
+        "b",
+        "escape"
+      ],
+      "in_order": true,
+      "complete": true,
+      "forwarded": 3,
+      "from_console": 0,
+      "forwarded_after_console": false,
+      "reached_legacy_ui": [],
+      "legacy_read_late": [
+        "a",
+        "b",
+        "escape"
+      ],
+      "return_ms": 2364.0,
+      "suspend_ms": 201.9,
+      "late_wait_ms": 1.9,
+      "late_timed_out": false,
+      "escape_alone_on_screen_reached_legacy_ui": [
+        "escape"
+      ],
+      "shell_saw_within_1s": [
+        "a",
+        "b",
+        "escape"
+      ],
+      "escape_arrived": true
+    },
+    {
+      "pace_ms": 0.0,
+      "typed": [
+        "a",
+        "b",
+        "escape"
+      ],
+      "shell_saw": [
+        "a",
+        "b",
+        "escape"
+      ],
+      "in_order": true,
+      "complete": true,
+      "forwarded": 3,
+      "from_console": 0,
+      "forwarded_after_console": false,
+      "reached_legacy_ui": [],
+      "legacy_read_late": [
+        "a",
+        "b",
+        "escape"
+      ],
+      "return_ms": 4191.7,
+      "suspend_ms": 1863.4,
+      "late_wait_ms": 1.51,
+      "late_timed_out": false,
+      "escape_alone_on_screen_reached_legacy_ui": [
+        "escape"
+      ],
+      "shell_saw_within_1s": [
+        "a",
+        "b",
+        "escape"
+      ],
+      "escape_arrived": true
+    },
+    {
+      "pace_ms": 0.0,
+      "typed": [
+        "a",
+        "b",
+        "escape"
+      ],
+      "shell_saw": [
+        "a",
+        "b",
+        "escape"
+      ],
+      "in_order": true,
+      "complete": true,
+      "forwarded": 3,
+      "from_console": 0,
+      "forwarded_after_console": false,
+      "reached_legacy_ui": [],
+      "legacy_read_late": [
+        "a",
+        "b",
+        "escape"
+      ],
+      "return_ms": 2247.3,
+      "suspend_ms": 140.2,
+      "late_wait_ms": 5.52,
+      "late_timed_out": false,
+      "escape_alone_on_screen_reached_legacy_ui": [
+        "escape"
+      ],
+      "shell_saw_within_1s": [
+        "a",
+        "b",
+        "escape"
+      ],
+      "escape_arrived": true
+    }
+  ],
+  "late_escape_then_arrow": [
+    {
+      "pace_ms": 0.0,
+      "typed": [
+        "escape",
+        "up",
+        "z"
+      ],
+      "shell_saw": [
+        "escape",
+        "up",
+        "z"
+      ],
+      "in_order": true,
+      "complete": true,
+      "forwarded": 3,
+      "from_console": 0,
+      "forwarded_after_console": false,
+      "reached_legacy_ui": [],
+      "legacy_read_late": [
+        "escape",
+        "up",
+        "z"
+      ],
+      "return_ms": 2320.9,
+      "suspend_ms": 142.8,
+      "late_wait_ms": 1.84,
+      "late_timed_out": false,
+      "same_keys_on_screen_reached_legacy_ui": [
+        "escape",
+        "up",
+        "z"
+      ],
+      "same_as_on_screen": true
+    },
+    {
+      "pace_ms": 4.0,
+      "typed": [
+        "escape",
+        "up",
+        "z"
+      ],
+      "shell_saw": [
+        "escape",
+        "[",
+        "A",
+        "z"
+      ],
+      "in_order": false,
+      "complete": true,
+      "forwarded": 1,
+      "from_console": 3,
+      "forwarded_after_console": false,
+      "reached_legacy_ui": [],
+      "legacy_read_late": [
+        "escape"
+      ],
+      "return_ms": 2323.8,
+      "suspend_ms": 43.9,
+      "late_wait_ms": 1.81,
+      "late_timed_out": false,
+      "same_keys_on_screen_reached_legacy_ui": [
+        "escape",
+        "up",
+        "z"
+      ],
+      "same_as_on_screen": false
+    },
+    {
+      "pace_ms": 12.0,
+      "typed": [
+        "escape",
+        "up",
+        "z"
+      ],
+      "shell_saw": [
+        "escape",
+        "[",
+        "A",
+        "z"
+      ],
+      "in_order": false,
+      "complete": true,
+      "forwarded": 1,
+      "from_console": 3,
+      "forwarded_after_console": false,
+      "reached_legacy_ui": [],
+      "legacy_read_late": [
+        "escape"
+      ],
+      "return_ms": 2320.8,
+      "suspend_ms": 87.3,
+      "late_wait_ms": 4.59,
+      "late_timed_out": false,
+      "same_keys_on_screen_reached_legacy_ui": [
+        "escape",
+        "up",
+        "z"
+      ],
+      "same_as_on_screen": false
+    }
+  ],
+  "exit": {
+    "shell_alive_after": false,
+    "shell_exit_status": 0,
+    "shell_code_logged": 0,
+    "child_code": 0,
+    "modes_after_child_exit": [
+      152,
+      7
+    ],
+    "final_modes": [
+      503,
+      7
+    ],
+    "final_modes_equal_original": true,
+    "child_exit_logged": true,
+    "child_process_left_running": false
+  },
+  "bytes_out": 7565615,
+  "pyte_feed_errors": 0,
+  "shell_ticks_stopped_records": 1,
+  "shell_max_tick_gap_ms": 5286.9212,
+  "machine_cpu_percent_before_and_after": [
+    100.0,
+    100.0
+  ]
+}

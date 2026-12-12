@@ -10,9 +10,16 @@
 //!     l  hand the terminal to the legacy UI
 //!     q  quit (asks the child to exit first)
 //!     anything else is counted
+//!
+//! Late keys: the legacy UI reports, with "hidden", the keys it read after
+//! the user asked for the shell. They are handled here, in order, before
+//! anything is read from the console. If one of them is `l`, the rest go
+//! back to the legacy UI with "show".
+//!
+//! HANDOFF_KEYLOG=1 logs every key handled and where it came from.
 
 use std::{
-    collections::{hash_map::RandomState, BTreeMap},
+    collections::{hash_map::RandomState, BTreeMap, VecDeque},
     env,
     ffi::c_void,
     fs::OpenOptions,
@@ -28,7 +35,10 @@ use std::{
 use ratatui::{
     backend::CrosstermBackend,
     crossterm::{
-        event::{self, DisableMouseCapture, EnableMouseCapture, Event, KeyCode, KeyEventKind},
+        event::{
+            self, DisableMouseCapture, EnableMouseCapture, Event, KeyCode, KeyEventKind,
+            KeyModifiers,
+        },
         execute,
         terminal::{
             self, disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen,
@@ -134,6 +144,83 @@ fn size() -> (u16, u16) {
     terminal::size().unwrap_or((0, 0))
 }
 
+/// A late key as the legacy UI sends it: Textual's key name and the
+/// character it produced, if any. `None` when this shell has no such key.
+fn wire_to_key(entry: &Value) -> Option<(KeyCode, KeyModifiers)> {
+    if let Some(text) = entry["char"].as_str() {
+        let mut chars = text.chars();
+        if let (Some(c), None) = (chars.next(), chars.next()) {
+            if !c.is_control() {
+                return Some((KeyCode::Char(c), KeyModifiers::NONE));
+            }
+        }
+    }
+    let name = entry["key"].as_str()?;
+    if name == "shift+tab" {
+        return Some((KeyCode::BackTab, KeyModifiers::SHIFT));
+    }
+    let (name, mods) = match name.strip_prefix("ctrl+") {
+        Some(rest) => (rest, KeyModifiers::CONTROL),
+        None => (name, KeyModifiers::NONE),
+    };
+    let code = match name {
+        "enter" => KeyCode::Enter,
+        "tab" => KeyCode::Tab,
+        "escape" => KeyCode::Esc,
+        "backspace" => KeyCode::Backspace,
+        "delete" => KeyCode::Delete,
+        "insert" => KeyCode::Insert,
+        "up" => KeyCode::Up,
+        "down" => KeyCode::Down,
+        "left" => KeyCode::Left,
+        "right" => KeyCode::Right,
+        "home" => KeyCode::Home,
+        "end" => KeyCode::End,
+        "pageup" => KeyCode::PageUp,
+        "pagedown" => KeyCode::PageDown,
+        "space" => KeyCode::Char(' '),
+        other => {
+            let function = other.strip_prefix('f').and_then(|n| n.parse::<u8>().ok());
+            let mut chars = other.chars();
+            match (function, chars.next(), chars.next()) {
+                (Some(n), _, _) => KeyCode::F(n),
+                (None, Some(c), None) => KeyCode::Char(c),
+                _ => return None,
+            }
+        }
+    };
+    Some((code, mods))
+}
+
+/// One name for a key, whichever way it arrived (for the key log).
+fn key_name(code: KeyCode, mods: KeyModifiers) -> String {
+    let base = match code {
+        KeyCode::Char(c) => c.to_string(),
+        KeyCode::Enter => "enter".into(),
+        KeyCode::Tab => "tab".into(),
+        KeyCode::BackTab => "shift+tab".into(),
+        KeyCode::Esc => "escape".into(),
+        KeyCode::Backspace => "backspace".into(),
+        KeyCode::Delete => "delete".into(),
+        KeyCode::Insert => "insert".into(),
+        KeyCode::Up => "up".into(),
+        KeyCode::Down => "down".into(),
+        KeyCode::Left => "left".into(),
+        KeyCode::Right => "right".into(),
+        KeyCode::Home => "home".into(),
+        KeyCode::End => "end".into(),
+        KeyCode::PageUp => "pageup".into(),
+        KeyCode::PageDown => "pagedown".into(),
+        KeyCode::F(n) => format!("f{n}"),
+        other => format!("{other:?}"),
+    };
+    if mods.contains(KeyModifiers::CONTROL) {
+        format!("ctrl+{base}")
+    } else {
+        base
+    }
+}
+
 fn main() {
     let code = match run() {
         Ok(code) => code,
@@ -202,6 +289,10 @@ fn run() -> io::Result<i32> {
     let mut owns_terminal = false;
     let mut keys: u64 = 0;
     let mut keys_by_state: BTreeMap<&str, u64> = BTreeMap::new();
+    let key_log = env::var("HANDOFF_KEYLOG").is_ok_and(|v| v == "1");
+    // Late keys from the legacy UI, waiting to be handled in order.
+    let mut late_keys: VecDeque<Value> = VecDeque::new();
+    let (mut forwarded, mut returned, mut unmapped, mut stragglers) = (0u64, 0u64, 0u64, 0u64);
     let (mut mouse, mut resize, mut other) = (0u64, 0u64, 0u64);
     let mut last_tick = Value::Null;
     let mut last_tick_at = Instant::now();
@@ -263,12 +354,17 @@ fn run() -> io::Result<i32> {
                         state,
                         &last_tick,
                         keys,
+                        forwarded,
                         mouse,
                         resize,
                         cycles,
                     )?;
                     last_frame = Instant::now();
                     let t_frame = now_ns();
+                    let late_count = message["late_keys"].as_array().map_or(0, |list| {
+                        late_keys.extend(list.iter().cloned());
+                        list.len()
+                    });
                     let (set_in, set_out) = console_modes();
                     let (width, height) = size();
                     log.write(json!({"kind": "took_terminal", "reason": message["reason"],
@@ -279,8 +375,20 @@ fn run() -> io::Result<i32> {
                     log.write(
                         json!({"kind": "handoff_to_shell", "reason": message["reason"],
                         "child_suspend_ms": ms(t_req, t_child), "total_ms": ms(t_req, t_frame),
-                        "channel_ms": ms(t_child, t_seen)}),
+                        "channel_ms": ms(t_child, t_seen), "late_keys": late_count,
+                        "late_wait_ms": message["late_wait_ms"],
+                        "late_timed_out": message["late_timed_out"]}),
                     );
+                }
+                "late_keys" => {
+                    // After "hidden": not expected, the legacy UI's input
+                    // thread has stopped by then. Handled, and counted.
+                    if let Some(list) = message["keys"].as_array() {
+                        stragglers += list.len() as u64;
+                        late_keys.extend(list.iter().cloned());
+                        log.write(json!({"kind": "late_keys_after_hidden", "state": state,
+                            "count": list.len()}));
+                    }
                 }
                 "shown" => {
                     cycles += 1;
@@ -318,12 +426,40 @@ fn run() -> io::Result<i32> {
         if state == "SHELL" && quitting_at.is_none() {
             let mut to_legacy = false;
             let mut quit = false;
-            if event::poll(Duration::from_millis(10))? {
+            // Late keys first: they were typed before anything that is still
+            // in the console's buffer.
+            while let Some(entry) = late_keys.pop_front() {
+                let Some((code, mods)) = wire_to_key(&entry) else {
+                    unmapped += 1;
+                    log.write(json!({"kind": "unmapped_key", "entry": entry}));
+                    continue;
+                };
+                keys += 1;
+                forwarded += 1;
+                *keys_by_state.entry(state).or_insert(0) += 1;
+                if key_log {
+                    log.write(json!({"kind": "key", "src": "forwarded",
+                        "key": key_name(code, mods)}));
+                }
+                match code {
+                    KeyCode::Char('l') => to_legacy = true,
+                    KeyCode::Char('q') => quit = true,
+                    _ => {}
+                }
+                if to_legacy || quit {
+                    break;
+                }
+            }
+            if !to_legacy && !quit && event::poll(Duration::from_millis(10))? {
                 loop {
                     match event::read()? {
                         Event::Key(key) if key.kind == KeyEventKind::Press => {
                             keys += 1;
                             *keys_by_state.entry(state).or_insert(0) += 1;
+                            if key_log {
+                                log.write(json!({"kind": "key", "src": "console",
+                                    "key": key_name(key.code, key.modifiers)}));
+                            }
                             match key.code {
                                 KeyCode::Char('l') => to_legacy = true,
                                 KeyCode::Char('q') => quit = true,
@@ -347,11 +483,17 @@ fn run() -> io::Result<i32> {
                 release_terminal(&mut term)?;
                 owns_terminal = false;
                 log.write(json!({"kind": "released_terminal", "reason": "to_legacy"}));
+                // Late keys typed after this `l` belong to the legacy UI.
+                let rest: Vec<Value> = late_keys.drain(..).collect();
+                returned += rest.len() as u64;
                 t_show_sent = now_ns();
-                writer.write_all(b"{\"cmd\":\"show\"}\n")?;
+                let command = json!({"cmd": "show", "keys": rest});
+                writer.write_all(format!("{command}\n").as_bytes())?;
             } else if quit {
                 quitting_at = Some(Instant::now());
-                log.write(json!({"kind": "quit_requested", "state": state}));
+                log.write(json!({"kind": "quit_requested", "state": state,
+                    "late_keys_discarded": late_keys.len()}));
+                late_keys.clear();
                 writer.write_all(b"{\"cmd\":\"quit\"}\n")?;
             } else if last_frame.elapsed() > Duration::from_millis(100) {
                 last_frame = Instant::now();
@@ -361,6 +503,7 @@ fn run() -> io::Result<i32> {
                     state,
                     &last_tick,
                     keys,
+                    forwarded,
                     mouse,
                     resize,
                     cycles,
@@ -375,7 +518,9 @@ fn run() -> io::Result<i32> {
             let (mode_in, mode_out) = console_modes();
             let (width, height) = size();
             log.write(json!({"kind": "stats", "state": state, "keys": keys,
-                "keys_by_state": keys_by_state, "mouse": mouse, "resize": resize, "other": other,
+                "keys_by_state": keys_by_state, "forwarded": forwarded, "returned": returned,
+                "unmapped": unmapped, "stragglers": stragglers,
+                "mouse": mouse, "resize": resize, "other": other,
                 "max_tick_gap_ms": max_tick_gap_ms, "child_n": last_tick["n"], "cycles": cycles,
                 "modes": [mode_in, mode_out], "size": [width, height]}));
         }
@@ -427,6 +572,7 @@ fn draw(
     state: &str,
     tick: &Value,
     keys: u64,
+    forwarded: u64,
     mouse: u64,
     resize: u64,
     cycles: u64,
@@ -445,7 +591,7 @@ fn draw(
                 tick["n"], tick["suspended"], tick["writer_queue"], tick["dropped_writes"]
             )),
             Line::from(format!(
-                "shell keys={keys} mouse={mouse} resize={resize} cycles={cycles}"
+                "shell keys={keys} forwarded={forwarded} mouse={mouse} resize={resize} cycles={cycles}"
             )),
             Line::from("keys: l = legacy UI, q = quit"),
         ];

@@ -12,6 +12,11 @@ Keys while the shell owns the terminal:
     l  hand the terminal to the legacy UI
     q  quit (asks the child to exit first)
     anything else is counted
+
+Late keys: the legacy UI reports, with "hidden", the keys it read after the
+user asked for the shell. They are handled here, in order, before anything is
+read from the console. If one of them is ``l``, the rest go back to the legacy
+UI with "show". HANDOFF_KEYLOG=1 logs every key handled and where it came from.
 """
 
 from __future__ import annotations
@@ -48,6 +53,8 @@ ENABLE_VIRTUAL_TERMINAL_PROCESSING = 0x0004
 
 KEY_EVENT = 0x0001
 MOUSE_EVENT = 0x0002
+VK_NAMES = {0x0D: "enter", 0x09: "tab", 0x1B: "escape", 0x08: "backspace", 0x2E: "delete",
+            0x26: "up", 0x28: "down", 0x25: "left", 0x27: "right", 0x24: "home", 0x23: "end"}
 WINDOW_BUFFER_SIZE_EVENT = 0x0004
 
 
@@ -128,6 +135,11 @@ class Shell:
         self.t_show_sent = 0
         self.cycles = 0
         self.frozen_logged = False
+        self.key_log = os.environ.get("HANDOFF_KEYLOG") == "1"
+        self.late_keys: list[dict[str, object]] = []
+        self.forwarded = 0
+        self.returned = 0
+        self.stragglers = 0
 
     # -- plumbing
     def log(self, **record: object) -> None:
@@ -178,7 +190,8 @@ class Shell:
             f"SHELL-STUB frame={self.frames} state={self.state} size={width}x{height}",
             f"child tick n={tick.get('n')} suspended={tick.get('suspended')} "
             f"writer_queue={tick.get('writer_queue')} dropped={tick.get('dropped_writes')}",
-            f"shell keys={self.keys} mouse={self.mouse_events} resize={self.resize_events} "
+            f"shell keys={self.keys} forwarded={self.forwarded} mouse={self.mouse_events} "
+            f"resize={self.resize_events} "
             f"cycles={self.cycles}",
             "keys: l = legacy UI, q = quit",
         ]
@@ -188,9 +201,9 @@ class Shell:
         self.write("".join(out))
         self.frames += 1
 
-    def read_console(self) -> list[str]:
-        """Drain pending console input records; return the characters typed."""
-        chars: list[str] = []
+    def read_console(self) -> list[tuple[str, str]]:
+        """Drain pending console input records; return (character, name) per key."""
+        chars: list[tuple[str, str]] = []
         pending = wintypes.DWORD()
         k32.GetNumberOfConsoleInputEvents(self.hin, ctypes.byref(pending))
         if not pending.value:
@@ -202,9 +215,11 @@ class Shell:
             if record.EventType == KEY_EVENT:
                 key = record.Event.KeyEvent
                 if key.bKeyDown:
+                    if key.uChar in ("", "\x00") and key.wVirtualKeyCode not in VK_NAMES:
+                        continue  # a modifier on its own: nothing was typed
                     self.keys += 1
                     self.keys_by_state[self.state] = self.keys_by_state.get(self.state, 0) + 1
-                    chars.append(key.uChar)
+                    chars.append((key.uChar, self.console_name(key)))
             elif record.EventType == MOUSE_EVENT:
                 self.mouse_events += 1
             elif record.EventType == WINDOW_BUFFER_SIZE_EVENT:
@@ -212,6 +227,30 @@ class Shell:
             else:
                 self.other_events += 1
         return chars
+
+    @staticmethod
+    def console_name(key: KEY_EVENT_RECORD) -> str:
+        """One name for a console key, the same one Textual uses."""
+        char = key.uChar
+        if char and char.isprintable():
+            return char
+        if key.wVirtualKeyCode in VK_NAMES:
+            return VK_NAMES[key.wVirtualKeyCode]
+        if char and 1 <= ord(char) <= 26:
+            return "ctrl+" + chr(ord(char) + 96)
+        return f"vk{key.wVirtualKeyCode}"
+
+    def take_late_key(self, entry: dict[str, object]) -> str:
+        """Count a key the legacy UI read late; return the character the shell acts on."""
+        char = entry.get("char")
+        name = char if isinstance(char, str) and len(char) == 1 and char.isprintable() \
+            else str(entry.get("key"))
+        self.keys += 1
+        self.forwarded += 1
+        self.keys_by_state[self.state] = self.keys_by_state.get(self.state, 0) + 1
+        if self.key_log:
+            self.log(kind="key", src="forwarded", key=name)
+        return name
 
     # -- main
     def run(self) -> int:
@@ -268,10 +307,20 @@ class Shell:
                     t_seen = time.time_ns()
                     self.take_terminal(str(message.get("reason")))
                     t_frame = time.time_ns()
+                    late = message.get("late_keys") or []
+                    self.late_keys.extend(late)
                     self.log(kind="handoff_to_shell", reason=message.get("reason"),
                              child_suspend_ms=(message["t"] - message["t_req"]) / 1e6,
                              total_ms=(t_frame - message["t_req"]) / 1e6,
-                             channel_ms=(t_seen - message["t"]) / 1e6)
+                             channel_ms=(t_seen - message["t"]) / 1e6, late_keys=len(late),
+                             late_wait_ms=message.get("late_wait_ms"),
+                             late_timed_out=message.get("late_timed_out"))
+                elif event == "late_keys":
+                    # After "hidden": not expected. Handled, and counted.
+                    late = message.get("keys") or []
+                    self.stragglers += len(late)
+                    self.late_keys.extend(late)
+                    self.log(kind="late_keys_after_hidden", state=self.state, count=len(late))
                 elif event == "shown":
                     self.cycles += 1
                     self.log(kind="handoff_to_legacy",
@@ -288,18 +337,40 @@ class Shell:
                          silent_s=round(now - self.last_tick_at, 2), last=self.last_tick)
 
             if self.state == "SHELL" and not quitting_at:
-                for char in self.read_console():
-                    if char == "l":
-                        self.state = "LEGACY"
-                        self.release_terminal("to_legacy")
-                        self.t_show_sent = time.time_ns()
-                        conn.sendall(b'{"cmd":"show"}\n')
-                        break
-                    if char == "q":
-                        quitting_at = now
-                        self.log(kind="quit_requested", state=self.state)
-                        conn.sendall(b'{"cmd":"quit"}\n')
-                        break
+                # Late keys first: they were typed before anything that is
+                # still in the console's buffer.
+                action = ""
+                while self.late_keys and not action:
+                    name = self.take_late_key(self.late_keys.pop(0))
+                    action = name if name in ("l", "q") else ""
+                unread: list[dict[str, object]] = []
+                if not action:
+                    batch = self.read_console()
+                    for index, (char, name) in enumerate(batch):
+                        if self.key_log:
+                            self.log(kind="key", src="console", key=name)
+                        if char in ("l", "q"):
+                            action = char
+                            # This stand-in reads every waiting record at once,
+                            # so what came behind the `l` is given back too.
+                            unread = [{"key": later_name,
+                                       "char": later if later.isprintable() else None}
+                                      for later, later_name in batch[index + 1:]]
+                            break
+                if action == "l":
+                    self.state = "LEGACY"
+                    self.release_terminal("to_legacy")
+                    # Late keys typed after this `l` belong to the legacy UI.
+                    rest, self.late_keys = self.late_keys + unread, []
+                    self.returned += len(rest)
+                    self.t_show_sent = time.time_ns()
+                    conn.sendall((json.dumps({"cmd": "show", "keys": rest}) + "\n").encode())
+                elif action == "q":
+                    quitting_at = now
+                    self.log(kind="quit_requested", state=self.state,
+                             late_keys_discarded=len(self.late_keys))
+                    self.late_keys = []
+                    conn.sendall(b'{"cmd":"quit"}\n')
                 if self.state == "SHELL" and now - last_frame > 0.1:
                     last_frame = now
                     self.draw()
@@ -307,7 +378,9 @@ class Shell:
             if now - last_stats > 0.25:
                 last_stats = now
                 self.log(kind="stats", state=self.state, keys=self.keys,
-                         keys_by_state=self.keys_by_state, mouse=self.mouse_events,
+                         keys_by_state=self.keys_by_state, forwarded=self.forwarded,
+                         returned=self.returned, unmapped=0, stragglers=self.stragglers,
+                         mouse=self.mouse_events,
                          resize=self.resize_events, other=self.other_events,
                          max_tick_gap_ms=round(self.max_tick_gap_ms, 1),
                          child_n=self.last_tick.get("n"), cycles=self.cycles,

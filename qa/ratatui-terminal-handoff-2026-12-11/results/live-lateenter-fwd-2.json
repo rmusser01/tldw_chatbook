@@ -1,0 +1,113 @@
+{
+  "label": "lateenter-fwd-2",
+  "scenario": "lateenter",
+  "guard": "both",
+  "quit_mode": "resume",
+  "child": "full-app",
+  "late": "forward",
+  "provider_chunked": true,
+  "provider_nodelay": false,
+  "boot_to_shell_ms": 23287.8,
+  "hello": {
+    "boot_ms": 21122.2001,
+    "guard": "both",
+    "quit_mode": "resume",
+    "textual": "8.2.8",
+    "driver": "WindowsResizeDriver/WindowsDriver",
+    "app": "HandoffTldwCli",
+    "pid": 40188
+  },
+  "shell": "ratatui",
+  "console_modes": {
+    "orig_in": 503,
+    "orig_out": 7,
+    "raw_in": 152,
+    "raw_out": 7
+  },
+  "machine_cpu_percent_at_boot": 34.6,
+  "first_show": {
+    "internal_ms": 544.4729,
+    "resume_ms": 544.1539,
+    "observed_ms": 71.2,
+    "size": [
+      120,
+      40
+    ]
+  },
+  "warmup_send": {
+    "enter_to_request_ms": 2304.7,
+    "stream": true,
+    "tools": [],
+    "messages": 2
+  },
+  "warmup_done_to_last_line_ms": 89.4,
+  "draft_on_screen_before": true,
+  "late_enter": {
+    "mode": "forward",
+    "typed": [
+      "ctrl+b",
+      "enter"
+    ],
+    "provider_requests_while_hidden": 0,
+    "shell_saw": [
+      "enter"
+    ],
+    "shell_sources": [
+      "forwarded"
+    ],
+    "reached_app_ui": [],
+    "app_read_late": [
+      "enter"
+    ],
+    "return_ms": 118.1,
+    "suspend_ms": 114.1,
+    "late_wait_ms": 1.43,
+    "late_timed_out": false,
+    "held_hidden_s": 8.2,
+    "draft_still_in_composer": true,
+    "enter_after_return_ms": 976.0
+  },
+  "show_after": {
+    "internal_ms": 14.6425,
+    "resume_ms": 14.5764,
+    "observed_ms": 23.5,
+    "size": [
+      120,
+      40
+    ]
+  },
+  "hide_before_quit": {
+    "internal_ms": 118.8367,
+    "suspend_ms": 111.2673,
+    "observed_ms": 125.7402
+  },
+  "exit": {
+    "shell_alive_after": false,
+    "shell_exit_status": 0,
+    "shell_code_logged": 0,
+    "child_code": 0,
+    "modes_after_child_exit": [
+      152,
+      7
+    ],
+    "final_modes": [
+      503,
+      7
+    ],
+    "final_modes_equal_original": true,
+    "child_exit_logged": true,
+    "child_process_left_running": false
+  },
+  "saved": {
+    "messages": 4,
+    "replies_with_last_line": 2,
+    "longest_reply_chars": 57,
+    "reply_has_needle": true,
+    "notes": []
+  },
+  "bytes_out": 239874,
+  "pyte_feed_errors": 0,
+  "shell_ticks_stopped_records": 0,
+  "shell_max_tick_gap_ms": 1935.9753,
+  "machine_cpu_percent_before": 35.8
+}
