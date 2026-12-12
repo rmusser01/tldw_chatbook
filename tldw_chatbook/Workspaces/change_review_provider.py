@@ -414,13 +414,16 @@ class AgentRunsChangeReviewProvider:
                 or call.source.issuer is not self._undo_native
             ):
                 raise RevertRefusedError("original confirmed Undo operation required")
-        return revert_paths(
-            self._service,
-            self._db,
-            row,
-            paths,
-            run_active=lambda: self.run_active_for_root(str(row["root"])),
-        )
+        # Without a native Undo issuer Console calls this on a bare thread;
+        # the snapshot write's handle is this call's to retire.
+        with self._owned(read_only=False):
+            return revert_paths(
+                self._service,
+                self._db,
+                row,
+                paths,
+                run_active=lambda: self.run_active_for_root(str(row["root"])),
+            )
 
     def diff_text(self, row: dict, path: str) -> str:
         """One file's unified diff for a snapshot row.
