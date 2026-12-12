@@ -1,11 +1,11 @@
 ---
 id: TASK-44668
 title: Exclude ordinary text from Stats emoji counts
-status: In Progress
+status: Done
 assignee:
   - '@codex'
 created_date: '2026-12-02 23:01'
-updated_date: '2026-12-03 04:51'
+updated_date: '2026-12-12 23:52'
 labels:
   - code-audit
   - stats
@@ -37,9 +37,9 @@ Searched Stats emoji counts, CJK, false positives, and the UserStatistics symbol
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 A plain multilingual message contributes zero emoji counts and never appears in the emoji list.
-- [ ] #2 Common emoji and supported joined sequences are detected consistently.
-- [ ] #3 A SQLite-backed regression covers ordinary multilingual text, emoji and a mixed message.
+- [x] #1 A plain multilingual message contributes zero emoji counts and never appears in the emoji list.
+- [x] #2 Common emoji and supported joined sequences are detected consistently.
+- [x] #3 A SQLite-backed regression covers ordinary multilingual text, emoji and a mixed message.
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -59,4 +59,6 @@ Reason: Restore the existing public behavior and ownership contract identified i
 
 <!-- SECTION:NOTES:BEGIN -->
 Seven real-database and Stats screen tests passed. Dev reported 100% for Chinese and Korean text. With the fix the multilingual-only rate is zero, repeats count individually and the mounted card shows 50.0% with the exact joined favorite. [Implementation PR #3962](https://github.com/rmusser01/tldw_chatbook/pull/3962).
+
+On December 12, 2026, verified the fix delivered by [#4001](https://github.com/rmusser01/tldw_chatbook/pull/4001) on [dev at abf3c256bf](https://github.com/rmusser01/tldw_chatbook/commit/abf3c256bf6d59cde568090daac2b0a7768e85e0). Focused regression checks passed in `Tests/Stats/test_user_statistics_db_api.py`. The existing plan applies. Closing this record changes no architecture.
 <!-- SECTION:NOTES:END -->

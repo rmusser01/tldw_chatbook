@@ -1,11 +1,11 @@
 ---
 id: TASK-44663
 title: Retain custody of ACP runtimes until process exit is confirmed
-status: In Progress
+status: Done
 assignee:
   - '@codex'
 created_date: '2026-12-02 23:01'
-updated_date: '2026-12-03 04:36'
+updated_date: '2026-12-12 23:52'
 labels:
   - code-audit
   - process-lifecycle
@@ -37,9 +37,9 @@ TASK-60.4.1 is the original process-lifecycle work. Searched ACP timeout, reap, 
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 A timed-out child remains owned, visible and actionable until it exits.
-- [ ] #2 The manager prevents a second launch and supports retrying cleanup while the prior process is still alive.
-- [ ] #3 Deterministic tests cover two timeouts, later exit, and a successful replacement launch.
+- [x] #1 A timed-out child remains owned, visible and actionable until it exits.
+- [x] #2 The manager prevents a second launch and supports retrying cleanup while the prior process is still alive.
+- [x] #3 Deterministic tests cover two timeouts, later exit, and a successful replacement launch.
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -59,4 +59,6 @@ Reason: Restore the existing public behavior and ownership contract identified i
 
 <!-- SECTION:NOTES:BEGIN -->
 All eight ACP process tests passed, including a real child and deterministic repeated timeouts, later exit and a successful replacement launch. [Implementation PR #3940](https://github.com/rmusser01/tldw_chatbook/pull/3940).
+
+On December 12, 2026, verified the fix delivered by [#4001](https://github.com/rmusser01/tldw_chatbook/pull/4001) on [dev at abf3c256bf](https://github.com/rmusser01/tldw_chatbook/commit/abf3c256bf6d59cde568090daac2b0a7768e85e0). Focused regression checks passed in `Tests/ACP/test_runtime_process.py`. The existing plan applies. Closing this record changes no architecture.
 <!-- SECTION:NOTES:END -->

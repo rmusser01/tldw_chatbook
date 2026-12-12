@@ -1,11 +1,11 @@
 ---
 id: TASK-44737
 title: Restore pytest coverage hidden by duplicate test names in three active suites
-status: In Progress
+status: Done
 assignee:
   - '@codex'
 created_date: '2026-12-03 01:51'
-updated_date: '2026-12-03 04:36'
+updated_date: '2026-12-12 23:52'
 labels:
   - code-audit
 dependencies: []
@@ -46,8 +46,8 @@ Evidence locations
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Pytest collects and executes the shell presence/absence, grant display/revocation, focus preservation and nondefault Notes graph/link behaviors through the current owners.
-- [ ] #2 Keep the later parameterized cases and avoid duplicating identical scenarios. A collection or static check detects another same-scope definition replacing a distinct test.
+- [x] #1 Pytest collects and executes the shell presence/absence, grant display/revocation, focus preservation and nondefault Notes graph/link behaviors through the current owners.
+- [x] #2 Keep the later parameterized cases and avoid duplicating identical scenarios. A collection or static check detects another same-scope definition replacing a distinct test.
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -67,4 +67,6 @@ Reason: Restore the existing public behavior and ownership contract identified i
 
 <!-- SECTION:NOTES:BEGIN -->
 Ten Console, MCP Permissions and Notes graph scenarios passed, along with three collection guards for the affected suites. [Implementation PR #3942](https://github.com/rmusser01/tldw_chatbook/pull/3942).
+
+On December 12, 2026, verified the fix delivered by [#4001](https://github.com/rmusser01/tldw_chatbook/pull/4001) on [dev at abf3c256bf](https://github.com/rmusser01/tldw_chatbook/commit/abf3c256bf6d59cde568090daac2b0a7768e85e0). Focused regression checks passed in `Tests/Architecture/test_audit_shadowed_scenarios.py`, `Tests/UI/test_console_internals_decomposition.py`, `Tests/UI/test_mcp_workbench.py`, `Tests/tldw_api/test_notes_workspace_client.py`. The existing plan applies. Closing this record changes no architecture.
 <!-- SECTION:NOTES:END -->
