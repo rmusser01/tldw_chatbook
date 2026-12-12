@@ -4,12 +4,9 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass, field
-import os
 from pathlib import Path
-import shutil
 import sqlite3
 import subprocess
-import sys
 from threading import Event
 from typing import TYPE_CHECKING
 
@@ -64,46 +61,19 @@ type _PublishedSearch = tuple[_Request, ProjectIndexService, BindingSearchResult
 
 
 def _reveal_file(path: Path) -> bool:
-    """Ask the host file manager to select an already validated original."""
-    if sys.platform == "win32":
-        explorer = Path(os.environ.get("SystemRoot", "C:/Windows")) / "explorer.exe"
-        subprocess.Popen(
-            [str(explorer), "/select,", str(path)],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
-    elif sys.platform == "darwin":
-        subprocess.Popen(
-            ["/usr/bin/open", "-R", str(path)],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
-    elif sys.platform.startswith("linux") and (gdbus := shutil.which("gdbus")):
-        return (
-            subprocess.run(
-                [
-                    gdbus,
-                    "call",
-                    "--session",
-                    "--dest",
-                    "org.freedesktop.FileManager1",
-                    "--object-path",
-                    "/org/freedesktop/FileManager1",
-                    "--method",
-                    "org.freedesktop.FileManager1.ShowItems",
-                    f"['{path.as_uri()}']",
-                    "",
-                ],
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                timeout=5,
-                check=False,
-            ).returncode
-            == 0
-        )
-    else:
+    """Ask the host file manager to select an already validated original.
+
+    TASK-34000.32: the body moved to ``Utils/file_manager_reveal.py`` so the
+    Library Media reader shares it. Imported here, not at module top
+    (ADR-097); kept as this screen's own seam, which its tests patch.
+    """
+    from ...Utils.file_manager_reveal import reveal_in_file_manager
+
+    try:
+        return reveal_in_file_manager(path)
+    except ValueError:
+        # path_validation refused it; the caller reports "unavailable".
         return False
-    return True
 
 
 def _location(hit: ProjectIndexHit) -> str:

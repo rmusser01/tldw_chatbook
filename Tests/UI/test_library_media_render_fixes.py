@@ -2544,18 +2544,18 @@ async def test_reader_focus_changes_border_glyphs_not_only_colour():
 _MORE_ACTION_LABELS = (
     "Edit metadata",
     "Open original",
-    "Open manager",
     "Move to trash",
 )
 
 
 def _four_action_host() -> LibraryProductionCSSHarness:
-    """A Reader whose items carry a URL, so More renders all four actions.
+    """A Reader whose items carry a URL, so More renders all three actions.
 
     ``Open original`` is composed only when the item has an original
     source, and the shared fixture has none -- without a URL the row this
-    test measures would be three buttons wide and the "all four readable"
-    assertion would be vacuous.
+    test measures would be two buttons wide and the "all three readable"
+    assertion would be vacuous. (TASK-34000.32 L-22 removed "Open
+    manager", the fourth.)
     """
     app = _build_media_test_app()
     items = [
@@ -2592,7 +2592,7 @@ def _reader_row_tops(screen) -> tuple[int, int]:
 
 @pytest.mark.asyncio
 async def test_more_opens_one_row_and_moves_the_reader_body_by_one():
-    """At 235x52 More costs exactly one row, and all four actions paint on it."""
+    """At 235x52 More costs exactly one row, and all three actions paint on it."""
     host = _four_action_host()
     async with host.run_test(size=(235, 52)) as pilot:
         screen = await _open_media_list(host, pilot)
@@ -2672,7 +2672,7 @@ async def test_more_toggle_leaves_focus_on_the_more_button():
 
 @pytest.mark.asyncio
 async def test_more_stays_compact_at_the_narrow_reader_width():
-    """At 100x30 the four actions fit or wrap once; the body moves <= 2 rows."""
+    """At 100x30 the three actions fit or wrap once; the body moves <= 2 rows."""
     host = _four_action_host()
     async with host.run_test(size=(100, 30)) as pilot:
         screen = await _open_media_list(host, pilot)
@@ -4378,7 +4378,6 @@ async def test_more_row_actions_share_one_grid_column_grammar(size):
         actions = list(grid.query(Button))
         assert [action.id for action in actions] == [
             "library-media-edit",
-            "library-media-open",
             "library-media-delete",
         ], actions
         # task-31980 deliberately separates the destructive label by two
@@ -4387,7 +4386,6 @@ async def test_more_row_actions_share_one_grid_column_grammar(size):
         # a broken column alignment.
         expected_margins = {
             "library-media-edit": 0,
-            "library-media-open": 0,
             "library-media-delete": 2,
         }
         assert {
@@ -4398,8 +4396,7 @@ async def test_more_row_actions_share_one_grid_column_grammar(size):
             for action in actions
         }
         columns = sorted(set(origins.values()))
-        # One pitch for the whole row: "Open manager" starts exactly one
-        # column after "Edit metadata" and one before "Move to trash",
+        # One pitch for the whole row: every action starts on a grid column origin,
         # never on an origin (or an extra cell of indent) of its own.
         pitches = {second - first for first, second in zip(columns, columns[1:])}
         assert len(pitches) == 1, [(action.id, action.region) for action in actions]
@@ -4409,7 +4406,7 @@ async def test_more_row_actions_share_one_grid_column_grammar(size):
             rows.setdefault(action.region.y, []).append(origins[action.id])
         assert {min(xs) for xs in rows.values()} == {columns[0]}, rows
         painted = _painted(host, grid.region)
-        for label in ("Edit metadata", "Open manager", "Move to trash"):
+        for label in ("Edit metadata", "Move to trash"):
             assert label in painted, painted
 
 

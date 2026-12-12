@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import io
 import itertools
+import os
 import re
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, Mapping, Sequence
+from urllib.parse import unquote
 
 from tldw_chatbook.Workspaces.conversation_browser_state import (
     format_console_relative_age,
@@ -54,6 +56,14 @@ _EMPTY_EDIT_FIELDS: dict[str, str] = {
     "url": "",
     "keywords": "",
 }
+
+#: TASK-34000.32 (L-22): keys the Reader's detail loader attaches to a local
+#: detail whose ``file://`` source names a regular file that exists on this
+#: host -- the path to reveal, and the host's label for doing so. Set only
+#: by ``LibraryMediaController._annotate_library_media_original_file``.
+MEDIA_ORIGINAL_REVEAL_PATH_KEY = "_library_original_reveal_path"
+MEDIA_ORIGINAL_REVEAL_LABEL_KEY = "_library_original_reveal_label"
+_WINDOWS_DRIVE_URL_PATH_RE = re.compile(r"^/[A-Za-z]:[/\\]")
 
 
 @dataclass(frozen=True)
@@ -111,6 +121,13 @@ class LibraryMediaViewerState:
         speaker_legend_rows: ``(cluster_id, display_label)`` for every
             speaker in that meeting, in first-seen transcript order, or ()
             for anything else.
+        original_action: TASK-34000.32 (L-22) -- what the More strip's
+            original-source action does: "open" (an http(s) source),
+            "reveal" (a local original the loader found on this host), or
+            "" (no button). See ``media_original_action``.
+        original_target: The URL to open or the path to reveal, or "".
+        original_label: The action's label ("Open original", or the host's
+            reveal wording), or "".
     """
 
     media_id: str
@@ -131,12 +148,75 @@ class LibraryMediaViewerState:
     stored_representation: str
     can_rename_speakers: bool = False
     speaker_legend_rows: tuple[tuple[str, str], ...] = ()
+    # TASK-34000.32 (L-22): what the More strip's original-source action
+    # does -- see ``media_original_action``. "" composes no button.
+    original_action: str = ""
+    original_target: str = ""
+    original_label: str = ""
 
 
 def _text(value: Any) -> str:
     if value is None:
         return ""
     return str(value).strip()
+
+
+def media_original_file_candidates(url: str) -> tuple[str, ...]:
+    """Absolute local paths a ``file://`` source may name -- pure, no I/O.
+
+    TASK-34000.32 (L-22). Local imports store ``f"file://{path.absolute()}"``
+    without percent-encoding, so the text after the scheme is tried as
+    written first, then percent-decoded for a URL another tool encoded.
+    ``file://localhost/...`` names the same file as ``file:///...``, and
+    ``file:///C:/...`` drops its leading slash on Windows. Anything else --
+    ``http(s)``, the synthetic ``local://`` URL, a relative or NUL-bearing
+    path -- names no local file.
+
+    Args:
+        url: The detail's stored ``url``.
+
+    Returns:
+        The distinct absolute candidates, in preference order.
+    """
+    text = str(url or "").strip()
+    if text[:7].lower() != "file://":
+        return ()
+    rest = text[7:]
+    if rest[:10].lower() == "localhost/":
+        rest = rest[9:]
+    candidates: list[str] = []
+    for candidate in (rest, unquote(rest)):
+        if _WINDOWS_DRIVE_URL_PATH_RE.match(candidate) and os.name == "nt":
+            candidate = candidate[1:]
+        if (
+            candidate
+            and "\x00" not in candidate
+            and os.path.isabs(candidate)
+            and candidate not in candidates
+        ):
+            candidates.append(candidate)
+    return tuple(candidates)
+
+
+def media_original_action(detail: Mapping[str, Any]) -> tuple[str, str, str]:
+    """What the Reader's original-source action does (TASK-34000.32 L-22).
+
+    Args:
+        detail: A detail mapping, possibly carrying the loader's reveal keys.
+
+    Returns:
+        ``("open", url, "Open original")`` for an http(s) source;
+        ``("reveal", path, label)`` when the loader attached a present file
+        and this host can reveal it; ``("", "", "")`` otherwise.
+    """
+    url = _text(detail.get("url"))
+    if url.lower().startswith(("http://", "https://")):
+        return ("open", url, "Open original")
+    path = _text(detail.get(MEDIA_ORIGINAL_REVEAL_PATH_KEY))
+    label = _text(detail.get(MEDIA_ORIGINAL_REVEAL_LABEL_KEY))
+    if path and label:
+        return ("reveal", path, label)
+    return ("", "", "")
 
 
 def _first_present_text(detail: Mapping[str, Any], keys: Sequence[str]) -> str:
@@ -396,6 +476,7 @@ def build_library_media_viewer_state(
         detail
     )
     read_later = bool(detail.get("is_read_it_later"))
+    original_action, original_target, original_label = media_original_action(detail)
 
     return LibraryMediaViewerState(
         media_id=media_id,
@@ -422,6 +503,9 @@ def build_library_media_viewer_state(
         stored_representation=(
             "Complete stored text" if content else "No stored content"
         ),
+        original_action=original_action,
+        original_target=original_target,
+        original_label=original_label,
     )
 
 

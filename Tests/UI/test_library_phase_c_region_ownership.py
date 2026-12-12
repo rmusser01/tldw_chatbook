@@ -22,7 +22,7 @@ any of them silently:
    named-constructor-dependency canon retired. They stay until a phase-A
    extraction gives them a controller home; pinned here so the reason is
    recorded rather than remembered.
-3. ``_MEDIA_PERMANENT_SCREEN_ROWS`` (48) -- NOT canvas-origin. Permanent.
+3. ``_MEDIA_PERMANENT_SCREEN_ROWS`` (47) -- NOT canvas-origin. Permanent.
 
 The origin of every row below was established by reading where the control is
 COMPOSED (or, for the three message classes, where the message is POSTED), not
@@ -144,7 +144,7 @@ _MEDIA_DEFERRED_CANVAS_ORIGIN_ROWS: frozenset[str] = frozenset(
     }
 )
 
-#: NOT canvas-origin: 30 posted by the Reader (``LibraryMediaViewer``, 29
+#: NOT canvas-origin: 29 posted by the Reader (``LibraryMediaViewer``, 28
 #: controls + its ``SpeakerRenamed`` message), 13 by ``LibraryMediaTrash
 #: Canvas``, 3 by ``LibraryMediaContent`` inside the Reader, 1
 #: (``MediaShellResized``) by the adaptive shell, which is the canvas's
@@ -155,7 +155,8 @@ _MEDIA_DEFERRED_CANVAS_ORIGIN_ROWS: frozenset[str] = frozenset(
 #: the media canvas, not a child), its handler posting the screen-level
 #: ``PaneToggleRequested`` -- screen-origin, so permanent. Arrived in the
 #: ``origin/dev`` reconciliation merge (44, was 43). TASK-41769 added the four
-#: Reader rows commented below (48). Permanent delegator rows.
+#: Reader rows commented below (48). TASK-34000.32 removed "Open manager" (47).
+#: Permanent delegator rows.
 _MEDIA_PERMANENT_SCREEN_ROWS: frozenset[str] = frozenset(
     {
         "_handle_library_media_speaker_renamed",
@@ -186,7 +187,6 @@ _MEDIA_PERMANENT_SCREEN_ROWS: frozenset[str] = frozenset(
         "handle_library_media_image_preview_toggle",
         # Reader: "Undo link" in LibraryMediaViewer._compose_primary_toolbar.
         "handle_library_media_link_undo",
-        "handle_library_media_open",
         "handle_library_media_open_original",
         "handle_library_media_rail_return",
         "handle_library_media_read_later",
@@ -262,7 +262,7 @@ def test_the_census_covers_every_media_row_on_the_screen_exactly_once() -> None:
     )
     assert len(migrated) == 16
     assert len(_MEDIA_DEFERRED_CANVAS_ORIGIN_ROWS) == 20
-    assert len(_MEDIA_PERMANENT_SCREEN_ROWS) == 48
+    assert len(_MEDIA_PERMANENT_SCREEN_ROWS) == 47
     assert not migrated & _MEDIA_DEFERRED_CANVAS_ORIGIN_ROWS
     assert not migrated & _MEDIA_PERMANENT_SCREEN_ROWS
     assert not _MEDIA_DEFERRED_CANVAS_ORIGIN_ROWS & _MEDIA_PERMANENT_SCREEN_ROWS

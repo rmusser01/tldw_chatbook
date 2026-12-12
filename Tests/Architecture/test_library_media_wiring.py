@@ -431,7 +431,6 @@ _MEDIA_CLUSTER_METHOD_NAMES: tuple[str, ...] = (
     "handle_library_media_image_preview_retry",
     "handle_library_media_image_preview_toggle",
     "handle_library_media_next",
-    "handle_library_media_open",
     "handle_library_media_open_original",
     "handle_library_media_open_viewer",
     "handle_library_media_previous",
@@ -1055,8 +1054,9 @@ def test_media_cluster_method_names_are_genuinely_media_named() -> None:
     # reader-layout, rail-return and review-action bodies.
     # 2026-11-17, TASK-36952.3.8: 288 -> 289, ``_sanitize_media_field``
     # (ruling R3).
-    assert len(_MEDIA_CLUSTER_METHOD_NAMES) == 289, (
-        f"expected 289 moved names, got {len(_MEDIA_CLUSTER_METHOD_NAMES)}"
+    # 2026-12-11, TASK-34000.32 L-22: 289 -> 288, ``handle_library_media_open`` ("Open manager", which navigated from Library to Library) removed with its delegator.
+    assert len(_MEDIA_CLUSTER_METHOD_NAMES) == 288, (
+        f"expected 288 moved names, got {len(_MEDIA_CLUSTER_METHOD_NAMES)}"
     )
     assert len(set(_MEDIA_CLUSTER_METHOD_NAMES)) == len(_MEDIA_CLUSTER_METHOD_NAMES), (
         "duplicate entries in _MEDIA_CLUSTER_METHOD_NAMES"

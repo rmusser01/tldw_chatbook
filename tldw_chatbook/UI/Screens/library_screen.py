@@ -31631,10 +31631,6 @@ class LibraryScreen(BaseAppScreen):
             media_ids, overwrite=overwrite, on_item_done=on_item_done
         )
 
-    @on(Button.Pressed, "#library-media-open")
-    def handle_library_media_open(self, event: Button.Pressed) -> None:
-        return self._media_controller.handle_library_media_open(event)
-
     @on(Input.Changed, "#library-search-input")
     def handle_library_search_changed(self, event: Input.Changed) -> None:
         return self._rag_search_controller.handle_library_search_changed(event)

@@ -607,7 +607,7 @@ class LibraryMediaViewer(PostRecomposeCallback, Vertical):
                 yield Button(
                     "Use in Console", id="library-media-use-in-chat", compact=True
                 )
-                if not self.external_detail or self.viewer.original_source:
+                if not self.external_detail or self.viewer.original_action:
                     # task-31633 AC#3: the glyph is the disclosure state. The
                     # actions render as ONE toolbar row under this one, so
                     # nothing else on screen says whether More is open.
@@ -658,7 +658,8 @@ class LibraryMediaViewer(PostRecomposeCallback, Vertical):
         # The same condition the More button above is composed under: a stale
         # ``more_open`` carried onto a server-only detail would otherwise paint
         # an empty actions row under a button that is no longer there.
-        if self.more_open and (not self.external_detail or self.viewer.original_source):
+        # TASK-34000.32: the action, not the raw URL -- a server file:// source has none.
+        if self.more_open and (not self.external_detail or self.viewer.original_action):
             # task-31633 AC#3 (critique #5, capture 10): this was a bare
             # Vertical, and an unstyled Vertical defaults to 1fr -- it took
             # 19 rows for three one-row buttons and pushed the tab row and
@@ -681,12 +682,24 @@ class LibraryMediaViewer(PostRecomposeCallback, Vertical):
             ):
                 if not self.external_detail:
                     yield Button("Edit metadata", id="library-media-edit", compact=True)
-                if self.viewer.original_source:
-                    yield Button(
-                        "Open original", id="library-media-open-original", compact=True
+                if self.viewer.original_action:
+                    # TASK-34000.32 (L-22): the label says what the press
+                    # does -- "Open original" for an http(s) source, the
+                    # host's reveal wording for a local file that exists.
+                    # A source with no reachable original composes nothing.
+                    original = Button(
+                        self.viewer.original_label,
+                        id="library-media-open-original",
+                        compact=True,
                     )
+                    if self.viewer.original_action == "reveal":
+                        original.tooltip = (
+                            "Show this item's original file in your file manager."
+                        )
+                    yield original
                 if not self.external_detail:
-                    yield Button("Open manager", id="library-media-open", compact=True)
+                    # TASK-34000.32 (L-22): "Open manager" is gone -- it
+                    # navigated from Library to Library.
                     # task-31980 (critique #6 P2): the one destructive action
                     # in this strip takes the Library's quiet-danger class --
                     # muted ink + a left margin (the more-actions rule zeroes

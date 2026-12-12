@@ -703,6 +703,8 @@ from ...Library.library_media_state import (
 )
 from ...Library.library_media_viewer_state import (
     MEDIA_EDIT_FORM_FIELDS,
+    MEDIA_ORIGINAL_REVEAL_LABEL_KEY,
+    MEDIA_ORIGINAL_REVEAL_PATH_KEY,
     analysis_find_unavailable_reason,
     build_library_media_highlight_rows,
     build_library_media_viewer_state,
@@ -710,6 +712,8 @@ from ...Library.library_media_viewer_state import (
     find_content_matches,
     media_analysis_dirty,
     media_edit_form_dirty,
+    media_original_action,
+    media_original_file_candidates,
 )
 from ...Library.library_shell_state import (
     LIBRARY_MEDIA_ANALYSIS_ALREADY_SAVING_COPY,
@@ -754,7 +758,6 @@ from ...Workspaces.link_on_use import (
     registry_unavailable_copy,
     unlink_item_from_workspace,
 )
-from ..Navigation.main_navigation import NavigateToScreen
 from .canvas_sync import (
     _adjacent_library_list_row,
     _apply_library_row_toggle,
@@ -5019,18 +5022,72 @@ class LibraryMediaController:
 
     @on(Button.Pressed, "#library-media-open-original")
     def handle_library_media_open_original(self, event: Button.Pressed) -> None:
-        """Open the stored original URL when the detail actually has one."""
+        """Open an http(s) original, or reveal a local original file.
+
+        TASK-34000.32 (L-22): a ``file://`` source composed "Open original"
+        and then did nothing. The press follows ``media_original_action``;
+        one that cannot act says why instead of passing silently.
+        """
         event.stop()
         detail = self._library_media_detail
-        url = self._safe_text(detail.get("url")) if isinstance(detail, Mapping) else ""
-        if url.startswith(("http://", "https://")):
+        kind, target, _label = (
+            media_original_action(detail)
+            if isinstance(detail, Mapping)
+            else ("", "", "")
+        )
+        if kind == "open":
             # TASK-34937: OS spawn off the UI thread.
             self.run_worker(
-                partial(webbrowser.open, url),
+                partial(webbrowser.open, target),
                 thread=True,
                 exit_on_error=False,
                 name="open-link",
             )
+            return
+        if kind == "reveal":
+            self.run_worker(
+                partial(self._reveal_library_media_original, target),
+                thread=True,
+                exit_on_error=False,
+                name="reveal-original",
+            )
+            return
+        notify = getattr(self.app_instance, "notify", None)
+        if callable(notify):
+            notify("This item has no original to open.", severity="warning")
+
+    def _reveal_library_media_original(self, path: str) -> None:
+        """Worker thread: reveal ``path``, or say why not (TASK-34000.32 L-22).
+
+        Re-checks the file first: it may have been deleted since the Reader
+        loaded (Review Focus 2).
+        """
+        from pathlib import Path
+
+        # Imported here (ADR-097): no new pre-imported module.
+        from ...Utils.file_manager_reveal import (
+            existing_regular_file,
+            reveal_in_file_manager,
+        )
+
+        message = ""
+        if not existing_regular_file((path,)):
+            message = "The original file is no longer there."
+        else:
+            try:
+                if not reveal_in_file_manager(Path(path)):
+                    message = "Couldn't open your file manager."
+            except Exception as exc:
+                # The type only: a timed-out ``gdbus`` call's message carries
+                # its argv, which names the user's file (persistent sink).
+                logger.warning(
+                    "Revealing a Library media original failed: {}",
+                    type(exc).__name__,
+                )
+                message = "Couldn't open your file manager."
+        notify = getattr(self.app_instance, "notify", None)
+        if message and callable(notify):
+            self.app.call_from_thread(notify, message, severity="warning")
 
     def _capture_library_media_focus_identity(self) -> str | None:
         """Record what holds focus just before a media-path recompose.
@@ -5779,28 +5836,46 @@ class LibraryMediaController:
         )
         return detail if isinstance(detail, Mapping) else None
 
-    @on(Button.Pressed, "#library-media-open")
-    def handle_library_media_open(self, event: Button.Pressed) -> None:
-        """Hand off to Library's own Media surface via the "media" route.
+    async def _annotate_library_media_original_file(
+        self, detail: Mapping[str, Any]
+    ) -> Mapping[str, Any]:
+        """Attach the reveal fact a present ``file://`` original earns (L-22).
 
-        Only the full in-Library viewer's action row carries this button.
-        Before task-2851 this genuinely left Library for the separate
-        legacy Media screen, which is why the button used to be labeled
-        "Open in Media manager". Task-2851 retired that route -- the
-        "media" route id now aliases to "library" in
-        ``screen_registry._SCREEN_ALIASES`` -- so this now round-trips
-        into Library's own restored state instead of a different screen.
-        The label says what it actually opens now: "Open in Library ▸
-        Media" (task-2857). The browse summary's in-Library action is
-        ``#library-media-open-viewer`` ("Open in viewer") instead, and
-        never posts a navigation message at all.
+        TASK-34000.32 (ruling R6): the check is a ``stat``, so it runs off
+        the event loop (a dead network mount can block for seconds), once
+        per detail arrival. The pure viewer state reads the two keys this
+        attaches; nothing else does.
 
         Args:
-            event: Button press event emitted by the "Open in Library ▸
-                Media" action.
+            detail: A local detail mapping, as the service returned it.
+
+        Returns:
+            ``detail`` unchanged, or a copy carrying the reveal path and the
+            host's label.
         """
-        event.stop()
-        self.post_message(NavigateToScreen("media"))
+        candidates = media_original_file_candidates(
+            self._safe_text(detail.get("url"))
+        )
+        if not candidates:
+            return detail
+        # Imported here (ADR-097): no new pre-imported module.
+        from ...Utils.file_manager_reveal import (
+            existing_regular_file,
+            file_manager_reveal_label,
+        )
+
+        def resolve() -> tuple[str, str]:
+            path = existing_regular_file(candidates)
+            return (path, file_manager_reveal_label() if path else "")
+
+        path, label = await asyncio.to_thread(resolve)
+        if not path or not label:
+            return detail
+        return {
+            **detail,
+            MEDIA_ORIGINAL_REVEAL_PATH_KEY: path,
+            MEDIA_ORIGINAL_REVEAL_LABEL_KEY: label,
+        }
 
     @on(Button.Pressed, "#library-media-use-in-chat")
     def use_media_in_chat(self, event: Button.Pressed) -> None:
@@ -9988,6 +10063,9 @@ class LibraryMediaController:
             and entry_route_key != self._library_entry_route_key()
         ):
             return LibraryEntryReconcileResult.SUPERSEDED if entry_origin else None
+        if isinstance(detail, Mapping) and not external_detail:
+            # TASK-34000.32 (L-22): the reveal fact, off the event loop.
+            detail = await self._annotate_library_media_original_file(detail)
         highlights = (
             []
             if external_detail

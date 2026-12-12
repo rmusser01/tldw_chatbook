@@ -1914,10 +1914,10 @@ class LibraryMediaCanvas(PostRecomposeCallback, RecomposeCaptureGuard, Vertical)
                 toolbar.add_class("h-auto")
                 with toolbar:
                     # Opens the selected item in the IN-LIBRARY media viewer
-                    # (nav stays on Library), distinct from the full viewer's
-                    # own action row (`#library-media-open`, `LibraryMediaViewer`
-                    # -- "Open in Library ▸ Media", task-2857), which posts a
-                    # fresh ``NavigateToScreen`` for the "media" route.
+                    # (nav stays on Library). The full viewer's "Open in
+                    # Library ▸ Media" action (`#library-media-open`, later
+                    # "Open manager") posted ``NavigateToScreen("media")``
+                    # until TASK-34000.32 removed it (Library to Library).
                     open_viewer = Button(
                         "Open in viewer",
                         id="library-media-open-viewer",

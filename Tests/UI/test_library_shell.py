@@ -9766,7 +9766,7 @@ async def test_library_shell_media_row_opens_full_viewer_with_content():
 
 @pytest.mark.asyncio
 async def test_library_shell_media_viewer_uses_destination_honest_labels():
-    """The retained reader names its Console and manager destinations."""
+    """The retained reader names its Console destination; More offers no "Open manager" (TASK-34000.32 L-22)."""
     app = _build_test_app()
     _seed_conversations(app, _two_conversations(), media=_two_media_items())
     host = LibraryHarness(app)
@@ -9785,8 +9785,8 @@ async def test_library_shell_media_viewer_uses_destination_honest_labels():
             == "Use in Console"
         )
         screen.query_one("#library-media-reader-more", Button).press()
-        open_manager = await _wait_for_selector(screen, pilot, "#library-media-open")
-        assert str(open_manager.label) == "Open manager"
+        await _wait_for_selector(screen, pilot, "#library-media-reader-more-actions")
+        assert not screen.query("#library-media-open")
 
 
 @pytest.mark.asyncio
@@ -10071,31 +10071,6 @@ async def _open_library_media_reader_more(screen, pilot) -> None:
     more = await _wait_for_selector(screen, pilot, "#library-media-reader-more")
     more.press()
     await _wait_for_selector(screen, pilot, "#library-media-reader-more-actions")
-
-
-@pytest.mark.asyncio
-async def test_library_shell_media_viewer_open_posts_navigate_to_screen():
-    """``#library-media-open`` inside the full viewer also hands off to Media."""
-    app = _build_test_app()
-    _seed_conversations(app, _two_conversations(), media=_two_media_items())
-    seen = []
-    host = LibraryHarness(app, seen)
-
-    async with host.run_test(size=LIBRARY_TEST_SIZE) as pilot:
-        screen = _active_library_screen(host)
-        await _wait_for_library_shell(screen, pilot)
-
-        screen.query_one("#library-row-browse-media").press()
-        await _wait_for_selector(screen, pilot, "#library-media-row-1")
-        screen.query_one("#library-media-row-1").press()
-        await _open_library_media_reader_more(screen, pilot)
-        await _wait_for_selector(screen, pilot, "#library-media-open")
-
-        screen.query_one("#library-media-open").press()
-        await pilot.pause()
-        await pilot.pause()
-
-    assert seen[-1] == "media"
 
 
 @pytest.mark.asyncio
