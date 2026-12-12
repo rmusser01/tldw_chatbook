@@ -1168,7 +1168,11 @@ _BUDGETS: dict[str, int] = {
     # `origin/dev` 9e33252708 — see the module docstring's second pass.
     # 2026-12-08, PR #4039 (bde492dccb, parked citation query key + failure
     # clear): +28 -> 14,311, exact measurement.
-    "tldw_chatbook/UI/Screens/watchlists_collections_screen.py": 14311,
+    # 2026-12-12, PR #4143 (TASK-45545: never sweep a briefing or script
+    # inserted after the claim snapshot, audio sweeps get the sweep
+    # ceiling; bf3abcfb5d, f2b497e7ef, 0ad4bfffc0): +74 -> 14,385, exact
+    # measurement. #4143 merged on a light-tier run, which skips this file.
+    "tldw_chatbook/UI/Screens/watchlists_collections_screen.py": 14385,
     # TASK-33921: 10,854 on dev 2026-10-03 (over by 450); the Voice step moved
     # to UI/Wizards/first_run_voice_step.py. TASK-34100.1: every other step
     # moved to its own module (9,866 -> 3,149), then the busy line and the
