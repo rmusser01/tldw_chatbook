@@ -769,6 +769,10 @@ def _words(count: int) -> str:
         # TASK-34100.5.3.1: where compact discovery stops fitting, the light
         # set (ask_user off). ``None``: the planner's own boundary.
         (True, 8_192, 0, None, "rung"),
+        # AC#1 (c), review round r1 (G22-CR1-2): with the real ask_user on,
+        # the light set is larger than compact discovery, so at that same
+        # boundary the send carries no tools and the meter counts none.
+        (True, 8_192, 0, None, "none-ask-user"),
         (False, 8_192, 0, 5, "light"),
         # Under the 3,584-token ceiling alone, over it beside the light set.
         (False, 8_192, 0, 3300, "none"),
@@ -779,6 +783,7 @@ def _words(count: int) -> str:
         "full-short",
         "full-medium",
         "full-light-rung",
+        "full-ask-user-past-compact",
         "light-short",
         "light-long-message",
         "light-long-session-prompt",
@@ -801,8 +806,15 @@ def test_the_preflight_counts_what_the_send_carries_for_this_conversation(
     bridge, gateway, session, assistant_id = _production_bridge(
         tmp_path, [["hi"], ["hi"]]
     )
-    # The rung case composes the local tools with ask_user off.
-    providers = _no_ask_user() if shape == "rung" else {}
+    # The rung case composes the local tools with ask_user off; the
+    # ask_user case composes the real ask_user schema.
+    providers = (
+        _no_ask_user()
+        if shape == "rung"
+        else {"local_provider": _AskUserProvider()}
+        if shape == "none-ask-user"
+        else {}
+    )
     if full:
         _send(bridge, session, assistant_id, _roomy_native(), **providers)
     if user_words is None:
@@ -1306,28 +1318,46 @@ def test_review_full_preview_uses_current_session_prompt(
 
 
 def test_review_full_plain_fallback_never_resurrects_progress_reader(tmp_path):
-    """A frozen fallback never gets the progress reader back. TASK-34100.5.3.1
-    changed what this 3,300-word request carries on purpose: it used to fall
-    back to no tools; now the light set fits there (with the harness's
-    one-word ask_user), so it carries that instead. The point stands either
-    way: no ``read_agent_messages`` and no runtime schema, in the meter's
-    request and the send's alike."""
+    """A frozen fallback never gets the progress reader back: past every
+    tier, the full-mode send carries no tools, the meter counts none, and
+    neither request names ``read_agent_messages`` or a runtime schema.
+
+    TASK-34100.5.3.1 put the light rung between compact discovery and no
+    tools, so the fixed 3,300-word request this test used to send carried
+    the light set instead (with the harness's one-word ``ask_user``). Review
+    round r1 (G22-CR1-2, G22-TE-5): the length is now the planner's own --
+    the shortest message at which even the light set no longer fits -- so
+    this stays the send-level pin of the full-mode plain fallback, whatever
+    the stand-in's schema size."""
     from tldw_chatbook.Agents.agent_models import RUNTIME_TOOL_NAMES
     from tldw_chatbook.Chat.console_provider_gateway import ConsoleProviderGateway
 
     assert save_setting_to_cli_config("tools", "full_agent_tools_enabled", True)
     bridge, gateway, session, assistant = _production_bridge(tmp_path, [["hi"], ["hi"]])
     _send(bridge, session, assistant, _roomy_native())
-    request = [{"role": "user", "content": _words(3300)}]
     resolution = _gpt4_8k()
+
+    def tools_for(words: int) -> list:
+        return _capacity_request(
+            bridge, resolution, session.id, [{"role": "user", "content": _words(words)}]
+        )[1]
+
+    words = _past_rung(tools_for)
+    # Control: one word shorter a tier still fits -- the light rung here
+    # (the harness's one-word ask_user fits where compact does not).
+    shorter = _row_names(tools_for(words - 1))
+    assert shorter and shorter <= LIGHT | {"find_tools", "load_tools", "read_agent_messages"}, (
+        sorted(shorter)
+    )
+    request = [{"role": "user", "content": _words(words)}]
     rows, tools = _capacity_request(bridge, resolution, session.id, request)
     _send(bridge, session, assistant, resolution, agent_messages=request)
-    sent = gateway.tools_seen[-1] or []
-    assert _row_names(sent) == LIGHT, sorted(_row_names(sent))
-    assert not _row_names(sent) & set(RUNTIME_TOOL_NAMES)
-    assert "read_agent_messages" not in str(gateway.messages_seen[-1])
-    assert tools == sent
+    assert (gateway.tools_seen[-1] or []) == []
+    assert tools == []
     assert rows == gateway.messages_seen[-1]
+    sent_request = str(gateway.messages_seen[-1])
+    assert "read_agent_messages" not in sent_request
+    assert not [name for name in RUNTIME_TOOL_NAMES if f'"{name}"' in sent_request]
     assert (
         not ConsoleProviderGateway(environ={})
         .prepare_chat_request(resolution, rows, tools=tools)
@@ -1559,6 +1589,20 @@ def _past_compact(rows_for, *, low: int = 1, high: int = 4000) -> int:
     while high - low > 1:
         middle = (low + high) // 2
         if full_or_compact(middle):
+            low = middle
+        else:
+            high = middle
+    return high
+
+
+def _past_rung(rows_for, *, low: int = 1, high: int = 4000) -> int:
+    """The smallest word count at which the planned request carries no tools
+    at all: past the full surface, compact discovery and the light rung."""
+    assert _row_names(rows_for(low)), "the shortest request carries no tools"
+    assert not _row_names(rows_for(high)), sorted(_row_names(rows_for(high)))
+    while high - low > 1:
+        middle = (low + high) // 2
+        if _row_names(rows_for(middle)):
             low = middle
         else:
             high = middle
