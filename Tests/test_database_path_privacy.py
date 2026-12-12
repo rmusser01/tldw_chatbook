@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import inspect
+import json
 import os
 import stat
 import subprocess
@@ -68,19 +69,24 @@ def _mode(path: Path) -> int:
     return stat.S_IMODE(path.stat().st_mode)
 
 
-def _patch_data_dir_settings(
-    monkeypatch: pytest.MonkeyPatch,
-    configured_data_dir: Path | None,
-) -> None:
-    def fake_get_cli_setting(section: str, key: str, default=None):
-        if section.lower() == "paths" and key == "data_dir":
-            return (
-                str(configured_data_dir) if configured_data_dir is not None else default
-            )
-        return default
+def _write_data_dir_settings(configured_data_dir: Path | None) -> None:
+    """Make the config select user ``alice`` and the given ``[paths] data_dir``.
 
-    monkeypatch.setattr(config, "get_cli_setting", fake_get_cli_setting)
-    monkeypatch.setattr(config, "get_user_folder_name", lambda: "alice")
+    TASK-45911: the data-directory admission recomputes the directory from
+    the loaded config (``config_participants._selection_now``), so mocked
+    ``get_cli_setting``/``get_user_folder_name`` readers are refused with
+    ``config_directory_selection_*``. This file keeps the bootstrap profile,
+    so the settings are written to its real config (``TLDW_CONFIG_PATH``)
+    and reloaded; ``isolate_test_environment`` hands the config's bytes back
+    after the test.
+    """
+    lines = ["[general]", 'users_name = "alice"']
+    if configured_data_dir is not None:
+        lines += ["[paths]", f"data_dir = {json.dumps(str(configured_data_dir))}"]
+    Path(os.environ["TLDW_CONFIG_PATH"]).write_text(
+        "\n".join(lines) + "\n", encoding="utf-8"
+    )
+    config.load_cli_config_and_ensure_existence(force_reload=True)
 
 
 def test_default_data_base_ignores_xdg_and_uses_home(
@@ -115,7 +121,7 @@ def test_default_data_directory_is_private_under_permissive_umask(
     home.mkdir(mode=0o700)
     default_base = home / ".local" / "share" / "tldw_cli"
     monkeypatch.setenv("HOME", str(home))
-    _patch_data_dir_settings(monkeypatch, None)
+    _write_data_dir_settings(None)
 
     previous_umask = os.umask(0)
     try:
@@ -140,7 +146,7 @@ def test_existing_default_data_directories_are_hardened(
     default_base.chmod(0o755)
     user_dir.chmod(0o755)
     monkeypatch.setenv("HOME", str(home))
-    _patch_data_dir_settings(monkeypatch, None)
+    _write_data_dir_settings(None)
 
     assert config.get_user_data_dir() == user_dir
     assert _mode(default_base) == 0o700
@@ -159,7 +165,7 @@ def test_fresh_data_root_recovers_without_changing_shared_ancestors(
     shared.chmod(mode)
     original_mode = _mode(shared)  # Some filesystems strip setgid on chmod.
     monkeypatch.setenv("HOME", str(home))
-    _patch_data_dir_settings(monkeypatch, None)
+    _write_data_dir_settings(None)
 
     selected = config.get_user_data_dir()
 
@@ -187,7 +193,7 @@ def test_recovery_never_bypasses_existing_conventional_data(
         conventional.symlink_to(home / "missing")
     conventional.parent.chmod(0o775)
     monkeypatch.setenv("HOME", str(home))
-    _patch_data_dir_settings(monkeypatch, None)
+    _write_data_dir_settings(None)
 
     with pytest.raises(PrivatePathError, match="shared_writable_parent"):
         config.get_user_data_dir()
@@ -203,18 +209,22 @@ def test_two_default_roots_require_explicit_selection(tmp_path, monkeypatch):
     fallback = home / ".tldw_cli-data"
     conventional.mkdir(parents=True)
     fallback.mkdir()
-    monkeypatch.setenv("HOME", str(home))
-    _patch_data_dir_settings(monkeypatch, None)
+    # TASK-45911: HOME goes back before teardown, pass or fail. The bootstrap
+    # profile's teardown selects the default data root under the current
+    # HOME, and this one has two.
+    with monkeypatch.context() as scoped:
+        scoped.setenv("HOME", str(home))
+        _write_data_dir_settings(None)
 
-    with pytest.raises(PrivatePathError, match="ambiguous_default_data_roots"):
-        config.get_user_data_dir()
+        with pytest.raises(PrivatePathError, match="ambiguous_default_data_roots"):
+            config.get_user_data_dir()
 
-    assert not (conventional / "alice").exists()
-    assert not (fallback / "alice").exists()
-    _patch_data_dir_settings(monkeypatch, conventional)
-    assert config.get_user_data_dir() == conventional / "alice"
-    _patch_data_dir_settings(monkeypatch, fallback)
-    assert config.get_user_data_dir() == fallback / "alice"
+        assert not (conventional / "alice").exists()
+        assert not (fallback / "alice").exists()
+        _write_data_dir_settings(conventional)
+        assert config.get_user_data_dir() == conventional / "alice"
+        _write_data_dir_settings(fallback)
+        assert config.get_user_data_dir() == fallback / "alice"
 
 
 @pytest.mark.skipif(os.name != "posix", reason="POSIX symlink contract")
@@ -227,7 +237,7 @@ def test_recovery_rejects_a_fallback_symlink(tmp_path, monkeypatch):
     outside.mkdir()
     (home / ".tldw_cli-data").symlink_to(outside, target_is_directory=True)
     monkeypatch.setenv("HOME", str(home))
-    _patch_data_dir_settings(monkeypatch, None)
+    _write_data_dir_settings(None)
 
     with pytest.raises(PrivatePathError):
         config.get_user_data_dir()
@@ -239,7 +249,7 @@ def test_recovery_does_not_mask_unrelated_storage_errors(tmp_path, monkeypatch):
     home = tmp_path / "home"
     home.mkdir()
     monkeypatch.setenv("HOME", str(home))
-    _patch_data_dir_settings(monkeypatch, None)
+    _write_data_dir_settings(None)
     attempted = []
     failure = PrivatePathError(
         PrivatePathResult(
@@ -268,7 +278,7 @@ def test_recovery_does_not_treat_inaccessible_data_as_missing(tmp_path, monkeypa
     shared.chmod(0o775)
     conventional = shared / "tldw_cli"
     monkeypatch.setenv("HOME", str(home))
-    _patch_data_dir_settings(monkeypatch, None)
+    _write_data_dir_settings(None)
     original_lstat = Path.lstat
 
     def denied_lstat(path):
@@ -307,7 +317,7 @@ def test_default_root_lock_is_private_stable_and_does_not_chmod_home(
     home.mkdir()
     home.chmod(0o755)
     monkeypatch.setenv("HOME", str(home))
-    _patch_data_dir_settings(monkeypatch, None)
+    _write_data_dir_settings(None)
 
     first = config.get_user_data_dir()
     lock = home / ".tldw_cli-data-root.lock"
@@ -326,7 +336,7 @@ def test_default_root_selection_rejects_symlinked_lock(tmp_path, monkeypatch):
     outside.write_text("keep me")
     (home / ".tldw_cli-data-root.lock").symlink_to(outside)
     monkeypatch.setenv("HOME", str(home))
-    _patch_data_dir_settings(monkeypatch, None)
+    _write_data_dir_settings(None)
 
     with pytest.raises(PrivatePathError):
         config.get_user_data_dir()
@@ -342,7 +352,7 @@ def test_explicit_root_does_not_create_a_default_selection_lock(tmp_path, monkey
     custom = tmp_path / "custom"
     custom.mkdir()
     monkeypatch.setenv("HOME", str(home))
-    _patch_data_dir_settings(monkeypatch, custom)
+    _write_data_dir_settings(custom)
 
     assert config.get_user_data_dir() == custom / "alice"
     assert list(home.iterdir()) == []
@@ -412,7 +422,7 @@ def test_default_data_directory_rejects_intermediate_symlink(
     alias = tmp_path / "alias"
     alias.symlink_to(target, target_is_directory=True)
     monkeypatch.setenv("HOME", str(alias))
-    _patch_data_dir_settings(monkeypatch, None)
+    _write_data_dir_settings(None)
 
     with pytest.raises(PrivatePathError):
         config.get_user_data_dir()
@@ -429,7 +439,7 @@ def test_default_data_directory_rejects_unsafe_intermediate_namespace(
     unsafe.mkdir()
     unsafe.chmod(0o777)
     monkeypatch.setenv("HOME", str(unsafe))
-    _patch_data_dir_settings(monkeypatch, None)
+    _write_data_dir_settings(None)
 
     with pytest.raises(PrivatePathError):
         config.get_user_data_dir()
@@ -445,7 +455,7 @@ def test_custom_data_base_mode_is_preserved_and_only_user_child_is_secured(
     custom_base = tmp_path / "shared-base"
     custom_base.mkdir()
     custom_base.chmod(0o751)
-    _patch_data_dir_settings(monkeypatch, custom_base)
+    _write_data_dir_settings(custom_base)
 
     selected = config.get_user_data_dir()
 
@@ -472,7 +482,7 @@ def test_custom_data_base_must_be_existing_trusted_directory(
         target.mkdir()
         custom_base = tmp_path / "alias"
         custom_base.symlink_to(target, target_is_directory=True)
-    _patch_data_dir_settings(monkeypatch, custom_base)
+    _write_data_dir_settings(custom_base)
 
     with pytest.raises(PrivatePathError):
         config.get_user_data_dir()

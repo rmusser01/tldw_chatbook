@@ -627,15 +627,24 @@ def test_migration_is_idempotent_and_default_only_legacy_values_do_not_write(
             }
         },
     )
-    real_write = config_module.atomic_private_write_text
     writes = 0
 
-    def counted_write(*args: object, **kwargs: object):
-        nonlocal writes
-        writes += 1
-        return real_write(*args, **kwargs)
+    def count_writes_on_the_selected_source() -> None:
+        # The store imports ``tldw_chatbook.config`` when it runs, and each
+        # ``_store`` selects a new source (TASK-45911), so count on that one.
+        import tldw_chatbook
 
-    monkeypatch.setattr(config_module, "atomic_private_write_text", counted_write)
+        source = tldw_chatbook.config
+        real_write = source.atomic_private_write_text
+
+        def counted_write(*args: object, **kwargs: object):
+            nonlocal writes
+            writes += 1
+            return real_write(*args, **kwargs)
+
+        monkeypatch.setattr(source, "atomic_private_write_text", counted_write)
+
+    count_writes_on_the_selected_source()
 
     first = store.load()
     second = store.load()
@@ -656,6 +665,7 @@ def test_migration_is_idempotent_and_default_only_legacy_values_do_not_write(
             }
         },
     )
+    count_writes_on_the_selected_source()
     no_op_original = no_op_path.read_bytes()
     assert no_op_store.load().state is StudioTTSLoadState.MISSING
     assert no_op_path.read_bytes() == no_op_original

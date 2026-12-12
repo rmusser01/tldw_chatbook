@@ -550,9 +550,6 @@ def test_plan_for_script_does_not_read_the_whole_file_into_memory(
     def _forbidden_read_bytes(self, *args, **kwargs):
         raise AssertionError("_plan_for_script must not read_bytes() the whole file")
 
-    real_read_bytes = PathModule.read_bytes
-    monkeypatch.setattr(PathModule, "read_bytes", _forbidden_read_bytes)
-
     read_calls: list[tuple[tuple, dict]] = []
     real_open = PathModule.open
 
@@ -567,13 +564,13 @@ def test_plan_for_script_does_not_read_the_whole_file_into_memory(
         fh.read = _spy_read
         return fh
 
-    monkeypatch.setattr(PathModule, "open", _spy_open)
-
-    plan = service._plan_for_script(name, "scripts/hello.py", path)
-    # TASK-45911: unpatch before teardown, which restores the shared
-    # bootstrap config through these same Path methods.
-    monkeypatch.setattr(PathModule, "read_bytes", real_read_bytes)
-    monkeypatch.setattr(PathModule, "open", real_open)
+    # TASK-45911: the patches end with the call, failed or not, before
+    # teardown restores the shared bootstrap config through these same Path
+    # methods.
+    with monkeypatch.context() as patched:
+        patched.setattr(PathModule, "read_bytes", _forbidden_read_bytes)
+        patched.setattr(PathModule, "open", _spy_open)
+        plan = service._plan_for_script(name, "scripts/hello.py", path)
 
     assert plan.mechanism == "interpreter"
     assert read_calls, "_plan_for_script must sniff the file via fh.read(...)"

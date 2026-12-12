@@ -10,6 +10,7 @@ import multiprocessing
 import os
 import re
 import sqlite3
+import sys
 import types
 from concurrent.futures import ThreadPoolExecutor
 from html import unescape
@@ -1379,6 +1380,30 @@ async def _walk_size(
     }
 
 
+def _loaded_config_consumers() -> list[dict[str, Any]]:
+    """Namespaces of loaded app modules holding the config module or one of its names."""
+    from tldw_chatbook import config
+
+    def bound(value: object) -> bool:
+        if value is config:
+            return True
+        name = getattr(value, "__name__", None)
+        return (
+            getattr(value, "__module__", None) == config.__name__
+            and isinstance(name, str)
+            and getattr(config, name, None) is value
+        )
+
+    return [
+        vars(module)
+        for name, module in tuple(sys.modules.items())
+        if name.startswith("tldw_chatbook.")
+        and isinstance(module, types.ModuleType)
+        and module is not config
+        and any(bound(value) for value in tuple(vars(module).values()))
+    ]
+
+
 def test_live_real_database_media_trash_walkthrough(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1391,8 +1416,16 @@ def test_live_real_database_media_trash_walkthrough(
     scratch_config.parent.mkdir(parents=True)
     # TASK-45911: a bare TLDW_CONFIG_PATH setenv fails the config admission
     # (raw_source_selection_changed); select the file as a config source.
+    # The whole app runs on this source, and app modules bind config
+    # functions at import (app_service_wiring's get_chachanotes_db_path,
+    # TTS/adapter_bootstrap's get_user_data_dir, ...), so every loaded one is
+    # rebound; a stale binding raises config_source_not_installed.
     select_config_source(
-        monkeypatch, scratch_config, globals(), vars(app_factory_module)
+        monkeypatch,
+        scratch_config,
+        globals(),
+        vars(app_factory_module),
+        *_loaded_config_consumers(),
     )
     monkeypatch.setenv("TASK_18918_LIVE_CREDENTIAL", CREDENTIAL_SENTINEL)
     assert _assert_path_allowed(get_cli_config_path(), authority_roots) == (

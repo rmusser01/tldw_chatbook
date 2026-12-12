@@ -4,8 +4,25 @@ from pathlib import Path
 
 import pytest
 
+from Tests.Backup_Recovery.config_test_support import select_config_source
 from tldw_chatbook.Tools import file_operation_tools as fot
 from tldw_chatbook.Tools import workspace_file_roots as wfr
+
+
+@pytest.fixture(autouse=True)
+def _per_test_config_source(monkeypatch):
+    """Select this test's own sandboxed config as the config source.
+
+    TASK-45911: these tests write the profile they resolve on purpose (its
+    config.toml, ``mcp_permissions.json``, the ChaChaNotes path and its
+    ``-wal``, ``tool_sandbox/``), so they keep ``isolate_test_environment``'s
+    per-test HOME and config rather than the bootstrap profile every enrolled
+    Tests/Tools test shares. Under that redirect the collection-time source is
+    refused (``raw_source_selection_changed``), so the per-test file is
+    selected; the tool modules import config inside their functions and so
+    read this one.
+    """
+    select_config_source(monkeypatch, Path(os.environ["TLDW_CONFIG_PATH"]))
 
 
 @pytest.fixture(autouse=True)

@@ -13,6 +13,7 @@ zero monkeypatching of the accessor (the C1 lesson: accessor mocks hid an
 inert feature through five review gates).
 """
 
+import os
 import sys
 from contextlib import contextmanager
 from types import SimpleNamespace
@@ -49,17 +50,23 @@ custom_image_path = "/tmp/custom.png"
 
 @contextmanager
 def _real_config(tmp_path, monkeypatch, toml_text: str, *consumers):
-    """Point the real loader at a scratch TOML; monkeypatch restores it.
+    """Point the real loader at a scratch TOML; restore + reload afterwards.
 
     TASK-45911: a bare TLDW_CONFIG_PATH setenv fails the config admission
     (raw_source_selection_changed); select the file as a config source and
     bind this module plus any production ``consumers`` namespaces to it.
+    The selection lasts only for the ``with`` block, as the setenv and
+    restore did: on exit the test's own config is selected again, so code
+    that runs after the block reads that config, never the scratch one.
     """
     config_path = tmp_path / "scratch-nested-config.toml"
     config_path.write_text(toml_text, encoding="utf-8")
-    source = select_config_source(monkeypatch, config_path, globals(), *consumers)
-    source.load_cli_config_and_ensure_existence(force_reload=True)
-    yield
+    own_config = os.environ.get("TLDW_CONFIG_PATH")
+    with monkeypatch.context() as scoped:
+        source = select_config_source(scoped, config_path, globals(), *consumers)
+        source.load_cli_config_and_ensure_existence(force_reload=True)
+        yield
+    select_config_source(monkeypatch, own_config, globals(), *consumers)
 
 
 class TestRepairedReaderTuples:
@@ -250,8 +257,16 @@ class TestDottedFormStringDefaultRegression:
         method only needs the current ingest path field, so it can be invoked
         unbound with a minimal empty-form receiver.
         """
-        from tldw_chatbook.Library import library_browse_location
         from tldw_chatbook.UI.Screens.library_screen import LibraryScreen
+
+        # TASK-45911: bind the namespaces the method actually reads, taken
+        # from its own functions. A test that re-imports these modules can
+        # leave `tldw_chatbook.Library.library_browse_location` naming a
+        # newer module than the one library_screen imported its helper from,
+        # and then the helper reads a config source that is no longer
+        # installed (config_source_not_installed).
+        screen_namespace = LibraryScreen._library_ingest_browse_location.__globals__
+        browse_namespace = screen_namespace["browse_start_directory"].__globals__
 
         remembered_dir = tmp_path / "last-imported"
         remembered_dir.mkdir()
@@ -259,8 +274,8 @@ class TestDottedFormStringDefaultRegression:
             tmp_path,
             monkeypatch,
             f'[library.ingest]\nlast_directory = "{remembered_dir}"\nbackend = "local"\n',
-            vars(sys.modules[LibraryScreen.__module__]),
-            vars(library_browse_location),
+            screen_namespace,
+            browse_namespace,
         ):
             receiver = SimpleNamespace(
                 _ingest_state=SimpleNamespace(form=SimpleNamespace(path=""))

@@ -80,19 +80,25 @@ paste_collapse_threshold = 77
 
 @contextmanager
 def _real_config(tmp_path, monkeypatch, toml_text: str):
-    """Point the real loader at a scratch TOML; monkeypatch restores it.
+    """Point the real loader at a scratch TOML; restore + reload afterwards.
 
     Mirrors Tests/Utils/test_config_nested_settings.py's `_real_config` --
     drives the real loaders, zero monkeypatching of the loaders themselves.
     TASK-45911: a bare TLDW_CONFIG_PATH setenv fails the config admission
     (raw_source_selection_changed); select the file as a config source and
     bind this module to it.
+    The selection lasts only for the ``with`` block, as the setenv and
+    restore did: on exit the test's own config is selected again, so code
+    that runs after the block reads that config, never the scratch one.
     """
     config_path = tmp_path / "scratch-import-hygiene-config.toml"
     config_path.write_text(toml_text, encoding="utf-8")
-    source = select_config_source(monkeypatch, config_path, globals())
-    source.load_cli_config_and_ensure_existence(force_reload=True)
-    yield config_path
+    own_config = os.environ.get("TLDW_CONFIG_PATH")
+    with monkeypatch.context() as scoped:
+        source = select_config_source(scoped, config_path, globals())
+        source.load_cli_config_and_ensure_existence(force_reload=True)
+        yield config_path
+    select_config_source(monkeypatch, own_config, globals())
 
 
 class TestBothCachesServeFromOneLoad:

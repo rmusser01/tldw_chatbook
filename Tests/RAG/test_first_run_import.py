@@ -913,35 +913,35 @@ def test_ensure_imported_profile_does_not_mark_when_fresh_import_pointer_write_f
 # --- task-640 item 3: real on-disk config.toml integration coverage for
 # _has_legacy_rag_config_material(). Every test above exercises it only
 # against `_wire_legacy_rag_config`'s monkeypatched `get_cli_setting` fake --
-# these tests instead write a REAL config.toml to the (already test-isolated,
-# via the autouse `isolate_test_environment` fixture in Tests/conftest.py)
-# TLDW_CONFIG_PATH and call the function with NO get_cli_setting patch at
-# all, so the real tomllib-parsing path (tldw_chatbook.config.
+# these tests instead write a REAL config.toml to TLDW_CONFIG_PATH and call
+# the function with NO get_cli_setting patch at all, so the real
+# tomllib-parsing path (tldw_chatbook.config.
 # load_cli_config_and_ensure_existence -> get_cli_setting) is what's under
-# test, closing the gap between the unit-level fakes and reality. ---
+# test, closing the gap between the unit-level fakes and reality. This file
+# keeps the bootstrap profile (TASK-45911), so that path is the worker's
+# shared bootstrap config; the autouse `isolate_test_environment` fixture
+# in Tests/conftest.py hands its bytes back after each test. ---
 
 
 def _write_config_toml(text: str) -> None:
-    """Write real TOML content to this test's isolated TLDW_CONFIG_PATH.
+    """Write real TOML content to this test's TLDW_CONFIG_PATH.
 
-    `isolate_test_environment` (Tests/conftest.py, autouse) already points
-    TLDW_CONFIG_PATH at a fresh, per-test tmp_path location before any test
-    body runs -- writing directly to that path (rather than introducing a
-    second override) is what makes this a real round-trip through
-    `tldw_chatbook.config`'s actual load/cache path: `_get_effective_config_
-    path()` resolves the env var, and the module-level config cache is keyed
-    by that resolved path, so each test's unique tmp_path guarantees a real
-    fresh parse rather than a stale cached config from a previous test.
+    This file keeps the bootstrap profile (TASK-45911), so TLDW_CONFIG_PATH
+    is the worker's shared bootstrap config, the one the collection-time
+    config source is bound to. `isolate_test_environment` (Tests/conftest.py,
+    autouse) restores its bytes and drops config.py's caches after every
+    test, so a write here never reaches a later test. Writing that path
+    directly (rather than introducing a second override) is what makes this
+    a real round-trip through `tldw_chatbook.config`'s actual load/cache
+    path: `_get_effective_config_path()` resolves the env var.
     """
     import tldw_chatbook.config as config_module
 
     config_path = Path(os.environ["TLDW_CONFIG_PATH"])
     config_path.parent.mkdir(parents=True, exist_ok=True)
     config_path.write_text(text, encoding="utf-8")
-    # Belt-and-braces: force a reload even if some earlier-in-process code
-    # already touched this exact path (shouldn't happen given tmp_path's
-    # per-test uniqueness, but this keeps the test honest either way rather
-    # than silently passing against a stale in-memory cache).
+    # The path is the same for every test in the worker, so the cache an
+    # earlier read in this test built would be served stale: force a reload.
     config_module.load_cli_config_and_ensure_existence(force_reload=True)
 
 

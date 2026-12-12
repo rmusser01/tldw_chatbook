@@ -787,21 +787,12 @@ async def test_no_preset_briefings_use_first_run_persisted_defaults_everywhere(
     tmp_path, monkeypatch
 ):
     """Manual, scheduled, and schedule receipts share persisted defaults."""
-    from Tests.Backup_Recovery.config_test_support import select_config_source
-    from tldw_chatbook.Chat import provider_setup_persistence
+    from tldw_chatbook import config as app_config
     from tldw_chatbook.Subscriptions import briefing_service
 
     config_path = tmp_path / "profile" / "config.toml"
     config_path.parent.mkdir()
-    # TASK-45911: a bare TLDW_CONFIG_PATH setenv fails the config admission
-    # (raw_source_selection_changed); select the file as a config source.
-    app_config = select_config_source(
-        monkeypatch,
-        config_path,
-        globals(),
-        vars(provider_setup_persistence),
-        vars(briefing_service),
-    )
+    monkeypatch.setenv("TLDW_CONFIG_PATH", str(config_path))
     loaded = app_config.load_cli_config_and_ensure_existence(force_reload=True)
     mutation = wizard_state.build_first_run_provider_commit(
         wizard_state.FirstRunProviderDraft(

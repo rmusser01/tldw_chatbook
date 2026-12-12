@@ -915,10 +915,10 @@ def test_webfetch_settings_defaults_to_true_with_no_config_override():
     ZERO tests -- every fixture/helper in this file replaces the whole
     seam, so a section-name typo or a flipped default in the real function
     would ship robots-off with every other test green. This calls the REAL
-    function against the per-test sandboxed config (autouse
-    isolate_test_environment in Tests/conftest.py provides a fresh
-    per-test config dir with no [webfetch] respect_robots_txt override
-    present, i.e. the shipped default)."""
+    function against the worker's bootstrap config (Tests/Tools keeps the
+    bootstrap profile, TASK-45911): isolate_test_environment hands its bytes
+    back after every test, so no [webfetch] respect_robots_txt override
+    another test saved is present, i.e. the shipped default)."""
     assert web_tool_impls._webfetch_settings() == {"respect_robots_txt": True}
 
 

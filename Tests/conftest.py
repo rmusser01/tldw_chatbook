@@ -1679,7 +1679,6 @@ _T45911_FILES = frozenset(
         "Local_Ingestion/test_ingest_template_resolution.py",  # 22 -> 0 of 65
         "Local_Ingestion/test_local_file_ingestion.py",  # 6 -> 0 of 34
         "Local_Ingestion/test_parse_url_routing.py",  # 3 -> 0 of 3
-        "Local_Ingestion/test_quick_ingest_db_path.py",  # 1 -> 1 of 3
         "Local_Ingestion/test_transcribe_cpp_ingestion.py",  # 4 -> 0 of 5
         "Local_Ingestion/test_video_download_cookies.py",  # 9 -> 1 of 9
         "Local_Ingestion/test_video_egress_guard.py",  # 5 -> 0 of 7
@@ -1730,7 +1729,6 @@ _T45911_FILES = frozenset(
         "Subscriptions/test_watchlists_operation_coordinator.py",  # 11 -> 0 of 15
         "Subscriptions/test_watchlists_service_off_loop.py",  # 22 -> 3 of 22
         "test_database_path_privacy.py",  # 26 -> 23 of 57
-        "test_prompt_dump_storage.py",  # 4 -> 4 of 4
         "test_websearch_config.py",  # 1 -> 0 of 1
         "TTS/test_alltalk_backend.py",  # 4 -> 0 of 4
         "TTS/test_legacy_backend_registry.py",  # 1 -> 0 of 15
@@ -1751,8 +1749,15 @@ _T45911_NOT_ENROLLED = frozenset(
         "Library/test_library_collections_config.py",  # selects its own config
         "MCP/test_permission_store.py",  # patches Path.read_bytes past the restore
         "QA/test_console_notes_workspace_uat.py",  # selects its own config
-        "Skills/test_skill_script_runner.py",  # WindowsPath teardown red (#4092)
-        "Tools/test_local_tool_sensitive_paths.py",  # tests collide in the shared HOME
+        # TASK-45973 owns this file: any edit to it would pull its red importer
+        # (Tests/UI/test_console_watchlists_mounted_uat.py) into the PR smoke.
+        "QA/test_console_watchlists_workflow_uat.py",
+        # Patches os.name to "nt" for the whole test, so the bootstrap
+        # teardown's receipt cleanup builds a WindowsPath and errors; still
+        # red enrolled at 647f3e6484, after #4092.
+        "Skills/test_skill_script_runner.py",
+        "Tools/test_file_tool_sandbox.py",  # writes its own profile; selects its own config
+        "Tools/test_local_tool_sensitive_paths.py",  # plants credentials; selects its own config
         "Tools/test_shared_search_backend.py",  # selects its own config
         "Utils/test_config_api_key_resolution.py",  # selects its own config
         "Utils/test_config_import_hygiene.py",  # selects its own config

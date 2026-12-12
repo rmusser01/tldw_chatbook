@@ -33,9 +33,12 @@ half of this file matters as much as the positive half: an ordinary diff,
 stat, status and log must come back untouched, byte for byte.
 
 ``Tests/conftest.py``'s autouse ``isolate_test_environment`` fixture
-redirects HOME/XDG/``TLDW_CONFIG_PATH`` to per-test tmp directories, so
-every "credential" below is a synthetic marker under an isolated home --
-no real credential file is ever created or read.
+redirects HOME/XDG/``TLDW_CONFIG_PATH`` to test directories, so every
+"credential" below is a synthetic marker under an isolated home -- no real
+credential file is ever created or read. Tests/Tools keeps the worker's
+bootstrap profile (TASK-45911), whose HOME every test in the worker shares,
+so ``_own_home`` gives each test a HOME of its own before any test here makes
+HOME a repository.
 """
 
 from __future__ import annotations
@@ -96,6 +99,16 @@ def _raw_git(repo: Path, *args: str) -> str:
         text=True,
     )
     return completed.stdout
+
+
+@pytest.fixture(autouse=True)
+def _own_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Give each test a HOME of its own (TASK-45911).
+
+    The bootstrap HOME is shared by every test in the worker; a repository
+    holding a key left there would change what a later test sees in it.
+    """
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
 
 
 @pytest.fixture
