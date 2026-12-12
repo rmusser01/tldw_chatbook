@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 from collections.abc import Iterable
 from time import monotonic
 
+from loguru import logger
 from rich.console import Console
 from rich.text import Text
 from textual import events
@@ -31,7 +33,89 @@ _RAW_CLI_ELAPSED_STATES = frozenset({"running", "stopping"})
 _RAW_CLI_ELAPSED_TICK_SECONDS = 0.1
 
 
-class TranscriptCompositionMixin:
+#: The parameters of Textual's private ``Widget._size_updated``, as overridden
+#: below. ``Screen`` passes the first three by position and ``layout`` by name.
+_SIZE_HOOK_PARAMETERS = ("self", "size", "virtual_size", "container_size", "layout")
+
+
+def textual_size_hook_is_compatible(widget_type: type = Widget) -> bool:
+    """Whether Textual's private size hook has the shape overridden here.
+
+    ``Widget._size_updated`` is not public API. Textual's own ``ScrollView``
+    overrides it with this signature and ``Screen`` calls it with
+    ``layout=False`` on its scroll path, but an upgrade can still change it.
+
+    Args:
+        widget_type: The class whose hook is inspected. Tests pass a stand-in.
+
+    Returns:
+        True when the hook exists with exactly the overridden parameters.
+        False leaves every transcript widget on Textual's own behaviour, one
+        more layout pass per resize, instead of failing at the first layout.
+    """
+    hook = getattr(widget_type, "_size_updated", None)
+    if not callable(hook):
+        return False
+    try:
+        parameters = inspect.signature(hook).parameters
+    except (TypeError, ValueError):
+        return False
+    return tuple(parameters) == _SIZE_HOOK_PARAMETERS
+
+
+_SIZE_HOOK_COMPATIBLE = textual_size_hook_is_compatible()
+if not _SIZE_HOOK_COMPATIBLE:
+    logger.warning(
+        "Textual's Widget._size_updated changed shape; Console transcript "
+        "widgets keep Textual's second layout pass after a resize"
+    )
+
+
+class TranscriptSettledSizeMixin:
+    """Record a laid-out size without asking for a second whole-screen layout.
+
+    Textual stores a widget's new size by assigning ``virtual_size``, a
+    reactive declared ``layout=True``, so every layout pass that changes a
+    size asks for one more whole-screen pass, which finds nothing to move
+    (TASK-46537: 47 of a streamed reply's 154 passes). With ``layout=False``
+    Textual stores the same sizes and still updates the scrollbars
+    (``_scroll_update``); it leaves out that request, and it does not run
+    watchers on ``virtual_size``. A class using this mixin must therefore
+    not watch its own ``virtual_size``: the watcher would never fire on a
+    layout.
+
+    The rule is the one transcript rows have had since b5116d4690: with both
+    overflows hidden there is no scrollbar that could appear, so nothing
+    hangs on the new size. A scrolling widget opts in with
+    ``settles_size_when_scrolling`` (see ``ConsoleTranscript``).
+    """
+
+    #: Set on a scrolling widget whose scrollbar changes ask for their own layout.
+    settles_size_when_scrolling = False
+
+    def _size_echo_is_redundant(self) -> bool:
+        """Whether a layout asked for by the new size would repeat this one."""
+        if self.settles_size_when_scrolling:
+            return True
+        styles = self.styles
+        return styles.overflow_x == styles.overflow_y == "hidden"
+
+    if _SIZE_HOOK_COMPATIBLE:
+
+        def _size_updated(
+            self,
+            size: Size,
+            virtual_size: Size,
+            container_size: Size,
+            layout: bool = True,
+        ) -> bool:
+            # Native layout has already placed this widget and its children.
+            if layout and self._size_echo_is_redundant():
+                layout = False
+            return super()._size_updated(size, virtual_size, container_size, layout)
+
+
+class TranscriptCompositionMixin(TranscriptSettledSizeMixin):
     """Keep native transcript row mounts responsive and avoid repeat layout."""
 
     async def mount_composed_widgets(self, widgets: list[Widget]) -> None:
@@ -39,15 +123,6 @@ class TranscriptCompositionMixin:
             await asyncio.sleep(0)
             if not self._closing and not self._pruning and self.is_attached:
                 await super().mount_composed_widgets(widgets)
-
-    def _size_updated(
-        self, size: Size, virtual_size: Size, container_size: Size, layout: bool = True
-    ) -> bool:
-        # Native layout has already placed these rows. Hidden overflow has no
-        # scrollbar transition requiring another parent layout.
-        if self.styles.overflow_x == self.styles.overflow_y == "hidden":
-            layout = False
-        return super()._size_updated(size, virtual_size, container_size, layout)
 
 
 def raw_cli_status_copy(

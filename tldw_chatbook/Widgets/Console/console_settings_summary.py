@@ -19,6 +19,10 @@ from tldw_chatbook.Chat.console_session_settings import (
 from tldw_chatbook.Widgets.Console.console_bounded_section import (
     ConsoleBoundedSection,
 )
+from tldw_chatbook.Widgets.Console.console_inspector_section import (
+    hidden_by_console_rail,
+    set_display_under_console_rail,
+)
 from tldw_chatbook.Widgets.recompose_capture_guard import RecomposeCaptureGuard
 
 CONSOLE_SETTINGS_BUTTON_HORIZONTAL_PADDING = 2
@@ -308,6 +312,8 @@ class ConsoleSettingsSummary(RecomposeCaptureGuard, Vertical):
         super().__init__(**kwargs)
         self.state = state
         self._on_reconcile = on_reconcile
+        #: Rows a collapsed rail is holding for its opening (TASK-46537).
+        self._rail_rows_deferred = False
         self.add_class("console-settings-summary")
         self.remove_class(*(name for name in self.classes if name.startswith("h-")))
         self.set_styles(height=None)
@@ -329,6 +335,15 @@ class ConsoleSettingsSummary(RecomposeCaptureGuard, Vertical):
         button is re-sized only when its label, the one input its size reads,
         changes. A row shown or hidden still lays out through ``display``.
 
+        TASK-46537: inside a collapsed Console rail, ``state`` still updates
+        at once and nothing else happens until the rail opens
+        (``rebuild_if_deferred``). The Inspector rail is collapsed by default
+        and the context estimate changes about 0.8 times a second while a
+        reply streams. Each change used to show the rows again inside the
+        hidden rail (``row.display``, against the rail's collapse cascade)
+        and repaint one, and Textual rebuilds its whole widget map when a
+        widget it is not showing asks for a repaint.
+
         Args:
             state: Latest settings-summary display state.
 
@@ -338,17 +353,53 @@ class ConsoleSettingsSummary(RecomposeCaptureGuard, Vertical):
         if state == self.state:
             return
         self.state = state
+        if self.is_mounted and hidden_by_console_rail(self):
+            self._rail_rows_deferred = True
+            return
+        self._rail_rows_deferred = False
+        self._apply_state()
+
+    def rebuild_if_deferred(self) -> bool:
+        """Apply the state a collapsed rail held back (TASK-46537).
+
+        The rail's opening cascade calls this once it has shown the summary
+        again and before the opening's layout, so the first paint of the
+        opened rail has the current rows.
+
+        Returns:
+            True when a rebuild was queued on this widget's message pump
+            (the row set changed while hidden), so the caller holds paints
+            until it has run. False when the rows were written in place or
+            nothing was held.
+        """
+        if not self._rail_rows_deferred:
+            return False
+        self._rail_rows_deferred = False
+        if not self.is_mounted:
+            return False
+        return self._apply_state()
+
+    def _apply_state(self) -> bool:
+        """Write ``state`` to the mounted rows and the action button.
+
+        Returns:
+            True when the row set no longer matches and a recompose was
+            queued instead.
+        """
         try:
             for widget_id, value in self._body_row_values():
                 row = self.query_one(f"#{widget_id}", Static)
                 if type(row.content) is not str or row.content != value:
                     row.update(value, layout=False)
-                row.display = bool(value)
+                # During the rail's opening the cascade has not reached the
+                # rows yet and would restore the display recorded at the
+                # collapse; the preference goes to that record instead.
+                set_display_under_console_rail(row, bool(value))
             button = self.query_one("#console-settings-open", Button)
         except NoMatches:
             self.refresh(recompose=True)
             self.call_after_refresh(self._request_section_reconcile)
-            return
+            return True
 
         label = self._action_label()
         label_changed = button.label.plain != label
@@ -360,6 +411,7 @@ class ConsoleSettingsSummary(RecomposeCaptureGuard, Vertical):
             self._apply_button_sizing(button)
         button.tooltip = self._action_tooltip()
         self.call_after_refresh(self._request_section_reconcile)
+        return False
 
     def _apply_button_sizing(self, button: Button) -> None:
         button_width = min(

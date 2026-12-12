@@ -21,6 +21,7 @@ import asyncio
 import time
 
 import pytest
+from textual._compositor import Compositor
 from textual.app import ComposeResult
 from textual.containers import Vertical
 from textual.screen import Screen
@@ -37,6 +38,10 @@ from tldw_chatbook.Chat.console_display_state import (
     ConsoleInspectorAction,
     ConsoleInspectorState,
 )
+from tldw_chatbook.Chat.console_session_settings import (
+    ConsoleSettingsReadiness,
+    ConsoleSettingsSummaryState,
+)
 from tldw_chatbook.UI.Screens.chat_screen import ChatScreen
 from tldw_chatbook.Widgets.Console.console_bounded_section import (
     ConsoleBoundedSection,
@@ -48,6 +53,9 @@ from tldw_chatbook.Widgets.Console.console_inspector_section import (
     InspectorSectionRow,
 )
 from tldw_chatbook.Widgets.Console.console_run_inspector import ConsoleRunInspector
+from tldw_chatbook.Widgets.Console.console_settings_summary import (
+    ConsoleSettingsSummary,
+)
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.bootstrap_profile]
 
@@ -555,3 +563,173 @@ async def test_a_control_focused_at_the_collapse_leaves_no_focus_to_carry(
 
 def _kwargs(state: ConsoleInspectorSectionState) -> dict:
     return {"rows": state.rows, "summary": state.summary, "notice": state.notice}
+
+
+# -- ConsoleSettingsSummary (TASK-46537) --------------------------------------
+#
+# The Inspector rail is collapsed by default and the summary's context row
+# changes about 0.8 times a second while a reply streams. On the base build
+# each change showed the rows again inside the hidden rail (a layout), and
+# every later one repainted a row Textual was not showing, which makes the
+# compositor discard its whole widget map.
+
+
+def _summary_state(
+    *, context: str, transport: str = "", readiness=None
+) -> ConsoleSettingsSummaryState:
+    return ConsoleSettingsSummaryState(
+        model_row="Model: test-model",
+        context_row=context,
+        sampling_row="Sampling: T 0.7, P 1",
+        identity_row="",
+        provider_row="Provider: Test",
+        transport_row=transport,
+        readiness=readiness,
+    )
+
+
+def _summary_rows(summary: ConsoleSettingsSummary) -> list[tuple[str, str, bool]]:
+    return [
+        (row.id or "", str(row.content), bool(row.display))
+        for row in summary.query(".console-settings-row")
+    ]
+
+
+async def test_settings_summary_holds_its_rows_for_the_rails_opening(
+    monkeypatch,
+) -> None:
+    """A context estimate that moves, and a row that gains text, while collapsed."""
+    after = _summary_state(
+        context="Context: 1,960 / 8,000 tokens", transport="Transport: streaming"
+    )
+    summary = ConsoleSettingsSummary(
+        _summary_state(context="Context: 1,200 / 8,000 tokens")
+    )
+    calls, opened = await _changed_while_hidden(
+        monkeypatch, summary, lambda: summary.sync_state(after)
+    )
+    assert _names(calls) == [], f"the hidden summary asked for layouts: {_names(calls)}"
+    assert summary.state == after
+    assert opened == await _never_hidden(ConsoleSettingsSummary(after))
+
+
+async def test_a_hidden_settings_summary_asks_the_screen_for_no_repaint(
+    monkeypatch,
+) -> None:
+    """Two estimates in a row: the second met rows the first had shown again."""
+    states = [
+        _summary_state(context=f"Context: {tokens} / 8,000 tokens")
+        for tokens in ("1,200", "1,480", "1,960")
+    ]
+    summary = ConsoleSettingsSummary(states[0])
+    requests = _LayoutRequests(monkeypatch)
+    sent: list[Widget] = []
+    update_widgets = Compositor.update_widgets
+
+    def recording(compositor, widgets):
+        sent.extend(widgets)
+        return update_widgets(compositor, widgets)
+
+    host = _RailHost(summary)
+    async with host.run_test(size=(40, 30)) as pilot:
+        await pilot.pause()
+        rail = host.query_one("#rail")
+        ChatScreen._sync_console_rail_descendant_visibility(rail, False)
+        await pilot.pause()
+        held = _summary_rows(summary)
+        monkeypatch.setattr(Compositor, "update_widgets", recording)
+        with requests.counting() as calls:
+            for state in states[1:]:
+                summary.sync_state(state)
+                await pilot.pause()
+                await pilot.pause()
+            hidden_calls = list(calls)
+        assert _names(hidden_calls) == []
+        assert not _names([widget for widget in sent if summary in widget.ancestors])
+        assert _summary_rows(summary) == held, "a hidden row was written or shown"
+        assert summary.state == states[-1]
+
+
+async def test_the_openings_first_paint_has_the_summarys_current_rows(
+    monkeypatch,
+) -> None:
+    """No frame of the opening shows the estimate the rail held."""
+    after = _summary_state(
+        context="Context: 1,960 / 8,000 tokens", transport="Transport: streaming"
+    )
+    summary = ConsoleSettingsSummary(
+        _summary_state(context="Context: 1,200 / 8,000 tokens")
+    )
+    frames: list[list] = []
+    paint = Screen._compositor_refresh
+
+    def painted(screen) -> None:
+        frames.append(_summary_rows(summary))
+        return paint(screen)
+
+    host = _RailHost(summary)
+    async with host.run_test(size=(40, 30)) as pilot:
+        await pilot.pause()
+        rail = host.query_one("#rail")
+        ChatScreen._sync_console_rail_descendant_visibility(rail, False)
+        await pilot.pause()
+        held = _summary_rows(summary)
+        summary.sync_state(after)
+        await pilot.pause()
+        monkeypatch.setattr(Screen, "_compositor_refresh", painted)
+        # A screen tick already queued when the opening runs (TASK-38650).
+        asyncio.get_running_loop().call_soon(host.screen._on_timer_update)
+        ChatScreen._sync_console_rail_descendant_visibility(rail, True)
+        host.screen.refresh(layout=True)  # the opening's own layout
+        for _ in range(6):
+            await pilot.pause(0.05)
+        current = _summary_rows(summary)
+    texts = {row_id: (text, shown) for row_id, text, shown in current}
+    assert texts["console-settings-context-row"] == (
+        "Context: 1,960 / 8,000 tokens",
+        True,
+    )
+    assert texts["console-settings-transport-row"] == ("Transport: streaming", True)
+    assert current != held
+    assert frames, "the opening painted no frame"
+    assert all(frame == current for frame in frames), frames
+
+
+async def test_a_row_set_changed_while_hidden_is_rebuilt_at_the_opening(
+    monkeypatch,
+) -> None:
+    """Readiness rows that arrive while collapsed: the recompose waits too."""
+    after = _summary_state(
+        context="Context: 1,960 / 8,000 tokens",
+        readiness=ConsoleSettingsReadiness("Ready", "Ready.", True),
+    )
+    summary = ConsoleSettingsSummary(
+        _summary_state(context="Context: 1,200 / 8,000 tokens")
+    )
+    calls, opened = await _changed_while_hidden(
+        monkeypatch, summary, lambda: summary.sync_state(after)
+    )
+    assert _names(calls) == [], f"the hidden summary asked for layouts: {_names(calls)}"
+    assert opened == await _never_hidden(ConsoleSettingsSummary(after))
+
+
+async def test_an_open_rails_settings_summary_writes_its_rows_at_once() -> None:
+    """The open rail keeps the behaviour it had: nothing is held."""
+    after = _summary_state(
+        context="Context: 1,960 / 8,000 tokens", transport="Transport: streaming"
+    )
+    summary = ConsoleSettingsSummary(
+        _summary_state(context="Context: 1,200 / 8,000 tokens")
+    )
+    host = _RailHost(summary)
+    async with host.run_test(size=(40, 30)) as pilot:
+        await pilot.pause()
+        summary.sync_state(after)
+        rows = {row_id: (text, shown) for row_id, text, shown in _summary_rows(summary)}
+        assert rows["console-settings-context-row"] == (
+            "Context: 1,960 / 8,000 tokens",
+            True,
+        )
+        assert rows["console-settings-transport-row"] == ("Transport: streaming", True)
+        assert not summary._rail_rows_deferred
+        assert not summary.rebuild_if_deferred()
