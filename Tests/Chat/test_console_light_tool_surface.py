@@ -1602,3 +1602,57 @@ def test_the_rung_request_preview_never_gains_the_progress_reader(
     assert names == _RUNG, (sorted(names), system[:400])
     assert "read_agent_messages" not in str(payload)
     assert "tools" not in payload  # fenced: the tools are in the system row
+
+
+def test_a_rung_run_joins_no_existing_fleet_and_leaves_its_children_alone(
+    tmp_path, monkeypatch
+):
+    """AC#2 (review round r1, G22-TE-3): on a session whose earlier full send
+    opened a fleet, a rung send's run gets no fleet coordinator and no
+    progress inbox -- it offers no sub-agent or progress tool, so it must
+    not spawn into or read from that fleet -- while the fleet and its live
+    child stay where they were for the turns that can see them."""
+    from tldw_chatbook.Agents.agent_service import AgentService
+    from Tests.Chat.test_console_light_surface_context_meter import _no_ask_user
+
+    assert save_setting_to_cli_config("tools", "full_agent_tools_enabled", True)
+    words, _compact = _rung_length(tmp_path)
+    send_dir = tmp_path / "send"
+    send_dir.mkdir()
+    bridge, gateway, session, assistant_id = _production_bridge(
+        send_dir, [["hi"], ["done"]]
+    )
+    handed: list[tuple[object, object]] = []
+    original = AgentService.__init__
+
+    def recording(self, *args, **kwargs):
+        handed.append((kwargs.get("fleet_coordinator"), kwargs.get("message_inbox")))
+        original(self, *args, **kwargs)
+
+    monkeypatch.setattr(AgentService, "__init__", recording)
+
+    # A short full send opens the conversation's fleet and progress inbox.
+    first = _send(bridge, session, assistant_id, _llama_8k(), **_no_ask_user())
+    assert first.status == "done"
+    assert "find_tools" in _fenced_names(gateway, 0), _fenced_names(gateway, 0)
+    fleet = bridge._fleet_coordinators.get("conv-light")
+    assert fleet is not None, "the full send opened no fleet"
+    assert handed[-1][0] is fleet and handed[-1][1] is not None
+    # The fleet has a live child (a sub-agent still working).
+    assert fleet.reserve(task="research", agent=None) is not None
+    assert fleet.live_count() == 1
+
+    second = _send(
+        bridge,
+        session,
+        assistant_id,
+        _llama_8k(),
+        agent_messages=_message(words),
+        **_no_ask_user(),
+    )
+
+    assert second.status == "done"
+    assert set(_fenced_names(gateway, 1)) == _RUNG, _fenced_names(gateway, 1)
+    assert handed[-1] == (None, None), handed[-1]
+    assert bridge._fleet_coordinators.get("conv-light") is fleet
+    assert fleet.live_count() == 1
