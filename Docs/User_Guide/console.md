@@ -647,8 +647,9 @@ current draft** rows, Chat settings (Ctrl+O), the session switcher (Ctrl+K),
 the workspace switcher (Alt+W), a workspace's **Files**, the image-style
 picker and the prompt picker that `/system <name>` opens when no saved prompt
 matches follow the same rule, and none of them opens over another dialog you
-have open. A dialog's own buttons still open theirs over it: **Configure
-provider / model** in Prompts opens Chat settings with Prompts beneath.
+have open. A dialog's own buttons still open theirs over it: when
+**Configure provider / model** in Prompts opens Chat settings, Prompts stays
+open beneath it.
 Closing a dialog opened from the status row returns focus to
 the row, so if you go on typing there, each Space or Enter presses that
 entry again.

@@ -15,6 +15,7 @@ import inspect
 import threading
 from dataclasses import dataclass
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, Callable
 
 import pytest
@@ -377,3 +378,36 @@ async def test_a_refused_switch_model_hand_off_says_the_changes_were_not_applied
         )
         await _settle(pilot)
         assert _dialogs_over(host, console) == [cover]
+
+
+@pytest.mark.parametrize(
+    ("stack", "expected"),
+    [
+        (("console", "prompts"), True),
+        (("console", "prompts", "other"), False),
+        (("console",), False),
+        ((), False),
+    ],
+    ids=["dialog-on-top", "covered-by-another", "dialog-closed", "empty-stack"],
+)
+def test_a_dialogs_own_opener_opens_only_while_that_dialog_is_on_top(
+    stack: tuple[str, ...], expected: bool
+) -> None:
+    """``_console_may_open_dialog(over)`` reads the top of the stack, nothing else.
+
+    PR 4159 review pass 2: ``[console, prompts]`` lets Prompts' own button
+    open Chat settings over it; a third dialog over Prompts refuses it.
+    """
+    screens = {name: object() for name in ("console", "prompts", "other")}
+    fake = SimpleNamespace(
+        app=SimpleNamespace(screen_stack=[screens[name] for name in stack]),
+        _owns_console_screen_stack=lambda: pytest.fail("over= ignores the Console"),
+    )
+    assert ChatScreen._console_may_open_dialog(fake, screens["prompts"]) is expected
+
+
+@pytest.mark.parametrize("owns", [True, False])
+def test_without_over_the_console_must_own_the_stack(owns: bool) -> None:
+    """No ``over``: the TASK-34720 rule (the Console is on top) decides."""
+    fake = SimpleNamespace(app=None, _owns_console_screen_stack=lambda: owns)
+    assert ChatScreen._console_may_open_dialog(fake) is owns
