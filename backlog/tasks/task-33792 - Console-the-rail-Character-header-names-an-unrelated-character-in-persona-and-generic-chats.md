@@ -35,10 +35,10 @@ Line refs below were re-checked on origin/dev @ ab4df99959. Paths are under `tld
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 With no current character, the Console rail's Character section header names no character (for example: Character · none).
+- [x] #1 With no current character, the Console rail's Character section header names no character (for example: Character · none).
 - [ ] #2 In a persona-bound session, the header names no character: it names the persona, or the Character section is hidden.
-- [ ] #3 In a character-bound session, the header still names that character and its chat count, as today.
-- [ ] #4 A regression test opens a persona Chat-now session and a generic session and asserts the header contains no character label; it fails on the current code.
+- [x] #3 In a character-bound session, the header still names that character and its chat count, as today.
+- [x] #4 A regression test opens a persona Chat-now session and a generic session and asserts the header contains no character label; it fails on the current code.
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -49,3 +49,20 @@ Line refs below were re-checked on origin/dev @ ab4df99959. Paths are under `tld
 3. Add a mounted regression test over a real file-backed ChaChaNotes database with one saved character chat: the generic session, a character Chat now (header still names the character and its count), and a persona Chat now, both through the production handoff consumer. Show it failing on origin/dev and passing with the fix.
 4. Update the Console User Guide's Character section paragraph.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Dropped the `state.groups[0]` fallback in `ConsoleLeftRail._character_context_title` (`tldw_chatbook/UI/Console_Modules/left_rail.py`). It came in with 96f24f0efa and served no real case: `CharacterConversationNavigationService.recent_groups` always lists the current live card first with `is_current=True` whenever a character is current (even with zero chats), so the fallback only fired with no current character, where it named an unrelated card or the "Chats with unavailable characters" group. With no current group the header now reads "Character · none" while other groups are listed, and keeps "Character · No chats" when nothing is listed. Same line count; no ratchet row (the file has none).
+
+AC #2 is not met as written: in a persona session the header now names no character, but it reads "Character · none" rather than naming the persona, and the section is not hidden. Either outcome needs the rail to learn the active session's assistant identity and re-title on session switches that do not change the Character scope (two persona sessions can share one), which is new plumbing and a UX choice for the owner, so it is left open here.
+
+Test: `Tests/UI/test_console_character_header_title.py` mounts the real Console over a real file-backed ChaChaNotes database holding one saved character chat, and drives the production Chat-now handoff consumer (`_consume_pending_chat_handoff`; only the profile lookup is a stand-in). It reads the painted header for the generic session, after a character Chat now (still "Character · Dungeon Master · N chats", AC #3), and after a persona Chat now. It waits on the controller's publications, not `pilot.pause()` polls.
+
+Verified on base origin/dev 647f3e6484, Windows private-profile runner:
+- New test with dev's `left_rail.py`: fails ("generic chat header names 'Character · Dungeon Master · 1 chats'"); a copy without the generic assertions fails at the persona step the same way. With the fix: 6 of 6 runs pass (`-n 2`).
+- `test_console_left_rail.py`, `test_console_projection_render_idempotence.py`, `test_console_context_rail_content.py`, `test_console_character_section_collapsed_render.py`, `test_console_character_context.py`, `test_console_rail_reconciliation.py` (`-n 2`): 162 passed, 19 failed, 1 error. 17 are `RecoveryRequired: raw_source_selection_changed` (the local profile trap) and `test_opening_after_a_collapsed_refresh_shows_its_chats_without_refreshing` fails too; all 18 fail the same with dev's `left_rail.py`. The other two (`test_widget_query_validation_preserves_search_and_clear[needle-invalid1]`, `test_canonical_writer_persists_first_use_close_reopen_and_legacy`) pass alone with the fix (9 passed).
+- `Tests/Architecture/test_module_size_ratchet.py`: 215 passed. `Tests/lint/ruff_gate.py` (ruff 0.16.6): passed. `scripts/preflight.sh`: all checks pass except the known local "Canvas Mermaid generated assets" (Python 3.12.10 vs 3.12.11).
+
+User Guide: `Docs/User_Guide/console/sessions-tabs-workspaces.md` (Character section) now says what the header shows.
+<!-- SECTION:NOTES:END -->
