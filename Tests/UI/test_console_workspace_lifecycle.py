@@ -38,9 +38,17 @@ pytestmark = pytest.mark.bootstrap_profile
 #: long a broken case takes to fail; it matches ``_wait_for_console_quiet``.
 _SETTLE_SECONDS = 15.0
 
-#: ``console_pending_startup_work()`` names for the Console's native sync.
+#: ``console_pending_startup_work()`` names for the Console's native sync,
+#: including a sync that is requested or owed by the control bar's coalesced
+#: replay: right after the receipt those can start the next sync run.
 _CONSOLE_SYNC_WORK = frozenset(
-    {"sync in progress", "worker _sync_native_console_chat_ui"}
+    {
+        "sync in progress",
+        "sync requested",
+        "control-bar sync scheduled",
+        "control-bar replay owed",
+        "worker _sync_native_console_chat_ui",
+    }
 )
 
 
@@ -53,9 +61,14 @@ async def _wait_for_console_sync(pilot, console) -> None:
     the receipt covers the Console (attach reconciles on resume), and after a
     resume it also waits for the resume work, which overran its fixed 15 s
     bound on a loaded runner. Not used where the test ends with the Console
-    resuming (Restore as, Undo): an equal-load A/B (TASK-39072 notes) saw
-    this wait push their exit into the resume's thread work and raise more
-    teardown errors there, not fewer.
+    resuming (Restore as, Undo): a 3-run-per-head A/B (TASK-39072 notes) saw
+    2 teardown errors in Restore as with this wait and 0 without; too few runs
+    to be sure, but there the wait would extend into the resume's thread work.
+
+    The check cannot tell a finished sync from one not started yet; the
+    receipt wait's closing ``pilot.pause()`` lets the receipt's sync start
+    first, and requiring the sync to be seen once would time out on a sync
+    that finishes before the first poll.
     """
 
     def pending() -> list[str]:
