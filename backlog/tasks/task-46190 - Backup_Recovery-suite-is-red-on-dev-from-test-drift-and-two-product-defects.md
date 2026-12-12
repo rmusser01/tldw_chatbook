@@ -57,18 +57,31 @@ Status 2026-12-12 (branch arch/bl-br-reds, rebased onto dev 02768d14b8; the earl
 - created_owner_rollback [projects]: red at 87e7233194, now 5/5 green on the rebased tree.
 - Under umask 077 (the backup-recovery-qualification workflow's umask) only the two skills nodes flip.
 
-**Still red, with evidence.** The reserved id block TASK-46300..46319 was already used on origin refs, so no follow-up task was filed.
-- directory_metadata_rollback (1): stays fenced (recover() is recovery_required), but with journal_evidence_invalid rather than directory_metadata_unproven. publication._directory_expected accepts move_observed directory states; the journal's _DirectoryIntent validator accepts only artifact_* records. All four pieces date from b5251e9a6e. Decide which rule is authoritative.
-- restore_container_topology (1): stage_restore refuses rollback_dependency_selection_required ('root'). The plan preserves the existing parent and restores its note.txt. required_rollback_dependencies, the staging refusal and the test all date from b5251e9a6e. Decide: select 'root' in the test, or relax the rule.
-- Roundtrips (5): workspace_shadow, note_import_receipts, selected_local_options, tts_retained_references, shared_chatbook_registry. preview_capture reports missing_required for research.local, an explicitly configured custom research_db_path the seed never creates. Research schema creation was deferred in 92f9dba52c, before these tests existed; the producing commit was not found.
-- console_video_lifetime (2): settle_producers raises needs_user_save_discard. The unmounted ChatScreen(app) is the runtime view, and has_unsaved_editor_state raises "unknown mounted composer" (33ba296db7), so Console reports unknown-editor-state.
-- merged_startup_worker_retirement [cancel-*] (2): after cancelling the awaiter, no live storage lease belongs to the worker thread (script line 120).
-- projection_publication (2): admission_runtime's _check_execution_scopes returns False for the restored rag.projections path.
-- Not re-probed in this batch; first errors as triaged earlier:
-  - installed_validation_maintenance (4): publication_selector_mismatch / sqlite_validation_unavailable.
-  - runtime_complete_capture (2): storage_scope_not_enrolled; nondeterministic.
-  - settings_rag_definition_actions (4).
-  - projection_enhanced_recovery (1): replacement_identity_unverified.
-  - actor_pack_boot_physical_ownership (1): an error in close_project_index_service at shutdown.
-- console_guidance_readiness (2): TASK-42241, left alone.
+**Third batch (2026-12-12):**
+- **Product fix: a cancelled shutdown kept retiring owners only up to the project index.** `_shutdown_app_owned_lifecycles` now holds `close_project_index_service`'s cancellation like the other owners' and raises it after every owner retires. Before, the step 729a512a21 put first ended the shutdown early.
+  - Regression test: actor_pack_boot_physical_ownership [owned_lifecycles], red before and green after.
+  - The 15 covering project-index and shutdown nodes that fail with the fix also fail without it.
+- **Test defects in lines that never ran (no product drift to cite):**
+  - installed_validation_maintenance study cases (2): `prepare_publication` requires the restored config selector, which isolated_restore passes. Control: no physical dedup gives shared_identity_mismatch.
+  - installed_validation_maintenance sqlite cases (2): the `open_recovery_validation` double now forwards `with_restrictions`/`cancel`. Control: running validation on the calling thread fails all four.
+- **Test drift:** the settings_rag_definition_actions harnesses (4) now carry what the borrowed actions read:
+  - `_invalidate_library_rag_loaded_cache` (c4f25178a4);
+  - `_vllm_default_actions_fenced` (a07658b34b), `active_category` (d5841d021c) and `_category_action_supported` (cbf2257c53).
+  - Control: QueuedDefinitionAction without its reservation fails all five.
+
+**Still red, each with a filed task:**
+- directory_metadata_rollback (1): TASK-46500 (owner decision: which records prove a directory's state).
+- restore_container_topology (1): TASK-46501 (owner decision: whether the preserved parent is a rollback dependency).
+- Five roundtrips (workspace_shadow, note_import_receipts, selected_local_options, tts_retained_references, shared_chatbook_registry): TASK-46502 (research.local missing_required for a never-created custom research_db_path).
+- console_video_lifetime (2): TASK-46503 (an unmounted ChatScreen as the runtime view gives unknown-editor-state).
+- merged_startup_worker_retirement [cancel-*] (2): TASK-46504.
+- projection_publication (2): TASK-46505.
+- runtime_complete_capture [known_constructor] (1): TASK-46506. All 21 nodes of Tests/TTS/test_loose_voice_finite_operations.py fail the same way.
+- runtime_complete_capture [actual_app] (1): TASK-46507.
+- projection_enhanced_recovery [fresh] (1): TASK-46508.
+- console_guidance_readiness (2): TASK-42241.
+
+**Other findings:**
+- skills_chatbooks_lifetimes::test_actual_content_native_lifetimes[chatbooks] failed in 1 of 3 runs at -n 4 under load, at `finished.is_set()` right after a successful drain; it passes serially.
+- The TASK-46300..46319 block was already used on origin refs; these tasks use TASK-46500.
 <!-- SECTION:NOTES:END -->
