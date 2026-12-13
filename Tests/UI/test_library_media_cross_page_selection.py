@@ -262,12 +262,56 @@ def test_both_real_builders_say_how_much_of_the_basket_is_on_the_page():
     assert (unloaded.selected_count, unloaded.selected_on_page) == (3, 0)
 
 
+def test_every_product_canvas_state_says_how_much_is_on_the_page():
+    """Task 6 review, minor 1: the test above pins today's two builders. A
+    future ``LibraryMediaCanvasState(...)`` that leaves ``selected_on_page``
+    out would read "all here" and drop "(K not on this page)" silently, so
+    every constructor call under ``tldw_chatbook/`` passes it by name."""
+    import ast
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[2]
+    calls, missing = 0, []
+    for path in sorted((root / "tldw_chatbook").rglob("*.py")):
+        source = path.read_text(encoding="utf-8")
+        if "LibraryMediaCanvasState" not in source:
+            continue
+        for node in ast.walk(ast.parse(source)):
+            func = getattr(node, "func", None)
+            name = getattr(func, "id", None) or getattr(func, "attr", None)
+            if not isinstance(node, ast.Call) or name != "LibraryMediaCanvasState":
+                continue
+            calls += 1
+            if "selected_on_page" not in {keyword.arg for keyword in node.keywords}:
+                missing.append(f"{path.relative_to(root)}:{node.lineno}")
+    assert calls >= 2, f"the census found only {calls} constructor call(s)"
+    assert not missing, f"LibraryMediaCanvasState(...) without selected_on_page: {missing}"
+
+
+def test_the_delete_warning_says_refused_items_left_the_selection():
+    """Task 6 review, minor 2: the bulk Delete warning uses Review's and
+    Export's clause for items that left the selection, and none when a
+    missing service refused nothing."""
+    from tldw_chatbook.Library.library_media_state import library_media_delete_failed_notice
+
+    assert library_media_delete_failed_notice(1, 1, left=1) == (
+        "Could not delete 1 of 1 selected media item; it left the selection."
+    )
+    assert library_media_delete_failed_notice(2, 5, left=2) == (
+        "Could not delete 2 of 5 selected media items; they left the selection."
+    )
+    assert library_media_delete_failed_notice(3, 3, left=0) == (
+        "Could not delete 3 of 3 selected media items."
+    )
+
+
 async def test_a_refused_delete_leaves_the_basket_and_the_rest_are_trashed(monkeypatch):
     """Pre-flight P6 / amendment point 4: an id the service refuses during a
     bulk delete is reported and dropped from the set; the others are
     trashed and dropped too. (RED on d8e6e3b175: the refused id stayed
     selected "for a retry", the task-3020 contract the amendment retires.)"""
-    host, _app, service = _host()
+    host, app, service = _host()
+    toasts = _record_toasts(monkeypatch, app)
     async with host.run_test(size=SIZE) as pilot:
         screen = _active_library_screen(host)
         await _wait_for_library_shell(screen, pilot)
@@ -285,13 +329,20 @@ async def test_a_refused_delete_leaves_the_basket_and_the_rest_are_trashed(monke
         monkeypatch.setattr(service, "delete_media_item", refusing)
         screen.query_one("#library-media-delete-selected", Button).press()
         confirm = await _wait_for_selector(screen, pilot, "#library-media-bulk-delete-confirm")
+        before = len(service.delete_calls)
         confirm.press()
         await _wait_for_condition(
             pilot,
             lambda: not screen._media_state.bulk_delete_in_flight
-            and len(service.delete_calls) >= len(rest),
+            and len(service.delete_calls) - before >= len(rest),
             message=lambda: f"the delete never finished: {service.delete_calls!r}",
         )
+        # Exactly the others were trashed, in selection order; the refused
+        # id never reached the service's delete.
+        deleted = [call["media_id"] for call in service.delete_calls[before:]]
+        assert deleted == [int(canonical.rsplit(":", 1)[-1]) for canonical in rest]
+        # Reported, and the report says it left the selection.
+        assert "Could not delete 1 of 3 selected media items; it left the selection." in toasts
         assert screen._media_state.row_selection.count == 0
         assert screen._media_state.select_mode is True  # a partial failure keeps select mode
 

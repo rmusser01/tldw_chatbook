@@ -697,6 +697,7 @@ from ...Library.library_media_state import (
     build_library_media_browse_state,
     build_library_media_state,
     build_library_media_trash_state,
+    library_media_delete_failed_notice,
     # (wave-7 round-2 merge) `handle_library_media_review_selected`'s ported
     # body reads this as a BARE module global, so it resolves against THIS
     # module's `__globals__` -- recipe SS3's module-globals-coupling shape. It
@@ -7183,14 +7184,12 @@ class LibraryMediaController:
 
             self._media_state.confirming_bulk_delete = False
             if failed:
-                # task-3020 AC6: pluralize off the denominator (``media_
-                # ids``, the whole confirmed batch) rather than a bare
-                # "item(s)" -- a batch of exactly one failed item reads
-                # "1 of 1 selected media item.", never "...item(s)."
-                item_word = "item" if len(media_ids) == 1 else "items"
+                # task-3020 AC6's plural rule and ADR-067 amendment point 4's
+                # "left the selection" clause live in the formatter.
                 self._notify_library_media_delete_warning(
-                    f"Could not delete {len(failed)} of {len(media_ids)} "
-                    f"selected media {item_word}."
+                    library_media_delete_failed_notice(
+                        len(failed), len(media_ids), left=len(refused)
+                    )
                 )
             else:
                 # Only a FULL success exits Select mode.
@@ -8462,9 +8461,10 @@ class LibraryMediaController:
         and a bulk action that runs -- so neither can strand
         ``_library_media_confirming_bulk_delete`` in a stale ``True``
         state. (TASK-34000.32: a scope change no longer leaves select mode;
-        see ``_clear_library_media_selection_for_scope_change``.) Announces the discard ("copy states it", AC4) only when
-        ``announce_discard`` and the selection being cleared is non-empty;
-        an already-empty selection has nothing to discard.
+        see ``_clear_library_media_selection_for_scope_change``.) Announces
+        the discard ("copy states it", AC4) only when ``announce_discard``
+        and the selection being cleared is non-empty; an already-empty
+        selection has nothing to discard.
 
         (final review, I-1/M-3) It is also the one invalidation boundary
         for the armed Skip/Overwrite choice. That card is a PENDING action
@@ -9622,7 +9622,8 @@ class LibraryMediaController:
         rows) -- there is no second loop; every caller shares this one.
 
         Args:
-            media_ids: Ids to analyze, already in browse order.
+            media_ids: Ids to analyze, in the caller's order (the bulk
+                gesture passes selection order, TASK-34000.32).
             overwrite: Whether items that already carry an analysis are
                 included. True SKIPS the AC#3 partition entirely, so a
                 caller passing True owns that gate: only pass it for an id

@@ -824,7 +824,7 @@ class LibraryMediaCanvas(PostRecomposeCallback, RecomposeCaptureGuard, Vertical)
         return button
 
     def _select_all_button(self, rendered_count: int) -> Button:
-        """Build the Select-all bulk action (summary-row sibling of the count)."""
+        """Build the Select-all bulk action (its own row, under the count line)."""
         label = f"Select all {rendered_count} shown"
         select_all = Button(
             label,
@@ -1569,12 +1569,12 @@ class LibraryMediaCanvas(PostRecomposeCallback, RecomposeCaptureGuard, Vertical)
         # · 1s" + a jump action) rather than a toast, which this canvas
         # has none of on the success path today. Rendered OUTSIDE
         # select_mode: a full-success delete exits select mode, so this is
-        # the only place left to show it. Uses the same
-        # ``library-toolbar-count`` class as "N selected" above -- proven
-        # safe for a short Static sharing a ``ds-toolbar`` Horizontal with
-        # Buttons (see the comment on that Static; an earlier long-
-        # sentence Static in this same row went unbounded and pushed every
-        # Button off-screen).
+        # the only place left to show it. Its copy wears the same
+        # ``library-toolbar-count`` class as the selection count above, the
+        # shared rule that keeps a Static's width bounded (an earlier
+        # long-sentence Static in a toolbar row went unbounded and pushed
+        # every Button off-screen); since task-31270 the copy has its own
+        # row above the actions, as the count line has its own (TASK-34000.32).
         receipt_count = getattr(self.canvas, "delete_receipt_count", 0)
         if receipt_count:
             receipt_word = "item" if receipt_count == 1 else "items"

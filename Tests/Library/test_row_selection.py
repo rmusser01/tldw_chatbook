@@ -34,7 +34,7 @@ def test_export_scope_sorts_ids():
     assert s.export_scope() == ExportScope(kind="media", ids=("1", "10", "2"))
 
 
-def test_selection_keeps_its_order_and_counts_a_page():
+def test_selection_keeps_its_order_across_select_all_discard_and_toggle():
     """TASK-34000.32 (ADR-067 amendment): a Media basket runs bulk actions
     in selection order and drops ids it no longer holds.
 

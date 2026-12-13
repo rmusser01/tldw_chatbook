@@ -275,8 +275,10 @@ async def test_contended_write_never_paints_a_success_receipt(tmp_path):
                 assert screen._media_state.bulk_delete_in_flight is False
                 assert _fresh_is_trash(db_path, _backing(target)) == 0
                 notified = host.app_instance.library_media_notifications
+                # TASK-34000.32 (ADR-067 amendment point 4): a refused item
+                # leaves the selection, and the warning says so.
                 assert [message for message, _ in notified] == [
-                    "Could not delete 1 of 1 selected media item."
+                    "Could not delete 1 of 1 selected media item; it left the selection."
                 ]
                 assert all(
                     kwargs.get("severity") == "warning" for _, kwargs in notified

@@ -917,6 +917,26 @@ def library_media_offpage_note(total: int, on_page: int) -> str:
     return f"Actions include {off_page} not on this page." if off_page > 0 else ""
 
 
+def library_media_delete_failed_notice(failed: int, total: int, *, left: int) -> str:
+    """Bulk Delete's warning when some selected items were not deleted.
+
+    task-3020 AC6: pluralized off the denominator (the whole confirmed
+    batch), so a batch of one reads "1 of 1 selected media item.", never
+    "item(s)". ADR-067 amendment point 4 (TASK-34000.32): items the service
+    refused leave the selection, and the sentence says so the way Review
+    and Export do ("; it/they left the selection."). A missing service
+    refuses nothing (``left=0``) and the selection stays.
+
+    Args:
+        failed: How many of the batch were not deleted.
+        total: The whole confirmed batch.
+        left: How many of the failed items left the selection.
+    """
+    noun = "item" if total == 1 else "items"
+    clause = "" if left <= 0 else f"; {'it' if left == 1 else 'they'} left the selection"
+    return f"Could not delete {failed} of {total} selected media {noun}{clause}."
+
+
 @dataclass(frozen=True)
 class LibraryMediaTrashRow:
     """One selectable row in the Library media Trash view (task-4025)."""

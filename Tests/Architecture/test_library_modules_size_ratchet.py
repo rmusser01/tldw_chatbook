@@ -673,7 +673,11 @@ _BUDGETS: dict[str, int] = {
     # cross-page basket retires the per-render reconcile and the "Selection
     # cleared." scope-change body, and Analyze reads the basket instead of
     # the rendered rows (+45/-57): 11683 -> 11671 (measured, lowered).
-    "tldw_chatbook/UI/Library_Modules/library_media_controller.py": 11671,
+    # 2026-12-12, same task, review fix round 1 (owner rule: raise by the
+    # change's own lines): Delete's warning says refused items left the
+    # selection, through a formatter, and three stale docstrings are fixed
+    # (+12/-11): 11671 -> 11672 (measured).
+    "tldw_chatbook/UI/Library_Modules/library_media_controller.py": 11672,
     # 2026-09-08, wave-8 task 2 (notes controller PR, notes series 2/N):
     # born governed. 185 moved methods carrying 3,934 source lines of body,
     # plus the module docstring, imports, the constructor's 93 keyword-only
