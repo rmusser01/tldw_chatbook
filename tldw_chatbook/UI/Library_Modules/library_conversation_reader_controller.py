@@ -475,9 +475,13 @@ class LibraryConversationReaderController:
         ensure_reader_current(self, conversation_id)
 
     def _start_library_conversation_reader_selection(
-        self, conversation_id: str
+        self, conversation_id: str, *, hand_stage: bool = True
     ) -> None:
-        """Select one list record and launch its fenced progressive reader."""
+        """Select one list record and launch its fenced progressive reader.
+
+        ``hand_stage=False`` loads behind a list that holds the narrow stage
+        (TASK-34000.35 R3: a filter's first match is not a row the user picked).
+        """
         self._library_conversation_deleted_selection_id = ""
         record = self._conversation_reader_record(conversation_id)
         if record is not None:
@@ -498,8 +502,11 @@ class LibraryConversationReaderController:
                 bulk_active=False,
                 bulk_selected_count=0,
                 bulk_loaded_preview_selected=None,
+                outside_results=state.outside_results
+                and conversation_id == state.loaded_id,
             )
-            self._hand_the_list_stage_to_the_reader()
+            if hand_stage:
+                self._hand_the_list_stage_to_the_reader()
             self._sync_library_conversation_reader()
             self.run_worker(
                 self._bootstrap_library_conversation_reader(
@@ -515,7 +522,8 @@ class LibraryConversationReaderController:
             version=version,
         )
         self._library_conversation_reader_state = state
-        self._hand_the_list_stage_to_the_reader()
+        if hand_stage:
+            self._hand_the_list_stage_to_the_reader()
         self._sync_library_conversation_reader()
         self.run_worker(
             self._load_library_conversation_reader(request),
