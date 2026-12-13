@@ -1,9 +1,11 @@
 ---
 id: TASK-47102
 title: test_runtime_complete_capture voice nodes are red on dev on Linux and macOS
-status: To Do
-assignee: []
+status: Done
+assignee:
+  - '@claude'
 created_date: '2026-12-13 23:15'
+updated_date: '2026-12-13 23:37'
 labels:
   - dev-red
   - backup-recovery
@@ -29,7 +31,78 @@ No PR lane runs the file, so the red is only seen when a PR's smoke selection sa
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 The cause of each failure is named with evidence: the product changed on purpose (test drift) or a product defect
-- [ ] #2 Drift is re-pinned to the shipped behaviour with a negative control, or the defect is fixed with a test that fails before the change; no assertion is weakened
-- [ ] #3 Both nodes pass on macOS and in a CI-like Linux run, and lane entries for the file are proposed
+- [x] #1 The cause of each failure is named with evidence: the product changed on purpose (test drift) or a product defect
+- [x] #2 Drift is re-pinned to the shipped behaviour with a negative control, or the defect is fixed with a test that fails before the change; no assertion is weakened
+- [x] #3 Both nodes pass on macOS and in a CI-like Linux run, and lane entries for the file are proposed
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. Reproduce both nodes on dev (macOS via run.sh, Linux container) and at the landing commit b5251e9a6e; print each child's failing line.
+2. Node 1 fails before its own assertions, inside the shared `_SETUP` of `Tests/TTS/test_loose_voice_finite_operations.py` (its 21 tests fail the same way): trace the refusal and decide fixture error vs product defect. Repair `_SETUP` (one place, every importer) if the fixture models a state a bound profile cannot be in; run every importer of `_SETUP`/`_child`.
+3. Node 2 fails at `assert not preview.complete`: check, independently of the inventory, whether every file the fixture wrote is covered by the preview. If the completeness claim is true, re-pin to the shipped behaviour (complete preview, complete manifest) without dropping any other assertion; rerun the whole child, since the next assertion may be the next failure.
+4. Negative controls: a product mutation that silently omits a constructed voice root must turn node 1 red at its omission assertion; an undeclared live voice root must turn node 2 red at the re-pinned completeness assertion.
+5. Run both nodes in the Linux container and on macOS, the file and its Backup_Recovery neighbours at -n 4, ruff F, ruff_gate, preflight; propose lane lines.
+<!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Both nodes were red from the commit that added them (b5251e9a6e, a 1,317-file squash). The CI-like Linux container fails them at that commit at the same child lines as on dev. Neither cause is a capture defect: once each fixture is valid, every capture assertion passes. Both are test errors that never matched the product they landed with. No product code changed.
+
+**Node 1 (`test_known_constructor_selected_voice_root_requires_declaration`).** The filed "line 64, in main" belongs to node 2 only. Node 1 fails at child line 25 (`from ...chatterbox_voice_manager import ...`), before any of its own assertions, with `RecoveryRequired: storage_scope_not_enrolled`. The cause is the shared `_SETUP` in `Tests/TTS/test_loose_voice_finite_operations.py`:
+- It binds a profile whose roots include the default base data dir, but not its `default_user` directory.
+- The first `config` import resolves the user data dir. `config_participants.verified_user_data_directory` defers a missing user dir to the full `config_data` operation, by design ("Creation still belongs to the fully admitted config_data operation").
+- For the default data root, that operation first takes the ADR-127 lock at `$HOME/.tldw_cli-data-root.lock` (route `config_data_lock`, admitted since b5251e9a6e). That path is outside every enrolled root, so admission refuses.
+
+A real bound profile always has its user dir: the first, unbound start creates it, before any capture or restore can bind the profile. So the fixture modelled a state the product never produces.
+
+Evidence:
+- All 21 tests of `test_loose_voice_finite_operations.py` fail the same way, on dev and at b5251e9a6e.
+- An instrumented child with `default_user` pre-created passes node 1 end to end.
+- The `test_bound_config_companions.py` nodes that pin bound data-dir behaviour stay green.
+
+Fix: `_SETUP` creates `data/'default_user'` (mode 0o700), with a comment saying why. That one line repairs every importer of `_SETUP`. Node 1's assertions are unchanged.
+
+**Node 2 (`test_actual_app_captures_voice_and_reference_bytes_before_packaging`).** It fails at `assert not preview.complete`. The fixture populates a fresh profile through the real owners and expected "genuine missing/unavailable sources". The shipped inventory instead reports every absent optional store as `unused`, which is non-blocking (`inventory.BLOCKING`; status vocabulary from the 2026-09-07 inventory plan). So the preview is complete with no issues, and the capture manifest says `coherent`; its vocabulary is `partial`/`coherent` (`capture.py`, unchanged since b5251e9a6e).
+
+I checked the completeness claim without trusting the inventory: I walked every file under the child's root after the preview. Only three files had no item:
+- the harness's `restart-output.log`;
+- the empty ADR-127 lock;
+- the fixture's own input `home/reference.wav`, which is outside any app root (the app keeps its own copies).
+
+Both voice roots (the declared `outside-profile-voices` and the shared `higgs_voices`), their catalogs and their reference audio are `included`.
+
+Re-pin:
+- `assert preview.complete and not preview.issues`, with a message that names any blocking item. This replaces `not preview.complete` plus "issues within the blocking set", and is strictly stronger.
+- `manifest['consistency']=='coherent'` replaces `'partial'`.
+
+Every other assertion is unchanged, and the whole child now runs to `retired and reopened`.
+
+**Negative controls.** Product mutations were applied to the archived copy inside the container, never to the worktree.
+- `observed_sources` returns `()` (a product that forgets every constructed voice root): node 1 goes red at its own assertion, "known selected persistent root was silently omitted".
+- `TTS/recovery.py` ignores the declared `CHATTERBOX_VOICE_DIR`, in both places it is read: the re-pinned node 2 goes red at the preview assertion, naming `('tts.voices', 'unsupported', '.../outside-profile-voices')`. The original node 2 lets the same regression past lines 64-65 and the consistency check, and catches it only by accident, with a `KeyError` at child line 92.
+- An earlier mutation that dropped only one of the two readers left node 2 green. It is not counted.
+
+**Runs.**
+- Linux container (`tldw-chatbook-dec10-ci:local`, ext4 volume, uid 1001, no network): the file passes 5/5 serially. With the recovered-suites step's own flags (`--storage-lease-guard --timeout=180`, serial, after `test_home_citation_retirement.py`), 29 passed in 62.6 s; this file's share is about 20 s, mostly node 2 at 11.6 s.
+- Linux, the same neighbour set at -n 4: 113 passed, 2 failed (the two out-of-scope sibling nodes below). Then the two nodes three more times serially: 2/2 passed each time.
+- macOS via run.sh, the file plus neighbours at -n 4 (`test_loose_voice_finite_operations.py`, `test_home_citation_retirement.py`, `test_activation_agents.py`, `test_bound_config_companions.py`): 114 passed, 1 failed. The failure is the out-of-scope `[retention]` node below.
+- macOS, the two nodes alone: 2 passed. The children import the worktree: tracebacks show `.worktrees/p4-bl-rtcapture/tldw_chatbook`, and `_child`/`_run_child` use `python -c` with run.sh's PYTHONPATH, not `-I`.
+
+**Out of scope, exposed by the `_SETUP` repair.** 19 of the 21 sibling tests now pass in Linux. The other 2 reach their own assertions and fail; they are left for a follow-up:
+- `test_installed_backend_exact_root_roundtrip[higgs]` needs PyTorch, which the CI image lacks. It passes on macOS.
+- `test_deletion_traversal_close_uncertainty_blocks_drain[retention]` calls `_backup_before_save` outside a voice operation. The product refuses with `tts_voice_operation_missing`, which is logged and swallowed, so the injected close never happens.
+
+**Proposed lane lines.** Not applied; no workflow edits. This file is not on conftest's bootstrap list, so it belongs in the sandboxed group:
+- `.github/workflows/derived-artifacts.yml`, job `recovered-suites`, step "Run the recovered suites", after `Tests/Backup_Recovery/test_home_citation_retirement.py \`:
+  `            Tests/Backup_Recovery/test_runtime_complete_capture.py \`
+- `Tests/CI/test_ci_queue_pressure_contract.py`, in `RECOVERED_SUITES_TARGETS`, after `"Tests/Backup_Recovery/test_home_citation_retirement.py",`:
+  `    "Tests/Backup_Recovery/test_runtime_complete_capture.py",`
+
+Files changed:
+- `Tests/TTS/test_loose_voice_finite_operations.py`
+- `Tests/Backup_Recovery/test_runtime_complete_capture.py`
+- `backlog/docs/lessons-testing-evidence.md` (new entry)
+<!-- SECTION:NOTES:END -->

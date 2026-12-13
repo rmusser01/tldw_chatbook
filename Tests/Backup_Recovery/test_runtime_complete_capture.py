@@ -65,6 +65,7 @@ from tldw_chatbook.Backup_Recovery import storage_admission as storage
 from tldw_chatbook.Backup_Recovery.capture_service import capture, preview_capture
 from tldw_chatbook.Backup_Recovery.runtime_maintenance import monitor_app
 from tldw_chatbook.Backup_Recovery.archive_writer import write_archive
+from tldw_chatbook.Backup_Recovery.inventory import BLOCKING
 from tldw_chatbook.TTS.backends.chatterbox_voice_manager import ChatterboxVoiceManager
 from tldw_chatbook.TTS.backends.higgs_voice_manager import HiggsVoiceProfileManager
 from Tests.TTS.test_profile_reference_repository import _canonical, _audio_cpp_draft, _requirement
@@ -108,9 +109,9 @@ async def main():
    info=path.stat();voice_metadata[path]=(info.st_mode & 0o777,info.st_mtime_ns)
  options={'allow_partial':True,'staging_parent':home}
  preview=preview_capture((config,),options=options)
- # Keep the fresh application's genuine missing/unavailable sources visible.
- assert not preview.complete
- assert not set(preview.issues)-{'unsupported','unavailable','missing_required','unsupported_owner'}, preview.issues
+ # Every source of this populated fresh profile is covered: absent optional
+ # stores are 'unused', which never blocks (TASK-47102).
+ assert preview.complete and not preview.issues, [(i.owner,i.status,str(i.path)) for i in preview.items if i.status in BLOCKING]
  destination=home/'snapshot.tldw-backup.zip'
  monitoring=asyncio.create_task(monitor_app(app))
  cancel=threading.Event()
@@ -128,7 +129,7 @@ async def main():
   assert resumed.value.display_name=='after capture'
   assert app.chachanotes_db.get_connection().execute('SELECT 1').fetchone()[0]==1
   manifest=json.loads(result.manifest_bytes)
-  assert manifest['consistency']=='partial'
+  assert manifest['consistency']=='coherent'
   paths={item.logical_id:item.path for item in result.inventory.items}
   files={paths[f['logical_id']]:result.root/f['payload'] for f in manifest['files']}
   for member in manifest['files']:
