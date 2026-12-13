@@ -14,7 +14,9 @@ import threading
 import time
 from types import CodeType, FunctionType, ModuleType
 
-#: Row labels the probe's helper budgets read; defined only here.
+#: Row labels the probe's budgets read; defined only here.
+STORAGE_ACQUISITION = "tldw_chatbook.Backup_Recovery.storage_admission._acquire_storage"
+NATIVE_OPEN = "_Native.open_handle"
 SHARED_HELPER_START = "SharedPrepareHelper._start"
 HELPER_PREPARATION = "HelperLease.prepared"
 #: Bounded sample of exceptional timing gaps kept in the receipt.
@@ -144,8 +146,8 @@ class PassivePauseProbeSeams:
         life = module("tldw_chatbook.Backup_Recovery.config_participants")
         storage = module("tldw_chatbook.Backup_Recovery.storage_admission")
         select(life, "operation", life, life.__name__ + ".operation", context=True)
+        select(storage, "_acquire_storage", storage, STORAGE_ACQUISITION)
         for name in (
-            "_acquire_storage",
             "_scope",
             "_local_pause_requested",
             "_observe_candidates",
@@ -176,7 +178,8 @@ class PassivePauseProbeSeams:
             windows = module("tldw_chatbook.Utils.windows_files")
             native_cls = inspect.getattr_static(windows, "_Native")
             self.bindings.append((windows, "_Native", native_cls))
-            for name in ("open_handle", "security", "ntfs", "_token_sid"):
+            select(native_cls, "open_handle", windows, NATIVE_OPEN, native=True)
+            for name in ("security", "ntfs"):
                 select(native_cls, name, windows, "_Native." + name, native=True)
 
     def _gap(self, state, reason):
