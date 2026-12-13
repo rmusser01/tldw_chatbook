@@ -1289,7 +1289,10 @@ _BUDGETS: dict[str, int] = {
     # results reveal the Evidence count line beside the focused control
     # (re-review Minor A); the rail's second-Enter prompt follows a provider
     # or model change while it shows.
-    "tldw_chatbook/UI/Library_Modules/library_rag_search_controller.py": 2536,
+    # 2026-12-13, TASK-34000.34 L-17 AC#10 live fix (owner decision
+    # 2026-10-04, same rule): 2536 -> 2540 (+4). The in-place relabel
+    # re-measures the button, so "Selected evidence" is painted whole.
+    "tldw_chatbook/UI/Library_Modules/library_rag_search_controller.py": 2540,
     "tldw_chatbook/UI/Library_Modules/library_skill_import_controller.py": 805,
     # 2026-09-25, TASK-32954 (built-in skills): +3 lines threading the
     # Library-only `include_disabled_builtins` flag through the browse read so

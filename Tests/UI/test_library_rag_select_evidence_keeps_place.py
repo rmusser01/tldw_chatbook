@@ -87,6 +87,19 @@ async def _until(pilot, predicate, message: str, *, attempts: int = 200) -> None
     raise AssertionError(message)
 
 
+def _painted_label(screen, button: Button) -> str:
+    """The text the terminal paints on `button`'s row, cropped to its region.
+
+    The label property is not what the user reads: the AC#10 live run
+    (2026-12-13) showed the property "Selected evidence" while the screen
+    painted "Selected", because an in-place relabel kept the old width.
+    The focused button's edge glyphs (``┃``) are not part of its label.
+    """
+    strips = list(screen._compositor.render_strips())
+    row = strips[button.region.y].crop(button.region.x, button.region.right)
+    return row.text.strip().strip("┃").strip()
+
+
 def _record_focus_writes(monkeypatch, screen) -> list[str]:
     """Record every focus write from here on (lesson TASK-41601)."""
     writes: list[str] = []
@@ -166,6 +179,9 @@ async def test_select_evidence_keeps_focus_label_and_scroll(monkeypatch, size, r
         assert screen.focused is not None and screen.focused.id == target_id, writes
         assert panel.scroll_offset == offset
         _assert_painted(screen, screen.focused)
+        select = screen.query_one("#library-rag-select-result-2", Button)
+        _assert_painted(screen, select)
+        assert _painted_label(screen, select) == "Selected evidence"
         assert screen.query_one("#library-rag-result-2").has_class("is-selected")
         use = screen.query_one("#library-rag-use-selected-in-console", Button)
         children = list(screen.query_one("#library-rag-results").children)

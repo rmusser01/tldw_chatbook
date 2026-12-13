@@ -1565,6 +1565,10 @@ class LibraryRagSearchController:
                     return False
                 title.set_class(selected, "is-selected")
                 action.label = library_rag_select_evidence_label(selected)
+                # Button.label repaints but does not re-measure: without a
+                # layout pass the button keeps "Select evidence"'s width and
+                # the terminal shows "Selected" (AC#10 live run, 2026-12-13).
+                action.refresh(layout=True)
                 if selected and selected_card is None:
                     selected_card = card
             for stale in list(
