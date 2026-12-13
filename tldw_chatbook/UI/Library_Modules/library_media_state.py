@@ -527,6 +527,10 @@ class LibraryMediaState:
     # replaces the browse toolbar row (the Notes Sort strip pattern).
     type_choices_visible: bool = False
 
+    # TASK-34000.32 (L-19, AC#5): the select toolbar's Keywords… chooser
+    # (Add keyword… / Remove keyword…) is open.
+    keyword_choices_visible: bool = False
+
     # task-28013: the browse sort chooser's direct-pick strip visibility.
     sort_choices_visible: bool = False
 

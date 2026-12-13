@@ -863,6 +863,8 @@ class LibraryMediaCanvasState:
     # task-14902: True while the type chooser's direct-pick strip replaces
     # the browse toolbar row (the Notes Sort choice-strip pattern).
     type_choices_visible: bool = False
+    # TASK-34000.32 (L-19, AC#5): the select toolbar's Keywords… chooser.
+    keyword_choices_visible: bool = False
     query: str = ""
     # task-28013: the browse sort chooser -- ``sort_by`` is the active
     # MediaBrowseScope sort, ``sort_choices_visible`` is True while its
@@ -1229,6 +1231,7 @@ def build_library_media_browse_state(
     delete_receipt_count: int = 0,
     delete_receipt_undo_failure: str = "",
     type_choices_visible: bool = False,
+    keyword_choices_visible: bool = False,
     sort_choices_visible: bool = False,
     loading_id: str = "",
     loaded_id: str = "",
@@ -1435,6 +1438,7 @@ def build_library_media_browse_state(
         delete_receipt_count=max(0, delete_receipt_count),
         delete_receipt_undo_failure=delete_receipt_undo_failure,
         type_choices_visible=type_choices_visible,
+        keyword_choices_visible=keyword_choices_visible,
         query=result.scope.query,
         sort_by=result.scope.sort_by,
         sort_choices_visible=sort_choices_visible,
@@ -1592,6 +1596,7 @@ def build_library_media_state(
     delete_receipt_count: int = 0,
     delete_receipt_undo_failure: str = "",
     type_choices_visible: bool = False,
+    keyword_choices_visible: bool = False,
     review_dismiss_receipt_name: str = "",
     analyze_receipt_total: int = 0,
     analyze_receipt_done: int = 0,
@@ -1748,6 +1753,7 @@ def build_library_media_state(
         delete_receipt_count=max(0, delete_receipt_count),
         delete_receipt_undo_failure=delete_receipt_undo_failure,
         type_choices_visible=type_choices_visible,
+        keyword_choices_visible=keyword_choices_visible,
         review_dismiss_receipt_name=review_dismiss_receipt_name,
         analyze_receipt_total=max(0, analyze_receipt_total),
         analyze_receipt_done=max(0, analyze_receipt_done),

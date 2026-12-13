@@ -699,6 +699,7 @@ from ...Library.library_media_state import (
     build_library_media_state,
     build_library_media_trash_state,
     library_media_delete_failed_notice,
+    library_media_report_names,
     library_media_unresolved_notice,
     # (wave-7 round-2 merge) the review-selected path (since TASK-34000.32,
     # the basket resolve) reads this as a BARE module global, so it resolves
@@ -2272,6 +2273,7 @@ class LibraryMediaController:
                     self._library_media_delete_receipt_undo_failure
                 ),
                 type_choices_visible=self._library_media_type_choices_visible,
+                keyword_choices_visible=self._media_state.keyword_choices_visible,
                 review_dismiss_receipt_name=self._review_dismiss_receipt_name(),
                 **self._library_media_analyze_receipt_fields(),
             )
@@ -2290,6 +2292,7 @@ class LibraryMediaController:
                 self._library_media_delete_receipt_undo_failure
             ),
             type_choices_visible=self._library_media_type_choices_visible,
+            keyword_choices_visible=self._media_state.keyword_choices_visible,
             sort_choices_visible=self._library_media_sort_choices_visible,
             review_dismiss_receipt_name=self._review_dismiss_receipt_name(),
             **self._library_media_analyze_receipt_fields(),
@@ -6798,6 +6801,9 @@ class LibraryMediaController:
             )
             self._media_state.type_choices_visible = False
             self._media_state.sort_choices_visible = False
+            # TASK-34000.32 (L-19): the Keywords… chooser does not outlive
+            # select mode or a Media write.
+            self._media_state.keyword_choices_visible = False
             self._sync_library_media_browse_state(None)
             self._sync_library_media_viewer_mutation_gate()
         return self._media_state.mutation_scope
@@ -8762,6 +8768,9 @@ class LibraryMediaController:
         self._media_state.select_mode = False
         self._media_state.confirming_bulk_delete = False
         self._media_state.analyze_choice = None
+        # TASK-34000.32 (L-19): the Keywords… chooser does not outlive select
+        # mode or a Media write.
+        self._media_state.keyword_choices_visible = False
         self._media_state.row_selection.clear()
 
     def _notify_library_media_selection_discarded(self, count: int) -> None:
@@ -9818,6 +9827,279 @@ class LibraryMediaController:
             overwrite=False,
             resolve_basket=True,
         )
+
+    @on(Button.Pressed, "#library-media-keywords-selected")
+    def handle_library_media_keywords_selected(self, event: Button.Pressed) -> None:
+        """Open or close the Keywords… chooser (TASK-34000.32, L-19 AC#5).
+
+        Two choices in the Notes select strip's grammar (TASK-34000.29 N-14).
+        Nothing is written here. Opening lands focus on the first choice;
+        closing returns it to Keywords….
+
+        Args:
+            event: The select toolbar's "Keywords…" press.
+        """
+        event.stop()
+        state = self._media_state
+        if (
+            state.bulk_delete_in_flight
+            or not state.select_mode
+            or not state.row_selection.count
+        ):
+            return
+        state.keyword_choices_visible = not state.keyword_choices_visible
+        _sync_library_canvas(
+            self,
+            "media",
+            then=partial(
+                self._focus_library_control,
+                "#library-media-keyword-add"
+                if state.keyword_choices_visible
+                else "#library-media-keywords-selected",
+            ),
+        )
+
+    @on(Button.Pressed, ".library-media-keyword-choice")
+    def handle_library_media_keyword_choice(self, event: Button.Pressed) -> None:
+        """Ask for the keyword one Keywords… choice adds or removes (AC#5).
+
+        The chooser closes first and focus goes back to Keywords…, so that is
+        the opener the dialog returns focus to. Nothing is written until the
+        dialog's Apply; Escape, Cancel or the backdrop write nothing.
+
+        Args:
+            event: An "Add keyword…" or "Remove keyword…" press.
+        """
+        event.stop()
+        state = self._media_state
+        remove = getattr(event.button, "choice_value", "") == "remove"
+        media_ids = state.row_selection.ordered_ids
+        state.keyword_choices_visible = False
+        runnable = bool(
+            media_ids and state.select_mode and not state.bulk_delete_in_flight
+        )
+        if runnable and self._library_media_editor_dirty():
+            self._notify_media_editor_dirty_veto()
+            runnable = False
+
+        def focus_opener_then_ask() -> None:
+            # Synchronously (``Widget.focus`` is deferred): the dialog records
+            # the focused widget as the opener it returns focus to, and the
+            # choice that was focused left with the strip (the Notes twin's
+            # live finding, TASK-34000.29 N-14).
+            for opener in self.query("#library-media-keywords-selected").results(
+                Button
+            ):
+                self.set_focus(opener, scroll_visible=False)
+            if runnable:
+                self._ask_library_media_bulk_keyword(media_ids, remove=remove)
+
+        _sync_library_canvas(self, "media", then=focus_opener_then_ask)
+
+    def _ask_library_media_bulk_keyword(
+        self, media_ids: tuple[str, ...], *, remove: bool
+    ) -> None:
+        """Push the one-keyword dialog; its title names the off-page count.
+
+        Args:
+            media_ids: The basket, in selection order.
+            remove: Whether the choice was Remove keyword….
+        """
+        # Imported here (ADR-097), as the Notes twin does.
+        from ...Widgets.Library.library_note_folder_dialog import (
+            LibraryNoteKeywordDialog,
+        )
+
+        count = len(media_ids)
+        noun = "item" if count == 1 else "items"
+        basket = set(media_ids)
+        on_page = sum(
+            str(item.get("id")) in basket
+            for item in self._library_media_browse_controller.retained_items
+        )
+        off_page = count - on_page
+        where = f" ({off_page} not on this page)" if off_page > 0 else ""
+        title = (
+            f"Remove a keyword from {count} {noun}{where}"
+            if remove
+            else f"Add a keyword to {count} {noun}{where}"
+        )
+        self.app.push_screen(
+            LibraryNoteKeywordDialog(title=title),
+            lambda keyword: (
+                self._bulk_keyword_library_media(media_ids, keyword, remove=remove)
+                if keyword
+                else None
+            ),
+        )
+
+    def _bulk_keyword_library_media(
+        self, media_ids: tuple[str, ...], keyword: str, *, remove: bool
+    ) -> bool:
+        """Validate one keyword, then claim the Media write interlock for the run.
+
+        The text goes through the metadata form's own field sanitizer
+        (``input_validation``), then must name exactly one keyword: a comma
+        would smuggle in a second, and a lone comma names none (the Notes
+        twin's rule, TASK-34000.29 N-14; its review R0 M-8: never a silent
+        close). A refusal is one literal toast and claims nothing.
+
+        Args:
+            media_ids: The basket when the dialog opened, in selection order.
+            keyword: The dialog's trimmed text.
+            remove: Remove the keyword instead of adding it.
+
+        Returns:
+            Whether the worker was started.
+        """
+        parts = [
+            cleaned
+            for item in str(keyword or "").split(",")
+            if (cleaned := self._sanitize_media_field(item, max_length=200).strip())
+        ]
+        notify = getattr(self.app_instance, "notify", None)
+        if len(parts) != 1:
+            if callable(notify):
+                notify(
+                    "Enter one keyword at a time — a comma separates keywords."
+                    if parts
+                    else "No keyword entered — nothing changed.",
+                    severity="warning",
+                    markup=False,
+                )
+            return False
+        if not media_ids:
+            return False
+        if self._media_state.bulk_delete_in_flight:
+            if callable(notify):
+                notify(LIBRARY_MEDIA_CHANGE_IN_PROGRESS_COPY, severity="warning")
+            return False
+        self._claim_library_media_mutation(
+            self._run_library_media_bulk_keyword(media_ids, parts[0], remove=remove)
+        )
+        return True
+
+    async def _run_library_media_bulk_keyword(
+        self, media_ids: tuple[str, ...], keyword: str, *, remove: bool
+    ) -> None:
+        """Worker: add or remove ``keyword`` on the basket, then one receipt.
+
+        TASK-34000.32 (L-19, AC#5; ADR-067 amendment 2026-12-11, point 4),
+        under the Media write interlock the Apply claimed:
+
+        1. The basket is resolved first, as every bulk action does. What is
+           gone is named and leaves the selection; a read that fails writes
+           nothing and drops nothing.
+        2. Only ids still selected after those reads are written, in
+           selection order (Task 6b's N-1 rule); a select mode that ended
+           meanwhile retires the run.
+        3. Per item, like the bulk delete: a refusal is counted and the run
+           goes on. Refused items are named in the receipt and leave the
+           selection. A missing service refuses nothing: one warning, and
+           the selection stays.
+
+        The open item's detail is re-read so the Reader's keywords match. The
+        interlock is released on every path.
+
+        Args:
+            media_ids: The basket the dialog was asked for, in selection order.
+            keyword: One validated keyword.
+            remove: Remove it instead of adding it.
+        """
+        changed: list[str] = []
+        try:
+            notify = getattr(self.app_instance, "notify", None)
+            service = getattr(self.app_instance, "media_reading_scope_service", None)
+            update = getattr(service, "update_media_keywords", None)
+            if not callable(update):
+                if callable(notify):
+                    notify("Keyword changes are unavailable.", severity="warning")
+                return
+            try:
+                resolved, unresolved = await self._resolve_library_media_basket(
+                    media_ids
+                )
+            except Exception:
+                logger.opt(exception=True).warning(
+                    "Resolving the Media selection for Keywords failed."
+                )
+                if callable(notify):
+                    notify(
+                        "Couldn't check the selected items; no keywords were changed.",
+                        severity="warning",
+                    )
+                return
+            await self._drop_unresolved_library_media_selection(
+                unresolved, action="Keywords"
+            )
+            if not self._media_state.select_mode:
+                return
+            live = self._media_state.row_selection.ids
+            failed: list[str] = []
+            for media_id in (c for c in resolved if c in live):
+                try:
+                    await self._run_library_service_call(
+                        update,
+                        mode="local",
+                        media_id=self._required_library_media_backing_id(media_id),
+                        keywords=[keyword],
+                        update_mode="remove" if remove else "add",
+                        isolate_in_worker=True,
+                    )
+                except Exception:
+                    logger.opt(exception=True).warning(
+                        "Bulk keyword change failed for one Library media item."
+                    )
+                    failed.append(media_id)
+                else:
+                    changed.append(media_id)
+            if not changed and not failed:
+                return
+            titles = await self._library_media_item_titles(failed) if failed else ()
+            self._media_state.row_selection.discard_all(failed)
+
+            def items(n: int) -> str:
+                return "item" if n == 1 else "items"
+
+            message = (
+                f'Removed "{keyword}" from {len(changed)} {items(len(changed))}.'
+                if remove
+                else f'Added "{keyword}" to {len(changed)} {items(len(changed))}.'
+            )
+            if failed:
+                message += (
+                    f" Couldn't change {len(failed)} {items(len(failed))} "
+                    f"({library_media_report_names(len(failed), titles)}); "
+                    + ("it left" if len(failed) == 1 else "they left")
+                    + " the selection."
+                )
+            if callable(notify):
+                # Literal: the keyword and the titles are user text.
+                notify(
+                    message,
+                    severity="warning" if failed else "information",
+                    markup=False,
+                )
+            loaded_id = self._media_state.reader_session.loaded_id
+            if (
+                loaded_id
+                and loaded_id in changed
+                and isinstance(self._media_state.detail, Mapping)
+            ):
+                await self._refresh_library_media_detail(loaded_id)
+        finally:
+            # The completion refresh recomposes the canvas and would strand
+            # focus on the pane grip; it lands back on Keywords… while the
+            # basket still holds items (the bulk delete's Undo precedent).
+            self._complete_library_media_mutation(
+                committed=bool(changed),
+                focus_identity=(
+                    "#library-media-keywords-selected"
+                    if self._media_state.select_mode
+                    and self._media_state.row_selection.count
+                    else ""
+                ),
+            )
 
     @on(Button.Pressed, "#library-media-analyze-skip")
     def handle_library_media_analyze_skip(self, event: Button.Pressed) -> None:

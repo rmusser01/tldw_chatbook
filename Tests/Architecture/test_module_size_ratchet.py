@@ -129,7 +129,11 @@ _BUDGETS: dict[str, int] = {
     # rule: raise by the change's own lines): a Media row toggle patches the
     # count line to "N selected · M on this page", counting the rendered
     # page through ``is_selected`` (+14/-1). The row moves 1338 -> 1345.
-    "tldw_chatbook/UI/Library_Modules/canvas_sync.py": 1345,
+    # 2026-12-12, TASK-34000.32 L-19 (pre-flight P2; owner rule: raise by
+    # the change's own lines): a Media row toggle flips Keywords… in place
+    # with Delete, Review and Analyze (pre-flight P1), +16 (two tooltip
+    # imports, the by-query flip and its comment). The row moves 1345 -> 1361.
+    "tldw_chatbook/UI/Library_Modules/canvas_sync.py": 1361,
     "tldw_chatbook/Notes/notes_sync_startup.py": 34,
     "tldw_chatbook/UI/Console_Modules/session_prompt_seed.py": 109,
     "tldw_chatbook/Widgets/Console/console_selection_geometry.py": 52,

@@ -118,7 +118,10 @@ _LIBRARY_SCREEN_PATH = _REPO_ROOT / "tldw_chatbook/UI/Screens/library_screen.py"
 #: 2026-12-12, TASK-34000.32 L-19: 91 -> 90, ``selection_notice`` removed
 #: (ADR-067 amendment: the "Selection cleared." notice was its only writer;
 #: nothing read it).
-_EXPECTED_MEDIA_STATE_FIELD_COUNT = 90
+#: 2026-12-12, TASK-34000.32 L-19: 90 -> 91, ``keyword_choices_visible``
+#: beside ``type_choices_visible`` (the Keywords… chooser; shim
+#: ``_library_media_keyword_choices_visible``).
+_EXPECTED_MEDIA_STATE_FIELD_COUNT = 91
 
 #: The 2 WIRING attributes the state PR deliberately left on
 #: ``LibraryScreen`` (the ``_conversation_reader_controller``/``_library_
@@ -625,6 +628,9 @@ _MEDIA_CLUSTER_METHOD_NAMES: tuple[str, ...] = (
     # Prompts, Skills and Notes clusters also call; its screen name stays as a
     # static delegator, so their bindings are unchanged.
     "_sanitize_media_field",
+    # TASK-34000.32 L-19: the Keywords… handlers.
+    "handle_library_media_keywords_selected",
+    "handle_library_media_keyword_choice",
 )
 
 #: The names above that are ``@staticmethod`` on ``LibraryScreen``. Their
@@ -1058,8 +1064,9 @@ def test_media_cluster_method_names_are_genuinely_media_named() -> None:
     # 2026-11-17, TASK-36952.3.8: 288 -> 289, ``_sanitize_media_field``
     # (ruling R3).
     # 2026-12-11, TASK-34000.32 L-22: 289 -> 288, ``handle_library_media_open`` ("Open manager", which navigated from Library to Library) removed with its delegator.
-    assert len(_MEDIA_CLUSTER_METHOD_NAMES) == 288, (
-        f"expected 288 moved names, got {len(_MEDIA_CLUSTER_METHOD_NAMES)}"
+    # 2026-12-12, TASK-34000.32 L-19: 288 -> 290, the Keywords… opener and chooser handlers, born on the controller with their one-line screen delegators.
+    assert len(_MEDIA_CLUSTER_METHOD_NAMES) == 290, (
+        f"expected 290 moved names, got {len(_MEDIA_CLUSTER_METHOD_NAMES)}"
     )
     assert len(set(_MEDIA_CLUSTER_METHOD_NAMES)) == len(_MEDIA_CLUSTER_METHOD_NAMES), (
         "duplicate entries in _MEDIA_CLUSTER_METHOD_NAMES"

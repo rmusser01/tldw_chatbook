@@ -174,8 +174,8 @@ verbatim).
 - **"Select"** switches the list into select mode: every row gains a **☑/☐**
   checkbox, and a strip appears showing "N selected", "Select all N shown",
   "Clear", and an export action: "Export selected" in Conversations,
-  "Export" in Media, which also adds "Review", "Analyze" and "Delete" (see
-  below). The button relabels to **"Done"** to exit; entering or leaving
+  "Export" in Media, which also adds "Review", "Analyze", "Keywords…" and
+  "Delete" (see below). The button relabels to **"Done"** to exit; entering or leaving
   select mode clears the selection, and leaving with items still checked
   shows a quiet "Selection discarded (N items)" notice so exiting is never a
   silent no-op. In Media, entering select mode this way (or with **s**, see
@@ -211,11 +211,11 @@ verbatim).
   disabled flip.
 - **Media says why its bulk actions are off.** Media's select-mode actions
   are short words: **Clear**, **Export** and **Review** on one row,
-  **Analyze** on the next, **Delete** on a row of its own. While nothing is
-  checked and the list has rows, the four after Clear read "○ Export",
-  "○ Review", "○ Analyze" and "○ Delete", and a line under the first row
-  says why: "Select items to enable." Checking a row hides that line and
-  enables them. The line keeps its space while hidden, so the rows below do
+  **Analyze** and **Keywords…** on the next, **Delete** on a row of its own.
+  While nothing is checked and the list has rows, the five after Clear read
+  "○ Export", "○ Review", "○ Analyze", "○ Keywords…" and "○ Delete", and a
+  line under the first row says why: "Select items to enable." Checking a
+  row hides that line and enables them. The line keeps its space while hidden, so the rows below do
   not move. Analyze also needs an analysis provider: without one it stays
   "○ Analyze" however many rows are checked, with its own reason line under
   it (see **Media's "Analyze"** below).
@@ -249,6 +249,27 @@ item in one run, in list order, on its own row under Clear/Export/Review:
   ▸ Analyze to continue; finished items are skipped"). Items already
   analyzed are skipped by a fresh run, so continuing is just re-selecting
   them and pressing Analyze again.
+
+**Media's "Keywords…"** (Media only) adds or removes one keyword on every
+checked item, on the Analyze row (it fits at 80 columns, so there is no
+overflow menu):
+
+- Pressing it opens two choices in place, **Add keyword…** and **Remove
+  keyword…** (pressing Keywords… again, or leaving select mode, closes
+  them). Either choice asks for the keyword in a small dialog whose title
+  names the count — "Add a keyword to 3 items", with "(2 not on this page)"
+  when some are on other pages. **Enter** or **Apply** runs it; Escape,
+  Cancel or a click outside changes nothing.
+- One keyword at a time: a comma is refused ("Enter one keyword at a time —
+  a comma separates keywords.") and nothing is written. The keyword is
+  stored as typed, apart from the same clean-up the metadata form applies.
+- It runs on every checked item, including those on other pages, in the
+  order you checked them, and the selection stays so you can run another.
+  A notice names the result — "Added "reading" to 3 items." — and any item
+  that could not be changed, by name ("Couldn't change 1 item ("Q3
+  budget"); it left the selection."); the others still change. Like the
+  other bulk actions it first checks the items are still in the Library and
+  names any that are not.
 
 - **"Export…"** (hidden while selecting) exports the whole current scope —
   for Media that means the current type filter — and the select-mode
@@ -394,9 +415,10 @@ the type filter and the search keep the selection (and select mode), so you
 can check items across several pages; Done or Clear ends it. The count line
 reads "N selected · M on this page", and while some selected items are on
 other pages a line under it says "Actions include K not on this page."
-Review, Analyze, Export and Delete act on the whole selection, in the order
-you selected the items, and Delete's question names the off-page part:
-"Delete 4 selected items (3 not on this page)? …". A page or scope change
+Review, Analyze, Keywords…, Export and Delete act on the whole selection, in
+the order you selected the items, and Delete's question and the Keywords…
+dialog name the off-page part: "Delete 4 selected items (3 not on this
+page)? …". A page or scope change
 withdraws an armed bulk-delete confirmation; press Delete again to re-arm
 it over the whole selection. An item leaves the selection once it is in
 Trash, whether a bulk Delete or the Reader's "Move to trash" put it there.
@@ -404,8 +426,8 @@ An item a bulk Delete could not delete leaves it too: the warning names it
 ("Could not delete 1 of 3 selected media items ("Q3 budget"); it left the
 selection."), and select mode stays on. If the media service is unavailable, nothing is
 deleted and the selection stays as it was. An item trashed or deleted
-somewhere else leaves the selection as well: Review, Analyze, Export and
-Delete check the selection before they act, name the items they skipped
+somewhere else leaves the selection as well: Review, Analyze, Keywords…,
+Export and Delete check the selection before they act, name the items they skipped
 ("Delete skipped 1 selected item that is no longer in the Library ("Q3
 budget"); it left the selection." — up to three titles, then "and N more"),
 and act on the rest: Analyze's receipt never counts it
@@ -715,10 +737,10 @@ an archived conversation, with confirmation where required.
    whole visible list), then "Export" (Media) or "Export selected"
    (Conversations). In Media the selection can span pages: turn the page,
    sort, filter or change the type and keep checking. Export, Review,
-   Analyze and Delete act on every selected item, in the order you selected
-   them. If a selected item was trashed or deleted elsewhere, Review,
-   Analyze, Export and Delete name what they skipped, and those items leave
-   the selection.
+   Analyze, Keywords… and Delete act on every selected item, in the order
+   you selected them. If a selected item was trashed or deleted elsewhere,
+   Review, Analyze, Keywords…, Export and Delete name what they skipped, and
+   those items leave the selection.
 2. The "Export bundle (.zip)" form opens — name, destination, and options
    are covered in [import & export](import-and-export.md).
 

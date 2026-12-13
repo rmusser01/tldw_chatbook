@@ -15,7 +15,7 @@ any of them silently:
 
 1. ``_MEDIA_MIGRATED_ROWS`` (16) -- canvas-origin AND their behaviour already
    lives in ``LibraryMediaController``. These moved to ``LibraryMediaCanvas``.
-2. ``_MEDIA_DEFERRED_CANVAS_ORIGIN_ROWS`` (20) -- canvas-origin, but the
+2. ``_MEDIA_DEFERRED_CANVAS_ORIGIN_ROWS`` (22) -- canvas-origin, but the
    handler BODY is still screen-native (outside the media series'
    ``_MEDIA_CLUSTER_METHOD_NAMES``). Moving the `@on` without the body would
    force the canvas to reach back through the screen, which the
@@ -134,6 +134,10 @@ _MEDIA_DEFERRED_CANVAS_ORIGIN_ROWS: frozenset[str] = frozenset(
         "handle_library_media_empty_clear_type",
         "handle_library_media_empty_import",
         "handle_library_media_export_selected",
+        # TASK-34000.32 L-19: Keywords… and its chooser (the bulk Analyze
+        # precedent: select-toolbar controls, screen-delegated).
+        "handle_library_media_keyword_choice",
+        "handle_library_media_keywords_selected",
         "handle_library_media_review_dismiss_receipt_close",
         "handle_library_media_review_dismiss_undo",
         "handle_library_media_row",
@@ -261,7 +265,7 @@ def test_the_census_covers_every_media_row_on_the_screen_exactly_once() -> None:
         migrated | _MEDIA_DEFERRED_CANVAS_ORIGIN_ROWS | _MEDIA_PERMANENT_SCREEN_ROWS
     )
     assert len(migrated) == 16
-    assert len(_MEDIA_DEFERRED_CANVAS_ORIGIN_ROWS) == 20
+    assert len(_MEDIA_DEFERRED_CANVAS_ORIGIN_ROWS) == 22
     assert len(_MEDIA_PERMANENT_SCREEN_ROWS) == 47
     assert not migrated & _MEDIA_DEFERRED_CANVAS_ORIGIN_ROWS
     assert not migrated & _MEDIA_PERMANENT_SCREEN_ROWS
@@ -349,7 +353,7 @@ def test_a_permanent_row_stays_on_the_screen(name: str) -> None:
 def test_a_deferred_canvas_origin_row_stays_until_its_body_moves(name: str) -> None:
     """Canvas-origin, but its behaviour is not the controller's yet.
 
-    The blocker is recorded, not hidden: these 20 bodies are screen-native
+    The blocker is recorded, not hidden: these 22 bodies are screen-native
     and outside the media series' ``_MEDIA_CLUSTER_METHOD_NAMES``, so the
     canvas would have to call back through the screen to run them. When a
     later extraction gives one of them a controller home, move it to

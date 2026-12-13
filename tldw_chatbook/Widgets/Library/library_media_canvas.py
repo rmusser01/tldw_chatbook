@@ -49,6 +49,8 @@ from tldw_chatbook.Library.library_shell_state import (
     LIBRARY_ANALYZE_SELECTED_DISABLED_TOOLTIP,
     LIBRARY_ANALYZE_SELECTED_TOOLTIP,
     LIBRARY_BULK_ACTIONS_NO_SELECTION_REASON,
+    LIBRARY_KEYWORDS_SELECTED_DISABLED_TOOLTIP,
+    LIBRARY_KEYWORDS_SELECTED_TOOLTIP,
     LIBRARY_REVIEW_SELECTED_DISABLED_TOOLTIP,
     LIBRARY_REVIEW_SELECTED_TOOLTIP,
     LIBRARY_SELECT_TOGGLE_DISABLED_TOOLTIP,
@@ -64,6 +66,7 @@ from tldw_chatbook.UI.destination_recovery import (
 from tldw_chatbook.Widgets.Library.library_rail import _visible_row_title
 from tldw_chatbook.Widgets.Library.library_choice_strip import (
     LibraryChoiceOptionList,
+    compose_library_choice_strip,
 )
 from tldw_chatbook.Widgets.Library.library_canvas_sync import (
     PostRecomposeCallback,
@@ -85,6 +88,13 @@ if TYPE_CHECKING:  # pragma: no cover - typing only
 
 _MEDIA_ROW_COMPACT_HEIGHT = 1
 _MEDIA_ROW_WIDE_HEIGHT = 2
+
+#: TASK-34000.32 (L-19, AC#5): the Keywords… chooser's two choices,
+#: ``(option_id, value, label)`` for ``compose_library_choice_strip``.
+MEDIA_KEYWORD_CHOICES = (
+    ("library-media-keyword-add", "add", "Add keyword…"),
+    ("library-media-keyword-remove", "remove", "Remove keyword…"),
+)
 
 #: task-32213 review, finding 4: the F-018 reason for a "Review these" with
 #: no rows behind it. Reason then next step, on one line, like the rest of
@@ -935,6 +945,20 @@ class LibraryMediaCanvas(PostRecomposeCallback, RecomposeCaptureGuard, Vertical)
             button.tooltip = self.analysis_action_reason
         return button
 
+    def _keywords_selected_button(self) -> Button:
+        """Build the "Keywords…" bulk action (TASK-34000.32, L-19 AC#5).
+
+        On the Analyze row: "○ Analyze" + "○ Keywords…" is 11 + 13 cells
+        plus the gutter, inside the Items pane's 36-cell floor, so it needs
+        no overflow (owner ruling 2026-12-11).
+        """
+        return self._bulk_action_button(
+            "Keywords…",
+            "library-media-keywords-selected",
+            LIBRARY_KEYWORDS_SELECTED_DISABLED_TOOLTIP,
+            LIBRARY_KEYWORDS_SELECTED_TOOLTIP,
+        )
+
     def _delete_selected_button(self) -> Button:
         """Build the isolated danger action (task-2853's far-end rule, upgraded)."""
         return self._bulk_action_button(
@@ -1524,6 +1548,16 @@ class LibraryMediaCanvas(PostRecomposeCallback, RecomposeCaptureGuard, Vertical)
                 analyze_row.add_class("h-auto")
                 with analyze_row:
                     yield self._analyze_selected_button()
+                    yield self._keywords_selected_button()
+                if getattr(self.canvas, "keyword_choices_visible", False):
+                    # TASK-34000.32 (L-19): Add keyword… / Remove keyword…,
+                    # the Notes select strip's grammar (TASK-34000.29 N-14).
+                    yield from compose_library_choice_strip(
+                        strip_id="library-media-keyword-choices",
+                        choice_class="library-media-keyword-choice",
+                        options=MEDIA_KEYWORD_CHOICES,
+                        active_value="",
+                    )
                 if self.analysis_action_reason:
                     # task-31981: surface the blocker inline (below its own
                     # row), not only on the hover tooltip -- the same grammar

@@ -31525,6 +31525,14 @@ class LibraryScreen(BaseAppScreen):
     def handle_library_media_open_original(self, event: Button.Pressed) -> None:
         return self._media_controller.handle_library_media_open_original(event)
 
+    @on(Button.Pressed, "#library-media-keywords-selected")
+    def handle_library_media_keywords_selected(self, event: Button.Pressed) -> None:
+        return self._media_controller.handle_library_media_keywords_selected(event)
+
+    @on(Button.Pressed, ".library-media-keyword-choice")
+    def handle_library_media_keyword_choice(self, event: Button.Pressed) -> None:
+        return self._media_controller.handle_library_media_keyword_choice(event)
+
     def _capture_library_media_focus_identity(self) -> str | None:
         return self._media_controller._capture_library_media_focus_identity()
 

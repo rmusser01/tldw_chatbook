@@ -704,7 +704,12 @@ _BUDGETS: dict[str, int] = {
     # runs only the ids still selected after its reads (a Done retires it),
     # and Delete's arm re-checks after its title read (+15/-1): 11989 ->
     # 12003 (measured).
-    "tldw_chatbook/UI/Library_Modules/library_media_controller.py": 12003,
+    # 2026-12-12, TASK-34000.32 L-19 (owner decision: expand limits, don't
+    # contort code): Keywords… -- its opener and chooser handlers, the
+    # one-keyword dialog, the validation, and the per-item worker that
+    # resolves the basket first, names refused items and hands focus back
+    # (+282): 12003 -> 12285 (measured).
+    "tldw_chatbook/UI/Library_Modules/library_media_controller.py": 12285,
     # 2026-09-08, wave-8 task 2 (notes controller PR, notes series 2/N):
     # born governed. 185 moved methods carrying 3,934 source lines of body,
     # plus the module docstring, imports, the constructor's 93 keyword-only

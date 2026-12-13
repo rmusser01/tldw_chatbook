@@ -925,3 +925,593 @@ def test_report_titles_come_from_the_page_then_a_read_through_trash():
         True,
         True,
     )
+
+
+# --- TASK-34000.32 (L-19, AC#5): Keywords… on the whole basket -------------
+
+
+def _keywords_of(db, canonical: str) -> list[str]:
+    """Read back over a NEW connection to the same file (the oracle), sorted."""
+    from tldw_chatbook.DB.Client_Media_DB_v2 import MediaDatabase
+
+    fresh = MediaDatabase(db_path=db.db_path_str, client_id="task-34000-32-oracle")
+    try:
+        return sorted(
+            LocalMediaReadingService(fresh)._local_keywords_for_media(_backing(canonical))
+        )
+    finally:
+        fresh.close_connection()
+
+
+def _whole(host, container) -> bool:
+    """Every Button in ``container`` paints its own live label inside its own
+    box, bounded on both sides (the 80x24 census's ``painted_whole`` rule; a
+    focused choice's focus bar may sit beside it, a cut never)."""
+    from Tests.UI.test_library_label_census_80x24 import painted_whole
+
+    buttons = list(container.query(Button))
+    return bool(buttons) and all(
+        painted_whole(_painted(host, button.region), " ".join(str(button.label).split()))
+        for button in buttons
+    )
+
+
+async def _painted_whole(host, screen, pilot, selector: str) -> None:
+    """``_whole`` for ``selector``, once the frame after a patch lands."""
+    await _wait_for_condition(
+        pilot,
+        lambda: _whole(host, screen.query_one(selector)),
+        message=lambda: f"{selector} not painted whole: "
+        f"{_painted(host, screen.query_one(selector).region)!r}",
+    )
+
+
+async def _focus_by_tab(screen, pilot, widget_id: str) -> None:
+    await pilot.press("tab")
+    await _wait_for_condition(
+        pilot,
+        lambda: getattr(screen.focused, "id", None) == widget_id,
+        message=lambda: f"Tab never reached #{widget_id}: {screen.focused!r}",
+    )
+
+
+async def _apply_keyword(
+    host, screen, pilot, keyword: str, *, remove: bool, title: str = ""
+) -> None:
+    """Keywords… (Enter) ▸ a choice (Tab, Enter) ▸ type ▸ Enter, by key. Both
+    choices must be painted whole first (the strip is a clipping row); the
+    dialog paints ``title`` when one is given."""
+    from tldw_chatbook.Widgets.Library.library_note_folder_dialog import (
+        LibraryNoteKeywordDialog,
+    )
+
+    button = await _wait_for_selector(screen, pilot, "#library-media-keywords-selected")
+    assert not button.disabled, "Keywords… is still disabled with items selected"
+    button.focus()
+    await _wait_for_condition(
+        pilot, lambda: screen.focused is button, message="Keywords… never took focus"
+    )
+    await pilot.press("enter")
+    await _wait_for_condition(
+        pilot,
+        lambda: getattr(screen.focused, "id", None) == "library-media-keyword-add",
+        message=lambda: f"the choice strip never took focus: {screen.focused!r}",
+    )
+    await _painted_whole(host, screen, pilot, "#library-media-keyword-choices")
+    if remove:
+        await _focus_by_tab(screen, pilot, "library-media-keyword-remove")
+    await pilot.press("enter")
+    await _wait_for_condition(
+        pilot,
+        lambda: isinstance(screen.app.screen, LibraryNoteKeywordDialog)
+        and getattr(screen.app.focused, "id", None) == "library-note-folder-name",
+        message=lambda: f"the keyword dialog never focused its field: {screen.app.focused!r}",
+    )
+    if title:
+        heading = screen.app.screen.query_one("#library-note-folder-dialog-title")
+        assert _painted(host, heading.region).strip() == title
+    for char in keyword:
+        await pilot.press(char)
+    field = screen.app.screen.query_one("#library-note-folder-name", Input)
+    assert field.value == keyword, field.value
+    await pilot.press("enter")
+
+
+def _receipt(text: str, *, refused: bool = False) -> tuple[str, dict]:
+    return (text, {"severity": "warning" if refused else "information", "markup": False})
+
+
+@pytest.mark.parametrize("size", [(160, 45), (80, 24)], ids=["160x45", "80x24"])
+async def test_keywords_adds_and_removes_one_keyword_on_every_selected_item(
+    tmp_path, size
+):
+    """AC#5: two selected, Keywords… ▸ Add keyword… ▸ "x" writes "x" to both
+    (real MediaDatabase, read back over a new connection), Remove keyword… ▸
+    "bulk" removes it from both, each receipt names the keyword and count, the
+    third item is untouched, and Keywords… and both choices are painted whole
+    inside the Items pane. Pre-flight P7: the chooser closes when a Media
+    write is claimed and when select mode ends.
+
+    RED on 5f143df75a: ``#library-media-keywords-selected`` does not exist.
+    """
+    from Tests.UI.test_library_media_bulk_delete_real_db import screen_media_ids
+
+    host, screen, db, notified = _real_host(tmp_path, items=3)
+    try:
+        async with host.run_test(size=size) as pilot:
+            await _browse_real(screen, pilot)
+            ids = screen_media_ids(screen)
+            picked = await _select_real_rows(screen, pilot, 2)
+            untouched = next(i for i in ids if i not in picked)
+
+            # Pre-flight P1: the row presses flip the select strip IN PLACE
+            # (``_apply_library_row_toggle``, no recompose); Keywords… must
+            # flip with Delete, Review and Analyze.
+            button = screen.query_one("#library-media-keywords-selected", Button)
+            assert not button.disabled, "Keywords… stayed disabled after the in-place toggle"
+            canvas = screen.query_one("#library-media-canvas")
+            assert canvas.region.contains_region(button.region), (button.region, canvas.region)
+            await _painted_whole(host, screen, pilot, "#library-media-select-analyze")
+
+            await _apply_keyword(
+                host, screen, pilot, "x", remove=False, title="Add a keyword to 2 items"
+            )
+            added = _receipt('Added "x" to 2 items.')
+            await _wait_for_condition(
+                pilot,
+                lambda: added in notified and not screen._media_state.bulk_delete_in_flight,
+                message=lambda: f"no Add receipt: {notified!r}",
+            )
+            # The completion refresh recomposes the canvas: focus lands back
+            # on Keywords…, not on the pane grip (where Space collapses it).
+            await _wait_for_condition(
+                pilot,
+                lambda: getattr(screen.focused, "id", None) == "library-media-keywords-selected"
+                and not screen._library_media_browse_controller.loading,
+                message=lambda: f"focus after the write: {screen.focused!r}",
+            )
+            assert [_keywords_of(db, c) for c in picked] == [["bulk", "x"]] * 2
+            assert _keywords_of(db, untouched) == ["bulk"]
+
+            await _apply_keyword(
+                host,
+                screen,
+                pilot,
+                "bulk",
+                remove=True,
+                title="Remove a keyword from 2 items",
+            )
+            removed = _receipt('Removed "bulk" from 2 items.')
+            await _wait_for_condition(
+                pilot,
+                lambda: removed in notified and not screen._media_state.bulk_delete_in_flight,
+                message=lambda: f"no Remove receipt: {notified!r}",
+            )
+            assert [_keywords_of(db, c) for c in picked] == [["x"]] * 2
+            assert _keywords_of(db, untouched) == ["bulk"]
+            assert screen._media_state.select_mode is True
+            assert screen._media_state.row_selection.ordered_ids == picked
+
+            # Pre-flight P7, a write: one claimed while the chooser is open
+            # closes it.
+            opener = await _wait_for_selector(screen, pilot, "#library-media-keywords-selected")
+            opener.press()
+            await _wait_for_selector(screen, pilot, "#library-media-keyword-choices")
+            controller = screen._media_controller
+
+            async def no_write() -> None:
+                controller._complete_library_media_mutation()
+
+            controller._claim_library_media_mutation(no_write())
+            assert screen._media_state.keyword_choices_visible is False
+            await _wait_for_condition(
+                pilot,
+                lambda: not screen._media_state.bulk_delete_in_flight
+                and not screen.query("#library-media-keyword-choices"),
+                message="the chooser outlived a Media write",
+            )
+
+            # ...and select mode ending with it open.
+            opener = await _wait_for_selector(screen, pilot, "#library-media-keywords-selected")
+            opener.press()
+            await _wait_for_selector(screen, pilot, "#library-media-keyword-choices")
+            await pilot.press("s")  # Done, with the chooser open
+            await _wait_for_condition(
+                pilot, lambda: not screen._media_state.select_mode, message="select mode never ended"
+            )
+            assert screen._media_state.keyword_choices_visible is False
+            await pilot.press("s")
+            await _wait_for_selector(screen, pilot, "#library-media-select-all")
+            assert not screen.query("#library-media-keyword-choices")
+    finally:
+        db.close_connection()
+
+
+async def test_a_refused_item_is_named_and_leaves_the_basket(tmp_path, monkeypatch):
+    """Review Focus 3 / amendment point 4: one item the service refuses is
+    named in the receipt and dropped from the selection; the other changes.
+
+    RED on 5f143df75a: ``#library-media-keywords-selected`` does not exist.
+    """
+    host, screen, db, notified = _real_host(tmp_path, items=3)
+    service = screen.app_instance.media_reading_scope_service
+    real_update = service.update_media_keywords
+    try:
+        async with host.run_test(size=SIZE) as pilot:
+            await _browse_real(screen, pilot)
+            refused, kept = await _select_real_rows(screen, pilot, 2)
+            title = next(
+                str(item["title"])
+                for item in screen._library_media_browse_controller.retained_items
+                if item["id"] == refused
+            )
+
+            async def refusing(*, media_id, **kwargs):
+                if int(media_id) == _backing(refused):
+                    raise ValueError("refused")
+                return await real_update(media_id=media_id, **kwargs)
+
+            # The service instance is patched, not the code under test: the
+            # controller's per-item loop, receipt and basket drop all run.
+            monkeypatch.setattr(service, "update_media_keywords", refusing)
+            await _apply_keyword(host, screen, pilot, "x", remove=False)
+            receipt = _receipt(
+                f'Added "x" to 1 item. Couldn\'t change 1 item ("{title}"); '
+                "it left the selection.",
+                refused=True,
+            )
+            await _wait_for_condition(
+                pilot,
+                lambda: receipt in notified and not screen._media_state.bulk_delete_in_flight,
+                message=lambda: f"no named refusal: {notified!r}",
+            )
+            assert _keywords_of(db, kept) == ["bulk", "x"]
+            assert _keywords_of(db, refused) == ["bulk"]
+            assert screen._media_state.row_selection.ordered_ids == (kept,)
+    finally:
+        db.close_connection()
+
+
+async def test_keywords_names_and_drops_an_item_trashed_elsewhere(tmp_path):
+    """Amendment point 4: Keywords resolves the basket first, like Review,
+    Export, Analyze and Delete. An item trashed elsewhere is named, leaves the
+    selection and is not written; the rest change, in selection order.
+
+    RED on 5f143df75a: ``#library-media-keywords-selected`` does not exist.
+    """
+    host, screen, db, notified = _real_host(tmp_path, items=3)
+    try:
+        async with host.run_test(size=SIZE) as pilot:
+            await _browse_real(screen, pilot)
+            gone, *kept = await _select_real_rows(screen, pilot, 3)
+            title = next(
+                str(item["title"])
+                for item in screen._library_media_browse_controller.retained_items
+                if item["id"] == gone
+            )
+            db.mark_as_trash(_backing(gone))  # trashed elsewhere: the screen was not told
+
+            await _apply_keyword(host, screen, pilot, "x", remove=False)
+            added = _receipt('Added "x" to 2 items.')
+            await _wait_for_condition(
+                pilot,
+                lambda: added in notified and not screen._media_state.bulk_delete_in_flight,
+                message=lambda: f"no receipt: {notified!r}",
+            )
+            skipped = (
+                f'Keywords skipped 1 selected item that is no longer in the Library ("{title}"); '
+                "it left the selection."
+            )
+            assert notified == [
+                (skipped, {"severity": "warning", "markup": False}),
+                added,
+            ]
+            assert _keywords_of(db, gone) == ["bulk"]
+            assert [_keywords_of(db, c) for c in kept] == [["bulk", "x"]] * 2
+            assert screen._media_state.row_selection.ordered_ids == tuple(kept)
+    finally:
+        db.close_connection()
+
+
+async def test_a_keyword_with_markup_is_written_and_reported_literally(tmp_path):
+    """User text in a toast: ``[b]`` is a keyword, not markup. It is stored as
+    typed and the receipt renders literally (``markup=False``).
+
+    RED on 5f143df75a: ``#library-media-keywords-selected`` does not exist.
+    """
+    host, screen, db, notified = _real_host(tmp_path, items=1)
+    try:
+        async with host.run_test(size=SIZE) as pilot:
+            await _browse_real(screen, pilot)
+            (only,) = await _select_real_rows(screen, pilot, 1)
+            await _apply_keyword(host, screen, pilot, "[b]x", remove=False)
+            added = _receipt('Added "[b]x" to 1 item.')
+            await _wait_for_condition(
+                pilot,
+                lambda: added in notified and not screen._media_state.bulk_delete_in_flight,
+                message=lambda: f"no literal receipt: {notified!r}",
+            )
+            assert _keywords_of(db, only) == ["[b]x", "bulk"]
+    finally:
+        db.close_connection()
+
+
+@pytest.mark.parametrize("typed", ["a, b", "   "], ids=["comma", "blank"])
+async def test_a_keyword_with_a_comma_or_nothing_writes_nothing(tmp_path, typed):
+    """Review Focus 5: one toast for a comma, nothing for blank (the dialog
+    refuses an empty confirm itself); no write, the basket unchanged, and
+    focus back on Keywords….
+
+    RED on 5f143df75a: ``#library-media-keywords-selected`` does not exist.
+    """
+    from Tests.UI.test_library_media_bulk_delete_real_db import screen_media_ids
+    from tldw_chatbook.Widgets.Library.library_note_folder_dialog import (
+        LibraryNoteKeywordDialog,
+    )
+
+    host, screen, db, notified = _real_host(tmp_path, items=2)
+    try:
+        async with host.run_test(size=SIZE) as pilot:
+            await _browse_real(screen, pilot)
+            ids = screen_media_ids(screen)
+            await _select_real_rows(screen, pilot, 1)
+            before = {c: _keywords_of(db, c) for c in ids}
+            await _apply_keyword(host, screen, pilot, typed, remove=False)
+            if "," in typed:
+                await _wait_for_condition(
+                    pilot,
+                    lambda: any("one keyword at a time" in m for m, _k in notified),
+                    message=lambda: f"no comma refusal: {notified!r}",
+                )
+            else:
+                assert isinstance(screen.app.screen, LibraryNoteKeywordDialog)
+                await pilot.press("escape")
+            await _wait_for_condition(
+                pilot,
+                lambda: not isinstance(screen.app.screen, LibraryNoteKeywordDialog)
+                and not screen._media_state.bulk_delete_in_flight,
+                message="the dialog never closed",
+            )
+            # The opener the dialog returns focus to is Keywords… (the choice
+            # that opened it left with the strip).
+            await _wait_for_condition(
+                pilot,
+                lambda: getattr(screen.focused, "id", None) == "library-media-keywords-selected",
+                message=lambda: f"focus after the dialog: {screen.focused!r}",
+            )
+            assert {c: _keywords_of(db, c) for c in ids} == before
+            assert screen._media_state.row_selection.count == 1
+            expected = (
+                [("Enter one keyword at a time — a comma separates keywords.",
+                  {"severity": "warning", "markup": False})]
+                if "," in typed
+                else []
+            )
+            assert notified == expected
+    finally:
+        db.close_connection()
+
+
+def _keyword_run_fake(basket, *, resolve, refuse=()):
+    """The Keywords worker over stub seams: the update records and may refuse."""
+    from tldw_chatbook.Library.row_selection import RowSelection
+
+    selection = RowSelection("media")
+    for canonical in basket:
+        selection.toggle(canonical)
+    updates: list = []
+    notified: list = []
+    released: list = []
+
+    async def update(*, mode, media_id, keywords, update_mode):
+        updates.append((media_id, tuple(keywords), update_mode))
+        if media_id in refuse:
+            raise ValueError("refused")
+
+    async def passthrough(call, *args, isolate_in_worker=False, **kwargs):
+        assert isolate_in_worker is True
+        return await call(*args, **kwargs)
+
+    async def titles(ids):
+        return tuple(f"Item {_backing(c)}" for c in ids[:3])
+
+    state = SimpleNamespace(
+        row_selection=selection,
+        select_mode=True,
+        bulk_delete_in_flight=True,  # the Apply's claim
+        reader_session=SimpleNamespace(loaded_id=""),
+        detail=None,
+    )
+    fake = SimpleNamespace(
+        app_instance=SimpleNamespace(
+            notify=lambda message, **kwargs: notified.append((message, kwargs)),
+            media_reading_scope_service=SimpleNamespace(update_media_keywords=update),
+        ),
+        _media_state=state,
+        _run_library_service_call=passthrough,
+        _resolve_library_media_basket=resolve,
+        _library_media_item_titles=titles,
+        _required_library_media_backing_id=_backing,
+        _complete_library_media_mutation=lambda **kwargs: released.append(kwargs),
+        refresh=lambda **_kwargs: None,
+    )
+    return fake, state, updates, notified, released
+
+
+@pytest.mark.parametrize("case", ["unreadable", "done", "deselect", "two_refused"])
+def test_keywords_writes_only_what_its_read_left_selected(case):
+    """Amendment point 4 and the Task 6b N-1 rule, on the Keywords worker. A
+    read that fails writes nothing and drops nothing; a select mode that ended
+    during the read retires the run; a deselect is honoured (only ids still
+    selected are written, in selection order); refused items are each named
+    and leave the selection. The interlock is released on every path, and its
+    refresh lands focus on Keywords… while the basket still holds items.
+
+    RED on 5f143df75a: ``_run_library_media_bulk_keyword`` does not exist.
+    """
+    import asyncio
+    import types
+
+    from tldw_chatbook.UI.Library_Modules.library_media_controller import (
+        LibraryMediaController,
+    )
+
+    basket = ("local:media:3", "local:media:1", "local:media:2")
+    holder: dict = {}
+
+    async def resolve(ids):
+        state = holder["state"]
+        if case == "unreadable":
+            raise OSError("database is locked")
+        if case == "done":
+            state.select_mode = False
+            state.row_selection.clear()
+        if case == "deselect":
+            state.row_selection.toggle("local:media:1")
+        return tuple(ids), ()
+
+    refuse = (3, 2) if case == "two_refused" else ()
+    fake, state, updates, notified, released = _keyword_run_fake(
+        basket, resolve=resolve, refuse=refuse
+    )
+    holder["state"] = state
+    fake._drop_unresolved_library_media_selection = types.MethodType(
+        LibraryMediaController._drop_unresolved_library_media_selection, fake
+    )
+    asyncio.run(
+        LibraryMediaController._run_library_media_bulk_keyword(
+            fake, basket, "x", remove=False
+        )
+    )
+
+    written = [media_id for media_id, _k, _m in updates]
+    if case == "unreadable":
+        assert written == []
+        assert notified == [
+            (
+                "Couldn't check the selected items; no keywords were changed.",
+                {"severity": "warning"},
+            )
+        ]
+        assert state.row_selection.ordered_ids == basket
+        assert released == [{"committed": False, "focus_identity": "#library-media-keywords-selected"}]
+    elif case == "done":
+        assert (written, notified) == ([], [])
+        assert released == [{"committed": False, "focus_identity": ""}]
+    elif case == "deselect":
+        assert updates == [(3, ("x",), "add"), (2, ("x",), "add")]
+        assert notified == [_receipt('Added "x" to 2 items.')]
+        assert released == [
+            {"committed": True, "focus_identity": "#library-media-keywords-selected"}
+        ]
+    else:
+        assert written == [3, 1, 2]
+        assert notified == [
+            _receipt(
+                'Added "x" to 1 item. Couldn\'t change 2 items ("Item 3" and "Item 2"); '
+                "they left the selection.",
+                refused=True,
+            )
+        ]
+        assert state.row_selection.ordered_ids == ("local:media:1",)
+        assert released == [
+            {"committed": True, "focus_identity": "#library-media-keywords-selected"}
+        ]
+
+
+@pytest.mark.parametrize(
+    ("typed", "claimed", "toast"),
+    [
+        ("  Reading list ", "Reading list", None),
+        ("a, b", None, "Enter one keyword at a time — a comma separates keywords."),
+        (",", None, "No keyword entered — nothing changed."),
+        ("<script>x</script>", "scriptx/script", None),
+    ],
+    ids=["trimmed", "comma", "lone_comma", "sanitized"],
+)
+def test_one_keyword_is_validated_before_anything_is_claimed(typed, claimed, toast):
+    """The Apply's text is one keyword after the Media field sanitizer (the
+    edit form's own, ``input_validation``): a comma would smuggle in a
+    second, a lone comma names none (the Notes twin's review R0 M-8: never a
+    silent close), and markup-like HTML is neutralised before storage. A
+    refusal is one literal toast and claims nothing.
+
+    RED on 5f143df75a: ``_bulk_keyword_library_media`` does not exist.
+    """
+    from tldw_chatbook.UI.Library_Modules.library_media_controller import (
+        LibraryMediaController,
+    )
+
+    notified: list = []
+    runs: list = []
+    claims: list = []
+
+    async def run() -> None:
+        return None
+
+    def make_run(ids, keyword, *, remove):
+        runs.append((ids, keyword, remove))
+        return run()
+
+    def claim(work):
+        claims.append(work)
+        work.close()
+
+    fake = SimpleNamespace(
+        app_instance=SimpleNamespace(
+            notify=lambda message, **kwargs: notified.append((message, kwargs))
+        ),
+        _media_state=SimpleNamespace(bulk_delete_in_flight=False),
+        _sanitize_media_field=LibraryMediaController._sanitize_media_field,
+        _claim_library_media_mutation=claim,
+        _run_library_media_bulk_keyword=make_run,
+    )
+    started = LibraryMediaController._bulk_keyword_library_media(
+        fake, ("local:media:1",), typed, remove=False
+    )
+    assert started is (claimed is not None)
+    assert runs == ([(("local:media:1",), claimed, False)] if claimed is not None else [])
+    assert len(claims) == len(runs)
+    assert notified == (
+        [(toast, {"severity": "warning", "markup": False})] if toast else []
+    )
+
+
+def test_the_keyword_dialog_title_names_what_is_off_the_page():
+    """Planner ruling R3: the Keywords dialog's title names K, the selected
+    items not on this page, and names none when all are here. Only the
+    dialog's Apply (a keyword) reaches the write; Escape, Cancel and the
+    backdrop (``None``) reach nothing.
+
+    RED on 5f143df75a: ``_ask_library_media_bulk_keyword`` does not exist.
+    """
+    from tldw_chatbook.UI.Library_Modules.library_media_controller import (
+        LibraryMediaController,
+    )
+
+    pushed: list = []
+    asked: list = []
+    fake = SimpleNamespace(
+        app=SimpleNamespace(
+            push_screen=lambda dialog, callback: pushed.append((dialog, callback))
+        ),
+        _library_media_browse_controller=SimpleNamespace(
+            retained_items=({"id": "local:media:1"}, {"id": "local:media:9"})
+        ),
+        _bulk_keyword_library_media=lambda ids, keyword, *, remove: asked.append(
+            (ids, keyword, remove)
+        ),
+    )
+    basket = ("local:media:3", "local:media:1", "local:media:2")
+    LibraryMediaController._ask_library_media_bulk_keyword(fake, basket, remove=True)
+    LibraryMediaController._ask_library_media_bulk_keyword(
+        fake, ("local:media:1",), remove=False
+    )
+    assert [dialog._title for dialog, _callback in pushed] == [
+        "Remove a keyword from 3 items (2 not on this page)",
+        "Add a keyword to 1 item",
+    ]
+    (_dialog, callback), _second = pushed
+    callback(None)
+    callback("x")
+    assert asked == [(basket, "x", True)]
