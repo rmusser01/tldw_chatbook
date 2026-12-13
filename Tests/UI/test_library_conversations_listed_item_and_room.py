@@ -30,6 +30,7 @@ from tldw_chatbook.UI.Screens.library_screen import (
     LIBRARY_ROW_BROWSE_CONVERSATIONS,
     LibraryScreen,
 )
+from tldw_chatbook.Workspaces.registry_service import WorkspaceRegistryServiceError
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.bootstrap_profile]
 
@@ -851,6 +852,122 @@ async def test_a_stage_that_raises_takes_back_the_link_and_says_so():
             "Can't use this conversation in Console — Console could not take it. "
             "Next: try again."
         ], notices
+        await _wait_for_condition(
+            pilot,
+            lambda: not screen.query_one("#library-conversation-link-receipt", Static).display
+            and not screen.query_one("#library-conversation-link-undo", Button).display,
+            message="the taken-back link kept its receipt",
+        )
+
+
+_LINK_FAILED = "This conversation could not be linked to the active workspace. Try again."
+
+
+async def test_a_failed_membership_read_links_nothing(monkeypatch):
+    """Review Minor 1 (fail closed). The membership read that decides what a
+    press may take back is the link's ONLY read; when it fails, nothing is
+    linked or staged and the press says so. RED on 438862dc0f: a separate
+    pre-read swallowed the failure, the link's own identical read then
+    succeeded, and a refused stage left the link behind."""
+    app, host = _host()
+    registry = app.workspace_registry_service
+    staged: list = []
+    notices: list[str] = []
+
+    def refuse(payload, **kwargs):
+        staged.append(payload)
+        return False
+
+    app.open_chat_with_handoff = refuse
+    real = registry.get_item_memberships
+    failed: list[str] = []
+
+    def fail_first(*args, **kwargs):
+        if not failed and kwargs.get("item_id") == "chat-00":
+            failed.append("chat-00")
+            raise WorkspaceRegistryServiceError("Workspace storage is unavailable.")
+        return real(*args, **kwargs)
+
+    async with host.run_test(size=(160, 45)) as pilot:
+        screen = _active_library_screen(host)
+        await _wait_loaded(screen, pilot)
+        app.notify = lambda message, **kwargs: notices.append(str(message))
+        monkeypatch.setattr(registry, "get_item_memberships", fail_first)
+        await _terminal_click(host, pilot, screen.query_one("#library-conversation-use-source", Button))
+        await _wait_for_condition(
+            pilot, lambda: bool(notices or staged), message="the press did nothing",
+        )
+        assert failed == ["chat-00"]
+        outcome = (notices, len(staged), [m.workspace_id for m in _memberships(app, "chat-00")])
+        assert outcome == ([_LINK_FAILED], 0, []), outcome
+        assert not screen.query_one("#library-conversation-link-receipt", Static).display
+
+
+async def test_a_link_that_fails_after_its_write_leaves_no_membership(monkeypatch):
+    """Review Minor 2. ``link_membership`` commits its INSERT, then reads the
+    row back; a failure there used to leave a membership the press had just
+    said was not made. The read before the link proved it absent, so the
+    failed link removes it (best effort). RED on 438862dc0f: the committed
+    membership stays behind the "could not be linked" notice."""
+    from tldw_chatbook.Workspaces import registry_service
+
+    app, host = _host()
+    staged: list = []
+    notices: list[str] = []
+    app.open_chat_with_handoff = lambda payload, **kwargs: staged.append(payload)
+    real = registry_service._membership_from_row
+    read_back: list[str] = []
+
+    def fail_once(row):
+        if not read_back:
+            read_back.append(row["item_id"])
+            raise WorkspaceRegistryServiceError("Workspace membership link failed.")
+        return real(row)
+
+    async with host.run_test(size=(160, 45)) as pilot:
+        screen = _active_library_screen(host)
+        await _wait_loaded(screen, pilot)
+        app.notify = lambda message, **kwargs: notices.append(str(message))
+        monkeypatch.setattr(registry_service, "_membership_from_row", fail_once)
+        await _terminal_click(host, pilot, screen.query_one("#library-conversation-use-source", Button))
+        await _wait_for_condition(
+            pilot, lambda: bool(notices or staged), message="the press did nothing",
+        )
+        assert read_back == ["chat-00"], "the read-back ran after the INSERT committed"
+        outcome = (notices, len(staged), [m.workspace_id for m in _memberships(app, "chat-00")])
+        assert outcome == ([_LINK_FAILED], 0, []), outcome
+        assert not screen.query_one("#library-conversation-link-receipt", Static).display
+
+
+async def test_a_refusal_after_the_link_takes_it_back_and_says_why(monkeypatch):
+    """Review Minor 3. The item-eligibility check reads the depth state the
+    link refreshed; when it still refuses (a second block the cached state
+    did not show), the link this press inserted is taken back and the reason
+    is said. Guard: passes on 438862dc0f; pinned by deleting that take-back."""
+    from tldw_chatbook.UI.Library_Modules import (
+        library_conversations_controller as controller_module,
+    )
+
+    app, host = _host()
+    staged: list = []
+    notices: list[str] = []
+    seen: list[list[str]] = []
+    app.open_chat_with_handoff = lambda payload, **kwargs: staged.append(payload)
+
+    def refuse(state, *, item_type, item_id):
+        seen.append([m.workspace_id for m in _memberships(app, item_id)])
+        return False, "Blocked for a second reason."
+
+    async with host.run_test(size=(160, 45)) as pilot:
+        screen = _active_library_screen(host)
+        await _wait_loaded(screen, pilot)
+        app.notify = lambda message, **kwargs: notices.append(str(message))
+        monkeypatch.setattr(controller_module, "library_item_context_handoff", refuse)
+        await _terminal_click(host, pilot, screen.query_one("#library-conversation-use-source", Button))
+        await _wait_for_condition(pilot, lambda: bool(notices), message="the refusal said nothing")
+        assert seen == [["workspace-35"]], f"eligibility must be asked after the link: {seen}"
+        outcome = (notices, len(staged), [m.workspace_id for m in _memberships(app, "chat-00")])
+        assert outcome == (["Blocked for a second reason."], 0, []), outcome
         await _wait_for_condition(
             pilot,
             lambda: not screen.query_one("#library-conversation-link-receipt", Static).display
