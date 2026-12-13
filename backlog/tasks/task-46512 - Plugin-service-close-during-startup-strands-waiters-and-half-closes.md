@@ -1,7 +1,7 @@
 ---
 id: TASK-46512
 title: Plugin service close during startup strands waiters and half-closes
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-13 02:25'
 labels:
@@ -23,8 +23,54 @@ The reviewer's probes are in `/private/tmp/claude-501/s/100002625798/scratchpad/
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 A call waiting on the worker start when close begins either runs or is refused with a typed error; it never hangs
-- [ ] #2 A close cancelled during finalization leaves the service either fully closed or retryable, never with a running worker behind a closing service
-- [ ] #3 A start that lands after close began is finalized or refused, never left running without its usage shutdown
-- [ ] #4 Each of the three has a test that fails on the code before its fix
+- [x] #1 A call waiting on the worker start when close begins either runs or is refused with a typed error; it never hangs
+- [x] #2 A close cancelled during finalization leaves the service either fully closed or retryable, never with a running worker behind a closing service
+- [x] #3 A start that lands after close began is finalized or refused, never left running without its usage shutdown
+- [x] #4 Each of the three has a test that fails on the code before its fix
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. Reproduce each problem with a bounded test in `Tests/Plugins/test_service_startup_cancellation.py` (held start or held `RootUsage.shutdown`, `entered`/`release` events, `asyncio.wait_for` and timed joins, a stranded worker stopped in `finally`), run against the unchanged `service.py`.
+2. Problems 1 and 3: decide "started or not" and set `_closed` in the same locked section of `aclose`, and make `_worker` publish its loop under the same lock only while the service is not closed. A start still in progress when close begins is then refused with `plugin_service_closed`, so its waiters get that typed error and it never runs without its usage shutdown.
+3. Problem 2: submit `finalize` directly and await it shielded. A done callback marks the service closed and stops the loop once `finalize` succeeds, whether or not the close that started it is still waiting. A refused `finalize` leaves the service closing, as an uncancelled refused close does, so a retry can finish it. A retry awaits a pending `finalize` instead of queueing a second one behind its stop.
+4. Keep every TASK-45977 test green; run a control (one change reverted) for each new test; run `Tests/Plugins` at -n 4, ruff, the ruff gate and preflight.
+<!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+**All three reproduced** on the unchanged code (dev 82fb2072c4), macOS, with new bounded tests in `Tests/Plugins/test_service_startup_cancellation.py`: 5 failed, 9 passed.
+- #1 `test_a_live_startup_waiter_never_hangs_when_close_begins[close]` and `[cancelled-close]`: the waiter timed out at its 10 s bound, stuck in `_call`'s wait for `_invoke`; loop close logged "coroutine 'PluginService._invoke' was never awaited".
+- #2 `test_a_close_cancelled_during_finalize_still_ends_the_worker` holds `RootUsage.shutdown`, cancels the close and releases: the worker was still alive 10 s later, with the service closing but not closed.
+- #3 `test_a_start_that_lands_after_close_began_never_runs_unfinalized[close]` and `[cancelled-close]`: the late start published its loop, and `RootUsage.shutdown` was never called.
+
+**Causes.** (1, 3) Close skipped finalize while the start was in progress, let the start publish later, then stopped its loop from the main thread. A waiter's `run_coroutine_threadsafe` that landed in the stop batch created a task whose first step never ran. (2) Finalize ran through `_call`, so cancelling the close cancelled that wait, and the rest of the close (mark closed, stop the loop) never ran.
+
+**Fix (`tldw_chatbook/Plugins/service.py`, 2762 to 2772 lines; it has no size-ratchet row):**
+- `aclose` decides "started" (readiness done and not failed) in the same locked section that marks the service closed when it is not. `_worker` publishes its loop under that lock, and only while the service is not closed. Otherwise it raises `PluginUnavailable("plugin_service_closed")` and cleans up like any failed start. A start that lands after close began therefore never runs, and its waiters (`_call` and agent-thread `_call_from_agent`) get that typed refusal from the readiness future.
+- For a started worker, `aclose` submits `finalize` itself and awaits it shielded. A done callback on the finalize future (`finish`) marks the service closed and stops the loop once finalize succeeds, whether or not the close is still waiting. A refused finalize leaves the service closing, as before; a close that is still waiting raises the refusal.
+- A retry while a finalize is still pending (`_finalizing`) awaits that finalize. A second finalize would queue behind the first one's stop and never return.
+- `_stop_started_loop` is gone, because no start lands after close began. `_retrieve_outcome` is now `_failed` (it returns a bool), and the wrap, shield and read steps are one helper, `_shielded`, used by `_call` and both waits in `aclose`.
+
+**AC #2, "retryable".** A close cancelled during finalize ends fully closed when finalize succeeds. When finalize refuses, the service is left as an uncancelled refused close leaves it: closing, with the worker still running so terminal evidence can drain, and `aclose` can be retried (pinned by `test_a_retried_close_during_a_cancelled_finalize_completes`). That is the existing refused-close contract; stopping the worker there would make the close impossible to retry.
+
+**Tests.** 5 new tests (7 nodes), all `@managed_runtime`: each needs a start that succeeds, and the real runtime owner allows that only on 64-bit macOS. Each joins the worker with a bound and stops a stranded one in a `finally` that runs even when the close's own `wait_for` raises (`_end_worker`). The closed-coroutine test now uses the same helper. `test_a_retried_close_during_a_cancelled_finalize_completes` also passes on the old code; it pins the retry join.
+
+**Controls (the fixed file with one change reverted):**
+- `_worker` publishes without the closed check: 6 fail. These are both #1 nodes, both #3 nodes, and TASK-45977's cancelled-close and closed-coroutine tests (the late start runs and nothing stops it).
+- `finish` called only by a close that is still waiting: only #2 fails.
+- Every close submits its own finalize: only the retry test fails, with `TimeoutError`.
+- With the fix: 14 passed, then 14 of 14 in each of 5 more runs. With `-W error::RuntimeWarning -W error::pytest.PytestUnraisableExceptionWarning` it also passed 14, with no "never retrieved", "never awaited", "Task was destroyed" or "Event loop is closed" lines.
+
+**TASK-45977 guarantees kept:** a waiter's cancellation never reaches the shared start; both wrappers are read; `GeneratorExit` and the close's own cancellation re-raise; a readiness future cancelled by someone else is joined; a late start never runs, which is stronger than being stopped. All 8 of its tests pass.
+
+**Runs (macOS, scratch-profile runner):**
+- `Tests/Plugins` at -n 4: 1310 passed, 4 skipped, 3 failed. The 3 failures (`test_declared_variables::test_bridge_validates_captured_requirements_without_availability_rows` and `test_native_components::test_actual_console_dependency_failure_blocks_owned_skill_only`, both `OriginalSourceChanged`; `test_surviving_process_recovery::test_actual_native_fields_stable_in_separate_processes`, a subprocess `CalledProcessError`) fail the same way with dev's `service.py`, serially and at -n 3.
+- `ruff --select F` and `ruff format --check` on both files: clean. `Tests/lint/ruff_gate.py`: exit 0. `scripts/preflight.sh`: all checks passed.
+
+**Limits.**
+- On other platforms the new tests skip, and the per-PR macOS plugin job does not run this file (TASK-45977 N1).
+- Unchanged from before: `_call_from_agent` on an agent thread queues on a started loop without re-checking admission. A call that arrives after a successful finalize can be dropped by the stop, or can fail with `RuntimeError('Event loop is closed')`. It is not waiting on the start, so no AC covers it, and close already refuses while plugin-owned runs are live (`plugin_owned_work_not_drained`).
+<!-- SECTION:NOTES:END -->
