@@ -20,6 +20,8 @@ from Tests.Performance.test_console_native_pause_probe import (
     MAX_CAPTURED_SEND_SECONDS,
     Observation,
     _await_probe_trace_settlement,
+    _pin_app_prepare_helper,
+    _retire_app_prepare_helper,
 )
 from Tests.private_profile import private_profile_test
 
@@ -38,6 +40,8 @@ async def test_clean_console_send_wall_clock(monkeypatch, tmp_path, request):
     from textual.pilot import Pilot
 
     _scratch_env(monkeypatch, tmp_path)
+    # Matched with the probe: the app's shared prepare helper, not one per connect.
+    shared_helper = _pin_app_prepare_helper(monkeypatch)
     original_wait = Pilot._wait_for_screen
 
     async def wait(self, timeout=180):
@@ -338,4 +342,7 @@ async def test_clean_console_send_wall_clock(monkeypatch, tmp_path, request):
                         phase_probe.stop()
                         result["send_phase_probe"] = phase_probe.report()
                 finally:
-                    observed.write(result)
+                    try:
+                        observed.write(result)
+                    finally:
+                        _retire_app_prepare_helper(shared_helper)
