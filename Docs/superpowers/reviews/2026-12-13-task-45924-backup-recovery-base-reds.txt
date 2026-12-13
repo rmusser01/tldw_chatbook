@@ -1,0 +1,137 @@
+# TASK-45924, review round 2 (finding D): the 129 Tests/Backup_Recovery node ids red on BOTH the base product and head.
+# Base: storage_admission.py from 78008a0b8b swapped in. Head: acc30ff755 plus the (OSError, RuntimeError) catch.
+# Both runs: the 129 ids at -n 4, no 'Operation not permitted' in either log. All 129 fail in both.
+# Column 2: what the node reached, observed with sys.monitoring PY_START on _CaptureScope.__init__ and
+#   _CaptureScope.sqlite_target (the only route into the changed _sqlite_state lines); '(child)' = in a
+#   subprocess the test started; '-' = neither.
+# Column 3: the last six non-log 'E' lines of the failure, normalised (temp paths, run labels, timestamps,
+#   hex ids, long numbers), compared base vs head.
+Tests/Backup_Recovery/test_actor_pack_boot_physical_ownership.py::test_actor_pack_boot_retains_physical_outcome[owned_lifecycles]	-	same
+Tests/Backup_Recovery/test_admission_closed_gate.py::test_normal_waits_at_closed_requested_gate_before_scanning_roots[True]	-	same
+Tests/Backup_Recovery/test_admission_closed_gate.py::test_uncancellable_busy_gate_wait_uses_native_blocking_lock[True]	-	same
+Tests/Backup_Recovery/test_bootstrap.py::test_interrupted_registration_leaves_fail_closed_evidence	-	same
+Tests/Backup_Recovery/test_briefing_audio_dependencies.py::test_native_briefing_dependency_refusal[ambiguous]	-	same
+Tests/Backup_Recovery/test_briefing_audio_dependencies.py::test_native_briefing_dependency_refusal[byte_drift]	-	same
+Tests/Backup_Recovery/test_briefing_audio_dependencies.py::test_native_briefing_dependency_refusal[changed_reference]	-	same
+Tests/Backup_Recovery/test_briefing_audio_dependencies.py::test_native_briefing_dependency_refusal[foreign]	-	same
+Tests/Backup_Recovery/test_briefing_audio_dependencies.py::test_native_briefing_dependency_refusal[missing]	-	same
+Tests/Backup_Recovery/test_briefing_audio_dependencies.py::test_native_briefing_dependency_refusal[nonregular]	-	same
+Tests/Backup_Recovery/test_briefing_audio_dependencies.py::test_native_briefing_dependency_refusal[relocate_foreign]	-	same
+Tests/Backup_Recovery/test_briefing_audio_dependencies.py::test_native_briefing_dependency_refusal[relocate_missing]	-	same
+Tests/Backup_Recovery/test_briefing_audio_dependencies.py::test_native_briefing_dependency_refusal[sql_attach]	-	same
+Tests/Backup_Recovery/test_briefing_audio_dependencies.py::test_native_briefing_dependency_refusal[sql_delete]	-	same
+Tests/Backup_Recovery/test_briefing_audio_dependencies.py::test_native_briefing_dependency_refusal[sql_other_column]	-	same
+Tests/Backup_Recovery/test_briefing_audio_dependencies.py::test_native_briefing_dependency_refusal[sql_schema]	-	same
+Tests/Backup_Recovery/test_briefing_audio_dependencies.py::test_native_briefing_dependency_refusal[sql_trigger]	-	same
+Tests/Backup_Recovery/test_briefing_audio_dependencies.py::test_native_briefing_dependency_refusal[unsafe]	-	same
+Tests/Backup_Recovery/test_briefing_audio_dependencies.py::test_native_briefing_dependency_refusal[wrong_root]	-	same
+Tests/Backup_Recovery/test_briefing_audio_restore.py::test_native_briefing_audio_restores_with_fresh_passive_reference	-	same
+Tests/Backup_Recovery/test_character_known_conversation_refresh.py::test_known_conversation_refresh_preserves_native_checks_and_fallbacks[custom_db-4-3-1]	-	same
+Tests/Backup_Recovery/test_character_refresh_finite_batch.py::test_active_display_keeps_dynamic_custom_no_argument_dispatch[scope_await-refresh-False]	-	same
+Tests/Backup_Recovery/test_character_refresh_finite_batch.py::test_active_display_keeps_dynamic_custom_no_argument_dispatch[scope_await-refresh-True]	-	same
+Tests/Backup_Recovery/test_character_scope_check_one_helper.py::test_unchanged_read_overtaken_before_retirement_is_not_unchanged[database-switch]	-	same
+Tests/Backup_Recovery/test_character_scope_check_one_helper.py::test_unchanged_read_overtaken_before_retirement_is_not_unchanged[invalidated]	-	same
+Tests/Backup_Recovery/test_console_guidance_readiness.py::test_native_display_pairs_preserve_outputs_and_later_fresh_send_guard	-	same
+Tests/Backup_Recovery/test_console_guidance_readiness.py::test_native_guidance_is_coherent_and_refreshes_after_real_settings_save	-	same
+Tests/Backup_Recovery/test_console_read_retirement.py::test_console_read_retires_actual_worker_database[cancel-changes]	-	same
+Tests/Backup_Recovery/test_console_read_retirement.py::test_console_read_retires_actual_worker_database[error-changes]	-	same
+Tests/Backup_Recovery/test_console_read_retirement.py::test_console_read_retires_actual_worker_database[success-changes]	-	same
+Tests/Backup_Recovery/test_console_video_lifetime.py::test_console_video_native_completion_precedes_core_pause[adoption]	-	same
+Tests/Backup_Recovery/test_console_video_lifetime.py::test_console_video_native_completion_precedes_core_pause[generation]	-	same
+Tests/Backup_Recovery/test_credential_admission_recovery.py::test_exact_credential_file_namespace_recovers_actual_move[credential_publish:before-None]	capture_scope,sqlite_target	same
+Tests/Backup_Recovery/test_credential_admission_recovery.py::test_exact_credential_file_namespace_recovers_actual_move[credential_retire:native-None]	capture_scope,sqlite_target	same
+Tests/Backup_Recovery/test_credential_admission_recovery.py::test_exact_credential_file_namespace_recovers_actual_move[credential_retire:observed-None]	capture_scope,sqlite_target	same
+Tests/Backup_Recovery/test_credential_admission_recovery.py::test_exact_credential_file_namespace_recovers_actual_move[credential_unpublish:native-None]	capture_scope,sqlite_target	same
+Tests/Backup_Recovery/test_credential_admission_recovery.py::test_exact_credential_file_namespace_recovers_actual_move[credential_unpublish:observed-None]	capture_scope,sqlite_target	same
+Tests/Backup_Recovery/test_credential_admission_recovery.py::test_exact_credential_file_namespace_recovers_actual_move[credential_unpublish:observed-held]	capture_scope,sqlite_target	same
+Tests/Backup_Recovery/test_credential_admission_recovery.py::test_exact_credential_file_namespace_recovers_actual_move[credential_unpublish:observed-parent]	capture_scope,sqlite_target	same
+Tests/Backup_Recovery/test_directory_metadata_rollback.py::test_child_rename_without_recorded_directory_timestamp_remains_fenced	-	same
+Tests/Backup_Recovery/test_installed_validation_maintenance.py::test_actual_study_quiz_core_aliases_validate_as_one_private_file[False]	-	same
+Tests/Backup_Recovery/test_installed_validation_maintenance.py::test_actual_study_quiz_core_aliases_validate_as_one_private_file[True]	-	same
+Tests/Backup_Recovery/test_installed_validation_maintenance.py::test_actual_validation_keeps_native_writer_blocked_until_callback_retires[False-sqlite]	-	same
+Tests/Backup_Recovery/test_installed_validation_maintenance.py::test_actual_validation_keeps_native_writer_blocked_until_callback_retires[True-sqlite]	-	same
+Tests/Backup_Recovery/test_mcp_recovery_catalog.py::test_reviewed_catalog_publication_is_passive_and_owned[current]	-	same
+Tests/Backup_Recovery/test_mcp_recovery_catalog.py::test_reviewed_catalog_publication_is_passive_and_owned[failure]	-	same
+Tests/Backup_Recovery/test_mcp_recovery_catalog.py::test_reviewed_catalog_publication_is_passive_and_owned[mode]	-	same
+Tests/Backup_Recovery/test_mcp_recovery_catalog.py::test_reviewed_catalog_publication_is_passive_and_owned[round_trip]	-	same
+Tests/Backup_Recovery/test_mcp_recovery_catalog.py::test_reviewed_catalog_publication_is_passive_and_owned[screen_round_trip]	-	same
+Tests/Backup_Recovery/test_mcp_recovery_catalog.py::test_reviewed_catalog_publication_is_passive_and_owned[service]	-	same
+Tests/Backup_Recovery/test_mcp_recovery_controls.py::test_mounted_restored_mcp_root_review[approve]	-	same
+Tests/Backup_Recovery/test_mcp_recovery_controls.py::test_mounted_restored_mcp_root_review[cancel]	-	same
+Tests/Backup_Recovery/test_mcp_recovery_controls.py::test_mounted_restored_mcp_root_review[cancel_accepted]	-	same
+Tests/Backup_Recovery/test_mcp_recovery_controls.py::test_mounted_restored_mcp_root_review[definition]	-	same
+Tests/Backup_Recovery/test_mcp_recovery_controls.py::test_mounted_restored_mcp_root_review[duplicate]	-	same
+Tests/Backup_Recovery/test_mcp_recovery_controls.py::test_mounted_restored_mcp_root_review[empty]	-	same
+Tests/Backup_Recovery/test_mcp_recovery_controls.py::test_mounted_restored_mcp_root_review[generation]	-	same
+Tests/Backup_Recovery/test_mcp_recovery_controls.py::test_mounted_restored_mcp_root_review[navigation]	-	same
+Tests/Backup_Recovery/test_mcp_recovery_controls.py::test_mounted_restored_mcp_root_review[scope]	-	same
+Tests/Backup_Recovery/test_mcp_recovery_controls.py::test_mounted_restored_mcp_root_review[service]	-	same
+Tests/Backup_Recovery/test_mcp_recovery_controls.py::test_mounted_restored_mcp_root_review[source]	-	same
+Tests/Backup_Recovery/test_mcp_recovery_controls.py::test_mounted_restored_mcp_root_review[target]	-	same
+Tests/Backup_Recovery/test_mcp_recovery_controls.py::test_mounted_restored_mcp_root_review[target_round_trip]	-	same
+Tests/Backup_Recovery/test_mcp_recovery_controls.py::test_mounted_restored_mcp_root_review[unmount]	-	same
+Tests/Backup_Recovery/test_mcp_recovery_controls.py::test_mounted_restored_mcp_root_review[workspace]	-	same
+Tests/Backup_Recovery/test_mcp_recovery_review.py::test_actual_captured_retained_mcp_destination_rejects_foreign_mapping	capture_scope(child),sqlite_target(child)	same
+Tests/Backup_Recovery/test_mcp_recovery_review.py::test_actual_next_restore_reviews_edited_fresh_definitions_and_retains_history	capture_scope(child),sqlite_target(child)	same
+Tests/Backup_Recovery/test_mcp_recovery_review.py::test_actual_rebackup_retains_fresh_and_historical_mcp_files	capture_scope(child),sqlite_target(child)	same
+Tests/Backup_Recovery/test_mcp_recovery_review.py::test_actual_review_retains_accepted_native_lifetime[nested]	-	same
+Tests/Backup_Recovery/test_mcp_recovery_review.py::test_actual_review_retains_accepted_native_lifetime[worker_cancel]	-	same
+Tests/Backup_Recovery/test_mcp_recovery_review.py::test_actual_unbound_fresh_root_never_selects_foreign_context	-	same
+Tests/Backup_Recovery/test_merged_startup_worker_retirement.py::test_startup_worker_retires_own_native_handle[cancel-collections]	-	same
+Tests/Backup_Recovery/test_merged_startup_worker_retirement.py::test_startup_worker_retires_own_native_handle[cancel-offline]	-	same
+Tests/Backup_Recovery/test_missing_config_publication.py::test_missing_installed_config_file_uses_existing_scope[runtime.source_state]	-	same
+Tests/Backup_Recovery/test_missing_config_publication.py::test_missing_installed_config_file_uses_existing_scope[ui.emoji_recents]	-	same
+Tests/Backup_Recovery/test_missing_config_publication.py::test_missing_installed_config_file_uses_existing_scope[ui.state]	-	same
+Tests/Backup_Recovery/test_navigation_maintenance.py::test_navigation_maintenance[flush]	-	same
+Tests/Backup_Recovery/test_note_import_receipts_roundtrip.py::test_native_note_import_receipt_restores_with_fresh_passive_reads	-	same
+Tests/Backup_Recovery/test_projection_enhanced_recovery.py::test_actual_enhanced_factory_recovery[fresh]	-	same
+Tests/Backup_Recovery/test_projection_publication.py::test_restored_whole_root_requires_reconciliation[isolated]	-	same
+Tests/Backup_Recovery/test_projection_publication.py::test_restored_whole_root_requires_reconciliation[replace]	capture_scope	same
+Tests/Backup_Recovery/test_rag_definition_relocation.py::test_final_selector_must_equal_explicit_selected_destination[installed]	-	same
+Tests/Backup_Recovery/test_rag_definition_relocation.py::test_final_selector_must_equal_explicit_selected_destination[stage]	-	same
+Tests/Backup_Recovery/test_rag_definition_relocation.py::test_mapped_known_selector_passes_both_private_validation_routes[installed]	-	same
+Tests/Backup_Recovery/test_rag_definition_relocation.py::test_mapped_known_selector_passes_both_private_validation_routes[stage]	-	same
+Tests/Backup_Recovery/test_rag_definition_relocation.py::test_mapped_selector_refuses_unearned_projection_root[installed-ambiguous]	-	same
+Tests/Backup_Recovery/test_rag_definition_relocation.py::test_mapped_selector_refuses_unearned_projection_root[installed-dependency]	-	same
+Tests/Backup_Recovery/test_rag_definition_relocation.py::test_mapped_selector_refuses_unearned_projection_root[installed-file]	-	same
+Tests/Backup_Recovery/test_rag_definition_relocation.py::test_mapped_selector_refuses_unearned_projection_root[installed-foreign_owner]	-	same
+Tests/Backup_Recovery/test_rag_definition_relocation.py::test_mapped_selector_refuses_unearned_projection_root[installed-foreign_profile]	-	same
+Tests/Backup_Recovery/test_rag_definition_relocation.py::test_mapped_selector_refuses_unearned_projection_root[installed-member]	-	same
+Tests/Backup_Recovery/test_rag_definition_relocation.py::test_mapped_selector_refuses_unearned_projection_root[installed-synthetic]	-	same
+Tests/Backup_Recovery/test_rag_definition_relocation.py::test_mapped_selector_refuses_unearned_projection_root[installed-unselected]	-	same
+Tests/Backup_Recovery/test_rag_definition_relocation.py::test_mapped_selector_refuses_unearned_projection_root[stage-ambiguous]	-	same
+Tests/Backup_Recovery/test_rag_definition_relocation.py::test_mapped_selector_refuses_unearned_projection_root[stage-dependency]	-	same
+Tests/Backup_Recovery/test_rag_definition_relocation.py::test_mapped_selector_refuses_unearned_projection_root[stage-file]	-	same
+Tests/Backup_Recovery/test_rag_definition_relocation.py::test_mapped_selector_refuses_unearned_projection_root[stage-foreign_owner]	-	same
+Tests/Backup_Recovery/test_rag_definition_relocation.py::test_mapped_selector_refuses_unearned_projection_root[stage-foreign_profile]	-	same
+Tests/Backup_Recovery/test_rag_definition_relocation.py::test_mapped_selector_refuses_unearned_projection_root[stage-member]	-	same
+Tests/Backup_Recovery/test_rag_definition_relocation.py::test_mapped_selector_refuses_unearned_projection_root[stage-synthetic]	-	same
+Tests/Backup_Recovery/test_rag_definition_relocation.py::test_mapped_selector_refuses_unearned_projection_root[stage-unselected]	-	same
+Tests/Backup_Recovery/test_rag_profile_admission.py::test_profile_write_admission[failure]	-	same
+Tests/Backup_Recovery/test_rag_profile_admission.py::test_profile_write_admission[selfheal]	-	same
+Tests/Backup_Recovery/test_rag_profile_admission.py::test_profile_write_admission[writer]	-	same
+Tests/Backup_Recovery/test_recovered_media.py::test_actual_console_image_specs_override_stale_cache[None-corrupt]	-	same
+Tests/Backup_Recovery/test_recovered_media.py::test_actual_console_image_specs_override_stale_cache[None-deleted]	-	same
+Tests/Backup_Recovery/test_recovered_media.py::test_actual_console_image_specs_override_stale_cache[None-failed]	-	same
+Tests/Backup_Recovery/test_recovered_media.py::test_actual_console_image_specs_override_stale_cache[None-missing]	-	same
+Tests/Backup_Recovery/test_recovered_media.py::test_actual_console_image_specs_override_stale_cache[None-ready]	-	same
+Tests/Backup_Recovery/test_recovered_media.py::test_actual_console_image_specs_override_stale_cache[unrelated transient image-corrupt]	-	same
+Tests/Backup_Recovery/test_recovered_media.py::test_actual_console_image_specs_override_stale_cache[unrelated transient image-deleted]	-	same
+Tests/Backup_Recovery/test_recovered_media.py::test_actual_console_image_specs_override_stale_cache[unrelated transient image-failed]	-	same
+Tests/Backup_Recovery/test_recovered_media.py::test_actual_console_image_specs_override_stale_cache[unrelated transient image-missing]	-	same
+Tests/Backup_Recovery/test_recovered_media.py::test_actual_console_image_specs_override_stale_cache[unrelated transient image-ready]	-	same
+Tests/Backup_Recovery/test_replacement_admission_recovery.py::test_recovery_admission_refuses_unproven_missing_roots[unrelated]	capture_scope,sqlite_target	same
+Tests/Backup_Recovery/test_restore_container_topology.py::test_existing_synthetic_parent_keeps_required_missing_local_container	-	same
+Tests/Backup_Recovery/test_runtime_complete_capture.py::test_actual_app_captures_voice_and_reference_bytes_before_packaging	-	same
+Tests/Backup_Recovery/test_runtime_complete_capture.py::test_known_constructor_selected_voice_root_requires_declaration	-	same
+Tests/Backup_Recovery/test_selected_local_options_roundtrip.py::test_selected_local_options_restore_with_passive_native_reads	-	same
+Tests/Backup_Recovery/test_settings_rag_definition_actions.py::test_actual_settings_native_write_and_delivery_chains[crud]	-	same
+Tests/Backup_Recovery/test_settings_rag_definition_actions.py::test_actual_settings_native_write_and_delivery_chains[save]	-	same
+Tests/Backup_Recovery/test_settings_rag_definition_actions.py::test_actual_settings_native_write_and_delivery_chains[status]	-	same
+Tests/Backup_Recovery/test_settings_rag_definition_actions.py::test_paused_settings_dispatch_preserves_result_and_pending_state[save_entry]	-	same
+Tests/Backup_Recovery/test_shared_chatbook_registry.py::test_actual_shared_registry_capture_preserves_both_profile_zip_references	-	same
+Tests/Backup_Recovery/test_skills_chatbooks_lifetimes.py::test_script_output_source_refusal_precedes_first_directory_creation[sandbox]	-	same
+Tests/Backup_Recovery/test_skills_chatbooks_lifetimes.py::test_script_output_source_refusal_precedes_first_directory_creation[scratch]	-	same
+Tests/Backup_Recovery/test_speech_delivery_maintenance.py::test_accepted_speech_delivery[stop]	-	same
+Tests/Backup_Recovery/test_tts_retained_references_roundtrip.py::test_deferred_loose_voice_retains_catalog_and_wav_without_binding	-	same
+Tests/Backup_Recovery/test_workspace_shadow_roundtrip.py::test_native_workspace_shadow_history_restores_with_fresh_passive_reads	-	same
