@@ -66,15 +66,14 @@ def probe_mark_type(provider: str, model: str) -> str:
 
 
 def _marks(app: Any) -> Any | None:
-    runtime = getattr(app, "console_runtime", None)
-    service = getattr(app, "conversation_local_marks_service", None)
-    if service is None and runtime is not None:
-        service = runtime._console_local_marks_service()
+    service = app.conversation_local_marks_service
+    if service is None and app.console_runtime is not None:
+        service = app.console_runtime._console_local_marks_service()
     return service
 
 
 def _conversation_available(app: Any, conversation_id: str) -> bool:
-    service = getattr(app, "local_chat_conversation_service", None)
+    service = app.local_chat_conversation_service
     if service is None:
         return False
     try:
@@ -125,20 +124,18 @@ def remember_probe_conversation(
 
 
 def _probe_settings(controller: Any, provider: str, model: str) -> Any:
-    from .console_session_settings import ConsoleSessionSettings
+    """The settings a new chat with this provider and model starts from."""
+    from .console_session_settings import (
+        ConsoleSessionSettings,
+        default_console_session_settings,
+    )
 
-    factory = getattr(controller, "_default_session_settings", None)
-    base = factory() if callable(factory) else None
-    if base is None:
+    config_provider = getattr(controller, "_provider_config", None)
+    config = config_provider() if callable(config_provider) else None
+    if not config:
         return ConsoleSessionSettings(provider=provider, model=model)
-    return replace(base, provider=provider, model=model)
-
-
-def _selection_matches(controller: Any, session: Any, provider: str, model: str) -> bool:
-    selection = controller._provider_selection_for_session(session.id)
-    want = _key(provider, model)
-    have = _key(selection.provider, selection.explicit_model or model)
-    return have == want
+    settings = default_console_session_settings(config, provider, model)
+    return replace(settings, provider=provider, model=model)
 
 
 async def _hydrate(app: Any, store: Any, conversation_id: str) -> Any | None:
@@ -154,7 +151,7 @@ async def _hydrate(app: Any, store: Any, conversation_id: str) -> Any | None:
     if conversation.get("id") != conversation_id:
         return None
     hydration = hydrate_console_generation_settings(
-        getattr(app, "app_config", {}) or {}, conversation
+        app.app_config or {}, conversation
     )
     prepared = await prepare_console_session_data(
         app=app, store=store, conversation_id=conversation_id, tree=tree
@@ -201,25 +198,18 @@ async def open_probe_session(
             ),
             None,
         )
-        if open_tab is not None and _selection_matches(
-            controller, open_tab, provider, model
-        ):
+        if open_tab is not None:
             return open_tab, False
-        if open_tab is None:
+        try:
+            restored = await _hydrate(app, store, conversation_id)
+        except Exception as exc:  # noqa: BLE001 -- a new conversation still tests
             restored = None
-            try:
-                restored = await _hydrate(app, store, conversation_id)
-            except Exception as exc:  # noqa: BLE001 -- a new conversation still tests
-                logger.warning(
-                    "setup probe conversation could not be reopened ({})",
-                    type(exc).__name__,
-                )
-            if restored is not None and _selection_matches(
-                controller, restored, provider, model
-            ):
-                return restored, True
-            if restored is not None:
-                await close_probe_session(app, controller, restored.id)
+            logger.warning(
+                "setup probe conversation could not be reopened ({})",
+                type(exc).__name__,
+            )
+        if restored is not None:
+            return restored, True
     session = store.create_session(
         title=probe_conversation_title(provider, model),
         workspace_id=CONSOLE_GLOBAL_WORKSPACE_ID,
@@ -232,7 +222,7 @@ async def open_probe_session(
 
 async def close_probe_session(app: Any, controller: Any, session_id: str) -> None:
     """Close a session the probe opened; the saved conversation is kept."""
-    runtime = getattr(app, "console_runtime", None)
+    runtime = app.console_runtime
     if not any(row.id == session_id for row in controller.store.sessions()):
         return
     try:

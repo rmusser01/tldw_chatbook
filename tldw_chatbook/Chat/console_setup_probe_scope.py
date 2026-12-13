@@ -1,10 +1,10 @@
-"""The setup probe in flight, as the gateway and the runtime see it (TASK-34100.28).
+"""The setup probe in flight, as the layers below the controller see it (TASK-34100.28).
 
 A setup probe (``ConsoleSubmissionOrigin.SETUP_PROBE``) is an ordinary
-Console turn. Two places outside the controller still need to know that one
-is running, and neither may import the probe to find out (ADR-097: the probe
-stays off boot and off ``_ui_ready``). Both look this module up in
-``sys.modules`` and do nothing when it was never loaded:
+Console turn. Three places outside the controller still need to know that one
+is running, and none may import the probe to find out (ADR-097: the probe
+stays off boot and off ``_ui_ready``). Each looks this module up in
+``sys.modules`` and does nothing when it was never loaded:
 
 * ``ConsoleProviderGateway.stream_chat`` hands the prepared request to
   :func:`observe_dispatched_request` (so the probe can compare its estimate
@@ -12,6 +12,9 @@ stays off boot and off ``_ui_ready``). Both look this module up in
   :func:`observe_probe_failure`, which records it for the probe's category
   (AC#7) and answers whether the readiness ledger must skip it: a 400 that
   names a parameter only the probe set says nothing about the setup.
+* ``ConsolePromptQueueCoordinator.activity`` makes a probe's session
+  ineligible for the non-active terminal notices (:func:`session_in_flight`):
+  the "Agent in ... finished" toast, its OS notification and the tab marker.
 * ``ConsoleRuntime._project_console_attention_marks`` passes its durable
   terminal marks through :func:`visible_attention_marks`, which drops the
   marks of a probe still in flight, so a probe raises no "completed while
@@ -150,6 +153,14 @@ def observe_probe_failure(resolution: Any, exc: BaseException) -> bool:
     skip = is_probe_parameter_rejection(exc, scope.probe_parameters)
     scope.readiness_skipped = scope.readiness_skipped or skip
     return skip
+
+
+def session_in_flight(session_id: str | None) -> bool:
+    """Whether a probe is running in ``session_id`` (any task)."""
+    if not session_id:
+        return False
+    with _IN_FLIGHT_LOCK:
+        return any(scope.session_id == session_id for scope in _IN_FLIGHT)
 
 
 def _in_flight_conversation_ids(runtime: Any) -> set[str]:

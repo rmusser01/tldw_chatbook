@@ -218,7 +218,12 @@ def probe_selection(
 
 
 def probe_configuration(
-    base: Any, plan: ProbeReplyPlan, *, model: str | None = None
+    base: Any,
+    plan: ProbeReplyPlan,
+    *,
+    model: str | None = None,
+    selection: Any = None,
+    settings: Any = None,
 ) -> Any:
     """Narrow a session's own turn snapshot into the probe's profile.
 
@@ -226,6 +231,11 @@ def probe_configuration(
         base: The session's ``ConsoleTurnConfigurationSnapshot``.
         plan: The reply plan from :func:`probe_reply_plan`.
         model: The model under test; pinned as the explicit model.
+        selection: The provider selection to test, when it is not the
+            session's own: a reopened "Setup test" conversation resumes with
+            the app's defaults, and the probe tests the provider and model it
+            was asked for (the selection the estimate resolved).
+        settings: The session settings matching ``selection``.
 
     Returns:
         A new snapshot; ``base`` is not modified.
@@ -237,8 +247,12 @@ def probe_configuration(
     )
     from .console_prompt_mixins import MixinAttemptSnapshot
 
-    selection = probe_selection(base.provider_selection, plan, model=model)
-    settings = base.session_settings
+    selection = probe_selection(
+        selection if selection is not None else base.provider_selection,
+        plan,
+        model=model,
+    )
+    settings = settings if settings is not None else base.session_settings
     if settings is not None:
         settings = replace(
             settings,
@@ -279,7 +293,6 @@ def probe_configuration(
         base,
         provider_selection=selection,
         session_settings=settings,
-        scratch_space=None,
         workspace_roots=(),
         library_policy_maximum=library,
         project_authority=None,

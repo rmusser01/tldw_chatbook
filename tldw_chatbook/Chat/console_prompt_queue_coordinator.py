@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import sys
 import time
 from collections import OrderedDict
 from collections.abc import Awaitable, Callable, Mapping
@@ -73,6 +74,18 @@ _AUTHORIZATION_KEY = object()
 CONTEXT_CHANGED_REVIEW_NOTICE = (
     "The conversation has changed. Review it before the queue continues."
 )
+
+
+def _setup_probe_in_flight(session_id: str) -> bool:
+    """Whether a setup probe runs in ``session_id`` (TASK-34100.28 AC#2).
+
+    A probe's turn ends in a session that is never the viewed tab, so the
+    non-active terminal notices (the "Agent in ... finished" toast, its OS
+    notification and the tab's finished marker) would all fire for it. The
+    probe module is looked up, never imported: it stays off boot (ADR-097).
+    """
+    probe = sys.modules.get("tldw_chatbook.Chat.console_setup_probe_scope")
+    return bool(probe is not None and probe.session_in_flight(session_id))
 
 
 class QueueGenerationAuthorization:
@@ -1368,6 +1381,7 @@ class ConsolePromptQueueCoordinator:
                     held_before_received
                     or (received is not None and not received.origin.automatic)
                 )
+                and not _setup_probe_in_flight(session_id)
             ),
         )
 

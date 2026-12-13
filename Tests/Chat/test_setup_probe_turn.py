@@ -346,3 +346,28 @@ async def test_a_first_token_that_never_comes_is_too_slow_and_records_no_reply(
             CONSOLE_SEND_OUTCOMES.clear()
 
 
+
+
+async def test_a_probe_raises_no_background_finish_toast_or_tab_marker(
+    tmp_path, monkeypatch
+) -> None:
+    """A probe's session is never the viewed tab, so the non-active terminal
+    notices ("Agent in <chat> finished.", its OS notification and the tab's
+    finished marker) would all fire for it; a probe raises none."""
+    async with _console(tmp_path, monkeypatch) as console:
+        app = _app_for(console)
+        outcomes: list[tuple[str, object]] = []
+        console.controller.notify_run_outcome = lambda sid, status: outcomes.append(
+            (sid, status)
+        )
+
+        result = await run_setup_probe(app, "llama_cpp", "qwen3.7-27b")
+
+        assert result.category is SetupProbeCategory.REPLIED, result
+        assert outcomes == []
+        assert console.controller._unvisited_outcomes == {}
+        # The control: an ordinary turn finishing in a non-viewed tab toasts.
+        other = console.store.create_session(activate=False)
+        manual = await console.controller.submit_draft("Hello", session_id=other.id)
+        assert manual.accepted, manual.visible_copy
+        assert [sid for sid, _status in outcomes] == [other.id]

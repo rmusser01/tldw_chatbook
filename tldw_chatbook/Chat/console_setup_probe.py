@@ -131,8 +131,8 @@ def setup_probe_controller(app: Any) -> Any | None:
     Returns:
         The ``ConsoleChatController``, or ``None`` when Console cannot start.
     """
-    runtime = getattr(app, "console_runtime", None)
-    controller = getattr(runtime, "chat_controller", None)
+    runtime = app.console_runtime
+    controller = runtime.chat_controller if runtime is not None else None
     if controller is not None:
         return controller
     from .console_launch_wake import _ensure_launch_runtime
@@ -220,7 +220,8 @@ def stop_setup_probe(app: Any) -> bool:
         True when a probe was running.
     """
     running = _RUNNING.get(id(app))
-    controller = getattr(getattr(app, "console_runtime", None), "chat_controller", None)
+    runtime = app.console_runtime
+    controller = runtime.chat_controller if runtime is not None else None
     if running is None or running.task.done():
         return False
     running.stopped = True
@@ -327,7 +328,9 @@ async def run_setup_probe(
     """
     from tldw_chatbook.Agents.agent_models import ConsoleSubmissionOrigin
 
+    from .console_configuration_preparation import publish_cold_skill_trust
     from .console_setup_probe_conversation import (
+        _probe_settings,
         close_probe_session,
         open_probe_session,
         remember_probe_conversation,
@@ -354,7 +357,7 @@ async def run_setup_probe(
             visible_copy="A setup test is already running.",
         )
     _RUNNING[id(app)] = None
-    runtime = getattr(app, "console_runtime", None)
+    runtime = app.console_runtime
     session = None
     opened = False
     result = None
@@ -365,11 +368,21 @@ async def run_setup_probe(
     try:
         session, opened = await open_probe_session(app, controller, provider, model)
         plan = probe_reply_plan(provider, model)
+        # A cold Home has not built the skill trust a capture reads; the
+        # Buddy and fleet-wake senders build it the same way (TASK-41507).
+        await publish_cold_skill_trust(app)
         base = controller.resolve_turn_configuration_snapshot(session.id)
-        configuration = probe_configuration(base, plan, model=model)
+        own = _probe_settings(controller, provider, model)
+        configuration = probe_configuration(
+            base,
+            plan,
+            model=model,
+            selection=_probe_settings_selection(controller, provider, model),
+            settings=own,
+        )
         scope = SetupProbeScope(
             session_id=session.id,
-            probe_parameters=plan.changed_parameters(base.session_settings),
+            probe_parameters=plan.changed_parameters(own),
             conversation_id=session.persisted_conversation_id,
         )
         first_chunk = asyncio.Event()
