@@ -216,10 +216,11 @@ class LibraryRagSearchState:
     # refused start leaves the in-flight run's flag alone, fix round 1 I2)
     # and consumed by `_apply_library_rag_search_outcome`. Never persisted.
     rail_forced_search: bool = False
-    # TASK-34000.34 L-13 fix round 1 (review I1): True once this rail edit
-    # session has scrolled the "To <provider> · <model>" line and Run into
-    # view, so later keystrokes never scroll again; an admitted run starts
-    # the next session. Never persisted.
+    # TASK-34000.34 L-13 fix round 1 (review I1; re-review N1): True once
+    # this rail edit session's first edit that would ask has brought the
+    # "To <provider> · <model>" line and Run into view (or found them there),
+    # so later keystrokes never scroll; an admitted run starts the next
+    # session. Never persisted.
     rail_paid_line_revealed: bool = False
 
     # Placeholder default only -- see module docstring: the original

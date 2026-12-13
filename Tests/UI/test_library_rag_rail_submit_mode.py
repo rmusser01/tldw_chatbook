@@ -583,21 +583,42 @@ async def test_a_follow_up_rail_question_shows_the_destination_before_it_spends(
     host, service, answers = _host()
     async with host.run_test(size=size) as pilot:
         screen = await _open_search_in_rag(host, pilot)
-        rail = screen.query_one("#library-search-input", Input)
-        rail.focus()
-        await pilot.pause()
-        rail.value = QUESTION
-        await _until(pilot, lambda: _quiet(screen) == PAID_LINE, "no paid line")
-        # Only when the line is off screen: here it is painted, so the first
-        # question's edits reveal nothing.
-        assert getattr(screen._rag_search_state, "rail_paid_line_revealed", None) is False
-        await pilot.press("enter")
-        await _until(pilot, lambda: len(answers) == 1, "the first rail Enter never asked")
-        await _settle(screen, pilot)
 
         def line() -> Static:
             return screen.query_one("#library-rag-query-quiet-line", Static)
 
+        panel = screen.query_one("#library-search-rag-panel")
+        rail = screen.query_one("#library-search-input", Input)
+        rail.focus()
+        await pilot.pause()
+        offset = panel.scroll_offset
+        rail.value = QUESTION[:-1]
+        await _until(pilot, lambda: _quiet(screen) == PAID_LINE, "no paid line")
+        await pilot.wait_for_scheduled_animations()
+        await pilot.pause()
+        # The session's first edit that would ask finds the line painted, so
+        # nothing scrolls...
+        assert _is_painted(screen, line())
+        assert panel.scroll_offset == offset
+        # ...and that edit decided the session (re-review N1): a reader who
+        # scrolls away and types again is not pulled back.
+        panel.scroll_end(animate=False, immediate=True)
+        await pilot.wait_for_scheduled_animations()
+        await pilot.pause()
+        assert not _is_painted(screen, line()), (line().region, panel.scroll_offset)
+        away = panel.scroll_offset
+        await pilot.press("end", "question_mark")
+        await _until(
+            pilot,
+            lambda: screen._rag_search_state.query == QUESTION,
+            lambda: f"the edit never reached the query: {screen._rag_search_state.query!r}",
+        )
+        for _ in range(5):
+            await pilot.pause(0.02)
+        assert panel.scroll_offset == away
+        await pilot.press("enter")
+        await _until(pilot, lambda: len(answers) == 1, "the first rail Enter never asked")
+        await _settle(screen, pilot)
         # Non-vacuity: the answer's Evidence reveal took the line off screen.
         assert not _is_painted(screen, line()), line().region
         rail = await _rail_focused(screen, pilot)

@@ -853,12 +853,13 @@ class LibraryRagSearchController:
         TASK-34000.34 L-13 fix round 1 (review I1): after an answer, the
         Evidence reveal scrolls the line above Run off screen and focus is
         back in the rail, outside the panel, so a follow-up typed there
-        would spend with no destination in sight. The first real edit that
-        leaves RAG Answer ready to ask scrolls the panel just enough to paint
-        "To <provider> · <model>: question + evidence" and Run: only when
-        either is off screen, never moving focus, and once per session (an
-        admitted run starts the next), so a reader who scrolls away while
-        typing is not pulled back.
+        would spend with no destination in sight. The session's first real
+        edit that leaves RAG Answer ready to ask decides it: if
+        "To <provider> · <model>: question + evidence" or Run is off screen,
+        the panel scrolls just enough to paint both, never moving focus.
+        Either way no later keystroke scrolls (an admitted run starts the
+        next session), so a reader who scrolls away while typing is never
+        pulled back (re-review N1).
         """
         query_state = panel_state.query_state
         if self._library_rag_rail_paid_line_revealed:
@@ -870,6 +871,7 @@ class LibraryRagSearchController:
             line = panel.query_one("#library-rag-query-quiet-line", Static)
         except (NoMatches, QueryError):
             return
+        self._library_rag_rail_paid_line_revealed = True
         viewport = panel.scrollable_content_region
         if viewport.contains_region(line.region) and viewport.contains_region(
             run_button.region
@@ -879,7 +881,6 @@ class LibraryRagSearchController:
         # both painted (they share the query controls, a few rows apart).
         panel.scroll_to_widget(run_button, animate=False, immediate=True)
         panel.scroll_to_widget(line, animate=False, immediate=True)
-        self._library_rag_rail_paid_line_revealed = True
 
     @on(Input.Submitted, "#library-search-input")
     async def handle_library_search_submitted(self, event: Input.Submitted) -> None:
@@ -924,7 +925,7 @@ class LibraryRagSearchController:
         if changes_run or ran_as_search_from_rail:
             # Fix round 1 (review Minor 3): the shared rule typing uses. A
             # new question, or the forced Search replacing a RAG run (whose
-            # outcome the mode guard discards), must not be refused by that
+            # outcome is discarded), must not be refused by that
             # older run's "Searching…"/"Answering…" gate and leave it stuck.
             # After the veto check, so a vetoed switch resets nothing.
             self._reset_library_rag_in_flight_status()
