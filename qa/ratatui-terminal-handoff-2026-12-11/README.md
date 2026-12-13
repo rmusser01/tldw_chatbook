@@ -28,11 +28,16 @@ Keys typed just after the return key are forwarded to the shell in order, and
 arrows, Enter and Escape typed at a switch, which either side could misread,
 now arrive as typed
 ([late keys](#late-keys-forwarded-to-the-shell)).
-Ending either process is cleaned up in one case of nine: the spike does not
-build ADR-385's rule that neither side outlives the other
-([ending either process](#ending-either-process)). A Ctrl+C typed in the few
-milliseconds between the two programs on the way to the shell ends both
-([Ctrl+C at a switch](#ctrlc-at-a-switch)). Steps for checking the handoff
+Ending either process was cleaned up in one case of nine. With ADR-385's
+rule that neither side outlives the other built into the shell and the host,
+all nine are: the shell is gone 8 to 28 ms after the host,
+and when the shell goes the host has put the terminal back 0.3 to 0.6
+ms (hidden) or 29 to 77 ms (on screen) after it notices, before its
+shutdown ([ending either process](#ending-either-process)). A Ctrl+C typed in
+the few milliseconds between the two programs on the way to the shell ended
+both. With processed input kept off between them it arrives as a key, 800 of
+800 ([Ctrl+C at a switch](#ctrlc-at-a-switch)). Both were built and run under
+the pseudo-terminal on 2026-12-12. Steps for checking the handoff
 by hand in a real terminal window are in [HAND_CHECKS.md](HAND_CHECKS.md);
 they have not been run.
 
@@ -817,103 +822,292 @@ Also:
 ## Ending either process
 
 ADR-385 rule 2 says that neither side outlives the other and that whoever is
-left puts the terminal back. The spike does not build that. These runs show
-what happens without it. `hand_check_pty.py` started the shell and the minimal
-Textual child in the pseudo-terminal, ended one process the way Task Manager's
-"End task" does, and recorded what was left. Two runs of each case on
-2026-12-12 (machine CPU read 36% before them), with the same result both times
-(`results/hand-pty-*-kill-*.json`).
+left puts the terminal back. The spike first ran without that rule, and one
+case of nine was cleaned up. The rule was built into the ratatui shell and
+the host on 2026-12-12, and all nine are. `hand_check_pty.py` started the
+shell and the minimal Textual child in the pseudo-terminal, ended one process
+the way Task Manager's "End task" does, and recorded what was left.
 
-| Case | Ended | When | The terminal afterwards | Still running |
+### Times per action
+
+With the rule built, three runs of each case
+(`results/hand-pty-tf*-kill-*.json`). "Gone" is the process no longer
+running, timed by the helper that ended the other one.
+
+| Action | Time |
+| --- | --- |
+| Host ended: until the shell had put the terminal back and was gone | 8 to 28 ms (12 runs) |
+| Launcher ended: until the host was gone, and the shell | 4 to 5 ms, 5 to 15 ms |
+| Shell ended with Textual hidden: until the host had put the terminal back, from noticing | 0.3 to 0.6 ms (12 runs) |
+| Shell ended with Textual on screen or coming: the same | 29 to 77 ms (9 runs) |
+| Shell ended with Textual hidden: until the host was gone | 53 to 61 ms (6 runs) |
+| Shell ended 40 ms into a switch to the shell: until the host was gone | 100 to 110 ms |
+| Shell ended with Textual on screen, or 3 ms into a switch to it: until the host was gone | 94 to 140 ms (6 runs) |
+| Shell ended and the host's shutdown made to take 3 s | Terminal back 0.4 to 0.5 ms (hidden) and 31 to 47 ms (on screen) after noticing; host gone after 3.04 to 3.12 s |
+| Shell ended with the host's UI thread stuck | Host gone after 5.03 s: the spike's 5 s bound ended it |
+| Full application, shell ended while a reply streamed, application hidden | Terminal back 0.9 to 1.0 ms after noticing; host gone 408 to 419 ms after the shell (2 runs) |
+| The same with the application on screen | Terminal back 36 to 105 ms after noticing; host gone 542 to 663 ms after the shell (2 runs) |
+
+The time from the kill to the host noticing is not split out. From noticing to
+Textual stopped, the minimal child took 4 to 6 ms hidden and
+33 to 82 ms on screen, and the full application 280 to 420 ms.
+The rest of each "gone" figure is the interpreter's own exit.
+
+### Before and after
+
+Without the rule: two runs of each case with the same result both times
+(`results/hand-pty-1-kill-*.json`, `hand-pty-2-kill-*.json`). With it: three
+runs of each, the same result every time.
+
+| Case | Ended | When | Without the rule | With it |
 | --- | --- | --- | --- | --- |
-| K1 | host | shell on screen | Put back: normal screen, cursor shown, console modes as before | nothing |
-| K2 | host | Textual on screen | Not put back: alternate screen, mouse reports and bracketed paste still on, cursor hidden, console input mode `0x0208` in place of `0x01f7` | nothing |
-| K3 | shell | shell on screen | Not put back: alternate screen, cursor hidden, input mode `0x0098` (the shell's) | the host, until the pseudo-terminal was closed |
-| K4 | shell | Textual on screen | Textual stays on screen | the host, also 6 s after the pseudo-terminal was closed |
-| K5 | host | 45 ms into a switch to the shell | Not put back: alternate screen, cursor hidden, input mode `0x0208`; mouse reports and bracketed paste off | nothing |
-| K6 | host | 2 to 3 ms into a switch to Textual | As K2 | nothing |
-| K7 | shell | 45 ms into a switch to the shell | As before the run: normal screen, cursor shown, modes the same | the host, until the pseudo-terminal was closed |
-| K8 | shell | 3 ms into a switch to Textual | Textual takes the screen and stays | the host, also 6 s after the pseudo-terminal was closed |
-| K9 | launcher | Textual on screen | As K2 | nothing: the interpreter ended with its launcher |
+| K1 | host | shell on screen | Terminal put back; nothing left running | The same |
+| K2 | host | Textual on screen | Alternate screen, mouse reports and bracketed paste left on, cursor hidden, console input mode `0x0208` in place of `0x01f7` | Put back by the shell |
+| K3 | shell | shell on screen | Alternate screen, cursor hidden, input mode `0x0098`; the host ran on until the pseudo-terminal was closed | Put back by the host; host gone |
+| K4 | shell | Textual on screen | Textual stayed on screen; the host was still running 6 s after the pseudo-terminal was closed | Put back by the host; host gone |
+| K5 | host | 40 ms into a switch to the shell | Alternate screen, cursor hidden, input mode `0x0208` | Put back by the shell |
+| K6 | host | 2 to 3 ms into a switch to Textual | As K2 | Put back by the shell |
+| K7 | shell | 40 ms into a switch to the shell | Terminal as before the run; the host ran on | Put back by the host; host gone |
+| K8 | shell | 3 ms into a switch to Textual | Textual took the screen and stayed; the host ran on | Put back by the host; host gone |
+| K9 | launcher | Textual on screen | As K2 | Put back by the shell; host and shell gone |
 
-"The terminal afterwards" is read from the console modes after the run and
-from the last alternate-screen, mouse, paste and cursor switches the programs
-wrote. Nobody saw a screen. The host is the Python process that runs Textual.
+"Put back" means all of: the console modes are those from before the run
+(`0x01f7` in, `0x0007` out), the last switches the programs wrote leave the
+normal screen with mouse reports and bracketed paste off and the cursor
+shown, and nothing of the run is still running 8 s later. Nobody saw a
+screen. The host is the Python process that runs Textual.
+
+### How it is built
+
+- **The shell ends the session when the host's process ends,** whoever held
+  the terminal. It leaves the alternate screen if nobody has, turns off mouse
+  reports, bracketed paste, focus reports and the keyboard protocol, shows the
+  cursor, and sets the console modes it found at its start. It exits with the
+  host's exit code and prints one line: `shell-rs: the host ended on its own
+  (exit code 1). The terminal was put back.` It does the same on its own error
+  path and from a panic hook.
+- **The host watches the shell in two ways.** The control channel: an end of
+  the stream or an error on it is shell loss. A wait on the shell's process
+  in a thread: the shell passes its process id in `HANDOFF_SHELL_PID`,
+  because the host's parent is the virtual environment's launcher, not the
+  shell.
+- **On shell loss the host puts the terminal back first, then shuts down.**
+  That is the order rule 2 gives, and the shutdown can be slow: the
+  application allows itself 120 s so that a write is not cut off
+  (`Utils/app_shutdown.py`). Hidden, Textual writes nothing, so the host
+  leaves the shell's alternate screen, resets the modes and sets the console
+  modes it found at its own start, at once. On screen, it first stops
+  Textual's driver as a hide does, so Textual leaves the terminal itself.
+  From then on Textual's writes are dropped and its driver no longer sets
+  console modes. The host prints `The shell ended. The terminal was put back;
+  the host is stopping.` It does not resume, asks Textual to exit, and sets
+  the console modes once more after `run()` returns.
+- **The shutdown is bounded.** A thread ends the process if it is still
+  there when the bound runs out, after putting the terminal back if that has
+  not happened. The minimal child's bound is 5 s
+  (`HANDOFF_SHELL_LOSS_EXIT_S`). The full-application runs set it to 120 s,
+  the application's own: rule 2 means the bound the application already has,
+  not a shorter one.
+- **Controls.** `HANDOFF_LIFETIME=0` gives the host as it was.
+  `HANDOFF_TERMINAL_FIRST=0` puts the terminal back only after Textual has
+  stopped. `HANDOFF_TEST_STALL_S`, `HANDOFF_TEST_SLOW_EXIT_S` and
+  `HANDOFF_TEST_NO_CHANNEL_WATCH` are for the test cases below.
 
 ### What the runs show
 
-- **One case of nine is cleaned up:** the host ending while the shell is on
-  screen.
-- **The shell puts the terminal back only if it held it.** In K2, K5, K6 and
-  K9 it saw its child or the control channel go, logged that, and exited
-  with code 0 without leaving the alternate screen or restoring the console
-  modes.
-- **The host does not notice that the shell is gone.** In K3, K4, K7 and K8
-  its log has no quit record. Hidden, it ran on until the pseudo-terminal
-  was closed. With Textual on screen, or about to be, it kept the terminal
-  and was still running 6 s after the driver closed the pseudo-terminal; the
-  driver then ended it. Whether closing a window does more than that close
-  call was not looked at.
-- **The shell's direct child is not the host.** `.venv\Scripts\python.exe`
-  is a launcher that starts the real interpreter as its own child. Ending
-  the launcher ended the interpreter with it (K9).
-- **Each timed kill landed inside the switch:** 45 ms after the helper saw
-  Ctrl+B read (a switch to the shell took about 115 ms), and 2.4 to 2.8 ms
-  after it saw the shell give up the terminal (a switch to Textual took
-  about 20 ms). In all eight of those runs the shell had not yet logged the
-  switch as finished.
+- **All nine cases are cleaned up,** 27 of 27 runs, and so are the four test
+  cases, 12 of 12.
+- **One silent error was why the host had not noticed.** Ending the shell
+  resets the control channel's connection. The read raised
+  `ConnectionResetError` inside a worker whose errors do not end the
+  application, so the worker ended and nothing else did. The quit path was
+  reached only on a clean close.
+- **With the rule switched off again the faults are back.** With
+  `HANDOFF_LIFETIME=0` and the same shell, the host was still running 8 s
+  after the shell in 2 of 2 runs, with the alternate screen up and the
+  console input mode left at `0x0098` (hidden) and `0x0208` (Textual on
+  screen) (`hand-pty-life0-*`).
+- **Either watch notices.** With both on, the channel noticed first in 16
+  of 21 runs and the process wait in 5. With the channel watch off
+  (`kill-shell-process-watch`), the process wait noticed 3 of 3 times. The
+  channel alone was not run: it is what a shell that passes no process id
+  leaves, as the stand-in does.
+- **A slow shutdown no longer holds the terminal.** With a 3 s sleep on the
+  UI thread after the repair (`kill-shell-slow-exit-*`), the terminal was
+  back 0.4 to 0.5 ms (hidden) and 31 to 47 ms (on screen) after the host
+  noticed, and the host went on to stop by itself 3.04 to 3.12 s after the
+  shell. Half a second after the repair
+  the switches written so far left the normal screen with mouse reports and
+  bracketed paste off and the cursor shown, and 0 to 78 characters
+  reached the terminal from then to the stop, where the host writes its mode
+  reset once more, about 70 characters (4 runs; this check
+  was added after the first pass, and the characters were not kept).
+- **A stuck UI thread is ended by the bound.** With a 30 s sleep on the UI
+  thread before anything else (`kill-shell-host-stalled`), the thread ended
+  the host 5.03 s after the shell, 3 of 3 times, with the console
+  modes as before the run. Until then the terminal was not put back: only the
+  bound helps a host that cannot run.
+- **Each timed kill landed inside the switch:** 40.5 to 41.3 ms after
+  the helper saw Ctrl+B read (a switch to the shell took about 115 ms), and
+  2.6 to 3.3 ms after it saw the shell give up the terminal (a
+  switch to Textual took about 20 ms). In all 12 of those runs the switch had
+  not finished.
+- **The full application stops the same way.** `live_turn.py --scenario
+  shellloss` ended the shell while a 400-word reply was streaming (21 words
+  sent with the application on screen, 61 with it hidden), with a waiting
+  process in front of the shell, as a terminal's own shell is in a window.
+  The terminal was back 0.9 to 1.0 ms (hidden) and 36 to 105
+  ms (on screen) after the host noticed, the application had stopped
+  280 to 420 ms after, and the host was gone 408 to 663 ms after
+  the shell (`live-shellloss-5`, `-6`, `-hid-5`, `-hid-6`). The words that
+  had arrived were in the database afterwards (111 and 115 characters of the
+  reply on screen, 275 hidden). The 120 s bound was not reached.
+- **Before the terminal-first order, the full application's terminal came
+  back 300 to 341 ms after the host noticed,** once the application had
+  stopped
+  (`live-shellloss-3`, `-4`, `-hid-3`, `-hid-4`; the minimal child's kill
+  cases in that order are `hand-pty-fix*-kill-*`, three runs each, all put
+  back).
+- **The application reports exit code 0, not the spike's 75.** Its entry
+  point does not pass Textual's return code on.
+- **Closing the console ends a hidden host in the middle of its shutdown.**
+  In the first tries the shell was the pseudo-terminal's first process, so
+  ending it closed the console. Windows then ended the hidden host 246 and
+  247 ms after the shell with exit code `0xC000013A`: its log stops after it
+  had asked the application to exit, and nothing later in a shutdown ran
+  (`live-shellloss-hid-2`). With the application on screen the host finished
+  its own exit (451 and 470 ms, `live-shellloss-2`). A window being closed
+  was not looked at beyond this.
+- **Nothing earlier changed.** With the final host, 40 late-key cycles and
+  20 handoff cycles with the ratatui shell and 20 with the unchanged
+  stand-in gave the same results as before: 420 late keys complete and in
+  order at the shell with none on the Textual UI, a switch to Textual at
+  18.5 ms and to the shell at 121.2 ms at the median with no key lost (24.2
+  and 113.6 ms with the stand-in), and both programs exiting with code 0
+  and the console modes restored (`tf-late-rs-1`, `tf-main-rs-1`,
+  `tf-rs-quitleg`, `tf-main-stub-1`; on the build before the terminal-first
+  order, `fix-late-rs-*`, `fix-main-rs-*`, `fix-rs-quit*` and
+  `fix-*-stub-1`).
 
 ### Limits
 
-- A pseudo-terminal, two runs a case, the minimal Textual child, Windows.
+- A pseudo-terminal, three runs a case, Windows. What a window looks like
+  afterwards is for [HAND_CHECKS.md](HAND_CHECKS.md), part 6.
 - A process ended without warning. A Python error that unwinds was not run;
-  Textual puts the terminal back itself on that path.
-- What a window looks like afterwards is for [HAND_CHECKS.md](HAND_CHECKS.md),
-  part 6.
-- These runs were made before `hand_check.py` was changed to undo an
-  inherited "ignore Ctrl+C" (next section). No Ctrl+C is typed in them.
+  Textual puts the terminal back itself on that path. A closed window (but
+  see above), a logoff and Ctrl+Break were not run.
+- If both processes are ended together, nobody is left to put the terminal
+  back.
+- In a window the prompt's owner takes the console back as soon as the shell
+  is gone, before the host has reacted. Its prompt can be printed onto the
+  alternate screen that the host leaves a moment later, so the prompt may be
+  missing until Enter is pressed. And when the shell is ended before it took
+  the terminal (K7), the host's "leave the alternate screen" is one too
+  many, which can move the cursor back to where it was saved. Both are from
+  reasoning, not from a run.
+- The host leans on Textual's driver internals for the early repair
+  (`suspend_application_mode`, `_restore_console`), as the hide does.
+- The Python stand-in shell (`shell_stub.py`) has none of this. It puts the
+  terminal back only if it held it and sets no `HANDOFF_SHELL_PID`. Ending
+  it was not run.
 
 ## Ctrl+C at a switch
 
-Found while trying the by-hand helper. Between the two programs the console
-is in its start mode: the side that gives up the terminal puts the console
-modes back, and the other side sets its own a few milliseconds later. In the
-start mode Windows does not deliver Ctrl+C as a key. It sends a signal to
-every program on the console, and a program with no handler for it ends.
+Found while trying the by-hand helper, and fixed in the ratatui shell on
+2026-12-12. Between the two programs nobody reads input. The side that gave
+up the terminal used to put the console's start mode back, and the other side
+set its own a few milliseconds later. In the start mode Windows does not
+deliver Ctrl+C as a key. It sends a signal to every program on the console,
+and a program with no handler for it ends.
 
 `hand_check_pty.py` wrote a Ctrl+C every 4 ms across a switch, five switches
-a run, on 2026-12-12 (`results/hand-pty-sig*-ctrlc-*.json` and
-`results/hand-pty-ign*-ctrlc-*.json`):
+a run (`results/hand-pty-sig*-ctrlc-*.json` before the fix,
+`hand-pty-fix*-ctrlc-*.json` and `hand-pty-tf1-ctrlc-*.json` with it,
+`hand-pty-between*-ctrlc-*.json` for the control):
 
-| Ctrl+C written | Ctrl+C is a signal, as in a window | Every program told to ignore the signal |
-| --- | --- | --- |
-| behind Ctrl+B, toward the shell | The shell ended at the first switch, 3 of 3 runs (exit code `0xC000013A`); the host exited with it | 10 of 10 switches survived (2 runs); 4 and 5 of 200 Ctrl+C reached neither program |
-| behind `l`, toward Textual | 15 of 15 switches survived (3 runs); all 100 Ctrl+C reached Textual in each | 10 of 10 survived (2 runs); all 100 reached Textual in each |
+| Ctrl+C written | Before | Handlers only (control) | Fixed |
+| --- | --- | --- | --- |
+| behind Ctrl+B, toward the shell | The shell ended at the first switch, 3 of 3 runs (exit code `0xC000013A`); the host exited with it | 10 of 10 switches survived (2 runs); 7 of 200 Ctrl+C in each run arrived as a signal at both programs and reached neither as a key | 20 of 20 switches survived (4 runs); the shell read 800 of 800 as keys; no signal at either program |
+| behind `l`, toward Textual | 15 of 15 switches survived (3 runs); all 100 reached Textual in each | 10 of 10 survived (2 runs); 100 of 100 at Textual; no signal | 20 of 20 survived (4 runs); 400 of 400 at Textual; no signal |
+| once, 0.15 s after the shell started, before the host's first report | not run | not run | The run ended, 4 of 4: shell exit code 130, console modes as before, nothing left running |
 
-- **Toward the shell there is a window of a few milliseconds in which a
-  Ctrl+C ends both programs.** It runs from the host putting the input mode
-  back, once Textual's reader has stopped, to the shell setting its own. The
-  host's report took 1 to 4 ms to reach the shell in these runs
-  (`channel_ms`).
-- **Every earlier run in this README had Ctrl+C ignored, and none typed
-  one.** The tool that starts the pseudo-terminal harness passes "ignore
-  Ctrl+C" down to every program it starts. With that left in place nothing
-  ended and no signal arrived; with it undone the signals arrived (6 to 12
-  at the waiting wrapper in the three runs).
-- **Ignoring the signal keeps both programs alive and loses the key:** about
-  one Ctrl+C per flooded switch reached neither program.
-- **Toward Textual no Ctrl+C was lost or became a signal** in 25 flooded
-  switches. If there is a window there, these runs did not hit it.
-- **How often a person hits the window is not measured.** One Ctrl+C from a
-  hand has to land in a few milliseconds; the runs wrote one every 4 ms.
-- **Not built:** a fix. Two candidates, neither tried: the shell tells
-  Windows that it and its children ignore the signal (both UIs read Ctrl+C
-  as a key while they hold the terminal), or neither program puts the
-  console's start mode back between them.
-- **Seen beside it, not looked into:** in each run that wrote 20 Ctrl+C at
-  Textual in 80 ms, the minimal app's event loop then stalled for 1.5 to
-  1.8 s (5 of 5 runs, signal ignored or not). Whether that is the 20 Ctrl+C
-  or the switch before them is not known.
+### How it is built
+
+- **Processed input stays off between the programs.** When the shell gives
+  up the terminal it sets the start mode without `ENABLE_PROCESSED_INPUT`
+  (`0x01f6` here) in place of crossterm's `disable_raw_mode`, which turns
+  that flag back on. Textual saves the mode it finds and restores it when it
+  suspends, so the host needed no change: from the shell's first take of the
+  terminal to its exit the console is never in a mode in which Ctrl+C is a
+  signal. The shell sets the start modes once, at its exit.
+- **Both programs survive a signal that arrives all the same.** The shell
+  installs a console control handler that counts a Ctrl+C and swallows it.
+  The host sets a `SIGINT` handler that counts and ignores it, from `run()`
+  on. Each logs a `ctrl_c_signal` record, and `hand_check.py` prints it as
+  trouble.
+- **Handlers, not the inherited ignore flag.** Windows can mark a process so
+  that it and every program it starts ignore Ctrl+C. That would reach the
+  tools and servers the host starts, and it would leave no way out during
+  boot. It is also what hid this fault from every earlier run here (below).
+- **Before the host's first report a Ctrl+C ends the session.** Nothing is
+  on screen then and no key is read, so the console is still in its start
+  mode and the signal is the only way out. The shell ends the host, puts the
+  terminal back and exits with code 130.
+- **`HANDOFF_PROCESSED_BETWEEN=1`** makes the shell put the start mode back
+  between the programs, as before. It is the control in the table.
+
+### What the runs show
+
+- **Toward the shell there was a window of a few milliseconds in which a
+  Ctrl+C ended both programs.** It ran from the host putting the input mode
+  back, once Textual's reader had stopped, to the shell setting its own. The
+  host's report took 1 to 4 ms to reach the shell (`channel_ms`). With
+  processed input kept off, no Ctrl+C became a signal in 40 flooded
+  switches, and none was lost.
+- **Handlers alone keep both programs alive and lose the key.** In the
+  control, 7 of 200 Ctrl+C in each run arrived as a signal at the shell, the
+  host and the waiting wrapper, two of them within one switch more than
+  once. Nothing ended, and those 7 reached neither program as a key.
+- **Every run in this README before 2026-12-12 had Ctrl+C ignored, and none
+  typed one.** The tool that starts the pseudo-terminal harness passes
+  "ignore Ctrl+C" down to every program it starts. `hand_check.py` undoes
+  that for its run. With it left in place nothing ended and no signal
+  arrived.
+- **The stalls seen beside these runs are Textual's, not the handoff's.**
+  In every run that wrote 20 Ctrl+C at Textual per switch, the minimal app's
+  timers stopped for 1.5 to 1.8 s at a time (11 of 11 runs, before the fix
+  and with it), and one switch to Textual in the run traced was reported
+  1.9 s late. With `x` written in place of Ctrl+C there was no stall (2 of
+  2 runs, `hand-pty-keyx*`). Reading Textual 8.2.8 gives the cause: a
+  Ctrl+C with nothing selected falls through to the application's "Do you
+  want to quit?" notice, each notice holds a 5 s timer, and on Windows every
+  waiting Textual timer holds one thread of asyncio's default pool (24
+  threads on this 20-core machine). The second flood's notices left no
+  thread for any other timer. In the run traced, the late switch completed
+  5.0 s after the first flood, when its notices ran out. No run without the
+  notice was made to confirm it.
+- **How often a hand hit the old window is not measured.** One Ctrl+C from a
+  hand had to land in a few milliseconds; the runs wrote one every 4 ms.
+
+### Limits
+
+- A pseudo-terminal, Windows, the minimal Textual child. A keyboard in a
+  window is for [HAND_CHECKS.md](HAND_CHECKS.md), step 2.6.
+- **The application has its own `SIGINT` rule, and the spike's host
+  replaces it.** The application answers the first `SIGINT` with a graceful
+  exit and a second with an immediate hard exit (`Utils/app_shutdown.py`).
+  The spike's handler is set later, in `run()`, so in `child_full.py` it
+  wins and a signal is counted and ignored. Which the product does under
+  the shell is open in ADR-385. The full application was not run with a
+  Ctrl+C at a switch.
+- Ctrl+Break and closing the window are left to Windows and were not run.
+- While the session runs, a program the host starts on the same console also
+  gets no Ctrl+C signal, because the console's mode is shared. Whether any
+  tool or server the application starts relies on one was not looked at.
+- The Python stand-in shell is unchanged: it still puts the start mode back
+  between the programs and has no handler.
+- Linux has its own form of the question (the terminal's `ISIG` flag). It is
+  part of the Linux check.
 
 ## Not tested
 
@@ -945,19 +1139,20 @@ a run, on 2026-12-12 (`results/hand-pty-sig*-ctrlc-*.json` and
   mouse routing.
 - A hand-driven terminal window, so nothing here speaks to flicker. The
   steps are written ([HAND_CHECKS.md](HAND_CHECKS.md)) and not run.
-- Ending either process in a real window, and a fix for what the
-  pseudo-terminal showed ([above](#ending-either-process)).
-- Ctrl+C at a switch from a keyboard, and a fix
+- Ending either process in a real window; a closed window, a logoff and
+  Ctrl+Break; ending the Python stand-in shell
+  ([above](#ending-either-process)).
+- Ctrl+C at a switch from a keyboard, and in the full application
   ([above](#ctrlc-at-a-switch)).
 
 ## Files
 
 | File | Role |
 | --- | --- |
-| `shell-rs/` | The ratatui shell (binary `shell-rs`). Spawns the child on the same console; loopback control channel with a per-launch token. Handles forwarded late keys before it reads the console. Windows only. |
+| `shell-rs/` | The ratatui shell (binary `shell-rs`). Spawns the child on the same console; loopback control channel with a per-launch token. Handles forwarded late keys before it reads the console. Ends the session and puts the terminal back when the host ends, and keeps Ctrl+C a key between the two programs. Windows only. |
 | `shell-rs/src/console.rs` | A small ratatui Console view (binary `console`). Owns the terminal, starts `child_host.py` and draws what it streams. |
-| `shell_stub.py` | Python stand-in for the shell, written before Rust was installed. Same protocol and log format. |
-| `handoff_child.py` | The Textual side: suspend, hold, resume, guards, late-key capture, the read of the console's buffer at each switch, counters. A mixin. |
+| `shell_stub.py` | Python stand-in for the shell, written before Rust was installed. Same protocol and log format. It has neither the lifetime rule nor the Ctrl+C fix. |
+| `handoff_child.py` | The Textual side: suspend, hold, resume, guards, late-key capture, the read of the console's buffer at each switch, the watch on the shell and the stop when it is gone, counters. A mixin. |
 | `child_min.py` | Minimal Textual app using the mixin. |
 | `child_late.py` | `child_min.py` with a focused input field, so that a key reaching the Textual UI shows in the field. |
 | `child_prod.py` | Production `TextualAppGuards`, full app CSS and `LogsScreen` in a private profile, isolated as `qa/windows-terminal-resize-2026-10-28/native_probe.py` is. |
@@ -970,12 +1165,12 @@ a run, on 2026-12-12 (`results/hand-pty-sig*-ctrlc-*.json` and
 | `profile_window.py` | CPU per thread for a stretch of a run, and py-spy for the stacks. Used by `live_turn.py` and `floor_turn.py`. |
 | `stack_summary.py` | Turns a profiled run into CPU-seconds per kind of work. Wrote `results/profile-*.json`. |
 | `stub_provider.py` | Loopback stand-in for a llama.cpp server: a paced streamed reply, or one tool call. Logs every request. `--chunked` streams with chunked transfer encoding; the runs before the trace did not use it. |
-| `live_turn.py` | Drives `child_full.py` through a streamed turn, an approval or a late Enter, on top of `harness_conpty.py`. |
+| `live_turn.py` | Drives `child_full.py` through a streamed turn, an approval, a late Enter or the loss of the shell, on top of `harness_conpty.py`. |
 | `collect_live.py` | Copies a live run's summary into `results/` without local paths. |
 | `harness_conpty.py` | Drives everything under a Windows pseudo-terminal and measures. |
 | `HAND_CHECKS.md` | Steps for checking the handoff by hand in a real terminal window. Not run yet. |
 | `hand_check.py` | Helper for those steps. Starts a run with the key logs on, prints which program read each key, ends one process at once or timed into a switch, and prints the console modes. Standard library only. |
-| `hand_check_pty.py` | Tries `hand_check.py`, the nine kill cases and Ctrl+C at a switch under the pseudo-terminal. Wrote `results/hand-pty-*.json`. |
+| `hand_check_pty.py` | Tries `hand_check.py`, the kill cases, and Ctrl+C at a switch and at boot, under the pseudo-terminal. Wrote `results/hand-pty-*.json`. |
 | `summarize.py` | Prints one result file compactly. |
 | `results/*.json` | One summary per run; the full-application runs are `live-*.json`. Local paths are replaced. Raw per-run logs and screens were not kept. |
 
@@ -1037,6 +1232,10 @@ C:\path\to\hvenv\Scripts\python.exe qa\ratatui-terminal-handoff-2026-12-11\live_
 - Add `--set console:exchange_capture=false` for the capture-off run.
 - The late Enter: `--scenario lateenter --late forward` (or `deliver`)
   `--env HANDOFF_KEYLOG=1 --provider-chunked`.
+- The shell ended in the middle of a reply: `--scenario shellloss`, with
+  `--hide-first` for a hidden application. A waiting process is put in front
+  of the shell, as a terminal's own shell is in a window; with
+  `--no-root-wrapper` ending the shell closes the console.
 - Add `--env HANDOFF_PAUSE_POLL=1` to pause the Console poll while the app is
   hidden, and `--no-return` to quit from the shell without showing the app
   again.
@@ -1064,7 +1263,9 @@ C:\path\to\hvenv\Scripts\python.exe qa\ratatui-terminal-handoff-2026-12-11\clien
 
 The kill cases and Ctrl+C at a switch, under the pseudo-terminal (case names
 are in `hand_check_pty.py`; add `--env HAND_CHECK_KEEP_CTRL_C_IGNORED=1` for
-the runs with the signal ignored):
+the runs with the signal ignored, `--env HANDOFF_PROCESSED_BETWEEN=1` for the
+Ctrl+C control, `--env HANDOFF_LIFETIME=0` for the host that does not end with
+the shell, and `--flood-key x` to flood with another key):
 
 ```powershell
 C:\path\to\hvenv\Scripts\python.exe qa\ratatui-terminal-handoff-2026-12-11\hand_check_pty.py --python .venv\Scripts\python.exe --shell-exe qa\ratatui-terminal-handoff-2026-12-11\shell-rs\target\release\shell-rs.exe --runs C:\path\to\runs --out C:\path\to\summaries --prefix 1 kill-host-textual-shown ctrlc-behind-ctrlb

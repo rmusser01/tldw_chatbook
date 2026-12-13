@@ -128,6 +128,20 @@ def created_ns(pid: int) -> int | None:
         KERNEL32.CloseHandle(wintypes.HANDLE(handle))
 
 
+def watch_handle(pid: int) -> int | None:
+    """A handle that can be waited on for the process's end, or None."""
+    KERNEL32.OpenProcess.restype = wintypes.HANDLE
+    return KERNEL32.OpenProcess(0x00100000, False, pid) or None
+
+
+def ended_within(handle: int | None, seconds: float) -> bool:
+    """Wait for a process to end, at most this long. Without a handle: it is gone."""
+    if handle is None:
+        return True
+    KERNEL32.WaitForSingleObject.restype = wintypes.DWORD
+    return KERNEL32.WaitForSingleObject(wintypes.HANDLE(handle), int(seconds * 1000)) == 0
+
+
 def terminate(pid: int) -> bool:
     """End a process the way Task Manager's "End task" does: no warning to it."""
     KERNEL32.OpenProcess.restype = wintypes.HANDLE
@@ -210,6 +224,15 @@ class Story:
         self.mouse_printed = {"shell": 0, "host": 0}
         self.wrapper_end: dict | None = None
         self.wrapper_start: dict | None = None
+        # Lifetimes and Ctrl+C (ADR-385 rules 2 and 3)
+        self.signals = {"shell": 0, "host": 0}
+        self.ended_at_boot = ""
+        self.shell_lost: dict | None = None
+        self.host_stopped: dict | None = None
+        self.terminal_first: dict | None = None
+        self.host_code: object = None
+        self.restored_from: object = None
+        self.killed: dict | None = None
 
     def line(self, record: dict, who: str, text: str) -> None:
         stamp = record.get("t", 0)
@@ -229,8 +252,12 @@ class Story:
         elif kind == "wrapper_end":
             self.wrapper_end = record
         elif kind == "killed":
+            self.killed = record
             self.line(record, "KILL", f"{record.get('target')} pid {record.get('pid')} ended "
                       f"({record.get('when')}; {record.get('detail')})")
+            for role, gone_ms in (record.get("others_gone_ms") or {}).items():
+                self.line(record, "KILL", f"   {role} gone {gone_ms:.0f} ms later"
+                          if gone_ms is not None else f"   {role} STILL RUNNING")
 
     # -- the shell's log
     def _shell(self, record: dict, kind: str | None) -> None:
@@ -261,9 +288,21 @@ class Story:
             self.line(record, "SWITCH", text + self._slow(total))
         elif kind == "released_terminal":
             if record.get("reason") == "to_legacy":
-                self.line(record, "shell", "gave up the terminal (l)")
+                left = record.get("left_in")
+                processed = ("" if left is None else
+                             "; Ctrl+C is a SIGNAL until Textual reads" if left & 0x1 else
+                             "; Ctrl+C stays a key")
+                self.line(record, "shell", "gave up the terminal (l)" + processed)
             else:
-                self.line(record, "shell", "put the terminal back (exit)")
+                self.line(record, "shell", "left its own screen (exit)")
+        elif kind == "ctrl_c_signal":
+            self.signals["shell"] += int(record.get("count") or 1)
+            self._trouble(record, "shell", f"Ctrl+C arrived as a SIGNAL, not a key "
+                          f"({record.get('count')}, shell state {record.get('state')}); ignored")
+        elif kind == "ended_at_boot":
+            self.ended_at_boot = str(record.get("why") or "")
+            self.line(record, "shell", f"ended the session before the host's first report "
+                      f"({record.get('why')})")
         elif kind == "handoff_to_legacy":
             total = float(record.get("total_ms") or 0.0)
             self.to_textual_ms.append(total)
@@ -300,9 +339,12 @@ class Story:
         elif kind == "exit":
             self.end_modes = record.get("modes")
             self.shell_code = record.get("code")
+            self.host_code = record.get("host_code")
+            self.restored_from = record.get("restored_from")
             same = "same as at the start" if self.end_modes == self.start_modes else \
                 "DIFFERENT from the start"
-            self.line(record, "shell", f"exit code {record.get('code')}; console modes "
+            self.line(record, "shell", f"put the terminal back; exit code {record.get('code')} "
+                      f"(the host's: {record.get('host_code')}); console modes "
                       f"{mode_text(self.end_modes)}: {same}")
         elif kind == "stats":
             previous, self.shell_stats = self.shell_stats, record
@@ -341,7 +383,33 @@ class Story:
             hidden = "hidden" if record.get("suspended") else "on screen"
             self.line(record, "host", f"asked to quit while {hidden}")
         elif kind == "exit":
-            self.line(record, "host", "left its run loop (a normal exit)")
+            self.line(record, "host", "left its run loop")
+        elif kind == "shell_lost":
+            self.shell_lost = record
+            hidden = "hidden" if record.get("suspended") else "on screen"
+            self.line(record, "host", f"THE SHELL IS GONE ({record.get('how')}); Textual was "
+                      f"{hidden}; stopping")
+        elif kind == "terminal_put_back_first":
+            self.terminal_first = record
+            done = "put the terminal back" if record.get("restored") else \
+                "COULD NOT put the terminal back"
+            self.line(record, "host", f"{done} {record.get('ms')} ms after noticing, before "
+                      "its shutdown")
+        elif kind == "stopped_after_shell_loss":
+            self.host_stopped = record
+            put_back = "put the terminal back" if record.get("terminal_restored") else \
+                "COULD NOT put the terminal back"
+            self.line(record, "host", f"stopped {record.get('stop_ms')} ms after it noticed; "
+                      f"{put_back}; console modes {mode_text(record.get('modes'))}")
+        elif kind == "shell_lost_forced_exit":
+            self._trouble(record, "host", f"did not stop within {record.get('after_s')} s of the "
+                          "shell's end and was ended from a thread")
+        elif kind == "ctrl_c_signal":
+            self.signals["host"] += 1
+            self._trouble(record, "host", "Ctrl+C arrived as a SIGNAL, not a key; ignored")
+        elif kind in ("terminal_restore_failed", "shell_watch_failed"):
+            self._trouble(record, "host", f"{kind.replace('_', ' ')}: "
+                          f"{record.get('error') or record.get('state')}")
         elif kind == "loop_stalled":
             self._trouble(record, "host", f"event loop stalled for {record.get('stalled_s')} s")
         elif kind in ("drain_failed", "held_keys_failed", "suspend_not_supported"):
@@ -419,7 +487,8 @@ class Story:
             f"{keys['drained']} from the console's buffer, {keys['held']} held Escape",
             f"  must be 0:  dropped by the shell {self.dropped};  late after the report "
             f"{self.stragglers};  wait timed out {self.marker_timeouts};  "
-            f"Textual's field or focus changed after Ctrl+B {len(self.hidden_changes)}",
+            f"Textual's field or focus changed after Ctrl+B {len(self.hidden_changes)};  "
+            f"Ctrl+C as a signal {self.signals['shell']} (shell) {self.signals['host']} (host)",
         ]
         lines += [f"      {text}" for text in self.hidden_changes]
         shell_mouse = int(self.shell_stats.get("mouse") or 0)
@@ -443,11 +512,33 @@ class Story:
                          f"after {mode_text(after)}: {same}")
             signals = self.wrapper_end.get("ctrl_c_signals", 0)
             if signals:
-                lines.append(f"  Ctrl+C arrived as a signal {signals} time(s): the console was in "
-                             "its start mode when it was typed")
+                lines.append(f"  Ctrl+C arrived as a signal {signals} time(s) at this helper: the "
+                             "console was in its start mode when it was typed")
             left = self.wrapper_end.get("left_running") or []
             lines.append("  still running after the shell ended: "
                          + (", ".join(left) if left else "nothing"))
+        if self.shell_lost:
+            stopped = self.host_stopped
+            first = self.terminal_first
+            lines.append("  the shell was lost:     the host noticed ("
+                         f"{self.shell_lost.get('how')})"
+                         + (f", put the terminal back {first.get('ms')} ms later"
+                            if first and first.get("restored") else "")
+                         + " and "
+                         + (f"stopped {stopped.get('stop_ms')} ms after noticing; terminal put "
+                            f"back: {'yes' if stopped.get('terminal_restored') else 'NO'}"
+                            if stopped else "DID NOT LOG ITS STOP"))
+        elif self.killed and self.killed.get("target") == "shell":
+            lines.append("  the shell was lost:     THE HOST DID NOT NOTICE")
+        if self.ended_at_boot.startswith("ctrl_c"):
+            lines.append("  Ctrl+C before the first screen ended the run, as it should; the "
+                         "shell put the terminal back")
+        elif self.ended_at_boot:
+            lines.append(f"  the shell ended the run before the host's first report "
+                         f"({self.ended_at_boot}); it put the terminal back")
+        elif self.host_code not in (None, 0):
+            lines.append(f"  the host ended with exit code {self.host_code} while the shell's "
+                         f"state was {self.restored_from}; the shell put the terminal back")
         for text in self.trouble:
             lines.append(f"  TROUBLE: {text}")
         return lines
@@ -631,25 +722,33 @@ def cmd_kill(args: argparse.Namespace) -> int:
             time.sleep(0.0005)
         # Had the switch already been logged as finished? Read just before the end.
         finished = any(record.get("kind") == done_kind for record in shell_log.read())
+    watched = {role: watch_handle(number) for role, number in tree.items() if number != pid}
     ended = terminate(pid)
+    t_ended = time.perf_counter()
     if not ended:
         print(f"could not end pid {pid} (already gone?)")
         return 1
+    # How long each other process of the run lived on (the host's own bound
+    # for stopping after the shell's end is 5 s).
+    others_gone_ms: dict[str, float | None] = {}
+    for role, handle in watched.items():
+        left = max(0.0, 8.0 - (time.perf_counter() - t_ended))
+        gone = ended_within(handle, left)
+        others_gone_ms[role] = round((time.perf_counter() - t_ended) * 1000.0, 1) if gone else None
+        if handle is not None:
+            KERNEL32.CloseHandle(wintypes.HANDLE(handle))
     detail = "at once"
     if seen is not None:
-        detail = (f"{(time.perf_counter() - seen) * 1000.0:.1f} ms after this helper saw the "
-                  "switch begin")
+        detail = f"{(t_ended - seen) * 1000.0:.1f} ms after this helper saw the switch begin"
         detail += ("; THE SWITCH HAD ALREADY FINISHED, so this was not mid-switch"
                    if finished else "; the switch had not finished")
-    time.sleep(1.5)
     note(run, kind="killed", target=args.target, pid=pid, when=args.when, detail=detail,
-         mid_switch=None if seen is None else not finished)
+         mid_switch=None if seen is None else not finished, others_gone_ms=others_gone_ms)
     print(f"ended {args.target} pid {pid} {detail}")
-    time.sleep(1.5)
-    table = processes()
-    for role, number in tree.items():
-        alive = number in table and table[number][1].lower() in ("python.exe", "shell-rs.exe")
-        print(f"  3 s later: {role} pid {number} is {'STILL RUNNING' if alive else 'gone'}")
+    for role, gone_ms in others_gone_ms.items():
+        print(f"  {role} pid {tree[role]}: "
+              + (f"gone {gone_ms:.0f} ms later" if gone_ms is not None
+                 else "STILL RUNNING 8 s later"))
     print("Now look at the first window and answer the questions under 'After a kill'.")
     return 0
 

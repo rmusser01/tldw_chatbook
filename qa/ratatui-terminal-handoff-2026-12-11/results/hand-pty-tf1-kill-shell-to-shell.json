@@ -1,0 +1,76 @@
+{
+ "case": "kill-shell-to-shell",
+ "label": "hand-pty-tf1-kill-shell-to-shell",
+ "made_by": "hand_check_pty.py",
+ "date": "2026-12-12",
+ "kill_helper_said": [
+  "ended shell 40.7 ms after this helper saw the switch begin; the switch had not finished",
+  "  host: gone 110 ms later",
+  "  launcher: gone 111 ms later"
+ ],
+ "wrapper_ended": true,
+ "shell_exit_code": 1,
+ "console_modes_before": [
+  503,
+  7
+ ],
+ "console_modes_after": [
+  503,
+  7
+ ],
+ "console_modes_same": true,
+ "terminal_modes_last_switched": {
+  "focus_reports": true,
+  "alternate_screen": false,
+  "mouse_1000": false,
+  "mouse_1003": false,
+  "mouse_1015": false,
+  "mouse_1006": false,
+  "cursor_shown": true,
+  "bracketed_paste": false
+ },
+ "left_running_8s_after_shell_ended": [],
+ "ctrl_c_signals_at_wrapper": 0,
+ "shell_log_end": [
+  "took_terminal",
+  "handoff_to_shell",
+  "released_terminal",
+  "handoff_to_legacy"
+ ],
+ "host_log_end": [
+  "stopped_after_shell_loss",
+  "exit",
+  "interpreter_exit"
+ ],
+ "kill": {
+  "target": "shell",
+  "when": "to-shell",
+  "detail": "40.7 ms after this helper saw the switch begin; the switch had not finished",
+  "mid_switch": true,
+  "others_gone_ms": {
+   "host": 109.7,
+   "launcher": 110.8
+  }
+ },
+ "shell_reported": null,
+ "host_on_shell_loss": {
+  "noticed_by": "process",
+  "textual_was_hidden": true,
+  "terminal_back_first_ms": 0.4,
+  "console_modes_then": [
+   503,
+   7
+  ],
+  "stop_ms": 5.5,
+  "terminal_restored": true,
+  "ended_by_the_bound": false
+ },
+ "ctrl_c": {
+  "signals_at_shell": 0,
+  "signals_at_host": 0,
+  "keys_at_shell": 0,
+  "keys_at_textual": 0,
+  "between_in": 502,
+  "host_last_field": ""
+ }
+}

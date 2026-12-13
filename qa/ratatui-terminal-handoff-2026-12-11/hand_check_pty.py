@@ -38,9 +38,24 @@ CASES = {
     "kill-shell-to-shell": ("shell", "to-shell", "textual"),
     "kill-shell-to-textual": ("shell", "to-textual", "shell"),
     "kill-launcher-textual-shown": ("launcher", "now", "textual"),
+    # The two halves of the host's "end with the shell", each on its own:
+    # a shutdown that hangs (only the bound ends the host), and the watch on
+    # the shell's process with the control channel's end not acted on.
+    "kill-shell-host-stalled": ("shell", "now", "textual"),
+    "kill-shell-process-watch": ("shell", "now", "shell"),
+    # A shutdown that takes 3 s: the terminal must be back long before it ends.
+    "kill-shell-slow-exit-textual": ("shell", "now", "textual"),
+    "kill-shell-slow-exit-hidden": ("shell", "now", "shell"),
     "ctrlc-behind-ctrlb": (None, None, None),
     "ctrlc-behind-l": (None, None, None),
+    "ctrlc-at-boot": (None, None, None),
     "basic": (None, None, None),
+}
+CASE_ENV = {
+    "kill-shell-host-stalled": {"HANDOFF_TEST_STALL_S": "30"},
+    "kill-shell-process-watch": {"HANDOFF_TEST_NO_CHANNEL_WATCH": "1"},
+    "kill-shell-slow-exit-textual": {"HANDOFF_TEST_SLOW_EXIT_S": "3"},
+    "kill-shell-slow-exit-hidden": {"HANDOFF_TEST_SLOW_EXIT_S": "3"},
 }
 # DEC private modes: alternate screen, mouse reporting (4), bracketed paste,
 # focus reports, cursor shown.
@@ -69,7 +84,7 @@ def alive(pid: int) -> bool:
 
 
 class Session:
-    def __init__(self, args: argparse.Namespace, name: str) -> None:
+    def __init__(self, args: argparse.Namespace, name: str, case: str) -> None:
         self.args, self.name = args, name
         self.run = Path(args.runs) / name
         self.env = dict(os.environ)
@@ -79,12 +94,14 @@ class Session:
         for item in args.env or []:
             key, _, value = item.partition("=")
             self.env[key] = value
+        self.env.update(CASE_ENV.get(case, {}))
         self.helper = [args.python, "-u", str(SPIKE / "hand_check.py")]
         argv = [*self.helper, "run", name, "--shell-exe", args.shell_exe]
         self.screen = pyte.Screen(120, 40)
         self.stream = pyte.Stream(self.screen)
         self.lock = threading.Lock()
         self.raw: list[str] = []
+        self.raw_t: list[int] = []
         self.pending: list[str] = []
         self.proc = PtyProcess.spawn(argv, dimensions=(40, 120), env=self.env, cwd=str(SPIKE))
         threading.Thread(target=self._reader, daemon=True).start()
@@ -100,6 +117,7 @@ class Session:
                 continue
             with self.lock:
                 self.raw.append(data)
+                self.raw_t.append(time.time_ns())
                 self.pending.append(data)
 
     def text(self) -> str:
@@ -171,6 +189,7 @@ class Session:
         time.sleep(0.3)
         with self.lock:
             raw = "".join(self.raw)
+            chunks = list(zip(self.raw, self.raw_t))
         last: dict[str, bool] = {}
         for number, flag in MODE_SWITCH.findall(raw):
             last[TERMINAL_MODES[number]] = flag == "h"
@@ -196,7 +215,54 @@ class Session:
         }
         if "killed" in notes:
             result["kill"] = {key: notes["killed"].get(key)
-                              for key in ("target", "when", "detail", "mid_switch")}
+                              for key in ("target", "when", "detail", "mid_switch",
+                                          "others_gone_ms")}
+        # Lifetimes and Ctrl+C, from the two programs' own logs.
+        shell_log, host_log = load(self.run / "shell.jsonl"), load(self.run / "child.jsonl")
+        by_kind = {r.get("kind"): r for r in shell_log}
+        host_by_kind = {r.get("kind"): r for r in host_log}
+        shell_exit = by_kind.get("exit", {})
+        result["shell_reported"] = {key: shell_exit.get(key)
+                                    for key in ("code", "host_code", "restored_from")} \
+            if shell_exit else None
+        lost, stopped = host_by_kind.get("shell_lost"), host_by_kind.get("stopped_after_shell_loss")
+        first = host_by_kind.get("terminal_put_back_first")
+        result["host_on_shell_loss"] = None if not lost else {
+            "noticed_by": lost.get("how"), "textual_was_hidden": lost.get("suspended"),
+            "terminal_back_first_ms": (first or {}).get("ms"),
+            "console_modes_then": (first or {}).get("modes"),
+            "stop_ms": (stopped or {}).get("stop_ms"),
+            "terminal_restored": (stopped or {}).get("terminal_restored"),
+            "ended_by_the_bound": "shell_lost_forced_exit" in host_by_kind}
+        if lost and first:
+            # What the programs had switched half a second after the host put
+            # the terminal back, long before a slow shutdown ends, and how much
+            # reached the terminal from then until the host had stopped.
+            cut = int(first.get("t") or 0) + 500_000_000
+            end_t = int((stopped or {}).get("t") or 0)
+            then: dict[str, bool] = {}
+            for number, flag in MODE_SWITCH.findall("".join(c for c, t in chunks if t <= cut)):
+                then[TERMINAL_MODES[number]] = flag == "h"
+            result["host_on_shell_loss"]["terminal_modes_half_a_second_after"] = then
+            result["host_on_shell_loss"]["characters_to_the_terminal_from_then_to_the_stop"] = (
+                sum(len(c) for c, t in chunks if cut < t <= end_t) if end_t > cut else None)
+        host_stats = [r for r in host_log if r.get("kind") == "stats"]
+        flood = "ctrl+c" if self.args.flood_key == "\x03" else self.args.flood_key
+        ctrl_c_shell = sum(1 for r in shell_log if r.get("kind") == "key"
+                           and r.get("key") == flood)
+        ctrl_c_textual = sum(1 for r in host_log if r.get("kind") == "key"
+                             and r.get("key") == flood and r.get("where") in ("ui", "returned"))
+        result["ctrl_c"] = {
+            # The shell's own total at its exit; its log has one record per
+            # signal only once the host has connected.
+            "signals_at_shell": max(
+                int(shell_exit.get("ctrl_c_signals") or 0),
+                sum(int(r.get("count") or 0) for r in shell_log
+                    if r.get("kind") == "ctrl_c_signal")),
+            "signals_at_host": sum(1 for r in host_log if r.get("kind") == "ctrl_c_signal"),
+            "keys_at_shell": ctrl_c_shell, "keys_at_textual": ctrl_c_textual,
+            "between_in": (by_kind.get("start") or {}).get("between_in"),
+            "host_last_field": (host_stats[-1].get("field") if host_stats else None)}
         # Close the pseudo-terminal: does a host that outlived the shell end with it?
         self.proc.close(force=True)
         if left and hosts and isinstance(hosts[-1], int):
@@ -213,10 +279,16 @@ class Session:
 def run_case(args: argparse.Namespace, case: str) -> dict:
     target, when, showing = CASES[case]
     name = f"{args.prefix}-{case}"
-    session = Session(args, name)
+    session = Session(args, name, case)
     summary: dict[str, object] = {"case": case, "label": name}
     try:
-        session.boot()
+        if case == "ctrlc-at-boot":
+            session.wait(lambda: session.shell("start"), 30, "the shell's start record")
+            time.sleep(0.15)
+            session.send("\x03")
+            summary["ctrl_c_sent"] = 1
+        else:
+            session.boot()
         if case == "basic":
             session.to_textual()
             session.send("abc", 0.03)
@@ -234,6 +306,10 @@ def run_case(args: argparse.Namespace, case: str) -> dict:
             session.to_shell()
             time.sleep(0.5)
             session.send("q")
+        elif case == "ctrlc-at-boot":
+            # Before the host's first report nothing reads keys, the console is
+            # in its start mode, and Ctrl+C is the only way out.
+            pass
         elif case in ("ctrlc-behind-ctrlb", "ctrlc-behind-l"):
             # Ctrl+C written every 4 ms across a switch. Between the two programs
             # the console is in its start mode, where Ctrl+C is a signal.
@@ -247,7 +323,7 @@ def run_case(args: argparse.Namespace, case: str) -> dict:
                         before = len(session.shell("handoff_to_shell"))
                         session.send("\x02")
                         for _ in range(40):
-                            session.send("\x03")
+                            session.send(args.flood_key)
                             sent += 1
                             time.sleep(0.004)
                         session.wait(lambda: len(session.shell("handoff_to_shell")) > before
@@ -255,7 +331,7 @@ def run_case(args: argparse.Namespace, case: str) -> dict:
                     else:
                         session.send("l")
                         for _ in range(20):
-                            session.send("\x03")
+                            session.send(args.flood_key)
                             sent += 1
                             time.sleep(0.004)
                         time.sleep(0.8)
@@ -271,6 +347,9 @@ def run_case(args: argparse.Namespace, case: str) -> dict:
                 summary["stopped_by"] = str(error)[:200]
             summary.update(ctrl_c_sent=sent, switches_survived=rounds, ended_in_switch=ended_in,
                            ctrl_c_ignored=session.env.get("HAND_CHECK_KEEP_CTRL_C_IGNORED") == "1")
+            summary["ctrl_c_sent"] = sent
+            if args.flood_key != "\x03":
+                summary["flood_key"] = args.flood_key
         else:
             if showing == "textual":
                 session.to_textual()
@@ -278,8 +357,14 @@ def run_case(args: argparse.Namespace, case: str) -> dict:
             summary["kill_helper_said"] = [
                 re.sub(r" pid \d+", "", line) for line in
                 session.kill(str(target), str(when), args.delay).splitlines()
-                if line.startswith(("ended", "  3 s later", "could not", "no running"))]
+                if line.startswith(("ended", "  host", "  shell", "  launcher", "could not",
+                                    "no running"))]
         summary.update(session.result())
+        if "ctrl_c_sent" in summary and isinstance(summary.get("ctrl_c"), dict):
+            counts = summary["ctrl_c"]
+            counts["sent"] = summary["ctrl_c_sent"]
+            counts["reached_neither"] = (summary["ctrl_c_sent"] - counts["keys_at_shell"]
+                                         - counts["keys_at_textual"])
         if case == "basic" or case.startswith("ctrlc"):
             totals = subprocess.run([*session.helper, "summary", name, "--short"], env=session.env,
                                     capture_output=True, text=True, encoding="utf-8",
@@ -304,6 +389,9 @@ def main() -> None:
     parser.add_argument("--delay", type=float, default=None, help="ms into a switch for a kill")
     parser.add_argument("--rounds", type=int, default=5, help="ctrlc cases: switches flooded")
     parser.add_argument("--env", action="append", help="NAME=value for hand_check.py")
+    parser.add_argument("--flood-key", default="\x03",
+                        help="ctrlc cases: the key written across the switch (Ctrl+C); "
+                             "another key makes the control run")
     parser.add_argument("cases", nargs="+", choices=sorted(CASES))
     args = parser.parse_args()
     Path(args.out).mkdir(parents=True, exist_ok=True)

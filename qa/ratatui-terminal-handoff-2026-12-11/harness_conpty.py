@@ -64,6 +64,11 @@ class StepFailed(RuntimeError):
     pass
 
 
+# Stays for a while after the shell has ended, as a terminal's own shell does.
+ROOT_WRAPPER = ("import subprocess, sys, time; code = subprocess.call(sys.argv[1:]); "
+                "time.sleep(40); raise SystemExit(code)")
+
+
 class Harness:
     def __init__(self, args: argparse.Namespace) -> None:
         self.args = args
@@ -115,6 +120,12 @@ class Harness:
         else:
             argv = [self.args.python, "-u", str(SPIKE / "shell_stub.py"), str(self.shell_log),
                     "--", *child_cmd]
+        if getattr(self.args, "root_wrapper", False):
+            # A waiting process in front of the shell, as a terminal's own
+            # shell is in a window. Without it the shell is the
+            # pseudo-terminal's first process, and ending it closes the
+            # console under the host.
+            argv = [self.args.python, "-u", "-c", ROOT_WRAPPER, *argv]
         self.results["argv"] = argv
         self.t_spawn = time.time_ns()
         self.proc = PtyProcess.spawn(argv, dimensions=(self.rows, self.cols), env=env,
@@ -237,7 +248,11 @@ class Harness:
         self.child_pid = hello[0].get("pid")
         start = self.shell("start")[0]
         self.results["shell"] = start.get("shell", "python-stub")
+        # between_in: the input mode the ratatui shell leaves between the two
+        # programs (processed input off, so Ctrl+C stays a key). The stand-in
+        # shell puts the start mode back there and logs none.
         self.results["console_modes"] = {"orig_in": start["orig_in"], "orig_out": start["orig_out"],
+                                         "between_in": start.get("between_in"),
                                          "raw_in": start.get("raw_in") or took[0].get("set_in"),
                                          "raw_out": start.get("raw_out") or took[0].get("set_out")}
         self.wait(lambda: "SHELL-STUB" in self.screen_text(), 10, "the shell frame on screen")
@@ -477,7 +492,8 @@ class Harness:
             "legacy_text_chunks_while_shell_owns": leaks_while_shell,
             "shell_text_chunks_while_legacy_owns": leaks_while_legacy,
             "modes_shell_found_on_return": sorted(seen_modes),
-            "modes_found_equal_released": seen_modes == {(modes["orig_in"], modes["orig_out"])},
+            "modes_found_equal_released": seen_modes == {
+                (modes.get("between_in") or modes["orig_in"], modes["orig_out"])},
         }
         self.results["key_routing"] = {
             "typed_to_shell": typed_shell, "typed_to_legacy": typed_child,

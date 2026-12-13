@@ -1,0 +1,102 @@
+{
+  "label": "shellloss-4",
+  "scenario": "shellloss",
+  "guard": "both",
+  "quit_mode": "resume",
+  "child": "full-app",
+  "late": "forward",
+  "provider_chunked": true,
+  "provider_nodelay": false,
+  "boot_to_shell_ms": 21993.4,
+  "hello": {
+    "boot_ms": 20614.2287,
+    "guard": "both",
+    "quit_mode": "resume",
+    "textual": "8.2.8",
+    "driver": "WindowsResizeDriver/WindowsDriver",
+    "app": "HandoffTldwCli",
+    "pid": 55500
+  },
+  "shell": "ratatui",
+  "console_modes": {
+    "orig_in": 503,
+    "orig_out": 7,
+    "between_in": 502,
+    "raw_in": 152,
+    "raw_out": 7
+  },
+  "machine_cpu_percent_at_boot": 23.6,
+  "first_show": {
+    "internal_ms": 45.3677,
+    "resume_ms": 45.3919,
+    "observed_ms": 31.9,
+    "size": [
+      120,
+      40
+    ]
+  },
+  "warmup_send": {
+    "enter_to_request_ms": 1303.1,
+    "stream": true,
+    "tools": [],
+    "messages": 2
+  },
+  "warmup_done_to_last_line_ms": 446.1,
+  "send": {
+    "enter_to_request_ms": 531.6,
+    "stream": true,
+    "tools": [
+      "calculator",
+      "get_current_datetime",
+      "ask_user"
+    ],
+    "messages": 4
+  },
+  "shell_loss": {
+    "app_was": "on screen",
+    "shell_was_the_pseudo_terminals_first_process": false,
+    "reply_was_streaming": true,
+    "words_sent_at_the_end": 21,
+    "of_words": 400,
+    "host_gone_ms": 469.1,
+    "launcher_gone_ms": 477.5,
+    "host_exit_code": 0,
+    "launcher_exit_code": null,
+    "host_log_after_the_loss": [
+      "channel_ended",
+      "shell_lost",
+      "shell_lost_exit_asked",
+      "run_returned",
+      "stopped_after_shell_loss",
+      "poll",
+      "exit",
+      "interpreter_exit"
+    ],
+    "run_raised": null,
+    "host_noticed_by": "channel ConnectionResetError",
+    "host_stop_ms": 341.1,
+    "terminal_restored_by_host": true,
+    "console_modes_after": [
+      503,
+      7
+    ],
+    "console_modes_at_start": [
+      503,
+      7
+    ],
+    "ended_by_the_bound": false,
+    "host_cpu_seconds_before": 27.578125
+  },
+  "saved": {
+    "messages": 4,
+    "replies_with_last_line": 1,
+    "longest_reply_chars": 111,
+    "reply_has_needle": true,
+    "notes": []
+  },
+  "bytes_out": 189109,
+  "pyte_feed_errors": 0,
+  "shell_ticks_stopped_records": 0,
+  "shell_max_tick_gap_ms": 1484.6605,
+  "date": "2026-12-12"
+}

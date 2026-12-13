@@ -17,6 +17,18 @@
 //! back to the legacy UI with "show".
 //!
 //! HANDOFF_KEYLOG=1 logs every key handled and where it came from.
+//!
+//! Lifetimes (ADR-385 rule 2). Whenever the host ends, whoever held the
+//! terminal, this shell puts the terminal back as it found it and exits with
+//! the host's exit code. It gives the host its own process id
+//! (HANDOFF_SHELL_PID) so the host can end when this shell is gone.
+//!
+//! Ctrl+C. From its first frame to its exit the shell keeps "processed input"
+//! off in the console's input mode, also between the two programs, so Ctrl+C
+//! stays a key and is never a signal. HANDOFF_PROCESSED_BETWEEN=1 puts the
+//! console's start mode back between the programs, as before (control run).
+//! A Ctrl+C signal that still arrives is counted and ignored, except before
+//! the host's first report, where it ends the session.
 
 use std::{
     collections::{hash_map::RandomState, BTreeMap, VecDeque},
@@ -26,8 +38,11 @@ use std::{
     hash::{BuildHasher, Hasher},
     io::{self, BufRead, BufReader, Write},
     net::{TcpListener, TcpStream},
-    process::Command,
-    sync::mpsc::{self, Receiver},
+    process::{Child, Command},
+    sync::{
+        atomic::{AtomicU32, AtomicU64, Ordering},
+        mpsc::{self, Receiver},
+    },
     thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
@@ -54,6 +69,64 @@ use serde_json::{json, Value};
 unsafe extern "system" {
     fn GetStdHandle(n_std_handle: u32) -> *mut c_void;
     fn GetConsoleMode(handle: *mut c_void, mode: *mut u32) -> i32;
+    fn SetConsoleMode(handle: *mut c_void, mode: u32) -> i32;
+    fn SetConsoleCtrlHandler(handler: Option<extern "system" fn(u32) -> i32>, add: i32) -> i32;
+}
+
+const ENABLE_PROCESSED_INPUT: u32 = 0x0001;
+const ENABLE_PROCESSED_OUTPUT: u32 = 0x0001;
+const ENABLE_VIRTUAL_TERMINAL_PROCESSING: u32 = 0x0004;
+const CTRL_C_EVENT: u32 = 0;
+/// The shell's exit code when a Ctrl+C signal ended the session before the
+/// host's first report.
+const EXIT_CTRL_C_AT_BOOT: i32 = 130;
+
+/// Console modes found at start, for the repair on any way out.
+static ORIG_IN: AtomicU32 = AtomicU32::new(u32::MAX);
+static ORIG_OUT: AtomicU32 = AtomicU32::new(u32::MAX);
+/// Ctrl+C signals received (see the module comment).
+static CTRL_C_SIGNALS: AtomicU64 = AtomicU64::new(0);
+
+/// Runs on a thread Windows starts. Ctrl+C: counted, and the process lives.
+/// Everything else (Ctrl+Break, a closed window) is left to Windows.
+extern "system" fn on_console_ctrl(ctrl_type: u32) -> i32 {
+    if ctrl_type == CTRL_C_EVENT {
+        CTRL_C_SIGNALS.fetch_add(1, Ordering::Relaxed);
+        return 1;
+    }
+    0
+}
+
+/// Undoes what either program can have left in the terminal, without knowing
+/// which one held it: Textual's reports (mouse, paste, focus, the Kitty key
+/// protocol), colours, and with `leave_screen` the alternate screen and a
+/// hidden cursor. Then the console modes go back to what this shell found.
+fn restore_start_state(leave_screen: bool) {
+    let (orig_in, orig_out) = (
+        ORIG_IN.load(Ordering::Relaxed),
+        ORIG_OUT.load(Ordering::Relaxed),
+    );
+    if orig_in == u32::MAX {
+        return; // nothing was changed yet
+    }
+    unsafe {
+        let (hin, hout) = (GetStdHandle(-10i32 as u32), GetStdHandle(-11i32 as u32));
+        // The sequences below are read only with this output mode on.
+        SetConsoleMode(
+            hout,
+            orig_out | ENABLE_PROCESSED_OUTPUT | ENABLE_VIRTUAL_TERMINAL_PROCESSING,
+        );
+        let mut out = io::stdout();
+        let _ = out.write_all(
+            b"\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1015l\x1b[?1006l\x1b[?2004l\x1b[?1004l\x1b[<u\x1b[0m",
+        );
+        if leave_screen {
+            let _ = out.write_all(b"\x1b[?1049l\x1b[?25h");
+        }
+        let _ = out.flush();
+        SetConsoleMode(hin, orig_in);
+        SetConsoleMode(hout, orig_out);
+    }
 }
 
 type Term = Terminal<CrosstermBackend<io::Stdout>>;
@@ -132,12 +205,39 @@ fn take_terminal(term: &mut Term) -> io::Result<()> {
     Ok(())
 }
 
-/// What `ratatui::restore()` does.
-fn release_terminal(term: &mut Term) -> io::Result<()> {
+/// What `ratatui::restore()` does, except for the input mode it leaves.
+///
+/// crossterm's `disable_raw_mode` turns "processed input" back on, and in
+/// that mode Windows makes a Ctrl+C a signal for every program on the console.
+/// Between the two programs nobody reads keys, so such a Ctrl+C ended the
+/// shell. `between_in` has processed input off (see `run`).
+fn release_terminal(term: &mut Term, between_in: Option<u32>) -> io::Result<()> {
     term.show_cursor()?;
     execute!(io::stdout(), DisableMouseCapture, LeaveAlternateScreen)?;
-    disable_raw_mode()?;
+    match between_in {
+        Some(mode) => unsafe {
+            SetConsoleMode(GetStdHandle(-10i32 as u32), mode);
+        },
+        None => disable_raw_mode()?,
+    }
     Ok(())
+}
+
+/// Ends the host when the session cannot go on (before its first report),
+/// and puts the terminal back: the host may have started Textual already.
+fn end_at_boot(child: &mut Child, log: &Log, why: &str, code: i32) -> i32 {
+    log.write(json!({"kind": "ended_at_boot", "why": why,
+        "ctrl_c_signals": CTRL_C_SIGNALS.load(Ordering::Relaxed)}));
+    let _ = child.kill();
+    let host_code = child.wait().ok().and_then(|status| status.code());
+    restore_start_state(true);
+    let (mode_in, mode_out) = console_modes();
+    log.write(
+        json!({"kind": "exit", "modes": [mode_in, mode_out], "code": code,
+        "host_code": host_code, "restored_from": "BOOT",
+        "ctrl_c_signals": CTRL_C_SIGNALS.load(Ordering::Relaxed)}),
+    );
+    code
 }
 
 fn size() -> (u16, u16) {
@@ -222,10 +322,16 @@ fn key_name(code: KeyCode, mods: KeyModifiers) -> String {
 }
 
 fn main() {
+    // A panic is a way out too: the terminal goes back first.
+    let default_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        restore_start_state(true);
+        default_hook(info);
+    }));
     let code = match run() {
         Ok(code) => code,
         Err(error) => {
-            let _ = disable_raw_mode();
+            restore_start_state(true);
             eprintln!("shell-rs failed: {error}");
             5
         }
@@ -246,13 +352,22 @@ fn run() -> io::Result<i32> {
     let child_cmd = &args[separator + 1..];
 
     let (orig_in, orig_out) = console_modes();
+    ORIG_IN.store(orig_in, Ordering::Relaxed);
+    ORIG_OUT.store(orig_out, Ordering::Relaxed);
+    // The input mode this shell leaves when it hands the terminal over.
+    let processed_between = env::var("HANDOFF_PROCESSED_BETWEEN").is_ok_and(|v| v == "1");
+    let between_in = (!processed_between).then_some(orig_in & !ENABLE_PROCESSED_INPUT);
+    unsafe {
+        SetConsoleCtrlHandler(Some(on_console_ctrl), 1);
+    }
     let listener = TcpListener::bind("127.0.0.1:0")?;
     let port = listener.local_addr()?.port();
     let secret = token();
     let (width, height) = size();
     log.write(
         json!({"kind": "start", "shell": "ratatui", "orig_in": orig_in, "orig_out": orig_out,
-                     "raw_in": null, "raw_out": null, "size": [width, height]}),
+                     "raw_in": null, "raw_out": null, "size": [width, height],
+                     "between_in": between_in, "pid": std::process::id()}),
     );
 
     let t_spawn = now_ns();
@@ -260,6 +375,7 @@ fn run() -> io::Result<i32> {
         .args(&child_cmd[1..])
         .env("HANDOFF_ADDR", format!("127.0.0.1:{port}"))
         .env("HANDOFF_TOKEN", &secret)
+        .env("HANDOFF_SHELL_PID", std::process::id().to_string())
         .spawn()?;
 
     listener.set_nonblocking(true)?;
@@ -268,10 +384,16 @@ fn run() -> io::Result<i32> {
         match listener.accept() {
             Ok((stream, _)) => break stream,
             Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                if CTRL_C_SIGNALS.load(Ordering::Relaxed) > 0 {
+                    return Ok(end_at_boot(
+                        &mut child,
+                        &log,
+                        "ctrl_c_before_connect",
+                        EXIT_CTRL_C_AT_BOOT,
+                    ));
+                }
                 if child.try_wait()?.is_some() || Instant::now() > accept_deadline {
-                    log.write(json!({"kind": "child_never_connected"}));
-                    let _ = child.kill();
-                    return Ok(3);
+                    return Ok(end_at_boot(&mut child, &log, "child_never_connected", 3));
                 }
                 thread::sleep(Duration::from_millis(10));
             }
@@ -306,8 +428,27 @@ fn run() -> io::Result<i32> {
     let mut quitting_at: Option<Instant> = None;
     let mut exit_code = 0;
     let mut channel_closed = false;
+    let mut ctrl_c_logged: u64 = 0;
 
     loop {
+        // -- Ctrl+C that arrived as a signal (it should be a key: see the top)
+        let ctrl_c_signals = CTRL_C_SIGNALS.load(Ordering::Relaxed);
+        if ctrl_c_signals > ctrl_c_logged {
+            log.write(json!({"kind": "ctrl_c_signal", "state": state,
+                "count": ctrl_c_signals - ctrl_c_logged, "total": ctrl_c_signals}));
+            ctrl_c_logged = ctrl_c_signals;
+            if state == "BOOT" {
+                // Nothing is on screen yet and no key is read: the user's
+                // only way out, so it ends the session.
+                return Ok(end_at_boot(
+                    &mut child,
+                    &log,
+                    "ctrl_c_at_boot",
+                    EXIT_CTRL_C_AT_BOOT,
+                ));
+            }
+        }
+
         // -- messages from the child
         loop {
             let message = match rx.try_recv() {
@@ -328,8 +469,7 @@ fn run() -> io::Result<i32> {
                         "driver": message["driver"], "app": message["app"]}),
                     );
                     if !ok {
-                        let _ = child.kill();
-                        return Ok(3);
+                        return Ok(end_at_boot(&mut child, &log, "token_refused", 3));
                     }
                 }
                 "tick" => {
@@ -480,9 +620,11 @@ fn run() -> io::Result<i32> {
             }
             if to_legacy {
                 state = "LEGACY";
-                release_terminal(&mut term)?;
+                release_terminal(&mut term, between_in)?;
                 owns_terminal = false;
-                log.write(json!({"kind": "released_terminal", "reason": "to_legacy"}));
+                let (left_in, left_out) = console_modes();
+                log.write(json!({"kind": "released_terminal", "reason": "to_legacy",
+                    "left_in": left_in, "left_out": left_out}));
                 // Late keys typed after this `l` belong to the legacy UI.
                 let rest: Vec<Value> = late_keys.drain(..).collect();
                 returned += rest.len() as u64;
@@ -521,6 +663,7 @@ fn run() -> io::Result<i32> {
                 "keys_by_state": keys_by_state, "forwarded": forwarded, "returned": returned,
                 "unmapped": unmapped, "stragglers": stragglers,
                 "mouse": mouse, "resize": resize, "other": other,
+                "ctrl_c_signals": CTRL_C_SIGNALS.load(Ordering::Relaxed),
                 "max_tick_gap_ms": max_tick_gap_ms, "child_n": last_tick["n"], "cycles": cycles,
                 "modes": [mode_in, mode_out], "size": [width, height]}));
         }
@@ -551,17 +694,37 @@ fn run() -> io::Result<i32> {
         }
         thread::sleep(Duration::from_millis(20));
     };
+    let host_code = status.and_then(|s| s.code());
     let (mode_in, mode_out) = console_modes();
-    log.write(
-        json!({"kind": "after_child_exit", "code": status.and_then(|s| s.code()),
-        "modes": [mode_in, mode_out], "owns_terminal": owns_terminal}),
-    );
+    log.write(json!({"kind": "after_child_exit", "code": host_code,
+        "modes": [mode_in, mode_out], "owns_terminal": owns_terminal, "state": state}));
+    // The host has ended, so the session has. Whoever held the terminal, it
+    // goes back as this shell found it (rule 2; rule 3 "mode repair"). If the
+    // host held it, or was in the middle of a switch, nobody has left the
+    // alternate screen for it.
     if owns_terminal {
-        release_terminal(&mut term)?;
+        release_terminal(&mut term, between_in)?;
         log.write(json!({"kind": "released_terminal", "reason": "exit"}));
     }
+    restore_start_state(!owns_terminal);
+    let asked = quitting_at.is_some();
+    if exit_code == 0 {
+        // The shell had no failure of its own: report the host's exit code.
+        exit_code = host_code.unwrap_or(1);
+    }
+    if exit_code != 0 {
+        eprintln!(
+            "shell-rs: the host ended {} (exit code {}). The terminal was put back.",
+            if asked { "after a quit" } else { "on its own" },
+            host_code.map_or("unknown".to_string(), |code| code.to_string()),
+        );
+    }
     let (mode_in, mode_out) = console_modes();
-    log.write(json!({"kind": "exit", "modes": [mode_in, mode_out], "code": exit_code}));
+    log.write(
+        json!({"kind": "exit", "modes": [mode_in, mode_out], "code": exit_code,
+        "host_code": host_code, "restored_from": state,
+        "ctrl_c_signals": CTRL_C_SIGNALS.load(Ordering::Relaxed)}),
+    );
     Ok(exit_code)
 }
 

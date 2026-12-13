@@ -15,6 +15,9 @@ Scenarios:
     lateenter a draft is in the composer; the user presses the return key and at once
               Enter. With --late deliver (Textual's own behaviour) the hidden app gets
               that Enter; with --late forward the shell does.
+    shellloss the shell is ended, with no warning, while a reply streams (ADR-385 rule 2):
+              how long until the application is gone, and what it left. The app is on
+              screen at that moment, or hidden with --hide-first.
 """
 
 from __future__ import annotations
@@ -527,6 +530,74 @@ class LiveHarness(Harness):
         self.quit_from_shell()
         self.results["saved"] = self.check_database(SENTINEL)
 
+    def scenario_shellloss(self) -> None:
+        self._start()
+        request_no = len(self.provider("post")) + 1
+        self.results["send"] = self.send_prompt("long reply please")
+        self.wait(lambda: self.provider_first(request_no), 60, "the provider to start the reply")
+        time.sleep(self.args.visible_hold)
+        if self.args.hide_first:
+            self.results["hide"] = self.hide_app()
+            time.sleep(self.args.hidden_hold)
+        # The shell is not the pseudo-terminal's first process here (see
+        # main): its process id is in its own start record.
+        shell_pid = next(record.get("pid") for record in load(self.shell_log)
+                         if record.get("kind") == "start")
+        host, shell = psutil.Process(self.child_pid), psutil.Process(int(shell_pid))
+        assert shell.name().lower().startswith("shell-rs"), shell.name()
+        launcher = host.parent()
+        cpu_before = self.child_cpu()
+        words = self.words_sent(request_no)
+        streaming = self.provider_done(request_no) is None
+        self.shot("before-shell-ended")
+        self.args.allow_exit = True
+        started = time.perf_counter()
+        shell.kill()  # TerminateProcess: the shell gets no chance to do anything
+        gone_ms: dict[str, float | None] = {}
+        exit_codes: dict[str, int | None] = {}
+        for name, process in (("host", host), ("launcher", launcher)):
+            try:
+                if process is not None:
+                    exit_codes[name] = process.wait(
+                        timeout=max(0.1, 25.0 - (time.perf_counter() - started)))
+                gone_ms[name] = round((time.perf_counter() - started) * 1000.0, 1)
+            except psutil.TimeoutExpired:
+                gone_ms[name] = None
+        time.sleep(0.5)
+        records = load(self.child_log)
+        child = {record.get("kind"): record for record in records}
+        lost, stopped = child.get("shell_lost", {}), child.get("stopped_after_shell_loss", {})
+        after_loss = [str(record.get("kind")) for record in records
+                      if lost and record.get("t", 0) >= lost.get("t", 0)
+                      and record.get("kind") not in ("stats", "key")]
+        self.results["shell_loss"] = {
+            "app_was": "hidden" if self.args.hide_first else "on screen",
+            "shell_was_the_pseudo_terminals_first_process": not self.args.root_wrapper,
+            "reply_was_streaming": streaming, "words_sent_at_the_end": words,
+            "of_words": self.args.tokens,
+            "host_gone_ms": gone_ms.get("host"), "launcher_gone_ms": gone_ms.get("launcher"),
+            "host_exit_code": exit_codes.get("host"),
+            "launcher_exit_code": exit_codes.get("launcher"),
+            "host_log_after_the_loss": after_loss,
+            "run_raised": child.get("run_raised", {}).get("error"),
+            "host_noticed_by": lost.get("how"),
+            "terminal_back_first_ms": child.get("terminal_put_back_first", {}).get("ms"),
+            "console_modes_then": child.get("terminal_put_back_first", {}).get("modes"),
+            "host_stop_ms": stopped.get("stop_ms"),
+            "terminal_restored_by_host": stopped.get("terminal_restored"),
+            "console_modes_after": stopped.get("modes"),
+            "console_modes_at_start": [self.results["console_modes"]["orig_in"],
+                                       self.results["console_modes"]["orig_out"]],
+            "ended_by_the_bound": "shell_lost_forced_exit" in child,
+            "host_cpu_seconds_before": cpu_before,
+            "screen_after": [line for line in self.screen_text().splitlines() if line.strip()][-6:],
+        }
+        if gone_ms.get("host") is None:
+            # Not ours to leave behind: end the application this run started.
+            subprocess.run(["taskkill", "/F", "/T", "/PID", str(self.child_pid)],
+                           capture_output=True, check=False)
+        self.results["saved"] = self.check_database(SENTINEL)
+
     def run(self) -> int:
         try:
             code = super().run()
@@ -543,7 +614,8 @@ def main() -> int:
     parser.add_argument("--out", required=True)
     parser.add_argument("--label", required=True)
     parser.add_argument("--scenario", default="look",
-                        choices=["look", "idle", "visible", "stream", "approval", "lateenter"])
+                        choices=["look", "idle", "visible", "stream", "approval", "lateenter",
+                                 "shellloss"])
     parser.add_argument("--late", default=None, choices=["forward", "drop", "deliver"],
                         help="what the app does with keys it reads after the return key")
     parser.add_argument("--late-hold", type=float, default=8.0,
@@ -560,7 +632,8 @@ def main() -> int:
                         help="the provider stand-in streams with chunked transfer encoding")
     parser.add_argument("--provider-nodelay", action="store_true")
     parser.add_argument("--hide-first", action="store_true",
-                        help="approval: leave for the shell before the tool call arrives")
+                        help="approval: leave for the shell before the tool call arrives; "
+                             "shellloss: the app is hidden when the shell is ended")
     parser.add_argument("--pending-hold", type=float, default=30.0)
     parser.add_argument("--card-text", default="Allow once")
     parser.add_argument("--approve", action="store_true",
@@ -583,6 +656,8 @@ def main() -> int:
                         help="py-spy executable: also sample stacks while the reply streams")
     parser.add_argument("--py-spy-mode", default="idle", choices=["idle", "gil"])
     parser.add_argument("--env", action="append")
+    parser.add_argument("--no-root-wrapper", action="store_true",
+                        help="shellloss: start the shell as the pseudo-terminal's first process")
     parser.add_argument("--settle", type=float, default=6.0)
     parser.add_argument("--boot-timeout", type=float, default=240.0)
     parser.add_argument("--step-timeout", type=float, default=60.0)
@@ -594,6 +669,14 @@ def main() -> int:
     args.cwd = None
     args.real_marker = "Console"  # on the app's tab bar and header, never in the shell's frame
     args.resize_on_resume = False
+    # shellloss: a waiting process in front of the shell, so that ending the
+    # shell does not close the console (--no-root-wrapper shows what that does).
+    args.root_wrapper = args.scenario == "shellloss" and not args.no_root_wrapper
+    if args.scenario == "shellloss" and not any(
+            item.startswith("HANDOFF_SHELL_LOSS_EXIT_S=") for item in args.env or []):
+        # ADR-385 rule 2: the host's bound is the shutdown bound the
+        # application already has (120 s by default), not the spike's 5 s.
+        args.env = [*(args.env or []), "HANDOFF_SHELL_LOSS_EXIT_S=120"]
     harness = LiveHarness(args)
     return harness.run()
 

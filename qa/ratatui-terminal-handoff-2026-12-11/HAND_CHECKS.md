@@ -54,8 +54,8 @@ Window B, same name:
   `at the shell: up (from the host's report)`, `at Textual: a`. It prints each
   switch with its time, and every change of Textual's field or focus.
 - **At the end** window A prints totals. The line that starts `must be 0`
-  holds the counts that mean a fault. The last lines compare the console
-  modes before and after.
+  holds the counts that mean a fault, a Ctrl+C that arrived as a signal
+  among them. The last lines compare the console modes before and after.
 - The shell acts on `l` and `q`, so nothing typed or pasted in these steps
   contains them unless the step says so.
 - The logs stay in `qa\ratatui-terminal-handoff-2026-12-11\hand-runs\<name>\`
@@ -110,18 +110,32 @@ Start a new run, press `l`, type `abc` into the field, and wait a second.
    must list the repeats as `ctrl+b` at the shell. Press `l`: the field has
    not changed.
 6. **Ctrl+C at a switch.** Hold Ctrl and press B then C; press `l`; ten
-   times. Then press `l` and at once Ctrl+C, ten times. Nothing should
-   close, and this step can fail. Between the two programs the console is
-   in its start mode for a few milliseconds, and there Windows turns Ctrl+C
-   into a signal for every program in the window. In the pseudo-terminal,
-   with a Ctrl+C written every 4 ms behind Ctrl+B, the shell was ended at
-   the first switch in 3 of 3 runs and the host went with it; behind `l`
-   nothing ended in 15 switches (README, "Ctrl+C at a switch"). One Ctrl+C
-   from a hand has to land in that window, so it may take many tries or
-   never happen. If both programs close, the totals say "Ctrl+C arrived as
-   a signal": note how many tries it took.
+   times. Then press `l` and at once Ctrl+C, ten times. Nothing must
+   close. Window B must list each `ctrl+c` at the shell (behind Ctrl+B) or
+   at Textual (behind `l`), and the totals must say `Ctrl+C as a signal 0
+   (shell) 0 (host)`. Until 2026-12-12 this step could end both programs:
+   between them the console was in its start mode for a few milliseconds,
+   and there Windows turns Ctrl+C into a signal for every program in the
+   window. The shell now keeps that mode off from its first take of the
+   terminal to its exit, and both programs survive a signal that arrives
+   all the same. In the pseudo-terminal, with a Ctrl+C written every 4 ms
+   behind Ctrl+B, the shell was ended at the first switch in 3 of 3 runs
+   before, and read 800 of 800 as keys in 20 switches after (README,
+   "Ctrl+C at a switch"). If window B prints `Ctrl+C arrived as a SIGNAL`,
+   nothing closes but that key was lost: note it. Textual answers each
+   Ctrl+C it reads with its own "Do you want to quit?" notice.
 7. **If the keyboard has them:** an accented letter or an emoji (Win+.)
    typed behind Ctrl+B must reach the shell as typed.
+8. **Ctrl+C before the first screen.** Press `q`, start a new run, and
+   press Ctrl+C at once, before the shell's four lines appear (about a
+   second). The run must end and the prompt come back, with the earlier
+   output still there. The totals must say `Ctrl+C before the first screen
+   ended the run, as it should` and that nothing is still running. Nothing
+   is on screen at that moment and no key is read, so the signal is the
+   only way out and the shell acts on it: it ends the host, puts the
+   terminal back and exits with code 130 (4 of 4 pseudo-terminal runs).
+   If the shell's lines appear first, the Ctrl+C was late and must show in
+   window B as a key at the shell: try again.
 
 Known before you start, by reading `wire_to_key` in the shell: an Alt
 combination that comes through the host's report reaches the shell as the
@@ -231,44 +245,60 @@ this part, and print the run afterwards with `hand_check.py summary <name>`.
 - `--delay-ms` is how far into the switch the process is ended: 40 toward
   the shell and 2 toward Textual unless given. The helper says whether the
   switch had already finished; if so, run the case again with less.
+- The helper says how long after the kill each of the other processes was
+  gone, or `STILL RUNNING 8 s later`.
 - Use a new run for each case, and a new window after a case that leaves the
-  window in a bad state. Check that closing the window ended a host that was
-  left running (Task Manager, `python.exe`): in the pseudo-terminal a hidden
-  host ended when its console was closed, and one with Textual on screen was
-  still running 6 s later.
+  window in a bad state.
 
 ### What the pseudo-terminal showed (2026-12-12)
 
-Two runs of each case, with the same result both times (`results/hand-pty-*-kill-*.json`).
-"The terminal afterwards" is read from the console modes and from the last mode
-switches the programs wrote. Nobody saw a screen.
+ADR-385 rule 2 says that neither side outlives the other and that whoever is
+left puts the terminal back. The first runs were made without that rule, two
+of each case. It was then built into the shell and the host, and the cases
+were run three times each (`results/hand-pty-tf*-kill-*.json`). Nobody saw
+a screen: "put back" is read from the console modes and from the last mode
+switches the programs wrote.
 
-| Case | Ended | When | The terminal afterwards | Still running |
+| Case | Ended | When | Without the rule | With it |
 | --- | --- | --- | --- | --- |
-| K1 | host | shell on screen | Put back: normal screen, cursor shown, console modes as before | nothing |
-| K2 | host | Textual on screen | Not put back: alternate screen, mouse reports and bracketed paste still on, cursor hidden, console input mode `0x0208` in place of `0x01f7` | nothing |
-| K3 | shell | shell on screen | Not put back: alternate screen, cursor hidden, input mode `0x0098` (the shell's) | the host, until the pseudo-terminal was closed |
-| K4 | shell | Textual on screen | Textual stays on screen | the host, also 6 s after the pseudo-terminal was closed |
-| K5 | host | 45 ms into a switch to the shell | Not put back: alternate screen, cursor hidden, input mode `0x0208`; mouse reports and bracketed paste off | nothing |
-| K6 | host | 2 to 3 ms into a switch to Textual | As K2 | nothing |
-| K7 | shell | 45 ms into a switch to the shell | As before the run: normal screen, cursor shown, modes the same | the host, until the pseudo-terminal was closed |
-| K8 | shell | 3 ms into a switch to Textual | Textual takes the screen and stays | the host, also 6 s after the pseudo-terminal was closed |
-| K9 | launcher | Textual on screen | As K2 | nothing: the interpreter ended with its launcher |
+| K1 | host | shell on screen | Put back; nothing left running | The same; the shell gone 8 to 14 ms later |
+| K2 | host | Textual on screen | Alternate screen, mouse reports and bracketed paste left on, cursor hidden, console input mode `0x0208` in place of `0x01f7` | Put back by the shell, gone 10 to 28 ms later |
+| K3 | shell | shell on screen | Alternate screen, cursor hidden, input mode `0x0098`; the host ran on | Put back by the host, gone 58 to 61 ms later |
+| K4 | shell | Textual on screen | Textual stayed on screen; the host ran on | Put back by the host, gone 94 to 111 ms later |
+| K5 | host | 40 ms into a switch to the shell | Alternate screen, cursor hidden, input mode `0x0208` | Put back by the shell, gone 8 to 27 ms later |
+| K6 | host | 2 to 3 ms into a switch to Textual | As K2 | Put back by the shell, gone 12 ms later |
+| K7 | shell | 40 ms into a switch to the shell | As before the run; the host ran on | Put back by the host, gone 100 to 110 ms later |
+| K8 | shell | 3 ms into a switch to Textual | Textual took the screen and stayed; the host ran on | Put back by the host, gone 133 to 140 ms later |
+| K9 | launcher | Textual on screen | As K2 | Put back by the shell; host gone 4 to 5 ms later, shell 5 to 15 ms |
 
-ADR-385 rule 2 says that neither side outlives the other and that whoever
-is left puts the terminal back. The spike does not build that, and two
-things in its code produce every row but the first:
+What was built, and what to look for in a window:
 
-- **The shell puts the terminal back only if it held it.** When the host
-  ends while Textual is on screen, or during a switch, nobody leaves the
-  alternate screen, shows the cursor or restores the console modes.
-- **The host does not notice that the shell is gone.** Its log has no quit
-  record in any of those runs, and it ran on. If Textual was on screen, it
-  stayed there.
+- **The shell ends the session when the host ends,** whoever held the
+  terminal. It prints one line below the earlier output: `shell-rs: the host
+  ended on its own (exit code 1). The terminal was put back.`
+- **The host stops when the shell is gone,** and puts the terminal back
+  before it shuts down: 0.3 to 0.6 ms after it noticed when hidden,
+  29 to 77 ms with Textual on screen. It does not show Textual
+  again. It prints `The shell ended. The terminal was put back; the host is
+  stopping.` With the full application its shutdown took 280 to 420 ms
+  more; the terminal is yours meanwhile.
+- **The prompt may be missing until you press Enter** after K3, K4 and K8.
+  PowerShell takes the console back the moment the shell is gone, before
+  the host has reacted, so its prompt can be printed onto the alternate
+  screen that the host leaves a moment later. This is from reasoning, not
+  from a run: note what you see.
+- **The cursor may sit in the wrong place after K7.** The shell is ended
+  before it took the terminal, so the host's "leave the alternate screen"
+  is one too many, and that sequence also puts the cursor back where it was
+  saved. Also from reasoning: note where the cursor is and whether typing
+  looks right.
+- **Window B's totals** say `the shell was lost: the host noticed (...), put
+  the terminal back N ms later and stopped N ms after noticing; terminal put
+  back: yes`, or `the host ended with exit code 1 ...; the shell put the
+  terminal back`.
 
-So until those two are built, expect the same in a window. The steps are
-still worth one pass now for what only a window shows: answer the questions
-below for each case.
+So in a window every case should pass every question below. A case that
+does not is a finding.
 
 ### The cases
 
@@ -297,8 +327,9 @@ For each case, in window A:
    by dragging?
 5. Does `hand_check.py modes` print the modes that the run's first line
    gave as "console modes before"?
-6. Is anything of the run still running? The kill helper says so three
-   seconds after, and the run's totals say so eight seconds after.
+6. Is anything of the run still running? The kill helper says how long
+   each of the others took to go, and the run's totals say what was still
+   running eight seconds after.
 7. Does a second `hand_check.py run` start normally in the same window?
 
 ## What to record
@@ -325,3 +356,5 @@ tell. The logs hold the rest.
   different case: Textual puts the terminal back itself on its way out.
 - `hand_check.py` and its kills were tried under the pseudo-terminal
   (`hand_check_pty.py`), not in a window.
+- Ctrl+Break, and closing the window while the two programs run, are not in
+  these steps. Nothing was built for them.

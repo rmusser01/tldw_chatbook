@@ -18,6 +18,20 @@ Environment:
                    buffer when this UI stops reading and when it starts again;
                    "stop" does only the first)
     HANDOFF_KEYLOG   1 = log every key and where it went
+    HANDOFF_SHELL_PID  the shell's process id, set by the shell. The host ends when
+                   that process does (ADR-385 rule 2)
+    HANDOFF_LIFETIME   0 = do not end with the shell, as before (control run)
+    HANDOFF_SHELL_LOSS_EXIT_S  how long the host may take to stop once the shell is
+                   gone before it is ended from a thread (default 5)
+    HANDOFF_TERMINAL_FIRST  0 = put the terminal back only after Textual has stopped
+                   (control run). Without it the terminal goes back first, and
+                   the shutdown, which may be slow, comes after
+    HANDOFF_TEST_STALL_S  test only: block the UI thread this long once the shell is
+                   gone, before anything else, to try that bound
+    HANDOFF_TEST_SLOW_EXIT_S  test only: block the UI thread this long after the
+                   terminal was put back, as a slow shutdown would
+    HANDOFF_TEST_NO_CHANNEL_WATCH  test only: 1 = do not act on the control channel's
+                   end, to try the watch on the shell's process alone
     HANDOFF_WINRESIZE  1 = apply the TASK-40260 resize fix here (the minimal child only)
     HANDOFF_CHILD_LOG  JSON-lines log path
 """
@@ -25,9 +39,11 @@ Environment:
 from __future__ import annotations
 
 import asyncio
+import atexit
 import contextlib
 import json
 import os
+import signal
 import sys
 import threading
 import time
@@ -56,6 +72,24 @@ VK_KEYS = {0x26: "up", 0x28: "down", 0x25: "left", 0x27: "right", 0x24: "home", 
 VK_SPACE = 0x20
 # How long the hidden report waits for the keys Textual had already read.
 LATE_READ_TIMEOUT_S = 2.0
+LIFETIME = os.environ.get("HANDOFF_LIFETIME", "1") == "1"
+SHELL_PID = int(os.environ.get("HANDOFF_SHELL_PID") or 0)
+SHELL_LOSS_EXIT_S = float(os.environ.get("HANDOFF_SHELL_LOSS_EXIT_S") or 5.0)
+TERMINAL_FIRST = os.environ.get("HANDOFF_TERMINAL_FIRST", "1") == "1"
+TEST_STALL_S = float(os.environ.get("HANDOFF_TEST_STALL_S") or 0.0)
+TEST_SLOW_EXIT_S = float(os.environ.get("HANDOFF_TEST_SLOW_EXIT_S") or 0.0)
+TEST_NO_CHANNEL_WATCH = os.environ.get("HANDOFF_TEST_NO_CHANNEL_WATCH") == "1"
+# The host's exit code when it stops because the shell is gone.
+EXIT_SHELL_LOST = 75
+# Everything either program can have left on in the terminal: Textual's mouse,
+# paste and focus reports and its Kitty key protocol, colours, the alternate
+# screen and a hidden cursor.
+MODE_RESET = ("\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1015l\x1b[?1006l\x1b[?2004l"
+              "\x1b[?1004l\x1b[<u\x1b[0m")
+# Leaving the alternate screen also puts the cursor back where it was when
+# the screen was entered, so it is written once and not repeated.
+LEAVE_SCREEN = "\x1b[?1049l"
+SHOW_CURSOR = "\x1b[?25h"
 
 _log_lock = threading.Lock()
 
@@ -66,6 +100,79 @@ def log(**record: object) -> None:
     record["t"] = time.time_ns()
     with _log_lock, open(LOG_PATH, "a", encoding="utf-8") as handle:
         handle.write(json.dumps(record) + "\n")
+
+
+# Written on every exit of the interpreter that runs its exit handlers. A
+# process that was ended, or that called os._exit, does not write it.
+atexit.register(lambda: log(kind="interpreter_exit"))
+
+
+def _console_modes() -> tuple[int, int] | None:
+    if sys.platform != "win32":
+        return None
+    try:
+        from textual.drivers import win32
+
+        return win32.get_console_mode(sys.__stdin__), win32.get_console_mode(sys.__stdout__)
+    except Exception:  # noqa: BLE001 - no console: nothing to put back
+        return None
+
+
+# The console modes when this process started. The shell has not taken the
+# terminal yet at that point, so these are the modes the session began with.
+START_MODES = _console_modes()
+
+
+def restore_terminal_after_shell_loss(leave_screen: bool = True) -> bool:
+    """Put the terminal back as far as this process can; the shell cannot any more.
+
+    Safe from any thread, and with Textual's driver in any state: it writes to
+    the real stdout, not through the driver. leave_screen is False when the
+    alternate screen has been left already.
+    """
+    if sys.platform != "win32" or START_MODES is None:
+        return False
+    try:
+        from textual.drivers import win32
+
+        out = sys.__stdout__
+        # The sequences are read only with this output mode on.
+        win32.set_console_mode(
+            out, START_MODES[1] | win32.ENABLE_VIRTUAL_TERMINAL_PROCESSING)
+        out.write(MODE_RESET + (LEAVE_SCREEN if leave_screen else "") + SHOW_CURSOR)
+        out.flush()
+        win32.set_console_mode(sys.__stdin__, START_MODES[0])
+        win32.set_console_mode(out, START_MODES[1])
+        return True
+    except Exception as error:  # noqa: BLE001 - there may be no terminal left
+        log(kind="terminal_restore_failed", error=repr(error))
+        return False
+
+
+def process_state(pid: int, wait_ms: int | None) -> str:
+    """Wait for a process to end: "ended", "running" or "unopened".
+
+    ``wait_ms`` None waits without limit. "unopened" means Windows gave no
+    handle: the process is gone and nothing holds it, or it is not ours to see.
+    """
+    import ctypes
+    from ctypes import wintypes
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.OpenProcess.restype = wintypes.HANDLE
+    kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    kernel32.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+    kernel32.WaitForSingleObject.restype = wintypes.DWORD
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    synchronize = 0x00100000
+    handle = kernel32.OpenProcess(synchronize, False, pid)
+    if not handle:
+        return "unopened"
+    try:
+        waited = kernel32.WaitForSingleObject(handle, 0xFFFFFFFF if wait_ms is None else wait_ms)
+        return "ended" if waited == 0 else "running"
+    finally:
+        kernel32.CloseHandle(handle)
 
 
 def _rss_mb() -> float | None:
@@ -161,6 +268,13 @@ class HandoffMixin:
         self._max_gap_ms = 0.0
         self._heartbeat = time.monotonic()
         self._channel_writer: asyncio.StreamWriter | None = None
+        # Lifetimes: the shell is the parent, and this process ends with it.
+        self._shell_gone = ""
+        self._t_shell_gone = 0.0
+        self._terminal_back_first = False
+        self._quit_asked = False
+        self._loop: asyncio.AbstractEventLoop | None = None
+        self._ctrl_c_signals = 0
 
     # -- driver: count (and, by guard, drop) writes made while suspended
     def get_driver_class(self):  # type: ignore[no-untyped-def]
@@ -211,8 +325,144 @@ class HandoffMixin:
 
     def handoff_start(self) -> None:
         """Call from on_mount."""
+        self._loop = asyncio.get_running_loop()
         self.run_worker(self._channel(), group="channel", exit_on_error=False)  # type: ignore[attr-defined]
         threading.Thread(target=self._watchdog, daemon=True, name="spike-watchdog").start()
+        if LIFETIME and SHELL_PID and sys.platform == "win32":
+            threading.Thread(target=self._watch_shell, daemon=True,
+                             name="spike-shell-watch").start()
+
+    # -- lifetimes (ADR-385 rule 2): the shell is the parent
+    def run(self, *args: object, **kwargs: object):  # type: ignore[no-untyped-def]
+        """Textual's run, with a Ctrl+C signal ignored and the terminal put back
+        afterwards if the shell is gone."""
+        previous = None
+        if threading.current_thread() is threading.main_thread():
+            # Between the two programs nobody reads keys. If the console is in
+            # its start mode there, Windows sends a Ctrl+C to every program on
+            # it as a signal, and Python would end this one. The shell keeps
+            # that mode off; this is for a signal that arrives all the same.
+            previous = signal.signal(signal.SIGINT, self._on_ctrl_c_signal)
+        try:
+            return super().run(*args, **kwargs)  # type: ignore[misc]
+        except BaseException as error:
+            log(kind="run_raised", error=repr(error)[:300])
+            raise
+        finally:
+            log(kind="run_returned", shell_gone=bool(self._shell_gone))
+            if previous is not None:
+                signal.signal(signal.SIGINT, signal.SIG_IGN)
+            self._after_run()
+
+    def _on_ctrl_c_signal(self, signum: int, frame: object) -> None:
+        self._ctrl_c_signals += 1
+        log(kind="ctrl_c_signal", suspended=self._handoff_suspended, total=self._ctrl_c_signals)
+
+    def _watch_shell(self) -> None:
+        """Thread: wait for the shell's process to end. Works with a stalled loop."""
+        state = process_state(SHELL_PID, None)
+        if state != "ended":
+            # The channel is still watched (see _channel).
+            log(kind="shell_watch_failed", state=state)
+            return
+        self._shell_lost_from_thread("process")
+
+    def _shell_lost_from_thread(self, how: str) -> None:
+        loop = self._loop
+        if loop is not None and not loop.is_closed():
+            with contextlib.suppress(RuntimeError):
+                loop.call_soon_threadsafe(self._shell_lost, how)
+        self._exit_deadline(how)
+
+    def _exit_deadline(self, how: str) -> None:
+        """Thread: the bound on the shutdown. Ends the process if it is still here."""
+        time.sleep(SHELL_LOSS_EXIT_S)
+        log(kind="shell_lost_forced_exit", how=how, after_s=SHELL_LOSS_EXIT_S)
+        restore_terminal_after_shell_loss(leave_screen=not self._terminal_back_first)
+        os._exit(EXIT_SHELL_LOST)
+
+    def _shell_lost(self, how: str) -> None:
+        """UI thread: the shell is gone. Stop reading, put the terminal back, stop."""
+        if self._shell_gone or not LIFETIME:
+            return
+        self._shell_gone = how
+        self._t_shell_gone = time.perf_counter()
+        # Not a show: the hooks for coming back on screen must not run.
+        self._quit_requested = True
+        log(kind="shell_lost", how=how, suspended=self._handoff_suspended,
+            hiding=self._hold_running, asked_to_quit=self._quit_asked)
+        if how != "process":
+            # The process watch has its own bound; this path needs one too.
+            threading.Thread(target=self._exit_deadline, args=(how,), daemon=True,
+                             name="spike-shell-loss-bound").start()
+        if TEST_STALL_S:
+            time.sleep(TEST_STALL_S)  # a UI thread that is stuck
+        if TERMINAL_FIRST:
+            self._put_terminal_back_first()
+        if TEST_SLOW_EXIT_S:
+            time.sleep(TEST_SLOW_EXIT_S)  # a shutdown that takes long
+        log(kind="shell_lost_exit_asked")
+        # No resume: nobody is there to look at this UI.
+        self.exit(return_code=EXIT_SHELL_LOST)  # type: ignore[attr-defined]
+
+    def _put_terminal_back_first(self) -> None:
+        """UI thread. Rule 2's order: the terminal goes back, then the shutdown runs.
+
+        The shutdown may take long (the application allows itself 120 s so
+        that a write is not cut off), and the terminal's owner has its prompt
+        back already.
+        """
+        started = time.perf_counter()
+        was_hidden = self._handoff_suspended
+        driver = getattr(self, "_driver", None)
+        if not was_hidden and driver is not None:
+            # Textual holds the terminal: it stops reading and leaves the
+            # alternate screen itself, as it does for a hide.
+            try:
+                driver.suspend_application_mode()
+            except Exception as error:  # noqa: BLE001 - the repair below still runs
+                log(kind="driver_stop_failed", error=repr(error))
+        # From here on Textual's writes are dropped (see CountingDriver), and
+        # its driver must not set the console modes again when it closes.
+        self._handoff_suspended = True
+        if driver is not None:
+            driver._restore_console = None
+        restored = restore_terminal_after_shell_loss(leave_screen=was_hidden)
+        self._terminal_back_first = restored
+        log(kind="terminal_put_back_first", restored=restored, was_hidden=was_hidden,
+            ms=round((time.perf_counter() - self._t_shell_gone) * 1000.0, 1),
+            took_ms=round((time.perf_counter() - started) * 1000.0, 1),
+            modes=list(_console_modes() or ()))
+        with contextlib.suppress(Exception):
+            sys.__stderr__.write("The shell ended. The terminal was put back; "
+                                 "the host is stopping.\n")
+            sys.__stderr__.flush()
+
+    def _after_run(self) -> None:
+        if not self._shell_gone and LIFETIME and self._shell_gone_at_exit():
+            self._shell_gone = "seen at exit"
+            self._t_shell_gone = time.perf_counter()
+        if not self._shell_gone:
+            return  # the shell is there: it puts the terminal back (rule 3)
+        first = self._terminal_back_first
+        restored = restore_terminal_after_shell_loss(leave_screen=not first)
+        log(kind="stopped_after_shell_loss", how=self._shell_gone, terminal_restored=restored,
+            terminal_first=first,
+            stop_ms=round((time.perf_counter() - self._t_shell_gone) * 1000.0, 1),
+            modes=list(_console_modes() or ()))
+        if first:
+            return  # the line was printed when the terminal went back
+        with contextlib.suppress(Exception):
+            sys.__stderr__.write("The shell ended, so the host has stopped. "
+                                 "The terminal was put back.\n")
+            sys.__stderr__.flush()
+
+    def _shell_gone_at_exit(self) -> bool:
+        """The app stopped for another reason: is the shell still there?"""
+        if self._quit_asked or not SHELL_PID or sys.platform != "win32":
+            return False
+        # "unopened" counts as gone: a second repair by a living shell is harmless.
+        return process_state(SHELL_PID, 0) != "running"
 
     def handoff_beat(self) -> int:
         """Call from the app's ticker; returns the tick number."""
@@ -269,6 +519,7 @@ class HandoffMixin:
             "hidden_count": self._hidden_count,
             "after_refresh_while_hidden": self._after_refresh_while_hidden,
             "max_gap_ms": round(self._max_gap_ms, 1),
+            "ctrl_c_signals": self._ctrl_c_signals,
             "rss_mb": _rss_mb(),
             # Which widget has the keyboard: lets a driver find a control by Tab.
             "focus": getattr(getattr(self, "focused", None), "id", None),
@@ -561,8 +812,15 @@ class HandoffMixin:
                    quit_mode=QUIT_MODE, textual=textual.__version__,
                    driver="/".join(driver_bases), app=type(self).__name__)
         self._begin_hide("boot")
+        ended = "closed"
         while True:
-            line = await reader.readline()
+            try:
+                line = await reader.readline()
+            except (ConnectionError, OSError) as error:
+                # A shell that is ended, not one that exits, resets the
+                # connection: this is the usual way its loss shows here.
+                ended = type(error).__name__
+                break
             if not line:
                 break
             message = json.loads(line)
@@ -574,8 +832,18 @@ class HandoffMixin:
             elif command == "report":
                 self._send(event="report", **self._stats())
             elif command == "quit":
+                self._quit_asked = True
                 self._quit()
-        self._quit()
+        log(kind="channel_ended", how=ended, asked_to_quit=self._quit_asked)
+        if self._quit_asked or TEST_NO_CHANNEL_WATCH:
+            return
+        if LIFETIME:
+            # The shell never closes the channel while it lives.
+            self._shell_lost(f"channel {ended}")
+        elif ended == "closed":
+            self._quit()
+        # else, as before this was built: the failed read ended this worker
+        # and nothing else noticed.
 
     def _quit(self) -> None:
         log(kind="quit", suspended=self._handoff_suspended, mode=QUIT_MODE)
@@ -602,6 +870,9 @@ class HandoffMixin:
 
     async def _hold_hidden(self, reason: str) -> None:
         """Keep the driver suspended until the shell asks for the legacy UI."""
+        if self._shell_gone:
+            self._hold_running = False
+            return  # the shell went while this hide was waiting to start
         self._show.clear()
         guard = (self.batch_update() if GUARD in ("batch", "both")  # type: ignore[attr-defined]
                  else contextlib.nullcontext())
@@ -620,7 +891,9 @@ class HandoffMixin:
                 try:
                     await self._show.wait()
                 finally:
-                    self._handoff_suspended = False
+                    # With the shell gone this UI never draws again: its
+                    # writes stay dropped until the process ends.
+                    self._handoff_suspended = bool(self._shell_gone)
                     t_resume = time.time_ns()
                     if not self._quit_requested:
                         self.handoff_showing()
