@@ -110,6 +110,16 @@ from tldw_chatbook.UI.Wizards.FirstRunSetupWizard import (
 )
 from tldw_chatbook.UI.Wizards.first_run_model_step import _PICKER_MODEL_LIMIT
 
+# Every mount here reads the guarded config through ``_build_test_app``. Under
+# the root conftest's per-test ``TLDW_CONFIG_PATH`` redirect, that first read
+# fails closed with ``RecoveryRequired("raw_source_selection_changed")``: the
+# config source imported at collection stays bound to the bootstrap profile
+# (TASK-45911). Run under plain pytest, as CI's dev smoke does, 46 nodes failed
+# that way on dev 1c853e3a99. The marker keeps the bootstrap profile, and
+# ``_restore_bootstrap_profile_config`` puts the shared ``config.toml`` back
+# after each test.
+pytestmark = pytest.mark.bootstrap_profile
+
 
 #: Ceiling for a settle wait, not a performance assertion (TASK-24652).
 #: These helpers return the instant their condition holds, so a larger ceiling
