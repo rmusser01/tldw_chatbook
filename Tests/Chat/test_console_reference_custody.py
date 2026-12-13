@@ -3,6 +3,7 @@
 import asyncio
 import subprocess
 import threading
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -1025,3 +1026,83 @@ async def test_unproven_reference_git_cleanup_holds_a_daemon_worker_not_the_send
             retention.prove()
         for worker in custody:
             worker.join(5)
+
+
+@pytest.fixture
+def process_groups(request, monkeypatch):
+    """Native process-group support as the platform reports it (False: Windows)."""
+    from tldw_chatbook.Utils import platform_files
+
+    monkeypatch.setattr(
+        platform_files, "supports_native_process_groups", lambda: request.param
+    )
+    return request.param
+
+
+async def _leases_a_pause_leaves(before, seconds=5.0):
+    """Run ``monitor_app``'s retire/drain loop over this process's storage.
+
+    Returns:
+        ``[]`` once the local pause drains. At the deadline, the leases still
+        live that were not live in ``before``: an earlier test's leak there
+        keeps the drain from passing, but is not this test's to report.
+    """
+    from tldw_chatbook.Backup_Recovery import storage_admission as storage
+    from tldw_chatbook.Backup_Recovery.participants import (
+        retire_current_thread_caches,
+    )
+
+    pause = storage._begin_local_pause()
+    try:
+        retire_current_thread_caches(pause)
+        deadline = time.monotonic() + seconds
+        while not pause.drain(time.monotonic()):
+            if time.monotonic() >= deadline:
+                with storage._lock:
+                    live = storage._live_leases - before
+                    live -= set(storage._startups.values())
+                return sorted(
+                    (getattr(lease.resource_thread, "name", None),
+                     str(lease.resource_path))
+                    for lease in live
+                )
+            await asyncio.sleep(0.01)
+            retire_current_thread_caches(pause)
+        return []
+    finally:
+        pause.resume()
+
+
+@pytest.mark.parametrize(
+    "process_groups", [False, True], indirect=True, ids=["windows", "posix"]
+)
+async def test_a_pause_drains_after_a_reference_builds_the_default_registry(
+    process_groups, reference_host, monkeypatch
+):
+    """TASK-46524: the first @-reference may build the process-wide workspace
+    registry on an executor thread; a backup's local pause must still drain."""
+    from tldw_chatbook.Backup_Recovery import storage_admission as storage
+
+    h = reference_host
+    # The real factory, unbuilt, over the bootstrap profile's workspaces file:
+    # the agent sources name that file while the instance does not exist yet.
+    monkeypatch.setattr(
+        roots_api, "_registry_factory", roots_api._default_registry_factory
+    )
+    monkeypatch.setattr(roots_api, "_default_registry_instance", None)
+    try:
+        with storage._lock:
+            before = set(storage._live_leases)
+        result = await h.controller.submit_draft(
+            "explain @visible.txt", session_id=h.session.id
+        )
+        assert result.accepted
+        assert "VISIBLE-REFERENCE" in str(h.gateway.payloads), [
+            r.content for r in h.store.messages_for_session(h.session.id)
+        ]
+        assert roots_api._default_registry_instance is not None
+        assert await _leases_a_pause_leaves(before) == []
+    finally:
+        built = roots_api._default_registry_instance
+        if built is not None:
+            built.db.close_idle_connections()

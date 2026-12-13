@@ -618,9 +618,12 @@ def _default_registry_factory():
             from tldw_chatbook.DB.Workspace_DB import WorkspaceDB
             from tldw_chatbook.Workspaces import LocalWorkspaceRegistryService
 
-            _default_registry_instance = LocalWorkspaceRegistryService(
-                WorkspaceDB(get_workspaces_db_path(), client_id="file-tools")
-            )
+            db = WorkspaceDB(get_workspaces_db_path(), client_id="file-tools")
+            # The schema check leaves the building thread's handle cached. On
+            # an executor thread nothing retires it, so a backup's local pause
+            # never drains (TASK-46524). Each caller opens and owns its own.
+            db.close()
+            _default_registry_instance = LocalWorkspaceRegistryService(db)
     return _default_registry_instance
 
 
