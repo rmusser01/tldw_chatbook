@@ -3167,9 +3167,6 @@ class ServiceWiringMixin(
             policy_enforcer=self.service_policy_enforcer,
         )
         self._wire_manual_sync()
-        from .Sync_Interop.reading_control import ReadingSyncControl
-
-        self.reading_bookmark_sync = ReadingSyncControl(self)
         for domain_scope_service in (
             getattr(self, "chat_conversation_scope_service", None),
             getattr(self, "media_reading_scope_service", None),

@@ -8,7 +8,6 @@ import json
 
 from rich.markup import escape
 
-from ...Sync_Interop.reading_control import ReadingUnavailable
 from ...Widgets.confirmation_dialog import ConfirmationDialog
 
 
@@ -242,6 +241,8 @@ def _research_confirmation(screen, action):
 
 async def open_reading_dialog(screen, purpose="bookmarks", *, retry_only=False):
     """Take the account and library snapshot before showing the confirmation."""
+    from ...Sync_Interop.reading_control import ReadingUnavailable
+
     automatic_research = purpose == "automatic-research"
     personal = purpose in ("personal-collections", "personal-collections-review")
     prompts = purpose in ("prompts", "prompts-review", "automatic-prompts")
@@ -545,6 +546,8 @@ async def _review_dialog(screen, action, rows, *, subject="Reading List"):
 
 
 async def run_reading_action(screen, action, decision=None):
+    from ...Sync_Interop.reading_control import ReadingUnavailable
+
     try:
         message = await asyncio.to_thread(_run, screen, action, decision)
     except ReadingUnavailable as exc:

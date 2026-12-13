@@ -214,7 +214,8 @@ async def test_generate_review_save_edit_and_remove_a_quiz_from_studio(studio):
         store = ResearchStudioStore(studio.registry)
         kind = app.screen.query_one("#research-studio-kind", Select)
         kind.focus()
-        await pilot.press("enter", "end", "enter")
+        # Quiz is no longer the final option in the expanded Studio menu.
+        await pilot.press("enter", "q", "u", "i", "z", "enter")
         assert kind.value == "quiz"
         await press(pilot, "#research-studio-generate")
         body = app.screen.query_one("#research-studio-content", TextArea)

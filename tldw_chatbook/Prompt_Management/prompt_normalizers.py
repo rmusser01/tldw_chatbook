@@ -5,7 +5,6 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
-from tldw_chatbook.DB.prompt_replica_rows import valid_stored_keywords
 
 from .prompt_artifact_codec import decode_prompt_artifact, deserialize_definition
 from .prompt_restore_errors import PromptRestoreError, PromptRestoreErrorCode
@@ -114,6 +113,8 @@ def _history_positive_int(value: Any, *, field: str) -> int:
 def _history_canonical_keywords(
     value: Any, *, captured: bool
 ) -> tuple[list[str], bool]:
+    from tldw_chatbook.DB.prompt_replica_rows import valid_stored_keywords
+
     if not valid_stored_keywords(value):
         return [], False
     if not captured and any(item != item.lower() for item in value):

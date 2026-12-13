@@ -18550,6 +18550,10 @@ class ChatScreen(BaseAppScreen):
         while not getattr(self.app, "_ui_ready", True):
             await asyncio.sleep(0.1)
         await self._hooks.refresh()
+        if not getattr(self, "_delete_receipts_checked", False):
+            from ..Console_Modules.message_delete import recover_pending_delete
+
+            await recover_pending_delete(self)
 
     def _apply_console_hooks_state(self, snapshot) -> None:
         if snapshot is not getattr(self, "_console_hook_review_snapshot", None):

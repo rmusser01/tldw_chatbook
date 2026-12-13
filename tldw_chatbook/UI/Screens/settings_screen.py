@@ -294,7 +294,6 @@ from ...Utils.timestamps import parse_utc, utc_now, utc_now_iso
 from ..Navigation.base_app_screen import BaseAppScreen
 from ...Widgets.rag_profile_name_modal import RagProfileNameModal  # noqa: F401
 from ...LLM_Provider_Catalog.provider_model_resolution import resolve_effective_provider_model
-from ..Settings_Modules import manual_sync
 from ..Settings_Modules.category_panels import (
     CATEGORY_PANELS,
     NO_CHANGES_TO_REVERT_COPY,
@@ -490,6 +489,7 @@ from ..Navigation.vllm_handoff import (
 )
 
 if TYPE_CHECKING:
+    from ..Settings_Modules import manual_sync
     from textual.widget import Widget
     from ...Widgets.Settings_Widgets.composer_paste_panel import (
         ComposerPasteSettingsPanel,
@@ -4212,7 +4212,7 @@ class SettingsScreen(BaseAppScreen):
         # this is True so it cannot overwrite the "running" rows.
         self._manual_sync_run_in_flight = False
         self._manual_sync_adoption_review_id: str | None = None
-        self._manual_sync_adoption_request: manual_sync.ManualSyncRequest | None = None
+        self._manual_sync_adoption_request: "manual_sync.ManualSyncRequest | None" = None
         # task-1369 (review): monotonic token so a cancelled/stale run
         # worker's finally cannot clear the flag of a newer confirmed run.
         self._manual_sync_run_token = 0
@@ -12475,6 +12475,8 @@ class SettingsScreen(BaseAppScreen):
     def _manual_sync_rows_from_preview(
         preview: ManualSyncPreview,
     ) -> tuple[tuple[str, str], ...]:
+        from ..Settings_Modules import manual_sync
+
         pending_copy = (
             "; ".join(
                 f"{domain}: {count}"
@@ -12541,6 +12543,8 @@ class SettingsScreen(BaseAppScreen):
         self.manual_sync_rows = rows
 
     def _apply_manual_sync_result(self, result: ManualSyncRunResult) -> None:
+        from ..Settings_Modules import manual_sync
+
         rows = [
             ("Manual sync status", result.status),
             ("Manual sync result", result.user_message),
@@ -12722,8 +12726,10 @@ class SettingsScreen(BaseAppScreen):
     @work(exclusive=True, group="settings-manual-sync-run")
     async def _manual_sync_run_worker(
         self, run_token: int, *, prepare_notes_organization_only: bool = False,
-        request: manual_sync.ManualSyncRequest | None = None,
+        request: "manual_sync.ManualSyncRequest | None" = None,
     ) -> None:
+        from ..Settings_Modules import manual_sync
+
         try:
             if request is not None:
                 await manual_sync.execute_action(self, request)
@@ -19015,6 +19021,8 @@ class SettingsScreen(BaseAppScreen):
 
         A no-op on every category but Overview: nothing else renders them.
         """
+        from ..Settings_Modules import manual_sync
+
         if not getattr(self, "is_mounted", False):
             return
         self._set_static_text(
@@ -19095,6 +19103,8 @@ class SettingsScreen(BaseAppScreen):
         )
 
     def _render_overview_detail(self) -> ComposeResult:
+        from ..Settings_Modules import manual_sync
+
         presentation = self._settings_overview_presentation()
         yield Static("Overview", classes="destination-section settings-column-title")
         with Horizontal(classes="settings-action-row"):
@@ -27012,7 +27022,9 @@ class SettingsScreen(BaseAppScreen):
         self._confirm_manual_sync_action("enable_notes")
 
     @work(exclusive=True, group="settings-manual-sync-confirm")
-    async def _confirm_manual_sync_action(self, action: manual_sync.SyncAction) -> None:
+    async def _confirm_manual_sync_action(self, action: "manual_sync.SyncAction") -> None:
+        from ..Settings_Modules import manual_sync
+
         await manual_sync.confirm_action(self, action)
 
     @on(Button.Pressed, "#settings-manual-sync-prepare-organization")
@@ -27072,6 +27084,8 @@ class SettingsScreen(BaseAppScreen):
     async def _resolve_notes_adoption(
         self, action: str, review_id: str, new_name: str | None
     ) -> None:
+        from ..Settings_Modules import manual_sync
+
         control = getattr(self.app_instance, "manual_sync_control_service", None)
         # TASK-32926: the principal scope reads the auth token, which can
         # be an OS-keyring read -- never on the event loop.

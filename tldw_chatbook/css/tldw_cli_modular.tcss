@@ -18414,7 +18414,7 @@ ResearchScreen #research-window.window {
     max-width: $ds-size-50;
 }
 
-.research-studio-toolbar Button,
+.research-studio-toolbar Button.-textual-compact,
 #research-studio-generate {
     width: auto;
     min-width: $ds-size-0;

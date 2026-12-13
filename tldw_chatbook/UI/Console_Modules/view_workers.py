@@ -52,12 +52,6 @@ def schedule_resume_workers(screen: Any) -> None:
         screen.run_worker(
             screen._refresh_console_hooks, group="console-hook-refresh", exclusive=True
         )
-        if not getattr(screen, "_delete_receipts_checked", False):
-            from .message_delete import recover_pending_delete
-
-            screen.run_worker(
-                recover_pending_delete(screen), group="console-delete-recovery"
-            )
 
     screen.call_after_refresh(start)
 

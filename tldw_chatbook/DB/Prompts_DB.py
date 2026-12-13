@@ -23,7 +23,6 @@ from loguru import logger as logging
 # Local Imports
 from tldw_chatbook.DB import declare_store
 from .keyword_store import KeywordStore, KeywordStoreSpec
-from . import prompt_replica_rows
 from .library_search_engine import LibrarySearchSpec, library_search_page
 from .sql_validation import validate_table_name, validate_column_name
 from .sql_logging import preview_params
@@ -724,8 +723,12 @@ class PromptsDatabase:
                 logging.debug("Started transaction.")
             yield conn  # yield connection
             if not in_outer:
-                if self._has_prompt_sync:
-                    prompt_replica_rows.capture_native_changes(conn, self._local.changed_prompts)
+                if self._has_prompt_sync and self._local.changed_prompts:
+                    from . import prompt_replica_rows
+
+                    prompt_replica_rows.capture_native_changes(
+                        conn, self._local.changed_prompts
+                    )
                 conn.commit()
                 logging.debug("Committed transaction.")
         # TASK-32801.5: BaseException, not Exception. A CancelledError or
@@ -809,7 +812,10 @@ class PromptsDatabase:
         },
     }
 
-    _apply_migration_v6_to_v7 = prompt_replica_rows.migrate_artifact_sync
+    def _apply_migration_v6_to_v7(self, conn: sqlite3.Connection) -> None:
+        from . import prompt_replica_rows
+
+        prompt_replica_rows.migrate_artifact_sync(self, conn)
 
     def _apply_schema_v1(self, conn: sqlite3.Connection):
         logging.info(
@@ -1844,6 +1850,8 @@ class PromptsDatabase:
             ConflictError: If a name change conflicts with another existing prompt, or version mismatch.
             DatabaseError: For other database issues.
         """
+        from . import prompt_replica_rows
+
         start_time = time.time()
 
         if "name" in update_data and (
@@ -2125,6 +2133,8 @@ class PromptsDatabase:
     def _active_prompt_keyword_rows(
         self, conn: sqlite3.Connection, prompt_id: int
     ) -> tuple[sqlite3.Row, ...]:
+        from . import prompt_replica_rows
+
         rows = tuple(
             sorted(
                 conn.execute(
@@ -2162,6 +2172,8 @@ class PromptsDatabase:
         row: sqlite3.Row,
         expected_version: int,
     ) -> tuple[sqlite3.Row, ...]:
+        from . import prompt_replica_rows
+
         tombstone_event = conn.execute(
             """
             SELECT payload
@@ -3914,6 +3926,8 @@ class PromptsDatabase:
         *inside* that same transaction without teaching the DB layer about UI
         artifact policy.
         """
+        from . import prompt_replica_rows
+
         validated_uuid = self._validate_prompt_history_entity_uuid(entity_uuid)
         validated_change_id = self._validate_prompt_history_positive_int(
             change_id,

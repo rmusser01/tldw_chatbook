@@ -7,7 +7,6 @@ from pathlib import Path
 from typing import Any, TYPE_CHECKING
 
 from tldw_chatbook.Sync_Interop.crypto import unwrap_recovery_bundle
-from tldw_chatbook.Sync_Interop.envelope_applier import SyncEnvelopeApplier
 from tldw_chatbook.Sync_Interop.sync_state import NOTES_ORGANIZATION_DOMAINS
 from tldw_chatbook.Sync_Interop.validation import (
     validate_pull_pagination_state,
@@ -151,6 +150,8 @@ class SyncRestoreService:
             )
             if selected_notes and notes_owner is not self.notes_replica_repository:
                 raise ValueError("The Notes replica changed during restore")
+            from tldw_chatbook.Sync_Interop.envelope_applier import SyncEnvelopeApplier
+
             applier = SyncEnvelopeApplier(
                 notes_replica_repository=notes_owner,
                 dataset_id=dataset_id,

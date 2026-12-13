@@ -9,11 +9,6 @@ from typing import Optional
 
 from loguru import logger
 
-from .migration_sql import (
-    split_migration_statements as split_migration_statements,
-    strip_leading_sql_noise as strip_leading_sql_noise,
-)
-
 from tldw_chatbook.DB import sql_identifier_core as _identifier_core
 from tldw_chatbook.DB.sql_identifier_core import (
     escape_identifier as _escape_identifier,
@@ -874,3 +869,19 @@ def escape_identifier(identifier: str) -> str:
         str: The escaped identifier
     """
     return _escape_identifier(identifier)
+
+
+def split_migration_statements(
+    script: str, *, error_type: type[Exception]
+) -> list[str]:
+    """Keep the migration parser off the ordinary identifier validation path."""
+    from .migration_sql import split_migration_statements as split
+
+    return split(script, error_type=error_type)
+
+
+def strip_leading_sql_noise(statement: str) -> str:
+    """Discard comments preceding a migration statement."""
+    from .migration_sql import strip_leading_sql_noise as strip_noise
+
+    return strip_noise(statement)

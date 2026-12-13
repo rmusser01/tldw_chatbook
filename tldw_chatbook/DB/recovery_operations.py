@@ -7,6 +7,7 @@ Imported history stays inert; activation consumers must allocate fresh live clai
 
 import sqlite3
 from contextlib import closing
+from functools import cache
 from pathlib import Path
 from threading import Event
 from typing import Mapping
@@ -29,13 +30,6 @@ from tldw_chatbook.DB.recovery_workflow_schema import (
     WORKFLOW_MIGRATION,
     _migrate_installed_catalog,
     workflow_catalog,
-)
-from tldw_chatbook.DB.workspace_sync_migration import (
-    owned_workspace_migration,
-    research_quick_note_migration,
-    research_source_migration,
-    research_studio_files_migration,
-    research_studio_migration,
 )
 
 
@@ -108,7 +102,7 @@ def _discover_sqlite_declaration(
     )
 
 
-_WORKSPACES_SCHEMA = (
+_WORKSPACES_BASE_SCHEMA = (
     (
         8,
         (
@@ -131,7 +125,7 @@ _WORKSPACES_SCHEMA = (
 )
 
 
-_WORKSPACES_SCHEMA += (
+_WORKSPACES_BASE_SCHEMA += (
     (
         9,
         (
@@ -160,7 +154,7 @@ _WORKSPACES_SCHEMA += (
 
 
 # Exact ALTER-added v10 shape, retaining the installed v9 predecessor catalog.
-_WORKSPACES_SCHEMA = (
+_WORKSPACES_BASE_SCHEMA = (
     tuple(
         (
             10,
@@ -172,10 +166,10 @@ _WORKSPACES_SCHEMA = (
                 for sql in schema
             ),
         )
-        for version, schema in _WORKSPACES_SCHEMA
+        for version, schema in _WORKSPACES_BASE_SCHEMA
         if version == 9
     )
-    + _WORKSPACES_SCHEMA
+    + _WORKSPACES_BASE_SCHEMA
 )
 
 
@@ -185,95 +179,34 @@ _WORKSPACES_ARCHIVE_V9_TO_V10_SQL = (
     "INSERT INTO schema_version (version) VALUES (10)",
 )
 
-_WORKSPACES_OWNED_V10_TO_V11_SQL = owned_workspace_migration()
-_WORKSPACES_SCHEMA = (
-    (
-        11,
-        tuple(
-            sorted(
-                _WORKSPACES_SCHEMA[0][1] + _WORKSPACES_OWNED_V10_TO_V11_SQL[:-1],
-                key=_installed_schema_order,
-            )
-        ),
-    ),
-    *_WORKSPACES_SCHEMA,
-)
 
+@cache
+def _workspace_catalog():
+    """Read sync migration files only when the workspace recovery owner is needed."""
+    from . import workspace_sync_migration as migrations
 
-_WORKSPACES_RESEARCH_V11_TO_V12_SQL = research_source_migration()
-_WORKSPACES_SCHEMA = (
-    (
-        12,
-        tuple(
-            sorted(
-                _WORKSPACES_SCHEMA[0][1] + _WORKSPACES_RESEARCH_V11_TO_V12_SQL[:-1],
-                key=_installed_schema_order,
-            )
-        ),
-    ),
-    *_WORKSPACES_SCHEMA,
-)
-
-
-_WORKSPACES_RESEARCH_V12_TO_V13_SQL = research_quick_note_migration()
-_WORKSPACES_SCHEMA = (
-    (
-        13,
-        tuple(
-            sorted(
-                _WORKSPACES_SCHEMA[0][1] + _WORKSPACES_RESEARCH_V12_TO_V13_SQL[:-1],
-                key=_installed_schema_order,
-            )
-        ),
-    ),
-    *_WORKSPACES_SCHEMA,
-)
-
-
-_WORKSPACES_RESEARCH_V13_TO_V14_SQL = research_studio_migration()
-_WORKSPACES_SCHEMA = (
-    (
-        14,
-        tuple(
-            sorted(
-                _WORKSPACES_SCHEMA[0][1] + _WORKSPACES_RESEARCH_V13_TO_V14_SQL[:-1],
-                key=_installed_schema_order,
-            )
-        ),
-    ),
-    *_WORKSPACES_SCHEMA,
-)
-
-
-_WORKSPACES_RESEARCH_V14_TO_V15_SQL = research_studio_files_migration()
-_WORKSPACES_SCHEMA = (
-    (
-        15,
-        tuple(
-            sorted(
-                _WORKSPACES_SCHEMA[0][1] + _WORKSPACES_RESEARCH_V14_TO_V15_SQL[:-1],
-                key=_installed_schema_order,
-            )
-        ),
-    ),
-    *_WORKSPACES_SCHEMA,
-)
+    steps = (
+        (9, 10, _WORKSPACES_ARCHIVE_V9_TO_V10_SQL),
+        (10, 11, migrations.owned_workspace_migration()),
+        (11, 12, migrations.research_source_migration()),
+        (12, 13, migrations.research_quick_note_migration()),
+        (13, 14, migrations.research_studio_migration()),
+        (14, 15, migrations.research_studio_files_migration()),
+    )
+    schemas = _WORKSPACES_BASE_SCHEMA
+    for _, version, statements in steps[1:]:
+        # Each migration ends with its schema_version write, outside the catalog.
+        ddl = tuple(
+            sorted(schemas[0][1] + statements[:-1], key=_installed_schema_order)
+        )
+        schemas = ((version, ddl), *schemas)
+    return schemas, steps
 
 
 class _WorkspacesAdapter(_SQLiteDeclaration):
     def schema_policy(self) -> SchemaPolicy:
         return SchemaPolicy(
-            self.owner_id,
-            self.versions,
-            self.schemas,
-            (
-                (9, 10, _WORKSPACES_ARCHIVE_V9_TO_V10_SQL),
-                (10, 11, _WORKSPACES_OWNED_V10_TO_V11_SQL),
-                (11, 12, _WORKSPACES_RESEARCH_V11_TO_V12_SQL),
-                (12, 13, _WORKSPACES_RESEARCH_V12_TO_V13_SQL),
-                (13, 14, _WORKSPACES_RESEARCH_V13_TO_V14_SQL),
-                (14, 15, _WORKSPACES_RESEARCH_V14_TO_V15_SQL),
-            ),
+            self.owner_id, self.versions, self.schemas, _workspace_catalog()[1]
         )
 
     def validate(self, candidate: Path) -> tuple[str, ...]:
@@ -1472,7 +1405,7 @@ def recovery_adapters() -> tuple[OwnerAdapter, ...]:
             "workspaces_db_path",
             "tldw_chatbook_workspaces.db",
             (15, 14, 13, 12, 11, 10, 9, 8),
-            _WORKSPACES_SCHEMA,
+            _workspace_catalog()[0],
             (),
         ),
         _AgentRunsAdapter(
