@@ -135,15 +135,48 @@ async def _settle_queued():
         await asyncio.wait(tasks, timeout=5)
 
 
+# RootUsage.shutdown's own refusals: fixed codes, safe to log.
+_SHUTDOWN_REFUSALS = frozenset(
+    {
+        "root_users_not_drained",
+        "root_authority_unavailable",
+        "root_cleanup_or_recovery_pending",
+    }
+)
+
+
 def _log_unseen_refusal(done):
     if not done.cancelled() and (error := done.exception()) is not None:
-        # A typed refusal's code only: other errors may name profile paths.
+        # A refusal's fixed code only: other errors may name profile paths.
         detail = (
-            str(error) if isinstance(error, PluginUnavailable) else type(error).__name__
+            str(error)
+            if isinstance(error, PluginUnavailable)
+            or (isinstance(error, PermissionError) and str(error) in _SHUTDOWN_REFUSALS)
+            else type(error).__name__
         )
         logger.warning(
             "Plugin service close refused after its caller gave up: {}", detail
         )
+
+
+@dataclass
+class _Finalize:
+    """A close's finalize on the worker and the closes waiting on it (TASK-46512)."""
+
+    future: Future
+    waiters: int = 0
+    reported: bool = False
+
+    def claim_unseen_refusal(self):
+        """Under the service lock: whether to log a refusal no close will raise."""
+        unseen = (
+            not self.waiters
+            and not self.reported
+            and self.future.done()
+            and _failed(self.future)
+        )
+        self.reported |= unseen
+        return unseen
 
 
 class PluginService:
@@ -2701,8 +2734,13 @@ class PluginService:
             ]
             for record in records:
                 record.completed.set()
-                self._live_runs.pop((record.installation_id, run_id), None)
-        if records:
+        if not records:
+            return
+        # TASK-46512: the run stays live until its settle is recorded, so a close
+        # meanwhile refuses (plugin_owned_work_not_drained, retryable) rather
+        # than finalize first and then refuse the settle, which would leave the
+        # process row published.
+        try:
             self._call_from_agent(
                 lambda: [
                     self._coordinator.owner.settle_process(record.lease_token, True)
@@ -2710,6 +2748,10 @@ class PluginService:
                 ],
                 terminal=True,
             )
+        finally:
+            with self._lock:
+                for record in records:
+                    self._live_runs.pop((record.installation_id, run_id), None)
 
     async def retire_pending(self, pending_id: str) -> None:
         """Fence reuse of a completed/rejected turn while retaining live children."""
@@ -2768,10 +2810,15 @@ class PluginService:
             def finish(done):
                 # TASK-46512: runs even if the close that queued finalize was
                 # cancelled or closed, so a finalized worker never runs on behind
-                # a closing service; a refused one stays closing, for a retry.
-                if not _failed(done):
-                    with self._lock:
+                # a closing service; a refused one stays closing, for a retry,
+                # and is logged if no close is left waiting to raise it.
+                with self._lock:
+                    if not _failed(done):
                         self._closed, self._catalog = True, {}
+                    unseen = state.claim_unseen_refusal()
+                if unseen:
+                    _log_unseen_refusal(done)
+                if not _failed(done):
                     loop.call_soon_threadsafe(loop.stop)
 
             # Root settlement runs on the owning worker; callers can still submit
@@ -2779,17 +2826,29 @@ class PluginService:
             # A retry joins a finalize still pending rather than queueing one
             # that the first one's success would refuse.
             with self._lock:
-                finalized = self._finalizing
-                if finalized is None or (finalized.done() and _failed(finalized)):
-                    finalized = self._submit(loop, finalize, True)
-                    self._finalizing = finalized
-                    finalized.add_done_callback(finish)
+                state = self._finalizing
+                if state is None or (state.future.done() and _failed(state.future)):
+                    state = self._finalizing = _Finalize(
+                        self._submit(loop, finalize, True)
+                    )
+                    state.future.add_done_callback(finish)
+                state.waiters += 1
+            gave_up = True
             try:
-                await _shielded(finalized)[1]
-            except (asyncio.CancelledError, GeneratorExit):
-                # Nobody is left to see a refusal that lands after this.
-                finalized.add_done_callback(_log_unseen_refusal)
+                await _shielded(state.future)[1]
+                gave_up = False
+            except Exception:  # noqa: BLE001 -- the refusal reached this close.
+                gave_up = False
                 raise
+            finally:
+                # A refusal is logged once, and only if no close raises it: a
+                # close that receives it raises it; the last to give up logs it.
+                with self._lock:
+                    state.waiters -= 1
+                    state.reported |= not gave_up
+                    unseen = gave_up and state.claim_unseen_refusal()
+                if unseen:
+                    _log_unseen_refusal(state.future)
         elif thread is not None:
             # TASK-45977: wait without touching the shared start. A close
             # cancelled (or closed) meanwhile re-raises; _worker refuses the

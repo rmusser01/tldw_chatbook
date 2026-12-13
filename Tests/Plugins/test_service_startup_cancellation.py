@@ -1,7 +1,9 @@
 """A cancelled caller must not break the plugin worker's shared start (TASK-45977)."""
 
 import asyncio
+import contextlib
 import gc
+import sqlite3
 import threading
 
 import pytest
@@ -498,7 +500,7 @@ async def test_a_waiter_whose_start_landed_before_close_is_refused(tmp_path):
     closing = asyncio.create_task(service.aclose())
 
     def finalize_and_end_the_worker_first():
-        service._finalizing.result(10)
+        service._finalizing.future.result(10)
         service._thread.join(10)
 
     asyncio.get_running_loop().call_soon(finalize_and_end_the_worker_first)
@@ -514,51 +516,255 @@ async def test_a_waiter_whose_start_landed_before_close_is_refused(tmp_path):
     assert not stranded
 
 
-@managed_runtime
-@pytest.mark.asyncio
-async def test_a_refused_finalize_after_a_cancelled_close_is_logged_and_retryable(
-    tmp_path, monkeypatch
-):
-    """Nobody awaits that refusal, so it is logged; the close can be retried."""
+def _refuse_finalize(monkeypatch, entered, release, error):
+    """Hold ``RootUsage.shutdown`` (finalize's last step), then refuse with ``error``."""
+    from tldw_chatbook.Plugins import data_cleanup
+
+    original = data_cleanup.RootUsage.shutdown
+
+    def refused(self):
+        entered.set()
+        assert release.wait(5)
+        raise error
+
+    monkeypatch.setattr(data_cleanup.RootUsage, "shutdown", refused)
+    return lambda: monkeypatch.setattr(data_cleanup.RootUsage, "shutdown", original)
+
+
+@contextlib.contextmanager
+def _warnings():
     from loguru import logger
 
-    from tldw_chatbook.Plugins import data_cleanup
+    messages = []
+    sink = logger.add(messages.append, level="WARNING", format="{message}")
+    try:
+        yield messages
+    finally:
+        logger.remove(sink)
+
+
+def _gave_up(messages):
+    return [str(m).strip() for m in messages if "after its caller gave up" in str(m)]
+
+
+async def _wait_logged(messages):
+    for _ in range(500):
+        if _gave_up(messages):
+            await asyncio.sleep(0.1)  # a second report would land by now
+            return _gave_up(messages)
+        await asyncio.sleep(0.01)
+    raise AssertionError(f"the refusal was never logged: {messages}")
+
+
+@managed_runtime
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("refusal", "logged"),
+    [
+        ("typed", "plugin_data_cleanup_not_drained"),
+        ("root-usage", "root_users_not_drained"),
+        ("os-error", "PermissionError"),
+    ],
+)
+async def test_a_refused_finalize_after_a_cancelled_close_is_logged_and_retryable(
+    tmp_path, monkeypatch, refusal, logged
+):
+    """Nobody awaits that refusal, so it is logged, by code only; close can be retried."""
     from tldw_chatbook.Plugins.admission import PluginUnavailable
 
     service = _service(tmp_path)
     await asyncio.wait_for(service._call(lambda: None), 10)
     thread = service._thread
     entered, release = threading.Event(), threading.Event()
-    original = data_cleanup.RootUsage.shutdown
-
-    def refused(self):
-        entered.set()
-        assert release.wait(5)
-        raise PluginUnavailable("plugin_data_cleanup_not_drained")
-
-    monkeypatch.setattr(data_cleanup.RootUsage, "shutdown", refused)
-    messages = []
-    sink = logger.add(messages.append, level="WARNING", format="{message}")
+    error = {
+        "typed": PluginUnavailable("plugin_data_cleanup_not_drained"),
+        "root-usage": PermissionError("root_users_not_drained"),
+        "os-error": PermissionError(13, "Permission denied", str(tmp_path / "private")),
+    }[refusal]
+    restore = _refuse_finalize(monkeypatch, entered, release, error)
     try:
-        closing = asyncio.create_task(service.aclose())
-        assert await asyncio.to_thread(entered.wait, 5), "close never finalized"
-        closing.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await asyncio.wait_for(closing, 10)
-        release.set()
-        for _ in range(500):
-            if any("plugin_data_cleanup_not_drained" in str(m) for m in messages):
-                break
-            await asyncio.sleep(0.01)
-        else:
-            raise AssertionError(f"the refusal was never logged: {messages}")
+        with _warnings() as messages:
+            closing = asyncio.create_task(service.aclose())
+            assert await asyncio.to_thread(entered.wait, 5), "close never finalized"
+            closing.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await asyncio.wait_for(closing, 10)
+            release.set()
+            reports = await _wait_logged(messages)
+        assert reports == [
+            f"Plugin service close refused after its caller gave up: {logged}"
+        ]
         # Left as an uncancelled refused close leaves it: closing, retryable.
         assert service._closing and not service._closed and thread.is_alive()
-        monkeypatch.setattr(data_cleanup.RootUsage, "shutdown", original)
+        restore()
         await asyncio.wait_for(service.aclose(), 10)
         assert service._closed
     finally:
         release.set()
-        logger.remove(sink)
         stranded = await _end_worker(service, thread)
+    assert not stranded
+
+
+@managed_runtime
+@pytest.mark.asyncio
+@pytest.mark.parametrize("retry", ["waits", "gives-up"])
+async def test_a_refusal_is_logged_once_and_only_if_no_close_raises_it(
+    tmp_path, monkeypatch, retry
+):
+    """A retry that joins the refused finalize raises it; two that give up log once."""
+    from tldw_chatbook.Plugins.admission import PluginUnavailable
+
+    service = _service(tmp_path)
+    await asyncio.wait_for(service._call(lambda: None), 10)
+    thread = service._thread
+    entered, release = threading.Event(), threading.Event()
+    code = "plugin_data_cleanup_not_drained"
+    restore = _refuse_finalize(monkeypatch, entered, release, PluginUnavailable(code))
+    try:
+        with _warnings() as messages:
+            first = asyncio.create_task(service.aclose())
+            assert await asyncio.to_thread(entered.wait, 5), "close never finalized"
+            first.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await asyncio.wait_for(first, 10)
+            second = asyncio.create_task(service.aclose())
+            for _ in range(5):  # the retry joins the pending finalize
+                await asyncio.sleep(0)
+            if retry == "gives-up":
+                second.cancel()
+                with pytest.raises(asyncio.CancelledError):
+                    await asyncio.wait_for(second, 10)
+            release.set()
+            if retry == "waits":
+                with pytest.raises(PluginUnavailable, match=code):
+                    await asyncio.wait_for(second, 10)
+                await asyncio.sleep(0.1)  # a wrong report would land by now
+                assert not _gave_up(messages), messages
+            else:
+                assert len(await _wait_logged(messages)) == 1
+        restore()
+        await asyncio.wait_for(service.aclose(), 10)
+        assert service._closed
+    finally:
+        release.set()
+        stranded = await _end_worker(service, thread)
+    assert not stranded
+
+
+@managed_runtime
+@pytest.mark.asyncio
+async def test_a_close_that_gives_up_after_the_refusal_landed_logs_it(
+    tmp_path, monkeypatch
+):
+    """The refusal lands while the close still waits, then that close is cancelled."""
+    from tldw_chatbook.Plugins.admission import PluginUnavailable
+
+    service = _service(tmp_path)
+    await asyncio.wait_for(service._call(lambda: None), 10)
+    thread = service._thread
+    entered, release = threading.Event(), threading.Event()
+    code = "plugin_data_cleanup_not_drained"
+    restore = _refuse_finalize(monkeypatch, entered, release, PluginUnavailable(code))
+    try:
+        with _warnings() as messages:
+            closing = asyncio.create_task(service.aclose())
+            assert await asyncio.to_thread(entered.wait, 5), "close never finalized"
+            release.set()
+            # Block this loop so the close cannot wake: the refusal lands and its
+            # done callbacks run with the close still counted as waiting.
+            service._finalizing.future.exception(5)
+            # Queued now, this no-op runs after finalize's done callbacks.
+            asyncio.run_coroutine_threadsafe(asyncio.sleep(0), service._loop).result(5)
+            assert not _gave_up(messages)
+            closing.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await asyncio.wait_for(closing, 10)
+            assert len(await _wait_logged(messages)) == 1
+        restore()
+        await asyncio.wait_for(service.aclose(), 10)
+    finally:
+        release.set()
+        stranded = await _end_worker(service, thread)
+    assert not stranded
+
+
+_PASSPHRASE = "test passphrase"
+
+
+async def _published_run(service):
+    """A live, published, rootless run, the kind ``complete_run`` settles."""
+    from tldw_chatbook.Plugins.service import PluginRunOwnership
+
+    await asyncio.wait_for(service.bootstrap(_PASSPHRASE), 30)
+
+    def owner():
+        return service._coordinator.owner
+
+    token = await service._call(
+        lambda: owner().reserve_launch(
+            "op-1", "inst-1", None, "rev-1", root_coverage="qualified_none"
+        )
+    )
+    await service._call(lambda: owner().publish_process(token, {"runtime": "console"}))
+    with service._lock:
+        service._live_runs[("inst-1", "run-1")] = PluginRunOwnership(
+            installation_id="inst-1",
+            workspace_id=None,
+            revision_digest="rev-1",
+            pending_id="pending-1",
+            run_id="run-1",
+            handle_id=None,
+            lease_token=token,
+            cancel=lambda: None,
+            completed=threading.Event(),
+        )
+
+
+def _process_states(tmp_path):
+    path = tmp_path / "profile" / "plugins" / "registry.sqlite3"
+    with contextlib.closing(sqlite3.connect(f"file:{path}?mode=ro", uri=True)) as db:
+        return [state for (state,) in db.execute("SELECT state FROM processes")]
+
+
+@managed_runtime
+@pytest.mark.asyncio
+async def test_a_close_during_a_runs_settle_waits_for_the_settle_to_be_recorded(
+    tmp_path, monkeypatch
+):
+    """complete_run keeps its run live until the settle lands; close refuses till then."""
+    from tldw_chatbook.Plugins.admission import PluginUnavailable
+
+    service = _service(tmp_path)
+    await _published_run(service)
+    thread = service._thread
+    paused, go = threading.Event(), threading.Event()
+    original = service._call_from_agent
+
+    def paused_settle(*args, **kwargs):
+        paused.set()
+        assert go.wait(5)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(service, "_call_from_agent", paused_settle)
+    agent, outcome = _in_agent_thread(lambda: service.complete_run("run-1"))
+    refused = None
+    try:
+        assert await asyncio.to_thread(paused.wait, 5), "the run's settle never began"
+        try:
+            await asyncio.wait_for(service.aclose(), 10)
+        except PluginUnavailable as error:
+            refused = error
+    finally:
+        go.set()
+    try:
+        await asyncio.to_thread(agent.join, 10)
+        if refused is not None:  # retried once the settle has landed
+            await asyncio.wait_for(service.aclose(), 10)
+    finally:
+        stranded = await _end_worker(service, thread)
+    # The row stayed "published" before: the settle was refused behind close.
+    assert _process_states(tmp_path) == ["settled"], outcome
+    assert outcome == [None]
+    assert str(refused) == "plugin_owned_work_not_drained"
+    assert service._closed
     assert not stranded
