@@ -2115,13 +2115,7 @@ class LibraryFileNotesWorkspace(Vertical):
                 Static("", id="file-notes-delete-confirm-copy", classes="hidden", markup=False),
                 Horizontal(
                     Static("", id="file-notes-delete-spacer"),
-                    Button(
-                        "Cancel",
-                        id="file-notes-delete-cancel",
-                        classes="hidden",
-                        compact=True,
-                        disabled=True,
-                    ),
+                    Button("Cancel", id="file-notes-delete-cancel", classes="hidden", compact=True, disabled=True),
                     Button("Delete", id="file-notes-delete", compact=True),
                     classes="file-notes-toolbar",
                 ),
