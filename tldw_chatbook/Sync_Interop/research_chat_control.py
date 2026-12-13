@@ -27,7 +27,10 @@ def capture_research_chat(
         raise ReadingUnavailable(
             "Enable and sync owned workspaces before syncing Research Chat."
         )
-    db = getattr(control.app, "chachanotes_db", None)
+    try:
+        db = control.app.chachanotes_db
+    except AttributeError:
+        db = None
     if db is None:
         raise ReadingUnavailable(
             "Open the local Chat library before syncing Research Chat."

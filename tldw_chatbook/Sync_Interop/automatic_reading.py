@@ -66,20 +66,31 @@ class LibrarySchedule:
 
 def _content_stores(control: ReadingSyncControl) -> tuple:
     app = control.app
-    copies = getattr(app, "collections_offline_store", None)
+    try:
+        copies = app.collections_offline_store
+    except AttributeError:
+        copies = None
     if copies is None or copies.repository is not app.collections_capture_repository:
         raise ReadingUnavailable("The Reading List offline store is unavailable.")
     root = copies.authority_root
     info = root.lstat()
     if not stat.S_ISDIR(info.st_mode):
         raise ReadingUnavailable("The Reading List offline store has changed.")
+    try:
+        notes_db = app.chachanotes_db
+    except AttributeError:
+        notes_db = None
+    try:
+        media_db = app.media_db
+    except AttributeError:
+        media_db = None
     return (
         copies.authority_fingerprint,
         str(root),
         info.st_dev,
         info.st_ino,
-        _file_identity(getattr(app, "chachanotes_db", None)),
-        _file_identity(getattr(app, "media_db", None)),
+        _file_identity(notes_db),
+        _file_identity(media_db),
     )
 
 
@@ -231,8 +242,13 @@ def poll(control: ReadingSyncControl, *, product: Product = "reading") -> str | 
             stack.enter_context(automatic_profile_reads(app.sync_state_repository))
             if not app.sync_state_repository.has_automatic_product(product):
                 return None
-            store = "prompts_db" if prompts else "collections_capture_repository"
-            repo = getattr(app, store, None)
+            def read_repo():
+                try:
+                    return app.prompts_db if prompts else app.collections_capture_repository
+                except AttributeError:
+                    return None
+
+            repo = read_repo()
             if repo is None:
                 return None
             stack.enter_context(
@@ -261,7 +277,7 @@ def poll(control: ReadingSyncControl, *, product: Product = "reading") -> str | 
             def approved() -> bool:
                 return (
                     app.reading_bookmark_sync is control
-                    and getattr(app, store, None) is repo
+                    and read_repo() is repo
                     and capture_library(control, product) == schedule
                 )
 

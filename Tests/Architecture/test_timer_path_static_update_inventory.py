@@ -1943,6 +1943,15 @@ EXPECTED_CLOCK_ROOTS: frozenset[tuple[str, str, str | None, str]] = frozenset(
             "LifecycleMixin",
             "perform_media_cleanup",
         ),
+        # 2026-12-13, PR #4140 (TASK-45782): 60 s background poll for enrolled
+        # Notes deletion receipts and approved portable library sync; reaches
+        # no Static.update() calls (verified by census).
+        (
+            "set_interval",
+            "tldw_chatbook/app_startup.py",
+            None,
+            "_poll_enrolled_notes_deletions",
+        ),
     }
 )
 

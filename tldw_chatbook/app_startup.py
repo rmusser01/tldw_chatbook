@@ -44,10 +44,13 @@ def _release_console_tool_cost_loads(app: Any) -> None:
 
 def schedule_enrolled_notes_polls(app: Any, initial_delay: float) -> None:
     """Schedule deletion receipts and the approved library and Research exchanges."""
-    poll_notes = getattr(app, "_poll_enrolled_notes_deletions", None)
+    try:
+        poll_notes = app._poll_enrolled_notes_deletions
+    except AttributeError:
+        return
     if callable(poll_notes):
-        app.set_timer(initial_delay, poll_notes)
-        app.set_interval(60, poll_notes)
+        app.set_timer(initial_delay, app._poll_enrolled_notes_deletions)
+        app.set_interval(60, app._poll_enrolled_notes_deletions)
 
 
 def _schedule_deferred_startup_work(

@@ -361,7 +361,9 @@ async def _receive(client, db, scope, ids, entry, check, chunk_size, decision=No
     if result != "ready" and decision is None:
         return result
     if record["state"] == "purged":
-        return await asyncio.to_thread(_install, db, scope, entry, None, check)
+        return await asyncio.to_thread(
+            _install, db, scope, entry, None, check, decision
+        )
     await _capture(client, ids, entry, check)
     original = record["original"]
     with _stage(db, scope, record) as destination:

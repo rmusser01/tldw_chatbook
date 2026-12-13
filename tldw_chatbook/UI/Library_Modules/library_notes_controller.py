@@ -8537,9 +8537,15 @@ class LibraryNotesController:
         prefix = "library-notes-trash-delete-"
         button_id = str(getattr(button, "id", "") or "")
         index = button_id.removeprefix(prefix) if button_id.startswith(prefix) else "0"
-        service = getattr(self.app_instance, "server_sync_service", None)
+        try:
+            service = self.app_instance.server_sync_service
+        except AttributeError:
+            service = None
         preview = getattr(service, "prepare_library_note_purge", None)
-        db = getattr(self.app_instance, "chachanotes_db", None)
+        try:
+            db = self.app_instance.chachanotes_db
+        except AttributeError:
+            db = None
         trash = getattr(self, "_library_notes_trash", None)
         enrolled = getattr(trash, "enrolled_server", False)
         server_source = uses_server_notes_source(self)
@@ -8560,6 +8566,10 @@ class LibraryNotesController:
                     else:
                         offer = await preview(db, note_id, version)
                     shown = getattr(self, "_library_notes_trash", None)
+                    try:
+                        current_db = self.app_instance.chachanotes_db
+                    except AttributeError:
+                        current_db = None
                     if (
                         getattr(shown, "enrolled_server", False) != enrolled
                         or (
@@ -8573,7 +8583,7 @@ class LibraryNotesController:
                                 )
                             )
                         )
-                        or getattr(self.app_instance, "chachanotes_db", None) is not db
+                        or current_db is not db
                         or uses_server_notes_source(self) != server_source
                     ):
                         self.app_instance.notify(
@@ -9206,12 +9216,15 @@ class LibraryNotesController:
 
     def _refresh_library_deletion_progress(self) -> None:
         """Refresh the receipt for an open Trash view or an empty Trash opener."""
-        read_status = getattr(
-            getattr(self.app_instance, "server_sync_service", None),
-            "latest_library_note_purge",
-            None,
-        )
-        source_db = getattr(self.app_instance, "chachanotes_db", None)
+        try:
+            sync_service = self.app_instance.server_sync_service
+        except AttributeError:
+            sync_service = None
+        read_status = getattr(sync_service, "latest_library_note_purge", None)
+        try:
+            source_db = self.app_instance.chachanotes_db
+        except AttributeError:
+            source_db = None
         if (
             self.is_mounted
             and callable(read_status)
@@ -9254,9 +9267,13 @@ class LibraryNotesController:
             message = "Cross-device deletion progress is unavailable."
             result = None
         trash = self._library_notes_trash
+        try:
+            current_db = self.app_instance.chachanotes_db
+        except AttributeError:
+            current_db = None
         if (
             self.is_mounted
-            and getattr(self.app_instance, "chachanotes_db", None) is db
+            and current_db is db
             and trash is not None
             and getattr(self, "_trash_deletion_sequence", None) == sequence
         ):
@@ -9281,7 +9298,10 @@ class LibraryNotesController:
         """One ``list_deleted_notes`` read of ``page``; ``None`` on failure."""
         offset = (page - 1) * LIBRARY_NOTES_TRASH_PAGE_SIZE
         if uses_server_notes_source(self):
-            control = getattr(self.app_instance, "manual_sync_control_service", None)
+            try:
+                control = self.app_instance.manual_sync_control_service
+            except AttributeError:
+                control = None
             read = getattr(control, "list_enrolled_notes_trash", None)
             if not callable(read):
                 return None

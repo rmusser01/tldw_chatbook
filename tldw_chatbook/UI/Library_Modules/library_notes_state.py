@@ -372,8 +372,10 @@ def notes_state_shim_attr(field_name: str) -> str:
 
 def uses_server_notes_source(surface: Any) -> bool:
     """Whether Database Notes is displaying the selected home's enrolled scope."""
-    app = getattr(surface, "app_instance", None)
-    state = getattr(getattr(app, "runtime_policy", None), "state", None)
+    try:
+        state = surface.app_instance.runtime_policy.state
+    except AttributeError:
+        return False
     return getattr(state, "active_source", None) == "server"
 
 

@@ -54,13 +54,22 @@ def installed_history(conn: sqlite3.Connection, version: int) -> str:
     """Require the full installed primary or shared catalog for this stamp."""
     from .ChaChaNotes_DB import SchemaError
     from .recovery_core_schema import chachanotes_history
+    from .recovery_sqlite import _split_statistics
 
-    catalog = tuple(
-        row[0]
+    rows = tuple(
+        tuple(row)
         for row in conn.execute(
-            "SELECT sql FROM sqlite_schema WHERE sql IS NOT NULL ORDER BY type,name"
+            "SELECT type, name, tbl_name, sql FROM sqlite_schema "
+            "WHERE sql IS NOT NULL ORDER BY type, name"
         )
     )
+    try:
+        rows, _stats = _split_statistics(rows)
+    except ValueError as exc:
+        raise SchemaError(
+            f"ChaChaNotes v{version} has an unsupported installed catalog"
+        ) from exc
+    catalog = tuple(row[3] for row in rows)
     history = chachanotes_history(version, catalog)
     if history is None:
         from .recovery_operations import subscriptions_chachanotes_history

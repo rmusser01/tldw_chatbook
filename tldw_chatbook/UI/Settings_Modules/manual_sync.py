@@ -262,7 +262,10 @@ async def confirm_action(screen: SettingsScreen, action: SyncAction) -> None:
     """Pin the operation and its current enrollment before opening the dialog."""
     from ...Widgets.confirmation_dialog import ConfirmationDialog
 
-    control = getattr(screen.app_instance, "manual_sync_control_service", None)
+    try:
+        control = screen.app_instance.manual_sync_control_service
+    except AttributeError:
+        control = None
     if control is None or screen._manual_sync_run_in_flight:
         return
     try:

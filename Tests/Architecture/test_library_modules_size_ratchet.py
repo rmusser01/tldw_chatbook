@@ -990,7 +990,10 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-10, TASK-34000.30 rebase onto dev 9fc2b5ae5b: dev's own +1 line
     # here (#3849, 9315 -> 9316 under dev's row) plus this branch's growth:
     # 9546 -> 9547 (measured).
-    "tldw_chatbook/UI/Library_Modules/library_notes_controller.py": 9547,
+    # 2026-12-13, PR #4140 rebase onto dev 823e885c35 (owner rule: expand limits,
+    # exact measurement): 9,547 -> 9,831 (post-sync Notes receipt refresh and
+    # enrolled Trash purge flow + typed app lookups).
+    "tldw_chatbook/UI/Library_Modules/library_notes_controller.py": 9831,
     # See the dev-side-controller note above the character-repair row. Dev
     # landed this file at 195 lines; the +3 is this merge's own port -- the
     # `apply_navigation_context` gate read the flat `_library_prompts_
