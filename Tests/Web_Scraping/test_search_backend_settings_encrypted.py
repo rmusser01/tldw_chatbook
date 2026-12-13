@@ -46,8 +46,37 @@ def test_a_still_encrypted_saved_key_is_a_setup_blocker_not_a_missing_key():
     raw = {"SearchEngines": {"serper_search_api_key": STRANDED}}
 
     assert catalog.setup_issues("serper", raw) == [
-        "Saved API key for Serper is still encrypted — re-enter or clear it."
+        "Serper: Saved API key is still encrypted — re-enter or clear it."
     ]
+
+
+def test_web_search_uses_readiness_s_one_still_encrypted_sentence():
+    # Code review (Minor 1): Web Search and Speech & TTS show one sentence,
+    # defined once in provider_readiness (TASK-34100.4.2 reuses it too).
+    from tldw_chatbook.Chat.provider_readiness import (
+        STILL_ENCRYPTED_REASON,
+        STILL_ENCRYPTED_REENTER_OR_CLEAR,
+    )
+
+    assert STILL_ENCRYPTED_REENTER_OR_CLEAR == (
+        "Saved API key is still encrypted — re-enter or clear it."
+    )
+    assert catalog.still_encrypted_source(SERPER_KEY) == STILL_ENCRYPTED_REASON
+    assert catalog.still_encrypted_hint(SERPER_KEY) == STILL_ENCRYPTED_REENTER_OR_CLEAR
+    assert catalog.setup_issues(
+        "serper", {"SearchEngines": {"serper_search_api_key": STRANDED}}
+    ) == ["Serper: " + STILL_ENCRYPTED_REENTER_OR_CLEAR]
+
+
+def test_a_hand_encrypted_plain_field_is_named_by_its_own_label():
+    # The app never encrypts a non-secret field; a hand-edited `enc:` one
+    # keeps its own label with the shared ending.
+    folder = catalog.BACKENDS["yandex"].fields[1]
+
+    assert folder.secret is False
+    assert catalog.still_encrypted_hint(folder) == (
+        "Saved Folder ID is still encrypted — re-enter or clear it."
+    )
 
 
 def test_a_still_encrypted_projection_is_screened_too():

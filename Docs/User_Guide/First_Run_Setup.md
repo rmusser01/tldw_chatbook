@@ -820,7 +820,7 @@ key refuses with its own "provide a valid API key" message, and a webhook whose
 `[webhooks] secret` is still encrypted is not delivered (the log says the
 secret is still encrypted). Settings ▸ Web Search says "Saved API key is still
 encrypted" for such a key, never "Saved in local config", and Settings ▸ Speech
-& TTS says "Saved key is still encrypted — re-enter or clear it.", never "A
+& TTS says "Saved API key is still encrypted — re-enter or clear it.", never "A
 local credential is available.": re-enter or clear it there. Settings ▸
 Overview ▸ **Switch Source / Server** leaves the API token field empty for a
 still-encrypted saved token and says "Saved API key is still encrypted —

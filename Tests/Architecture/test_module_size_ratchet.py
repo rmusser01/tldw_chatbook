@@ -2228,6 +2228,11 @@ _BUDGETS: dict[str, int] = {
     # owner decision 2026-10-04 (expand limits): TASK-34100.4.1 +7
     # (6078 -> 6085) -- the credential row names a still-encrypted saved key,
     # and (review r1) the inspector no longer calls it a shadowed fallback.
+    # owner decision 2026-10-04 (expand limits): TASK-34100.4.1 +9
+    # (6078 -> 6087) -- the credential row names a still-encrypted saved key,
+    # (review r1) the inspector no longer calls it a shadowed fallback, and
+    # (code review, 2026-12-13, +2) the inspector branches on an explicit
+    # local_encrypted flag and shares readiness's still-encrypted sentence.
     "tldw_chatbook/Widgets/Settings_Widgets/speech_tts_settings_panel.py": 6078,
     # 2026-12-11, TASK-34794 (owner rule: raise by the change's own lines):
     # 6007 -> 6066 (+59), measured on dev 82280a724f. A completed entry whose

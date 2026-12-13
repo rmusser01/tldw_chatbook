@@ -86,6 +86,7 @@ from tldw_chatbook.Chat.console_voice_settings import (
     pipeline_aec_enabled,
     response_eagerness_ms,
 )
+from tldw_chatbook.Chat.provider_readiness import STILL_ENCRYPTED_REENTER_OR_CLEAR
 from tldw_chatbook.config import (
     get_cli_setting,  # noqa: F401 - patch target of the speculative-voice panel tests
     load_cli_config_and_ensure_existence,
@@ -1602,7 +1603,7 @@ class SpeechTTSSettingsPanel(Vertical):
         source_copy = (
             "Credential is available outside Chatbook."
             if state.source.value == "Environment"
-            else "Saved key is still encrypted — re-enter or clear it."
+            else STILL_ENCRYPTED_REENTER_OR_CLEAR
             if state.source is CredentialSource.SAVED_ENCRYPTED  # TASK-34100.4.1
             else "A local credential is available."
             if state.local_saved
@@ -2696,13 +2697,13 @@ class SpeechTTSSettingsPanel(Vertical):
             credential = self.state.credentials.get(self.configure_provider)
             if credential is not None:
                 shadow_copy = (
-                    " A saved local fallback is shadowed."
-                    if credential.local_shadowed
-                    # Saved but not shadowed under the environment: the saved
-                    # key is still `enc:` (TASK-34100.4.1).
-                    else " Saved key is still encrypted — re-enter or clear it."
-                    if credential.local_saved
+                    # The environment wins over a saved key that is still
+                    # `enc:`; provenance alone would hide it (TASK-34100.4.1).
+                    f" {STILL_ENCRYPTED_REENTER_OR_CLEAR}"
+                    if credential.local_encrypted
                     and credential.source is CredentialSource.ENVIRONMENT
+                    else " A saved local fallback is shadowed."
+                    if credential.local_shadowed
                     else ""
                 )
                 yield Static(
@@ -4788,6 +4789,7 @@ class SpeechTTSSettingsPanel(Vertical):
                 source=source,
                 local_saved=local_saved,
                 local_shadowed=environment_effective and local_saved,
+                local_encrypted=False,  # Replace saves plaintext; Clear removes it.
             )
             self.state.credentials[mutation.provider_id] = updated
             self.original_state.credentials[mutation.provider_id] = updated

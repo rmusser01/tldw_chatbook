@@ -13,6 +13,7 @@ from typing import Any, Optional
 import httpx
 from urllib.parse import urlsplit
 
+from tldw_chatbook.Chat.provider_readiness import STILL_ENCRYPTED_REASON
 from tldw_chatbook.config import is_encrypted_config_value
 from tldw_chatbook.Utils.egress import (
     check_url_or_raise_async,
@@ -29,10 +30,11 @@ from textual.widgets import Button, Input, Static
 from tldw_chatbook.Widgets.state_checkbox import StateCheckbox
 from tldw_chatbook.Widgets.status_line import set_status_line
 
-#: ADR-343's lead-in, as on the other settings surfaces; the rest is this
-#: modal's own: it has no clear action, and a blank field keeps the saved token.
+#: Readiness's shared lead-in, as on the other settings surfaces; the ending
+#: is this modal's own: it has no clear action, and a blank field keeps the
+#: saved token (TASK-34100.4.1).
 STILL_ENCRYPTED_TOKEN_NOTE = (
-    "Saved API key is still encrypted — enter a new one to replace it, "
+    f"{STILL_ENCRYPTED_REASON} — enter a new one to replace it, "
     "or leave this empty to keep it."
 )
 

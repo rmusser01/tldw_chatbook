@@ -226,8 +226,33 @@ def resolve_backend_fields(
 
 
 def still_encrypted_source(field: FieldSpec) -> str:
-    """Name a saved field whose value is still ciphertext (ADR-343 wording)."""
+    """Name a saved field whose value is still ciphertext.
+
+    Every secret field is an API key, so it uses readiness's shared lead-in
+    (TASK-34100.4.1). A plain field is never encrypted by the app; a
+    hand-edited ``enc:`` one is named by its own label.
+    """
+    from tldw_chatbook.Chat.provider_readiness import STILL_ENCRYPTED_REASON
+
+    if field.secret:
+        return STILL_ENCRYPTED_REASON
     return f"Saved {field.label} is still encrypted"
+
+
+def still_encrypted_hint(field: FieldSpec) -> str:
+    """The still-encrypted source plus readiness's shared "re-enter or clear" ending.
+
+    For an API key this is exactly ``STILL_ENCRYPTED_REENTER_OR_CLEAR``, the
+    sentence Speech & TTS shows too (TASK-34100.4.1).
+    """
+    from tldw_chatbook.Chat.provider_readiness import (
+        STILL_ENCRYPTED_REASON,
+        STILL_ENCRYPTED_REENTER_OR_CLEAR,
+    )
+
+    return STILL_ENCRYPTED_REENTER_OR_CLEAR.replace(
+        STILL_ENCRYPTED_REASON, still_encrypted_source(field), 1
+    )
 
 
 def field_source(field: FieldSpec, raw: Mapping[str, object]) -> str:
@@ -272,8 +297,7 @@ def setup_issues(backend_id: str, raw: Mapping[str, object]) -> list[str]:
     values = resolve_backend_fields(backend_id, raw)
     issues = [
         (
-            f"Saved {field.label} for {backend.label} is still encrypted "
-            "— re-enter or clear it."
+            f"{backend.label}: {still_encrypted_hint(field)}"
             if saved_field_still_encrypted(field, raw)
             else f"Add {field.label} for {backend.label} (or set {field.env_var})."
         )

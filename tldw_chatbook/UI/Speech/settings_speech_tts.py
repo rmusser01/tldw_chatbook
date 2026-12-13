@@ -12,7 +12,7 @@ import os
 import shutil
 import stat
 import unicodedata
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from copy import deepcopy
 from dataclasses import asdict, dataclass
 from datetime import datetime
@@ -57,7 +57,10 @@ from tldw_chatbook.UI.Speech.speech_settings_contracts import (
     SpeechTTSConnectionState,
     SpeechTTSTestOperation,
 )
-from tldw_chatbook.Chat.provider_readiness import provider_api_key_validation_error
+from tldw_chatbook.Chat.provider_readiness import (
+    STILL_ENCRYPTED_REASON,
+    provider_api_key_validation_error,
+)
 from tldw_chatbook.config import is_encrypted_config_value
 from tldw_chatbook.Utils.input_validation import validate_url
 from tldw_chatbook.Utils.path_validation import validate_path_simple
@@ -335,9 +338,9 @@ class CredentialSource(StrEnum):
     ENVIRONMENT = "Environment"
     SAVED_LOCAL = "Saved local config"
     #: TASK-34100.4.1: a saved credential that is still `enc:` ciphertext is
-    #: not usable (ADR-343 wording), but it is saved, so Clear and Replace
-    #: still apply to it.
-    SAVED_ENCRYPTED = "Saved API key is still encrypted"
+    #: not usable (readiness's shared wording), but it is saved, so Clear and
+    #: Replace still apply to it.
+    SAVED_ENCRYPTED = STILL_ENCRYPTED_REASON
     MISSING = "Missing"
 
     @property
@@ -548,6 +551,9 @@ class GlobalSpeechTTSCredentialState:
     source: CredentialSource
     local_saved: bool
     local_shadowed: bool
+    #: TASK-34100.4.1: the saved key is still `enc:` ciphertext (saved, so
+    #: Clear and Replace apply, but never usable or a shadowed fallback).
+    local_encrypted: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -858,7 +864,7 @@ def _first_local_credential(
 def _local_credentials(
     settings: Mapping[str, Any],
     locations: tuple[tuple[str, str], ...],
-):
+) -> Iterator[str]:
     """Yield every configured local credential across canonical/legacy paths."""
     persisted = settings.get("COMPREHENSIVE_CONFIG_RAW")
     # When the raw persisted mapping is available it is the only authority for
@@ -984,6 +990,7 @@ def _credential_states(
             local_saved=local_saved,
             # Ciphertext is no fallback, so it shadows nothing (TASK-34100.4.1).
             local_shadowed=environment_present and local_usable,
+            local_encrypted=local_encrypted,
         )
     return result
 

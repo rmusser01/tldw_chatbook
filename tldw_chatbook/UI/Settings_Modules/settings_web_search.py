@@ -207,7 +207,9 @@ class WebSearchSettings:
         if catalog.saved_field_still_encrypted(field, self.raw):
             # TASK-34100.4.1: "Leave blank to keep" would keep an unusable key;
             # once Replace or Clear is staged, the hint is already acted on.
-            return staged + source + ("." if staged else " — re-enter or clear it.")
+            if staged:
+                return staged + source + "."
+            return catalog.still_encrypted_hint(field)
         return (
             staged
             + source

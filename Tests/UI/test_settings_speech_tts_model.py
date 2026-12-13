@@ -7,6 +7,7 @@ from copy import deepcopy
 import pytest
 
 from Tests.private_profile import private_profile_test
+from tldw_chatbook.Chat.provider_readiness import STILL_ENCRYPTED_REENTER_OR_CLEAR
 from tldw_chatbook.TTS.audio_cpp_config import AudioCppConfig
 from tldw_chatbook.TTS.audio_cpp_guided_config import AudioCppSettingsConfig
 from tldw_chatbook.TTS.openai_compatible_config import (
@@ -1924,7 +1925,7 @@ async def test_panel_never_calls_a_still_encrypted_key_a_shadowed_fallback(
         technical = " ".join(str(node.render()) for node in details.query(Static))
         assert "Credential provenance: Environment;" in technical
         assert "A saved local fallback is shadowed." not in technical
-        assert "Saved key is still encrypted — re-enter or clear it." in technical
+        assert STILL_ENCRYPTED_REENTER_OR_CLEAR in technical
         leaked = "enc:" in technical or "environment-secret" in technical
         assert not leaked
         assert app.query("#settings-speech-elevenlabs-credential-clear")
@@ -1962,7 +1963,7 @@ async def test_panel_names_a_still_encrypted_credential_and_clear_removes_it(
         await pilot.pause()
         row = app.query_one("#settings-speech-elevenlabs-credential")
         rendered = " ".join(str(node.render()) for node in row.query(Static))
-        assert "Saved key is still encrypted — re-enter or clear it." in rendered
+        assert STILL_ENCRYPTED_REENTER_OR_CLEAR in rendered
         assert "A local credential is available." not in rendered
         assert (
             str(
@@ -2000,3 +2001,108 @@ async def test_panel_names_a_still_encrypted_credential_and_clear_removes_it(
         assert "No credential is saved in Chatbook." in rendered
         assert not app.query("#settings-speech-elevenlabs-credential-clear")
         assert panel.state.credentials["elevenlabs"].source is CredentialSource.MISSING
+
+
+def test_the_speech_still_encrypted_sentence_is_readiness_s_shared_one() -> None:
+    # Code review (Minor 1): Speech said "Saved key ..." while Web Search said
+    # "Saved API key ..."; both now show the one readiness sentence.
+    assert STILL_ENCRYPTED_REENTER_OR_CLEAR == (
+        "Saved API key is still encrypted — re-enter or clear it."
+    )
+    assert CredentialSource.SAVED_ENCRYPTED.value == "Saved API key is still encrypted"
+
+
+def test_credential_state_marks_a_still_encrypted_saved_key_explicitly() -> None:
+    state = load_global_speech_tts_state(
+        {
+            "COMPREHENSIVE_CONFIG_RAW": {
+                "api_settings": {"openai": {"api_key": _STRANDED_CREDENTIAL}},
+                "API": {"elevenlabs_api_key": "plain"},
+            }
+        },
+        environment={"OPENAI_API_KEY": "environment-secret"},
+    )
+
+    assert state.credentials["openai"].local_encrypted is True
+    assert state.credentials["elevenlabs"].local_encrypted is False
+
+
+@pytest.mark.asyncio
+@private_profile_test
+async def test_inspector_branches_on_local_encrypted_not_on_shadowing(
+    request,
+) -> None:
+    # Code review (Minor 2): the inspector inferred "still encrypted" from
+    # local_saved, an Environment source and NOT local_shadowed. Each state
+    # below flips local_shadowed against that inference; the copy must follow
+    # local_encrypted alone. A Replace then saves plaintext, so the flag clears.
+    from dataclasses import replace
+
+    from textual.widgets import Collapsible, Static
+
+    from Tests.UI.test_settings_speech_tts_panel import _PanelHarness
+    from tldw_chatbook.Event_Handlers.STTS_Events.stts_events import (
+        STTSSettingsSaveResult,
+    )
+    from tldw_chatbook.Widgets.Settings_Widgets.speech_tts_settings_panel import (
+        SpeechTTSSettingsPanel,
+    )
+
+    def technical_copy(app) -> str:
+        details = app.query_one("#settings-speech-details", Collapsible)
+        return " ".join(str(node.render()) for node in details.query(Static))
+
+    environment = {"ELEVENLABS_API_KEY": "environment-secret"}
+    encrypted = load_global_speech_tts_state(
+        {
+            "COMPREHENSIVE_CONFIG_RAW": {
+                "api_settings": {"elevenlabs": {"api_key": _STRANDED_CREDENTIAL}}
+            }
+        },
+        environment=environment,
+    )
+    credential = encrypted.credentials["elevenlabs"]
+    assert credential.local_encrypted is True
+    encrypted.credentials["elevenlabs"] = replace(credential, local_shadowed=True)
+    app = _PanelHarness(configure_provider="elevenlabs", state=encrypted)
+    async with app.run_test(size=(150, 150)) as pilot:
+        await pilot.pause()
+        technical = technical_copy(app)
+        assert STILL_ENCRYPTED_REENTER_OR_CLEAR in technical
+        assert "A saved local fallback is shadowed." not in technical
+
+        panel = app.query_one("#panel", SpeechTTSSettingsPanel)
+        panel.submit_credential_mutation(
+            "elevenlabs", CredentialIntent.REPLACE, "replacement-secret"
+        )
+        await pilot.pause()
+        panel.receive_stts_settings_save_result(
+            STTSSettingsSaveResult(
+                request_id=1,
+                persisted=True,
+                provider_statuses={"elevenlabs": "unchanged"},
+                provider_configuration_revisions={"elevenlabs": 1},
+                provider_runtime_revisions={"elevenlabs": 1},
+            )
+        )
+        await pilot.pause()
+        assert panel.state.credentials["elevenlabs"].local_encrypted is False
+
+    plain = load_global_speech_tts_state(
+        {
+            "COMPREHENSIVE_CONFIG_RAW": {
+                "api_settings": {"elevenlabs": {"api_key": "plain"}}
+            }
+        },
+        environment=environment,
+    )
+    plain.credentials["elevenlabs"] = replace(
+        plain.credentials["elevenlabs"], local_shadowed=False
+    )
+    app = _PanelHarness(configure_provider="elevenlabs", state=plain)
+    async with app.run_test(size=(150, 150)) as pilot:
+        await pilot.pause()
+        technical = technical_copy(app)
+        assert "Credential provenance: Environment;" in technical
+        assert "still encrypted" not in technical
+        assert "environment-secret" not in technical
