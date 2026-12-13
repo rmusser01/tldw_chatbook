@@ -1652,7 +1652,7 @@ class _ReviewSelectedControllerFake:
     def _resolve_library_media_basket(self, canonical_ids):
         return LibraryMediaController._resolve_library_media_basket(self, canonical_ids)
 
-    def _drop_unresolved_library_media_selection(self, canonical_ids, *, action):
+    async def _drop_unresolved_library_media_selection(self, canonical_ids, *, action):
         self._screen.dropped.append((tuple(canonical_ids), action))
 
 

@@ -278,8 +278,10 @@ async def test_contended_write_never_paints_a_success_receipt(tmp_path):
                 notified = host.app_instance.library_media_notifications
                 # TASK-34000.32 (ADR-067 amendment point 4): a refused item
                 # leaves the selection, and the warning says so.
+                title = db.get_media_by_id(_backing(target))["title"]
                 assert [message for message, _ in notified] == [
-                    "Could not delete 1 of 1 selected media item; it left the selection."
+                    f'Could not delete 1 of 1 selected media item ("{title}"); '
+                    "it left the selection."
                 ]
                 assert all(
                     kwargs.get("severity") == "warning" for _, kwargs in notified
@@ -477,10 +479,16 @@ async def test_rail_media_count_returns_to_the_restored_total_after_undo(tmp_pat
 # is already in Trash, so a bulk Delete counted an item trashed elsewhere as
 # its own: in the confirm, on the receipt, off the rail, and back on Undo.
 
-_DELETE_SKIPPED_ONE = (
-    "Delete skipped 1 selected item that is no longer in the Library; "
-    "it left the selection."
-)
+_WARNING = {"severity": "warning", "markup": False}
+
+
+def _delete_skipped(db: MediaDatabase, media_id: str) -> str:
+    """Delete's named report for one item gone elsewhere (fix round 2)."""
+    title = db.get_media_by_id(_backing(media_id), include_trash=True)["title"]
+    return (
+        f'Delete skipped 1 selected item that is no longer in the Library ("{title}"); '
+        "it left the selection."
+    )
 
 
 async def _select_media_rows(screen, pilot, count: int) -> tuple[str, ...]:
@@ -564,7 +572,7 @@ async def test_bulk_delete_names_and_drops_an_item_trashed_before_it_armed(tmp_p
             screen.query_one("#library-media-delete-selected", Button).press()
             await _wait_for_condition(
                 pilot,
-                lambda: _DELETE_SKIPPED_ONE in [message for message, _ in notified],
+                lambda: _delete_skipped(db, gone) in [message for message, _ in notified],
                 message=lambda: f"No Delete notice: {notified!r}",
             )
             assert gone not in screen._media_state.row_selection.ids
@@ -588,7 +596,7 @@ async def test_bulk_delete_names_and_drops_an_item_trashed_before_it_armed(tmp_p
             assert _fresh_is_trash(db_path, _backing(gone)) == 1
             assert [_fresh_is_trash(db_path, _backing(k)) for k in kept] == [0, 0]
             await _wait_for_painted_media_count(host, screen, pilot, 3)
-            assert notified == [(_DELETE_SKIPPED_ONE, {"severity": "warning"})]
+            assert notified == [(_delete_skipped(db, gone), _WARNING)]
     finally:
         db.close_connection()
 
@@ -624,7 +632,7 @@ async def test_bulk_delete_confirm_drops_an_item_trashed_after_it_armed(tmp_path
             assert screen._media_state.confirming_bulk_delete is True
 
             await _confirm_bulk_delete(screen, pilot)
-            assert _DELETE_SKIPPED_ONE in [message for message, _ in notified], notified
+            assert _delete_skipped(db, gone) in [message for message, _ in notified], notified
             assert gone not in screen._media_state.row_selection.ids
             assert screen._media_state.delete_receipt_ids == (first, last)
             receipt = _painted_copy(host, screen, "#library-media-bulk-delete-receipt-copy")
@@ -635,7 +643,7 @@ async def test_bulk_delete_confirm_drops_an_item_trashed_after_it_armed(tmp_path
             assert _fresh_is_trash(db_path, _backing(gone)) == 1
             assert [_fresh_is_trash(db_path, _backing(k)) for k in (first, last)] == [0, 0]
             await _wait_for_painted_media_count(host, screen, pilot, 3)
-            assert notified == [(_DELETE_SKIPPED_ONE, {"severity": "warning"})]
+            assert notified == [(_delete_skipped(db, gone), _WARNING)]
     finally:
         db.close_connection()
 
@@ -689,7 +697,7 @@ async def test_bulk_delete_never_claims_an_item_trashed_during_its_own_calls(
             # The rail drops by what this delete trashed (4 - 2). The other
             # writer's trash is the next snapshot read's to count.
             await _wait_for_painted_media_count(host, screen, pilot, 2)
-            assert notified == [(_DELETE_SKIPPED_ONE, {"severity": "warning"})]
+            assert notified == [(_delete_skipped(db, gone), _WARNING)]
 
             await _undo_bulk_delete(screen, pilot)
             assert _fresh_is_trash(db_path, _backing(gone)) == 1

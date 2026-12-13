@@ -400,14 +400,15 @@ you selected the items, and Delete's question names the off-page part:
 withdraws an armed bulk-delete confirmation; press Delete again to re-arm
 it over the whole selection. An item leaves the selection once it is in
 Trash, whether a bulk Delete or the Reader's "Move to trash" put it there.
-An item a bulk Delete could not delete leaves it too: the warning counts it
-("Could not delete 1 of 3 selected media items; it left the selection."),
-and select mode stays on. If the media service is unavailable, nothing is
+An item a bulk Delete could not delete leaves it too: the warning names it
+("Could not delete 1 of 3 selected media items ("Q3 budget"); it left the
+selection."), and select mode stays on. If the media service is unavailable, nothing is
 deleted and the selection stays as it was. An item trashed or deleted
 somewhere else leaves the selection as well: Review, Analyze, Export and
-Delete check the selection before they act, say how many items they skipped
-("Delete skipped 1 selected item that is no longer in the Library; it left
-the selection."), and act on the rest: Analyze's receipt never counts it
+Delete check the selection before they act, name the items they skipped
+("Delete skipped 1 selected item that is no longer in the Library ("Q3
+budget"); it left the selection." — up to three titles, then "and N more"),
+and act on the rest: Analyze's receipt never counts it
 as failed, Delete's question counts only items still in the Library, and
 Delete's receipt and Undo cover only what it trashed, even when another
 program trashes a selected item while Delete is running. If that check
@@ -716,8 +717,8 @@ an archived conversation, with confirmation where required.
    sort, filter or change the type and keep checking. Export, Review,
    Analyze and Delete act on every selected item, in the order you selected
    them. If a selected item was trashed or deleted elsewhere, Review,
-   Analyze, Export and Delete say how many they skipped, and those items
-   leave the selection.
+   Analyze, Export and Delete name what they skipped, and those items leave
+   the selection.
 2. The "Export bundle (.zip)" form opens — name, destination, and options
    are covered in [import & export](import-and-export.md).
 

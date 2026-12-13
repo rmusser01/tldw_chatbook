@@ -228,13 +228,16 @@ def test_analyze_and_export_take_the_whole_basket_in_selection_order():
     async def resolve_all(ids):
         return tuple(ids), ()
 
+    async def drop(ids, **kwargs):
+        dropped.append((ids, kwargs))
+
     fake = SimpleNamespace(
         _media_state=SimpleNamespace(row_selection=selection, bulk_delete_in_flight=False),
         _build_library_media_state=lambda: SimpleNamespace(rows=()),
         _start_library_media_analyze=lambda ids, **kwargs: started.append((ids, kwargs)),
         _open_library_export_canvas=open_export,
         _resolve_library_media_basket=resolve_all,
-        _drop_unresolved_library_media_selection=lambda ids, **kwargs: dropped.append((ids, kwargs)),
+        _drop_unresolved_library_media_selection=drop,
     )
     press = SimpleNamespace(stop=lambda: None)
     LibraryMediaController.handle_library_media_analyze_selected(fake, press)
@@ -311,13 +314,19 @@ def test_the_delete_warning_says_refused_items_left_the_selection():
     missing service refused nothing."""
     from tldw_chatbook.Library.library_media_state import library_media_delete_failed_notice
 
-    assert library_media_delete_failed_notice(1, 1, left=1) == (
-        "Could not delete 1 of 1 selected media item; it left the selection."
+    # Fix round 2 (ADR-067 amendment point 4, "reported per item"): what
+    # left is named, in the shared names shape.
+    assert library_media_delete_failed_notice(1, 1, left=1, titles=["Q3 budget"]) == (
+        'Could not delete 1 of 1 selected media item ("Q3 budget"); it left the '
+        "selection."
     )
-    assert library_media_delete_failed_notice(2, 5, left=2) == (
-        "Could not delete 2 of 5 selected media items; they left the selection."
+    assert library_media_delete_failed_notice(
+        5, 5, left=5, titles=["A", "B", "C"]
+    ) == (
+        'Could not delete 5 of 5 selected media items ("A", "B", "C" and 2 more); '
+        "they left the selection."
     )
-    assert library_media_delete_failed_notice(3, 3, left=0) == (
+    assert library_media_delete_failed_notice(3, 3, left=0, titles=()) == (
         "Could not delete 3 of 3 selected media items."
     )
 
@@ -359,7 +368,15 @@ async def test_a_refused_delete_leaves_the_basket_and_the_rest_are_trashed(monke
         deleted = [call["media_id"] for call in service.delete_calls[before:]]
         assert deleted == [int(canonical.rsplit(":", 1)[-1]) for canonical in rest]
         # Reported, and the report says it left the selection.
-        assert "Could not delete 1 of 3 selected media items; it left the selection." in toasts
+        refused_title = next(
+            str(item["title"])
+            for item in screen._library_media_browse_controller.retained_items
+            if str(item["id"]) == refused
+        )
+        assert (
+            f'Could not delete 1 of 3 selected media items ("{refused_title}"); '
+            "it left the selection."
+        ) in toasts
         assert screen._media_state.row_selection.count == 0
         assert screen._media_state.select_mode is True  # a partial failure keeps select mode
 
@@ -541,15 +558,34 @@ async def test_review_reports_and_drops_an_item_trashed_elsewhere(tmp_path, monk
 
 
 def test_the_unresolved_notice_names_the_action_and_agrees_in_number():
+    """ADR-067 amendment point 4 ("reported per item", owner-approved; fix
+    round 2): every bulk action's report names what left, in one shape --
+    at most three titles, each clipped, then "and N more". RED on
+    521302b4dd: the notice counted items and named none."""
     from tldw_chatbook.Library.library_media_state import library_media_unresolved_notice
 
-    assert library_media_unresolved_notice("Review", 1) == (
-        "Review skipped 1 selected item that is no longer in the Library; "
-        "it left the selection."
+    assert library_media_unresolved_notice("Review", 1, ["Q3 budget"]) == (
+        'Review skipped 1 selected item that is no longer in the Library '
+        '("Q3 budget"); it left the selection.'
     )
-    assert library_media_unresolved_notice("Export", 3) == (
-        "Export skipped 3 selected items that are no longer in the Library; "
-        "they left the selection."
+    assert library_media_unresolved_notice("Export", 3, ["A", "B", "C"]) == (
+        'Export skipped 3 selected items that are no longer in the Library '
+        '("A", "B" and "C"); they left the selection.'
+    )
+    assert library_media_unresolved_notice("Delete", 5, ["A", "B", "C"]) == (
+        'Delete skipped 5 selected items that are no longer in the Library '
+        '("A", "B", "C" and 2 more); they left the selection.'
+    )
+    long_title = "An unusually long working title\nthat wraps onto a second line"
+    assert library_media_unresolved_notice("Analyze", 2, [long_title, "  "]) == (
+        'Analyze skipped 2 selected items that are no longer in the Library '
+        '("An unusually long working…" and "Untitled media"); they left the '
+        'selection.'
+    )
+    # A title with no space to break at is cut at the limit.
+    assert library_media_unresolved_notice("Review", 1, ["x" * 40]) == (
+        'Review skipped 1 selected item that is no longer in the Library '
+        f'("{"x" * 29}…"); it left the selection.'
     )
 
 
@@ -653,8 +689,9 @@ def test_a_basket_read_that_fails_acts_on_nothing_and_drops_nothing(monkeypatch)
         (unchecked + "nothing was analyzed.", {"severity": "warning"}),
         (unchecked + "no review set was built.", {"severity": "warning"}),
         (unchecked + "nothing was exported.", {"severity": "warning"}),
-        (unchecked + "nothing was deleted.", {"severity": "warning"}),
-        (unchecked + "nothing was deleted.", {"severity": "warning"}),
+        # Delete's warnings are literal since fix round 2 (they can name titles).
+        (unchecked + "nothing was deleted.", {"severity": "warning", "markup": False}),
+        (unchecked + "nothing was deleted.", {"severity": "warning", "markup": False}),
     ]
     assert selection.ordered_ids == basket
     assert state.select_mode is True
@@ -755,6 +792,9 @@ def test_a_delete_press_retired_while_its_read_runs_arms_nothing():
     )
     dropped: list = []
 
+    async def drop(ids, **_kwargs):
+        dropped.append(ids)
+
     def resolving_after(change):
         async def resolve(ids):
             change()
@@ -764,7 +804,7 @@ def test_a_delete_press_retired_while_its_read_runs_arms_nothing():
 
     fake = SimpleNamespace(
         _media_state=state,
-        _drop_unresolved_library_media_selection=lambda ids, **kwargs: dropped.append(ids),
+        _drop_unresolved_library_media_selection=drop,
         _register_footer_shortcuts=lambda: None,
         refresh=lambda **_kwargs: None,
     )
@@ -819,11 +859,12 @@ async def test_analyze_reports_and_drops_an_item_trashed_elsewhere(tmp_path, mon
             assert state.analyze_failed_ids == ()
             assert (state.analyze_total, state.analyze_done) == (2, 2)
             assert generated == list(kept)
+            gone_title = db.get_media_by_id(_backing(gone), include_trash=True)["title"]
             assert notified == [
                 (
-                    "Analyze skipped 1 selected item that is no longer in the Library; "
-                    "it left the selection.",
-                    {"severity": "warning"},
+                    "Analyze skipped 1 selected item that is no longer in the Library "
+                    f'("{gone_title}"); it left the selection.',
+                    {"severity": "warning", "markup": False},
                 )
             ]
             copy = await _wait_for_selector(screen, pilot, "#library-media-analyze-receipt-copy")
@@ -831,3 +872,102 @@ async def test_analyze_reports_and_drops_an_item_trashed_elsewhere(tmp_path, mon
             assert "analyzed · 2 of 2" in painted and "failed" not in painted, painted
     finally:
         db.close_connection()
+
+
+async def test_a_dropped_title_with_markup_is_named_literally(tmp_path):
+    """Fix round 2 (ADR-067 amendment point 4, "reported per item"): the
+    report names an item by its stored title -- read through Trash once no
+    page row shows it -- and the title's own brackets reach the toast as
+    text (``markup=False``), never as markup.
+
+    RED on 521302b4dd: the notice named no title.
+    """
+    host, screen, db, notified = _real_host(tmp_path, items=2)
+    marked, _, _ = db.add_media_with_keywords(
+        title="[b]Q3[/] budget", content="markup title body", media_type="article", keywords=[]
+    )
+    marked_id = f"local:media:{marked}"
+    expected = (
+        "Export skipped 1 selected item that is no longer in the Library "
+        '("[b]Q3[/] budget"); it left the selection.'
+    )
+    try:
+        # ``run_test`` mounts no toast rack unless asked (Textual's default).
+        async with host.run_test(size=SIZE, notifications=True) as pilot:
+            await _browse_real(screen, pilot)
+            assert marked_id in await _select_real_rows(screen, pilot, 3)
+            db.mark_as_trash(int(marked))
+            # A later page read (a resume, a page turn) no longer shows it.
+            browse = screen._library_media_browse_controller
+            browse.request(browse.applied_scope, focus_identity=None)
+            await _wait_for_condition(
+                pilot,
+                lambda: not browse.loading
+                and all(str(item["id"]) != marked_id for item in browse.retained_items),
+                message="the page read still shows the trashed item",
+            )
+            (await _wait_for_selector(screen, pilot, "#library-media-export-selected")).press()
+            await _wait_for_condition(
+                pilot,
+                lambda: any(message == expected for message, _k in notified),
+                message=lambda: f"no named Export notice: {notified!r}",
+            )
+            [kwargs] = [k for message, k in notified if message == expected]
+            assert kwargs == {"severity": "warning", "markup": False}
+            # Shown exactly as the app shows it: the brackets stay text.
+            host.notify(expected, **kwargs)
+            toast = await _wait_for_selector(screen, pilot, "Toast")
+            await pilot.pause()
+            assert "[b]Q3[/]" in _painted(host, toast.region)
+    finally:
+        db.close_connection()
+
+
+def test_report_titles_come_from_the_page_then_a_read_through_trash():
+    """Fix round 2: a report's names come from the page's rows first, then
+    one allowlist read that also sees Trash and soft-deleted rows. An item
+    no read returns reads "Media item N", and a failed read costs only the
+    names. Only the first three are looked up.
+
+    RED on 521302b4dd: there is no title lookup.
+    """
+    import asyncio
+
+    from tldw_chatbook.UI.Library_Modules.library_media_controller import (
+        LibraryMediaController,
+    )
+
+    reads: list = []
+
+    async def search(**kwargs):
+        reads.append(kwargs)
+        return {"items": [{"backing_media_id": 8, "title": "In Trash"}]}
+
+    async def failing(**kwargs):
+        raise OSError("database is locked")
+
+    async def passthrough(call, *args, isolate_in_worker=False, **kwargs):
+        return await call(*args, **kwargs)
+
+    basket = ("local:media:7", "local:media:8", "local:media:9", "local:media:10")
+    for read, expected in (
+        (search, ("On this page", "In Trash", "Media item 9")),
+        (failing, ("On this page", "Media item 8", "Media item 9")),
+    ):
+        fake = SimpleNamespace(
+            app_instance=SimpleNamespace(
+                media_reading_scope_service=SimpleNamespace(search_media=read)
+            ),
+            _run_library_service_call=passthrough,
+            _library_media_browse_controller=SimpleNamespace(
+                retained_items=({"id": "local:media:7", "title": "On this page"},)
+            ),
+        )
+        titles = asyncio.run(LibraryMediaController._library_media_item_titles(fake, basket))
+        assert titles == expected
+    [only] = reads
+    assert (only["id_allowlist"], only["include_trash"], only["include_deleted"]) == (
+        [8, 9],
+        True,
+        True,
+    )

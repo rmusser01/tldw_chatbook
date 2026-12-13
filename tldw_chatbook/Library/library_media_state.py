@@ -917,24 +917,63 @@ def library_media_offpage_note(total: int, on_page: int) -> str:
     return f"Actions include {off_page} not on this page." if off_page > 0 else ""
 
 
-def library_media_unresolved_notice(action: str, count: int) -> str:
+#: TASK-34000.32 fix round 2 (ADR-067 amendment point 4, "reported per
+#: item"): a bulk report names at most this many items, then counts the rest.
+LIBRARY_MEDIA_REPORT_NAMES = 3
+_REPORT_NAME_MAX_CHARS = 30
+
+
+def library_media_report_names(count: int, titles: Sequence[str]) -> str:
+    """Name the items a bulk report covers: '"A", "B", "C" and 2 more'.
+
+    The one names shape every bulk action's report shares (TASK-34000.32 fix
+    round 2). Each title is put on one line and clipped to 30 characters,
+    at a word break when there is one in its second half. The text is
+    literal; a caller that shows it passes ``markup=False``.
+
+    Args:
+        count: How many items the report covers.
+        titles: Their titles in selection order; only the first three are
+            named.
+    """
+    shown: list[str] = []
+    for title in titles[:LIBRARY_MEDIA_REPORT_NAMES]:
+        text = " ".join(str(title).split()) or "Untitled media"
+        if len(text) > _REPORT_NAME_MAX_CHARS:
+            cut = text[: _REPORT_NAME_MAX_CHARS - 1]
+            space = cut.rfind(" ")
+            if space >= _REPORT_NAME_MAX_CHARS // 2:
+                cut = cut[:space]
+            text = cut.rstrip() + "…"
+        shown.append(f'"{text}"')
+    rest = count - len(shown)
+    if rest > 0:
+        return f"{', '.join(shown)} and {rest} more"
+    return " and ".join(shown) if len(shown) < 3 else f"{shown[0]}, {shown[1]} and {shown[2]}"
+
+
+def library_media_unresolved_notice(action: str, count: int, titles: Sequence[str]) -> str:
     """The one sentence a bulk action uses for ids it could not resolve.
 
     ADR-067 amendment 2026-12-11, point 4 (TASK-34000.32): an id trashed or
-    deleted elsewhere, or refused, is reported and leaves the selection.
+    deleted elsewhere is reported per item and leaves the selection.
 
     Args:
         action: The action's name as its button says it ("Review", "Export").
         count: How many selected ids no longer resolve (> 0).
+        titles: Their titles, in selection order (the first three named).
     """
     noun, verb, pronoun = ("item", "is", "it") if count == 1 else ("items", "are", "they")
     return (
-        f"{action} skipped {count} selected {noun} that {verb} no longer in "
-        f"the Library; {pronoun} left the selection."
+        f"{action} skipped {count} selected {noun} that {verb} no longer in the "
+        f"Library ({library_media_report_names(count, titles)}); {pronoun} left "
+        "the selection."
     )
 
 
-def library_media_delete_failed_notice(failed: int, total: int, *, left: int) -> str:
+def library_media_delete_failed_notice(
+    failed: int, total: int, *, left: int, titles: Sequence[str]
+) -> str:
     """Bulk Delete's warning when some selected items were not deleted.
 
     task-3020 AC6: pluralized off the denominator (the whole confirmed
@@ -948,10 +987,18 @@ def library_media_delete_failed_notice(failed: int, total: int, *, left: int) ->
         failed: How many of the batch were not deleted.
         total: The whole confirmed batch.
         left: How many of the failed items left the selection.
+        titles: The titles of those that left, named per item in the shared
+            shape (fix round 2); unused when ``left`` is 0.
     """
     noun = "item" if total == 1 else "items"
-    clause = "" if left <= 0 else f"; {'it' if left == 1 else 'they'} left the selection"
-    return f"Could not delete {failed} of {total} selected media {noun}{clause}."
+    if left <= 0:
+        return f"Could not delete {failed} of {total} selected media {noun}."
+    names = library_media_report_names(left, titles)
+    pronoun = "it" if left == 1 else "they"
+    return (
+        f"Could not delete {failed} of {total} selected media {noun} ({names}); "
+        f"{pronoun} left the selection."
+    )
 
 
 @dataclass(frozen=True)

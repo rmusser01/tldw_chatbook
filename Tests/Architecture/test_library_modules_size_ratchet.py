@@ -695,7 +695,12 @@ _BUDGETS: dict[str, int] = {
     # read with no item list fails instead of dropping the basket, and
     # Review's failure copy matches the others (+46/-17): 11897 -> 11926
     # (measured).
-    "tldw_chatbook/UI/Library_Modules/library_media_controller.py": 11926,
+    # 2026-12-12, same task and owner decision, fix round 2 (owner: ADR-067
+    # point 4's "reported per item" binds): every bulk report names its
+    # items -- a title lookup (page rows, then one read through Trash), an
+    # async drop helper with literal toasts, and the refusal's names
+    # (+74/-11): 11926 -> 11989 (measured).
+    "tldw_chatbook/UI/Library_Modules/library_media_controller.py": 11989,
     # 2026-09-08, wave-8 task 2 (notes controller PR, notes series 2/N):
     # born governed. 185 moved methods carrying 3,934 source lines of body,
     # plus the module docstring, imports, the constructor's 93 keyword-only

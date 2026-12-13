@@ -688,6 +688,7 @@ from ...Library.library_media_reader_state import (
     settle_success,
 )
 from ...Library.library_media_state import (
+    LIBRARY_MEDIA_REPORT_NAMES,
     MEDIA_SORT_CHOICES,
     LibraryMediaCanvasState,
     LibraryMediaTrashState,
@@ -6947,7 +6948,7 @@ class LibraryMediaController:
                     severity="warning",
                 )
             return
-        self._drop_unresolved_library_media_selection(unresolved, action="Export")
+        await self._drop_unresolved_library_media_selection(unresolved, action="Export")
         if not resolved:
             return
         await self._open_library_export_canvas(ExportScope(kind="media", ids=resolved))
@@ -7007,20 +7008,78 @@ class LibraryMediaController:
         unresolved = tuple(c for c in canonical_ids if backing[c] not in found)
         return resolved, unresolved
 
-    def _drop_unresolved_library_media_selection(
+    async def _drop_unresolved_library_media_selection(
         self, canonical_ids: Sequence[str], *, action: str
     ) -> None:
-        """Report ``canonical_ids`` and drop them from the basket (point 4)."""
+        """Report ``canonical_ids`` by name and drop them from the basket.
+
+        ADR-067 amendment point 4: "reported per item" (fix round 2). The
+        toast is literal (``markup=False``): it carries stored titles.
+        """
         if not canonical_ids:
             return
+        titles = await self._library_media_item_titles(canonical_ids)
         self._media_state.row_selection.discard_all(canonical_ids)
         notify = getattr(self.app_instance, "notify", None)
         if callable(notify):
             notify(
-                library_media_unresolved_notice(action, len(canonical_ids)),
+                library_media_unresolved_notice(action, len(canonical_ids), titles),
                 severity="warning",
+                markup=False,
             )
         _sync_library_canvas(self, "media")
+
+    async def _library_media_item_titles(
+        self, canonical_ids: Sequence[str]
+    ) -> tuple[str, ...]:
+        """Titles for the first items a per-item report names, in order.
+
+        TASK-34000.32 fix round 2. The page's rows answer first; the rest
+        come from one allowlist read that also sees Trash and soft-deleted
+        rows, where a dropped item usually is. An item no read returns reads
+        "Media item N", and a read that fails costs only the names: a name
+        never withholds the report.
+
+        Args:
+            canonical_ids: The reported ids, in selection order.
+
+        Returns:
+            One title per id, for at most ``LIBRARY_MEDIA_REPORT_NAMES`` ids.
+        """
+        ids = tuple(canonical_ids[:LIBRARY_MEDIA_REPORT_NAMES])
+        titles: dict[str, str] = {}
+        controller = getattr(self, "_library_media_browse_controller", None)
+        for item in getattr(controller, "retained_items", ()) or ():
+            if str(item.get("id")) in ids:
+                titles[str(item.get("id"))] = str(item.get("title") or "")
+        backing = {c: library_media_int_backing_id(c) for c in ids if c not in titles}
+        wanted = [b for b in dict.fromkeys(backing.values()) if b is not None]
+        search = getattr(
+            getattr(self.app_instance, "media_reading_scope_service", None),
+            "search_media",
+            None,
+        )
+        read: dict[int, str] = {}
+        if wanted and callable(search):
+            with suppress(Exception):
+                payload = await self._run_library_service_call(
+                    search,
+                    mode="local",
+                    query="",
+                    library_summary=True,
+                    isolate_in_worker=True,
+                    id_allowlist=wanted,
+                    include_trash=True,
+                    include_deleted=True,
+                    limit=len(wanted),
+                    offset=0,
+                )
+                for item in payload.get("items") or ():
+                    read[int(item["backing_media_id"])] = str(item.get("title") or "")
+        return tuple(
+            titles[c] if c in titles else read.get(backing[c], f"Media item {backing[c] or c}")
+            for c in ids
+        )
 
     async def _review_library_media_basket(self, canonical_ids: tuple[str, ...]) -> None:
         """Worker: resolve the basket, report and drop what is gone, review the rest.
@@ -7044,7 +7103,7 @@ class LibraryMediaController:
                     severity="warning",
                 )
             return
-        self._drop_unresolved_library_media_selection(unresolved, action="Review")
+        await self._drop_unresolved_library_media_selection(unresolved, action="Review")
         backing_ids = tuple(
             backing_id
             for backing_id in (library_media_int_backing_id(c) for c in resolved)
@@ -7110,7 +7169,7 @@ class LibraryMediaController:
         # interlock meanwhile, retires this press as the guards above would.
         if not self._media_state.select_mode or self._media_state.bulk_delete_in_flight:
             return
-        self._drop_unresolved_library_media_selection(unresolved, action="Delete")
+        await self._drop_unresolved_library_media_selection(unresolved, action="Delete")
         if not resolved or not self._media_state.row_selection.count:
             return
         self._media_state.confirming_bulk_delete = True
@@ -7228,7 +7287,7 @@ class LibraryMediaController:
                 self._notify_library_media_delete_warning(_BASKET_UNREADABLE_DELETE)
                 resolved = ()
             else:
-                self._drop_unresolved_library_media_selection(unresolved, action="Delete")
+                await self._drop_unresolved_library_media_selection(unresolved, action="Delete")
             if resolved:
                 handed_off = True
                 await self._delete_library_media_selection(resolved)
@@ -7327,7 +7386,7 @@ class LibraryMediaController:
             # that path keeps the selection.
             self._media_state.row_selection.discard_all(refused)
             if gone:
-                self._drop_unresolved_library_media_selection(gone, action="Delete")
+                await self._drop_unresolved_library_media_selection(gone, action="Delete")
 
             if succeeded:
                 # task-31943: ``succeeded`` holds canvas row ids
@@ -7395,9 +7454,12 @@ class LibraryMediaController:
             if failed:
                 # task-3020 AC6's plural rule and ADR-067 amendment point 4's
                 # "left the selection" clause live in the formatter.
+                refused_titles = (
+                    await self._library_media_item_titles(refused) if refused else ()
+                )
                 self._notify_library_media_delete_warning(
                     library_media_delete_failed_notice(
-                        len(failed), len(media_ids), left=len(refused)
+                        len(failed), len(media_ids), left=len(refused), titles=refused_titles
                     )
                 )
             else:
@@ -8080,7 +8142,8 @@ class LibraryMediaController:
         """
         notify = getattr(self.app_instance, "notify", None)
         if callable(notify):
-            notify(message, severity="warning")
+            # Literal: a bulk refusal names stored titles (fix round 2).
+            notify(message, severity="warning", markup=False)
 
     # -- TASK-36952.3.3 movers (23), byte-for-byte, original file order --
     def _stop_library_media_selection_debounce(self) -> None:
@@ -9959,7 +10022,7 @@ class LibraryMediaController:
                             severity="warning",
                         )
                     return
-                self._drop_unresolved_library_media_selection(
+                await self._drop_unresolved_library_media_selection(
                     unresolved, action="Analyze"
                 )
                 if not media_ids:

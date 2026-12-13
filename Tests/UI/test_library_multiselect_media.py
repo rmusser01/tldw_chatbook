@@ -107,6 +107,8 @@ def _bind_media_mutation_seams(fake):
         "_delete_library_media_basket",
         "_resolve_library_media_basket",
         "_drop_unresolved_library_media_selection",
+        # Fix round 2: a refusal and a drop name their items.
+        "_library_media_item_titles",
     ):
         setattr(fake, seam, types.MethodType(getattr(LibraryMediaController, seam), fake))
     fake._required_library_media_backing_id = types.MethodType(
@@ -294,7 +296,10 @@ async def test_export_selected_builds_ids_scope():
 
     fake._open_library_export_canvas = _open
     fake._resolve_library_media_basket = _resolve_all
-    fake._drop_unresolved_library_media_selection = lambda *_a, **_k: None
+    async def _drop_none(*_a, **_k):
+        return None
+
+    fake._drop_unresolved_library_media_selection = _drop_none
     event = SimpleNamespace(stop=lambda: None)
     await LibraryMediaController.handle_library_media_export_selected(fake, event)
     # TASK-34000.32 (ADR-067 amendment): the whole basket, in selection order.
