@@ -144,6 +144,19 @@ from tldw_chatbook.Widgets.Persona_Widgets.personas_preview_pane import (
 
 pytestmark = pytest.mark.asyncio
 
+
+def _finite_work(function: Any, args: tuple) -> tuple[Any, tuple]:
+    """The callable an offload runs, and its arguments.
+
+    The Roleplay screen's store reads reach ``asyncio.to_thread`` through
+    ``run_finite_local_worker`` (TASK-34100.16.1.5), whose first argument is
+    the real callable. A fake ``to_thread`` that tells reads apart by their
+    callable looks through the wrapper with this.
+    """
+    if getattr(function, "__name__", None) == "run_finite_local_worker" and args:
+        return args[0], tuple(args[1:])
+    return function, args
+
 CHARACTERS = [
     {
         "id": 1,
@@ -9124,6 +9137,7 @@ class TestServerCharacterSourceIsolation:
         release = asyncio.Event()
 
         async def blocked_to_thread(function, *args, **kwargs):
+            function, args = _finite_work(function, args)
             if function is personas_screen_module.count_character_page:
                 started.set()
                 await release.wait()
@@ -9202,6 +9216,7 @@ class TestServerCharacterSourceIsolation:
 
         async def interleaved_to_thread(function, *args, **kwargs):
             nonlocal count_calls, x_fetch_calls
+            function, args = _finite_work(function, args)
             if function is personas_screen_module.count_character_page:
                 count_calls += 1
                 if count_calls == 1:
@@ -9253,6 +9268,7 @@ class TestServerCharacterSourceIsolation:
 
             async def interleaved_to_thread(function, *args, **kwargs):
                 nonlocal count_calls
+                function, args = _finite_work(function, args)
                 if function is personas_screen_module.count_character_page:
                     count_calls += 1
                     if count_calls == 1:
@@ -9371,6 +9387,7 @@ class TestServerCharacterSourceIsolation:
             )
 
             async def interleaved_to_thread(function, *args, **kwargs):
+                function, args = _finite_work(function, args)
                 if function is personas_screen_module.count_character_page:
                     return 1
                 if function is personas_screen_module.get_character_page_for_ui:
@@ -9475,6 +9492,7 @@ class TestServerCharacterSourceIsolation:
             )
 
             async def interleaved_to_thread(function, *args, **kwargs):
+                function, args = _finite_work(function, args)
                 if function is personas_screen_module.count_character_page:
                     return 1
                 if function is personas_screen_module.get_character_page_for_ui:
@@ -9592,6 +9610,7 @@ class TestServerCharacterSourceIsolation:
 
             async def interleaved_to_thread(function, *args, **kwargs):
                 nonlocal count_calls
+                function, args = _finite_work(function, args)
                 if function is personas_screen_module.count_character_page:
                     count_calls += 1
                     if count_calls == 1:
@@ -9727,6 +9746,7 @@ class TestServerCharacterSourceIsolation:
             )
 
             async def interleaved_to_thread(function, *args, **kwargs):
+                function, args = _finite_work(function, args)
                 if function is personas_screen_module.count_character_page:
                     return 1
                 if function is personas_screen_module.get_character_page_for_ui:
@@ -9845,6 +9865,7 @@ class TestServerCharacterSourceIsolation:
 
             async def interleaved_to_thread(function, *args, **kwargs):
                 nonlocal lore_calls
+                function, args = _finite_work(function, args)
                 if function is PersonasScreen._list_world_books_with_counts:
                     lore_calls += 1
                     if source_mode == "lore" and lore_calls == 1:
@@ -9985,6 +10006,7 @@ class TestServerCharacterSourceIsolation:
             screen = await _mounted(pilot)
 
             async def interleaved_to_thread(function, *args, **kwargs):
+                function, args = _finite_work(function, args)
                 if function is PersonasScreen._list_world_books_with_counts:
                     return await fetch_records()
                 raise AssertionError(f"Unexpected to_thread function: {function!r}")
@@ -10090,6 +10112,7 @@ class TestServerCharacterSourceIsolation:
             screen = await _mounted(pilot)
 
             async def interleaved_to_thread(function, *args, **kwargs):
+                function, args = _finite_work(function, args)
                 if function is PersonasScreen._list_world_books_with_counts:
                     return await fetch_records()
                 raise AssertionError(f"Unexpected to_thread function: {function!r}")
@@ -10207,6 +10230,7 @@ class TestServerCharacterSourceIsolation:
             screen = await _mounted(pilot)
 
             async def interleaved_to_thread(function, *args, **kwargs):
+                function, args = _finite_work(function, args)
                 if function is PersonasScreen._list_world_books_with_counts:
                     return await fetch_records()
                 raise AssertionError(f"Unexpected to_thread function: {function!r}")
