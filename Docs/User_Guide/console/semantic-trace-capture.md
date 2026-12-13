@@ -132,13 +132,21 @@ Console then leaves the oldest messages out of the request, and the
 transcript notes "Earlier messages were trimmed to fit the model's context
 window (N dropped)." The trace cannot record a request that leaves out
 history it already recorded, so with Capture on that send stops at **Trace
-capture blocked**. The Problem line names the trim, and **Send without
-capture** is the first action. **Retry capture** stops at the same callout,
-and so does every later message in that chat while Capture is on; turn
-Capture off for the chat to keep sending. Character chats, and chats with the
-agent runtime off, send this way. A model with no listed context window is
-budgeted at 32,000 tokens, so a chat of long messages can reach this after a
-few dozen exchanges.
+capture blocked**. This happens on the plain provider path: character chats,
+a one-time `/prefill` send, and chats with the agent runtime off. (A chat
+with a pinned response prefill stops earlier, at its second message; see
+**Send without capture** above.) The Problem line names the trim, and **Send
+without capture**, the first action, sends the message. **Retry capture**
+stops at the same callout, and so does every later message until the chat is
+compacted: run `/compact` (or **Compact now** in Chat settings ▸ Context and
+memory) before your next message, and that message is sent with the summary
+and captured. To keep sending without a trace instead, turn Capture off for
+the chat. A chat you compact, with **Compact and send** at the hold or with
+Automatic compaction, stays under the window and is captured as usual. A
+model with no listed context window is budgeted at an estimate: 32,000 tokens
+for most providers, 30,720 for an unlisted Google model and 200,000 for an
+unlisted Anthropic model. With long messages (about 2,400 tokens each), a chat
+outgrows 32,000 tokens at its 13th message.
 
 When Console can prove the provider refused every earlier call of the send,
 none of these opens the "Response delivery status is unknown" panel. That panel is for a request
