@@ -2,6 +2,7 @@
 
 Status: Accepted
 Date: 2026-08-14
+Amended: 2026-12-11 by TASK-34000.32 (Media cross-page selection)
 Related Tasks: TASK-18912, TASK-18913, TASK-18914, TASK-18915, TASK-18916,
 TASK-18917, TASK-18918, TASK-18919
 Supersedes: N/A
@@ -170,3 +171,17 @@ follow-up tasks.
 - [ADR-003: Settings Library/RAG Defaults Boundary](003-settings-library-rag-defaults.md)
 - [ADR-298: Direct Local Library Tool Boundary for Console and MCP](298-local-library-agent-tool-boundary.md)
 - [ADR-033: Application Session State Ownership](033-application-session-state-ownership.md)
+
+## Amendment 2026-12-11 — Media selection is a cross-page basket (TASK-34000.32, finding L-19)
+
+This replaces the Media half of "Conversation and Media selection remains current-page scoped and clears when their applied scope changes." Conversation selection is unchanged.
+
+1. Media select mode holds a memory-only, insertion-ordered set of canonical media ids. Paging, sort, type and query changes neither clear it nor add to it, and do not leave select mode. "Select all N shown" adds exactly the rendered page. Clear empties the set. Done leaves select mode and discards it. A completed bulk delete removes the ids it trashed.
+2. The selection summary states both counts, "N selected · M on this page", in the Prompts summary's shape. M is the selected ids on the rendered page.
+3. Every bulk action (Export, Review, Analyze, Keywords, Delete) acts on the whole set, in selection order. When M < N, the action says before it writes how many targets are not on this page. Delete's ADR-055 confirm names that count.
+4. Unlike Prompts, the set holds identities, not version-captured snapshots: no Media bulk action is a versioned overwrite. An id that no longer resolves (trashed or deleted elsewhere, or refused) is reported per item in the action's receipt and dropped from the set. It never fails the batch.
+5. The set is presentation state owned by the Media controller (ADR-003). It is never persisted: ADR-033 snapshots keep only the applied scope. A stale page disables bulk actions as before but does not clear the set.
+
+Consequence: Media's per-render reconcile of selection to the page, and the "Selection cleared." notice on scope change, are retired.
+
+Owner approval: 2026-12-11 (TASK-34000.32 polish-3 rulings). Implementation notes: the statement in point 3 is the always-visible line under the summary ("Actions include K not on this page.") for the one-press actions, plus Delete's confirm copy and the Keywords dialog title.
