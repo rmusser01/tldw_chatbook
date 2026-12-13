@@ -15,9 +15,10 @@ These tests are joined end to end: the real ``ConsoleProviderGateway``
 resolves each provider from config and dispatches through the real
 ``chat_api_call`` and its real adapter (``chat_with_custom_openai``, the
 strict hosted engine for a custom endpoint, ``chat_with_vllm``,
-``chat_with_anthropic``, a hosted engine preset), driven by the real
-``ConsoleAgentBridge`` a Console send uses. The server is a loopback OpenAI-compatible endpoint that refuses
-``"stream": true`` the way such servers do. Only the socket is local.
+``chat_with_anthropic``, ``chat_with_openai``, a hosted engine preset),
+driven by the real ``ConsoleAgentBridge`` a Console send uses. The server is
+a loopback OpenAI-compatible endpoint that refuses ``"stream": true`` the way
+such servers do. Only the socket is local.
 """
 
 from __future__ import annotations
@@ -553,14 +554,17 @@ def test_self_hosted_retry_that_also_fails_shows_the_retry_failure(tmp_path):
 
 
 @pytest.mark.loopback_network
-@pytest.mark.parametrize("provider", ["anthropic", "zenmux"], ids=lambda p: p)
+@pytest.mark.parametrize("provider", ["anthropic", "zenmux", "openai"], ids=lambda p: p)
 def test_cloud_refused_stream_is_not_retried_and_names_streaming(tmp_path, provider):
     """A cloud 400 is usually a real request error: no silent second call.
 
     The failure names the Streaming setting and its actual settings locations
     (TASK-37180). ``zenmux`` stands for the strict hosted-engine presets: the
     hosted engine a named custom endpoint shares does not make a cloud
-    preset retried (TASK-37762).
+    preset retried (TASK-37762). ``openai`` checks its stream's status on the
+    first read, after ``chat_api_call`` returned; its refusal used to become
+    an SSE error line, a status-less 502 the agent sent three times
+    (TASK-37700, fixed by TASK-42529).
     """
     with _server() as server:
         gateway, resolution = _resolve(provider, server.base_url)
