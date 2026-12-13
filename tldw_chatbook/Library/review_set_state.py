@@ -324,6 +324,59 @@ def build_pinned_items(
     return items, truncated
 
 
+def reconcile_pinned_items(
+    items: "Iterable[ReviewSetItem]",
+    cursor: int,
+    saved: "Iterable[tuple[int, str]]",
+    *,
+    cap: int = REVIEW_SET_CAP,
+) -> tuple[tuple[ReviewSetItem, ...], int]:
+    """Bring a resumed set's items in line with a membership store.
+
+    TASK-34000.36 fix round 2 (AC#7): a Read later set is the one exception to
+    the snapshot rule above. Home's count and the view it opens read the same
+    store, so on resume the set mirrors it:
+    - items still in ``saved`` keep their order and done marks;
+    - the others are dropped;
+    - items of ``saved`` not pinned yet are appended, in ``saved`` order.
+
+    Positions are re-numbered densely from 0, and the result is capped at
+    ``cap`` (appended items are dropped first).
+
+    Args:
+        items: The set's pinned members, in position order.
+        cursor: The set's absolute cursor position.
+        saved: The store's ``(backing_media_id, title)`` pairs.
+        cap: Maximum items to keep.
+
+    Returns:
+        ``(items, cursor)``. The cursor stays on its item. If that item was
+        dropped, it moves to the next kept item after it, else to the first
+        appended item, else to the last kept item. Empty items give cursor 0.
+    """
+    saved_titles: dict[int, str] = {}
+    for backing_media_id, title in saved:
+        saved_titles.setdefault(int(backing_media_id), str(title))
+    ordered = sorted(items, key=lambda item: item.position)
+    kept = [item for item in ordered if item.backing_media_id in saved_titles]
+    pinned = {item.backing_media_id for item in ordered}
+    added = [bid for bid in saved_titles if bid not in pinned]
+    added = added[: max(cap - len(kept), 0)]
+    kept = kept[:cap]
+    new_cursor = next(
+        (index for index, item in enumerate(kept) if item.position >= cursor),
+        len(kept) if added else max(len(kept) - 1, 0),
+    )
+    result = [
+        ReviewSetItem(index, item.backing_media_id, item.title_snapshot, item.done, item.done_at)
+        for index, item in enumerate(kept)
+    ] + [
+        ReviewSetItem(len(kept) + offset, bid, saved_titles[bid], False, None)
+        for offset, bid in enumerate(added)
+    ]
+    return tuple(result), new_cursor
+
+
 def build_picker_rows(
     sets: "Iterable[ReviewSet]", is_live: IsLive
 ) -> list[tuple[str, str, str, bool]]:

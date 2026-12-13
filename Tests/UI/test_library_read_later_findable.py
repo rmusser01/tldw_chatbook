@@ -494,13 +494,19 @@ async def test_a_second_home_visit_resumes_the_read_later_set_where_you_left_it(
         db.close_connection()
 
 
-async def test_sets_read_later_resumes_the_active_read_later_set(tmp_path):
+async def test_sets_read_later_resumes_the_active_read_later_set(tmp_path, monkeypatch):
     """Review M2, the Sets door: "Review read-later (N)" pressed again while
     its set is active and unfinished resumes that set where it stands.
 
+    Fix round 2, ruling 4: the Sets door lands focus in the Reader through
+    the same landing as Home's link. Every Library focus write is recorded.
+
     RED on c9052a643c: the second press builds a second "Read later" set and
-    reopens item 1.
+    reopens item 1. RED on 832e230d7f: focus stays on Sets after the press.
     """
+    from tldw_chatbook.Widgets.Library.library_adaptive_reader_shell import (
+        LibraryAdaptiveReaderShell,
+    )
     from tldw_chatbook.Widgets.Library.library_review_set_picker import (
         LibraryReviewSetPickerDialog,
     )
@@ -539,8 +545,28 @@ async def test_sets_read_later_resumes_the_active_read_later_set(tmp_path):
             await _open_media_list(screen, pilot)  # setup
             expected = db.list_read_it_later_media_ids()
             assert expected == [ids[2], ids[0]]
+            writes: list = []
+            set_focus = screen.set_focus
+
+            def record(widget, *args, **kwargs):
+                writes.append(widget)
+                return set_focus(widget, *args, **kwargs)
+
+            monkeypatch.setattr(screen, "set_focus", record)
             await review_read_later_from_sets()
             await _wait_for_reader(screen, pilot, expected[0])
+            await _wait_for_condition(
+                pilot,
+                lambda: getattr(screen.focused, "id", None) == "library-media-reader-find",
+                message=lambda: (
+                    f"focus never reached the Reader: focused={screen.focused!r} "
+                    f"writes={[getattr(w, 'id', None) for w in writes]}"
+                ),
+            )
+            reader = screen.query_one(".library-media-route", LibraryAdaptiveReaderShell)
+            assert reader.work in screen.focused.ancestors_with_self
+            assert writes[-1] is screen.focused
+            assert sum(1 for widget in writes if widget is screen.focused) == 1
             first = _active_set(screen)
             assert first is not None and first.origin == "read_later"
             screen.action_library_media_next_item()  # setup: the Reader's "]"
@@ -699,5 +725,160 @@ async def test_home_link_puts_focus_in_the_reader(tmp_path, monkeypatch, origin)
             )
             assert host.screen is screen
             assert screen._library_selected_row_id == LIBRARY_ROW_BROWSE_MEDIA
+    finally:
+        db.close_connection()
+
+
+# --- TASK-34000.36 fix round 2 ----------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("pinned", "cursor", "saved", "expected", "expected_cursor"),
+    [
+        ((4, 2), 1, (1, 4, 2), (4, 2, 1), 1),  # appended at the end; cursor kept
+        ((4, 2, 1), 1, (1, 2), (2, 1), 0),  # one before it dropped: cursor follows its item
+        ((4, 2, 1), 1, (4, 1), (4, 1), 1),  # current dropped: the next remaining
+        ((4, 2), 1, (9, 4), (4, 9), 1),  # nothing after it: the first appended
+        ((4, 2), 1, (4,), (4,), 0),  # nothing after, nothing appended: last kept
+        ((4, 2), 0, (), (), 0),  # nothing saved: nothing remains
+    ],
+)
+def test_reconcile_pinned_items_mirrors_the_store(
+    pinned, cursor, saved, expected, expected_cursor
+):
+    """Ruling 1 (AC#7): a resumed Read later set mirrors the store. Kept
+    items keep their order and done marks, the rest are dropped, new saves
+    are appended, positions are dense, and the cursor follows its item."""
+    from tldw_chatbook.Library.review_set_state import (
+        ReviewSetItem,
+        reconcile_pinned_items,
+    )
+
+    items = tuple(
+        ReviewSetItem(position, bid, f"t{bid}", position == 0, "d" if position == 0 else None)
+        for position, bid in enumerate(pinned)
+    )
+    result, new_cursor = reconcile_pinned_items(
+        items, cursor, [(bid, f"t{bid}") for bid in saved]
+    )
+    assert tuple(item.backing_media_id for item in result) == expected
+    assert [item.position for item in result] == list(range(len(expected)))
+    assert new_cursor == expected_cursor
+    for item in result:  # done marks travel with their item; new ones are open
+        was_first = item.backing_media_id == pinned[0]
+        assert (item.done, item.done_at) == (was_first, "d" if was_first else None)
+
+
+async def test_resumed_read_later_set_counts_what_home_and_sets_count(tmp_path):
+    """Ruling 1 (AC#7): "N of M" after a resume is the store's count, which
+    is Home's count and Sets' count.
+
+    1. An item saved after the set exists joins it at the end; the cursor
+       stays on the current item.
+    2. The current item, removed from Read later, leaves the set; the cursor
+       moves to the next remaining item.
+    3. A trashed item leaves it too; with nothing after it and nothing new,
+       the cursor rests on the last item.
+
+    RED on 832e230d7f: the resumed set keeps its first snapshot.
+    """
+    host, app, screen, db, ids, _notices = _real_library(tmp_path, saved=(1, 3))
+    reading = LocalMediaReadingService(db)
+
+    async def visit_from_home() -> None:
+        await _apply_while_suspended(host, screen, pilot, _home_read_later_context())
+        await _wait_for_condition(
+            pilot, lambda: _review_work_settled(screen), message="the visit never settled"
+        )
+
+    async def assert_counts_agree(count: int) -> None:
+        assert db.count_read_it_later_media() == count  # the store
+        assert app._local_read_later_count() == count  # Home's count
+        assert await screen._media_controller._library_read_later_count() == count  # Sets'
+        assert len(_active_set(screen).items) == count  # M
+
+    def banner() -> str:
+        return _painted(host, screen.query_one("#library-media-review-banner").region)
+
+    try:
+        async with host.run_test(size=SIZE) as pilot:
+            await _wait_for_library_shell(screen, pilot)
+            screen.apply_navigation_context(_home_read_later_context())
+            await _wait_for_reader(screen, pilot, ids[3])
+            first = _active_set(screen)
+            screen.action_library_media_next_item()  # setup: the Reader's "]"
+            await _wait_for_reader(screen, pilot, ids[1])
+
+            db.save_media_to_read_it_later(ids[0])  # 1. saved since
+            await visit_from_home()
+            assert [i.backing_media_id for i in _active_set(screen).items] == [
+                ids[3], ids[1], ids[0]
+            ]
+            assert _active_set(screen).set_id == first.set_id
+            await assert_counts_agree(3)
+            await _wait_for_reader(screen, pilot, ids[1])
+            await _wait_for_condition(
+                pilot, lambda: "2 of 3" in banner(), message=lambda: f"banner: {banner()!r}"
+            )
+
+            reading.remove_from_read_it_later(ids[1])  # 2. the current item leaves
+            await visit_from_home()
+            assert [i.backing_media_id for i in _active_set(screen).items] == [ids[3], ids[0]]
+            await assert_counts_agree(2)
+            await _wait_for_reader(screen, pilot, ids[0])
+            await _wait_for_condition(
+                pilot, lambda: "2 of 2" in banner(), message=lambda: f"banner: {banner()!r}"
+            )
+
+            db.mark_as_trash(ids[0])  # 3. trashed
+            await visit_from_home()
+            assert [i.backing_media_id for i in _active_set(screen).items] == [ids[3]]
+            await assert_counts_agree(1)
+            await _wait_for_reader(screen, pilot, ids[3])
+            await _wait_for_condition(  # its one item was reviewed by the walk
+                pilot,
+                lambda: "All 1 reviewed" in banner(),
+                message=lambda: f"banner: {banner()!r}",
+            )
+            assert [s.set_id for s in _read_later_sets(screen)] == [first.set_id]
+    finally:
+        db.close_connection()
+
+
+async def test_a_paused_read_later_set_is_reactivated_not_rebuilt(tmp_path):
+    """Ruling 2: the newest unfinished Read later set is resumed whether it
+    is active or paused, and reactivated. No sibling is built while one
+    exists. Here two unfinished ones exist (as stacked before fix round 1)
+    and another set is active.
+
+    RED on 832e230d7f: only an ACTIVE Read later set resumes, so a third
+    "Read later" set is built.
+    """
+    host, app, screen, db, ids, _notices = _real_library(tmp_path, saved=(1, 3))
+    try:
+        async with host.run_test(size=SIZE) as pilot:
+            await _wait_for_library_shell(screen, pilot)
+            expected = db.list_read_it_later_media_ids()
+            titles = dict(zip(ids, TITLES, strict=True))
+            pairs = [(bid, titles[bid]) for bid in expected]
+            service = screen._review_set_service()  # setup
+            older = service.create_review_set("Read later", "read_later", pairs)
+            newer = service.create_review_set("Read later", "read_later", pairs)
+            service.set_cursor(newer, 1)
+            service.create_review_set("Handbook", "browse", [(ids[0], TITLES[0])])
+            assert service.get_active_review_set().origin == "browse"
+
+            screen.apply_navigation_context(_home_read_later_context())
+            await _wait_for_condition(
+                pilot,
+                lambda: _active_set(screen).origin == "read_later"
+                and _review_work_settled(screen),
+                message=lambda: f"never resumed: {_active_set(screen)!r}",
+            )
+            assert sorted(s.set_id for s in _read_later_sets(screen)) == sorted(
+                [older, newer]
+            )
+            assert _active_set(screen).set_id == newer
+            await _wait_for_reader(screen, pilot, expected[1])
     finally:
         db.close_connection()

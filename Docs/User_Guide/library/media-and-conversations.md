@@ -624,8 +624,13 @@ them one by one, with your place and progress saved between visits.
   **Dismiss** soft-deletes a set and leaves a "✓ dismissed · name" receipt on
   the media list with **Undo** (restores the set — cursor, reviewed marks,
   and active state intact) and **Dismiss** to clear the receipt. **Review
-  read-later (N)** in the same picker builds a new set from your read-later
-  queue, newest saves first; N is how many items are saved for later. With
+  read-later (N)** in the same picker opens your Read later set, newest saves
+  first; N is how many items are saved for later. The first press builds the
+  set. Later presses (and Home's read-it-later suggestion) pick up the set you
+  have not finished, even when another set paused it, at the item you
+  reached. Items saved since are added at the end, and items you removed
+  from Read later or trashed drop out, so the set always holds N items.
+  Focus lands on the Reader's first control (Find). With
   none saved it reads "○ Review read-later (0)" and cannot be pressed, and
   its reason sits right above it: "Review read-later unavailable — nothing
   is saved for later. Press Read later on an open Media item."
