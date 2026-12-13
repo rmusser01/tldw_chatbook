@@ -8226,15 +8226,18 @@ async def test_durable_capture_on_composes_exact_trace_request_through_real_agen
         )
         assert provenances[1].messages_payload[0] == provenances[0].messages_payload[0]
     finally:
-        await gateway.aclose()
+        # TASK-45910: the shutdown and the closes run even if a step before
+        # them raises, and the shutdown comes first: it can reopen chat_db.
         try:
-            # TASK-45910: before the closes; a shutdown can reopen chat_db.
-            await shut_down_controllers([controller])
+            await gateway.aclose()
         finally:
-            runs_db.close()
-            chat_db.close_connection()
-            # The agent loop and executor threads opened their own handles.
-            closed = chat_db.close_idle_connections()
+            try:
+                await shut_down_controllers([controller])
+            finally:
+                runs_db.close()
+                chat_db.close_connection()
+                # The agent loop and executor threads opened their own handles.
+                closed = chat_db.close_idle_connections()
     assert closed
 
 
@@ -8837,19 +8840,22 @@ async def test_two_saved_turns_keep_history_references_through_production_trace(
         body_failed = True
         raise
     finally:
-        store.end_app_runtime()
-        await gateway.aclose()
+        # TASK-45910: the shutdown and the closes run even if a step before
+        # them raises, and the shutdown comes first. Left to the conftest's
+        # teardown, the shutdown reopened chat_db after the closes, and that
+        # handle outlived the test.
         try:
-            # TASK-45910: before the closes. Left to the conftest's teardown,
-            # the shutdown reopened chat_db after them, and that handle
-            # outlived the test.
-            await shut_down_controllers([controller])
+            store.end_app_runtime()
+            await gateway.aclose()
         finally:
-            runs_db.close()
-            chat_db.close_connection()
-            trace_observer.close_connection()
-            # Every handle on the file, whichever thread or store opened it.
-            closed = chat_db.close_idle_connections()
+            try:
+                await shut_down_controllers([controller])
+            finally:
+                runs_db.close()
+                chat_db.close_connection()
+                trace_observer.close_connection()
+                # Every handle on the file, whichever thread or store opened it.
+                closed = chat_db.close_idle_connections()
         # Some scenarios return early from the body, so assert here.
         if not body_failed:
             assert closed
