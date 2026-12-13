@@ -238,6 +238,7 @@ _logger.add(
 good = selected.read_text(encoding='utf-8')
 user_dir = config.get_user_data_dir()
 models = config.get_model_cache_dir()
+workflows = config.get_workflows_db_path()
 installed = config._CONFIG_CACHE
 
 def attempt(read):
@@ -271,6 +272,11 @@ unfinished = {
     # A whole, deliberate edit that renames the profile, or names it badly.
     'renamed_user': edit.replace(b'users_name="fixture"', b'users_name="renamed"'),
     'non_string_name': edit.replace(b'users_name="fixture"', b'users_name=5'),
+    # Stores outside profile_paths.DATABASE_PATHS (code review re-review).
+    'moved_workflows': edit + b'[database]\nworkflows_db_path="/elsewhere/wf.db"\n',
+    'moved_vector_store': (
+        edit + b'[AppRAGSearchConfig.rag.vector_store]\npersist_directory="/elsewhere/chroma"\n'
+    ),
 }['<<SAVE>>']
 with open(selected, 'r+b') as handle:
     handle.write(unfinished)
@@ -281,6 +287,7 @@ seen = <<FIRST>>()  # the first read after the window re-reads the broken save
 broken = {
     'user_dir': attempt(config.get_user_data_dir),
     'models': attempt(config.get_model_cache_dir),
+    'workflows': attempt(config.get_workflows_db_path),
     'settings': attempt(settings),
 }
 time.sleep(WINDOW)
@@ -292,7 +299,7 @@ logged = (len(refusals), len(errors))
 reason = {'truncated': 'is not valid TOML'}.get('<<SAVE>>', 'is empty or incomplete')
 if '<<SAVE>>' in {
     'after_general_header', 'before_paths', 'inside_number', 'inside_comment',
-    'renamed_user', 'non_string_name',
+    'renamed_user', 'non_string_name', 'moved_workflows', 'moved_vector_store',
 }:
     reason = 'profile and storage changes apply on next launch'
 strays = sorted(profile_folders() - folders)
@@ -309,7 +316,9 @@ report = (
 )
 print(report)
 assert seen == 'fixture', 'last_good_not_served: ' + report
-assert broken == {'user_dir': user_dir, 'models': models, 'settings': 'fixture'}, (
+assert broken == {
+    'user_dir': user_dir, 'models': models, 'workflows': workflows, 'settings': 'fixture',
+}, (
     'running_config_lost: ' + report
 )
 assert next_window == ['fixture', user_dir] and kept, 'cache_not_kept: ' + report
@@ -591,7 +600,10 @@ _VALID_CUTS = ["after_general_header", "before_paths", "inside_number", "inside_
 _SAVES = ["truncated", "cut_multibyte", "partial_bom", "empty", "header_only", *_VALID_CUTS]
 
 
-@pytest.mark.parametrize("save", [*_SAVES, "renamed_user", "non_string_name"])
+@pytest.mark.parametrize(
+    "save",
+    [*_SAVES, "renamed_user", "non_string_name", "moved_workflows", "moved_vector_store"],
+)
 @pytest.mark.parametrize("first", ["cli", "settings"])
 def test_a_broken_save_while_running_keeps_the_running_config(tmp_path, first, save):
     """Review r2 (g20-r2-F1): an invalid save made while the app runs, such

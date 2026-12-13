@@ -4492,13 +4492,23 @@ def _unfinished_edit(config_path: Path, detail: str) -> _RefusedConfigEdit:
 def _storage_selection(config: Mapping[str, Any]) -> tuple:
     """Where a config keeps the profile's data (TASK-34700 code review).
 
-    The user data directory, every database path and the embedding model
-    cache: what raw-participant profile selection and the database owners
-    derive from the installed config.
+    The user data directory, every database path, the embedding model cache,
+    and two stores outside ``profile_paths.DATABASE_PATHS``: the Workflows
+    database (``get_workflows_db_path``) and the Chroma vector store's persist
+    directory (``default_chroma_persist_directory``). This is what
+    raw-participant profile selection and the store owners derive from the
+    installed config.
 
     Raises:
         ValueError: A profile name or path that is not a string.
+        OSError: The default data folder could not be looked at.
     """
+    rag = config.get("AppRAGSearchConfig")
+    rag = rag.get("rag") if isinstance(rag, Mapping) else None
+    vector_store = []
+    for section in ("vector_store", "chroma"):  # as rag_state_paths reads them
+        table = rag.get(section) if isinstance(rag, Mapping) else None
+        vector_store.append(table.get("persist_directory") if isinstance(table, Mapping) else None)
     return (
         profile_paths.user_data_dir(config),
         tuple(
@@ -4506,6 +4516,8 @@ def _storage_selection(config: Mapping[str, Any]) -> tuple:
             for row in profile_paths.DATABASE_PATHS
         ),
         profile_paths.setting(config, "embedding_config", "model_cache_dir"),
+        profile_paths.setting(config, "database", "workflows_db_path"),
+        tuple(vector_store),
     )
 
 
