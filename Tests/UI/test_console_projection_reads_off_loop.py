@@ -1568,10 +1568,15 @@ async def test_a_finite_checked_reader_leaves_a_core_push_release_window(request
                     # Filter before Loguru's sink lock: other logging does not
                     # enter this gate. It blocks only this actual checked reader.
                     # The hook is the settings rebuild's own log, which every
-                    # cold read of the broken file makes under both config
-                    # locks. (It was the parse-failure ERROR, but an unchanged
-                    # broken file is parsed and logged once since TASK-34700
-                    # review r1, so the reader's read no longer logs it.)
+                    # cold read of the broken file makes while it holds both
+                    # config locks: the guarded operation around
+                    # _load_settings_guarded takes the rebuild and file locks
+                    # before the body runs, ahead of the bootstrap's own
+                    # _config_file_lock (both owned at this log, probed
+                    # 2026-12-13). (It was the parse-failure ERROR, but an
+                    # unchanged broken file is parsed and logged once since
+                    # TASK-34700 review r1, so the reader's read no longer
+                    # logs it.)
                     sink = logger.add(
                         hold_one_reader,
                         level="INFO",

@@ -617,9 +617,10 @@ def test_a_broken_save_while_running_keeps_the_running_config(tmp_path, first, s
 
 @pytest.mark.parametrize("save", [*_VALID_CUTS, "renamed_user"])
 def test_a_save_that_moves_the_profile_keeps_an_unbound_profile_where_it_is(tmp_path, save):
-    """Code review (Important 1): a save cut where TOML is still valid (16% of
-    the shipped template's cuts sampled every 7th byte) parses, and it can
-    drop ``users_name`` or ``[paths] data_dir``. Installed, it moved the
+    """Code review (Important 1): a save cut where TOML is still valid parses
+    (11,586 of 16,978 cuts of the shipped template at every 7th byte, 64 of
+    them without ``users_name``), and it can drop ``users_name`` or
+    ``[paths] data_dir``. Installed, it moved the
     running profile: a bound profile refused every later ``get_user_data_dir``
     with ``config_directory_selection_changed``, and an unbound one silently
     moved its data to ``default_user`` and made a stray ``chat_dicts`` tree.

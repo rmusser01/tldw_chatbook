@@ -12,7 +12,7 @@ labels:
   - bug
 dependencies: []
 priority: medium
-updated_date: '2026-12-13 19:17'
+updated_date: '2026-12-13 20:47'
 ---
 
 ## Description
@@ -115,7 +115,8 @@ In the 2026-11-28 burn-down plan, group g20 (config-read correctness) fixes this
   - **Probed** (`tomllib`, Python 3.12):
     - a save cut inside a multi-byte character, or holding one or two bytes of a byte order mark, raises `UnicodeDecodeError`;
     - an empty file, or one holding only the template's opening comment lines (the shipped template starts with 3), parses to `{}`, so a re-read installed built-in defaults (`users_name` became `default_user`, and profile selection then refused with `config_directory_selection_changed`);
-    - every other truncation tried (inside a string, key, escape, date, datetime, array or inline table; a whole BOM) raises `TOMLDecodeError`, including the TOML layer's date `ValueError`. A bare `ValueError` only came from a >4,300-digit integer, which truncation cannot create.
+    - the other truncations tried (inside a string, key, escape, date, datetime, array or inline table; a whole BOM) raised `TOMLDecodeError`, including the TOML layer's date `ValueError`. A bare `ValueError` only came from a >4,300-digit integer, which truncation cannot create.
+    - **Corrected by the code review (2026-12-13):** that does not cover every truncation. A cut at a line boundary, inside a comment or inside a number is valid TOML, and item 1b installed such a save. See the Code review paragraph below.
   - **Fix.** In the `external_edit` path only, both shapes raise a private `_UnfinishedConfigEdit(ValueError)`. It is caught with `TOMLDecodeError`, so the save is refused the same way: the cache stays installed, the failure is recorded once (one error, one aside) and the stamp moves. Launch-time and forced loads keep their handling, and the catch is not widened to `Exception`: strict decryption and other failures keep their contract.
   - **Test.** `test_a_broken_save_while_running_keeps_the_running_config` now runs 5 save kinds × each reader first: `truncated`, `cut_multibyte`, `partial_bom`, `empty`, `header_only`. On e194e60589: 8 failed, 2 passed (only `truncated`). `cut_multibyte` and `partial_bom` served `default_user` while `get_user_data_dir` raised `RecoveryRequired: config_directory_selection_unavailable`; `empty` and `header_only` installed defaults and raised `config_directory_selection_changed`. GREEN after the fix: the external-edit, hot-reload and fast-path suites pass 43/43 with the AC#5 counts unchanged. Mutations: letting the decode error through turns exactly the 4 decode cases red; dropping the no-settings check turns exactly the 4 empty/header cases red (`.worktrees/setup-wizard-ux-qa/evidence/g20v6-r2fin-1b/`).
   - **Gates on item 1b.** The cold-contract Console pins, protect-step fakes, participant lifetimes and the app test: 102 passed. CI-only list: 2,886 passed, with only the 2 inherited `test_app_string_lookup_census` reds. Preflight green; `ruff --select F` clean.
@@ -129,4 +130,62 @@ In the 2026-11-28 burn-down plan, group g20 (config-read correctness) fixes this
   - `Tests/Architecture/test_module_size_ratchet.py`;
   - `backlog/docs/lessons-testing-evidence.md`;
   - new `backlog/tasks/task-34700.2`.
+
+**Code review (2026-12-13).** g20's separate review of 647f3e6484..59adc89783 returned "With fixes": one Important and six Minors. Each is fixed with RED first, except Minor 6, whose premise did not hold. All ACs stay ticked.
+
+- **Important 1: an unfinished save that still parses was installed.** Item 1b refused only saves that do not parse or hold no settings. A cut at a line boundary, inside a comment or inside a number is still valid TOML. Re-measured on `CONFIG_TOML_CONTENT`, cutting at every 7th byte: 11,586 of 16,978 cuts parse to a non-empty config, and 64 of those drop `users_name`, matching the review's 64. The review's total of 2,698 of 16,723 did not reproduce on this file. Installed, such a save moved the running profile:
+  - a bound profile then refused every `get_user_data_dir()` and `load_settings()` with `RecoveryRequired('config_directory_selection_changed')`;
+  - an unbound one silently moved its data to `default_user`.
+
+  Both fixes from the ruling are in:
+  - **(a) Refuse a profile move (6228e53fb2).** An external edit's re-read compares `_storage_selection` (the user data directory, every `profile_paths.DATABASE_PATHS` database and the embedding model cache) for the edited and the running config. If they differ, or either raises `ValueError` (a non-string name or path), the edit is refused: the running config stays, the stamp moves, and the failure reads "... profile and storage changes apply on next launch, so the running settings were kept until then", matching Settings' storage rule ("Changes apply on next launch"). A deliberate rename of `users_name` or `data_dir` is refused the same way.
+  - **(b) Re-read only a file that holds still (39f2214d62).** The re-read stats the file again right after reading it, in the parse's `finally`, so a failed parse is covered too. If the stamp moved, nothing is installed, recorded or logged, and the stamp is left. The window's verdict becomes "no edit" for the current stamp, so the rest of the window reads nothing and the next window retries. This adds one stat per re-read only; a warm read's AC#5 counts are unchanged (`in_window=0 first_after_window=1 warm_settings=one lstat per path component`).
+  - **User-visible notice.** There is none for a refused external edit while the app runs. `get_config_load_failure()`, the parse-failure channel, is read:
+    - by app.py once at boot;
+    - by `doctor` in a fresh process;
+    - by the raw participants' drain readiness;
+    - by the Console's unreadable-config chip, but only after an episode of refused core pushes (TASK-39145), which a warm config does not produce.
+
+    The profile refusal uses that same channel (one warning plus `get_config_load_failure()`), as ruled. Settings ▸ Diagnostics ▸ Validate checks TOML syntax only and calls such a file valid.
+  - **Tests.**
+    - The broken-save case adds `after_general_header`, `before_paths`, `inside_number`, `inside_comment`, `renamed_user` and `non_string_name`, with each reader first, and asserts that no new `default_user` folder appears in the sandbox.
+    - A new unbound-profile variant covers the five that move the profile.
+    - The real-app test runs on a `g20user` profile with a cut after `[general]`.
+    - `test_a_file_still_being_written_is_read_once_it_holds_still[a_good_save|a_broken_save]` covers (b).
+  - **RED.**
+    - (a) on ebcf627a58: 16 failed (bound: `selection_changed`, or `users_name` became `default_user`/`renamed`; unbound: the data folder moved; app: "the broken save was not read").
+    - (b) on 6228e53fb2: `took_an_unsettled_read` and `recorded_an_unsettled_read`.
+  - **Mutations.**
+    - Counting a `ValueError` as no change turns exactly the two `non_string_name` cases red.
+    - Dropping (b)'s window verdict re-reads inside the window (`loads_in_window=2`), and both (b) cases go red.
+  - **Existing tests changed.** The external-edit and hot-reload tests used `users_name` as the value they edit. They now edit a separate `[general]` key, because an external `users_name` edit is refused while running by design.
+- **Minor 2: queued readers (2a13bec1f3).** This did not reproduce. The guarded wrapper's `operation()` takes both config locks before the bootstrap body runs its own throttled check, so a queued reader checks after the first install and finds the verdict retired.
+  - `test_readers_queued_on_one_edit_read_it_once` (8 readers, the first re-read held 0.3 s) reported `queued=8 merges=1 installs=1` before any code change. Untying the verdict from its stamp gives `merges=8 installs=8`.
+  - The ruled guard is added as defense in depth: when `external_edit`, the cache is warm and the stamp already matches the file, the installed config is returned. With the same mutation plus the guard, the test reports `merges=1 installs=1`.
+- **Minors 3 and 5: reporting (ebcf627a58).** On the re-read path a refusal logs one warning that says what was saved and that the running settings were kept, and it makes no `.corrupt-<ts>` copy. The save stays on disk, and an in-app write reads it first. The empty-save wording is now "The saved config.toml is empty or incomplete (no settings); the running settings were kept until it is saved again." Validate calls such a file valid because it checks TOML syntax only; the running app keeps its settings because the save holds nothing yet. The not-UTF-8 detail names a byte position, never a byte. Launch-time and forced failures keep their error, copy and cold contract. RED on 59adc89783: 10 failed (`failure_not_recorded`). The diagnostic inventory gains the one warning, reviewed with `--statements`.
+- **Minor 6: the comment was accurate.** A probe on 2026-12-13 found both config locks owned at the settings rebuild's INFO log, on a worker thread and on the main thread, because the guarded operation takes them before `_load_settings_guarded`'s body runs. The comment now says why.
+- **Minor 7: the lesson.** The TASK-34700 lesson no longer describes `_CONFIG_LAST_GOOD` as the fix, and it gains a code-review follow-on: a claim about every input needs a sweep of the input space.
+- **Live** (`.worktrees/setup-wizard-ux-qa/evidence/g20v6-cr-live/`; real app on an isolated `g20user` profile; HEAD 162e4ed04d, whose code is the final head's).
+  - **The cut.** config.toml was cut in place just after `[general]`: 41,343 to 37 bytes, same inode, valid TOML without `users_name` (02).
+  - **After the cut.**
+    - Console composed (03).
+    - The log gained one warning, "The saved config.toml changes the profile or where it keeps its data (...); profile and storage changes apply on next launch, so the running settings were kept until then." There were 0 `RecoveryRequired`, 0 unhandled and no `.corrupt` copy (07).
+    - The data folders were `g20user` before and after, with no `default_user` folder anywhere under the home (02, 06, 12).
+    - Settings ▸ Diagnostics ▸ Validate said "valid" (04).
+  - **The repair** (duration 2.75) was read once: Splash Screen showed 2.75 (09) and the log shows one load (11). The app exited 0 (13).
+- **Gates.** The touched test files plus the fast-path suite, the protect-step fakes and the participant lifetimes: 576 passed, 0 failed. The external-edit, hot-reload and fast-path suites: 63 passed at the last code change. CI-only list: 2,886 passed, with only the 2 inherited `test_app_string_lookup_census` reds. Preflight green. `ruff check tldw_chatbook --select F` is clean. The optional-imports check finds 0 unguarded imports. `Tests/Utils/test_startup_polish_regressions.py` (touched since round 0) carries an unused `SimpleNamespace` import (F401) that is in dev's copy too. The branch touches none of `test_first_run_wizard_live_contract.py`, `test_focus_mode.py` or `test_notes_sync_cutover.py`. It does touch `Tests/Architecture/test_module_size_ratchet.py` (config.py's row only).
+- **Filed, not fixed (TASK-34700.3).** After a refused profile move, an in-app save of any setting, or a forced read, installs it mid-run: `users_name` became `renamed` and `get_user_data_dir()` moved to `data/renamed` (probe at 162e4ed04d). Dev has the same in-app route.
+- **A local slip, no change made.** One check of a test module's prefix imported `tldw_chatbook.config` without isolation. It read the real `~/.config/tldw_cli/config.toml` and ensured `~/.local/share/tldw_cli/default_user/chat_dicts`. Neither changed: the folder dates from 2025-08-14 and the file was last modified 2026-09-29.
+- **Files:**
+  - `tldw_chatbook/config.py` (+81; size row 9,383 to 9,464, exact, in four steps);
+  - `tldw_chatbook/Web_Server/serve.py`;
+  - `Docs/security/production-diagnostic-inventory.json`;
+  - `Tests/test_config_external_edit_in_place.py`;
+  - `Tests/test_config_hot_reload.py`;
+  - `Tests/App/test_console_after_a_broken_config_save.py`;
+  - `Tests/Web_Server/test_serve_reads_configured_bind.py`;
+  - `Tests/UI/test_console_projection_reads_off_loop.py` (comment only);
+  - `Tests/Architecture/test_module_size_ratchet.py`;
+  - `backlog/docs/lessons-testing-evidence.md`;
+  - new `backlog/tasks/task-34700.3`.
 <!-- SECTION:NOTES:END -->

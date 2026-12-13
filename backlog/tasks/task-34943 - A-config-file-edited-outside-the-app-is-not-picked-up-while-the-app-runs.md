@@ -9,7 +9,7 @@ labels:
 - config
 - correctness
 priority: medium
-updated_date: 2026-12-12 05:35
+updated_date: 2026-12-13 20:47
 ---
 
 ## Description
@@ -68,6 +68,11 @@ Group g20 (config-read correctness), 2026-12-11, base dev 647f3e6484. Fixed toge
   - Pinned by `test_a_broken_save_while_running_keeps_the_running_config[settings]`. It is RED on 302f166b1d, and red under the mutation that forces the re-read again, which left every earlier case green (b27c63c954, 96f859583d).
 - **The bootstrap stamps before it reads (8a55b7385e).** The stamp the posture check compares with is now taken before the bootstrap reads the file, as the posture itself always was. A save that lands during the read is therefore seen as a change in the next window.
 - **AC#5 unchanged.** `stat_counts in_window=0 first_after_window=1 warm_settings=16 components=16`.
+**Code review (2026-12-13).** The settings route takes the same code-review fixes as TASK-34700; its Code review note has the detail. All ACs stay ticked.
+- The rebuild's `external_edit` re-read refuses an edit that moves the profile's data until next launch (6228e53fb2), and takes an edit only once the file holds still (39f2214d62).
+- Both are pinned with `load_settings` as the first reader: `test_a_broken_save_while_running_keeps_the_running_config[settings-*]`.
+- The settings rebuild retries an unsettled file on its next `load_settings`, because it does not consult the window's verdict.
+- AC#5 is unchanged. The re-read adds one stat; a warm `load_settings` still does one `lstat` per path component.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 ## Final Summary
 
