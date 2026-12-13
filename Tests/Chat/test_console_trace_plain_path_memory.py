@@ -147,3 +147,45 @@ async def test_a_compacted_captured_character_chat_sends_and_records_its_memory(
         # Nothing was trimmed: the memory kept the chat under the window.
         assert _trim_counts(app, session_id) == []
         assert app.reservation_errors == []
+
+
+@pytest.mark.usefixtures("shut_down_console_controllers")
+async def test_a_range_memory_reaches_a_captured_character_chat(tmp_path, monkeypatch):
+    """Summarize from here replaces a range, not the oldest units: the turns
+    before it stay in the request, and the trace records it the same way."""
+    async with _console(tmp_path, monkeypatch, project=False) as app:
+        session_id = _character_session(app)
+        app.store.set_session_context_policy_overrides(
+            session_id,
+            ConsoleContextPolicyOverrides(compaction_mode=ContextCompactionMode.OFF),
+        )
+        controller = app.controller
+        for turn in range(6):
+            await controller.submit_draft(
+                f"Turn {turn}: {_LONG}", session_id=session_id
+            )
+        third = [
+            row
+            for row in app.store.messages_for_session(session_id)
+            if row.role.value == "user"
+        ][2]
+        summarized = await controller.summarize_from(third.id)
+        assert summarized.accepted, summarized.visible_copy
+
+        for turn in range(6, 12):
+            await controller.submit_draft(
+                f"Turn {turn}: {_LONG}", session_id=session_id
+            )
+            assert _status(app, session_id) == "completed", (
+                turn,
+                controller.run_state_for(session_id).visible_copy,
+                app.reservation_errors,
+            )
+            sent = _chat_calls(app)
+            assert _carries_memory(sent[-1]), turn
+            # Turns 0 and 1 precede the range and are still sent.
+            assert str(sent[-1][1]).count("Turn 0: ") == 1, turn
+            assert _rows(_traced(app)) == _rows(sent[-1][1]), turn
+            assert len(_calls(app)) == len(sent), turn
+        assert _trim_counts(app, session_id) == []
+        assert app.reservation_errors == []

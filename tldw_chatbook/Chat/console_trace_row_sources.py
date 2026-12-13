@@ -176,13 +176,14 @@ def with_conversation_memory(
     """Carry a compaction memory into a frozen Capture-On request (TASK-46519).
 
     The plain provider path freezes its traced request when the turn commits;
-    the memory preflight runs later and replaces the oldest whole units with
-    memory rows. This drops those units from ``request`` and joins the memory
-    to the leading rendered-system row, the way a single-preamble provider
-    receives it (``_serialize_messages``) and the agent path sends it. The
-    trace then records the row as its rendered-system value and the kept
-    history as a rewritten tail that hangs off the memory's boundary
-    (ADR-337, 2026-10-27 amendment).
+    the memory preflight runs later and replaces whole units with memory rows:
+    the oldest ones (Compact now, Automatic, Ask's Compact and send) or a range
+    (Summarize from here). This removes those units from ``request`` and joins
+    the memory to the leading rendered-system row, the way a single-preamble
+    provider receives it (``_serialize_messages``) and the agent path sends
+    it. The trace then records the row as its rendered-system value and the
+    rest as a rewritten tail that hangs off the memory's boundary (ADR-337,
+    2026-10-27 amendment).
 
     Args:
         request: The request frozen at commit; None for a Capture-Off send.
@@ -191,8 +192,8 @@ def with_conversation_memory(
     Returns:
         The request with the memory, or ``request`` unchanged when ``sent``
         carries no text memory, the request leads with anything but at most
-        one rendered-system row, or the kept history is not exactly the
-        newest units of ``request`` followed by its current user row.
+        one rendered-system row, or the kept rows are not exactly some units
+        of ``request`` with one contiguous run removed, then its current user.
     """
     memory = [row for row in sent if row.get(MEMORY_OWNER_KEY) == MEMORY_OWNER_VALUE]
     provenance = None if request is None else request.provenance
@@ -202,7 +203,9 @@ def with_conversation_memory(
         or not memory
         or request.memory
         or len(request.system) > 1
-        or any(type(row.get("content")) is not str for row in (*request.system, *memory))
+        or any(
+            type(row.get("content")) is not str for row in (*request.system, *memory)
+        )
         or any(
             type(item) is not ProviderArtifactTraceProvenance
             or item.source is not TraceProvenanceSource.RENDERED_SYSTEM
@@ -218,35 +221,45 @@ def with_conversation_memory(
     while leading < len(sent) and sent[leading].get("role") == "system":
         leading += 1
     kept = shape(sent[leading:])
-    for dropped in range(1, len(request.compactable) + 1):
+    units = request.compactable
+    start = offset = 0  # the units kept before the memory's run
+    while start < len(units) and kept[offset:][: len(units[start].messages)] == shape(
+        units[start].messages
+    ):
+        offset += len(units[start].messages)
+        start += 1
+    for stop in range(start + 1, len(units) + 1):
         tail = shape(
-            [row for unit in request.compactable[dropped:] for row in unit.messages]
+            [row for unit in units[stop:] for row in unit.messages]
             + list(request.active_request[:1])
         )
-        if kept[: len(tail)] == tail:
-            projected = request.without_oldest_units(dropped)
-            assert projected.provenance is not None
-            parts = [
-                text
-                for row in (*projected.system, *memory)
-                if (text := str(row["content"]).strip())
-            ]
-            system = {**(projected.system or ({"role": "system"},))[0]}
-            system["content"] = "\n\n".join(parts)
-            return replace(
-                projected,
-                system=(system,),
-                provenance=replace(
-                    projected.provenance,
-                    system=projected.provenance.system
-                    or (
-                        ProviderArtifactTraceProvenance(
-                            TraceProvenanceSource.RENDERED_SYSTEM,
-                            projected.provenance.capture_policy,
-                        ),
+        if kept[offset : offset + len(tail)] != tail:
+            continue
+        parts = [
+            text
+            for row in (*request.system, *memory)
+            if (text := str(row["content"]).strip())
+        ]
+        system = {
+            **(request.system or ({"role": "system"},))[0],
+            "content": "\n\n".join(parts),
+        }
+        return replace(
+            request,
+            system=(system,),
+            compactable=units[:start] + units[stop:],
+            provenance=replace(
+                provenance,
+                system=provenance.system
+                or (
+                    ProviderArtifactTraceProvenance(
+                        TraceProvenanceSource.RENDERED_SYSTEM, provenance.capture_policy
                     ),
                 ),
-            )
+                compactable=provenance.compactable[:start]
+                + provenance.compactable[stop:],
+            ),
+        )
     return request
 
 
