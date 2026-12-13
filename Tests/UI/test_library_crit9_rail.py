@@ -35,6 +35,14 @@ from Tests.UI.test_library_shell import (
     _wait_for_selector,
 )
 
+# TASK-34000.34 L-13: this file joins the PR's changed set, so the light job
+# runs it whole. Its mounted tests boot the real app through
+# `_build_test_app`, which under the per-test sandbox raises
+# RecoveryRequired("raw_source_selection_changed") before any test body runs
+# (8 of 17 nodes, CI-shaped). The shared bootstrap profile is the route
+# mounted Library suites take (the S0 marker on the history-replay group).
+pytestmark = [pytest.mark.bootstrap_profile]
+
 
 def _library_host() -> LibraryProductionCSSHarness:
     """A Library screen under the exact production stylesheet sequence."""
@@ -454,14 +462,37 @@ def test_a_mixed_but_wholly_linkable_block_keeps_a_linking_remedy() -> None:
 
 
 class _RecordingSearchState:
-    """The two fields `handle_library_search_changed` may write."""
+    """The fields `handle_library_search_changed` may write: the query, and
+    (TASK-34000.34 L-13, on the Search/RAG row only) the in-flight gate a
+    new question un-sticks. They start as a run still in flight."""
 
     def __init__(self) -> None:
         self.query = "submitted"
+        self.retrieval_status = "searching"
+        self.recovery_state = None
+        self.answer_in_flight = True
+        self.answer_in_flight_provider = "openai"
+
+
+class _NoPanelScreen:
+    """The canvas with no Search/RAG panel mounted: every widget lookup
+    misses, and each one is recorded, so the test sees exactly what the
+    handler asked the canvas for."""
+
+    def __init__(self) -> None:
+        self.lookups: list[str] = []
+
+    def query_one(self, selector, *_args):
+        from textual.css.query import NoMatches
+
+        self.lookups.append(selector)
+        raise NoMatches(selector)
 
 
 def _search_controller(selected_row_id: str) -> LibraryRagSearchController:
-    """A controller wired to nothing but the two seams the handler reads."""
+    """A controller wired to nothing but the seams the handler reads, plus a
+    canvas with no panel mounted (TASK-34000.34 L-13: on the Search/RAG row
+    the handler now refreshes Run's gate, which it must look up)."""
     controller = object.__new__(LibraryRagSearchController)
     state = _RecordingSearchState()
     controller._rag_search_state_accessor = lambda: state
@@ -472,6 +503,7 @@ def _search_controller(selected_row_id: str) -> LibraryRagSearchController:
     controller._patch_sibling_library_search_input_fn = (
         lambda selector, value: mirrored.append((selector, value))
     )
+    controller._screen = _NoPanelScreen()
     controller.mirrored = mirrored  # type: ignore[attr-defined]
     controller.state = state  # type: ignore[attr-defined]
     return controller
@@ -494,8 +526,21 @@ def test_the_rail_search_guard_is_a_pure_state_transition() -> None:
     assert stopped == [True], "the event is always consumed"
     assert off_row.state.query == "submitted", "off-row keystrokes stay local"
     assert off_row.mirrored == [], "and never reach the Search/RAG box"
+    assert off_row._screen.lookups == [], "nor its run gate"
+    assert (off_row.state.retrieval_status, off_row.state.answer_in_flight) == (
+        "searching",
+        True,
+    ), "and leave a run in flight alone"
 
     on_row = _search_controller(LIBRARY_ROW_BROWSE_SEARCH)
     on_row.handle_library_search_changed(_Event())
     assert on_row.state.query == "draft", "on the Search/RAG row they commit"
     assert on_row.mirrored == [("#library-rag-query-input", "draft")]
+    # TASK-34000.34 L-13 (R5): a new question un-sticks the in-flight gate,
+    # and the handler asks for Run to refresh it (no panel here, so no more).
+    assert (
+        on_row.state.retrieval_status,
+        on_row.state.answer_in_flight,
+        on_row.state.answer_in_flight_provider,
+    ) == ("", False, "")
+    assert on_row._screen.lookups == ["#library-rag-run-query"]

@@ -18,7 +18,11 @@ Two ways, both inside the Library screen (**Ctrl+3** — see
 
 - Click the **"Search / RAG"** row in the rail's **Browse** section.
 - Type into the rail's **"Search Library…"** box and press Enter — you land
-  on this canvas in **Search** mode and the query runs immediately.
+  on this canvas and the query runs immediately — in the canvas's current
+  mode when you are already on Search / RAG (in RAG Answer that is a paid
+  ask, with the model named above Run first), or as **Search** from any
+  other canvas; if that overrode RAG Answer, the Evidence note line says
+  "Ran as Search from the rail box".
   (Submitting the box empty just opens the canvas.)
 
 ## Layout tour
@@ -593,7 +597,7 @@ indexes — if RAG Answer mode reports an empty index, go there to backfill.
 | Enter (in the query box) | Run the search |
 | Tab | Move focus through the panel, including each evidence card in turn |
 | Shift+Tab | Move back through the panel controls to the query box |
-| `/` (outside a text field) | Focus the Library rail search; Enter there runs keyword Search |
+| `/` (outside a text field) | Focus the Library rail search; Enter there runs Search from another canvas, or the current mode on Search / RAG |
 | Page Up / Page Down (with an evidence card focused) | Scroll the panel to read the generated answer, citation feedback and evidence |
 | Enter (on a focused evidence card) | Select that evidence — the same as clicking its select action |
 | `o` (on a focused evidence card) | Open that item in its own Library surface |
@@ -615,7 +619,7 @@ source choices and does not run another search or provider call.
 To edit the next RAG question, use **Shift+Tab** from the evidence card or
 its actions, back through the enabled source controls and Run to the query
 box. This keeps RAG Answer mode selected. The rail search shares the query
-text, but submitting there chooses keyword Search mode. Resizing the
+text, and submitting there runs in RAG Answer while you are on this canvas. Resizing the
 terminal, or results and answers arriving, keeps the control you have
 focused in view.
 

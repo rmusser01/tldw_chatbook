@@ -2193,6 +2193,13 @@ LIBRARY_RAG_ROUTE_NOTES_KEY = "retrieval_route_notes"
 # Structured, beside the prose route note, so the Console can record "keyword
 # search" on the turn without matching disclosure text.
 LIBRARY_RAG_KEYWORD_FALLBACK_KEY = "keyword_fallback"
+#: TASK-34000.34 L-13 (AC#3): the routing disclosure a rail-box submit from
+#: another canvas carries when it overrode a remembered RAG Answer. Rendered
+#: by `library_rag_coverage_note` like every route note (capitalised, full
+#: stop), in every mode and at zero rows.
+LIBRARY_RAG_RAIL_RAN_AS_SEARCH_NOTE = (
+    "ran as Search from the rail box; switch to RAG Answer to ask it as a question"
+)
 
 
 def _route_note_sentence(note: str) -> str:

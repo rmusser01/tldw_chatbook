@@ -209,6 +209,12 @@ class LibraryRagSearchState:
     # results-arrival transition) is allowed to change this; every
     # other refresh must leave the user's manual expand/collapse alone.
     history_collapsed: bool = False
+    # TASK-34000.34 L-13 (AC#3): True while the newest run is a rail-box
+    # submit from another canvas that overrode a remembered RAG Answer, so
+    # its outcome carries LIBRARY_RAG_RAIL_RAN_AS_SEARCH_NOTE. Set by every
+    # `_start_library_rag_query` (False for any other start) and consumed by
+    # `_apply_library_rag_search_outcome`. Never persisted by `save_state`.
+    rail_forced_search: bool = False
 
     # Placeholder default only -- see module docstring: the original
     # `__init__` line's `self._load_library_search_history()` call still

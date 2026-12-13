@@ -507,3 +507,22 @@ def test_enter_clears_a_click_the_press_flash_swallowed(monkeypatch):
     button.on_click(None)
     assert button.take_pointer_press() is True
     assert button.take_pointer_press() is False
+
+
+# --- L-13: the rail box's route note -----------------------------------------
+
+
+def test_rail_route_note_renders_as_one_sentence_at_zero_rows():
+    from tldw_chatbook.Library.library_rag_state import (
+        LIBRARY_RAG_RAIL_RAN_AS_SEARCH_NOTE,
+        LIBRARY_RAG_ROUTE_NOTES_KEY,
+        library_rag_coverage_note,
+    )
+
+    note = library_rag_coverage_note(
+        {LIBRARY_RAG_ROUTE_NOTES_KEY: [LIBRARY_RAG_RAIL_RAN_AS_SEARCH_NOTE]}, ()
+    )
+    assert note == (
+        "Ran as Search from the rail box; switch to RAG Answer to ask it as "
+        "a question."
+    )

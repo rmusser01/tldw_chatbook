@@ -355,6 +355,8 @@ from ...Library.library_rag_answer_service import (
 from ...Library.library_rag_service import LibraryRagSearchOutcome, LibraryRagSearchRequest
 from ...Library.library_rag_state import (
     LIBRARY_RAG_QUERY_MAX_LENGTH,
+    LIBRARY_RAG_RAIL_RAN_AS_SEARCH_NOTE,
+    LIBRARY_RAG_ROUTE_NOTES_KEY,
     LIBRARY_RAG_RUN_ACTION_ID,
     LIBRARY_RAG_SCOPE_TOGGLE_SOURCE_TYPES,
     LIBRARY_RAG_USE_IN_CONSOLE_LOCKED_NOTICE,
@@ -811,6 +813,9 @@ class LibraryRagSearchController:
             # the keystrokes stay in the widget; only a SUBMIT (which selects
             # the Search/RAG row first) commits them.
             return
+        # The question Run would send, not the raw text: the rule the query
+        # box and the Recent searches fill share (`library_rag_query_changes_run`).
+        changes_run = library_rag_query_changes_run(self._library_rag_query, event.value)
         self._library_rag_query = event.value
         # task-4023 AC#6 (RC-08): mirror into the Search canvas's query box
         # when it is mounted, so the two visible inputs can never disagree
@@ -818,10 +823,30 @@ class LibraryRagSearchController:
         self._patch_sibling_library_search_input(
             "#library-rag-query-input", event.value
         )
+        # TASK-34000.34 L-13 (Q2 ruling; R5): a rail Enter on this canvas runs
+        # in the current mode, so in RAG Answer it spends -- keep the run gate
+        # and the "To <provider> · <model>" line above Run in step with the
+        # rail text, as typing in the query box itself does
+        # (`update_library_rag_query`): a new question un-sticks a gate an
+        # older in-flight or failed run left behind (B5, task-284; pre-flight
+        # D5), while a whitespace-only edit -- or the mount echo -- leaves a
+        # run in flight alone, so its Enter cannot bill the same question
+        # twice. Residue, same as the snapshot path's documented trade-off: a
+        # LOUD blocked callout is remounted by the next full refresh, not
+        # here; Run stays disabled under any closed gate, so nothing can spend.
+        if changes_run:
+            self._reset_library_rag_in_flight_status()
+        try:
+            run_button = self.query_one("#library-rag-run-query", Button)
+        except (NoMatches, QueryError):
+            return
+        self._sync_library_rag_query_gate_widgets(
+            self._library_rag_panel_state(), run_button
+        )
 
     @on(Input.Submitted, "#library-search-input")
     async def handle_library_search_submitted(self, event: Input.Submitted) -> None:
-        """Submit the rail-top query to the Search canvas (fast `search` mode).
+        """Submit the rail-top query to the Search canvas.
 
         The rail search box is the single query truth for Library
         Search/RAG: submitting it seeds ``_library_rag_query``, selects the
@@ -831,13 +856,21 @@ class LibraryRagSearchController:
         Search canvas -- so a bare Enter always goes somewhere sensible --
         but never invokes the search service.
 
+        TASK-34000.34 L-13 (AC#3): on the Search canvas the submit runs in the
+        canvas's current mode (RAG Answer asks, like the in-panel Enter);
+        from any other canvas it runs Search, and when that overrides a
+        remembered RAG Answer the run's Evidence note line says so.
+
         Args:
             event: Input submit event emitted by the rail's search box.
         """
         event.stop()
         query = self._safe_text(event.value, max_length=LIBRARY_RAG_QUERY_MAX_LENGTH)
         self._library_rag_query = query
-        self._library_rag_mode = "search"
+        ran_as_search_from_rail = False
+        if self._library_selected_row_id != LIBRARY_ROW_BROWSE_SEARCH:
+            ran_as_search_from_rail = self._library_rag_mode != "search"
+            self._library_rag_mode = "search"
         await self._select_library_rail_row(LIBRARY_ROW_BROWSE_SEARCH)
         if self._library_selected_row_id != LIBRARY_ROW_BROWSE_SEARCH:
             # A dirty note editor sitting in an unresolved save conflict
@@ -847,7 +880,9 @@ class LibraryRagSearchController:
             # actually reached, and must not record a history entry for it.
             return
         if query.strip():
-            await self._start_library_rag_query()
+            await self._start_library_rag_query(
+                ran_as_search_from_rail=ran_as_search_from_rail
+            )
         self.call_after_refresh(self._focus_library_search_input)
 
     def _focus_library_search_input(self) -> None:
@@ -1281,7 +1316,12 @@ class LibraryRagSearchController:
             (_landing_clock(), target.id or "") if pointer else None
         )
 
-    async def _start_library_rag_query(self) -> None:
+    async def _start_library_rag_query(
+        self, *, ran_as_search_from_rail: bool = False
+    ) -> None:
+        # TASK-34000.34 L-13 (AC#3): only the newest start decides whether
+        # the outcome carries the rail's "ran as Search" note.
+        self._library_rag_rail_forced_search = ran_as_search_from_rail
         panel_state = self._library_rag_panel_state()
         run_action = panel_state.query_state.run_action
         if not run_action.enabled:
@@ -1750,6 +1790,16 @@ class LibraryRagSearchController:
         self._library_rag_retrieval_status = outcome.status
         self._library_rag_recovery_state = outcome.recovery_state
         self._library_rag_diagnostics = outcome.diagnostics
+        if self._library_rag_rail_forced_search and request.mode == "search":
+            # TASK-34000.34 L-13 (AC#3): disclose the rail's override on the
+            # run's own note line (rendered at zero rows too).
+            diagnostics = dict(outcome.diagnostics or {})
+            diagnostics[LIBRARY_RAG_ROUTE_NOTES_KEY] = [
+                *(diagnostics.get(LIBRARY_RAG_ROUTE_NOTES_KEY) or ()),
+                LIBRARY_RAG_RAIL_RAN_AS_SEARCH_NOTE,
+            ]
+            self._library_rag_diagnostics = diagnostics
+        self._library_rag_rail_forced_search = False
         # task-15 finding I3: `request.query` is what this outcome was
         # actually retrieved for -- already verified equal to the panel's
         # query at the top of this method (the stale-query guard above), so

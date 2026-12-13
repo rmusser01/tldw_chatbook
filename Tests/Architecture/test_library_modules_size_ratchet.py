@@ -1262,7 +1262,11 @@ _BUDGETS: dict[str, int] = {
     # pointer landing stamps itself and the next Sources press within the
     # click interval is absorbed, with focus handed back to the landing
     # target (_absorb_press_after_pointer_landing).
-    "tldw_chatbook/UI/Library_Modules/library_rag_search_controller.py": 2365,
+    # 2026-12-11, TASK-34000.34 L-13 rail (owner decision 2026-10-04, same
+    # rule): 2365 -> 2415 (+50). The rail box keeps the Search canvas's mode,
+    # refreshes the run gate while typing there, and a forced Search carries
+    # its route note.
+    "tldw_chatbook/UI/Library_Modules/library_rag_search_controller.py": 2415,
     "tldw_chatbook/UI/Library_Modules/library_skill_import_controller.py": 805,
     # 2026-09-25, TASK-32954 (built-in skills): +3 lines threading the
     # Library-only `include_disabled_builtins` flag through the browse read so
