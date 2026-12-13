@@ -11,9 +11,9 @@ beside the pin it reverses.
 from __future__ import annotations
 
 import pytest
-from textual.widgets import Button, Static
+from textual.widgets import Button, Static, TextArea
 
-from Tests.UI.consolidated_css import ConsolidatedCSSApp
+from Tests.UI.consolidated_css import APP_STYLESHEETS, ConsolidatedCSSApp
 from Tests.UI.test_library_collections_capture_reader import (
     AUTHORITY,
     _capabilities,
@@ -47,7 +47,9 @@ from tldw_chatbook.Widgets.Library.library_collections_capture_reader import (
 # The three empty-state sentences, written out here rather than imported, so
 # the wording itself is pinned and not just the branch that produces it.
 _EMPTY_NOTHING_SAVED = (
-    "No saved captures yet · press Quick Capture above to save a page by URL."
+    "No saved captures yet · captures are web pages saved by URL: press Quick "
+    "Capture above to save one. To keep a Library file for later, use Read "
+    "later in Media."
 )
 _EMPTY_FILTERED = (
     "No captures match these filters · clear them to see everything saved."
@@ -405,3 +407,75 @@ async def test_trash_keeps_its_two_row_pager_when_a_second_page_exists():
         ) == "Page 1 of 3"
         pager = app.query_one("#library-media-trash-pager")
         assert pager.styles.height.value == 2
+
+
+# --- TASK-34000.36 (L-34): Quick Capture's note box, and the Read later pointer
+
+
+class _StyledItemsApp(_ItemsApp):
+    """The Items pane under the app's own stylesheets, for painted claims.
+
+    The Collections rules (the note box's height and border, the empty
+    state's padding) live in the lazily loaded Library split sheet, which
+    the bare harness above does not load.
+    """
+
+    CSS_PATH = list(APP_STYLESHEETS)
+
+
+def _painted(app, region) -> str:
+    strips = list(app.screen._compositor.render_strips())
+    return "\n".join(
+        strips[y].crop(region.x, region.right).text.rstrip()
+        for y in range(region.y, min(region.bottom, len(strips)))
+    )
+
+
+def _quick_capture_app() -> _ItemsApp:
+    request = CapturePageRequest(AUTHORITY)
+    state = CollectionsCaptureControllerState(
+        authority_key=AUTHORITY,
+        requested_scope=request,
+        applied_scope=request,
+        page=CapturePage(request, (), 0),
+    )
+    return _StyledItemsApp(
+        CollectionsCaptureReaderPresentation(
+            state=state,
+            capabilities=_capabilities("browse", "capture"),
+            quick_capture_open=True,
+        )
+    )
+
+
+@pytest.mark.asyncio
+async def test_quick_capture_note_box_says_what_it_is():
+    """AC#5: the 4-row note box under Title and Tags had no label and no
+    placeholder, so an empty box said nothing at all.
+
+    RED on 5f89b829c1: the placeholder is "" and nothing paints in the box.
+    """
+    app = _quick_capture_app()
+    async with app.run_test(size=(80, 24)) as pilot:
+        await pilot.pause()
+        note = app.query_one("#library-collections-capture-note", TextArea)
+        assert str(note.placeholder) == "Note (optional)"
+        note.scroll_visible(animate=False)
+        await pilot.pause()
+        assert "Note (optional)" in _painted(app, note.region)
+
+
+@pytest.mark.asyncio
+async def test_collections_empty_state_points_library_files_to_read_later():
+    """AC#6c, painted at 80x24: captures are web pages saved by URL, and a
+    Library file is kept with Read later in Media.
+
+    RED on 5f89b829c1: the sentence ends at "save a page by URL."
+    """
+    app = _StyledItemsApp(_collections_app(total=0).presentation)
+    async with app.run_test(size=(80, 24)) as pilot:
+        await pilot.pause()
+        empty = app.query_one("#library-collections-items-empty", Static)
+        painted = " ".join(_painted(app, empty.region).split())
+        assert "captures are web pages saved by URL" in painted
+        assert "use Read later in Media" in painted
