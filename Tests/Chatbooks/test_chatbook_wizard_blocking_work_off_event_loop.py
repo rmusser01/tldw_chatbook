@@ -89,12 +89,17 @@ def to_thread_calls(monkeypatch):
     The wizards call ``asyncio.to_thread(...)`` through the module
     attribute, so patching ``asyncio.to_thread`` itself is the recording
     seam; delegation keeps the real behaviour (a worker thread) intact.
+    A store read wrapped in ``run_finite_local_worker`` (TASK-34100.16.1.5)
+    is recorded under the work it runs, its first argument.
     """
     calls = []
     real_to_thread = asyncio.to_thread
 
     async def _recording_to_thread(func, /, *args, **kwargs):
-        calls.append((getattr(func, "__name__", str(func)), args, kwargs))
+        work, work_args = func, args
+        if getattr(func, "__name__", None) == "run_finite_local_worker" and args:
+            work, work_args = args[0], args[1:]
+        calls.append((getattr(work, "__name__", str(work)), work_args, kwargs))
         return await real_to_thread(func, *args, **kwargs)
 
     monkeypatch.setattr(asyncio, "to_thread", _recording_to_thread)
