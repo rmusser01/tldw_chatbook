@@ -440,3 +440,35 @@ async def test_stop_setup_probe_stops_the_turn_through_console(
 
         assert result.category is SetupProbeCategory.STOPPED, result
         assert stop_setup_probe(app) is False
+
+
+def test_a_completed_reply_that_was_not_saved_is_named() -> None:
+    """D5's "Reply arrived but couldn't be saved": the turn completed, but its
+    reply has no saved row (or no saved conversation)."""
+    from tldw_chatbook.Chat.console_chat_models import (
+        ConsoleMessageRole,
+        ConsoleRunStatus,
+    )
+    from tldw_chatbook.Chat.console_chat_store import ConsoleChatStore
+    from tldw_chatbook.Chat.console_setup_probe import _outcome, _saved
+
+    store = ConsoleChatStore()  # no persistence: nothing can be saved
+    session = store.create_session(activate=False)
+    reply = store.append_message(
+        session.id, role=ConsoleMessageRole.ASSISTANT, content=""
+    )
+    store.append_stream_chunk(reply.id, "Hello!")
+    scope = SetupProbeScope(session_id=session.id)
+    completed = SimpleNamespace(accepted=True, terminal_status=ConsoleRunStatus.COMPLETED)
+
+    saved, text = _saved(store, session, reply.id)
+
+    assert (saved, text) == (False, "Hello!")
+    assert (
+        _outcome(completed, scope, provider="openai", timed_out=False, stopped=False, saved=saved)
+        is SetupProbeCategory.REPLY_NOT_SAVED
+    )
+    assert (
+        _outcome(completed, scope, provider="openai", timed_out=False, stopped=False, saved=True)
+        is SetupProbeCategory.REPLIED
+    )
