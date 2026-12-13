@@ -4470,15 +4470,23 @@ class _ConfigBootstrapResult(NamedTuple):
     succeeded: bool
 
 
-class _UnfinishedConfigEdit(ValueError):
-    """An external edit read before its save finished (TASK-34700 review r2).
+class _RefusedConfigEdit(ValueError):
+    """An external edit the running app does not take (TASK-34700 review r2).
 
-    Cut inside a multi-byte character or a byte order mark, the file raises
-    UnicodeDecodeError, not TOMLDecodeError; empty, or holding only the
-    template's opening comments, it parses to no settings and would install
-    built-in defaults. An external edit's re-read refuses both as it refuses
-    a parse failure; launch-time and forced loads handle them as before.
+    Its message says, in plain words, what was saved and that the running
+    settings were kept. Raised only for an external edit's re-read: a save
+    cut inside a multi-byte character or a byte order mark (UnicodeDecodeError,
+    not TOMLDecodeError), or one that parses to no settings, which would
+    install built-in defaults. Launch-time and forced loads handle these as
+    before.
     """
+
+
+def _unfinished_edit(config_path: Path, detail: str) -> _RefusedConfigEdit:
+    return _RefusedConfigEdit(
+        f"The saved {config_path.name} is empty or incomplete ({detail}); "
+        "the running settings were kept until it is saved again."
+    )
 
 
 @_config_participants.guarded
@@ -4566,9 +4574,11 @@ def _load_cli_config_bootstrap_unlocked(
             except UnicodeDecodeError as error:
                 if not keep_running:
                     raise
-                raise _UnfinishedConfigEdit(f"not UTF-8 text ({error})") from error
+                raise _unfinished_edit(  # never a byte of the file
+                    config_path, f"not UTF-8 text at byte {error.start}: {error.reason}"
+                ) from error
         if keep_running and not user_config_from_file:
-            raise _UnfinishedConfigEdit("the file holds no settings")
+            raise _unfinished_edit(config_path, "no settings")
         # TASK-26040: migrate the RAW file forward before the default merge --
         # an unversioned file must be seen as the baseline (0), not inherit the
         # default's current version and skip its migrations. A newer-than-code
@@ -4620,47 +4630,55 @@ def _load_cli_config_bootstrap_unlocked(
             raise
     except RecoveryRequired:
         raise
-    except (tomllib.TOMLDecodeError, _UnfinishedConfigEdit) as e:
-        logger.opt(exception=True).error(
-            f"Error decoding CLI TOML config file {config_path}: {e}. Using internal defaults + any previous successful load."
-        )
-        # TASK-13157: this except branch is the exact point a real user's
-        # config parse failure previously vanished -- logged here, then
-        # thrown away by every caller (`load_cli_config_and_ensure_
-        # existence`/`load_settings` both return only `.config`, never
-        # `.succeeded`). Recording it lets `app.py` surface a loud,
-        # user-visible notification instead of a silent `default_user`
-        # fallback (see `ConfigLoadFailure`/`get_config_load_failure`).
-        # TASK-26036: preserve the unparseable file aside (never lose the
-        # user's edits) and serve the LAST KNOWN GOOD config instead of
-        # built-in defaults, so a mid-edit break can't silently revert
-        # encryption/database/provider settings.
-        aside = _preserve_corrupt_config_aside(config_path)
-        in_effect = "built-in defaults"
+    except (tomllib.TOMLDecodeError, _RefusedConfigEdit) as e:
         if keep_running:
             # Review r2: refused, as Diagnostics' Reload refuses an invalid
-            # file. The installed config is what this read serves.
+            # file. The installed config is what this read serves; the failure
+            # is said once, in plain words. The save stays on disk (an in-app
+            # write reads it first), so no copy is made (code review, Minor 3).
             refused = True
             loaded_config = _CONFIG_CACHE
-            in_effect = "the last successfully loaded configuration"
-        elif retained_good is not None:
-            loaded_config = copy.deepcopy(retained_good)
-            in_effect = "the last successfully loaded configuration"
-        _LAST_CONFIG_LOAD_FAILURE = ConfigLoadFailure(
-            path=config_path,
-            message=(
-                f"{e} (now serving {in_effect}"
-                + (f"; the unreadable file was kept at {aside.name}" if aside else "")
-                + ")"
-            ),
-        )
-        _CONFIG_FAILED_PARSE = (
-            (config_path, read_stamp, loaded_config) if read_stamp is not None else None
-        )
-        if refused and read_stamp is not None:
-            # Read the file again when it next changes, not in every window.
-            _CONFIG_FILE_STAMP = read_stamp
-            _CONFIG_STAT_CHECKED_MONOTONIC = time.monotonic()
+            message = str(e) if isinstance(e, _RefusedConfigEdit) else (
+                f"The saved {config_path.name} is not valid TOML ({e}); "
+                "the running settings were kept until it is saved again."
+            )
+            logger.warning(f"{message} ({config_path})")
+            _LAST_CONFIG_LOAD_FAILURE = ConfigLoadFailure(path=config_path, message=message)
+            if read_stamp is not None:
+                # Read the file again when it next changes, not in every window.
+                _CONFIG_FILE_STAMP = read_stamp
+                _CONFIG_STAT_CHECKED_MONOTONIC = time.monotonic()
+        else:
+            logger.opt(exception=True).error(
+                f"Error decoding CLI TOML config file {config_path}: {e}. Using internal defaults + any previous successful load."
+            )
+            # TASK-13157: this except branch is the exact point a real user's
+            # config parse failure previously vanished -- logged here, then
+            # thrown away by every caller (`load_cli_config_and_ensure_
+            # existence`/`load_settings` both return only `.config`, never
+            # `.succeeded`). Recording it lets `app.py` surface a loud,
+            # user-visible notification instead of a silent `default_user`
+            # fallback (see `ConfigLoadFailure`/`get_config_load_failure`).
+            # TASK-26036: preserve the unparseable file aside (never lose the
+            # user's edits) and serve the LAST KNOWN GOOD config instead of
+            # built-in defaults, so a mid-edit break can't silently revert
+            # encryption/database/provider settings.
+            aside = _preserve_corrupt_config_aside(config_path)
+            in_effect = "built-in defaults"
+            if retained_good is not None:
+                loaded_config = copy.deepcopy(retained_good)
+                in_effect = "the last successfully loaded configuration"
+            _LAST_CONFIG_LOAD_FAILURE = ConfigLoadFailure(
+                path=config_path,
+                message=(
+                    f"{e} (now serving {in_effect}"
+                    + (f"; the unreadable file was kept at {aside.name}" if aside else "")
+                    + ")"
+                ),
+            )
+            _CONFIG_FAILED_PARSE = (
+                (config_path, read_stamp, loaded_config) if read_stamp is not None else None
+            )
     except Exception as e:
         logger.opt(exception=True).error(
             f"An unexpected error occurred while loading CLI config {config_path}: {e}. Using internal defaults + any previous successful load."

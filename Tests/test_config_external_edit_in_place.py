@@ -177,9 +177,11 @@ def counted_open(*args, **kwargs):
 config.open_private_binary = counted_open
 errors = []
 from loguru import logger as _logger
-_logger.add(
-    lambda message: errors.append(1) if 'Error decoding CLI TOML' in message else None,
-    level='ERROR',
+_logger.add(  # the parse error, or (code review) the refusal that reports it
+    lambda message: errors.append(1)
+    if 'Error decoding CLI TOML' in message or 'the running settings were kept' in message
+    else None,
+    level='WARNING',
 )
 with open(selected, 'r+', encoding='utf-8') as handle:
     text = handle.read()
@@ -218,11 +220,15 @@ assert config.get_config_load_failure() is None, 'failure_kept: ' + report
 """ + _DONE
 
 _BROKEN_SAVE_WHILE_RUNNING = _PROFILE + r"""
-errors = []
+errors, refusals = [], []
 from loguru import logger as _logger
 _logger.add(
     lambda message: errors.append(1) if 'Error decoding CLI TOML' in message else None,
     level='ERROR',
+)
+_logger.add(
+    lambda message: refusals.append(1) if 'the running settings were kept' in message else None,
+    level='WARNING',
 )
 good = selected.read_text(encoding='utf-8')
 user_dir = config.get_user_data_dir()
@@ -261,7 +267,8 @@ next_window = [cli(), attempt(config.get_user_data_dir)]
 kept = config._CONFIG_CACHE is installed
 failure = config.get_config_load_failure()
 asides = sorted(path.name for path in selected.parent.glob('config.toml.corrupt-*'))
-logged = len(errors)
+logged = (len(refusals), len(errors))
+reason = 'is not valid TOML' if '<<SAVE>>' == 'truncated' else 'is empty or incomplete'
 # The repair is a valid save, picked up in the next window.
 with open(selected, 'r+', encoding='utf-8') as handle:
     handle.write(good.replace('[general]\n', '[general]\ng20_marker = "repaired"\n'))
@@ -279,10 +286,11 @@ assert broken == {'user_dir': user_dir, 'models': models, 'settings': 'fixture'}
     'running_config_lost: ' + report
 )
 assert next_window == ['fixture', user_dir] and kept, 'cache_not_kept: ' + report
-assert failure is not None and 'last successfully loaded' in failure.message, (
-    'failure_not_recorded: ' + report
-)
-assert (logged, len(asides)) == (1, 1), 'not_one_error_and_one_aside: ' + report
+# Code review (Minors 3, 5): said once, in plain words; the save is still on
+# disk, so no copy is made of it.
+assert failure is not None and reason in failure.message, 'failure_not_recorded: ' + report
+assert 'the running settings were kept' in failure.message, 'failure_unclear: ' + report
+assert (logged, len(asides)) == ((1, 0), 0), 'not_one_warning_and_no_copy: ' + report
 assert repaired == ['repaired', 'fixture', 'fixture'], 'repair_not_read: ' + report
 assert config.get_config_load_failure() is None, 'failure_kept: ' + report
 """ + _DONE
@@ -324,23 +332,22 @@ assert later == ['saved-during-the-read'] * 2, 'edit_missed_for_good: ' + report
 
 _FINISHED_WHILE_IT_FAILED = _PROFILE + _REWRITE + r"""
 good = selected.read_text(encoding='utf-8')
-real_aside = config._preserve_corrupt_config_aside
 pending = [good.replace('"fixture"', '"finished"')]
 
-def aside_then_the_save_finishes(path):
-    kept = real_aside(path)
-    if pending:
+def the_save_finishes(message):
+    if pending and 'the running settings were kept' in message:
         # The editor completes its save after the parse failed and before
-        # the failure was stamped (review r2: the failed-parse stamp).
+        # the failure was stamped (review r2: the failed-parse stamp). The
+        # refusal's own warning is said between the two.
         rewrite(pending.pop())
-    return kept
 
-config._preserve_corrupt_config_aside = aside_then_the_save_finishes
+from loguru import logger as _logger
+sink = _logger.add(the_save_finishes, level='WARNING')
 rewrite(good.replace('[general]', '[general'))  # half-way through the save
 time.sleep(WINDOW)
 first = cli()
 injected = not pending
-config._preserve_corrupt_config_aside = real_aside
+_logger.remove(sink)
 time.sleep(WINDOW)
 later = [cli(), settings()]
 failure = config.get_config_load_failure()
