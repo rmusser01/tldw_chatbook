@@ -56,7 +56,6 @@ from ...Utils.input_validation import (
     validate_text_input,
     validate_url,
 )
-from .library_safety_helpers import humanize_collections_error, list_linkable_local_notes
 
 # TASK-31205: bounded-field caps for the Collections quick-capture form.
 _QUICK_CAPTURE_TITLE_MAX_LENGTH = 300
@@ -368,6 +367,10 @@ class LibraryCollectionsController:
             loaded.freeform_note or ""
         ):
             draft.pop("freeform-note", None)
+        linkable_notes = ()
+        if self._library_collections_reader_mode == "notes":
+            from .library_safety_helpers import list_linkable_local_notes as _notes
+            linkable_notes = _notes(self.app_instance)
         return CollectionsCaptureReaderPresentation(
             state=state,
             capabilities=self._library_collections_capture_capabilities,
@@ -403,7 +406,7 @@ class LibraryCollectionsController:
             legacy_recovery_lines=self._library_collections_legacy_recovery_lines,
             action_status=self._library_collections_action_status,
             action_content=self._library_collections_action_content,
-            linkable_notes=list_linkable_local_notes(self.app_instance) if self._library_collections_reader_mode == "notes" else (),
+            linkable_notes=linkable_notes,
         )
 
     def _library_collections_capture_request(
@@ -641,8 +644,8 @@ class LibraryCollectionsController:
         return result
 
     def _notify_library_collections_warning(self, message: str) -> None:
-        notify = getattr(self.app_instance, "notify", None)
-        if callable(notify):
+        if callable(notify := getattr(self.app_instance, "notify", None)):
+            from .library_safety_helpers import humanize_collections_error
             notify(humanize_collections_error(message), severity="warning")
 
     @on(Button.Pressed, ".library-collections-item-row")

@@ -1359,10 +1359,9 @@ class StudyScreen(BaseAppScreen):
         if self._study_origin == STUDY_ORIGIN_HOME:
             self.app_instance.post_message(NavigateToScreen(TAB_HOME))
             return
+        initial_section = getattr(self, "_initial_section", None)
         return_mode = (
-            self._initial_section
-            if self._initial_section in ("flashcards", "quizzes")
-            else "study"
+            initial_section if initial_section in ("flashcards", "quizzes") else "study"
         )
         self.app_instance.post_message(
             NavigateToScreen(TAB_LIBRARY, {LIBRARY_NAV_CONTEXT_MODE: return_mode})
