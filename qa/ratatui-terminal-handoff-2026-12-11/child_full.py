@@ -129,8 +129,12 @@ class HandoffTldwCli(HandoffMixin, app_module.TldwCli):
 if __name__ == "__main__":
     app_entry.TldwCli = HandoffTldwCli
     sys.argv = [sys.argv[0], "--no-splash"]
+    log(kind="app_entry")
     try:
         app_entry._run_module_main()
+    except BaseException as error:  # what ended an interrupted start
+        log(kind="entry_raised", error=repr(error)[:300])
+        raise
     finally:
         log(kind="poll", at="exit", pause=PAUSE_POLL, **COUNTS)
         log(kind="exit")

@@ -237,7 +237,10 @@ class HandoffMixin:
     """Add BEFORE the App class in the base list. Bind a key to ``to_shell``."""
 
     def __init__(self, *args: object, **kwargs: object) -> None:
+        # Marks of the start, for the runs that interrupt it.
+        log(kind="app_init")
         super().__init__(*args, **kwargs)
+        log(kind="app_init_done")
         self._n = 0
         self._handoff_suspended = False
         self._hold_running = False
@@ -321,6 +324,7 @@ class HandoffMixin:
                 if sys.platform == "win32":
                     restore = app._drain_at_start()
                 super().start_application_mode()
+                log(kind="driver_started")
                 if restore is not None:
                     # Textual would put back the modes it found, and it found
                     # the input mode already changed by _drain_at_start.
@@ -352,6 +356,7 @@ class HandoffMixin:
         application's rule, and the terminal put back afterwards if the shell
         is gone."""
         previous = None
+        log(kind="run_enter")
         if threading.current_thread() is threading.main_thread():
             # Between the two programs nobody reads keys. If the console is in
             # its start mode there, Windows sends a Ctrl+C to every program on

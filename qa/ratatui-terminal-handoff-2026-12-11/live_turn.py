@@ -24,11 +24,20 @@ Scenarios:
     ctrlcflood  Ctrl+C written every 4 ms across switches, toward the shell and
               toward the application: does any arrive as a signal, and where do
               the keys go. --env HANDOFF_PROCESSED_BETWEEN=1 is the control.
+    bootsigint  Ctrl+C is typed before the first screen, at a chosen moment of the
+              application's start (--signal-after child+3, init+0.5, driver+1: seconds
+              after the host started, after it began to build the app, after Textual
+              took the terminal). --signal-how sent sends a signal whatever the mode.
+    startagain  a second start on the profile of an interrupted one (same --profile):
+              the application comes up, takes a turn and saves it.
+              Does the application leave by itself, how long does the shell wait, and
+              what is left in the profile.
 """
 
 from __future__ import annotations
 
 import argparse
+import json
 import re
 import subprocess
 import sys
@@ -680,6 +689,203 @@ class LiveHarness(Harness):
                            capture_output=True, check=False)
         self.results["saved"] = self.check_database(SENTINEL)
 
+    def _profile_after(self) -> dict:
+        """What an interrupted start left in the private profile (read-only)."""
+        import sqlite3
+
+        root = Path(self.args.profile)
+        databases = []
+        for found in sorted(root.rglob("*.db")):
+            entry: dict[str, object] = {"name": found.name, "bytes": found.stat().st_size}
+            for suffix in ("-wal", "-journal"):
+                side = found.with_name(found.name + suffix)
+                if side.exists():
+                    entry[suffix.strip("-") + "_bytes"] = side.stat().st_size
+            try:
+                connection = sqlite3.connect(f"file:{found.as_posix()}?mode=ro", uri=True)
+                try:
+                    entry["integrity_check"] = connection.execute(
+                        "pragma integrity_check").fetchone()[0]
+                    entry["tables"] = connection.execute(
+                        "select count(*) from sqlite_master where type = 'table'").fetchone()[0]
+                finally:
+                    connection.close()
+            except sqlite3.Error as error:
+                entry["error"] = str(error)[:120]
+            databases.append(entry)
+        said = []
+        for log in sorted(root.rglob("*.log")):
+            for line in log.read_text(encoding="utf-8", errors="replace").splitlines():
+                if "signal" in line.lower() or "KeyboardInterrupt" in line:
+                    said.append(self._no_paths(line.split(" - ")[-1].split("|")[-1].strip())[:200])
+        return {"databases": databases, "application_log_on_the_signal": said[-6:]}
+
+    @staticmethod
+    def _no_paths(line: str) -> str:
+        return re.sub(r"[A-Za-z]:[\\/][^\s\"']*", "<path>", line)
+
+    def scenario_bootsigint(self) -> None:
+        url = self.start_provider()
+        self.args.child_args = "|".join([str(SPIKE / "child_full.py"), "--profile",
+                                         self.args.profile, "--provider-url", url,
+                                         *sum((["--set", item] for item in self.args.set), [])])
+        self.results["child"] = "full-app"
+        self.args.allow_exit = True
+        self.spawn()
+
+        def child(kind: str) -> list[dict]:
+            return [r for r in load(self.child_log) if r.get("kind") == kind]
+
+        # Marks of the application's start, in order. "entry": it begins its
+        # own main (it installs its signal handlers there). "init" to
+        # "initdone": it builds the app, where databases are made or migrated.
+        # "driver": Textual has taken the terminal. "hello": first report.
+        marks = {"shell": lambda: self.shell("start"), "child": lambda: child("start"),
+                 "config": lambda: child("config_saved"), "entry": lambda: child("app_entry"),
+                 "init": lambda: child("app_init"), "initdone": lambda: child("app_init_done"),
+                 "run": lambda: child("run_enter"), "driver": lambda: child("driver_started"),
+                 "hello": lambda: self.shell("hello")}
+        mark, _, delay = self.args.signal_after.partition("+")
+        self.wait(marks[mark], self.args.boot_timeout, f"the start mark '{mark}'")
+        until = time.perf_counter() + float(delay or 0)
+        while time.perf_counter() < until:
+            time.sleep(0.001)
+        start = self.shell("start")[0]
+        self.results["console_modes"] = {"orig_in": start["orig_in"], "orig_out": start["orig_out"],
+                                         "between_in": start.get("between_in")}
+        shell_pid = int(start["pid"])
+        watch = {"shell": shell_pid}
+        started = child("start")
+        if started:
+            self.child_pid = int(started[0]["pid"])
+            watch["host"] = self.child_pid
+            launcher = psutil.Process(self.child_pid).parent()
+            if launcher is not None and launcher.pid != shell_pid:
+                watch["launcher"] = launcher.pid
+        else:
+            for process in psutil.Process(shell_pid).children():
+                watch["launcher"] = process.pid
+        handles = {role: hand_check.watch_handle(pid) for role, pid in watch.items()}
+        modes_before = hand_check.console_modes_of(shell_pid)
+        wall = time.time_ns()
+        if self.args.signal_how == "sent":
+            helper = hand_check.start_ctrl_c_signal(shell_pid)
+            assert helper.stdout is not None
+            report = json.loads(helper.stdout.readline() or "{}")
+            sent = int((report.get("sent") or [time.perf_counter_ns()])[0])
+        else:
+            sent = time.perf_counter_ns()
+            self.type("\x03", pace=0)
+        gone: dict[str, float] = {}
+        lived_on = False
+        next_look = time.perf_counter() + 0.25
+        deadline = time.perf_counter() + 135.0  # the application's own bound is 120 s
+        while len(gone) < len(handles) and time.perf_counter() < deadline:
+            for role, handle in handles.items():
+                if role not in gone and hand_check.ended_within(handle, 0):
+                    gone[role] = round((time.perf_counter_ns() - sent) / 1e6, 1)
+            if not gone and time.perf_counter() > next_look:
+                next_look = time.perf_counter() + 0.25
+                if self.shell("took_terminal"):
+                    lived_on = True  # the start went on to the shell's first screen
+                    break
+            time.sleep(0.0005)
+        quit_ms: dict[str, float] = {}
+        if lived_on:
+            time.sleep(1.0)
+            self.shot("lived-on")
+            asked = time.perf_counter_ns()
+            self.type("q", pace=0)
+            until = time.perf_counter() + 60.0
+            while len(quit_ms) < len(handles) and time.perf_counter() < until:
+                for role, handle in handles.items():
+                    if role not in quit_ms and hand_check.ended_within(handle, 0):
+                        quit_ms[role] = round((time.perf_counter_ns() - asked) / 1e6, 1)
+                time.sleep(0.001)
+        for handle in handles.values():
+            if handle is not None:
+                hand_check.KERNEL32.CloseHandle(hand_check.wintypes.HANDLE(handle))
+        time.sleep(0.8)
+        self.shot("after")
+        shell_log, records = load(self.shell_log), load(self.child_log)
+        shell_exit = next((r for r in reversed(shell_log) if r.get("kind") == "exit"), {})
+        after_child = next((r for r in reversed(shell_log)
+                            if r.get("kind") == "after_child_exit"), {})
+        waited = shell_exit.get("waited_ms")
+        t0 = start["t"]
+        phases = {}
+        for name, kind, source in (
+                ("host started", "start", records), ("imports done", "config_saved", records),
+                ("its main entered", "app_entry", records), ("app build began", "app_init", records),
+                ("app built", "app_init_done", records), ("run entered", "run_enter", records),
+                ("Textual took the terminal", "driver_started", records),
+                ("first report", "hello", shell_log),
+                ("shell took the terminal", "took_terminal", shell_log)):
+            stamp = next((r["t"] for r in source if r.get("kind") == kind), None)
+            if stamp is not None:
+                phases[name] = round((stamp - t0) / 1e9, 2)
+        telling = ("Traceback", "KeyboardInterrupt", "SystemExit", "shell-rs:", "Error",
+                   "signal", "Signal")
+        lines = [line for line in self.screen_text().splitlines() if line.strip()]
+        signals = self._signals()
+        self.results["boot_signal"] = {
+            "after_mark": self.args.signal_after, "how": self.args.signal_how,
+            "s_after_the_shell_started": round((wall - t0) / 1e9, 2),
+            "start_phases_s": phases,
+            "console_modes_just_before": modes_before,
+            "processed_input_was_on": None if not modes_before or modes_before[0] is None
+            else bool(modes_before[0] & 0x1),
+            "signals_at_shell": signals["signals_at_shell"],
+            "signals_at_host_after_run": signals["signals_at_host"],
+            "host_did": signals["host_did"],
+            "ctrl_c_keys_at_app": signals["keys_at_app"],
+            "ctrl_c_keys_at_shell": signals["keys_at_shell"],
+            "start_went_on": lived_on,
+            "gone_ms": {role: gone.get(role) for role in watch},
+            "gone_ms_after_q": {role: quit_ms.get(role) for role in watch} if lived_on else None,
+            "shell_ended_why": next((r.get("why") for r in shell_log
+                                     if r.get("kind") == "ended_at_boot"), None),
+            "shell_code": shell_exit.get("code"),
+            "host_code": shell_exit.get("host_code", after_child.get("code")),
+            "host_left_by_itself": shell_exit.get("host_left_by_itself"),
+            "shell_waited_ms": None if waited is None else round(waited, 1),
+            "console_modes_after": shell_exit.get("modes"),
+            "console_modes_as_at_start":
+                shell_exit.get("modes") == [start["orig_in"], start["orig_out"]],
+            "host_log_after": [str(r.get("kind")) for r in records
+                               if r.get("t", 0) >= wall
+                               and r.get("kind") not in ("stats", "key", "poll")][:12],
+            "host_main_raised": next((self._no_paths(str(r.get("error")))[:200] for r in records
+                                      if r.get("kind") in ("entry_raised", "run_raised")), None),
+            "screen_lines_after": len(lines),
+            "screen_said": [self._no_paths(line.strip())[:160] for line in lines
+                            if any(word in line for word in telling)][-8:],
+            **self._profile_after(),
+        }
+        left = [role for role in watch if role not in gone and role not in quit_ms]
+        self.results["boot_signal"]["left_running"] = left
+        if left and self.child_pid:
+            subprocess.run(["taskkill", "/F", "/T", "/PID", str(self.child_pid)],
+                           capture_output=True, check=False)
+
+    def scenario_startagain(self) -> None:
+        """A second start on a profile whose first start was interrupted: does
+        the application come up, take a turn and save it?"""
+        self.boot_app()
+        self.results["show"] = self.show_app()
+        time.sleep(self.args.settle)
+        self.shot("shown")
+        self.results["send"] = self.send_prompt("hello there")
+        self.wait(lambda: self.provider("done"), 120, "the provider to finish the stream")
+        time.sleep(2.0)
+        self.shot("after-stream")
+        self.results["sentinel_on_screen"] = SENTINEL in self.screen_text()
+        self.results["hide"] = self.hide_app()
+        self.quit_from_shell()
+        self.results["saved"] = self.check_database(SENTINEL)
+        self.results["profile_after"] = self._profile_after()
+        self.results["session_end"] = self._session_end()
+
     def scenario_ctrlcflood(self) -> None:
         self._start()
         self.args.allow_exit = True
@@ -749,7 +955,7 @@ def main() -> int:
     parser.add_argument("--label", required=True)
     parser.add_argument("--scenario", default="look",
                         choices=["look", "idle", "visible", "stream", "approval", "lateenter",
-                                 "sigint", "ctrlcflood",
+                                 "sigint", "ctrlcflood", "bootsigint", "startagain",
                                  "shellloss"])
     parser.add_argument("--late", default=None, choices=["forward", "drop", "deliver"],
                         help="what the app does with keys it reads after the return key")
@@ -794,6 +1000,11 @@ def main() -> int:
     parser.add_argument("--signal-times", type=int, default=1,
                         help="sigint: 2 sends a second signal 300 ms after the first")
     parser.add_argument("--flood-rounds", type=int, default=5)
+    parser.add_argument("--signal-after", default="init+1",
+                        help="bootsigint: a start mark (shell, child, config, entry, init, "
+                             "initdone, run, driver, hello), plus seconds")
+    parser.add_argument("--signal-how", default="typed", choices=["typed", "sent"],
+                        help="bootsigint: Ctrl+C written as a key press, or sent as a signal")
     parser.add_argument("--no-root-wrapper", action="store_true",
                         help="shellloss: start the shell as the pseudo-terminal's first process")
     parser.add_argument("--settle", type=float, default=6.0)
@@ -810,11 +1021,16 @@ def main() -> int:
     # shellloss: a waiting process in front of the shell, so that ending the
     # shell does not close the console (--no-root-wrapper shows what that does).
     args.root_wrapper = args.scenario == "shellloss" and not args.no_root_wrapper
-    if args.scenario in ("sigint", "ctrlcflood"):
+    if args.scenario in ("sigint", "ctrlcflood", "bootsigint"):
         # A waiting process in front that lets Ctrl+C signals through, as a
         # window started by hand does; and the logs of every key.
         args.root_wrapper = "ctrl-c"
         args.env = [*(args.env or []), "HANDOFF_KEYLOG=1"]
+    if args.scenario == "bootsigint" and not any(
+            item.startswith("HANDOFF_BOOT_EXIT_WAIT_S=") for item in args.env or []):
+        # The shell waits for the host's own exit as long as the application's
+        # own bound allows (120 s by default), not the spike's 5 s.
+        args.env = [*(args.env or []), "HANDOFF_BOOT_EXIT_WAIT_S=120"]
     if args.scenario == "shellloss" and not any(
             item.startswith("HANDOFF_SHELL_LOSS_EXIT_S=") for item in args.env or []):
         # ADR-385 rule 2: the host's bound is the shutdown bound the

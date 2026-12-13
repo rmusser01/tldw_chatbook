@@ -1,0 +1,94 @@
+{
+  "label": "bootsig-build-4",
+  "scenario": "bootsigint",
+  "guard": "both",
+  "quit_mode": "resume",
+  "child": "full-app",
+  "late": "forward",
+  "provider_chunked": false,
+  "provider_nodelay": false,
+  "console_modes": {
+    "orig_in": 503,
+    "orig_out": 7,
+    "between_in": 502
+  },
+  "boot_signal": {
+    "after_mark": "init+3.2",
+    "how": "typed",
+    "s_after_the_shell_started": 17.37,
+    "start_phases_s": {
+      "host started": 1.15,
+      "imports done": 10.44,
+      "its main entered": 10.45,
+      "app build began": 13.97
+    },
+    "console_modes_just_before": [
+      503,
+      7
+    ],
+    "processed_input_was_on": true,
+    "signals_at_shell": 1,
+    "signals_at_host_after_run": 0,
+    "host_did": [],
+    "ctrl_c_keys_at_app": 0,
+    "ctrl_c_keys_at_shell": 0,
+    "start_went_on": false,
+    "gone_ms": {
+      "shell": 1481.5,
+      "host": 1473.6,
+      "launcher": 1475.7
+    },
+    "gone_ms_after_q": null,
+    "shell_ended_why": "ctrl_c_before_connect",
+    "shell_code": 130,
+    "host_code": 130,
+    "host_left_by_itself": true,
+    "shell_waited_ms": 1469.1,
+    "console_modes_after": [
+      503,
+      7
+    ],
+    "console_modes_as_at_start": true,
+    "host_log_after": [
+      "entry_raised",
+      "exit",
+      "interpreter_exit"
+    ],
+    "host_main_raised": "SystemExit(130)",
+    "screen_lines_after": 39,
+    "screen_said": [
+      "Traceback (most recent call last):",
+      "raise TimeoutError(\"Timeout waiting for data\")",
+      "TimeoutError: Timeout waiting for data"
+    ],
+    "databases": [
+      {
+        "name": "tldw_chatbook_ChaChaNotes.db",
+        "bytes": 4595712,
+        "integrity_check": "ok",
+        "tables": 200
+      },
+      {
+        "name": "tldw_chatbook_media_v2.db",
+        "bytes": 413696,
+        "integrity_check": "ok",
+        "tables": 23
+      },
+      {
+        "name": "tldw_chatbook_prompts.db",
+        "bytes": 180224,
+        "integrity_check": "ok",
+        "tables": 17
+      }
+    ],
+    "application_log_on_the_signal": [
+      "Received signal 2 outside the app's lifetime; unwinding."
+    ],
+    "left_running": []
+  },
+  "bytes_out": 9795,
+  "pyte_feed_errors": 0,
+  "shell_ticks_stopped_records": 0,
+  "shell_max_tick_gap_ms": null,
+  "date": "2026-12-12"
+}

@@ -40,8 +40,13 @@ both. With processed input kept off between them it arrives as a key, 800 of
 as a signal all the same is answered by the application's own rule, the
 owner's decision: sent on purpose while a reply streamed, the full
 application was gone 482 to 584 ms later and the terminal was back
-([a Ctrl+C signal](#a-ctrlc-signal-the-applications-own-rule)). All three
-were built and run under the pseudo-terminal on 2026-12-12. Steps for checking the handoff
+([a Ctrl+C signal](#a-ctrlc-signal-the-applications-own-rule)). A Ctrl+C
+before the first screen of the full application ended the start in 10 of 13
+runs, 0.4 to 9.7 s later, by the host's own exit each time, and each
+profile started again afterwards; in the other 3 it was read as a key and
+the start went on
+([before the first screen](#before-the-first-screen-in-the-full-application)).
+All of this was built and run under the pseudo-terminal on 2026-12-12. Steps for checking the handoff
 by hand in a real terminal window are in [HAND_CHECKS.md](HAND_CHECKS.md);
 they have not been run.
 
@@ -1137,7 +1142,7 @@ From the first signal, timed by the helper that sent it
 | Second signal 300 ms after the first, into a shutdown made to take 3 s (4 runs) | 307 to 322 ms | 316 to 344 ms |
 | Full application, one signal while a reply streamed, hidden (2 runs) | 482 to 548 ms | 497 to 558 ms |
 | The same with the application on screen (2 runs) | 498 to 584 ms | 511 to 616 ms |
-| Ctrl+C typed before the first screen: until the host had left by itself (3 runs) | 10 to 21 ms | shell exit code 130 |
+| Ctrl+C typed before the first screen, minimal child: until the host had left by itself (3 runs) | 10 to 21 ms | shell exit code 130 |
 
 Ctrl+C written every 4 ms across a switch, five rounds a run, each round one
 switch to the shell (40 written) and one back (20 written):
@@ -1167,7 +1172,9 @@ switch to the shell (40 written) and one back (20 written):
   used to end the host with a kill, which would cut off an application that
   is writing while it starts. It now waits for the host to leave by its own
   rule and ends it only after a bound (`HANDOFF_BOOT_EXIT_WAIT_S`, 5 s
-  here; a product shell waits as long as the application's bound allows).
+  here; a product shell waits as long as the application's bound allows:
+  the full application took up to 9.7 s,
+  [below](#before-the-first-screen-in-the-full-application)).
 - **`hand_check.py signal <name>`** sends the signal: a helper process
   joins the run's console, tells Windows to send Ctrl+C to every program on
   it, and ignores the signal itself. No key is typed.
@@ -1211,12 +1218,14 @@ switch to the shell (40 written) and one back (20 written):
   (2 of 2, `hand-pty-sgign-*`).
 - **Before the first screen the host leaves by itself.** A Python that is
   still starting has no handler yet, and Windows ends it (exit code
-  `0xC000013A`); the shell saw it gone 10 to 21 ms later and did not
-  have to end it (3 of 3). The application installs its handlers after its
-  imports and before it builds the app, where pending database migrations
-  run: from there a signal unwinds it through its own cleanup, and the
-  shell no longer cuts that off. Before that point it does what it does
-  today without the shell.
+  `0xC000013A`); the shell saw the minimal child gone 10 to 21 ms later and
+  did not have to end it (3 of 3). The full application sets its handlers
+  in its main, before it builds the app, where databases are made and
+  pending migrations run: from there a signal unwinds it through its own
+  cleanup, and the shell no longer cuts that off. Before that point it does
+  what it does today without the shell. Ten interrupted starts of the full
+  application are
+  [below](#before-the-first-screen-in-the-full-application).
 - **Nothing earlier changed.** On this build the 13 kill cases were clean
   again, and 40 late-key cycles and 20 handoff cycles gave the same results as before:
   420 late keys complete and in order at the shell, a switch to Textual at
@@ -1225,13 +1234,79 @@ switch to the shell (40 written) and one back (20 written):
   modes restored (`hand-pty-sg4-kill-*`, `sg-late-rs-1`, `sg-main-rs-1`,
   `sg-rs-quitleg`, `sg-main-stub-1`).
 
+### Before the first screen, in the full application
+
+One Ctrl+C a run, at a chosen moment of the application's start, 13 runs
+(`results/live-bootsig-*.json`). Times are from the Ctrl+C.
+
+| The application was | Runs | What answered | Host gone | Shell gone, terminal back | Host exit code |
+| --- | --- | --- | --- | --- | --- |
+| importing, 3.2 and 7.1 s after it started | 2 | Python's own `KeyboardInterrupt` | 370 and 587 ms | 377 and 591 ms | `0xC000013A` |
+| in its main for 0.7 s, its handlers not yet set | 1 | Python's own `KeyboardInterrupt` | 713 ms | 721 ms | `0xC000013A` |
+| asking the terminal which image protocol it has | 1 | nobody: the Ctrl+C was read as a key and lost | the start went on | | |
+| building the app, 0.5 to 4.6 s in, databases being made | 5 | the application's handler, which unwinds | 1.12 to 3.54 s | 1.13 to 3.55 s | 130 |
+| starting Textual, hidden, 1.2 and 4.2 s in; signal sent by the helper | 2 | the application's ordinary exit | 6.75 and 9.70 s | 6.76 and 9.71 s | 0 |
+| in the same stretch; Ctrl+C typed | 2 | not a signal: the shell read it as a key at its first screen | the start went on | | |
+
+- **In the ten runs that ended, the host left by itself and the shell
+  waited for it.** The shell was gone 4 to 10 ms after the host, with exit
+  code 130, and ended the host in none. In all 13 runs the console modes
+  were as before the run and nothing was left running.
+- **The wait must be the application's bound, not the spike's 5 s.** These
+  runs set `HANDOFF_BOOT_EXIT_WAIT_S=120`. An application that was still
+  mounting its first screen took 6.75 and 9.70 s over its ordinary exit;
+  with the spike's default the shell would have ended it in both runs.
+- **An interrupted app build left the profile usable.** At the Ctrl+C none
+  of the profile's ten databases existed yet (1 run) or three did (4 runs),
+  each with `integrity_check` ok. A second start on the same profile came
+  up, took a turn and saved the whole reply, in 11 of 11 tries: every run
+  in the table but the last row's two (`live-bootsig-*-again`). The first
+  screen came after 22.6 to 31.3 s, the
+  exit codes were 0, and all ten databases were there with
+  `integrity_check` ok and the table counts of an uninterrupted start. What
+  was interrupted is the making of databases in a new profile. A pending
+  migration of an older database was not.
+- **Until its handlers are set the application has Python's rule,** as it
+  has today without the shell: a traceback that ends in `KeyboardInterrupt`
+  on the terminal, and the exit code Windows gives a process ended by
+  Ctrl+C. It sets them in its main, after it has asked the terminal about
+  images and before it builds the app, which began 12.9 to 17.9 s after
+  the shell started here. From there its own handler answers: `Received
+  signal 2 outside the app's lifetime; unwinding.` in its log, exit code
+  130.
+- **Whether a typed Ctrl+C is a signal depends on the moment, because the
+  application changes the console's input mode twice before its first
+  screen.**
+  - While it asks the terminal which image protocol it has
+    (`warm_up_image_protocol`, TASK-1650) the input is in a mode of that
+    code's own (`0x200`), and the code reads the reply itself, for up to
+    2 s when the terminal does not answer. The pseudo-terminal does not. A
+    Ctrl+C typed then was read by that code and dropped.
+  - From the moment Textual takes the terminal to the shell's first screen,
+    7.8 to 10.1 s here, the input is in Textual's mode. A Ctrl+C typed then
+    is a key, and nobody reads it until the shell does at its first screen
+    (2 of 2). It does not stop the start. A signal sent in that stretch
+    does. This stretch is the spike's order of start. ADR-385 has the shell
+    draw and read from the beginning and the host start hidden.
+- **The application uses the terminal while it starts, before Textual
+  does.** Its start log lines are written there: the screen held 26 to 39
+  lines of a 40-line screen at the end of the ten runs that ended (log
+  lines, and in the import runs Python's traceback). And it asks the
+  terminal a question and reads the answer itself (above). The spike's
+  shell neither draws nor reads before the host's first report, so neither
+  clashed with it. A shell that draws first would have both on its screen
+  and in its input. This is read from these runs and from the code; no run
+  showed the clash. It is ADR-385's open question Q8.
+
 ### Limits
 
 - A pseudo-terminal, Windows. In a window:
   [HAND_CHECKS.md](HAND_CHECKS.md), part 7.
-- The full application was run with one signal, not two, and not with a
-  signal before its first screen: its start takes 28 to 45 s here, and what
-  it is doing at each moment of that was not looked at.
+- The full application was run with one signal, not two.
+- Before the first screen the full application was interrupted once at
+  each moment in the table, 13 runs in all, in a new profile. A pending
+  migration of an older database was not interrupted, and a Ctrl+C in the
+  first second, before Python runs, was tried with the minimal child only.
 - On its way out from the hidden state Textual resumes its driver before it
   stops it. Whether its screen shows for a moment before the shell puts the
   terminal back was not looked at; no screen was seen.
@@ -1279,8 +1354,9 @@ switch to the shell (40 written) and one back (20 written):
   Ctrl+Break; ending the Python stand-in shell
   ([above](#ending-either-process)).
 - Ctrl+C at a switch from a keyboard ([above](#ctrlc-at-a-switch)); a
-  second Ctrl+C signal, and one before the first screen, in the full
-  application ([above](#a-ctrlc-signal-the-applications-own-rule)).
+  second Ctrl+C signal in the full application, and a Ctrl+C while it
+  migrates an older database
+  ([above](#a-ctrlc-signal-the-applications-own-rule)).
 
 ## Files
 
@@ -1302,7 +1378,7 @@ switch to the shell (40 written) and one back (20 written):
 | `profile_window.py` | CPU per thread for a stretch of a run, and py-spy for the stacks. Used by `live_turn.py` and `floor_turn.py`. |
 | `stack_summary.py` | Turns a profiled run into CPU-seconds per kind of work. Wrote `results/profile-*.json`. |
 | `stub_provider.py` | Loopback stand-in for a llama.cpp server: a paced streamed reply, or one tool call. Logs every request. `--chunked` streams with chunked transfer encoding; the runs before the trace did not use it. |
-| `live_turn.py` | Drives `child_full.py` through a streamed turn, an approval, a late Enter, the loss of the shell, a Ctrl+C signal or Ctrl+C floods at switches, on top of `harness_conpty.py`. |
+| `live_turn.py` | Drives `child_full.py` through a streamed turn, an approval, a late Enter, the loss of the shell, a Ctrl+C signal, a Ctrl+C before the first screen or Ctrl+C floods at switches, on top of `harness_conpty.py`. |
 | `collect_live.py` | Copies a live run's summary into `results/` without local paths. |
 | `harness_conpty.py` | Drives everything under a Windows pseudo-terminal and measures. |
 | `HAND_CHECKS.md` | Steps for checking the handoff by hand in a real terminal window. Not run yet. |
@@ -1373,6 +1449,10 @@ C:\path\to\hvenv\Scripts\python.exe qa\ratatui-terminal-handoff-2026-12-11\live_
   `--hide-first` for a hidden application. A waiting process is put in front
   of the shell, as a terminal's own shell is in a window; with
   `--no-root-wrapper` ending the shell closes the console.
+- A Ctrl+C before the first screen: `--scenario bootsigint --signal-after
+  init+1` (a mark of the start, plus seconds; `--signal-how sent` sends a
+  signal where a typed Ctrl+C would be a key). A second start on the same
+  `--profile`: `--scenario startagain`.
 - A Ctrl+C sent as a signal in the middle of a reply: `--scenario sigint`
   (`--hide-first` for a hidden application). Ctrl+C written across
   switches: `--scenario ctrlcflood`, and with `--env

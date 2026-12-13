@@ -187,6 +187,40 @@ kernel32.FreeConsole()
 """
 
 
+MODES_HELPER = r"""
+import ctypes, json, sys
+from ctypes import wintypes
+kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+kernel32.CreateFileW.restype = wintypes.HANDLE
+kernel32.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD,
+                                 ctypes.c_void_p, wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE]
+kernel32.FreeConsole()
+if not kernel32.AttachConsole(int(sys.argv[1])):
+    print(json.dumps({"error": "AttachConsole failed: %d" % ctypes.get_last_error()}))
+    raise SystemExit(2)
+modes = []
+for name in ("CONIN$", "CONOUT$"):
+    handle = kernel32.CreateFileW(name, 0x80000000 | 0x40000000, 0x1 | 0x2, None, 3, 0, None)
+    mode = wintypes.DWORD()
+    ok = kernel32.GetConsoleMode(wintypes.HANDLE(handle), ctypes.byref(mode))
+    modes.append(mode.value if ok else None)
+kernel32.FreeConsole()
+print(json.dumps({"modes": modes}), flush=True)
+"""
+
+
+def console_modes_of(console_pid: int) -> list[int | None] | None:
+    """The input and output modes of the window that process is on, read by a
+    helper that joins the window for a moment and has left it on return."""
+    done = subprocess.run([sys.executable, "-I", "-c", MODES_HELPER, str(console_pid)],
+                          capture_output=True, text=True, creationflags=0x08000000,
+                          check=False)
+    try:
+        return json.loads(done.stdout.strip().splitlines()[-1]).get("modes")
+    except (IndexError, ValueError):
+        return None
+
+
 def start_ctrl_c_signal(console_pid: int, times: int = 1,
                         gap_ms: float = 0.0) -> subprocess.Popen:
     """Send Ctrl+C, as a signal, to every program on that process's console."""

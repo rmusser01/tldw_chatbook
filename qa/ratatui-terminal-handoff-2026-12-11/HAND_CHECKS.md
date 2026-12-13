@@ -140,7 +140,9 @@ Start a new run, press `l`, type `abc` into the field, and wait a second.
    the host had left 10 to 21 ms later (3 of 3 runs): Windows ends a
    Python that is still starting. A Python traceback that ends in
    `KeyboardInterrupt` may be printed if the Ctrl+C lands a little later;
-   note it if you see one.
+   note it if you see one. What the full application does with a Ctrl+C at
+   each moment of its much longer start is in the README, "Before the first
+   screen, in the full application"; it is not part of these steps.
    If the shell's lines appear first, the Ctrl+C was late and must show in
    window B as a key at the shell: try again.
 
