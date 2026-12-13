@@ -4373,7 +4373,7 @@ class LibraryMediaController:
         if not media_id or not highlight_id:
             return
         from .library_safety_helpers import confirm_highlight_delete
-        confirm_highlight_delete(self._screen, lambda: self.run_worker(self._delete_library_media_highlight(media_id, highlight_id)))
+        confirm_highlight_delete(self, lambda: self.run_worker(self._delete_library_media_highlight(media_id, highlight_id)))
 
     async def _delete_library_media_highlight(
         self, media_id: str, highlight_id: Any
