@@ -1,7 +1,7 @@
 ---
 id: TASK-44940
 title: Raw CLI run-log directory is outside the agent sensitive-path rule once created
-status: In Progress
+status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-03 21:00'
@@ -32,7 +32,7 @@ The skill trust store had the same shape and got a whole-subtree carve-out (`_se
 <!-- AC:BEGIN -->
 - [x] #1 Every agent-facing file tool refuses the Raw CLI run-log directory and every file under it, whatever sandbox root or workspace binding is configured
 - [x] #2 Raw CLI commands still write their run logs there on a fresh and on an existing profile
-- [ ] #3 Run-log directories and files under the Raw CLI container are owner-only
+- [x] #3 Run-log directories and files under the Raw CLI container are owner-only
 - [x] #4 Tests show a configured sandbox root at or above the user data directory cannot read a Raw CLI log
 <!-- AC:END -->
 
@@ -48,10 +48,7 @@ The skill trust store had the same shape and got a whole-subtree carve-out (`_se
 
 ## Implementation Notes
 
-**Awaiting the owner (AC #3, left unchecked).** Everything the run-log writer creates under the Raw CLI directory is now owner-only (run directories 0700; segments, MANIFEST and `.gitignore` 0600), on fresh and existing profiles. Logs written before this change (TASK-44900 onward, 2026-12-03; the directory never existed before that, because the writer's bind refused it) keep the modes they were written with: 0755 run directories, 0644 files and `.gitignore`. They sit inside the 0700 directory, inside the user data directory that config hardens to owner-only on every resolution, so another local user cannot reach them today, and agent tools are now refused them like every other entry there. Whether to tighten those existing entries is the open question:
-- A (recommended): leave them. Access is already owner-only through two 0700 ancestors; nothing is lost.
-- B: tighten them once: chmod existing run directories and files under the directory to 0700/0600 on the first Raw CLI bind after upgrade (a walk of all history, made one-off by a marker or repeated per command).
-- C: on each bind, only re-assert 0700 on the directory itself (one `chmod`), which keeps the protection the old entries rely on if that mode ever drifts.
+**Owner decision, 2026-12-13 (AC #3): option A, leave older logs as they are.** Everything the run-log writer creates under the Raw CLI directory is owner-only (run directories 0700; segments, MANIFEST and `.gitignore` 0600), on fresh and existing profiles. Logs written before this change (TASK-44900 onward, 2026-12-03; the directory never existed before that, because the writer's bind refused it) keep the modes they were written with (0755 run directories, 0644 files and `.gitignore`). They sit inside the 0700 directory, inside the user data directory config hardens to owner-only, and agent tools are refused them like every other entry there. The options weighed were A (leave them), B (chmod existing history once after upgrade) and C (re-assert 0700 on the directory on each bind).
 
 **Approach: one rule, one app-private exception.**
 - `Utils/sensitive_paths`: the Raw CLI directory (`config.get_local_command_run_log_dir()`, new; `get_user_data_dir() / profile_paths.LOCAL_COMMAND_RUN_LOG_CONTAINER`) joins the context's whole-subtree `dirs`, resolved lazily like the skill trust store (`_sensitive_local_command_run_log_dir`). Every consumer of the context therefore refuses it with no per-tool change: `is_sensitive_path` (both file-tool families and their enumerators, Console `@` references), `sensitive_exclusions_under` (git pathspecs, the pinned workspace worker's exclusions, project-index and external scans), `find_root_binding_conflict` (folder bindings, notes sync) and `refuses_new_directory_chain`. The accessor lives in config because the kernel-layer denylist may not import `Backup_Recovery` (layer-direction allowlist only shrinks).
@@ -67,3 +64,12 @@ The skill trust store had the same shape and got a whole-subtree carve-out (`_se
 - Remote worker bundle regenerated; its size row raised by exactly the growth (5,875 to 5,935); the new accessor joins the bundle test's stub allowlist. Producer census rows for `run_log.py` updated. ADR-094 and the User Guide's Raw CLI paragraph say agents are refused the log.
 
 **TASK-44941 interaction.** The owner-only modes ride the same path-based `mkdir`/`open` calls that task will move to `dir_fd`/`O_NOFOLLOW`; it must carry the 0700/0600 modes and the app-private context decision across.
+
+**Review round (2026-12-13), four fixes.**
+- One source for the Raw CLI log root. The custody (`Chat/console_raw_cli_custody.py`), which production always uses, read the root lexically from the config cache, and from `{}` when the cache was cold or from another file (any config write that has not been republished, such as `_restore_previous_config_unlocked`). With a custom `[general] users_name` or `[paths] data_dir` that chose the default profile's directory, which no rule protects. It now calls `config.get_user_data_dir()`, the accessor `get_local_command_run_log_dir()` and the wiring's `_raw_cli_run_log_root()` already use. Observed on the old code with a cold cache: the cache reloaded during the call and the custody's selection check refused the command; the new code runs it and logs in the protected directory (`test_the_native_custody_logs_where_the_rule_protects`, real custody root).
+- Fail closed. `RunLogWriter(app_private=True)` leaves the writer inactive, before creating anything, unless the base is the protected directory; the Raw CLI passes it, so any other root takes the existing "Raw CLI persistence was incomplete." path and the durable row still lands (`test_local_command_logs_nowhere_the_agent_rule_does_not_protect`, `test_an_app_private_writer_binds_only_the_protected_directory`). Tests that needed a kept log on a temporary stand-in root now use the production root on a private profile: five in `Tests/Chat/test_console_raw_cli_persistence.py` (including the three `_store_controller` users) and three in `Tests/UI/test_console_raw_cli_send.py` (four nodes). Tests that never read the log or its error keep their stand-in and now take the persistence-incomplete path.
+- The workspace-root test runs the pinned worker's own `_glob_relative_files`, `_grep_relative_files` and `_list_relative_directory`, fed the exclusions the executor builds; with the subtree exclusion removed, the worker glob listed `logs.0001.txt` and the test went red.
+- The User Guide says owner-only on macOS and Linux, and that an approved host-shell command can still read the log; ADR-094 notes Windows does not apply the modes.
+- `_raw_inputs()` returns a `_RawInputs` named tuple; the writer context reads `.local_command_run_log_dir`, not position 5.
+- Mutations, each red and restored by Edit: old custody derivation (custody test refused); writer ignoring `app_private`; Raw CLI not passing it; worker exclusions without the subtree (worker glob leaked the log); the named read pointed at the wrong field. Bundle row 5,935 to 5,947, exact.
+- Diagnostic inventory: one added `run_log.py` call, a constant `logger.warning("run log: base is not the app-private run-log directory; logging disabled")` with no interpolated value; pin regenerated after reading it with `--statements`.
