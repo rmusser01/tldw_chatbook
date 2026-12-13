@@ -90,4 +90,15 @@ By reading (not yet reproduced in isolation): `_call` awaits `asyncio.wrap_futur
 - No "never retrieved", "Task was destroyed", "never awaited" or "Event loop is closed" in the fix's logs.
 - An earlier Linux run, on 3bf4521fd2, found the platform refusal behind the `@managed_runtime` split.
 
+
+**Third review (2026-12-13), at 1e17bb0116:**
+- **M1. `aclose` caught `BaseException`.** That swallowed `GeneratorExit`, so a close whose coroutine was closed while it waited for the start went on to join the worker thread. The reviewer's probe hung interpreter exit. Now `aclose` catches `Exception` (a failed start still needs joining). Any other exit, a cancellation or a closed coroutine, registers `_stop_started_loop` and re-raises.
+- **N2.** The `cancelling()` check is gone: its other branch could not be reached once nothing cancels the readiness future, and `current_task()` is None outside a Task.
+- **New tests:**
+  - `test_a_close_whose_coroutine_is_closed_still_stops_a_late_start`. On 1e17bb0116 it fails with "coroutine ignored GeneratorExit", and the run then hung at exit, as the review said; the hung pytest was stopped by hand after 15 min.
+  - `test_a_cancelled_close_leaves_no_failed_start_unretrieved` (M2) covers `aclose`'s retrieval callback, which no test pinned. Without the callback it fails with a "never retrieved" `plugin_owner_busy`.
+  - Each new test fails only under its own control, and the file passes 6 of 6 with the fix.
+- **N3.** The cancelled-close test polls `_closed` in a bounded for-loop instead of a `while` loop (ruff ASYNC110).
+- **N1, not fixed here.** Tests 2, 4 and the closed-coroutine test catch a regression only on 64-bit macOS, where the start succeeds. The per-PR macOS plugin job runs a fixed file list without this file, and adding it is a workflow edit, so it goes to the lanes PR.
+- **Pre-existing problems the review found (the same on dev), filed as TASK-46512:** a waiter that is not cancelled hangs if close runs during the start; a close cancelled during `finalize` leaves the service half closed; `finalize` is skipped for a start that lands after close began.
 <!-- SECTION:NOTES:END -->
