@@ -35,14 +35,16 @@ class _UserRawCliCall:
         from tldw_chatbook import config
         from tldw_chatbook.Backup_Recovery import bootstrap, profile_paths
 
-        # TASK-44940: this runs on the UI thread, so the log root is observed
-        # lexically (for storage admission) and the worker checks it against
-        # the accessor the agent rule protects before creating anything
+        # TASK-44940: the log root is observed lexically (for storage
+        # admission), and the worker checks it against the accessor the agent
+        # rule protects before creating anything
         # (`protected_local_command_log_root`). A cold cache made that
-        # observation the default profile's directory; warm it first, unless
-        # another thread holds the config locks (a warm hit takes none).
-        if not config.config_read_would_wait():
-            config.load_cli_config_and_ensure_existence()
+        # observation the default profile's directory, which the custody's
+        # own selection check then refused once the cache reloaded, so warm
+        # it first. A warm hit takes no lock. In a config write's cold window
+        # this waits for the write, as `begin_execution`'s config read in the
+        # same capture already does; skipping it saved no time.
+        config.load_cli_config_and_ensure_existence()
         selected = bootstrap.effective_config_path()
         cached = config._CONFIG_CACHE if config._CONFIG_CACHE_SOURCE == selected else {}
         self.log_root = profile_paths.user_data_dir(cached or {})

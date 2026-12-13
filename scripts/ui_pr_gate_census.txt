@@ -4405,6 +4405,13 @@ Tests/UI/test_console_compaction_forecast.py::test_an_agent_chats_tool_cost_coun
 # drafts (controller refusal, Held label, real-Console wiring). Each under 6 s.
 Tests/UI/test_console_compaction_forecast.py::test_stored_tool_costs_round_trip_bounded_and_fail_open
 Tests/UI/test_console_raw_cli_send.py::test_an_active_emergency_stop_holds_a_raw_command_and_clear_lets_it_run
+# TASK-44940 delta review (2026-12-13): the Raw CLI logs only where agent tools
+# are refused. The containment-unavailable terminal path on an unprotected root
+# (reported, nothing created) and on the production root with a live writer
+# (two private-profile children), and a stand-in root's persistence report.
+# Each under 6 s locally.
+Tests/UI/test_console_raw_cli_send.py::test_prelaunch_containment_unavailable_restores_draft_on_ui_thread
+Tests/UI/test_console_raw_cli_send.py::test_raw_cli_controller_captures_one_submission_snapshot_and_named_worker
 Tests/UI/test_console_emergency_stop_hold.py::test_a_raw_cli_draft_reads_held_while_the_stop_is_active
 Tests/UI/test_console_emergency_stop_hold.py::test_the_console_wires_the_stop_into_raw_commands
 # TASK-33621.4 / TASK-33620.1 second delta review (2026-11-23): saved tool

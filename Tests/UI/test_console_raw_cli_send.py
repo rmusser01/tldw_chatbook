@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from contextlib import nullcontext
 from pathlib import Path
 from types import MethodType, SimpleNamespace
@@ -276,6 +277,7 @@ def test_raw_cli_anchor_resolves_the_leaf_captured_before_branch_switch(
     runtime = _Runtime()
     runs_db = AgentRunsDB(tmp_path / "agent-runs.db")
     workers: list[Any] = []
+    errors: list[str] = []
     current_leaf = "native-leaf-a"
 
     def persist(_session_id: str) -> str:
@@ -297,11 +299,11 @@ def test_raw_cli_anchor_resolves_the_leaf_captured_before_branch_switch(
         refusal_stash_bank={},
         accepts_raw_cli_refusal_callbacks=lambda: True,
         restore_stash=lambda _session_id, _stash: True,
-        append_local_error=lambda _session_id, _message: None,
+        append_local_error=lambda _session_id, message: errors.append(message),
         append_store_marker=lambda *args, **kwargs: None,
         update_store_marker=lambda *args, **kwargs: None,
         agent_runs_db=lambda: runs_db,
-        run_log_access=lambda: tmp_path / "app-data",
+        run_log_access=lambda: tmp_path / UNPROTECTED_LOG_ROOT,
         start_worker=lambda work, **_kwargs: workers.append(work),
         marshal_to_ui=lambda callback, *args: callback(*args),
     )
@@ -312,6 +314,7 @@ def test_raw_cli_anchor_resolves_the_leaf_captured_before_branch_switch(
 
     assert current_leaf == "native-leaf-b"
     assert runtime.requests[0].transcript_anchor_id == "persisted-leaf-a"
+    assert errors == [PERSISTENCE_INCOMPLETE]
 
 
 @pytest.mark.bootstrap_profile
@@ -460,9 +463,12 @@ def test_prelaunch_containment_unavailable_restores_draft_on_ui_thread(
         if callback.__name__ == "_append_execution_error"
     ]
     if log_root == "unprotected":
-        # The stand-in is refused before the launch, and that is reported.
+        # The stand-in is refused before the launch, and that is reported;
+        # not even its run-log directory was created.
         assert marshalled[0][0].__name__ == "_append_execution_error"
         assert reports == [("session-1", PERSISTENCE_INCOMPLETE)]
+        unprotected = tmp_path / UNPROTECTED_LOG_ROOT / ".local-command-runs"
+        assert not os.path.lexists(unprotected)
     else:
         from Tests.Chat.test_console_raw_cli_persistence import (
             _local_command_records,

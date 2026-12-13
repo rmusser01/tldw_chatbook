@@ -18,10 +18,10 @@ the rule's and not a broken setup's.
 
 from __future__ import annotations
 
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, AsyncIterator
+from typing import Any, AsyncIterator, Iterator
 
 import pytest
 
@@ -421,41 +421,59 @@ async def test_the_native_custody_logs_where_the_rule_protects(
     assert not (elsewhere.exists() or elsewhere.is_symlink())
 
 
+@contextmanager
+def _config_write_in_progress(*, cold: bool, seconds: float) -> Iterator[None]:
+    """Hold the config locks from another thread as a whole-file write does.
+
+    A write takes the settings rebuild lock, then the config-file lock, and
+    from ``_commit_serialized_cli_config_unlocked``'s cache invalidation to
+    its republish the config cache is cold (``cold=True``). Here the next
+    read after the locks are released reloads the same file instead.
+    """
+    import threading
+
+    from tldw_chatbook import config
+
+    held, release = threading.Event(), threading.Event()
+
+    def write() -> None:
+        with config._settings_rebuild_lock(), config._config_file_lock():
+            if cold:
+                config._invalidate_config_caches()
+            held.set()
+            release.wait(seconds)
+
+    writer = threading.Thread(target=write)
+    writer.start()
+    try:
+        assert held.wait(5)
+        yield
+    finally:
+        release.set()
+        writer.join(5)
+
+
 @pytest.mark.asyncio
 @private_profile_test
-async def test_a_raw_cli_capture_never_waits_on_a_config_write(
+async def test_a_raw_cli_capture_never_waits_on_a_config_write_with_a_warm_cache(
     tmp_path: Path,
     request: pytest.FixtureRequest,
 ) -> None:
-    """``start_user_command`` runs on the UI thread; the custody it builds there
-    must not wait while another thread holds the config-file lock (a config
-    write in progress). The log root is resolved where the worker binds."""
+    """``start_user_command`` runs on the UI thread. With the config cache warm,
+    as in a running app, the custody it builds there takes no config lock, so
+    a write in progress on another thread does not hold the UI thread up."""
     import asyncio
-    import threading
     import time
 
     from tldw_chatbook import config
 
     hold_seconds = 2.0
     async with _native_custody_host(tmp_path) as host:
-        config.load_cli_config_and_ensure_existence()  # warm, as in a running app
-        held, release = threading.Event(), threading.Event()
-
-        def hold_the_config_lock() -> None:
-            with config._config_file_lock():
-                held.set()
-                release.wait(hold_seconds)
-
-        holder = threading.Thread(target=hold_the_config_lock)
-        holder.start()
-        try:
-            assert held.wait(5)
+        config.load_cli_config_and_ensure_existence()
+        with _config_write_in_progress(cold=False, seconds=hold_seconds):
             started = time.monotonic()
             assert host.controller.start_user_command(_raw_stash())
             elapsed = time.monotonic() - started
-        finally:
-            release.set()
-            holder.join(5)
         assert elapsed < hold_seconds / 2, f"the UI thread waited {elapsed:.2f}s"
         await asyncio.to_thread(host.workers.pop())
 
@@ -465,3 +483,36 @@ async def test_a_raw_cli_capture_never_waits_on_a_config_write(
     )
     log = config.get_local_command_run_log_dir() / run["id"] / "logs.0001.txt"
     assert OUTPUT_MARKER in log.read_text("utf-8")
+
+
+@pytest.mark.asyncio
+@private_profile_test
+async def test_a_capture_in_a_config_writes_cold_window_keeps_a_custom_profile(
+    tmp_path: Path,
+    request: pytest.FixtureRequest,
+) -> None:
+    """In a write's cold window the capture waits for the write (its
+    execution-capacity read already did). It must then observe the custom
+    profile, not ``{}``'s default one, or the custody's own selection check
+    refuses the command once the write republishes."""
+    import asyncio
+    import stat
+
+    from tldw_chatbook import config
+
+    assert config.save_setting_to_cli_config("general", "users_name", "window_44940")
+    data = config.get_user_data_dir()
+    assert data.name == "window_44940"
+    async with _native_custody_host(tmp_path) as host:
+        config.load_cli_config_and_ensure_existence()
+        with _config_write_in_progress(cold=True, seconds=1.0):
+            assert host.controller.start_user_command(_raw_stash())
+        await asyncio.to_thread(host.workers.pop())
+
+    assert host.errors == []
+    (run,) = host.runtime._agent_runs_db.list_runs(
+        host.session.persisted_conversation_id
+    )
+    log = data / LOCAL_COMMAND_RUN_LOG_CONTAINER / run["id"] / "logs.0001.txt"
+    assert OUTPUT_MARKER in log.read_text("utf-8")
+    assert stat.S_IMODE(log.stat().st_mode) == 0o600
