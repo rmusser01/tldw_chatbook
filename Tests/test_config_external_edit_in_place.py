@@ -388,6 +388,57 @@ assert later == ['finished', 'finished'] and failure is None, (
 )
 """ + _DONE
 
+_SAVED_WHILE_IT_WAS_PARSED = _PROFILE + _REWRITE + r"""
+good = selected.read_text(encoding='utf-8')
+later_save = good.replace('edited="fixture"', 'edited="saved-while-parsed"')
+refusals, loads, pending = [], [], [later_save]
+from loguru import logger as _logger
+_logger.add(
+    lambda message: refusals.append(1) if 'the running settings were kept' in message else None,
+    level='WARNING',
+)
+real_load = config.tomllib.load
+
+def load_while_the_next_save_lands(stream):
+    try:
+        return real_load(stream)
+    finally:
+        if os.fstat(stream.fileno()).st_ino == os.stat(selected).st_ino:
+            loads.append(1)
+            if pending:
+                # The editor's next write lands while this read is still
+                # taking the file (code review, Important 1b).
+                rewrite(pending.pop())
+
+rewrite(<<START>>)
+config.tomllib.load = load_while_the_next_save_lands
+installs, stamp = config._CONFIG_CACHE_INSTALLS, config._CONFIG_FILE_STAMP
+time.sleep(WINDOW)
+first = cli()
+injected = not pending
+untouched = (
+    config._CONFIG_CACHE_INSTALLS == installs,
+    config._CONFIG_FILE_STAMP is stamp,
+    config.get_config_load_failure() is None,
+    len(refusals) == 0,
+)
+again = cli()  # the same window
+loads_in_window = len(loads)
+config.tomllib.load = real_load
+time.sleep(WINDOW)
+later = [cli(), settings()]
+report = (
+    f'first={first!r} again={again!r} injected={injected} untouched={untouched} '
+    f'loads_in_window={loads_in_window} later={later} refusals={len(refusals)}'
+)
+print(report)
+assert injected, 'save_not_injected: ' + report
+assert first == again == 'fixture', 'took_an_unsettled_read: ' + report
+assert untouched == (True, True, True, True), 'recorded_an_unsettled_read: ' + report
+assert loads_in_window == 1, 'reread_inside_the_window: ' + report
+assert later == ['saved-while-parsed'] * 2, 'settled_save_not_read: ' + report
+""" + _DONE
+
 _NO_NEW_STATS = _PROFILE + r"""
 settings()
 counts = {'stat': 0}
@@ -555,6 +606,23 @@ def test_a_save_that_lands_during_a_read_is_read_in_the_next_window(tmp_path, ca
     serving the last good config and reporting a failure for a file that had
     since become valid, until some other edit."""
     _run(tmp_path, "throttle", "stamp-race", script=case, timeout=60)
+
+
+@pytest.mark.parametrize(
+    "start",
+    [
+        pytest.param("""good.replace('edited="fixture"', 'edited="edited-in-place"')""", id="a_good_save"),
+        pytest.param("""good.replace('[general]', '[general')""", id="a_broken_save"),
+    ],
+)
+def test_a_file_still_being_written_is_read_once_it_holds_still(tmp_path, start):
+    """Code review (Important 1b): an external edit's re-read stats the file
+    again after reading it. If the stamp moved, the editor is still writing:
+    nothing is installed or recorded (not even a parse failure), the stamp is
+    left, and the rest of the window reads nothing; the next window reads the
+    save once it holds still. This adds one stat to a re-read only."""
+    script = _SAVED_WHILE_IT_WAS_PARSED.replace("<<START>>", start)
+    _run(tmp_path, "throttle", "unsettled", script=script, timeout=60)
 
 
 def test_an_in_app_save_is_not_read_back_as_an_external_edit(tmp_path, monkeypatch):

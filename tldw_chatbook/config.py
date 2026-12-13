@@ -4543,7 +4543,7 @@ def _load_cli_config_bootstrap_unlocked(
     """
     global _CONFIG_CACHE, _CONFIG_CACHE_SOURCE, _LAST_CONFIG_LOAD_FAILURE
     global _FIRST_PROFILE_CREATED_THIS_SESSION, _CONFIG_FAILED_PARSE
-    global _CONFIG_FILE_STAMP, _CONFIG_STAT_CHECKED_MONOTONIC
+    global _CONFIG_FILE_STAMP, _CONFIG_STAT_CHECKED_MONOTONIC, _CONFIG_EDIT_VERDICT
     global _CONFIG_SCHEMA_CONFLICT, _CONFIG_CACHE_INSTALLS
     config_path = _get_effective_config_path()
     if (
@@ -4601,6 +4601,7 @@ def _load_cli_config_bootstrap_unlocked(
         )
         _report_config_path_posture(directory_result, target_kind="directory")
     logger.info(f"Attempting to load CLI config from: {config_path}")
+    settled = True
     try:
         with open_private_binary(config_path) as opened:
             _report_config_path_posture(opened.result)
@@ -4612,6 +4613,14 @@ def _load_cli_config_bootstrap_unlocked(
                 raise _unfinished_edit(  # never a byte of the file
                     config_path, f"not UTF-8 text at byte {error.start}: {error.reason}"
                 ) from error
+            finally:
+                if keep_running:
+                    # Code review (Important 1b): an external edit is taken
+                    # only once it holds still. If the stamp moved while it
+                    # was read, the editor is still writing.
+                    settled = _current_config_file_stamp(config_path) == read_stamp
+        if not settled:
+            raise _RefusedConfigEdit("still being written")
         if keep_running and not user_config_from_file:
             raise _unfinished_edit(config_path, "no settings")
         # TASK-26040: migrate the RAW file forward before the default merge --
@@ -4680,6 +4689,12 @@ def _load_cli_config_bootstrap_unlocked(
             # write reads it first), so no copy is made (code review, Minor 3).
             refused = True
             loaded_config = _CONFIG_CACHE
+            if not settled:
+                # Nothing installed or recorded and the stamp left, so the next
+                # window reads the file again; the rest of this one does not.
+                _CONFIG_EDIT_VERDICT = (_CONFIG_FILE_STAMP, False)
+                _CONFIG_STAT_CHECKED_MONOTONIC = time.monotonic()
+                return _ConfigBootstrapResult(loaded_config, False)
             message = str(e) if isinstance(e, _RefusedConfigEdit) else (
                 f"The saved {config_path.name} is not valid TOML ({e}); "
                 "the running settings were kept until it is saved again."
