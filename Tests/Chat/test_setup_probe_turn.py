@@ -4,8 +4,11 @@ Every test here drives the real store, controller and provider gateway over a
 saved ChaChaNotes database (``_project_console``); only the provider's HTTP is
 replaced, so the request body the provider would get is what is asserted.
 The session is a project session with an ``AGENTS.md`` and the agent runtime
-on, so a normal turn carries tools, project instructions and history -- and
-a probe turn must carry none of them.
+on, so a normal turn carries the agent's system prompt (this harness's
+provider takes the tool protocol as text, so no native ``tools`` field is
+sent either way), project instructions and history -- and a probe turn must
+carry none of them: its rows are exactly the minimal prompt and its own
+message.
 """
 
 from __future__ import annotations
@@ -107,8 +110,12 @@ def _app_for(console, marks=None):
     )
 
 
-async def _probe(console, prompt=PROMPT):
-    """Submit one probe on the harness's own (project) session."""
+async def _probe(console, prompt=PROMPT, *, preserve_composer=True):
+    """Submit one probe on the harness's own (project) session.
+
+    ``preserve_composer=False`` leaves the composer to SETUP_PROBE's own rule
+    (review round r1, TE-2); the facade always passes True as well.
+    """
     controller = console.controller
     session = console.session
     plan = probe_reply_plan("llama_cpp", "qwen3.7-27b")
@@ -122,7 +129,7 @@ async def _probe(console, prompt=PROMPT):
             prompt,
             session_id=session.id,
             origin=ConsoleSubmissionOrigin.SETUP_PROBE,
-            preserve_composer=True,
+            preserve_composer=preserve_composer,
             configuration=probe_configuration(base, plan, model="qwen3.7-27b"),
         )
     return result, scope
@@ -139,6 +146,10 @@ async def test_a_probe_sends_only_the_minimal_prompt_and_its_own_message(
         assert first.accepted, first.visible_copy
         normal = console.http_payloads[-1]
         assert any(GUIDANCE in str(row.get("content")) for row in normal["messages"])
+        # The control for the agent surface: a normal turn's system prompt is
+        # the agent's (tool protocol included), not the minimal one.
+        assert normal["messages"][0]["role"] == "system"
+        assert normal["messages"][0]["content"] != PLAIN_CHAT_SYSTEM_PROMPT
 
         result, scope = await _probe(console)
 
@@ -148,10 +159,43 @@ async def test_a_probe_sends_only_the_minimal_prompt_and_its_own_message(
             {"role": "system", "content": PLAIN_CHAT_SYSTEM_PROMPT},
             {"role": "user", "content": PROMPT},
         ]
+        # A guard only: this harness's provider takes tools as text, so a
+        # normal turn sends no native ``tools`` field either (review round r1,
+        # F6); the rows above are what pin the agent surface off.
         assert "tools" not in payload and "tool_choice" not in payload
         assert payload["max_tokens"] == 256
         assert scope.dispatched_input_tokens is not None
         assert scope.dispatched_fields["max_tokens"] == 256
+
+
+async def test_library_evidence_never_reaches_a_probe(tmp_path, monkeypatch) -> None:
+    """Review round r1 (TE-6): no retrieval on the wire. Console prepends
+    retrieved evidence into the user row itself, so rebuilding the wire rows
+    cannot drop it: a probe runs no retrieval at all (as a wake notice runs
+    none). The control: the same capture reaches a normal turn's request."""
+    evidence = "LIBRARY_EVIDENCE: the probe must never send this."
+    async with _console(tmp_path, monkeypatch) as console:
+        seen = []
+
+        async def capture(_draft, turn_context):
+            seen.append(turn_context.library_authority.policy)
+            return SimpleNamespace(context=evidence)
+
+        console.controller._rag_capture_provider = capture
+        normal = await console.controller.submit_draft(
+            "A normal question", session_id=console.session.id
+        )
+        assert normal.accepted, normal.visible_copy
+        assert any(evidence in str(row.get("content")) for row in console.http_payloads[-1]["messages"])
+
+        result, _scope = await _probe(console)
+
+        assert result.accepted, result.visible_copy
+        assert console.http_payloads[-1]["messages"] == [
+            {"role": "system", "content": PLAIN_CHAT_SYSTEM_PROMPT},
+            {"role": "user", "content": PROMPT},
+        ]
+        assert len(seen) == 1  # the normal turn's capture only
 
 
 async def test_the_next_normal_turn_uses_the_sessions_own_settings(
@@ -191,7 +235,8 @@ async def test_a_probe_never_enters_prompt_history_or_clears_a_composer(
         # The probe runs in the viewed tab: the composer callback would fire.
         assert console.store.active_session_id == console.session.id
 
-        result, _scope = await _probe(console)
+        # No preserve_composer: SETUP_PROBE's own rule keeps the composer.
+        result, _scope = await _probe(console, preserve_composer=False)
 
         assert result.accepted, result.visible_copy
         assert history.appended == []
@@ -203,6 +248,44 @@ async def test_a_probe_never_enters_prompt_history_or_clears_a_composer(
         assert manual.accepted
         assert history.appended == ["A manual send"]
         assert cleared == [1]
+
+
+async def test_a_probe_in_the_viewed_setup_test_tab_leaves_its_composer(
+    tmp_path, monkeypatch
+) -> None:
+    """Review round r1 (TE-2): when the "Setup test" conversation is already
+    the open, viewed tab, the probe reuses that tab as it is: it never
+    clears its composer, never enters prompt history, and leaves it open."""
+    from tldw_chatbook.Chat.console_setup_probe_conversation import (
+        remember_probe_conversation,
+    )
+
+    async with _console(tmp_path, monkeypatch) as console:
+        app = _app_for(console)
+        tab = console.session
+        earlier = await console.controller.submit_draft("Earlier", session_id=tab.id)
+        assert earlier.accepted, earlier.visible_copy
+        conversation_id = next(
+            row.persisted_conversation_id
+            for row in console.store.sessions()
+            if row.id == tab.id
+        )
+        assert conversation_id
+        remember_probe_conversation(app, conversation_id, "llama_cpp", "qwen3.7-27b")
+        history = _History()
+        cleared: list[int] = []
+        console.controller.prompt_history = history
+        console.controller.on_submission_accepted = lambda: cleared.append(1)
+        assert console.store.active_session_id == tab.id
+
+        result = await run_setup_probe(app, "llama_cpp", "qwen3.7-27b")
+
+        assert result.category is SetupProbeCategory.REPLIED, result
+        assert result.conversation_id == conversation_id
+        assert cleared == []
+        assert history.appended == []
+        assert console.store.active_session_id == tab.id
+        assert any(row.id == tab.id for row in console.store.sessions())
 
 
 async def test_a_setup_probe_origin_without_its_profile_is_refused(
@@ -312,40 +395,168 @@ async def test_a_probe_leaves_no_hidden_turn_mark(tmp_path, monkeypatch) -> None
         assert app.refreshes
 
 
-async def test_a_first_token_that_never_comes_is_too_slow_and_records_no_reply(
-    tmp_path, monkeypatch
-) -> None:
+def _serve_with(console, handler):
+    """Answer the provider's HTTP with ``handler(request, respond)`` (async).
+
+    The request still passes the real controller and gateway, so the probe
+    sees its dispatch exactly as in the app; ``respond`` is the harness's
+    own fixture reply.
+    """
+    transport = console.gateway.http_client._transport
+    respond = transport.handler
+
+    async def serve(request):
+        return await handler(request, respond)
+
+    transport.handler = serve
+
+
+def _no_reply_for(model="qwen3.7-27b"):
+    from tldw_chatbook.Chat.console_session_settings import CONSOLE_SEND_OUTCOMES
+
+    return CONSOLE_SEND_OUTCOMES.outcome_for("llama_cpp", model, None)
+
+
+@pytest.fixture
+def _ledger():
     from tldw_chatbook.Chat.console_session_settings import CONSOLE_SEND_OUTCOMES
 
     CONSOLE_SEND_OUTCOMES.clear()
+    yield CONSOLE_SEND_OUTCOMES
+    CONSOLE_SEND_OUTCOMES.clear()
+
+
+async def test_a_first_token_that_never_comes_is_too_slow_and_records_no_reply(
+    tmp_path, monkeypatch, _ledger
+) -> None:
+    """The request went out and nothing came back, through the first-token
+    window and TASK-34100.3.2's grace: Console's own stall rule."""
+    from tldw_chatbook.Chat import stream_stall_watchdog
+
+    monkeypatch.setattr(stream_stall_watchdog, "FIRST_TOKEN_OUTCOME_GRACE_SECONDS", 0.3)
     async with _console(tmp_path, monkeypatch, response_mode="stream") as console:
         app = _app_for(console)
         hold = asyncio.Event()
 
-        async def silent(_resolution, _messages, **_kwargs):
+        async def silent(_request, _respond):
             await hold.wait()
-            yield "late"
+            raise AssertionError("the stalled request was not stopped")
 
-        monkeypatch.setattr(console.gateway, "stream_chat", silent)
+        _serve_with(console, silent)
         try:
             result = await run_setup_probe(
-                app, "llama_cpp", "qwen3.7-27b", first_token_timeout=0.3
+                app, "llama_cpp", "qwen3.7-27b", first_token_timeout=0.2
             )
         finally:
             hold.set()
 
-        try:
-            assert result.category is SetupProbeCategory.FIRST_TOKEN_TOO_SLOW, result
-            assert result.first_token_seconds is None
-            # As Console's own first-token stall does (TASK-34100.5 AC#5).
-            assert (
-                CONSOLE_SEND_OUTCOMES.outcome_for("llama_cpp", "qwen3.7-27b", None)
-                == "no_reply"
+        assert result.category is SetupProbeCategory.FIRST_TOKEN_TOO_SLOW, result
+        assert result.dispatched_input_tokens is not None
+        assert result.first_token_seconds is None
+        # As Console's own first-token stall does (TASK-34100.5 AC#5).
+        assert _no_reply_for() == "no_reply"
+
+
+async def test_the_first_token_window_starts_at_dispatch(
+    tmp_path, monkeypatch, _ledger
+) -> None:
+    """Review round r1 (F2): Console's first-token clock starts when the
+    request goes out. Slow work before dispatch (here, readiness resolution)
+    is not a slow first token, and records nothing in the shared ledger."""
+    async with _console(tmp_path, monkeypatch) as console:
+        app = _app_for(console)
+        resolve = console.gateway.resolve_for_send
+
+        async def slow_resolve(selection):
+            await asyncio.sleep(0.6)
+            return await resolve(selection)
+
+        monkeypatch.setattr(console.gateway, "resolve_for_send", slow_resolve)
+
+        result = await run_setup_probe(
+            app, "llama_cpp", "qwen3.7-27b", first_token_timeout=0.2
+        )
+
+        assert result.category is SetupProbeCategory.REPLIED, result
+        assert _no_reply_for() is None
+
+
+async def test_a_refusal_inside_the_first_token_grace_keeps_its_category(
+    tmp_path, monkeypatch, _ledger
+) -> None:
+    """Review round r1 (F2): a refusal the provider sent, already on its way
+    when the window runs out (Moonshot's late 429, TASK-34100.3.2), is that
+    refusal, not a slow first token, and records no 'no reply'. Hosted
+    OpenAI through the real ``chat_api_call``; only ``requests`` is faked."""
+    import json
+    import time
+
+    import requests
+
+    posts: list[str] = []
+
+    def late_429(_session, url, *_args, **_kwargs):
+        posts.append(url)
+        time.sleep(0.6)  # on chat_api_call's worker thread
+        response = requests.Response()
+        response.status_code = 429
+        response.url = url
+        response.reason = "Too Many Requests"
+        response.headers["Content-Type"] = "application/json"
+        response._content = json.dumps(
+            {"error": {"message": "The engine is currently overloaded.", "type": "server_error"}}
+        ).encode()
+        return response
+
+    monkeypatch.setattr("requests.Session.post", late_429)
+    async with _console(tmp_path, monkeypatch, hosted=True) as console:
+        app = _app_for(console)
+
+        result = await run_setup_probe(
+            app, "openai", "gpt-4.1-mini", first_token_timeout=0.2
+        )
+
+        assert posts, "the request went out"
+        assert result.category is SetupProbeCategory.RATE_LIMITED, result
+        assert _ledger.outcome_for("openai", "gpt-4.1-mini", None) is None
+
+
+async def test_a_reasoning_delta_starts_the_answer(
+    tmp_path, monkeypatch, _ledger
+) -> None:
+    """Review round r1 (F2): any item the provider streams starts the answer,
+    reasoning included (Console's watchdog counts every non-blank item), so a
+    model that thinks before it writes is not 'too slow'."""
+    import httpx
+
+    from tldw_chatbook.Chat import stream_stall_watchdog
+
+    monkeypatch.setattr(stream_stall_watchdog, "FIRST_TOKEN_OUTCOME_GRACE_SECONDS", 0.2)
+    async with _console(
+        tmp_path, monkeypatch, response_mode="stream", structured_thinking=True
+    ) as console:
+        app = _app_for(console)
+
+        async def think_then_write(_request, _respond):
+            async def body():
+                yield b'data: {"choices":[{"delta":{"reasoning_content":"Hm."}}]}\n\n'
+                await asyncio.sleep(0.8)
+                yield b'data: {"choices":[{"delta":{"content":"Hi there!"}}]}\n\n'
+                yield b"data: [DONE]\n\n"
+
+            return httpx.Response(
+                200, content=body(), headers={"content-type": "text/event-stream"}
             )
-        finally:
-            CONSOLE_SEND_OUTCOMES.clear()
 
+        _serve_with(console, think_then_write)
 
+        result = await run_setup_probe(
+            app, "llama_cpp", "qwen3.7-27b", first_token_timeout=0.2
+        )
+
+        assert result.category is SetupProbeCategory.REPLIED, result
+        assert result.reply == "Hi there!"
+        assert _no_reply_for() is None
 
 
 async def test_a_probe_raises_no_background_finish_toast_or_tab_marker(
@@ -442,33 +653,137 @@ async def test_stop_setup_probe_stops_the_turn_through_console(
         assert stop_setup_probe(app) is False
 
 
-def test_a_completed_reply_that_was_not_saved_is_named() -> None:
-    """D5's "Reply arrived but couldn't be saved": the turn completed, but its
-    reply has no saved row (or no saved conversation)."""
-    from tldw_chatbook.Chat.console_chat_models import (
-        ConsoleMessageRole,
-        ConsoleRunStatus,
-    )
-    from tldw_chatbook.Chat.console_chat_store import ConsoleChatStore
-    from tldw_chatbook.Chat.console_setup_probe import _outcome, _saved
+async def test_a_reply_that_could_not_be_saved_is_named(tmp_path, monkeypatch) -> None:
+    """D5's "Reply arrived but couldn't be saved" (review round r1, F1/TE-4):
+    the reply streamed, then saving it failed. Console's own turn raises the
+    store's error; the probe reports the category instead of raising at
+    setup, and still cleans up after itself."""
+    import sqlite3
 
-    store = ConsoleChatStore()  # no persistence: nothing can be saved
-    session = store.create_session(activate=False)
-    reply = store.append_message(
-        session.id, role=ConsoleMessageRole.ASSISTANT, content=""
-    )
-    store.append_stream_chunk(reply.id, "Hello!")
-    scope = SetupProbeScope(session_id=session.id)
-    completed = SimpleNamespace(accepted=True, terminal_status=ConsoleRunStatus.COMPLETED)
+    from tldw_chatbook.Chat import console_setup_probe
 
-    saved, text = _saved(store, session, reply.id)
+    async with _console(tmp_path, monkeypatch) as console:
+        app = _app_for(console)
+        store = console.store
+        persist = store._persist_existing_terminal
 
-    assert (saved, text) == (False, "Hello!")
-    assert (
-        _outcome(completed, scope, provider="openai", timed_out=False, stopped=False, saved=saved)
-        is SetupProbeCategory.REPLY_NOT_SAVED
-    )
-    assert (
-        _outcome(completed, scope, provider="openai", timed_out=False, stopped=False, saved=True)
-        is SetupProbeCategory.REPLIED
-    )
+        def disk_full(message, *args, **kwargs):
+            if message.role.value == "assistant":
+                raise sqlite3.OperationalError("database or disk is full")
+            return persist(message, *args, **kwargs)
+
+        monkeypatch.setattr(store, "_persist_existing_terminal", disk_full)
+
+        result = await run_setup_probe(app, "llama_cpp", "qwen3.7-27b")
+
+        assert result.category is SetupProbeCategory.REPLY_NOT_SAVED, result
+        assert result.reply == "Fixture reply"
+        assert type(result.failure) is sqlite3.OperationalError
+        assert console_setup_probe._RUNNING == {}
+        assert [
+            pair
+            for pair in app.marks.list_console_unseen_marks()
+            if pair[0] == result.conversation_id
+        ] == []
+        # The next test still runs (nothing is left holding the probe slot).
+        monkeypatch.setattr(store, "_persist_existing_terminal", persist)
+        again = await run_setup_probe(app, "llama_cpp", "qwen3.7-27b")
+        assert again.category is SetupProbeCategory.REPLIED, again
+
+
+#: A provider's success reply, per wire format, for the hosted wire tests.
+_HOSTED_REPLIES = {
+    "openai": {
+        "id": "resp_probe",
+        "object": "response",
+        "status": "completed",
+        "model": "gpt-5-mini",
+        "output": [
+            {
+                "type": "message",
+                "role": "assistant",
+                "content": [{"type": "output_text", "text": "Hi there, nice to meet!"}],
+            }
+        ],
+        "usage": {"input_tokens": 20, "output_tokens": 6, "total_tokens": 26},
+    },
+    "anthropic": {
+        "id": "msg_probe",
+        "type": "message",
+        "role": "assistant",
+        "model": "claude-sonnet-5",
+        "content": [{"type": "text", "text": "Hi there, nice to meet!"}],
+        "stop_reason": "end_turn",
+        "usage": {"input_tokens": 20, "output_tokens": 6},
+    },
+}
+
+
+@pytest.mark.parametrize(
+    ("provider", "model", "base_url", "expected"),
+    [
+        # OpenAI reasoning family: the lowest effort every family accepts,
+        # and the minimum thinking budget + 256 as the output cap. Any effort
+        # but "none" moves the call to the Responses API.
+        (
+            "openai",
+            "gpt-5-mini",
+            "https://api.openai.com/v1",
+            {"reasoning": {"effort": "low"}, "max_output_tokens": 1280},
+        ),
+        # Anthropic, thinks by default: thinking turned off, 256 out.
+        (
+            "anthropic",
+            "claude-sonnet-5",
+            "https://api.anthropic.com/v1",
+            {"thinking": {"type": "disabled"}, "max_tokens": 256},
+        ),
+    ],
+)
+async def test_a_reasoning_model_probe_goes_out_with_its_plan_on_the_wire(
+    tmp_path, monkeypatch, provider, model, base_url, expected
+) -> None:
+    """Review round r1 (TE-6): the probe's cap and reasoning fields reach the
+    wire through the real gateway and ``chat_api_call`` handler; only
+    ``requests`` is faked."""
+    import json
+
+    import requests
+
+    bodies: list[dict] = []
+
+    def post(_session, url, *_args, **kwargs):
+        bodies.append(json.loads(kwargs.get("data") or "null") or kwargs.get("json"))
+        response = requests.Response()
+        response.status_code = 200
+        response.url = url
+        response.headers["Content-Type"] = "application/json"
+        response._content = json.dumps(_HOSTED_REPLIES[provider]).encode()
+        return response
+
+    monkeypatch.setattr("requests.Session.post", post)
+    async with _project_console(tmp_path, monkeypatch, hosted=True) as console:
+        fixed = await console.gateway.resolve_for_send(None)
+
+        async def resolve(selection):
+            return replace(
+                fixed,
+                provider=provider,
+                execution_key=provider,
+                base_url=base_url,
+                model=selection.explicit_model or fixed.model,
+                **{name: getattr(selection, name) for name in _SAMPLING},
+            )
+
+        monkeypatch.setattr(console.gateway, "resolve_for_send", resolve)
+        app = _app_for(console)
+
+        result = await run_setup_probe(app, provider, model)
+
+        assert len(bodies) == 1, bodies
+        body = bodies[0]
+        assert body["model"] == model
+        for name, value in expected.items():
+            assert body[name] == value, (name, body)
+        assert "tools" not in body
+        assert result.category is SetupProbeCategory.REPLIED, result

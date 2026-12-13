@@ -29,9 +29,24 @@ API for TASK-34100.29 (Say hello). Every call takes the app; the runtime is
     stop_setup_probe(app)  # Skip test / Esc: Console's own stop
 
 Shared readiness changes only by Console's own rules (TASK-34100.2 AC#2): a
-probe's 401, 404 or reply is recorded as any send's would be, a first token
-that never came records "no reply" as Console's stall watchdog does, and a
-400 naming a parameter only the probe set records nothing.
+probe's 401, 404 or reply is recorded as any send's would be, and a 400
+naming a parameter only the probe set records nothing. A first token that
+never came records "no reply" exactly where Console's stall watchdog does
+(``console_streaming_request``): the window starts when the request goes
+out, any item the provider streams (reasoning included) starts the answer,
+and once the window runs out TASK-34100.3.2's grace still lets a refusal
+already on its way end the probe as itself (a late 429 is "rate limited").
+A probe that never dispatched never records it. As in Console, a
+non-streaming reply's whole generation counts against the window.
+
+What the probe saves (the rule TASK-34100.29 displays): a turn that reached
+Console's acceptance is saved like any send, failures included -- a 401 or
+404 leaves a "Setup test" conversation with the failed reply row. A probe
+refused before acceptance (not ready, a local server not answering) and one
+stopped before its turn was accepted leave none. The probe is accepted on
+Console's no-preparation path: it persists its rows as any '@'-reference send
+does, writes no dispatch checkpoint and is not trace-captured (owner ruling
+needed to change this; see the task notes, review round r1, F4).
 """
 
 from __future__ import annotations
@@ -252,6 +267,48 @@ def _record_no_reply(provider: str, model: str) -> None:
         logger.debug("setup probe no-reply record failed")
 
 
+async def _settle_first_answer(
+    task: asyncio.Future[Any],
+    dispatched: asyncio.Event,
+    answered: asyncio.Event,
+    window: float | None,
+    scope: Any,
+) -> bool:
+    """Wait as Console's first-token watchdog does; True when the stall is final.
+
+    The window starts at dispatch (``dispatched``). Inside it, the first
+    non-blank item (``answered``) or the turn's end settles it. Once it runs
+    out, TASK-34100.3.2's grace keeps waiting: a reply that starts there is
+    shown, a refusal the provider sent (``is_definite_provider_refusal``)
+    ends the probe as itself, and anything else -- the grace running out, a
+    transport failure, the stream ending with no answer -- is the stall.
+    """
+    from .provider_failures import is_definite_provider_refusal
+    from .stream_stall_watchdog import FIRST_TOKEN_OUTCOME_GRACE_SECONDS
+
+    async def until(event: asyncio.Event, seconds: float | None) -> bool:
+        waiter = asyncio.ensure_future(event.wait())
+        try:
+            done, _pending = await asyncio.wait(
+                {task, waiter}, timeout=seconds, return_when=asyncio.FIRST_COMPLETED
+            )
+        finally:
+            waiter.cancel()
+        return bool(done)
+
+    await until(dispatched, None)
+    if task.done() or window is None:
+        return False
+    if await until(answered, window):
+        return False
+    if not await until(answered, FIRST_TOKEN_OUTCOME_GRACE_SECONDS):
+        return True
+    if answered.is_set():
+        return False
+    failure = scope.failure
+    return not (failure is not None and is_definite_provider_refusal(failure))
+
+
 def _saved(store: Any, session: Any, assistant_id: str | None) -> tuple[bool, str]:
     """Whether the reply is saved, and the text the transcript kept."""
     if assistant_id is None:
@@ -297,6 +354,8 @@ def _outcome(
     timed_out: bool,
     stopped: bool,
     saved: bool,
+    escaped: BaseException | None = None,
+    replied: bool = False,
 ) -> SetupProbeCategory:
     from .console_chat_models import ConsoleRunStatus
     from .console_setup_probe_failures import categorize_failure
@@ -309,6 +368,10 @@ def _outcome(
         )
     if stopped:
         return SetupProbeCategory.STOPPED
+    if escaped is not None:
+        # Console's turn raised after the provider answered: saving or
+        # settling the reply failed (D5: "a chatbook problem, not your setup").
+        return SetupProbeCategory.REPLY_NOT_SAVED if replied else SetupProbeCategory.OTHER
     if result is None or not result.accepted:
         return SetupProbeCategory.OTHER
     status = result.terminal_status
@@ -342,8 +405,9 @@ async def run_setup_probe(
         prompt: The test prompt.
         on_chunk: Called with each streamed chunk of visible reply text, on
             the thread that appends it.
-        first_token_timeout: Seconds to wait for the first chunk; ``None``
-            uses Console's own first-token window, ``0`` waits forever.
+        first_token_timeout: Seconds from dispatch to wait for the first
+            item before TASK-34100.3.2's grace; ``None`` uses Console's own
+            first-token window, ``0`` waits forever.
 
     Returns:
         The outcome.
@@ -386,6 +450,8 @@ async def run_setup_probe(
     timed_out = False
     running: _Running | None = None
     first_at: float | None = None
+    escaped: Exception | None = None
+    streamed: list[str] = []
     started = time.monotonic()
     try:
         session, opened = await open_probe_session(app, controller, provider, model)
@@ -402,20 +468,23 @@ async def run_setup_probe(
             selection=_probe_settings_selection(controller, provider, model),
             settings=own,
         )
+        loop = asyncio.get_running_loop()
+        dispatched = asyncio.Event()
+        answered = asyncio.Event()
         scope = SetupProbeScope(
             session_id=session.id,
             probe_parameters=plan.changed_parameters(own),
             conversation_id=session.persisted_conversation_id,
+            on_dispatch=lambda: loop.call_soon_threadsafe(dispatched.set),
+            on_answer=lambda: loop.call_soon_threadsafe(answered.set),
         )
-        first_chunk = asyncio.Event()
-        loop = asyncio.get_running_loop()
 
         def observe(_message_id: str, chunk: str) -> None:
             # Runs on the thread that appends the chunk.
             nonlocal first_at
             if first_at is None:
                 first_at = time.monotonic()
-                loop.call_soon_threadsafe(first_chunk.set)
+            streamed.append(chunk)
             if on_chunk is not None:
                 on_chunk(chunk)
 
@@ -434,29 +503,30 @@ async def run_setup_probe(
                 )
                 running = _RUNNING[id(app)] = _Running(session.id, task)
                 window = _first_token_window(provider, first_token_timeout)
-                waiter = asyncio.ensure_future(first_chunk.wait())
                 try:
-                    done, _pending = await asyncio.wait(
-                        {task, waiter},
-                        timeout=window,
-                        return_when=asyncio.FIRST_COMPLETED,
+                    stalled = await _settle_first_answer(
+                        task, dispatched, answered, window, scope
                     )
                 except asyncio.CancelledError:
                     # The caller went away: stop the turn it started.
                     controller._signal_stop(session_id=session.id)
                     task.cancel()
                     raise
-                finally:
-                    waiter.cancel()
-                if not done:
+                if stalled and not running.stopped:
                     timed_out = True
-                    controller._signal_stop(session_id=session.id)
-                    task.cancel()
+                    if not task.done():
+                        controller._signal_stop(session_id=session.id)
+                        task.cancel()
                 try:
                     result = await task
                 except asyncio.CancelledError:
                     if not (timed_out or running.stopped):
                         raise
+                except Exception as exc:  # noqa: BLE001 -- reported, never raised at setup
+                    escaped = exc
+                    logger.warning(
+                        "setup probe turn raised ({})", type(exc).__name__
+                    )
                 scope.conversation_id = session.persisted_conversation_id
                 acknowledge_probe_marks(
                     runtime._console_local_marks_service()
@@ -469,11 +539,15 @@ async def run_setup_probe(
             if runtime is not None:
                 runtime.request_console_attention_refresh()
         elapsed = time.monotonic() - started
-        if timed_out:
-            _record_no_reply(provider, model)
+        if timed_out and scope.dispatched_at is not None:
+            fields = scope.dispatched_fields
+            _record_no_reply(
+                fields.get("provider") or provider, fields.get("model") or model
+            )
         saved, reply = _saved(
             controller.store, session, getattr(result, "assistant_message_id", None)
         )
+        reply = reply or "".join(streamed)
         category = _outcome(
             result,
             scope,
@@ -481,6 +555,8 @@ async def run_setup_probe(
             timed_out=timed_out,
             stopped=bool(running and running.stopped),
             saved=saved,
+            escaped=escaped,
+            replied=first_at is not None,
         )
         if (
             category is SetupProbeCategory.OTHER
@@ -514,5 +590,5 @@ async def run_setup_probe(
         dispatched_input_tokens=scope.dispatched_input_tokens,
         dispatched_reply_cap=scope.dispatched_reply_cap,
         dispatched_fields=dict(scope.dispatched_fields),
-        failure=scope.failure,
+        failure=scope.failure if scope.failure is not None else escaped,
     )

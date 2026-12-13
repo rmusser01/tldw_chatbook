@@ -545,6 +545,8 @@ _BUDGETS: dict[str, int] = {
     # Grew on #4079 (a merge on the light tier, which skips this file).
     # 2026-12-13, owner decision 2026-10-04 (expand limits): TASK-34100.28 +4
     # on dev 3a9adfec6a (29244 measured): the prompt-history exclusion (+1) and the probe's wire-row reducer (+3). 29248, exact.
+    # 2026-12-13, owner decision 2026-10-04 (expand limits): TASK-34100.28 +1
+    # (review round r1): a setup probe runs no Library retrieval. 29249, exact.
     "tldw_chatbook/Chat/console_chat_controller.py": 29247,
     # ADR-220: existing interrupt and compaction owners gain explicit coordination.
     # TASK-41637, 2026-11-18: +9, a round armed with no running app and no
@@ -1806,8 +1808,10 @@ _BUDGETS: dict[str, int] = {
     # console_trace_provenance.py and adds prepared/skill observers.
     # 2026-12-13, owner decision 2026-10-04 (expand limits): TASK-34100.28 +9
     # (the scope-module name (+3), the dispatched-request observation (+2) and
-    # the probe-only-400 readiness skip (+4)): 8434 -> 8443, exact.
-    "tldw_chatbook/Chat/console_provider_gateway.py": 8443,
+    # the probe-only-400 readiness skip (+4)) and +4 (review round r1: the
+    # probe's first-answer observation, once per call until its first
+    # non-blank item): 8434 -> 8447, exact.
+    "tldw_chatbook/Chat/console_provider_gateway.py": 8447,
     # 2026-10-27, TASK-33620.15.22 (owner decision: a fix over a size ratchet
     # raises the row with a dated comment; never squeeze code to fit):
     # 7024 -> 7043 (+19). Send's readiness gets one owner,

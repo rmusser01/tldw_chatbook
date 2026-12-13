@@ -114,3 +114,27 @@ def test_an_acknowledged_probe_mark_stays_hidden_in_a_stale_read() -> None:
 
     assert app.notices == []
     assert app.projections[-1] is False
+
+
+def test_a_first_probe_is_found_through_its_session() -> None:
+    """Review round r1 (TE-3): a first probe opens a brand-new conversation,
+    so its scope starts with no conversation id. The runtime still finds the
+    probe's conversation through the probe's session in its store."""
+
+    class _Session:
+        def __init__(self, session_id, conversation_id) -> None:
+            self.id = session_id
+            self.persisted_conversation_id = conversation_id
+
+    class _Store:
+        def sessions(self):
+            return (_Session("s-probe", PROBE[0]), _Session("s-other", OTHER[0]))
+
+    runtime, app = _runtime(PROBE)
+    runtime._chat_store = _Store()
+
+    with probe_scope(SetupProbeScope(session_id="s-probe", conversation_id=None)):
+        runtime.recompute_console_attention(force_projection=True)
+
+    assert app.notices == []
+    assert app.projections[-1] is False

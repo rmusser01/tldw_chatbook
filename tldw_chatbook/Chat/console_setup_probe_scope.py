@@ -8,10 +8,13 @@ stays off boot and off ``_ui_ready``). Each looks this module up in
 
 * ``ConsoleProviderGateway.stream_chat`` hands the prepared request to
   :func:`observe_dispatched_request` (so the probe can compare its estimate
-  with what was actually sent, AC#5) and a failure to
-  :func:`observe_probe_failure`, which records it for the probe's category
-  (AC#7) and answers whether the readiness ledger must skip it: a 400 that
-  names a parameter only the probe set says nothing about the setup.
+  with what was actually sent, AC#5, and start Console's first-token clock
+  at dispatch, review round r1), each item until the first non-blank one to
+  :func:`observe_answer` (the answer starting, reasoning included), and a
+  failure to :func:`observe_probe_failure`, which records it for the probe's
+  category (AC#7) and answers whether the readiness ledger must skip it: a
+  400 that names a parameter only the probe set says nothing about the
+  setup.
 * ``ConsolePromptQueueCoordinator.activity`` makes a probe's session
   ineligible for the non-active terminal notices (:func:`session_in_flight`):
   the "Agent in ... finished" toast, its OS notification and the tab marker.
@@ -32,8 +35,9 @@ from __future__ import annotations
 
 import contextvars
 import threading
+import time
 from collections import deque
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Any
@@ -59,6 +63,13 @@ class SetupProbeScope:
         dispatched_fields: The resolution's cap and reasoning fields at
             dispatch, for diagnostics.
         readiness_skipped: True once a probe-only 400 skipped the ledger.
+        dispatched_at: ``time.monotonic()`` when the request went out.
+        answered_at: ``time.monotonic()`` of the provider's first non-blank
+            item (text, reasoning or anything else it streams).
+        on_dispatch: Called (on the dispatching thread) when the request
+            goes out; must be thread-safe.
+        on_answer: Called (on the streaming thread) on the first non-blank
+            item; must be thread-safe.
     """
 
     session_id: str
@@ -69,6 +80,10 @@ class SetupProbeScope:
     dispatched_reply_cap: int | None = None
     dispatched_fields: dict[str, Any] = field(default_factory=dict)
     readiness_skipped: bool = False
+    dispatched_at: float | None = None
+    answered_at: float | None = None
+    on_dispatch: Callable[[], None] | None = field(default=None, repr=False)
+    on_answer: Callable[[], None] | None = field(default=None, repr=False)
 
 
 _ACTIVE: contextvars.ContextVar[SetupProbeScope | None] = contextvars.ContextVar(
@@ -129,6 +144,42 @@ def observe_dispatched_request(resolution: Any, prepared: Any) -> None:
             "thinking_budget_tokens",
         )
     }
+    if scope.dispatched_at is None:
+        scope.dispatched_at = time.monotonic()
+        _notify(scope.on_dispatch)
+
+
+def observe_answer(item: Any) -> bool:
+    """Note the provider's first non-blank item for an active probe.
+
+    Console's first-token watchdog counts any item but a blank text delta as
+    the answer starting (``stream_stall_watchdog._starts_the_answer``), a
+    reasoning delta included; the probe's window follows the same rule.
+
+    Args:
+        item: One item the gateway is about to yield.
+
+    Returns:
+        True when the stream needs no more calls: no probe is active, or its
+        answer has started. False while a probe still waits for it.
+    """
+    scope = _ACTIVE.get()
+    if scope is None or scope.answered_at is not None:
+        return True
+    if isinstance(item, str) and not item.strip():
+        return False
+    scope.answered_at = time.monotonic()
+    _notify(scope.on_answer)
+    return True
+
+
+def _notify(callback: Callable[[], None] | None) -> None:
+    if callback is None:
+        return
+    try:
+        callback()
+    except Exception:  # noqa: BLE001 -- an observer never breaks the send
+        pass
 
 
 def observe_probe_failure(resolution: Any, exc: BaseException) -> bool:

@@ -6074,16 +6074,20 @@ class ConsoleProviderGateway:
         completed = False
         provider_failed = False
         answer_noted = False
+        probe_noted = False  # TASK-34100.28 r1: a setup probe's first answer
         trace_call_boundary: object | None = None
         response_accumulator = _TraceResponseAccumulator()
 
         def observe_response(
             item: ProviderStreamItem, *, synthetic: bool = False
         ) -> None:
-            nonlocal answer_noted
+            nonlocal answer_noted, probe_noted
             if not answer_noted:  # every adapter path, llama.cpp direct included
                 answer_noted = True
                 self._note_provider_outcome(call_signals, None)
+            if not probe_noted:
+                probe = _copy_source_sys.modules.get(_SETUP_PROBE_SCOPE)
+                probe_noted = probe is None or probe.observe_answer(item)
             aggregate = getattr(call_signals, "_aggregate", call_signals)
             provisional_observer = getattr(aggregate, "observe_trace_response", None)
             first = (

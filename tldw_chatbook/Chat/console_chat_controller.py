@@ -11163,6 +11163,7 @@ class ConsoleChatController:
             elif origin not in (
                 ConsoleSubmissionOrigin.AGENT_WAKE,
                 ConsoleSubmissionOrigin.GOAL_ITERATION,
+                ConsoleSubmissionOrigin.SETUP_PROBE,  # TASK-34100.28 r1: no retrieval
             ):
                 # PR3a-2 Task 5: a wake notice is a delivery, not a query
                 # -- retrieving evidence "about" a machine notice would
