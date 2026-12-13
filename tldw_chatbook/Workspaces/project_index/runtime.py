@@ -363,8 +363,9 @@ async def close_index_first(app, owners) -> None:
     Args:
         app: The application whose project index closes first.
         owners: The app's owner shutdown, called as
-            ``owners(app, _index_closed=True)`` once the index has closed (the defining class's function, so a host that
-            borrows only some methods runs the same body).
+            ``owners(app, _index_closed=True)`` once the index has closed
+            (the defining class's function, so a host that borrows only
+            some methods runs the same body).
 
     Raises:
         asyncio.CancelledError: The held cancellation, or one an owner raised.

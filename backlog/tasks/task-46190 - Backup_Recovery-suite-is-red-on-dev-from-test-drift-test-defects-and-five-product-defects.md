@@ -171,5 +171,6 @@ Status 2026-12-12. Branch arch/bl-br-reds, rebased onto dev 02768d14b8 (the earl
 - **Git trust dialog.** `SessionGitTrustDialog` escaped the repository path for markup, but `ConfirmationDialog` renders its message literally, so a `[` showed a stray backslash, and the test pinned that backslash. The escape and the now-unused `markup` flag are gone, and the test expects the path as written.
 - **Notes.** The Description names the five product defects. The speech trace names the Buddy and hands-free lifecycles.
 - **Checks.** The size ratchet run serially gives the same 10 dev rows, none of them a file this branch touches. ruff F is clean on the changed files.
+- **Third review (2026-12-13):** no Important findings. While a review is pending, the MCP hub's Permissions profile selector shows its existing disabled "Tool policy profiles unavailable" entry, the same as for any unreadable store. It gives no review-specific hint, because the strict seam deliberately does not tell a pending review from a failed review check, so such a hint could be wrong. The recovery-review dialog remains the way forward. A long docstring line in `close_index_first` is reflowed.
 - **Dev red found while verifying, fixed elsewhere:** `Tests/UI/test_tool_profile_app_ownership.py::test_tool_writes_drain_before_a_later_owner_can_fail` (TASK-46510, #4178).
 <!-- SECTION:NOTES:END -->
