@@ -26,6 +26,12 @@ from Tests.UI.full_app_destination_context import (
 )
 from tldw_chatbook.UI.Watchlists_Modules.sources_pane import SourcesPane
 
+# TASK-45970: tests here build the real app, whose config reads fail closed
+# under the per-test TLDW_CONFIG_PATH redirect (RecoveryRequired:
+# raw_source_selection_changed). None selects a config of its own, so they
+# keep the collection-time profile.
+pytestmark = pytest.mark.bootstrap_profile
+
 
 class Notified:
     """Capture what the app told the user, since the toast itself is transient."""

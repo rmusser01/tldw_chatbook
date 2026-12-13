@@ -48,6 +48,12 @@ from tldw_chatbook.UI.Watchlists_Modules.runs_pane import (
 from tldw_chatbook.UI.Watchlists_Modules.sources_pane import SourceSelected
 from tldw_chatbook.tldw_api.exceptions import APIResponseError
 
+# TASK-45970: tests here build the real app, whose config reads fail closed
+# under the per-test TLDW_CONFIG_PATH redirect (RecoveryRequired:
+# raw_source_selection_changed). None selects a config of its own, so they
+# keep the collection-time profile.
+pytestmark = pytest.mark.bootstrap_profile
+
 # TWO runs, and every click targets the SECOND row -- the same discipline as
 # `test_watchlists_source_row_click_selects`: with one run, a default row-0
 # selection would stand in for the click and the assertions would pass over a

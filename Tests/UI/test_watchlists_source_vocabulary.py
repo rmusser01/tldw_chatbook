@@ -41,7 +41,11 @@ from tldw_chatbook.UI.Watchlists_Modules.watchlist_tree import (
     TreeScope,
 )
 
-pytestmark = pytest.mark.unit
+# TASK-45970: tests here build the real app, whose config reads fail closed
+# under the per-test TLDW_CONFIG_PATH redirect (RecoveryRequired:
+# raw_source_selection_changed). None selects a config of its own, so they
+# keep the collection-time profile.
+pytestmark = [pytest.mark.unit, pytest.mark.bootstrap_profile]
 
 #: The two verb families, as the user reads them off the screen.
 CREATE_LABEL = "New source"

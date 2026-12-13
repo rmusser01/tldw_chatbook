@@ -31,6 +31,12 @@ from Tests.UI.app_factory import _build_test_app
 from tldw_chatbook.UI.Watchlists_Modules.inspector_pane import InspectorPane
 from tldw_chatbook.UI.Watchlists_Modules.overview_pane import OverviewPane
 
+# TASK-45970: tests here build the real app, whose config reads fail closed
+# under the per-test TLDW_CONFIG_PATH redirect (RecoveryRequired:
+# raw_source_selection_changed). None selects a config of its own, so they
+# keep the collection-time profile.
+pytestmark = pytest.mark.bootstrap_profile
+
 
 class SlowWatchlistsScopeService:
     """A backend that has not answered yet — what `server` looks like on a

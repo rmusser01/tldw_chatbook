@@ -1,3 +1,5 @@
+import pytest
+
 from Tests.private_profile import private_profile_test
 from Tests.UI.app_factory import _build_test_app
 from tldw_chatbook.UI.Navigation.shell_destinations import (
@@ -5,6 +7,12 @@ from tldw_chatbook.UI.Navigation.shell_destinations import (
     get_shell_destination,
     resolve_shell_route,
 )
+
+# TASK-45970: tests here build the real app, whose config reads fail closed
+# under the per-test TLDW_CONFIG_PATH redirect (RecoveryRequired:
+# raw_source_selection_changed). None selects a config of its own, so they
+# keep the collection-time profile.
+pytestmark = pytest.mark.bootstrap_profile
 
 
 @private_profile_test
@@ -90,7 +98,8 @@ def test_legacy_routes_resolve_to_master_destinations(request):
         "conversations_characters_prompts": ("personas", "personas"),
         "roleplay": ("personas", "personas"),
         "subscriptions": ("watchlists_collections", "subscriptions"),
-        "tools_settings": ("mcp", "tools_settings"),
+        # task-35150 retired the MCP destination into Settings > Tools & MCP.
+        "tools_settings": ("settings", "settings"),
         "settings": ("settings", "settings"),
         # Logs is a top-level destination again; its route resolves to itself.
         "logs": ("logs", "logs"),
