@@ -13941,13 +13941,15 @@ class LibraryScreen(BaseAppScreen):
         return LibraryConversationsController._conversation_updated_label(record)
 
     def _selected_conversation_handoff_payload(self) -> ChatHandoffPayload | None:
-        selected = self._selected_conversation_record()
-        if selected is None:
-            return None
-        index, record = selected
-        conversation_id = self._conversation_record_id(record, index)
+        """Reads only; never moves the list selection (TASK-34000.35 R4)."""
         reader = self._conversations_state.reader_state
-        if not reader.loaded_actions_eligible or reader.loaded_id != conversation_id:
+        conversation_id = str(reader.loaded_id or "")
+        if not (reader.loaded_actions_in_results and conversation_id):
+            return None
+        record = self._conversation_reader_controller._conversation_reader_record(
+            conversation_id
+        )
+        if record is None:
             return None
         # Read only the settled transcript already shown by this reader. Slice
         # each part before joining so large histories never allocate a full copy.
@@ -14202,8 +14204,8 @@ class LibraryScreen(BaseAppScreen):
 
         Returns:
             The linked workspace's display name, or ``""`` when nothing was
-            linked (task-32107: "Use as source" links first and only
-            proceeds on a real name, so a failed link stages nothing).
+            linked (task-32107: "Use as source" links before staging and
+            only proceeds on a real name, so a failed link stages nothing).
         """
         # (review round 2) This writes membership for the RETAINED
         # ``loaded_id``. The same fence that hides the button re-checks here,
@@ -14276,6 +14278,67 @@ class LibraryScreen(BaseAppScreen):
         self._invalidate_library_workspace_depth_state()
         self._sync_library_conversation_reader()
         return workspace_name
+
+    def _link_selected_conversation_for_hand_off(self) -> Callable[[], None] | None:
+        """Link for "Use as source" and return its take-back (TASK-34000.35 L-09).
+
+        The active workspace and whether the conversation is already its
+        member are read BEFORE linking, so the take-back removes only a
+        membership this press inserted (pre-flight D8). It never reads the
+        visible receipt: a block standing again hides that receipt (and
+        Undo's gate with it), but the press still owns its link.
+
+        Returns:
+            ``None`` when the link failed; a no-op when this press inserted
+            nothing (already a member, or no active workspace was read);
+            otherwise a callable that removes that one membership by its
+            workspace id and clears the receipt.
+        """
+        registry = getattr(self.app_instance, "workspace_registry_service", None)
+        conversation_id = str(
+            self._conversations_state.reader_state.loaded_id or ""
+        ).strip()
+        workspace_id = ""
+        try:
+            active = registry.get_active_workspace() if registry is not None else None
+            if active is not None and conversation_id and not any(
+                membership.workspace_id == active.workspace_id
+                for membership in registry.get_item_memberships(
+                    item_type="conversation", item_id=conversation_id
+                )
+            ):
+                workspace_id = active.workspace_id
+        except Exception:
+            logger.opt(exception=True).warning(
+                "Library conversation memberships could not be read before linking."
+            )
+        if not self._link_selected_conversation_to_workspace():
+            return None
+        if not workspace_id:
+            return lambda: None
+
+        def take_back() -> None:
+            try:
+                registry.unlink_membership(
+                    workspace_id, item_type="conversation", item_id=conversation_id
+                )
+            except Exception:
+                # The link (and its receipt, still true) stays; say so.
+                logger.opt(exception=True).warning(
+                    "Library conversation workspace link could not be taken back."
+                )
+                notify = getattr(self.app_instance, "notify", None)
+                if callable(notify):
+                    notify(
+                        "This link could not be undone. Try again.",
+                        severity="warning",
+                    )
+                return
+            self._set_library_conversation_link_receipt("")
+            self._invalidate_library_workspace_depth_state()
+            self._sync_library_conversation_reader()
+
+        return take_back
 
     def _hub_table_cell(
         self, value: str, width: int = LIBRARY_HUB_RECENT_LABEL_WIDTH
@@ -33144,24 +33207,23 @@ class LibraryScreen(BaseAppScreen):
 
     @on(Button.Pressed, "#library-conversation-use-source")
     def use_selected_conversation_as_source(self, event: Button.Pressed) -> None:
-        """Stage the loaded transcript, linking it first when that is the block.
+        """Stage the loaded transcript, linking it when that is the block.
 
         Args:
             event: Source action press forwarded to the browse controller.
         """
-        if self._library_conversation_link_would_unblock():
-            # task-32107: one gesture, not two. A failed link leaves the
-            # refusal exactly as it was and does not stage anything.
-            #
-            # (Qodo bot round #1) The freshness check that stood here is
-            # gone, not moved: a page that is not fresh is now reported as a
-            # non-linkable workspace block, so this predicate is already
-            # False for it and the literal had nowhere left to disagree with
-            # `_open_selected_conversation_handoff`'s own.
-            if not self._link_selected_conversation_to_workspace():
-                event.stop()
-                return
-        return self._conversations_controller.use_selected_conversation_as_source(event)
+        # TASK-34000.35 (L-09, AC#2): the controller runs every refusal that
+        # needs no link first, links only then, and takes back the link this
+        # press inserted if the stage is refused (task-32107's one gesture,
+        # now honest).
+        link = (
+            self._link_selected_conversation_for_hand_off
+            if self._library_conversation_link_would_unblock()
+            else None
+        )
+        return self._conversations_controller.use_selected_conversation_as_source(
+            event, link=link
+        )
 
     @on(Button.Pressed, "#library-conversation-link-undo")
     def undo_selected_conversation_workspace_link(self, event: Button.Pressed) -> None:

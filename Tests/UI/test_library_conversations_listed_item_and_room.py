@@ -621,3 +621,199 @@ async def test_a_row_press_handled_after_the_settle_ignores_an_unlisted_row():
             timeout=30.0,
             message=lambda: f"the listed row never loaded: {screen._conversations_state.reader_state}",
         )
+
+
+# --- L-09 (AC#2): link only when the hand-off can proceed ------------------
+
+
+async def test_a_refused_stage_takes_back_the_link_it_wrote():
+    """AC#2. RED on 5f89b829c1: the membership and its "✓ linked" receipt
+    stay after Console refuses the stage."""
+    app, host = _host()
+    staged: list = []
+
+    def refuse(payload, **kwargs):
+        staged.append(payload)
+        return False
+
+    app.open_chat_with_handoff = refuse
+    async with host.run_test(size=(160, 45)) as pilot:
+        screen = _active_library_screen(host)
+        await _wait_loaded(screen, pilot)
+        source = screen.query_one("#library-conversation-use-source", Button)
+        assert not source.disabled, "a link-resolvable block keeps it pressable"
+        assert _memberships(app, "chat-00") == []
+        selected = screen._selected_conversation_id
+
+        await _terminal_click(host, pilot, source)
+        await _wait_for_condition(pilot, lambda: bool(staged), message="the stage was never asked")
+        await _wait_for_condition(
+            pilot,
+            lambda: _memberships(app, "chat-00") == []
+            and not screen.query_one("#library-conversation-link-receipt", Static).display
+            and not screen.query_one("#library-conversation-link-undo", Button).display,
+            message=lambda: f"the link stayed: {_memberships(app, 'chat-00')}",
+        )
+        assert screen._selected_conversation_id == selected
+
+
+async def test_take_back_removes_only_what_this_press_inserted():
+    """PF5 (pre-flight D8). RED on 5f89b829c1: AttributeError, no
+    ``_link_selected_conversation_for_hand_off`` (capability-absent)."""
+    app, host = _host()
+    registry = app.workspace_registry_service
+    async with host.run_test(size=(160, 45)) as pilot:
+        screen = _active_library_screen(host)
+        await _wait_loaded(screen, pilot)
+        take_back = screen._link_selected_conversation_for_hand_off()
+        assert callable(take_back)
+        assert [m.workspace_id for m in _memberships(app, "chat-00")] == ["workspace-35"]
+        # A block standing again hides the visible receipt (the Undo path's
+        # gate); the take-back must not depend on it.
+        registry.create_workspace(workspace_id="workspace-other", name="Other")
+        registry.set_active_workspace("workspace-other")
+        screen._invalidate_library_workspace_depth_state()
+        screen._sync_library_conversation_reader()
+        take_back()
+        assert _memberships(app, "chat-00") == []
+
+        # Already linked: this press inserted nothing, so nothing is taken back.
+        registry.set_active_workspace("workspace-35")
+        registry.link_membership("workspace-35", item_type="conversation",
+                                 item_id="chat-00", title=TITLES[0])
+        screen._invalidate_library_workspace_depth_state()
+        screen._sync_library_conversation_reader()
+        noop = screen._link_selected_conversation_for_hand_off()
+        assert callable(noop)
+        noop()
+        assert [m.workspace_id for m in _memberships(app, "chat-00")] == ["workspace-35"]
+
+
+async def test_a_hand_off_refused_before_staging_writes_no_link():
+    """AC#2. RED on 5f89b829c1: the link is written, then the hand-off
+    refuses with "Select a conversation before using it in Console."."""
+    app, host = _host()
+    notices: list[str] = []
+    async with host.run_test(size=(160, 45)) as pilot:
+        screen = _active_library_screen(host)
+        await _wait_loaded(screen, pilot)
+        app.notify = lambda message, **kwargs: notices.append(str(message))
+        screen._selected_conversation_handoff_payload = lambda: None
+        await _terminal_click(host, pilot, screen.query_one("#library-conversation-use-source", Button))
+        await _wait_for_condition(pilot, lambda: bool(notices), message="the refusal said nothing")
+        assert "Select a conversation before using it in Console." in notices
+        assert _memberships(app, "chat-00") == []
+        assert not screen.query_one("#library-conversation-link-receipt", Static).display
+
+
+async def test_the_hand_off_payload_lookup_never_moves_the_list_selection():
+    """R4. RED on 5f89b829c1: reading the payload after a page turn re-points
+    the list selection to page 2's first row (chat-021)."""
+    _app, host = _host(_conversation_records(25))
+    async with host.run_test(size=(160, 45)) as pilot:
+        screen = _active_library_screen(host)
+        await _wait_loaded(screen, pilot, "chat-001")
+        await _terminal_click(host, pilot, screen.query_one("#library-conversations-next", Button))
+        await _wait_for_condition(
+            pilot,
+            lambda: screen._conversations_state.page == 2
+            and not screen._conversations_state.loading
+            and screen._conversations_state.reader_state.loaded_actions_eligible,
+            message="page 2 never applied",
+        )
+        selected = screen._selected_conversation_id
+        assert screen._selected_conversation_handoff_payload() is None
+        assert screen._selected_conversation_id == selected, (selected, screen._selected_conversation_id)
+
+
+async def test_a_refused_stage_keeps_a_link_that_existed_before_the_press():
+    """Guard (data safety, pre-flight D8): a membership this press did not
+    insert survives a refused stage. Linked behind the screen's back, so the
+    cached eligibility still offers the link (crit10's Qodo #2 shape)."""
+    app, host = _host()
+    staged: list = []
+
+    def refuse(payload, **kwargs):
+        staged.append(payload)
+        return False
+
+    app.open_chat_with_handoff = refuse
+    async with host.run_test(size=(160, 45)) as pilot:
+        screen = _active_library_screen(host)
+        await _wait_loaded(screen, pilot)
+        app.workspace_registry_service.link_membership(
+            "workspace-35", item_type="conversation", item_id="chat-00", title=TITLES[0],
+        )
+        assert screen._library_conversation_link_would_unblock(), "the press must take the link path"
+        await _terminal_click(host, pilot, screen.query_one("#library-conversation-use-source", Button))
+        await _wait_for_condition(pilot, lambda: bool(staged), message="the stage was never asked")
+        assert [m.workspace_id for m in _memberships(app, "chat-00")] == ["workspace-35"]
+
+
+async def test_a_take_back_that_fails_rolls_back_and_says_so(monkeypatch):
+    """Data safety. ``unlink_membership`` deletes the row and narrows the RAG
+    scope in ONE transaction; a failure inside it (after the DELETE ran) rolls
+    the row back. The user is told, and the receipt stays: the link is still
+    there, so "✓ linked" is still true. RED on 4cd81bd74f: nothing is taken
+    back, so nothing is said."""
+    import sqlite3
+
+    app, host = _host()
+    registry = app.workspace_registry_service
+    app.open_chat_with_handoff = lambda payload, **kwargs: False
+    notices: list[str] = []
+    inside: list[int] = []
+
+    def fail_after_delete(conn, workspace_id, item_type, item_id):
+        inside.append(conn.execute(
+            "SELECT COUNT(*) FROM workspace_memberships WHERE item_id = ?", (item_id,),
+        ).fetchone()[0])
+        raise sqlite3.OperationalError("disk I/O error")
+
+    async with host.run_test(size=(160, 45)) as pilot:
+        screen = _active_library_screen(host)
+        await _wait_loaded(screen, pilot)
+        app.notify = lambda message, **kwargs: notices.append(str(message))
+        monkeypatch.setattr(registry, "_remove_unlinked_scope_item", fail_after_delete)
+        await _terminal_click(host, pilot, screen.query_one("#library-conversation-use-source", Button))
+        await _wait_for_condition(
+            pilot, lambda: "This link could not be undone. Try again." in notices,
+            message=lambda: f"a failed take-back said nothing: {notices}",
+        )
+        assert inside == [0], "the DELETE ran inside the transaction before it failed"
+        assert [m.workspace_id for m in _memberships(app, "chat-00")] == ["workspace-35"]
+        receipt = screen.query_one("#library-conversation-link-receipt", Static)
+        await _wait_for_condition(
+            pilot, lambda: receipt.display and "✓ linked" in str(receipt.renderable),
+            message=lambda: f"the standing link lost its receipt: {receipt.display} {receipt.renderable}",
+        )
+
+
+async def test_use_as_source_outside_the_results_links_nothing_and_says_why():
+    """Task 2's fence holds for "Use as source": a conversation the list no
+    longer shows is never linked or staged, and the refusal is the outside
+    sentence. Driven at the handler seam (the button is disabled). RED on
+    4cd81bd74f: the refusal is "Select a conversation before using it in
+    Console."."""
+    from tldw_chatbook.Library.library_conversation_reader_state import (
+        CONVERSATION_OUTSIDE_RESULTS_SENTENCE as SENTENCE,
+    )
+
+    app, host = _host()
+    staged: list = []
+    notices: list[str] = []
+    app.open_chat_with_handoff = lambda payload, **kwargs: staged.append(payload)
+    async with host.run_test(size=(160, 45)) as pilot:
+        screen = _active_library_screen(host)
+        await _wait_loaded(screen, pilot)
+        await _open_filter(screen, pilot)
+        await _submit_filter(screen, pilot, "zzz")
+        source = screen.query_one("#library-conversation-use-source", Button)
+        await _wait_for_condition(
+            pilot, lambda: _status(screen).startswith("Not in current results") and source.disabled,
+            message=lambda: f"not fenced: {_status(screen)!r}",
+        )
+        app.notify = lambda message, **kwargs: notices.append(str(message))
+        screen.use_selected_conversation_as_source(Button.Pressed(source))
+        assert notices == [SENTENCE], notices
+        assert staged == [] and _memberships(app, "chat-00") == []

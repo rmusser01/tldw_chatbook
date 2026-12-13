@@ -1818,7 +1818,13 @@ _BUDGETS: dict[str, tuple[str, int, int]] = {
     #: 2026-12-11, TASK-34000.32 L-22 (owner decision: expand limits, don't contort code): the "Open manager" delegator removed: 33658 -> 33654 lines, 1318 -> 1317 methods (measured).
     #: 2026-12-12, TASK-34000.32 L-19 (owner decision: expand limits, don't contort code): the Keywords… opener and chooser delegators: 33654 -> 33662 lines, 1317 -> 1319 methods (measured).
     #: 2026-12-12, TASK-34000.32 L-19 review fix round 1, coordinator ruling on I-1 (owner decision: expand limits, don't contort code): the Keywords… chooser joins the converged choice-strip registry (Escape closes it, footer "esc cancel"): 33662 -> 33676 lines, methods unchanged at 1319 (measured).
-    "tldw_chatbook/UI/Screens/library_screen.py": ("LibraryScreen", 33676, 1319),
+    #: 2026-12-13, TASK-34000.35 L-09 AC#2 (owner decision 2026-10-04: expand
+    #: limits, don't contort code): Use as source links after the preflight and
+    #: takes back only what it inserted (``_link_selected_conversation_for_hand_off``);
+    #: the payload reads without moving the selection: +62 lines, +1 method;
+    #: on dev 5de0c86294 that is 33640 -> 33702 lines, methods 1316 within
+    #: dev's row of 1319 (measured).
+    "tldw_chatbook/UI/Screens/library_screen.py": ("LibraryScreen", 33702, 1319),
 }
 
 # Retired 2026-09-19 (core-review TASK-32809.1). This was a one-time guard
