@@ -1670,16 +1670,12 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
             schedules = await asyncio.to_thread(db.list_briefing_schedules)
         except Exception:  # noqa: BLE001 - a banner must never break the screen
             return
-        if schedules:
+        if schedules or not self.is_attached:
+            # TASK-45981: a screen detached during the read (the app began
+            # exiting) would raise MountError on `mount`.
             return
-        # TASK-45981: the read above ran on a thread. If the screen detached
-        # meanwhile (the app began exiting), `mount` raises MountError.
-        if not self.is_attached:
-            return
-        # Constructor-supplied children, not `banner.mount(...)`: this
-        # Textual (8.2.8) refuses `mount()` on a widget that is not yet
-        # attached (`MountError: ... before ... is mounted`), and the banner
-        # only attaches in the `self.mount` below.
+        # Constructor-supplied children: Textual 8.2.8 refuses `mount()` on a
+        # widget not yet attached, and the banner attaches only below.
         banner = Horizontal(
             Static(
                 "Turn your watchlists into a daily brief — text and audio.",
