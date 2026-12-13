@@ -962,7 +962,13 @@ class _RailApp(_TreeApp):
         yield rail
         yield Button("Elsewhere", id="elsewhere")
 
-    def rebuild(self, before=lambda: None, during=lambda: None, **changes) -> None:
+    def rebuild(
+        self,
+        before=lambda: None,
+        during=lambda: None,
+        after=lambda: None,
+        **changes,
+    ) -> None:
         async def run() -> None:
             before()
             for name, value in changes.items():
@@ -970,6 +976,7 @@ class _RailApp(_TreeApp):
             await self.query_one("#wl-tree", WatchlistTree).remove()
             during()
             await self.query_one("#rail").mount(*_TreeApp.compose(self))
+            after()
 
         self.screen.call_next(run)
 
@@ -1095,6 +1102,38 @@ async def test_a_rebuild_leaves_focus_alone_once_the_user_has_moved_it():
         old.query_one("#wl-tree-node-watchlist-2", Button).focus()
         await pilot.pause()
         app.rebuild(during=lambda: app.query_one("#elsewhere", Button).focus())
+        await _settle(app, pilot, old)
+
+        assert app.focused is app.query_one("#elsewhere", Button)
+
+
+@pytest.mark.asyncio
+async def test_a_rebuild_leaves_focus_alone_when_the_user_moved_it_first():
+    """Focus moved away just before the removal: the removal did not take it
+    from the button, so the rebuild must not bring it back."""
+    app = _RailApp(_tree_data())
+    async with app.run_test() as pilot:
+        old = app.query_one("#wl-tree", WatchlistTree)
+        old.query_one("#wl-tree-node-watchlist-2", Button).focus()
+        await pilot.pause()
+        app.rebuild(
+            before=lambda: app.screen.set_focus(app.query_one("#elsewhere", Button))
+        )
+        await _settle(app, pilot, old)
+
+        assert app.focused is app.query_one("#elsewhere", Button)
+
+
+@pytest.mark.asyncio
+async def test_a_focus_set_at_the_end_of_the_rebuild_is_kept():
+    """`Widget.focus` applies later, through the app's queue. A rebuild that
+    ends by focusing something must not have that overridden by the restore."""
+    app = _RailApp(_tree_data())
+    async with app.run_test() as pilot:
+        old = app.query_one("#wl-tree", WatchlistTree)
+        old.query_one("#wl-tree-node-watchlist-2", Button).focus()
+        await pilot.pause()
+        app.rebuild(after=lambda: app.query_one("#elsewhere", Button).focus())
         await _settle(app, pilot, old)
 
         assert app.focused is app.query_one("#elsewhere", Button)

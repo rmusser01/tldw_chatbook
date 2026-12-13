@@ -3722,12 +3722,20 @@ async def _press_rail(screen, pilot, selector: str) -> None:
 
     Tree loads and scope moves rebuild the rail, so a button read in between
     can be missing (TASK-46080). A press made while a rebuild is pending is
-    no longer lost (TASK-46250), so this no longer waits the rebuild out.
+    no longer lost (TASK-46250), so this no longer waits the rebuild out. It
+    does skip a button already being removed (`display` is false then): its
+    state is the old tree's, and a press there that the new tree has disabled
+    would be dropped and show up only as a timeout further on.
     """
 
     def ready() -> bool:
         found = screen.query(selector)
-        return bool(found) and found.first().is_mounted and not found.first().disabled
+        return (
+            bool(found)
+            and found.first().is_mounted
+            and found.first().display
+            and not found.first().disabled
+        )
 
     assert await _wait_until(pilot, ready), f"{selector} never became pressable"
     screen.query_one(selector, Button).press()

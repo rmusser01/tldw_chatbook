@@ -162,7 +162,11 @@ def _being_removed(widget: Widget) -> bool:
     return not widget.display and widget.styles.display != "none"
 
 
-def _on_twin(button: Button, apply: Callable[[Button], object]) -> None:
+def _on_twin(
+    button: Button,
+    apply: Callable[[Button], object],
+    tree: WatchlistTree | None = None,
+) -> None:
     """Run ``apply`` on ``button``'s twin in the rebuilt tree, once it exists.
 
     Queued on the tree when only its children are being replaced, else on
@@ -172,11 +176,20 @@ def _on_twin(button: Button, apply: Callable[[Button], object]) -> None:
     first and find no twin; the press or focus is then dropped, as before.
     A tag button is matched by its text, because its id is its position in a
     list the rebuild may have changed. Nothing happens when the entry is gone.
+
+    Args:
+        button: The button that was pressed or focused.
+        apply: What to do to its twin.
+        tree: The button's tree, when the caller knows it: the button may
+            already be detached by the tree's own recompose.
     """
-    tree = next((n for n in button.ancestors if isinstance(n, WatchlistTree)), None)
+    if tree is None:
+        tree = next((n for n in button.ancestors if isinstance(n, WatchlistTree)), None)
     try:
         host: Widget = (
-            tree if tree is not None and not _being_removed(tree) else button.screen
+            tree
+            if tree is not None and not _being_removed(tree)
+            else (tree or button).screen
         )
     except Exception:  # noqa: BLE001 - already detached: nothing to hand over to
         return
@@ -235,8 +248,10 @@ class _TreeButton(Button):
             return  # moved by the user, not by the removal: leave it there
 
         def refocus(twin: Button) -> None:
+            # `set_focus`, not `twin.focus()`: that applies later, through the
+            # app's queue, and so could override a focus set after this check.
             if screen.focused is fallback:
-                twin.focus()
+                screen.set_focus(twin)
 
         _on_twin(self, refocus)
 
@@ -705,7 +720,7 @@ class WatchlistTree(Vertical):
         # columns in from the left of a 26-column rail rather than beside
         # anything. Every watchlist cost two rows of the screen's primary
         # navigation. The row is a container, so both buttons keep their own
-        # ids and `Button.Pressed` still bubbles to `on_button_pressed` here.
+        # ids, and a press goes straight to `on_button_pressed` (`_TreeButton`).
         yield Horizontal(expander, node, classes="watchlist-tree-row")
 
         if is_open:
@@ -881,7 +896,7 @@ class WatchlistTree(Vertical):
             # This tree is being replaced, so its state may be stale: press
             # the same entry in the new one instead (TASK-46250).
             event.stop()
-            _on_twin(event.button, lambda twin: twin.press())
+            _on_twin(event.button, lambda twin: twin.press(), tree=self)
             return
 
         if button_id in self._ACTION_BUTTON_IDS:
