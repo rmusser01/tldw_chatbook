@@ -1117,11 +1117,17 @@ def raise_for_http_error(
         # Carry the REAL status: 402/403 mean the money or quota is gone,
         # which the fallback chain treats differently from a malformed
         # request (TASK-25902 review C3c). Type unchanged for catchers.
-        raise ChatBadRequestError(
+        bad_request = ChatBadRequestError(
             provider=endpoint_lower,
             message=f"Bad request to {endpoint_lower} (Status {status_code}). Detail: {error_text[:200]}",
             status_code=status_code,
         )
+        # TASK-34100.28 review r2 (V2-1): the field a 400 blames, which its
+        # message may not name, survives Console's content-free projection.
+        from tldw_chatbook.Chat.provider_error_reason import param_from_error_body
+
+        bad_request.provider_param = param_from_error_body(raw_error_text)
+        raise bad_request
     elif 500 <= status_code < 600:
         raise ChatProviderError(
             provider=endpoint_lower,

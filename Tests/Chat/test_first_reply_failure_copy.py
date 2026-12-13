@@ -1183,3 +1183,150 @@ async def test_the_failure_a_probe_sees_at_the_gateway_keeps_its_category(
         )
         == category
     )
+
+
+#: REAL OpenAI 400 for an effort value the model does not take, recorded
+#: 2026-12-13 with the repo key (gpt-5.2-pro on /v1/responses, ``reasoning:
+#: {effort: low}``; a 400 is not billed). Its message names no parameter;
+#: only ``error.param`` does. Evidence: .worktrees/setup-wizard-ux-qa/
+#: evidence/g21v6-vr2-probe400/direct-pro-low-effort.txt.
+OPENAI_PRO_LOW_EFFORT_400 = json.dumps(
+    {
+        "error": {
+            "message": (
+                "Unsupported value: 'low' is not supported with the "
+                "'gpt-5.2-pro' model. Supported values are: 'medium', "
+                "'high', and 'xhigh'."
+            ),
+            "type": "invalid_request_error",
+            "param": "reasoning.effort",
+            "code": "unsupported_value",
+        }
+    }
+)
+
+
+@pytest.mark.asyncio
+# The real OpenAI handler reads its settings through the profile owner.
+@pytest.mark.bootstrap_profile
+async def test_a_probe_only_400_named_only_by_its_param_leaves_no_reply_standing(
+    monkeypatch,
+) -> None:
+    """Review round r2 (V2-1): the 400 a real gpt-5.2-pro gives the probe's
+    effort names the parameter only in ``error.param``. The request goes
+    through the real gateway, ``chat_api_call`` and OpenAI handler (only
+    ``requests`` is faked, with the recorded body): the param survives the
+    gateway's content-free error, the probe names the category, and the
+    'no reply' recorded earlier still stands."""
+    from tldw_chatbook.Chat.Chat_Functions import chat_api_call
+    from tldw_chatbook.Chat.console_provider_gateway import (
+        ConsoleProviderGateway,
+        ConsoleProviderResolution,
+    )
+    from tldw_chatbook.Chat.console_session_settings import (
+        CONSOLE_SEND_OUTCOMES,
+        ConsoleSessionSettings,
+    )
+    from tldw_chatbook.Chat.console_setup_probe_failures import categorize_failure
+    from tldw_chatbook.Chat.console_setup_probe_profile import ProbeReplyPlan
+    from tldw_chatbook.Chat.console_setup_probe_scope import (
+        SetupProbeScope,
+        probe_scope,
+    )
+    from tldw_chatbook.Provider_Contract import ChatAPIError
+
+    sent: list[tuple[str, dict]] = []
+
+    def post(_session, url, *_args, **kwargs):
+        sent.append((url, kwargs.get("json") or json.loads(kwargs.get("data") or "{}")))
+        response = requests.Response()
+        response.status_code = 400
+        response.url = url
+        response.reason = "Bad Request"
+        response.headers["Content-Type"] = "application/json"
+        response._content = OPENAI_PRO_LOW_EFFORT_400.encode()
+        return response
+
+    monkeypatch.setattr("requests.Session.post", post)
+    resolution = ConsoleProviderResolution(
+        provider="openai",
+        base_url="https://api.openai.com/v1",
+        model="gpt-5.2-pro",
+        ready=True,
+        execution_key="openai",
+        api_key="synthetic-test-key",
+        streaming=False,
+        max_tokens=1280,
+        reasoning_effort="low",
+    )
+    # The plan the probe sent that day: effort "low" and the thinking cap.
+    plan = ProbeReplyPlan(max_tokens=1280, reasoning_effort="low", thinks_anyway=True)
+    scope = SetupProbeScope(
+        session_id="s-probe",
+        probe_parameters=plan.changed_parameters(
+            ConsoleSessionSettings(provider="openai", model="gpt-5.2-pro")
+        ),
+    )
+    CONSOLE_SEND_OUTCOMES.clear()
+    CONSOLE_SEND_OUTCOMES.record_no_reply("openai", "gpt-5.2-pro")
+    try:
+        with probe_scope(scope), pytest.raises(ChatAPIError):
+            _ = [
+                item
+                async for item in ConsoleProviderGateway(
+                    chat_api_call_fn=chat_api_call, environ={}
+                ).stream_chat(resolution, [{"role": "user", "content": "q"}])
+            ]
+        standing = CONSOLE_SEND_OUTCOMES.outcome_for(
+            "openai", "gpt-5.2-pro", "synthetic-test-key"
+        )
+    finally:
+        CONSOLE_SEND_OUTCOMES.clear()
+
+    assert len(sent) == 1 and sent[0][0].endswith("/responses"), sent
+    assert sent[0][1]["reasoning"] == {"effort": "low"}
+    assert scope.failure is not None
+    assert (
+        categorize_failure(
+            scope.failure, provider="openai", probe_parameters=scope.probe_parameters
+        )
+        == "probe_parameter_rejected"
+    )
+    assert scope.readiness_skipped is True
+    assert standing == "no_reply"
+
+
+@pytest.mark.parametrize(
+    ("body", "param"),
+    [
+        (OPENAI_PRO_LOW_EFFORT_400, "reasoning.effort"),
+        ('{"error": {"message": "x", "param": "messages[0].content"}}', "messages[0].content"),
+        (OPENAI_UNSUPPORTED_PARAMETER_400, None),  # "param": null
+        ('{"error": {"message": "x", "param": "not a field, a sentence"}}', None),
+        ('{"error": {"message": "x", "param": "' + "a" * 80 + '"}}', None),
+        ('{"error": "plain string"}', None),
+        ("not json", None),
+    ],
+)
+def test_only_a_field_shaped_error_param_is_kept(body, param) -> None:
+    """Review round r2 (V2-1): ``error.param`` is kept for classification
+    only, and only when it is shaped like a request field path; it survives
+    the hosted adapters' severed chain and the gateway's content-free
+    projection, and a sensitive request keeps nothing."""
+    from tldw_chatbook.Chat.provider_error_reason import (
+        attach_provider_reason,
+        param_from_error_body,
+    )
+    from tldw_chatbook.Provider_Contract import project_provider_error
+    from tldw_chatbook.Utils.sensitive_llm_logging import sensitive_llm_request
+
+    assert param_from_error_body(body) == param
+    response = requests.Response()
+    response.status_code = 400
+    response._content = body.encode()
+    attached = attach_provider_reason(ChatBadRequestError(status_code=400), response)
+    assert getattr(attached, "provider_param", None) == param
+    assert project_provider_error(attached, "openai").provider_param == param
+    with sensitive_llm_request():
+        quiet = attach_provider_reason(ChatBadRequestError(status_code=400), response)
+    assert getattr(quiet, "provider_param", None) is None

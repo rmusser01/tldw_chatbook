@@ -169,14 +169,22 @@ def is_probe_parameter_rejection(
 
     Returns:
         True for an HTTP 400 whose ``error.param`` or message names one of
-        ``probe_parameters``; False for anything else.
+        ``probe_parameters``; False for anything else. The param is read
+        from the raw body or, once the gateway has made the error
+        content-free, from the ``provider_param`` it keeps (review round
+        r2, V2-1: OpenAI's "Unsupported value: 'low' is not supported with
+        the 'gpt-5.2-pro' model." names it nowhere else).
     """
     names = {str(name).lower() for name in probe_parameters if name}
     if not names or _status(exc) != 400:
         return False
     error, _message = _error_body(exc)
-    param = error.get("param")
-    if isinstance(param, str) and param.split(".")[0].lower() in names:
+    params = [error.get("param")]
+    params.extend(getattr(item, "provider_param", None) for item in _chain(exc))
+    if any(
+        isinstance(param, str) and param.split(".")[0].lower() in names
+        for param in params
+    ):
         return True
     text = _words(exc).lower()
     return any(

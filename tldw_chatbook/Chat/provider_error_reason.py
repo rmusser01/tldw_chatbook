@@ -12,6 +12,10 @@ read. The text is capped at :data:`PROVIDER_REASON_MAX_CHARS`, stripped of
 anything that looks like a key (including the masked ``sk-ab***cd`` echo
 OpenAI returns), and escaped for Rich markup. Callers prefix it with the
 provider's display name.
+
+``error.param`` is also read, for classification only and never shown: the
+name of the request field a 400 rejects, kept only when it is shaped like a
+field path (:func:`param_from_error_body`, TASK-34100.28 review round r2).
 """
 
 from __future__ import annotations
@@ -63,6 +67,43 @@ def reason_from_error_body(body: object) -> str:
     error = payload.get("error") if isinstance(payload, dict) else None
     message = error.get("message") if isinstance(error, dict) else None
     return message if isinstance(message, str) else ""
+
+
+#: A request field path as providers name it in ``error.param``
+#: (``reasoning.effort``, ``max_tokens``, ``messages[0].content``).
+_PARAM_SHAPED = re.compile(r"[A-Za-z_][A-Za-z0-9_.\[\]-]{0,63}")
+
+
+def param_from_error_body(body: object) -> str | None:
+    """Return the request field a provider's JSON error blames, if it names one.
+
+    TASK-34100.28 review round r2 (V2-1): a 400 can name the rejected field
+    only in ``error.param`` (OpenAI: "Unsupported value: 'low' is not
+    supported with the 'gpt-5.2-pro' model.", param ``reasoning.effort``).
+    It is a field of the request we sent, kept for classification only and
+    never shown; anything that is not a field path is dropped.
+
+    Args:
+        body: The response body as text or bytes.
+
+    Returns:
+        The field path, or ``None``.
+    """
+    if isinstance(body, (bytes, bytearray)):
+        body = bytes(body[:_MAX_BODY_BYTES]).decode("utf-8", "replace")
+    if not isinstance(body, str) or not body.strip():
+        return None
+    try:
+        payload = json.loads(body[:_MAX_BODY_BYTES])
+    except (TypeError, ValueError):
+        return None
+    if isinstance(payload, list) and payload and isinstance(payload[0], dict):
+        payload = payload[0]
+    error = payload.get("error") if isinstance(payload, dict) else None
+    param = error.get("param") if isinstance(error, dict) else None
+    if isinstance(param, str) and _PARAM_SHAPED.fullmatch(param):
+        return param
+    return None
 
 
 def bounded_response_body(response: object) -> str:
@@ -293,7 +334,8 @@ def attach_provider_reason(
 
     Nothing is recorded for a sensitive request (the policy every other
     error-detail path honours), and the exact credentials the request
-    carried are replaced before the reason is kept.
+    carried are replaced before the reason is kept. The blamed request
+    field, when the body names one, is kept as ``provider_param``.
     """
     from tldw_chatbook.Utils.sensitive_llm_logging import is_sensitive_llm_request
 
@@ -301,6 +343,12 @@ def attach_provider_reason(
         return exc
     body = bounded_response_body(response)
     reason = reason_from_error_body(body)
+    param = param_from_error_body(body)
+    if param is not None:
+        try:
+            exc.provider_param = param  # type: ignore[attr-defined]
+        except Exception:  # noqa: BLE001 -- slotted exception types
+            pass
     try:
         status = getattr(response, "status_code", None)
         if type(status) is int and status in IMAGE_REFUSAL_STATUSES:  # noqa: E721 -- integer statuses exclude bool/coercions

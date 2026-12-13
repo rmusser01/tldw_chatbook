@@ -199,7 +199,13 @@ def project_provider_error(exc: BaseException, provider: str) -> ChatAPIError | 
     if isinstance(exc, ChatAuthenticationError):
         return ChatAuthenticationError(provider=provider)
     if isinstance(exc, ChatBadRequestError):
-        return ChatBadRequestError(provider=provider, status_code=status)
+        projected = ChatBadRequestError(provider=provider, status_code=status)
+        # TASK-34100.28 review r2 (V2-1): the request field the provider
+        # blamed (a field name, never its text) -- the only way to tell a
+        # 400 against a setup probe's own parameter from any other.
+        param = getattr(exc, "provider_param", None)
+        projected.provider_param = param if isinstance(param, str) else None
+        return projected
     if isinstance(exc, ChatConfigurationError):
         return ChatConfigurationError(provider=provider, status_code=status)
     if isinstance(exc, ChatRateLimitError):
