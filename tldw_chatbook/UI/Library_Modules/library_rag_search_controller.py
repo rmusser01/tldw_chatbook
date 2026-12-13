@@ -1549,12 +1549,12 @@ class LibraryRagSearchController:
                 or len(cards) != len(panel_state.results)
                 or any(
                     card.name != row.result_id
-                    for card, row in zip(cards, panel_state.results)
+                    for card, row in zip(cards, panel_state.results, strict=True)
                 )
             ):
                 return False
             selected_card = None
-            for index, (card, row) in enumerate(zip(cards, panel_state.results)):
+            for index, (card, row) in enumerate(zip(cards, panel_state.results, strict=True)):
                 selected = row.result_id == panel_state.selected_result_id
                 try:
                     title = card.query_one(f"#library-rag-result-{index}", Static)
