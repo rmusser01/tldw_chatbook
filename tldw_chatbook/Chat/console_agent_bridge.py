@@ -8603,8 +8603,8 @@ class ConsoleAgentBridge:
         service = self._fleet_services.get(conversation_id)
         if service is not None:
             # TASK-34100.5.3.1 code review: a run with no fleet of its own (the
-            # light rung) leaves the conversation's fleet in place; show that
-            # fleet, as a run that joined it would, never an empty view.
+            # light rung) leaves the conversation's fleet in place; show it as
+            # every turn finds it, pruned of finished children at turn start.
             return service.fleet_snapshot() or self._conversation_fleet_handles(
                 conversation_id
             )
