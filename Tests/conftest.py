@@ -1616,20 +1616,20 @@ def refuse_real_profile_writes():
 # collection (#2642). Found by the sweep of dev 4d35801ee9 and attributed
 # node by node with a raise-site probe. A directory matches on its FIRST
 # component under Tests/, so a nested directory of the same name elsewhere is
-# not enrolled. Enrolled tests share the worker's bootstrap profile. What
-# this block guarantees: _restore_bootstrap_profile_config hands the config
-# bytes back after each test; _t45911_restore_profile_state records the files
-# in _T45911_PROFILE_STATE and the paths under the _T45911_PROFILE_TREES, and
+# not enrolled. Enrolled tests share the worker's bootstrap profile. What this
+# block guarantees: _restore_bootstrap_profile_config hands the config bytes
+# back after each test; _t45911_restore_profile_state records the files in
+# _T45911_PROFILE_STATE and the paths under the _T45911_PROFILE_TREES, and
 # once the test's fixtures are torn down pytest_runtest_teardown puts those
 # files back and removes every path the test added under the trees (a file
 # under a tree that a test changes or deletes is not restored); a test that
 # writes elsewhere in the profile (HOME, the tool sandbox, a data directory)
 # points that write at its own tmp_path or removes it, or stays in
 # _T45911_NOT_ENROLLED. Not covered, on purpose: rows in the profile's shared
-# databases. Full-app tests write them (subscriptions,
-# library collections, agent runs, ChaChaNotes, prompts and others), as many
-# bootstrap_profile tests already do, and swapping a SQLite file back under
-# connections the app may still hold is not safe. So a test here cannot rely
+# databases. Full-app tests write them (subscriptions, library collections,
+# agent runs, ChaChaNotes, prompts and others), as many bootstrap_profile
+# tests already do, and swapping a SQLite file back under connections the app
+# may still hold is not safe. So a test here cannot rely
 # on those tables starting empty. A scratch probe hashed the worker's
 # bootstrap root around every test of every entry (-n 4, 2026-12-12) and
 # again on the entries fixed after it. Apart from those databases, it finds
