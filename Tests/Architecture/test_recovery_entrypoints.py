@@ -289,6 +289,12 @@ ROUTE_CLASSIFICATIONS = {
     "Tools/workspace_tool_worker.py": "app_spawned_pipe_worker",
     "Web_Server/artifact_share_server.py": "app_spawned_pipe_worker",
     "Tools/project_index_scan_worker.py": "external_read_only_worker",
+    # TASK-46540 review: the Console's external-folder search/read worker.
+    # workspace_tool_executor._spawn_worker(external_read=True) starts it as
+    # `python -I -B -m`; it takes one request on stdin, pins the reviewed root
+    # and only reads beneath it (project_index_scan_worker's capture helpers),
+    # and imports neither tldw_chatbook.config nor the app.
+    "Tools/external_file_scan.py": "external_read_only_worker",
     "Tools/build_remote_worker_bundle.py": "development_tool",
     "Tools/remote_worker_bundle.py": "remote_host_worker",
 }

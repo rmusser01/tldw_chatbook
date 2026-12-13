@@ -3803,8 +3803,8 @@ in b5251e9a6e). The seven `settings.*` owners left with the Tools settings windo
 | tldw_chatbook/Tool_Packs/receipt_store.py | ToolPackReceiptStore._fsync_directory | open | 2 | unsupported | miscellaneous |
 | tldw_chatbook/Tool_Packs/receipt_store.py | ToolPackReceiptStore.read | open | 1 | unsupported | miscellaneous |
 | tldw_chatbook/Tools/build_remote_worker_bundle.py | main | write_text | 1 | unsupported | miscellaneous |
+| tldw_chatbook/Tools/project_index_scan_worker.py | _capture_candidate_text | open | 1 | external_input | read-only O_RDONLY/O_NOFOLLOW capture of a user file beneath a root the caller pinned (project-index binding folder, or a user-reviewed external folder); writes nothing; moved verbatim from capture_candidate (TASK-46540) |
 | tldw_chatbook/Tools/project_index_scan_worker.py | _directory | open | 2 | unsupported | miscellaneous |
-| tldw_chatbook/Tools/project_index_scan_worker.py | capture_candidate | open | 1 | unsupported | miscellaneous |
 | tldw_chatbook/Tools/raw_cli_executor.py | _OutputAccumulator._accept | write | 1 | unsupported | miscellaneous |
 | tldw_chatbook/Tools/raw_cli_executor.py | _open_spool | os.unlink | 3 | unsupported | miscellaneous |
 | tldw_chatbook/Tools/raw_cli_executor.py | _raw_cli_real_stderr | open | 1 | unsupported | miscellaneous |
