@@ -18,6 +18,12 @@ Scenarios:
     shellloss the shell is ended, with no warning, while a reply streams (ADR-385 rule 2):
               how long until the application is gone, and what it left. The app is on
               screen at that moment, or hidden with --hide-first.
+    sigint    a Ctrl+C is sent as a signal, on purpose, while a reply streams. The
+              application answers with its own rule (a bounded graceful exit) and
+              the shell ends when it has. On screen, or hidden with --hide-first.
+    ctrlcflood  Ctrl+C written every 4 ms across switches, toward the shell and
+              toward the application: does any arrive as a signal, and where do
+              the keys go. --env HANDOFF_PROCESSED_BETWEEN=1 is the control.
 """
 
 from __future__ import annotations
@@ -31,6 +37,7 @@ from pathlib import Path
 
 import psutil
 
+import hand_check
 from harness_conpty import SPIKE, Harness, StepFailed, load, summarize
 from profile_window import ProfileWindows
 
@@ -598,6 +605,133 @@ class LiveHarness(Harness):
                            capture_output=True, check=False)
         self.results["saved"] = self.check_database(SENTINEL)
 
+    def _signals(self) -> dict:
+        """Ctrl+C signals and keys, from the two programs' own logs."""
+        shell_log, host_log = load(self.shell_log), load(self.child_log)
+        shell_exit = next((r for r in reversed(shell_log) if r.get("kind") == "exit"), {})
+        at_host = [r for r in host_log if r.get("kind") == "ctrl_c_signal"]
+        return {
+            "signals_at_shell": max(
+                int(shell_exit.get("ctrl_c_signals") or 0),
+                sum(int(r.get("count") or 0) for r in shell_log
+                    if r.get("kind") == "ctrl_c_signal")),
+            "signals_at_host": len(at_host),
+            "host_did": [r.get("did") for r in at_host],
+            "keys_at_shell": sum(1 for r in shell_log if r.get("kind") == "key"
+                                 and r.get("key") == "ctrl+c"),
+            "keys_at_app": sum(1 for r in host_log if r.get("kind") == "key"
+                               and r.get("key") == "ctrl+c"
+                               and r.get("where") in ("ui", "returned")),
+            "between_in": next((r.get("between_in") for r in shell_log
+                                if r.get("kind") == "start"), None),
+        }
+
+    def _session_end(self) -> dict:
+        """How the session ended, from the shell's log."""
+        shell_exit = (self.shell("exit") or [{}])[-1]
+        after_child = (self.shell("after_child_exit") or [{}])[-1]
+        modes = self.results["console_modes"]
+        return {"shell_code": shell_exit.get("code"), "host_code": after_child.get("code"),
+                "shell_state_then": shell_exit.get("restored_from"),
+                "console_modes_after": shell_exit.get("modes"),
+                "console_modes_as_at_start":
+                    shell_exit.get("modes") == [modes["orig_in"], modes["orig_out"]]}
+
+    def scenario_sigint(self) -> None:
+        self._start()
+        request_no = len(self.provider("post")) + 1
+        self.results["send"] = self.send_prompt("long reply please")
+        self.wait(lambda: self.provider_first(request_no), 60, "the provider to start the reply")
+        time.sleep(self.args.visible_hold)
+        if self.args.hide_first:
+            self.results["hide"] = self.hide_app()
+            time.sleep(self.args.hidden_hold)
+        shell_pid = int(next(record.get("pid") for record in load(self.shell_log)
+                             if record.get("kind") == "start"))
+        host = psutil.Process(self.child_pid)
+        launcher = host.parent()
+        assert psutil.Process(shell_pid).name().lower().startswith("shell-rs")
+        words = self.words_sent(request_no)
+        streaming = self.provider_done(request_no) is None
+        self.shot("before-signal")
+        self.args.allow_exit = True
+        watch = {"host": host.pid, "shell": shell_pid}
+        if launcher is not None and launcher.pid != shell_pid:
+            watch["launcher"] = launcher.pid
+        # The application's own bound for a graceful exit is 120 s.
+        sent = hand_check.signal_and_watch(shell_pid, watch, self.args.signal_times, 300.0, 130.0)
+        time.sleep(0.5)
+        records = load(self.child_log)
+        first = next((r for r in records if r.get("kind") == "ctrl_c_signal"), None)
+        self.results["signal"] = {
+            "app_was": "hidden" if self.args.hide_first else "on screen",
+            "reply_was_streaming": streaming, "words_sent_at_the_end": words,
+            "of_words": self.args.tokens, **sent, **self._signals(), **self._session_end(),
+            "host_log_after_the_signal": [
+                str(r.get("kind")) for r in records
+                if first and r.get("t", 0) >= first.get("t", 0)
+                and r.get("kind") not in ("stats", "key")][:14],
+            "run_raised": next((r.get("error") for r in records
+                                if r.get("kind") == "run_raised"), None),
+        }
+        if (sent.get("gone_ms") or {}).get("host") is None:
+            # Not ours to leave behind: end the application this run started.
+            subprocess.run(["taskkill", "/F", "/T", "/PID", str(self.child_pid)],
+                           capture_output=True, check=False)
+        self.results["saved"] = self.check_database(SENTINEL)
+
+    def scenario_ctrlcflood(self) -> None:
+        self._start()
+        self.args.allow_exit = True
+
+        def ended() -> bool:
+            return bool(self.shell("exit")) or not self.proc.isalive()
+
+        written = {"toward_shell": 0, "toward_app": 0}
+        survived, ended_in = 0, None
+        try:
+            for number in range(1, self.args.flood_rounds + 1):
+                ended_in = f"round {number}, toward the shell"
+                before = len(self.shell("handoff_to_shell"))
+                self.type("\x02", pace=0)
+                for _ in range(40):
+                    self.type("\x03", pace=0)
+                    written["toward_shell"] += 1
+                    time.sleep(0.004)
+                self.wait(lambda: len(self.shell("handoff_to_shell")) > before or ended(),
+                          self.args.step_timeout, "the shell, or the end")
+                time.sleep(0.8)
+                if ended():
+                    break
+                ended_in = f"round {number}, toward the application"
+                before = len(self.shell("handoff_to_legacy"))
+                self.type("l", pace=0)
+                for _ in range(20):
+                    self.type("\x03", pace=0)
+                    written["toward_app"] += 1
+                    time.sleep(0.004)
+                self.wait(lambda: len(self.shell("handoff_to_legacy")) > before or ended(),
+                          self.args.step_timeout, "the application, or the end")
+                time.sleep(1.2)
+                if ended():
+                    break
+                survived, ended_in = number, None
+        except StepFailed as failure:
+            self.results["flood_stopped_by"] = str(failure)[:300]
+        time.sleep(1.0)
+        stats = self.child_stats()
+        self.results["flood"] = {
+            "rounds": self.args.flood_rounds, "rounds_survived": survived, "ended_in": ended_in,
+            "ctrl_c_written": written, **self._signals(),
+            "app_max_loop_gap_ms": stats.get("max_gap_ms"),
+        }
+        if ended():
+            self.results["flood"].update(self._session_end())
+            self.results["flood"]["host_left_running"] = psutil.pid_exists(self.child_pid or 0)
+            return
+        self.results["hide"] = self.hide_app()
+        self.quit_from_shell()
+
     def run(self) -> int:
         try:
             code = super().run()
@@ -615,6 +749,7 @@ def main() -> int:
     parser.add_argument("--label", required=True)
     parser.add_argument("--scenario", default="look",
                         choices=["look", "idle", "visible", "stream", "approval", "lateenter",
+                                 "sigint", "ctrlcflood",
                                  "shellloss"])
     parser.add_argument("--late", default=None, choices=["forward", "drop", "deliver"],
                         help="what the app does with keys it reads after the return key")
@@ -656,6 +791,9 @@ def main() -> int:
                         help="py-spy executable: also sample stacks while the reply streams")
     parser.add_argument("--py-spy-mode", default="idle", choices=["idle", "gil"])
     parser.add_argument("--env", action="append")
+    parser.add_argument("--signal-times", type=int, default=1,
+                        help="sigint: 2 sends a second signal 300 ms after the first")
+    parser.add_argument("--flood-rounds", type=int, default=5)
     parser.add_argument("--no-root-wrapper", action="store_true",
                         help="shellloss: start the shell as the pseudo-terminal's first process")
     parser.add_argument("--settle", type=float, default=6.0)
@@ -672,6 +810,11 @@ def main() -> int:
     # shellloss: a waiting process in front of the shell, so that ending the
     # shell does not close the console (--no-root-wrapper shows what that does).
     args.root_wrapper = args.scenario == "shellloss" and not args.no_root_wrapper
+    if args.scenario in ("sigint", "ctrlcflood"):
+        # A waiting process in front that lets Ctrl+C signals through, as a
+        # window started by hand does; and the logs of every key.
+        args.root_wrapper = "ctrl-c"
+        args.env = [*(args.env or []), "HANDOFF_KEYLOG=1"]
     if args.scenario == "shellloss" and not any(
             item.startswith("HANDOFF_SHELL_LOSS_EXIT_S=") for item in args.env or []):
         # ADR-385 rule 2: the host's bound is the shutdown bound the

@@ -36,8 +36,12 @@ ms (hidden) or 29 to 77 ms (on screen) after it notices, before its
 shutdown ([ending either process](#ending-either-process)). A Ctrl+C typed in
 the few milliseconds between the two programs on the way to the shell ended
 both. With processed input kept off between them it arrives as a key, 800 of
-800 ([Ctrl+C at a switch](#ctrlc-at-a-switch)). Both were built and run under
-the pseudo-terminal on 2026-12-12. Steps for checking the handoff
+800 ([Ctrl+C at a switch](#ctrlc-at-a-switch)). A Ctrl+C that reaches the host
+as a signal all the same is answered by the application's own rule, the
+owner's decision: sent on purpose while a reply streamed, the full
+application was gone 482 to 584 ms later and the terminal was back
+([a Ctrl+C signal](#a-ctrlc-signal-the-applications-own-rule)). All three
+were built and run under the pseudo-terminal on 2026-12-12. Steps for checking the handoff
 by hand in a real terminal window are in [HAND_CHECKS.md](HAND_CHECKS.md);
 they have not been run.
 
@@ -1040,19 +1044,23 @@ a run (`results/hand-pty-sig*-ctrlc-*.json` before the fix,
   suspends, so the host needed no change: from the shell's first take of the
   terminal to its exit the console is never in a mode in which Ctrl+C is a
   signal. The shell sets the start modes once, at its exit.
-- **Both programs survive a signal that arrives all the same.** The shell
-  installs a console control handler that counts a Ctrl+C and swallows it.
-  The host sets a `SIGINT` handler that counts and ignores it, from `run()`
-  on. Each logs a `ctrl_c_signal` record, and `hand_check.py` prints it as
-  trouble.
+- **A signal that arrives all the same is the host's to answer.** The shell
+  installs a console control handler that counts a Ctrl+C and leaves it to
+  the host. The host keeps the application's own rule
+  ([next section](#a-ctrlc-signal-the-applications-own-rule)). The runs in
+  the table above were made while the host still counted the signal and
+  ignored it (`HANDOFF_SIGINT=ignore` now). Each side logs a
+  `ctrl_c_signal` record, and `hand_check.py` prints one that was not sent
+  on purpose as trouble.
 - **Handlers, not the inherited ignore flag.** Windows can mark a process so
   that it and every program it starts ignore Ctrl+C. That would reach the
   tools and servers the host starts, and it would leave no way out during
   boot. It is also what hid this fault from every earlier run here (below).
 - **Before the host's first report a Ctrl+C ends the session.** Nothing is
   on screen then and no key is read, so the console is still in its start
-  mode and the signal is the only way out. The shell ends the host, puts the
-  terminal back and exits with code 130.
+  mode and the signal is the only way out. The shell waits for the host to
+  leave by its own rule, puts the terminal back and exits with code 130. In
+  the four runs in the table it still ended the host with a kill.
 - **`HANDOFF_PROCESSED_BETWEEN=1`** makes the shell put the start mode back
   between the programs, as before. It is the control in the table.
 
@@ -1064,8 +1072,8 @@ a run (`results/hand-pty-sig*-ctrlc-*.json` before the fix,
   host's report took 1 to 4 ms to reach the shell (`channel_ms`). With
   processed input kept off, no Ctrl+C became a signal in 40 flooded
   switches, and none was lost.
-- **Handlers alone keep both programs alive and lose the key.** In the
-  control, 7 of 200 Ctrl+C in each run arrived as a signal at the shell, the
+- **Handlers alone, with the host ignoring the signal as it then did, keep
+  both programs alive and lose the key.** In the control, 7 of 200 Ctrl+C in each run arrived as a signal at the shell, the
   host and the waiting wrapper, two of them within one switch more than
   once. Nothing ended, and those 7 reached neither program as a key.
 - **Every run in this README before 2026-12-12 had Ctrl+C ignored, and none
@@ -1093,20 +1101,9 @@ a run (`results/hand-pty-sig*-ctrlc-*.json` before the fix,
 
 - A pseudo-terminal, Windows, the minimal Textual child. A keyboard in a
   window is for [HAND_CHECKS.md](HAND_CHECKS.md), step 2.6.
-- **The application has its own `SIGINT` rule, and the spike's host
-  replaces it.** The application answers the first `SIGINT` with a graceful
-  exit and a second with an immediate hard exit (`Utils/app_shutdown.py`).
-  The spike's handler is set later, in `run()`, so in `child_full.py` it
-  wins and a signal is counted and ignored. Which the product does under
-  the shell is open in ADR-385. The full application was not run with a
-  Ctrl+C at a switch.
-- **At boot the spike's shell ends the host with a kill, without warning.**
-  That is harmless for the minimal child. The application can be writing
-  while it starts (the first frame came 28 to 45 s after launch in the
-  full-application runs), and it allows its own exit 120 s so that a write
-  is not cut off. A product shell has to wait for the host's own bounded
-  exit there. The application's `SIGINT` rule starts that exit by itself
-  when the signal reaches it, as it does at boot. Not built and not run.
+- What the host does with a Ctrl+C signal, and what the shell does with
+  one before the first screen, changed after these runs: see
+  [the next section](#a-ctrlc-signal-the-applications-own-rule).
 - Ctrl+Break and closing the window are left to Windows and were not run.
 - While the session runs, a program the host starts on the same console also
   gets no Ctrl+C signal, because the console's mode is shared. Whether any
@@ -1115,6 +1112,138 @@ a run (`results/hand-pty-sig*-ctrlc-*.json` before the fix,
   between the programs and has no handler.
 - Linux has its own form of the question (the terminal's `ISIG` flag). It is
   part of the Linux check.
+
+## A Ctrl+C signal: the application's own rule
+
+With processed input kept off, a typed Ctrl+C is a key. A Ctrl+C that
+reaches the host as a signal all the same was sent by another program, or
+typed before the first screen. The spike's host first counted such a signal
+and ignored it, in place of the application's own rule. On 2026-12-12 the
+owner decided that under the shell the host keeps the application's rule:
+the first signal starts the application's ordinary exit, bounded by its own
+120 s, and a second signal ends the process at once (`Utils/app_shutdown.py`,
+TASK-19561). The shell ends when the host does. Built and run the same day,
+under the pseudo-terminal.
+
+### Times per action
+
+From the first signal, timed by the helper that sent it
+(`results/hand-pty-sg*-signal-*.json`, `results/live-sigint-*.json`).
+
+| Action | Host gone | Shell gone, terminal back |
+| --- | --- | --- |
+| One signal, minimal child hidden (4 runs) | 50 to 99 ms | 74 to 122 ms |
+| One signal, minimal child on screen (4 runs) | 96 to 274 ms | 120 to 300 ms |
+| Second signal 300 ms after the first, into a shutdown made to take 3 s (4 runs) | 307 to 322 ms | 316 to 344 ms |
+| Full application, one signal while a reply streamed, hidden (2 runs) | 482 to 548 ms | 497 to 558 ms |
+| The same with the application on screen (2 runs) | 498 to 584 ms | 511 to 616 ms |
+| Ctrl+C typed before the first screen: until the host had left by itself (3 runs) | 10 to 21 ms | shell exit code 130 |
+
+Ctrl+C written every 4 ms across a switch, five rounds a run, each round one
+switch to the shell (40 written) and one back (20 written):
+
+| Run | Rounds survived | Read as keys | Arrived as signals |
+| --- | --- | --- | --- |
+| Full application (2 runs, `live-ctrlcflood-1`, `-2`) | 5 of 5 in both | 400 of 400 by the shell, 200 of 200 by the application | 0 |
+| Full application, start mode put back between the programs (control, 2 runs) | 0: the session ended in the first switch to the shell, both runs | 39 and 4 of the 40 written before the end | 1 in one run (ordinary exit, code 0); 2 in the other (ended at once, code 130) |
+| Minimal child (2 runs, `hand-pty-sg2-ctrlc-*`, `-sg3-`) | 5 of 5 in both | 400 of 400 by the shell, 200 of 200 by Textual | 0 |
+| Minimal child, the same control (2 runs, `hand-pty-sgb*-ctrlc-behind-ctrlb`) | 0: ended in the first switch, both runs | 14 and 0 of those written before the end | 1 at the host in one run (ordinary exit); 2 in the other (ended at once) |
+
+### How it is built
+
+- **The host keeps a handler the application has installed.** The mixin
+  reads the `SIGINT` handler in place when `run()` starts. If the
+  application set one, as `child_full.py`'s does through the application's
+  own entry point, the mixin counts the signal and passes it on. A minimal
+  child has none, so a stand-in with the same rule is used: the first signal
+  asks Textual to exit, a second ends the process with code 130.
+  `HANDOFF_SIGINT=ignore` gives the earlier form.
+- **The shell leaves the signal to the host.** It counts it, does nothing,
+  and ends when the host has, by rule 2. If a signal had arrived it says so:
+  `shell-rs: the host ended on its own (exit code 0); a Ctrl+C signal had
+  arrived. The terminal was put back.` The application's ordinary exit
+  returns code 0.
+- **Before the first screen the shell waits for the host's own exit.** It
+  used to end the host with a kill, which would cut off an application that
+  is writing while it starts. It now waits for the host to leave by its own
+  rule and ends it only after a bound (`HANDOFF_BOOT_EXIT_WAIT_S`, 5 s
+  here; a product shell waits as long as the application's bound allows).
+- **`hand_check.py signal <name>`** sends the signal: a helper process
+  joins the run's console, tells Windows to send Ctrl+C to every program on
+  it, and ignores the signal itself. No key is typed.
+- **The runs let the signal arrive.** The tool that starts the harness
+  tells every program to ignore Ctrl+C. `hand_check.py run` undoes that,
+  and the full-application runs put a waiting process in front of the shell
+  that does the same, so a signal would have shown.
+
+### What the runs show
+
+- **A signal sent on purpose ends the session cleanly,** 12 of 12 runs
+  with the minimal child and 4 of 4 with the full application: console
+  modes as before the run, no alternate screen, mouse reports or bracketed
+  paste left on, nothing left running.
+- **The full application answered with its own handler,** hidden and on
+  screen. The words that had arrived were in the database afterwards (279
+  and 287 characters of the interrupted reply hidden, 115 and 131 on
+  screen). Its exit code was 0, and the shell's with it.
+- **A second signal ends the host at once, and the shell repairs the
+  terminal.** With the first exit held for 3 s, the host was gone
+  7 to 22 ms after the second signal with exit code 130, Textual
+  still on screen, and the shell put the terminal back (4 of
+  4). This is the application's rule for a shutdown that looks
+  stuck; it does cut a write off. Not run with the full application.
+- **A typed Ctrl+C never became a signal,** so the rule was never reached
+  by a key: 1,200 Ctrl+C in 40 flooded switches, minimal
+  child and full application, all read as keys by the program they were
+  meant for.
+- **The control shows what the rule costs if a key does become a signal.**
+  With the console's start mode put back between the programs, a Ctrl+C
+  typed at a switch to the shell arrived as a signal in the first round in
+  4 of 4 runs, and the session ended, cleanly and with the terminal
+  put back. In two of those four a second signal followed within the same
+  switch and ended the host at once, which is the rule's hard exit. With
+  the host ignoring the signal the same control lost 7 keys of 200 and
+  nothing ended. So the decision trades a lost key for an ended session,
+  and at worst a hard exit, in a case that the mode fix has removed in
+  every run here. Step 2.6 of [HAND_CHECKS.md](HAND_CHECKS.md) is the
+  check that a real window agrees.
+- **With `HANDOFF_SIGINT=ignore` both programs live through the signal**
+  (2 of 2, `hand-pty-sgign-*`).
+- **Before the first screen the host leaves by itself.** A Python that is
+  still starting has no handler yet, and Windows ends it (exit code
+  `0xC000013A`); the shell saw it gone 10 to 21 ms later and did not
+  have to end it (3 of 3). The application installs its handlers after its
+  imports and before it builds the app, where pending database migrations
+  run: from there a signal unwinds it through its own cleanup, and the
+  shell no longer cuts that off. Before that point it does what it does
+  today without the shell.
+- **Nothing earlier changed.** On this build the 13 kill cases were clean
+  again, and 40 late-key cycles and 20 handoff cycles gave the same results as before:
+  420 late keys complete and in order at the shell, a switch to Textual at
+  19.7 ms and to the shell at 123.5 ms at the median with no key lost (24.0
+  and 115.5 ms with the stand-in), every exit with code 0 and the console
+  modes restored (`hand-pty-sg4-kill-*`, `sg-late-rs-1`, `sg-main-rs-1`,
+  `sg-rs-quitleg`, `sg-main-stub-1`).
+
+### Limits
+
+- A pseudo-terminal, Windows. In a window:
+  [HAND_CHECKS.md](HAND_CHECKS.md), part 7.
+- The full application was run with one signal, not two, and not with a
+  signal before its first screen: its start takes 28 to 45 s here, and what
+  it is doing at each moment of that was not looked at.
+- On its way out from the hidden state Textual resumes its driver before it
+  stops it. Whether its screen shows for a moment before the shell puts the
+  terminal back was not looked at; no screen was seen.
+- A program the host starts on the same console can change the console's
+  input mode. If it turns processed input on while the shell holds the
+  terminal, a typed Ctrl+C is a signal again and ends the session by this
+  rule. That is what happens today with Textual alone. Whether any tool or
+  server the application starts does so was not looked at.
+- Ctrl+Break and a closed window are left to Windows, as before.
+- The Python stand-in shell is unchanged.
+- Linux has its own form of all this (`SIGINT`, the terminal's `ISIG`
+  flag). It is part of the Linux check.
 
 ## Not tested
 
@@ -1149,8 +1278,9 @@ a run (`results/hand-pty-sig*-ctrlc-*.json` before the fix,
 - Ending either process in a real window; a closed window, a logoff and
   Ctrl+Break; ending the Python stand-in shell
   ([above](#ending-either-process)).
-- Ctrl+C at a switch from a keyboard, and in the full application
-  ([above](#ctrlc-at-a-switch)).
+- Ctrl+C at a switch from a keyboard ([above](#ctrlc-at-a-switch)); a
+  second Ctrl+C signal, and one before the first screen, in the full
+  application ([above](#a-ctrlc-signal-the-applications-own-rule)).
 
 ## Files
 
@@ -1172,12 +1302,12 @@ a run (`results/hand-pty-sig*-ctrlc-*.json` before the fix,
 | `profile_window.py` | CPU per thread for a stretch of a run, and py-spy for the stacks. Used by `live_turn.py` and `floor_turn.py`. |
 | `stack_summary.py` | Turns a profiled run into CPU-seconds per kind of work. Wrote `results/profile-*.json`. |
 | `stub_provider.py` | Loopback stand-in for a llama.cpp server: a paced streamed reply, or one tool call. Logs every request. `--chunked` streams with chunked transfer encoding; the runs before the trace did not use it. |
-| `live_turn.py` | Drives `child_full.py` through a streamed turn, an approval, a late Enter or the loss of the shell, on top of `harness_conpty.py`. |
+| `live_turn.py` | Drives `child_full.py` through a streamed turn, an approval, a late Enter, the loss of the shell, a Ctrl+C signal or Ctrl+C floods at switches, on top of `harness_conpty.py`. |
 | `collect_live.py` | Copies a live run's summary into `results/` without local paths. |
 | `harness_conpty.py` | Drives everything under a Windows pseudo-terminal and measures. |
 | `HAND_CHECKS.md` | Steps for checking the handoff by hand in a real terminal window. Not run yet. |
-| `hand_check.py` | Helper for those steps. Starts a run with the key logs on, prints which program read each key, ends one process at once or timed into a switch, and prints the console modes. Standard library only. |
-| `hand_check_pty.py` | Tries `hand_check.py`, the kill cases, and Ctrl+C at a switch and at boot, under the pseudo-terminal. Wrote `results/hand-pty-*.json`. |
+| `hand_check.py` | Helper for those steps. Starts a run with the key logs on, prints which program read each key, ends one process at once or timed into a switch, sends the run's window a Ctrl+C signal, and prints the console modes. Standard library only. |
+| `hand_check_pty.py` | Tries `hand_check.py`, the kill cases, Ctrl+C at a switch and at boot, and a Ctrl+C sent as a signal, under the pseudo-terminal. Wrote `results/hand-pty-*.json`. |
 | `summarize.py` | Prints one result file compactly. |
 | `results/*.json` | One summary per run; the full-application runs are `live-*.json`. Local paths are replaced. Raw per-run logs and screens were not kept. |
 
@@ -1243,6 +1373,10 @@ C:\path\to\hvenv\Scripts\python.exe qa\ratatui-terminal-handoff-2026-12-11\live_
   `--hide-first` for a hidden application. A waiting process is put in front
   of the shell, as a terminal's own shell is in a window; with
   `--no-root-wrapper` ending the shell closes the console.
+- A Ctrl+C sent as a signal in the middle of a reply: `--scenario sigint`
+  (`--hide-first` for a hidden application). Ctrl+C written across
+  switches: `--scenario ctrlcflood`, and with `--env
+  HANDOFF_PROCESSED_BETWEEN=1` the control in which a signal does arrive.
 - Add `--env HANDOFF_PAUSE_POLL=1` to pause the Console poll while the app is
   hidden, and `--no-return` to quit from the shell without showing the app
   again.
@@ -1272,7 +1406,9 @@ The kill cases and Ctrl+C at a switch, under the pseudo-terminal (case names
 are in `hand_check_pty.py`; add `--env HAND_CHECK_KEEP_CTRL_C_IGNORED=1` for
 the runs with the signal ignored, `--env HANDOFF_PROCESSED_BETWEEN=1` for the
 Ctrl+C control, `--env HANDOFF_LIFETIME=0` for the host that does not end with
-the shell, and `--flood-key x` to flood with another key):
+the shell, `--env HANDOFF_SIGINT=ignore` for the host that ignores a Ctrl+C
+signal, and `--flood-key x` to flood with another key; the `signal-*` cases
+send the signal with `hand_check.py signal`):
 
 ```powershell
 C:\path\to\hvenv\Scripts\python.exe qa\ratatui-terminal-handoff-2026-12-11\hand_check_pty.py --python .venv\Scripts\python.exe --shell-exe qa\ratatui-terminal-handoff-2026-12-11\shell-rs\target\release\shell-rs.exe --runs C:\path\to\runs --out C:\path\to\summaries --prefix 1 kill-host-textual-shown ctrlc-behind-ctrlb

@@ -1,0 +1,88 @@
+{
+  "label": "ctrlcflood-2",
+  "scenario": "ctrlcflood",
+  "guard": "both",
+  "quit_mode": "resume",
+  "child": "full-app",
+  "late": "forward",
+  "provider_chunked": false,
+  "provider_nodelay": false,
+  "boot_to_shell_ms": 27193.9,
+  "hello": {
+    "boot_ms": 25376.0113,
+    "guard": "both",
+    "quit_mode": "resume",
+    "textual": "8.2.8",
+    "driver": "WindowsResizeDriver/WindowsDriver",
+    "app": "HandoffTldwCli",
+    "pid": 42748
+  },
+  "shell": "ratatui",
+  "console_modes": {
+    "orig_in": 503,
+    "orig_out": 7,
+    "between_in": 502,
+    "raw_in": 152,
+    "raw_out": 7
+  },
+  "machine_cpu_percent_at_boot": 40.0,
+  "first_show": {
+    "internal_ms": 71.3245,
+    "resume_ms": 71.02,
+    "observed_ms": 62.9,
+    "size": [
+      120,
+      40
+    ]
+  },
+  "warmup_send": {
+    "enter_to_request_ms": 2416.0,
+    "stream": true,
+    "tools": [],
+    "messages": 2
+  },
+  "warmup_done_to_last_line_ms": 1256.2,
+  "flood": {
+    "rounds": 5,
+    "rounds_survived": 5,
+    "ended_in": null,
+    "ctrl_c_written": {
+      "toward_shell": 200,
+      "toward_app": 100
+    },
+    "signals_at_shell": 0,
+    "signals_at_host": 0,
+    "host_did": [],
+    "keys_at_shell": 200,
+    "keys_at_app": 100,
+    "between_in": 502,
+    "app_max_loop_gap_ms": 1188.0
+  },
+  "hide": {
+    "internal_ms": 203.9585,
+    "suspend_ms": 183.3506,
+    "observed_ms": 206.297
+  },
+  "exit": {
+    "shell_alive_after": true,
+    "shell_exit_status": null,
+    "shell_code_logged": 0,
+    "child_code": 0,
+    "modes_after_child_exit": [
+      152,
+      7
+    ],
+    "final_modes": [
+      503,
+      7
+    ],
+    "final_modes_equal_original": true,
+    "child_exit_logged": true,
+    "child_process_left_running": false
+  },
+  "bytes_out": 369924,
+  "pyte_feed_errors": 0,
+  "shell_ticks_stopped_records": 1,
+  "shell_max_tick_gap_ms": 2024.4797,
+  "date": "2026-12-12"
+}

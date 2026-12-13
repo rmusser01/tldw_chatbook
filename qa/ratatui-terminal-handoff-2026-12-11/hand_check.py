@@ -4,6 +4,7 @@
     python hand_check.py follow <name>   in a second window: print, live, what each side reads
     python hand_check.py summary <name>  the same after the run
     python hand_check.py kill <name> --target host|shell|launcher --when now|to-shell|to-textual
+    python hand_check.py signal <name>   send the run's window a Ctrl+C SIGNAL (not a key)
     python hand_check.py modes           the console modes of this window
 
 Logs go to hand-runs/<name>/ beside this file (git ignores them). Standard
@@ -20,6 +21,11 @@ that a run under a test harness behaves like a window started by hand
 ``kill`` ends one process of a run, either at once or timed to land in the
 middle of a switch (a hand cannot hit a tenth of a second). It ends only a
 process that the run's own logs name and that was started with the run.
+
+``signal`` sends a Ctrl+C signal to every program in the run's window, as a
+program that wants to stop them would. No key is typed. The host answers it
+with the application's own rule (a graceful exit; a second signal ends it at
+once) and the shell ends when the host does.
 """
 
 from __future__ import annotations
@@ -154,6 +160,71 @@ def terminate(pid: int) -> bool:
         KERNEL32.CloseHandle(wintypes.HANDLE(handle))
 
 
+# Runs in a process of its own: it leaves its console for the run's, sends
+# Ctrl+C to every program there, and ignores the signal itself. It prints when
+# it sent each one, on a clock that all processes share (perf_counter is
+# system-wide on Windows).
+SIGNAL_HELPER = r"""
+import ctypes, json, sys, time
+kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+pid, times, gap_s = int(sys.argv[1]), int(sys.argv[2]), float(sys.argv[3]) / 1000.0
+kernel32.FreeConsole()
+if not kernel32.AttachConsole(pid):
+    print(json.dumps({"error": "AttachConsole failed: %d" % ctypes.get_last_error()}))
+    raise SystemExit(2)
+kernel32.SetConsoleCtrlHandler(None, True)
+sent, ok = [], []
+for number in range(times):
+    if number:
+        time.sleep(gap_s)
+    ok.append(bool(kernel32.GenerateConsoleCtrlEvent(0, 0)))
+    sent.append(time.perf_counter_ns())
+# Report first: if the run's console closes while this process is still on it,
+# Windows ends this process too.
+print(json.dumps({"sent": sent, "ok": ok}), flush=True)
+time.sleep(0.1)  # Windows delivers on threads of its own: stay until it has
+kernel32.FreeConsole()
+"""
+
+
+def start_ctrl_c_signal(console_pid: int, times: int = 1,
+                        gap_ms: float = 0.0) -> subprocess.Popen:
+    """Send Ctrl+C, as a signal, to every program on that process's console."""
+    return subprocess.Popen(
+        [sys.executable, "-I", "-c", SIGNAL_HELPER, str(console_pid), str(times), str(gap_ms)],
+        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+        creationflags=0x08000000)  # no window of its own
+
+
+def signal_and_watch(console_pid: int, watch: dict[str, int], times: int, gap_ms: float,
+                     wait_s: float) -> dict:
+    """Send the signal and time, from the first one, how long each process lived on."""
+    handles = {role: watch_handle(pid) for role, pid in watch.items()}
+    helper = start_ctrl_c_signal(console_pid, times, gap_ms)
+    ended_ns: dict[str, int] = {}
+    deadline = time.perf_counter() + wait_s
+    while time.perf_counter() < deadline and len(ended_ns) < len(handles):
+        for role, handle in handles.items():
+            if role not in ended_ns and ended_within(handle, 0):
+                ended_ns[role] = time.perf_counter_ns()
+        time.sleep(0.0005)
+    for handle in handles.values():
+        if handle is not None:
+            KERNEL32.CloseHandle(wintypes.HANDLE(handle))
+    said = helper.communicate(timeout=15)[0].strip().splitlines()
+    try:
+        report = json.loads(said[-1])
+    except (IndexError, ValueError):
+        report = {"error": " ".join(said)[:300] or "the helper said nothing"}
+    if report.get("error") or not report.get("sent"):
+        return {"error": report.get("error") or "nothing was sent"}
+    first = report["sent"][0]
+    return {"sent": len(report["sent"]), "delivered": all(report["ok"]),
+            "gap_ms": gap_ms if len(report["sent"]) > 1 else None,
+            "gone_ms": {role: (round((ended_ns[role] - first) / 1e6, 1)
+                               if role in ended_ns else None) for role in watch}}
+
+
 # -- logs ---------------------------------------------------------------------
 
 class Tail:
@@ -233,6 +304,7 @@ class Story:
         self.host_code: object = None
         self.restored_from: object = None
         self.killed: dict | None = None
+        self.signalled: dict | None = None
 
     def line(self, record: dict, who: str, text: str) -> None:
         stamp = record.get("t", 0)
@@ -257,6 +329,15 @@ class Story:
                       f"({record.get('when')}; {record.get('detail')})")
             for role, gone_ms in (record.get("others_gone_ms") or {}).items():
                 self.line(record, "KILL", f"   {role} gone {gone_ms:.0f} ms later"
+                          if gone_ms is not None else f"   {role} STILL RUNNING")
+        elif kind == "signal_sending":
+            self.signalled = record  # the signals that follow were sent on purpose
+            self.line(record, "SIGNAL", f"sending Ctrl+C as a signal, {record.get('times')} "
+                      "time(s)")
+        elif kind == "signalled":
+            self.signalled = record
+            for role, gone_ms in (record.get("gone_ms") or {}).items():
+                self.line(record, "SIGNAL", f"   {role} gone {gone_ms:.0f} ms after the first"
                           if gone_ms is not None else f"   {role} STILL RUNNING")
 
     # -- the shell's log
@@ -297,8 +378,12 @@ class Story:
                 self.line(record, "shell", "left its own screen (exit)")
         elif kind == "ctrl_c_signal":
             self.signals["shell"] += int(record.get("count") or 1)
-            self._trouble(record, "shell", f"Ctrl+C arrived as a SIGNAL, not a key "
-                          f"({record.get('count')}, shell state {record.get('state')}); ignored")
+            text = (f"Ctrl+C arrived as a SIGNAL, not a key ({record.get('count')}, shell state "
+                    f"{record.get('state')}); left to the host")
+            if self.signalled:
+                self.line(record, "shell", text)
+            else:
+                self._trouble(record, "shell", text)
         elif kind == "ended_at_boot":
             self.ended_at_boot = str(record.get("why") or "")
             self.line(record, "shell", f"ended the session before the host's first report "
@@ -406,7 +491,11 @@ class Story:
                           "shell's end and was ended from a thread")
         elif kind == "ctrl_c_signal":
             self.signals["host"] += 1
-            self._trouble(record, "host", "Ctrl+C arrived as a SIGNAL, not a key; ignored")
+            text = f"Ctrl+C arrived as a SIGNAL, not a key; {record.get('did') or 'ignored'}"
+            if self.signalled:
+                self.line(record, "host", text)
+            else:
+                self._trouble(record, "host", text)
         elif kind in ("terminal_restore_failed", "shell_watch_failed"):
             self._trouble(record, "host", f"{kind.replace('_', ' ')}: "
                           f"{record.get('error') or record.get('state')}")
@@ -512,8 +601,9 @@ class Story:
                          f"after {mode_text(after)}: {same}")
             signals = self.wrapper_end.get("ctrl_c_signals", 0)
             if signals:
-                lines.append(f"  Ctrl+C arrived as a signal {signals} time(s) at this helper: the "
-                             "console was in its start mode when it was typed")
+                lines.append(f"  Ctrl+C arrived as a signal {signals} time(s) at this helper: "
+                             + ("sent on purpose" if self.signalled else
+                                "the console was in its start mode when it was typed"))
             left = self.wrapper_end.get("left_running") or []
             lines.append("  still running after the shell ended: "
                          + (", ".join(left) if left else "nothing"))
@@ -530,6 +620,12 @@ class Story:
                             if stopped else "DID NOT LOG ITS STOP"))
         elif self.killed and self.killed.get("target") == "shell":
             lines.append("  the shell was lost:     THE HOST DID NOT NOTICE")
+        if self.signalled:
+            gone = self.signalled.get("gone_ms") or {}
+            lines.append("  a Ctrl+C signal was sent on purpose "
+                         f"({self.signalled.get('sent') or self.signalled.get('times')}): "
+                         + ", ".join(f"{role} gone {ms:.0f} ms later" if ms is not None
+                                     else f"{role} STILL RUNNING" for role, ms in gone.items()))
         if self.ended_at_boot.startswith("ctrl_c"):
             lines.append("  Ctrl+C before the first screen ended the run, as it should; the "
                          "shell put the terminal back")
@@ -753,6 +849,28 @@ def cmd_kill(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_signal(args: argparse.Namespace) -> int:
+    run = run_dir(args.name)
+    tree = run_tree(run)
+    if "shell" not in tree:
+        print(f"no running shell found for run {args.name}: {tree or 'the run is not up'}")
+        return 2
+    print(f"run {args.name}: " + ", ".join(f"{role} pid {number}" for role, number in tree.items()))
+    note(run, kind="signal_sending", times=args.times)
+    result = signal_and_watch(tree["shell"], tree, args.times, args.gap_ms, args.wait_s)
+    if result.get("error"):
+        print(f"could not send the signal: {result['error']}")
+        return 1
+    note(run, kind="signalled", **result)
+    print(f"sent Ctrl+C as a signal to the run's window, {result['sent']} time(s)")
+    for role, gone_ms in result["gone_ms"].items():
+        print(f"  {role} pid {tree[role]}: "
+              + (f"gone {gone_ms:.0f} ms after the first signal" if gone_ms is not None
+                 else f"STILL RUNNING {args.wait_s:g} s later"))
+    print("Now look at the first window: the prompt must be back and the terminal usable.")
+    return 0
+
+
 def main() -> int:
     if sys.platform != "win32":
         print("hand_check.py is for Windows: it reads the Windows console.")
@@ -781,6 +899,13 @@ def main() -> int:
     kill.add_argument("--delay-ms", type=float, default=None,
                       help="how far into the switch (default 40 toward the shell, 2 toward Textual)")
     kill.set_defaults(call=cmd_kill)
+    sig = commands.add_parser("signal", help="send the run's window a Ctrl+C signal")
+    sig.add_argument("name")
+    sig.add_argument("--times", type=int, default=1, help="2 = a second signal after --gap-ms")
+    sig.add_argument("--gap-ms", type=float, default=300.0)
+    sig.add_argument("--wait-s", type=float, default=8.0,
+                     help="how long to wait for the run's programs to end")
+    sig.set_defaults(call=cmd_signal)
     modes = commands.add_parser("modes", help="the console modes of this window")
     modes.set_defaults(call=cmd_modes)
     args = parser.parse_args()

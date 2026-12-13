@@ -26,6 +26,14 @@ Environment:
     HANDOFF_TERMINAL_FIRST  0 = put the terminal back only after Textual has stopped
                    (control run). Without it the terminal goes back first, and
                    the shutdown, which may be slow, comes after
+    HANDOFF_SIGINT  app | ignore   (a Ctrl+C that arrives as a signal: "app" keeps
+                   the application's own rule, a bounded graceful exit on the
+                   first signal and an immediate exit on the second; where the
+                   app has no handler of its own, as the minimal children have
+                   none, a stand-in for that rule is used. "ignore" counts the
+                   signal and does nothing, as this spike first did: control run)
+    HANDOFF_TEST_SLOW_SIGNAL_EXIT_S  test only: block the UI thread this long before
+                   the exit a first signal asked for, as a slow shutdown would
     HANDOFF_TEST_STALL_S  test only: block the UI thread this long once the shell is
                    gone, before anything else, to try that bound
     HANDOFF_TEST_SLOW_EXIT_S  test only: block the UI thread this long after the
@@ -73,6 +81,11 @@ VK_SPACE = 0x20
 # How long the hidden report waits for the keys Textual had already read.
 LATE_READ_TIMEOUT_S = 2.0
 LIFETIME = os.environ.get("HANDOFF_LIFETIME", "1") == "1"
+# A Ctrl+C that arrives as a signal (owner's decision, 2026-12-12): the host
+# keeps the application's own rule. See Utils/app_shutdown.py (TASK-19561).
+SIGINT_RULE = os.environ.get("HANDOFF_SIGINT", "app")
+EXIT_SIGINT = 130  # the application's exit code for SIGINT
+TEST_SLOW_SIGNAL_EXIT_S = float(os.environ.get("HANDOFF_TEST_SLOW_SIGNAL_EXIT_S", "0") or 0)
 SHELL_PID = int(os.environ.get("HANDOFF_SHELL_PID") or 0)
 SHELL_LOSS_EXIT_S = float(os.environ.get("HANDOFF_SHELL_LOSS_EXIT_S") or 5.0)
 TERMINAL_FIRST = os.environ.get("HANDOFF_TERMINAL_FIRST", "1") == "1"
@@ -275,6 +288,7 @@ class HandoffMixin:
         self._quit_asked = False
         self._loop: asyncio.AbstractEventLoop | None = None
         self._ctrl_c_signals = 0
+        self._app_sigint = None  # the application's own SIGINT handler, if it has one
 
     # -- driver: count (and, by guard, drop) writes made while suspended
     def get_driver_class(self):  # type: ignore[no-untyped-def]
@@ -334,14 +348,20 @@ class HandoffMixin:
 
     # -- lifetimes (ADR-385 rule 2): the shell is the parent
     def run(self, *args: object, **kwargs: object):  # type: ignore[no-untyped-def]
-        """Textual's run, with a Ctrl+C signal ignored and the terminal put back
-        afterwards if the shell is gone."""
+        """Textual's run, with a Ctrl+C signal counted on its way to the
+        application's rule, and the terminal put back afterwards if the shell
+        is gone."""
         previous = None
         if threading.current_thread() is threading.main_thread():
             # Between the two programs nobody reads keys. If the console is in
             # its start mode there, Windows sends a Ctrl+C to every program on
-            # it as a signal, and Python would end this one. The shell keeps
-            # that mode off; this is for a signal that arrives all the same.
+            # it as a signal. The shell keeps that mode off, so a typed Ctrl+C
+            # is a key. A signal that arrives all the same was sent on purpose,
+            # and the application's own rule answers it: a bounded graceful
+            # exit, and an immediate one on a second signal.
+            current = signal.getsignal(signal.SIGINT)
+            if callable(current) and current is not signal.default_int_handler:
+                self._app_sigint = current
             previous = signal.signal(signal.SIGINT, self._on_ctrl_c_signal)
         try:
             return super().run(*args, **kwargs)  # type: ignore[misc]
@@ -351,12 +371,41 @@ class HandoffMixin:
         finally:
             log(kind="run_returned", shell_gone=bool(self._shell_gone))
             if previous is not None:
-                signal.signal(signal.SIGINT, signal.SIG_IGN)
+                # The application's handler again for the rest of its own
+                # shutdown; a child without one has nothing left to interrupt.
+                signal.signal(signal.SIGINT, self._app_sigint or signal.SIG_IGN)
             self._after_run()
 
     def _on_ctrl_c_signal(self, signum: int, frame: object) -> None:
         self._ctrl_c_signals += 1
-        log(kind="ctrl_c_signal", suspended=self._handoff_suspended, total=self._ctrl_c_signals)
+        total = self._ctrl_c_signals
+
+        def note(did: str) -> None:
+            log(kind="ctrl_c_signal", suspended=self._handoff_suspended, total=total, did=did)
+
+        if SIGINT_RULE == "ignore":
+            note("ignored")
+            return
+        if self._app_sigint is not None:
+            note("the application's own rule")
+            self._app_sigint(signum, frame)  # may raise SystemExit or end the process
+            return
+        # A stand-in for the application's rule, for a child that has none.
+        if total > 1:
+            note("ended at once (second signal)")
+            os._exit(EXIT_SIGINT)
+        loop = self._loop
+        if loop is None or loop.is_closed():
+            note("unwound (no app yet)")
+            raise SystemExit(EXIT_SIGINT)
+        note("exit asked")
+        loop.call_soon_threadsafe(self._exit_on_signal)
+
+    def _exit_on_signal(self) -> None:
+        if TEST_SLOW_SIGNAL_EXIT_S:
+            time.sleep(TEST_SLOW_SIGNAL_EXIT_S)  # a slow shutdown; a signal still gets in
+        log(kind="signal_exit_asked", suspended=self._handoff_suspended)
+        self.exit(return_code=EXIT_SIGINT)  # type: ignore[attr-defined]
 
     def _watch_shell(self) -> None:
         """Thread: wait for the shell's process to end. Works with a stalled loop."""

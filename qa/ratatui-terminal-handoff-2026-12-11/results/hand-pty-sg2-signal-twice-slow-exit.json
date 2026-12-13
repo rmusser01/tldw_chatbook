@@ -1,0 +1,89 @@
+{
+ "case": "signal-twice-slow-exit",
+ "label": "hand-pty-sg2-signal-twice-slow-exit",
+ "made_by": "hand_check_pty.py",
+ "date": "2026-12-12",
+ "signal_helper_said": [
+  "sent Ctrl+C as a signal to the run's window, 2 time(s)",
+  "  host: gone 307 ms after the first signal",
+  "  launcher: gone 310 ms after the first signal",
+  "  shell: gone 331 ms after the first signal"
+ ],
+ "wrapper_ended": true,
+ "shell_exit_code": 130,
+ "console_modes_before": [
+  503,
+  7
+ ],
+ "console_modes_after": [
+  503,
+  7
+ ],
+ "console_modes_same": true,
+ "terminal_modes_last_switched": {
+  "focus_reports": true,
+  "alternate_screen": false,
+  "mouse_1000": false,
+  "mouse_1003": false,
+  "mouse_1015": false,
+  "mouse_1006": false,
+  "cursor_shown": true,
+  "bracketed_paste": false
+ },
+ "left_running_8s_after_shell_ended": [],
+ "ctrl_c_signals_at_wrapper": 2,
+ "shell_log_end": [
+  "ctrl_c_signal:LEGACY",
+  "channel_closed:LEGACY",
+  "after_child_exit:LEGACY",
+  "exit"
+ ],
+ "host_log_end": [
+  "shown",
+  "ctrl_c_signal",
+  "ctrl_c_signal"
+ ],
+ "signal": {
+  "sent": 2,
+  "delivered": true,
+  "gap_ms": 300.0,
+  "gone_ms": {
+   "host": 307.4,
+   "launcher": 309.6,
+   "shell": 331.0
+  }
+ },
+ "shell_reported": {
+  "code": 130,
+  "host_code": 130,
+  "restored_from": "LEGACY",
+  "host_left_by_itself": null,
+  "waited_ms": null
+ },
+ "host_on_shell_loss": null,
+ "ctrl_c": {
+  "signals_at_shell": 2,
+  "signals_at_host": 2,
+  "host_did": [
+   "exit asked",
+   "ended at once (second signal)"
+  ],
+  "keys_at_shell": 0,
+  "keys_at_textual": 0,
+  "between_in": 502,
+  "host_last_field": ""
+ },
+ "helper_summary": [
+  "switches to the shell:  none",
+  "switches to Textual:    1; median 20 ms, slowest 20 ms",
+  "keys at the shell:      1 read from the console, 0 from the host's report",
+  "keys at Textual:        0 typed there, 0 given back by the shell",
+  "late keys the host kept for the shell: 0 read by Textual, 0 from the console's buffer, 0 held Escape",
+  "must be 0:  dropped by the shell 0;  late after the report 0;  wait timed out 0;  Textual's field or focus changed after Ctrl+B 0;  Ctrl+C as a signal 2 (shell) 2 (host)",
+  "mouse reports:          the shell 0, Textual 0;  resizes: the shell 1, Textual 3",
+  "Ctrl+C arrived as a signal 2 time(s) at this helper: sent on purpose",
+  "still running after the shell ended: nothing",
+  "a Ctrl+C signal was sent on purpose (2): host gone 307 ms later, launcher gone 310 ms later, shell gone 331 ms later",
+  "the host ended with exit code 130 while the shell's state was LEGACY; the shell put the terminal back"
+ ]
+}

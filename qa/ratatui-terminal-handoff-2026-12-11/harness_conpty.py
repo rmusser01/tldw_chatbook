@@ -67,6 +67,15 @@ class StepFailed(RuntimeError):
 # Stays for a while after the shell has ended, as a terminal's own shell does.
 ROOT_WRAPPER = ("import subprocess, sys, time; code = subprocess.call(sys.argv[1:]); "
                 "time.sleep(40); raise SystemExit(code)")
+# The same, for runs in which a Ctrl+C signal must be able to arrive. The tool
+# that starts this harness tells every program it starts to ignore Ctrl+C; a
+# window started by hand has not. This undoes it for the programs below, and
+# lives through the signal itself.
+ROOT_WRAPPER_CTRL_C = (
+    "import ctypes, signal, subprocess, sys, time; "
+    "signal.signal(signal.SIGINT, lambda *_: None); "
+    "ctypes.windll.kernel32.SetConsoleCtrlHandler(None, False); "
+    "code = subprocess.call(sys.argv[1:]); time.sleep(40); raise SystemExit(code)")
 
 
 class Harness:
@@ -125,7 +134,9 @@ class Harness:
             # shell is in a window. Without it the shell is the
             # pseudo-terminal's first process, and ending it closes the
             # console under the host.
-            argv = [self.args.python, "-u", "-c", ROOT_WRAPPER, *argv]
+            wrapper = (ROOT_WRAPPER_CTRL_C if self.args.root_wrapper == "ctrl-c"
+                       else ROOT_WRAPPER)
+            argv = [self.args.python, "-u", "-c", wrapper, *argv]
         self.results["argv"] = argv
         self.t_spawn = time.time_ns()
         self.proc = PtyProcess.spawn(argv, dimensions=(self.rows, self.cols), env=env,

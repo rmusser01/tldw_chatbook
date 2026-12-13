@@ -11,8 +11,8 @@ Nothing in this file has been run in a real window. Where a step says what to
 expect, it also says where that comes from: a pseudo-terminal run, or a
 reading of the code.
 
-Time: about 30 minutes for parts 1 to 5 in one kind of window, and 15 more
-for part 6.
+Time: about 30 minutes for parts 1 to 5 in one kind of window, and 20 more
+for parts 6 and 7.
 
 ## What you need
 
@@ -117,13 +117,16 @@ Start a new run, press `l`, type `abc` into the field, and wait a second.
    between them the console was in its start mode for a few milliseconds,
    and there Windows turns Ctrl+C into a signal for every program in the
    window. The shell now keeps that mode off from its first take of the
-   terminal to its exit, and both programs survive a signal that arrives
-   all the same. In the pseudo-terminal, with a Ctrl+C written every 4 ms
-   behind Ctrl+B, the shell was ended at the first switch in 3 of 3 runs
-   before, and read 800 of 800 as keys in 20 switches after (README,
+   terminal to its exit, so a typed Ctrl+C is always a key. In the
+   pseudo-terminal, with a Ctrl+C written every 4 ms behind Ctrl+B, the
+   shell was ended at the first switch in 3 of 3 runs before, and read
+   every one as a key after (1,200 of 1,200 in 30 switches; README,
    "Ctrl+C at a switch"). If window B prints `Ctrl+C arrived as a SIGNAL`,
-   nothing closes but that key was lost: note it. Textual answers each
-   Ctrl+C it reads with its own "Do you want to quit?" notice.
+   the key was not a key. The host then leaves by the application's own
+   rule for that signal, the shell follows, and the prompt comes back with
+   the terminal usable (part 7). That is a finding: note it, and at which
+   switch. Textual answers each Ctrl+C it reads with its own "Do you want
+   to quit?" notice.
 7. **If the keyboard has them:** an accented letter or an emoji (Win+.)
    typed behind Ctrl+B must reach the shell as typed.
 8. **Ctrl+C before the first screen.** Press `q`, start a new run, and
@@ -132,10 +135,12 @@ Start a new run, press `l`, type `abc` into the field, and wait a second.
    output still there. The totals must say `Ctrl+C before the first screen
    ended the run, as it should` and that nothing is still running. Nothing
    is on screen at that moment and no key is read, so the signal is the
-   only way out and the shell acts on it: it ends the host, puts the
-   terminal back and exits with code 130 (4 of 4 pseudo-terminal runs).
-   It ends this minimal host with a kill; a product shell would have to
-   wait for the application's own exit (README, "Ctrl+C at a switch").
+   only way out. The shell waits for the host to leave by its own rule,
+   puts the terminal back and exits with code 130. In the pseudo-terminal
+   the host had left 10 to 21 ms later (3 of 3 runs): Windows ends a
+   Python that is still starting. A Python traceback that ends in
+   `KeyboardInterrupt` may be printed if the Ctrl+C lands a little later;
+   note it if you see one.
    If the shell's lines appear first, the Ctrl+C was late and must show in
    window B as a key at the shell: try again.
 
@@ -334,6 +339,41 @@ For each case, in window A:
    running eight seconds after.
 7. Does a second `hand_check.py run` start normally in the same window?
 
+## Part 7: a Ctrl+C sent as a signal
+
+A typed Ctrl+C is a key (step 2.6). Another program can still send Ctrl+C
+as a signal to every program in the window. The owner decided on 2026-12-12
+that the host answers it with the application's own rule: the first signal
+starts its ordinary exit, and a second ends it at once. The shell ends when
+the host has. The helper sends the signal from window B; no key is typed:
+
+```powershell
+.venv\Scripts\python.exe qa\ratatui-terminal-handoff-2026-12-11\hand_check.py signal wt-s1
+```
+
+| Case | In window A first | In window B |
+| --- | --- | --- |
+| S1 | stay in the shell | `signal <name>` |
+| S2 | `l` | `signal <name>` |
+| S3 | start the run with `--env HANDOFF_TEST_SLOW_SIGNAL_EXIT_S=3`, then `l` | `signal <name> --times 2` |
+
+- **S1 and S2:** both programs end. Window A prints `shell-rs: the host
+  ended on its own (exit code 0); a Ctrl+C signal had arrived. The terminal
+  was put back.` and the prompt. In the pseudo-terminal the shell was gone
+  74 to 122 ms after the signal with the shell on screen and 120 to 300 ms
+  with Textual on screen (4 runs each).
+- **S3:** the first signal starts an exit that is made to take 3 s, and the
+  second, 0.3 s later, ends the host at once with Textual on screen. The
+  shell must put the terminal back; the exit code is 130. In the
+  pseudo-terminal the shell was gone 316 to 344 ms after the first signal
+  (4 runs).
+- **In S1, watch for a flash of Textual's screen** before the prompt comes
+  back: on its way out from the hidden state Textual resumes its driver
+  before it stops it. No run could see that.
+- Then answer the questions under "After a kill" for each case. The helper
+  says how long each program took to go, and the run's totals say `a Ctrl+C
+  signal was sent on purpose`.
+
 ## What to record
 
 For each kind of window: the run names, and for each part what only eyes can
@@ -347,6 +387,7 @@ tell. The logs hold the rest.
 | 4 paste | | | |
 | 5 focus and resize | | | |
 | 6 K1 to K9 | | | |
+| 7 S1 to S3 | | | |
 
 ## Limits of these steps
 
@@ -356,7 +397,7 @@ tell. The logs hold the rest.
 - One keyboard, one mouse and the terminals on one machine.
 - A process is ended without warning. A Python error that unwinds is a
   different case: Textual puts the terminal back itself on its way out.
-- `hand_check.py` and its kills were tried under the pseudo-terminal
-  (`hand_check_pty.py`), not in a window.
+- `hand_check.py`, its kills and its signal were tried under the
+  pseudo-terminal (`hand_check_pty.py`), not in a window.
 - Ctrl+Break, and closing the window while the two programs run, are not in
   these steps. Nothing was built for them.

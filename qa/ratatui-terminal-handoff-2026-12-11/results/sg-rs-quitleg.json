@@ -1,0 +1,52 @@
+{
+  "label": "sg-rs-quitleg",
+  "scenario": "quitleg",
+  "guard": "both",
+  "quit_mode": "resume",
+  "child": "child_min",
+  "late": "forward",
+  "boot_to_shell_ms": 885.6,
+  "hello": {
+    "boot_ms": 776.6386,
+    "guard": "both",
+    "quit_mode": "resume",
+    "textual": "8.2.8",
+    "driver": "WindowsDriver/Driver",
+    "app": "LegacyApp",
+    "pid": 20200
+  },
+  "shell": "ratatui",
+  "console_modes": {
+    "orig_in": 503,
+    "orig_out": 7,
+    "between_in": 502,
+    "raw_in": 152,
+    "raw_out": 7
+  },
+  "exit": {
+    "shell_alive_after": false,
+    "shell_exit_status": 0,
+    "shell_code_logged": 0,
+    "child_code": 0,
+    "modes_after_child_exit": [
+      502,
+      7
+    ],
+    "final_modes": [
+      503,
+      7
+    ],
+    "final_modes_equal_original": true,
+    "child_exit_logged": true,
+    "child_process_left_running": false
+  },
+  "bytes_out": 125019,
+  "pyte_feed_errors": 0,
+  "shell_ticks_stopped_records": 0,
+  "shell_max_tick_gap_ms": 245.9103,
+  "machine_cpu_percent_before_and_after": [
+    23.1,
+    21.0
+  ],
+  "date": "2026-12-12"
+}

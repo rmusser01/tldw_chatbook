@@ -1,0 +1,75 @@
+{
+ "case": "ctrlc-behind-l",
+ "label": "hand-pty-sg2-ctrlc-behind-l",
+ "made_by": "hand_check_pty.py",
+ "date": "2026-12-12",
+ "ctrl_c_sent": 100,
+ "switches_survived": 5,
+ "ended_in_switch": null,
+ "ctrl_c_ignored": false,
+ "wrapper_ended": true,
+ "shell_exit_code": 0,
+ "console_modes_before": [
+  503,
+  7
+ ],
+ "console_modes_after": [
+  503,
+  7
+ ],
+ "console_modes_same": true,
+ "terminal_modes_last_switched": {
+  "focus_reports": true,
+  "alternate_screen": false,
+  "mouse_1000": false,
+  "mouse_1003": false,
+  "mouse_1015": false,
+  "mouse_1006": false,
+  "cursor_shown": true,
+  "bracketed_paste": false
+ },
+ "left_running_8s_after_shell_ended": [],
+ "ctrl_c_signals_at_wrapper": 0,
+ "shell_log_end": [
+  "channel_closed:SHELL",
+  "after_child_exit:SHELL",
+  "released_terminal",
+  "exit"
+ ],
+ "host_log_end": [
+  "run_returned",
+  "exit",
+  "interpreter_exit"
+ ],
+ "shell_reported": {
+  "code": 0,
+  "host_code": 0,
+  "restored_from": "SHELL",
+  "host_left_by_itself": null,
+  "waited_ms": null
+ },
+ "host_on_shell_loss": null,
+ "ctrl_c": {
+  "signals_at_shell": 0,
+  "signals_at_host": 0,
+  "host_did": [],
+  "keys_at_shell": 0,
+  "keys_at_textual": 100,
+  "between_in": 502,
+  "host_last_field": "",
+  "sent": 100,
+  "reached_neither": 0
+ },
+ "helper_summary": [
+  "switches to the shell:  5; median 117 ms, slowest 121 ms",
+  "switches to Textual:    4; median 107 ms, slowest 186 ms",
+  "keys at the shell:      6 read from the console, 0 from the host's report",
+  "keys at Textual:        105 typed there, 0 given back by the shell",
+  "late keys the host kept for the shell: 0 read by Textual, 0 from the console's buffer, 0 held Escape",
+  "must be 0:  dropped by the shell 0;  late after the report 0;  wait timed out 0;  Textual's field or focus changed after Ctrl+B 0;  Ctrl+C as a signal 0 (shell) 0 (host)",
+  "mouse reports:          the shell 0, Textual 0;  resizes: the shell 6, Textual 3",
+  "still running after the shell ended: nothing",
+  "TROUBLE: event loop stalled for 1.52 s",
+  "TROUBLE: the host stopped ticking for 2.0 s (shell state LEGACY)"
+ ]
+}

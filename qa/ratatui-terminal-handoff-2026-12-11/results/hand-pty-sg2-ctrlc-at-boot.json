@@ -1,0 +1,67 @@
+{
+ "case": "ctrlc-at-boot",
+ "label": "hand-pty-sg2-ctrlc-at-boot",
+ "made_by": "hand_check_pty.py",
+ "date": "2026-12-12",
+ "ctrl_c_sent": 1,
+ "wrapper_ended": true,
+ "shell_exit_code": 130,
+ "console_modes_before": [
+  503,
+  7
+ ],
+ "console_modes_after": [
+  503,
+  7
+ ],
+ "console_modes_same": true,
+ "terminal_modes_last_switched": {
+  "focus_reports": true,
+  "mouse_1000": false,
+  "mouse_1003": false,
+  "mouse_1015": false,
+  "mouse_1006": false,
+  "bracketed_paste": false,
+  "alternate_screen": false,
+  "cursor_shown": true
+ },
+ "left_running_8s_after_shell_ended": [],
+ "ctrl_c_signals_at_wrapper": 1,
+ "shell_log_end": [
+  "start",
+  "ended_at_boot",
+  "exit"
+ ],
+ "host_log_end": [],
+ "shell_reported": {
+  "code": 130,
+  "host_code": -1073741510,
+  "restored_from": "BOOT",
+  "host_left_by_itself": true,
+  "waited_ms": 10.4026
+ },
+ "host_on_shell_loss": null,
+ "ctrl_c": {
+  "signals_at_shell": 1,
+  "signals_at_host": 0,
+  "host_did": [],
+  "keys_at_shell": 0,
+  "keys_at_textual": 0,
+  "between_in": 502,
+  "host_last_field": null,
+  "sent": 1,
+  "reached_neither": 1
+ },
+ "helper_summary": [
+  "switches to the shell:  none",
+  "switches to Textual:    none",
+  "keys at the shell:      0 read from the console, 0 from the host's report",
+  "keys at Textual:        0 typed there, 0 given back by the shell",
+  "late keys the host kept for the shell: 0 read by Textual, 0 from the console's buffer, 0 held Escape",
+  "must be 0:  dropped by the shell 0;  late after the report 0;  wait timed out 0;  Textual's field or focus changed after Ctrl+B 0;  Ctrl+C as a signal 0 (shell) 0 (host)",
+  "mouse reports:          the shell 0, Textual 0;  resizes: the shell 0, Textual 0",
+  "Ctrl+C arrived as a signal 1 time(s) at this helper: the console was in its start mode when it was typed",
+  "still running after the shell ended: nothing",
+  "Ctrl+C before the first screen ended the run, as it should; the shell put the terminal back"
+ ]
+}

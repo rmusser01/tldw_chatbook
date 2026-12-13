@@ -1,0 +1,82 @@
+{
+ "case": "ctrlc-behind-ctrlb",
+ "label": "hand-pty-sgb2-ctrlc-behind-ctrlb",
+ "made_by": "hand_check_pty.py",
+ "date": "2026-12-12",
+ "stopped_by": "Pty is closed",
+ "ctrl_c_sent": 20,
+ "switches_survived": 0,
+ "ended_in_switch": 1,
+ "ctrl_c_ignored": false,
+ "wrapper_ended": true,
+ "shell_exit_code": 130,
+ "console_modes_before": [
+  503,
+  7
+ ],
+ "console_modes_after": [
+  503,
+  7
+ ],
+ "console_modes_same": true,
+ "terminal_modes_last_switched": {
+  "focus_reports": true,
+  "alternate_screen": false,
+  "mouse_1000": false,
+  "mouse_1003": false,
+  "mouse_1015": false,
+  "mouse_1006": false,
+  "cursor_shown": true,
+  "bracketed_paste": false
+ },
+ "left_running_8s_after_shell_ended": [],
+ "ctrl_c_signals_at_wrapper": 9,
+ "shell_log_end": [
+  "channel_closed:SHELL",
+  "after_child_exit:SHELL",
+  "released_terminal",
+  "exit"
+ ],
+ "host_log_end": [
+  "ctrl_c_signal",
+  "signal_exit_asked",
+  "ctrl_c_signal"
+ ],
+ "shell_reported": {
+  "code": 130,
+  "host_code": 130,
+  "restored_from": "SHELL",
+  "host_left_by_itself": null,
+  "waited_ms": null
+ },
+ "host_on_shell_loss": null,
+ "ctrl_c": {
+  "signals_at_shell": 2,
+  "signals_at_host": 2,
+  "host_did": [
+   "exit asked",
+   "ended at once (second signal)"
+  ],
+  "keys_at_shell": 0,
+  "keys_at_textual": 0,
+  "between_in": null,
+  "host_last_field": "",
+  "sent": 20,
+  "reached_neither": 20
+ },
+ "helper_summary": [
+  "switches to the shell:  1; median 16 ms, slowest 16 ms",
+  "switches to Textual:    1; median 21 ms, slowest 21 ms",
+  "keys at the shell:      1 read from the console, 0 from the host's report",
+  "keys at Textual:        1 typed there, 0 given back by the shell",
+  "late keys the host kept for the shell: 2 read by Textual, 0 from the console's buffer, 0 held Escape",
+  "must be 0:  dropped by the shell 0;  late after the report 0;  wait timed out 0;  Textual's field or focus changed after Ctrl+B 0;  Ctrl+C as a signal 2 (shell) 2 (host)",
+  "mouse reports:          the shell 0, Textual 0;  resizes: the shell 1, Textual 3",
+  "Ctrl+C arrived as a signal 9 time(s) at this helper: the console was in its start mode when it was typed",
+  "still running after the shell ended: nothing",
+  "the host ended with exit code 130 while the shell's state was SHELL; the shell put the terminal back",
+  "TROUBLE: Ctrl+C arrived as a SIGNAL, not a key; exit asked",
+  "TROUBLE: Ctrl+C arrived as a SIGNAL, not a key; ended at once (second signal)",
+  "TROUBLE: Ctrl+C arrived as a SIGNAL, not a key (2, shell state LEGACY); left to the host"
+ ]
+}

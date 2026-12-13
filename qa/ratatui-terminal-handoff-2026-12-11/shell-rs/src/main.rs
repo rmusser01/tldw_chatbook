@@ -27,8 +27,11 @@
 //! off in the console's input mode, also between the two programs, so Ctrl+C
 //! stays a key and is never a signal. HANDOFF_PROCESSED_BETWEEN=1 puts the
 //! console's start mode back between the programs, as before (control run).
-//! A Ctrl+C signal that still arrives is counted and ignored, except before
-//! the host's first report, where it ends the session.
+//! A Ctrl+C signal that still arrives is counted and left to the host, whose
+//! own rule answers it with a bounded exit; this shell ends when the host
+//! does. Before the host's first report it ends the session: the shell waits
+//! for the host's own exit (HANDOFF_BOOT_EXIT_WAIT_S, 5 s here) before it
+//! ends the host itself.
 
 use std::{
     collections::{hash_map::RandomState, BTreeMap, VecDeque},
@@ -228,13 +231,41 @@ fn release_terminal(term: &mut Term, between_in: Option<u32>) -> io::Result<()> 
 fn end_at_boot(child: &mut Child, log: &Log, why: &str, code: i32) -> i32 {
     log.write(json!({"kind": "ended_at_boot", "why": why,
         "ctrl_c_signals": CTRL_C_SIGNALS.load(Ordering::Relaxed)}));
-    let _ = child.kill();
+    let started = Instant::now();
+    let mut left_by_itself = false;
+    if why.starts_with("ctrl_c") {
+        // The signal reached the host too, and the host's own rule answers
+        // it with a bounded exit. The shell waits for that exit and does not
+        // cut it off: the application may be writing while it starts. The
+        // bound here is the spike's; a product shell waits as long as the
+        // application's own bound allows.
+        let wait = env::var("HANDOFF_BOOT_EXIT_WAIT_S")
+            .ok()
+            .and_then(|v| v.parse::<f64>().ok())
+            .unwrap_or(5.0);
+        let deadline = started + Duration::from_secs_f64(wait.max(0.0));
+        loop {
+            if let Ok(Some(_)) = child.try_wait() {
+                left_by_itself = true;
+                break;
+            }
+            if Instant::now() > deadline {
+                break;
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
+    if !left_by_itself {
+        let _ = child.kill();
+    }
     let host_code = child.wait().ok().and_then(|status| status.code());
+    let waited_ms = started.elapsed().as_secs_f64() * 1000.0;
     restore_start_state(true);
     let (mode_in, mode_out) = console_modes();
     log.write(
         json!({"kind": "exit", "modes": [mode_in, mode_out], "code": code,
         "host_code": host_code, "restored_from": "BOOT",
+        "host_left_by_itself": left_by_itself, "waited_ms": waited_ms,
         "ctrl_c_signals": CTRL_C_SIGNALS.load(Ordering::Relaxed)}),
     );
     code
@@ -439,7 +470,7 @@ fn run() -> io::Result<i32> {
             ctrl_c_logged = ctrl_c_signals;
             if state == "BOOT" {
                 // Nothing is on screen yet and no key is read: the user's
-                // only way out, so it ends the session.
+                // only way out, so it ends the session, by the host's own exit.
                 return Ok(end_at_boot(
                     &mut child,
                     &log,
@@ -712,11 +743,19 @@ fn run() -> io::Result<i32> {
         // The shell had no failure of its own: report the host's exit code.
         exit_code = host_code.unwrap_or(1);
     }
-    if exit_code != 0 {
+    // A Ctrl+C signal is the host's to answer (its own rule: a bounded exit).
+    // When the host ends after one, say so: its exit code may well be 0.
+    let signals = CTRL_C_SIGNALS.load(Ordering::Relaxed);
+    if exit_code != 0 || (signals > 0 && !asked) {
         eprintln!(
-            "shell-rs: the host ended {} (exit code {}). The terminal was put back.",
+            "shell-rs: the host ended {} (exit code {}){}. The terminal was put back.",
             if asked { "after a quit" } else { "on its own" },
             host_code.map_or("unknown".to_string(), |code| code.to_string()),
+            if signals > 0 {
+                "; a Ctrl+C signal had arrived"
+            } else {
+                ""
+            },
         );
     }
     let (mode_in, mode_out) = console_modes();

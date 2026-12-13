@@ -49,6 +49,12 @@ CASES = {
     "ctrlc-behind-ctrlb": (None, None, None),
     "ctrlc-behind-l": (None, None, None),
     "ctrlc-at-boot": (None, None, None),
+    # A Ctrl+C sent as a signal on purpose (hand_check.py signal). The host
+    # answers with the application's rule: a graceful exit, and an immediate
+    # one on a second signal. The shell ends when the host does.
+    "signal-shell-shown": (None, None, "shell"),
+    "signal-textual-shown": (None, None, "textual"),
+    "signal-twice-slow-exit": (None, None, "textual"),
     "basic": (None, None, None),
 }
 CASE_ENV = {
@@ -56,6 +62,7 @@ CASE_ENV = {
     "kill-shell-process-watch": {"HANDOFF_TEST_NO_CHANNEL_WATCH": "1"},
     "kill-shell-slow-exit-textual": {"HANDOFF_TEST_SLOW_EXIT_S": "3"},
     "kill-shell-slow-exit-hidden": {"HANDOFF_TEST_SLOW_EXIT_S": "3"},
+    "signal-twice-slow-exit": {"HANDOFF_TEST_SLOW_SIGNAL_EXIT_S": "3"},
 }
 # DEC private modes: alternate screen, mouse reporting (4), bracketed paste,
 # focus reports, cursor shown.
@@ -181,6 +188,11 @@ class Session:
         rest, _ = helper.communicate(timeout=40)
         return "".join(said) + rest
 
+    def signal(self, times: int) -> str:
+        command = [*self.helper, "signal", self.name, "--times", str(times), "--gap-ms", "300"]
+        return subprocess.run(command, env=self.env, capture_output=True, text=True,
+                              encoding="utf-8", errors="replace", timeout=60).stdout
+
     def result(self) -> dict:
         deadline = time.monotonic() + 25.0
         while self.proc.isalive() and time.monotonic() < deadline:
@@ -217,13 +229,17 @@ class Session:
             result["kill"] = {key: notes["killed"].get(key)
                               for key in ("target", "when", "detail", "mid_switch",
                                           "others_gone_ms")}
+        if "signalled" in notes:
+            result["signal"] = {key: notes["signalled"].get(key)
+                                for key in ("sent", "delivered", "gap_ms", "gone_ms")}
         # Lifetimes and Ctrl+C, from the two programs' own logs.
         shell_log, host_log = load(self.run / "shell.jsonl"), load(self.run / "child.jsonl")
         by_kind = {r.get("kind"): r for r in shell_log}
         host_by_kind = {r.get("kind"): r for r in host_log}
         shell_exit = by_kind.get("exit", {})
         result["shell_reported"] = {key: shell_exit.get(key)
-                                    for key in ("code", "host_code", "restored_from")} \
+                                    for key in ("code", "host_code", "restored_from",
+                                                "host_left_by_itself", "waited_ms")} \
             if shell_exit else None
         lost, stopped = host_by_kind.get("shell_lost"), host_by_kind.get("stopped_after_shell_loss")
         first = host_by_kind.get("terminal_put_back_first")
@@ -260,6 +276,7 @@ class Session:
                 sum(int(r.get("count") or 0) for r in shell_log
                     if r.get("kind") == "ctrl_c_signal")),
             "signals_at_host": sum(1 for r in host_log if r.get("kind") == "ctrl_c_signal"),
+            "host_did": [r.get("did") for r in host_log if r.get("kind") == "ctrl_c_signal"],
             "keys_at_shell": ctrl_c_shell, "keys_at_textual": ctrl_c_textual,
             "between_in": (by_kind.get("start") or {}).get("between_in"),
             "host_last_field": (host_stats[-1].get("field") if host_stats else None)}
@@ -350,6 +367,24 @@ def run_case(args: argparse.Namespace, case: str) -> dict:
             summary["ctrl_c_sent"] = sent
             if args.flood_key != "\x03":
                 summary["flood_key"] = args.flood_key
+        elif case.startswith("signal-"):
+            if showing == "textual":
+                session.to_textual()
+            time.sleep(0.5)
+            summary["signal_helper_said"] = [
+                re.sub(r" pid \d+", "", line) for line in
+                session.signal(2 if "twice" in case else 1).splitlines()
+                if line.startswith(("sent", "  host", "  shell", "  launcher", "could not",
+                                    "no running"))]
+            time.sleep(1.0)
+            if not session.shell("exit") and session.proc.isalive():
+                # The programs lived through it (the control run that ignores
+                # the signal): leave by the shell's own quit.
+                summary["survived_the_signal"] = True
+                if showing == "textual":
+                    session.to_shell()
+                    time.sleep(0.4)
+                session.send("q")
         else:
             if showing == "textual":
                 session.to_textual()
@@ -365,7 +400,7 @@ def run_case(args: argparse.Namespace, case: str) -> dict:
             counts["sent"] = summary["ctrl_c_sent"]
             counts["reached_neither"] = (summary["ctrl_c_sent"] - counts["keys_at_shell"]
                                          - counts["keys_at_textual"])
-        if case == "basic" or case.startswith("ctrlc"):
+        if case == "basic" or case.startswith(("ctrlc", "signal")):
             totals = subprocess.run([*session.helper, "summary", name, "--short"], env=session.env,
                                     capture_output=True, text=True, encoding="utf-8",
                                     errors="replace").stdout
