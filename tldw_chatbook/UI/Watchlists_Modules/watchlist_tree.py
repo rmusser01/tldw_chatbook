@@ -11,13 +11,14 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any, Literal
+from typing import Any, Literal, Self
 
 from tldw_chatbook.Utils.input_validation import escape_markup
 from textual.app import ComposeResult
 from textual.containers import Horizontal, Vertical
 from textual.message import Message
 from textual.reactive import reactive
+from textual.widget import Widget
 from textual.widgets import Button, Static
 
 
@@ -154,6 +155,105 @@ class RemoveSourceFromWatchlistRequested(Message):
         self.watchlist_id = watchlist_id
         self.source_id = source_id
         super().__init__()
+
+
+def _being_removed(widget: Widget) -> bool:
+    """Whether Textual is removing ``widget``: it reports it hidden meanwhile."""
+    return not widget.display and widget.styles.display != "none"
+
+
+def _on_twin(
+    button: Button,
+    apply: Callable[[Button], object],
+    tree: WatchlistTree | None = None,
+) -> None:
+    """Run ``apply`` on ``button``'s twin in the rebuilt tree, once it exists.
+
+    Queued on the tree when only its children are being replaced, else on
+    the screen: the queue the rebuild itself runs on (the tree's recompose,
+    the screen's `_drain_surface_refresh`), so the callback runs once the new
+    buttons are mounted. A rebuild run from anywhere else could get there
+    first and find no twin; the press or focus is then dropped, as before.
+    A tag button is matched by its text, because its id is its position in a
+    list the rebuild may have changed. Nothing happens when the entry is gone.
+
+    Args:
+        button: The button that was pressed or focused.
+        apply: What to do to its twin.
+        tree: The button's tree, when the caller knows it: the button may
+            already be detached by the tree's own recompose.
+    """
+    if tree is None:
+        tree = next((n for n in button.ancestors if isinstance(n, WatchlistTree)), None)
+    try:
+        host: Widget = (
+            tree
+            if tree is not None and not _being_removed(tree)
+            else (tree or button).screen
+        )
+    except Exception:  # noqa: BLE001 - already detached: nothing to hand over to
+        return
+    tag = (button.id or "").startswith("wl-tree-tag-")
+    label = str(button.label)
+
+    def run() -> None:
+        selector = ".watchlist-tree-tag" if tag else f"#{button.id}"
+        for twin in host.query(selector).results(Button):
+            if (
+                twin is not button
+                and twin.display
+                and (not tag or str(twin.label) == label)
+            ):
+                apply(twin)
+                return
+
+    host.call_later(run)
+
+
+class _TreeButton(Button):
+    """A tree button whose press and focus outlive a rebuild of the tree.
+
+    The screen replaces the whole tree on every reload, and the tree
+    recomposes itself on an expand, a tag filter or a write switch; both
+    remove every button. `Button.press` posted `Pressed` to the button, to
+    bubble up from there, so a press queued just before a rebuild was dropped
+    with the old button, and a focused button left focus on the rail body
+    (TASK-46250). Here the press goes straight to the tree, and a press or
+    focus held by something being removed moves to the same entry in the
+    rebuilt tree.
+    """
+
+    def press(self) -> Self:
+        if self.disabled or self.styles.display == "none":
+            return self
+        tree = next((n for n in self.ancestors if isinstance(n, WatchlistTree)), None)
+        if tree is None:
+            return super().press()
+        if self.display:
+            self._start_active_affect()
+        if not tree.post_message(Button.Pressed(self)):
+            _on_twin(self, lambda twin: twin.press())
+        return self
+
+    def on_blur(self) -> None:
+        """Keep focus on this entry when a rebuild took it away."""
+        if not _being_removed(self):
+            return
+        try:
+            screen = self.screen
+        except Exception:  # noqa: BLE001 - already detached
+            return
+        fallback = screen.focused
+        if fallback is not None and fallback not in self.ancestors:
+            return  # moved by the user, not by the removal: leave it there
+
+        def refocus(twin: Button) -> None:
+            # `set_focus`, not `twin.focus()`: that applies later, through the
+            # app's queue, and so could override a focus set after this check.
+            if screen.focused is fallback:
+                screen.set_focus(twin)
+
+        _on_twin(self, refocus)
 
 
 class WatchlistTree(Vertical):
@@ -309,7 +409,7 @@ class WatchlistTree(Vertical):
                 # the id is the tag's position in the ordered tag list, not
                 # the tag text itself. The visible label still shows the
                 # (escaped) tag text.
-                button = Button(
+                button = _TreeButton(
                     f"#{escape_markup(tag)}",
                     id=f"wl-tree-tag-{index}",
                     compact=True,
@@ -384,7 +484,7 @@ class WatchlistTree(Vertical):
             ready_copy: str,
         ) -> Button:
             disabled_reason = reason if reason else (None if allowed else blocked_copy)
-            button = Button(
+            button = _TreeButton(
                 label,
                 id=button_id,
                 compact=True,
@@ -492,7 +592,7 @@ class WatchlistTree(Vertical):
     ) -> Button:
         count = self._counts.get(bucket, {}).get("unread", 0)
         phrase_fn = phrase if phrase is not None else self._unread_phrase
-        button = Button(
+        button = _TreeButton(
             f"{label}  {count}",
             id=f"wl-tree-node-{key}",
             compact=True,
@@ -515,7 +615,7 @@ class WatchlistTree(Vertical):
     ) -> ComposeResult:
         """Render one aggregate parent with separate expansion and scope targets."""
         is_open = key in self.expanded_root_kinds
-        expander = Button(
+        expander = _TreeButton(
             "▾" if is_open else "▸",
             id=f"wl-tree-expand-root-{key}",
             compact=True,
@@ -560,7 +660,7 @@ class WatchlistTree(Vertical):
             if parent_context == "watchlist"
             else f"{parent_context}-{source_id}"
         )
-        source = Button(
+        source = _TreeButton(
             f"    {source_name}{badge}",
             id=f"wl-tree-node-source-{occurrence}",
             compact=True,
@@ -590,7 +690,7 @@ class WatchlistTree(Vertical):
         caret = "▾" if is_open else "▸"
         watchlist_name = escape_markup(str(watchlist["name"]))
 
-        expander = Button(
+        expander = _TreeButton(
             caret,
             id=f"wl-tree-expand-{watchlist_id}",
             compact=True,
@@ -602,7 +702,7 @@ class WatchlistTree(Vertical):
         )
         expander.add_class("watchlist-tree-expander")
 
-        node = Button(
+        node = _TreeButton(
             f"{watchlist_name}  {unread}",
             id=f"wl-tree-node-watchlist-{watchlist_id}",
             compact=True,
@@ -620,7 +720,7 @@ class WatchlistTree(Vertical):
         # columns in from the left of a 26-column rail rather than beside
         # anything. Every watchlist cost two rows of the screen's primary
         # navigation. The row is a container, so both buttons keep their own
-        # ids and `Button.Pressed` still bubbles to `on_button_pressed` here.
+        # ids, and a press goes straight to `on_button_pressed` (`_TreeButton`).
         yield Horizontal(expander, node, classes="watchlist-tree-row")
 
         if is_open:
@@ -792,6 +892,12 @@ class WatchlistTree(Vertical):
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         button_id = event.button.id or ""
+        if _being_removed(self):
+            # This tree is being replaced, so its state may be stale: press
+            # the same entry in the new one instead (TASK-46250).
+            event.stop()
+            _on_twin(event.button, lambda twin: twin.press(), tree=self)
+            return
 
         if button_id in self._ACTION_BUTTON_IDS:
             event.stop()
