@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any, Mapping
 
+from rich.text import Text
 from textual.app import ComposeResult
 from textual.containers import Vertical
 from textual.widgets import Label, Tree
@@ -148,7 +149,7 @@ class WritingOutlineTree(Vertical):
         tree.clear()
         project = self.structure.get("project") if self.structure is not None else None
         if project is not None:
-            tree.root.set_label(self._record_title(project, fallback="Writing Project"))
+            tree.root.set_label(self._tree_label(project, fallback="Writing Project"))
             tree.root.data = self._make_node_data(
                 source,
                 "project",
@@ -160,7 +161,7 @@ class WritingOutlineTree(Vertical):
             manuscript = manuscript_node
             manuscript_id = self._record_id(manuscript)
             manuscript_tree_node = tree.root.add(
-                self._record_title(manuscript, fallback="Untitled Manuscript"),
+                self._tree_label(manuscript, fallback="Untitled Manuscript"),
                 data=self._make_node_data(
                     source,
                     "manuscript",
@@ -173,7 +174,7 @@ class WritingOutlineTree(Vertical):
                 chapter = chapter_node
                 chapter_id = self._record_id(chapter)
                 chapter_tree_node = manuscript_tree_node.add(
-                    self._record_title(chapter, fallback="Untitled Chapter"),
+                    self._tree_label(chapter, fallback="Untitled Chapter"),
                     data=self._make_node_data(
                         source,
                         "chapter",
@@ -185,7 +186,7 @@ class WritingOutlineTree(Vertical):
                 )
                 for scene in self._mapping_get(chapter_node, "scenes") or []:
                     chapter_tree_node.add(
-                        self._record_title(scene, fallback="Untitled Scene"),
+                        self._tree_label(scene, fallback="Untitled Scene"),
                         data=self._make_node_data(
                             source,
                             "scene",
@@ -197,7 +198,7 @@ class WritingOutlineTree(Vertical):
                     )
             for scene in self._mapping_get(manuscript_node, "scenes") or []:
                 manuscript_tree_node.add(
-                    self._record_title(scene, fallback="Untitled Scene"),
+                    self._tree_label(scene, fallback="Untitled Scene"),
                     data=self._make_node_data(
                         source,
                         "scene",
@@ -226,7 +227,7 @@ class WritingOutlineTree(Vertical):
                 chapter = chapter_node
                 chapter_id = self._record_id(chapter)
                 chapter_tree_node = bucket_node.add(
-                    self._record_title(chapter, fallback="Untitled Chapter"),
+                    self._tree_label(chapter, fallback="Untitled Chapter"),
                     data=self._make_node_data(
                         source,
                         "chapter",
@@ -238,7 +239,7 @@ class WritingOutlineTree(Vertical):
                 )
                 for scene in self._mapping_get(chapter_node, "scenes") or []:
                     chapter_tree_node.add(
-                        self._record_title(scene, fallback="Untitled Scene"),
+                        self._tree_label(scene, fallback="Untitled Scene"),
                         data=self._make_node_data(
                             source,
                             "scene",
@@ -293,3 +294,12 @@ class WritingOutlineTree(Vertical):
     def _record_title(cls, record: Any, *, fallback: str) -> str:
         value = cls._record_get(record, "title", None)
         return str(value or fallback)
+
+    @classmethod
+    def _tree_label(cls, record: Any, *, fallback: str) -> Text:
+        """Literal Tree label for a record's title (TASK-34781.1).
+
+        Tree parses a ``str`` label as Rich markup; titles are user data, so a
+        stray ``[/]`` raised MarkupError and ``[b]`` restyled the row.
+        """
+        return Text(cls._record_title(record, fallback=fallback))
