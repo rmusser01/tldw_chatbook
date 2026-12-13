@@ -1240,7 +1240,8 @@ class LibraryPromptsListCanvas(PostRecomposeCallback, Vertical):
         # task-32067: Media's one-page rule (task-28016 + task-31237), applied
         # here too -- from the ONE helper that states it (task-32104).
         layout = library_pager_layout(pager)
-        with Vertical(id="library-prompts-pager"):
+        # TASK-34000.35 (L-32): content height, like Skills/Media/Conversations; the list takes the rest.
+        with Vertical(id="library-prompts-pager", classes="library-source-pager"):
             yield Static(
                 " · ".join(layout.status_parts),
                 id="library-prompts-page-label",
