@@ -176,8 +176,8 @@
       "reason": "remaining Chatbook production diagnostic owner"
     },
     {
-      "call_count": 21,
-      "diagnostic_digest": "fe169dd8fd9e992d8958",
+      "call_count": 22,
+      "diagnostic_digest": "da15c544a4c1aae36d8c",
       "owner": "TASK-494",
       "path": "tldw_chatbook/Agents/run_log.py",
       "reason": "remaining Chatbook production diagnostic owner"
@@ -5430,7 +5430,7 @@
     {
       "candidates": [
         {
-          "call_digest": "3e8b6934d6a5fcd8",
+          "call_digest": "447c830b428efad2",
           "method": "info",
           "path_expressions": [
             "legacy"
@@ -5439,10 +5439,20 @@
           "status": "legacy_unreviewed"
         },
         {
-          "call_digest": "cd55fb955eeb5867",
+          "call_digest": "9cc2dbb47d237ded",
           "method": "info",
           "path_expressions": [
             "legacy"
+          ],
+          "scope": "RunLogWriter._migrate_legacy_dir",
+          "status": "legacy_unreviewed"
+        },
+        {
+          "call_digest": "90d1f9fc5a70b22d",
+          "method": "warning",
+          "path_expressions": [
+            "entry",
+            "entry.name"
           ],
           "scope": "RunLogWriter._migrate_legacy_dir",
           "status": "legacy_unreviewed"

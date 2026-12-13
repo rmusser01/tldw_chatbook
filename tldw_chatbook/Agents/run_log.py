@@ -7,19 +7,26 @@ bypass. See the design spec §3.3, §7, §8, §9.2. The one exception is the Raw
 CLI's own run-log directory, which agent tools are refused entirely: the
 writer checks that directory without that one refusal
 (``sensitive_paths.app_private_run_log_context``, TASK-44940).
+
+Those checks name paths. What the writer then creates and writes, it creates
+and opens relative to directories it holds open, refusing a link at every
+step, so a link swapped in after a check is never followed
+(``run_log_tree``, TASK-44941; Windows keeps a documented by-path fallback).
 """
 
 from __future__ import annotations
 
+import fnmatch
 import inspect
 import os
 import threading
-from contextlib import nullcontext
+from contextlib import ExitStack, nullcontext
 from pathlib import Path
 from typing import Callable, ContextManager
 
 from loguru import logger
 
+from . import run_log_tree
 from .run_log_format import RunLogRecord, encode_record
 
 #: F3 (Qodo #3): CLAUDE.md mandates "env vars -> config.toml -> defaults",
@@ -542,6 +549,9 @@ class RunLogWriter:
         # whose run directories and files are created owner-only.
         self._owner_only = False
         self._require_app_private = app_private
+        # TASK-44941: the bound root/base/run chain and the directory
+        # identities pinned at bind; every write walks it again.
+        self._tree: run_log_tree.BoundTree | None = None
         self._active = False
         self._bind_attempted = (
             False  # Track whether bind() was called, success or failure
@@ -701,25 +711,58 @@ class RunLogWriter:
                 # Best-effort, self-contained (never raises): see
                 # `_migrate_legacy_dir` for the full upgrade-safety policy.
                 self._migrate_legacy_dir(root, legacy_dir_name, base)
-            base.mkdir(parents=True, exist_ok=True)
-            # Owner-only for the Raw CLI's directory (TASK-44940): its runs
-            # hold exact command text and output.
+            # TASK-44941: the checks name paths, and anything that can write
+            # in the root can swap a link in after them. So the root is held
+            # open and each directory under it is created and opened relative
+            # to its held parent, refusing a link at every step
+            # (`run_log_tree`). Owner-only for the Raw CLI's directory
+            # (TASK-44940): its runs hold exact command text and output.
             opener = _owner_only_opener if self._owner_only else None
-            gitignore = base / ".gitignore"
-            if not os.path.lexists(gitignore):
-                # Created only if absent: writing into a user's repository
-                # is itself a mutation.
-                with open(gitignore, "w", encoding="utf-8", opener=opener) as handle:
-                    handle.write("*\n")
+            file_mode = 0o600 if self._owner_only else 0o666
             run_dir = base / run_id
-            # Verify containment of run_dir before creating it.
-            if run_dir.is_symlink() or not is_within(run_dir, root, **check_kwargs()):
-                logger.warning("run log: run directory escapes root; logging disabled")
+            try:
+                with ExitStack() as held:
+                    root_dir = held.enter_context(run_log_tree.held_root(root))
+                    base_dir = held.enter_context(
+                        run_log_tree.child_directory(
+                            root_dir, dir_name, create_mode=0o777
+                        )
+                    )
+                    # Created only if absent: writing into a user's repository
+                    # is itself a mutation.
+                    run_log_tree.create_new_text(
+                        base_dir, ".gitignore", "*\n", opener=opener, mode=file_mode
+                    )
+                    # Verify containment of run_dir before creating it; a
+                    # run id must name one directory (TASK-44941).
+                    if (
+                        run_dir.is_symlink()
+                        or not is_within(run_dir, root, **check_kwargs())
+                        or not run_log_tree.is_single_component(run_id)
+                    ):
+                        logger.warning(
+                            "run log: run directory escapes root; logging disabled"
+                        )
+                        self._active = False
+                        return
+                    run_held = held.enter_context(
+                        run_log_tree.child_directory(
+                            base_dir,
+                            run_id,
+                            create_mode=0o700 if self._owner_only else 0o777,
+                        )
+                    )
+                    tree = run_log_tree.BoundTree(
+                        root, dir_name, run_id, base_dir.identity, run_held.identity
+                    )
+            except run_log_tree.RunLogPathChanged:
+                logger.warning(
+                    "run log: a log directory is a link or was replaced; "
+                    "logging disabled"
+                )
                 self._active = False
                 return
-            run_dir.mkdir(
-                mode=0o700 if self._owner_only else 0o777, parents=True, exist_ok=True
-            )
+            self._tree = tree
             from .native_source_storage import console_writer_source
 
             source = console_writer_source(self)
@@ -801,40 +844,57 @@ class RunLogWriter:
                 # Refuse to touch anything outside root -- matches bind()'s
                 # own containment discipline for `base`/`run_dir` above.
                 return
-            if not dotted.exists():
-                # Nothing to collide with: one atomic rename moves the
-                # whole tree, including any stray files, in a single step.
-                legacy.rename(dotted)
-                logger.info(
-                    f"run log: migrated legacy log directory {legacy} -> {dotted}"
+            # TASK-44941: everything below acts relative to held directories,
+            # so a link swapped in for `legacy` or `dotted` after the checks
+            # above is never listed, moved or merged through (a link raises,
+            # and the outer handler leaves the migration for a later bind).
+            with ExitStack() as held:
+                root_dir = held.enter_context(run_log_tree.held_root(root))
+                legacy_dir = held.enter_context(
+                    run_log_tree.child_directory(root_dir, legacy_name)
                 )
-                return
-            # Both exist: merge entry-by-entry, never overwriting.
-            moved = 0
-            skipped = 0
-            for entry in list(legacy.iterdir()):
-                target = dotted / entry.name
-                if target.exists():
-                    skipped += 1
-                    logger.warning(
-                        f"run log: legacy migration skipped {entry.name!r} "
-                        f"-- {target} already exists; leaving the legacy "
-                        f"copy at {entry} in place rather than overwriting"
+                if not run_log_tree.entry_exists(root_dir, dotted.name):
+                    # Nothing to collide with: one atomic rename moves the
+                    # whole tree, including any stray files, in a single
+                    # step. `rename` moves an entry, never what a link names.
+                    run_log_tree.rename_entry(
+                        root_dir, legacy_name, root_dir, dotted.name
                     )
-                    continue
-                entry.rename(target)
-                moved += 1
-            logger.info(
-                f"run log: merged legacy log directory {legacy} into "
-                f"{dotted} ({moved} moved, {skipped} skipped)"
-            )
-            # Remove the legacy directory only once it is genuinely empty --
-            # a skipped entry deliberately leaves it non-empty, and `rmdir`
-            # only ever removes an empty directory, never contents.
-            try:
-                legacy.rmdir()
-            except OSError:
-                pass
+                    logger.info(
+                        f"run log: migrated legacy log directory {legacy} -> {dotted}"
+                    )
+                    return
+                dotted_dir = held.enter_context(
+                    run_log_tree.child_directory(root_dir, dotted.name)
+                )
+                # Both exist: merge entry-by-entry, never overwriting.
+                moved = 0
+                skipped = 0
+                for name in run_log_tree.names(legacy_dir):
+                    entry = legacy / name
+                    target = dotted / name
+                    if run_log_tree.entry_exists(dotted_dir, name):
+                        skipped += 1
+                        logger.warning(
+                            f"run log: legacy migration skipped {entry.name!r} "
+                            f"-- {target} already exists; leaving the legacy "
+                            f"copy at {entry} in place rather than overwriting"
+                        )
+                        continue
+                    run_log_tree.rename_entry(legacy_dir, name, dotted_dir, name)
+                    moved += 1
+                logger.info(
+                    f"run log: merged legacy log directory {legacy} into "
+                    f"{dotted} ({moved} moved, {skipped} skipped)"
+                )
+                # Remove the legacy directory only once it is genuinely
+                # empty -- a skipped entry deliberately leaves it non-empty,
+                # and `rmdir` only ever removes an empty directory, never
+                # contents (nor what a link names).
+                try:
+                    run_log_tree.remove_empty_directory(root_dir, legacy_name)
+                except OSError:
+                    pass
         except Exception as exc:
             logger.warning(
                 "run log: legacy directory migration failed; historical "
@@ -853,22 +913,42 @@ class RunLogWriter:
         reserved for segment rolls and run end (``sync=True``): calling it
         per record into a user's project directory is wasteful.
 
+        TASK-44941: ``path`` is a file directly in the bound run directory.
+        The root, log and run directories are walked again without following
+        a link and checked against the directories pinned at bind, and the
+        file is opened relative to the held run directory without following
+        a link (``run_log_tree.append_bytes``). A link, a replaced directory
+        or a hard-linked file deactivates the writer and raises before a
+        byte is written.
+
         Args:
             path: Target file, opened in append-binary mode.
             payload: Bytes to append.
             sync: Whether to force an ``fsync`` after flushing.
+
+        Raises:
+            ValueError: ``path`` is not a file in the bound run directory.
+            OSError: The write failed or was refused.
         """
         from tldw_chatbook.Backup_Recovery.storage_admission import acquire_storage
 
+        tree = self._tree
+        if tree is None or path.parent != tree.run_path:
+            raise ValueError("run log: write outside the bound run directory")
         with acquire_storage(path):
-            import os
-
             opener = _owner_only_opener if self._owner_only else None
-            with open(path, "ab", opener=opener) as handle:
-                handle.write(payload)
-                handle.flush()
-                if sync:
-                    os.fsync(handle.fileno())
+            try:
+                run_log_tree.append_bytes(
+                    tree,
+                    path.name,
+                    payload,
+                    sync=sync,
+                    opener=opener,
+                    mode=0o600 if self._owner_only else 0o666,
+                )
+            except run_log_tree.RunLogPathChanged:
+                self._active = False
+                raise
 
     def append(
         self,
@@ -1042,9 +1122,16 @@ class RunLogWriter:
 
         payload = dict(metadata)
         try:
-            payload["segments"] = [
-                p.name for p in sorted(self.log_dir.glob("logs.*.txt"))
-            ]
+            tree = self._tree
+            if tree is None:
+                raise ValueError("run log: no bound run directory")
+            # Listed through the same held, pinned walk as every write
+            # (TASK-44941), never through a link.
+            with run_log_tree.held_run_directory(tree) as run:
+                names = run_log_tree.names(run)
+            payload["segments"] = sorted(
+                name for name in names if fnmatch.fnmatchcase(name, "logs.*.txt")
+            )
             payload["record_count"] = self._counter
             self._write_bytes(
                 self.log_dir / MANIFEST_NAME,
@@ -1052,6 +1139,8 @@ class RunLogWriter:
                 sync=True,
             )
         except Exception as exc:  # noqa: BLE001 — convenience metadata only
+            if isinstance(exc, run_log_tree.RunLogPathChanged):
+                self._active = False
             logger.warning(
                 "run log: manifest write failed category={}",
                 exc.__class__.__name__,

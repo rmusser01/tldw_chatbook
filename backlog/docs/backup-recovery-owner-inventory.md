@@ -243,12 +243,17 @@ blocker. New calls in an existing symbol also change the expected count and fail
 | --- | --- | --- | --- | --- | --- |
 | tldw_chatbook/Agents/agent_stream.py | StreamGate.feed | write | 1 | memory | in-memory StringIO response buffer |
 | tldw_chatbook/Agents/project_instruction_resolver.py | _read_candidate | open | 1 | external_input | external-notes-workspace-or-export |
-| tldw_chatbook/Agents/run_log.py | RunLogWriter._write_bytes | open | 1 | qualified | agents.history |
-| tldw_chatbook/Agents/run_log.py | RunLogWriter._write_bytes | write | 1 | qualified | agents.history |
-| tldw_chatbook/Agents/run_log.py | RunLogWriter._bind_under_scope | mkdir | 2 | qualified | agents.history |
-| tldw_chatbook/Agents/run_log.py | RunLogWriter._bind_under_scope | open | 1 | qualified | agents.history; .gitignore, owner-only in the Raw CLI run-log directory (TASK-44940) |
-| tldw_chatbook/Agents/run_log.py | RunLogWriter._bind_under_scope | write | 1 | qualified | agents.history |
-| tldw_chatbook/Agents/run_log.py | _owner_only_opener | open | 1 | qualified | agents.history; opener creating the writer's files 0600 in the Raw CLI run-log directory (TASK-44940) |
+| tldw_chatbook/Agents/run_log.py | _owner_only_opener | open | 1 | qualified | agents.history; opener creating the writer's files 0600 in the Raw CLI run-log directory (TASK-44940), used by the Windows by-path fallback (TASK-44941) |
+| tldw_chatbook/Agents/run_log_tree.py | held_root | open | 2 | qualified | agents.history; the confinement root held open, O_DIRECTORY and O_NOFOLLOW (TASK-44941) |
+| tldw_chatbook/Agents/run_log_tree.py | held_root | mkdir | 2 | qualified | agents.history; a missing confinement root created with its parents, as the writer's mkdir(parents=True) did (TASK-44941) |
+| tldw_chatbook/Agents/run_log_tree.py | child_directory | open | 1 | qualified | agents.history; log and run directories opened relative to the held parent, O_DIRECTORY and O_NOFOLLOW (TASK-44941) |
+| tldw_chatbook/Agents/run_log_tree.py | child_directory | mkdir | 2 | qualified | agents.history; log and run directories created relative to the held parent (by path on Windows), run directories 0700 in the Raw CLI run-log directory (TASK-44940, TASK-44941) |
+| tldw_chatbook/Agents/run_log_tree.py | create_new_text | open | 2 | qualified | agents.history; .gitignore created only when no entry has the name (O_EXCL, O_NOFOLLOW; by path on Windows), owner-only in the Raw CLI run-log directory (TASK-44940, TASK-44941) |
+| tldw_chatbook/Agents/run_log_tree.py | create_new_text | write | 1 | qualified | agents.history; .gitignore on the Windows by-path fallback (TASK-44941) |
+| tldw_chatbook/Agents/run_log_tree.py | append_bytes | open | 2 | qualified | agents.history; segments and MANIFEST opened relative to the held, pinned run directory without following a link (by path on Windows) (TASK-44941) |
+| tldw_chatbook/Agents/run_log_tree.py | append_bytes | write | 1 | qualified | agents.history; segments and MANIFEST on the Windows by-path fallback (TASK-44941) |
+| tldw_chatbook/Agents/run_log_tree.py | _write_all | write | 1 | qualified | agents.history; os.write to a descriptor opened by append_bytes or create_new_text (TASK-44941) |
+| tldw_chatbook/Agents/run_log_tree.py | rename_entry | os.rename | 2 | qualified | agents.history; legacy undotted run-log migration, relative to held directories (by path on Windows) (TASK-44941) |
 | tldw_chatbook/Audio/recording_service.py | AudioRecordingService._pyaudio_recording_loop | open | 1 | process_artifact | process |
 | tldw_chatbook/Audio/recording_service.py | AudioRecordingService._save_audio_file | open | 1 | process_artifact | process |
 | tldw_chatbook/Audio/streaming_sink.py | StreamingPcmSink._open | open | 1 | process_artifact | process; sounddevice/PortAudio output stream; no file locator |

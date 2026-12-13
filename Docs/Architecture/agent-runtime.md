@@ -521,7 +521,10 @@ own MCP tools or the local tools the light surface does not offer (its file
 write tools among them). The per-run run-log directory under the first writable
 binding is private storage and declares no project write (only a read of that
 root), so two agent chats on the same writable project run at once until one of
-them really writes; the run log never creates or writes through a link. The
+them really writes; the run log never creates or writes through a link, not
+even one swapped in after its checks: it creates and opens everything relative
+to directories it holds open (`Agents/run_log_tree.py`, TASK-44941; Windows
+lacks those calls, so there the window is narrowed, not closed). The
 runtime's own app with no Personal Context service cached yet counts as bounded;
 a custom cached service stays OPAQUE.
 

@@ -60,7 +60,8 @@ app-private root that model-facing run-log search/slice/statistics providers do
 not register. This requires no database migration. Agent file tools are refused
 that whole directory whatever their root, and the run-log writer binds only
 there and creates its run directories and files owner-only (POSIX modes;
-Windows does not apply them) (TASK-44940).
+Windows does not apply them) (TASK-44940), never through a link swapped in
+after its checks (TASK-44941; on Windows the window is narrowed, not closed).
 
 The future persistent PTY/ConPTY terminal is a separate backlog task. It is not
 part of this decision's first implementation phase.
