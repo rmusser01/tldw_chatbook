@@ -27,6 +27,14 @@ from Tests.UI.test_library_shell import (
 from Tests.UI.app_factory import _build_test_app
 from tldw_chatbook.Library.library_notes_state import LibraryNoteDeleteReceipt
 
+# TASK-34000.35 S0: this file boots the real app, which reads the selected
+# profile's config. Under the per-test sandbox that read raises
+# RecoveryRequired("raw_source_selection_changed") before any test body runs,
+# and polish-4a edits this file (or a file it imports), so the light job runs
+# it whole. The shared bootstrap profile is the route mounted Library suites
+# take; the conftest restores that profile's config after every test.
+pytestmark = [pytest.mark.bootstrap_profile]
+
 
 def _build_notes_host(body: str | None = None) -> LibraryHarness:
     app = _build_test_app()
@@ -681,12 +689,13 @@ def test_preview_title_css_class_is_no_longer_dead():
     with or without the rule, so a live geometry assertion can't
     discriminate this one). Pin the source instead: the selector must
     exist, grouped with its Info siblings rather than inventing a new
-    rule nothing else in this canvas has."""
+    rule nothing else in this canvas has.
+    TASK-34000.35 S0: the grouped rule moved to the Library feature sheet (features/_library.tcss); the pin follows it."""
     from pathlib import Path
 
     repo_root = Path(__file__).resolve().parents[2]
     css_source = (
-        repo_root / "tldw_chatbook/css/components/_agentic_terminal.tcss"
+        repo_root / "tldw_chatbook/css/features/_library.tcss"
     ).read_text(encoding="utf-8")
     assert (
         "#library-shell-grid.library-notes-compact "

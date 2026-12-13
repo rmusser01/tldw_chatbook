@@ -24,6 +24,14 @@ from tldw_chatbook.Widgets.Console.prompt_variables_dialog import (
     PromptVariablesDialog,
 )
 
+# TASK-34000.35 S0: this file boots the real app, which reads the selected
+# profile's config. Under the per-test sandbox that read raises
+# RecoveryRequired("raw_source_selection_changed") before any test body runs,
+# and polish-4a edits this file (or a file it imports), so the light job runs
+# it whole. The shared bootstrap profile is the route mounted Library suites
+# take; the conftest restores that profile's config after every test.
+pytestmark = [pytest.mark.bootstrap_profile]
+
 
 def _prompt_host(tmp_path, theme, *, system="", user="Hello {{name}}."):
     db, service = _real_prompt_scope_service(tmp_path)
