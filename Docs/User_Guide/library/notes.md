@@ -768,8 +768,10 @@ Both folder pickers remember where you were. Each reopens at the directory it
 last picked in *that* flow, so Import once and Keep a folder synced never move
 each other's starting point, and neither borrows the Library ingest browser's.
 The first use of either — or a remembered folder that has since been moved or
-deleted — falls through to the folder `[notes] sync_directory` names, and only
-then to your home directory. **Folder files** keeps its own separate memory,
+deleted — opens at your home directory; Keep a folder synced then reopens at
+the folder you chose to sync. The legacy `[notes] sync_directory` key is no
+longer a starting point: the cutover turns it into a paused sync folder under
+**Manage sync folders**. **Folder files** keeps its own separate memory,
 see [File notes](file-notes.md). In all three Notes folder pickers, folders
 list first, a folder row shows how many notes sit directly inside it
 ("12 notes") and marks an Obsidian vault "· vault", and **Ctrl+R** offers the
@@ -1649,8 +1651,7 @@ keys live in the [guide index](../index.md).
   written whenever a selection is made in that flow. Separate keys, so neither
   flow moves the other's starting point; **Folder files** has its own
   `[file_notes] browse`. A key naming a folder that no longer exists is
-  ignored and the picker falls back to `[notes] sync_directory`, then to your
-  home directory.
+  ignored and the picker falls back to your home directory.
 - [Lasting Notes folder sync](../../Features/notes_bidirectional_sync.md) —
   runtime, cutover, ownership, and recovery details.
 - [File notes](file-notes.md) — the **Folder files** side of the source strip.

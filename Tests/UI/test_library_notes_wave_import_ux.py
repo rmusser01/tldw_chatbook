@@ -1497,11 +1497,6 @@ async def test_ingest_browser_refuses_an_unusable_remembered_directory(
             remembered if section == "library.ingest" else None
         ),
     )
-    monkeypatch.setattr(
-        browse_location_module,
-        "get_cli_setting",
-        lambda section, key=None, default=None: None,
-    )
     monkeypatch.chdir(tmp_path)
     (tmp_path / "relative").mkdir()
     (tmp_path / "relative" / "dir").mkdir()

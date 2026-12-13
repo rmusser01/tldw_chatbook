@@ -6747,8 +6747,8 @@ class LibraryNotesController:
         last-used directory. The stored value is persisted user state, so it
         is validated in ``library_browse_location`` before it is used.
         """
-        # task-32251 AC#5: falls through to `[notes] sync_directory`, then
-        # home (`browse_start_directory`).
+        # Nothing usable remembered: home (`browse_start_directory`; the
+        # legacy `[notes] sync_directory` is the migrator's, TASK-34000.30.20).
         return str(
             browse_start_directory(
                 get_cli_setting("library.notes_sync", "last_directory", None)
@@ -6910,7 +6910,7 @@ class LibraryNotesController:
         page = self._library_notes_sync_controller.snapshot.root_page + event.delta
         self._library_notes_sync_controller.set_root_page(page)
     @on(LibraryNotesSyncRootsCanvas.ReceiptsRetryRequested)
-    def handle_library_notes_sync_receipts_retry(
+    def handle_library_notes_lasting_receipts_retry(
         self, event: LibraryNotesSyncRootsCanvas.ReceiptsRetryRequested
     ) -> None:
         """Re-read every sync folder's write history (TASK-34000.30 N-19)."""

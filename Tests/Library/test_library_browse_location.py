@@ -145,59 +145,80 @@ def test_home_is_never_used_as_a_silent_stand_in_for_a_real_directory():
     assert validated_browse_directory(str(Path.home())) == Path.home().resolve()
 
 
-# --- task-32251 AC#5: the configured notes folder beats bare $HOME ----------
+# --- TASK-34000.30.20: each picker reopens where it was used, else home ------
+#
+# task-32251 AC#5 (da358ee63d) made the retired ``[notes] sync_directory`` key
+# the fallback between a picker's own memory and home. The lasting-sync
+# cutover (d9722bbf39) had already retired that key: the migrator turns it
+# into a paused candidate root and is its only reader
+# (Tests/Notes/test_notes_sync_cutover.py). A user's sync root is where
+# "Keep a folder synced" reopens, because that door remembers the folder it
+# returned (task-32174).
 
 
-def test_a_remembered_directory_still_wins(tmp_path, monkeypatch):
+def test_a_remembered_directory_still_wins(tmp_path):
     from tldw_chatbook.Library.library_browse_location import browse_start_directory
 
     remembered = tmp_path / "remembered"
-    configured = tmp_path / "configured"
     remembered.mkdir()
-    configured.mkdir()
-    monkeypatch.setattr(
-        module,
-        "get_cli_setting",
-        lambda section, key=None, default=None: str(configured),
-    )
     assert browse_start_directory(str(remembered)) == remembered.resolve()
 
 
-def test_the_configured_notes_folder_is_offered_before_home(tmp_path, monkeypatch):
-    """AC#5: with nothing remembered, open where the user keeps notes."""
+def test_the_retired_notes_sync_directory_is_never_a_start_folder(
+    tmp_path, monkeypatch
+):
+    """A legacy key naming a real folder does not move a picker off home."""
     from tldw_chatbook.Library.library_browse_location import browse_start_directory
 
-    configured = tmp_path / "configured"
-    configured.mkdir()
+    legacy = tmp_path / "legacy-notes"
+    legacy.mkdir()
     seen: list[tuple] = []
 
-    def fake_get(section, key=None, default=None):
+    def legacy_config(section, key=None, default=None):
         seen.append((section, key))
-        return str(configured)
+        return str(legacy) if (section, key) == ("notes", "sync_directory") else default
 
-    monkeypatch.setattr(module, "get_cli_setting", fake_get)
-    assert browse_start_directory(None) == configured.resolve()
-    assert seen == [("notes", "sync_directory")]
+    # raising=False: the module no longer imports a config reader at all.
+    monkeypatch.setattr(module, "get_cli_setting", legacy_config, raising=False)
+    assert browse_start_directory(None) == Path.home()
+    assert seen == []
 
 
-def test_home_is_still_the_last_resort(monkeypatch):
+def test_home_is_still_the_last_resort():
     from tldw_chatbook.Library.library_browse_location import browse_start_directory
 
-    monkeypatch.setattr(
-        module, "get_cli_setting", lambda section, key=None, default=None: None
-    )
     assert browse_start_directory(None) == Path.home()
 
 
-def test_an_unusable_configured_notes_folder_is_skipped(monkeypatch):
+def test_an_unusable_remembered_folder_falls_back_to_home():
     from tldw_chatbook.Library.library_browse_location import browse_start_directory
 
-    monkeypatch.setattr(
-        module,
-        "get_cli_setting",
-        lambda section, key=None, default=None: "~/definitely/not/here/32251",
+    assert browse_start_directory("~/definitely/not/here/32251") == Path.home()
+
+
+def test_a_sync_root_chosen_through_keep_a_folder_synced_is_where_it_reopens(
+    tmp_path, monkeypatch
+):
+    """A user who has a sync root finds that door open on it next time."""
+    from tldw_chatbook.Library.library_browse_location import browse_start_directory
+
+    root = tmp_path / "vault"
+    root.mkdir()
+    saved: list[dict] = []
+    _capture_writes(monkeypatch, saved)
+
+    section = "library.notes_sync"  # the door's own key (library_notes_controller)
+    generation = claim_browse_directory(section, "last_directory")
+    remember_browse_directory(
+        section,
+        "last_directory",
+        root,
+        generation,
+        recent_context=picker_recent_context(section),
     )
-    assert browse_start_directory(None) == Path.home()
+
+    remembered = saved[-1][section]["last_directory"]
+    assert browse_start_directory(remembered) == root.resolve()
 
 
 def test_a_notes_door_also_records_the_root_it_returned(tmp_path, monkeypatch):

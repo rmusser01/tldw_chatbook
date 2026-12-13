@@ -483,7 +483,7 @@ the Parakeet install dialog. Global keys live in the
 | Key | What it remembers |
 |---|---|
 | `ingest.backend` | Whether imports target this machine or the server. |
-| `ingest.last_directory` | The folder "Browse…" opens in next time. A value that is relative, traversing, or names a folder that no longer exists is ignored; the browser falls back to `[notes] sync_directory`, then to your home directory. Two picks made in quick succession settle on the later one. |
+| `ingest.last_directory` | The folder "Browse…" opens in next time. A value that is relative, traversing, or names a folder that no longer exists is ignored; the browser falls back to your home directory. Two picks made in quick succession settle on the later one. |
 | `ingest_options.<group>.<field>` | Every per-type option, saved when you start an import (e.g. `ingest_options.generic.chunk_size`). |
 | `ingest_directory_scan_limit` | Folder scan cap (default 1000). |
 

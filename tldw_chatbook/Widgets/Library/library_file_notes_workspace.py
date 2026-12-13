@@ -7846,8 +7846,8 @@ class LibraryFileNotesWorkspace(Vertical):
         last-used directory. The stored value is persisted user state, so it
         is validated in ``library_browse_location`` before it is used.
         """
-        # task-32251 AC#5: nothing remembered yet falls through to the
-        # folder `[notes] sync_directory` already names, then home.
+        # Nothing usable remembered: home (`browse_start_directory`; the
+        # legacy `[notes] sync_directory` is the migrator's, TASK-34000.30.20).
         return browse_start_directory(
             get_cli_setting("file_notes", "browse", None)
         )

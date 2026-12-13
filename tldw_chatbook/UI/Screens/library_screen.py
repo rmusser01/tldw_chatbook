@@ -26731,8 +26731,8 @@ class LibraryScreen(BaseAppScreen):
         last-used directory. The stored value is persisted user state, so it
         is validated in ``library_browse_location`` before it is used.
         """
-        # task-32251 AC#5: falls through to `[notes] sync_directory`, then
-        # home (`browse_start_directory`).
+        # Nothing usable remembered: home (`browse_start_directory`; the
+        # legacy `[notes] sync_directory` is the migrator's, TASK-34000.30.20).
         return str(
             browse_start_directory(
                 get_cli_setting("library.notes_import", "last_directory", None)
@@ -26766,7 +26766,7 @@ class LibraryScreen(BaseAppScreen):
         await self._open_library_notes_sync_roots()
 
     @on(LibraryNotesAddFromFilesCanvas.ManageRootsRequested)
-    async def handle_library_notes_sync_manage_roots(
+    async def handle_library_notes_lasting_manage_roots(
         self, event: LibraryNotesAddFromFilesCanvas.ManageRootsRequested
     ) -> None:
         """Open the root list from the activation receipt (TASK-34000.17 AC#4)."""
@@ -26910,10 +26910,10 @@ class LibraryScreen(BaseAppScreen):
         return self._notes_controller.handle_library_notes_lasting_root_page(event)
 
     @on(LibraryNotesSyncRootsCanvas.ReceiptsRetryRequested)
-    def handle_library_notes_sync_receipts_retry(
+    def handle_library_notes_lasting_receipts_retry(
         self, event: LibraryNotesSyncRootsCanvas.ReceiptsRetryRequested
     ) -> None:
-        return self._notes_controller.handle_library_notes_sync_receipts_retry(event)
+        return self._notes_controller.handle_library_notes_lasting_receipts_retry(event)
 
     @on(LibraryNotesSyncRootsCanvas.RootActionRequested)
     async def handle_library_notes_lasting_root_action(

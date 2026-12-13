@@ -21,7 +21,7 @@ from pathlib import Path
 
 from loguru import logger
 
-from ..config import get_cli_setting, save_settings_to_cli_config
+from ..config import save_settings_to_cli_config
 from ..Utils.path_validation import validate_existing_absolute_directory
 
 #: Serializes the generation check with the config write it guards, so the
@@ -55,31 +55,23 @@ def validated_browse_directory(remembered: object) -> Path | None:
 
 
 def browse_start_directory(remembered: object) -> Path:
-    """Return where a folder picker should open, with every fallback.
+    """Return where a folder picker should open: its own memory, else home.
 
-    task-32251 AC#5: before anything has been remembered for a context,
-    every picker opened at ``$HOME`` -- even though ``[notes]
-    sync_directory`` already names the folder this user keeps notes in.
-    Home stays the last resort.
+    task-32251 AC#5 put the legacy ``[notes] sync_directory`` between the two.
+    The lasting-sync cutover had already retired that key: its migrator is
+    the only reader (TASK-34000.30.20). "Keep a folder synced" remembers the
+    folder it returned, so a user's sync root is where that door reopens.
 
     Args:
         remembered: The raw ``[section] key`` value for this picker's own
             context, as ``get_cli_setting`` returned it.
 
     Returns:
-        The remembered directory, else the configured notes sync
-        directory, else the user's home directory. Every candidate goes
-        through :func:`validated_browse_directory`, so a configured value
-        that is relative, traversing or gone is skipped like any other.
+        The remembered directory when it passes
+        :func:`validated_browse_directory`, else the user's home directory.
     """
-    for candidate in (
-        remembered,
-        get_cli_setting("notes", "sync_directory", None),
-    ):
-        validated = validated_browse_directory(candidate)
-        if validated is not None:
-            return validated
-    return Path.home()
+    validated = validated_browse_directory(remembered)
+    return validated if validated is not None else Path.home()
 
 
 def picker_recent_context(section: str) -> str:
