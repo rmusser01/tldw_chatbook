@@ -266,6 +266,7 @@ from tldw_chatbook.Chat.console_scratch_space import ConsoleScratchSpaceManager
 from tldw_chatbook.Chat.console_prepared_request import (
     CONTINUATION_OWNER_KEY,
     MEMORY_OWNER_KEY,
+    NATIVE_MESSAGE_ID_KEY,
     PERSISTED_CONVERSATION_ID_KEY,
     PERSISTED_MESSAGE_ID_KEY,
     THINKING_OWNER_KEY,
@@ -2408,11 +2409,6 @@ PROVIDER_CONTINUATION_RECOVERY_REQUIRED = (
     "Recover the interrupted tool run before sending a new message: "
     "Resume or Discard it first."
 )
-
-# Private payload-row key threading a transcript message's native id through
-# sidecar attachment. Durable memory projection uses the separate persisted-id
-# annotations and provider serialization strips every private key.
-NATIVE_MESSAGE_ID_KEY = "_native_message_id"
 
 
 def _build_speculative_voice_capture_request(
@@ -25221,8 +25217,7 @@ class ConsoleChatController:
             )
             if context_block is not None:
                 return context_block
-        from .console_trace_row_sources import with_conversation_memory as with_memory
-        plain_request = with_memory(trace_request, preflight_rows, provider_messages)
+        projected_rows = provider_messages  # still with ids, for the plain path below
         hook_owner = getattr(self, "_hooks_v2_submissions", {}).get(
             asyncio.current_task()
         )
@@ -25447,6 +25442,7 @@ class ConsoleChatController:
 
                 raise AutomaticWorkRefused("native_goal_required")
             from .console_plugin_context import _native_provider_entries
+            from .console_trace_row_sources import with_conversation_memory as with_memory
 
             return await self._run_direct_provider_reply(
                 resolution=resolution,
@@ -25469,7 +25465,7 @@ class ConsoleChatController:
                 generation_token=generation_token,
                 before_provider_dispatch=before_provider_dispatch,
                 capture_mode_override=capture_mode_override,
-                trace_request=plain_request,
+                trace_request=with_memory(trace_request, preflight_rows, projected_rows),
                 plugin_context=_native_provider_entries(
                     turn_context.skill_context_maximum,
                     provider_messages,

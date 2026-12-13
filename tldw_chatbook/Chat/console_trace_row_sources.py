@@ -25,6 +25,7 @@ from tldw_chatbook.Chat.console_chat_models import ConsoleMessageRole
 from tldw_chatbook.Chat.console_prepared_request import (
     MEMORY_OWNER_KEY,
     MEMORY_OWNER_VALUE,
+    NATIVE_MESSAGE_ID_KEY,
     PreparedConsoleRequest,
     freeze_json,
 )
@@ -204,8 +205,6 @@ def with_conversation_memory(
         run of whole units whose removal leaves exactly the kept rows. These
         shapes are TASK-46521.
     """
-    from tldw_chatbook.Chat.console_chat_controller import NATIVE_MESSAGE_ID_KEY
-
     memory = [row for row in after if row.get(MEMORY_OWNER_KEY) == MEMORY_OWNER_VALUE]
     provenance = None if request is None else request.provenance
     if (
