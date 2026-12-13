@@ -772,7 +772,9 @@ async def test_a_blank_delta_restarts_the_first_token_window(
     from tldw_chatbook.Chat import stream_stall_watchdog
     from tldw_chatbook.Chat.stream_stall_watchdog import watch_content_stalls
 
-    window, grace, blank_at, text_at = 1.0, 0.05, 0.5, 1.3
+    # Without the restart the stall is final at 1.55 s, before the text
+    # (1.9 s); with it the wait runs to 2.3 s. Each side has >= 0.35 s slack.
+    window, grace, blank_at, text_at = 1.5, 0.05, 0.75, 1.9
     monkeypatch.setattr(stream_stall_watchdog, "FIRST_TOKEN_OUTCOME_GRACE_SECONDS", grace)
     async with _console(tmp_path, monkeypatch, response_mode="stream") as console:
         app = _app_for(console)
@@ -929,7 +931,8 @@ async def test_first_token_seconds_count_from_dispatch(tmp_path, monkeypatch) ->
 
         assert result.category is SetupProbeCategory.REPLIED, result
         assert result.first_token_seconds is not None
-        assert 0 <= result.first_token_seconds < 0.5, result.first_token_seconds
+        # Counted from submit it would hold the 0.6 s before dispatch.
+        assert 0 <= result.first_token_seconds < 0.6, result.first_token_seconds
         assert result.elapsed_seconds >= 0.6
 
 
