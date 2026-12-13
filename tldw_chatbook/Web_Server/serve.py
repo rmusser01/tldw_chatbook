@@ -2584,7 +2584,8 @@ def run_web_server(
     # [web_server] host/port were never honoured. A configured host meets
     # build_web_auth_policy in create_server exactly as --host does. The file
     # is hand-edited, so its values are checked here as argparse checks the
-    # flags: an unusable host or port falls back to the default (review r1).
+    # flags: an unusable host, port or title falls back to the default
+    # (review r1; the title, TASK-34700 code review).
     if host is None:
         host = get_cli_setting("web_server", "host", "localhost")
         host = host.strip() if isinstance(host, str) and host.strip() else "localhost"
@@ -2594,6 +2595,7 @@ def run_web_server(
         )
     if title is None:
         title = get_cli_setting("web_server", "title", "tldw chatbook")
+        title = title.strip() if isinstance(title, str) and title.strip() else "tldw chatbook"
     if debug is None:
         debug = coerce_bool_setting(get_cli_setting("web_server", "debug", False), False)
 

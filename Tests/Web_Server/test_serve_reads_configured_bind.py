@@ -151,3 +151,25 @@ def test_an_unusable_configured_bind_falls_back_to_the_defaults(
     serve.run_web_server()
 
     assert (received["host"], received["port"], received["debug"]) == expected
+
+
+@pytest.mark.parametrize(
+    ("web_server", "expected"),
+    [
+        ('title = 5\n', "tldw chatbook"),
+        ('title = ["g20"]\n', "tldw chatbook"),
+        ('title = "   "\n', "tldw chatbook"),
+        ('title = " g20 served "\n', "g20 served"),
+    ],
+)
+def test_an_unusable_configured_title_falls_back_to_the_default(
+    tmp_path, served, web_server, expected
+):
+    """Code review (Minor 4): the title is checked like host, port and debug.
+    A hand-edited ``title = 5`` or a list reached ``create_server`` as it was."""
+    _select(tmp_path, served, web_server)
+    received = _capture_create_server(served)
+
+    serve.run_web_server()
+
+    assert received["title"] == expected
