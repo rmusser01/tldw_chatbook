@@ -640,13 +640,27 @@ async def test_a_click_survives_an_unchanged_receipt_resync() -> None:
         canvas.sync_state(replace(canvas.snapshot))
         await pilot.pause()
         app.post_message(events.MouseUp(**mouse))
-        await pilot.pause()
-        assert [
-            message
-            for message in app.messages
-            if isinstance(message, LibraryNoteImportCanvas.ViewImportedNotesRequested)
-        ], "the click between MouseDown and MouseUp was lost"
+
+        def viewed() -> bool:
+            return any(
+                isinstance(message, LibraryNoteImportCanvas.ViewImportedNotesRequested)
+                for message in app.messages
+            )
+
+        # Click -> Pressed -> the canvas message is App-routed: poll, as
+        # lessons-textual.md records a single pause flaking under load.
+        for _ in range(100):
+            if viewed():
+                break
+            await pilot.pause(0.02)
+        assert viewed(), "the click between MouseDown and MouseUp was lost"
         assert app.query_one("#note-import-view-notes", Button) is view
+
+        # A compact change still re-renders the unchanged receipt.
+        canvas.compact = not canvas.compact
+        canvas.sync_state(replace(canvas.snapshot))
+        await pilot.pause()
+        assert app.query_one("#note-import-view-notes", Button) is not view
 
         # A real change still re-renders the receipt.
         canvas.sync_state(replace(canvas.snapshot, notes_written=11))
