@@ -1814,7 +1814,10 @@ _BUDGETS: dict[str, tuple[str, int, int]] = {
     #: the payload reads without moving the selection: +62 lines, +1 method;
     #: on dev 5de0c86294 that is 33640 -> 33702 lines, methods 1316 within
     #: dev's row of 1319 (measured).
-    "tldw_chatbook/UI/Screens/library_screen.py": ("LibraryScreen", 33702, 1319),
+    #: Review minors 1-2: the link reports what it inserted from its one read
+    #: (fail closed), and a link that fails after its write removes it: +13
+    #: lines, methods unchanged: 33702 -> 33715 lines on dev 5de0c86294 (measured).
+    "tldw_chatbook/UI/Screens/library_screen.py": ("LibraryScreen", 33715, 1319),
 }
 
 # Retired 2026-09-19 (core-review TASK-32809.1). This was a one-time guard

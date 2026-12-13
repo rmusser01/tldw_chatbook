@@ -14195,12 +14195,20 @@ class LibraryScreen(BaseAppScreen):
         self._invalidate_library_workspace_depth_state()
         self._sync_library_conversation_reader()
 
-    def _link_selected_conversation_to_workspace(self) -> str:
+    def _link_selected_conversation_to_workspace(
+        self, *, on_insert: Callable[[str, str], None] | None = None
+    ) -> str:
         """Link the open conversation into the active workspace (task-32056).
 
         The remedy the refusal used to name without offering. A no-op when
         the registry, the active workspace, or the loaded conversation is
         missing -- each of those already blocks the action's own affordance.
+
+        Args:
+            on_insert: Called with ``(workspace_id, conversation_id)`` only
+                when THIS call inserted the membership (TASK-34000.35 review
+                Minor 1: the hand-off's take-back reads this one read, not
+                a second one of its own).
 
         Returns:
             The linked workspace's display name, or ``""`` when nothing was
@@ -14226,6 +14234,7 @@ class LibraryScreen(BaseAppScreen):
                     severity="warning",
                 )
             return ""
+        inserting = ""
         try:
             active = registry.get_active_workspace()
             if active is None:
@@ -14246,6 +14255,8 @@ class LibraryScreen(BaseAppScreen):
                     item_type="conversation", item_id=conversation_id
                 )
             )
+            if not already_linked:
+                inserting = active.workspace_id
             registry.link_membership(
                 active.workspace_id,
                 item_type="conversation",
@@ -14259,6 +14270,19 @@ class LibraryScreen(BaseAppScreen):
             logger.opt(exception=True).warning(
                 "Library conversation could not be linked to the active workspace."
             )
+            if inserting:
+                # TASK-34000.35 review Minor 2: ``link_membership`` commits its
+                # INSERT before reading the row back, so a failure there would
+                # leave a membership this notice says was not made. The read
+                # above proved none existed, so removing it is safe; best effort.
+                try:
+                    registry.unlink_membership(
+                        inserting, item_type="conversation", item_id=conversation_id
+                    )
+                except Exception:
+                    logger.opt(exception=True).warning(
+                        "Library conversation failed link could not be cleaned up."
+                    )
             if callable(notify):
                 notify(
                     "This conversation could not be linked to the active "
@@ -14275,6 +14299,8 @@ class LibraryScreen(BaseAppScreen):
             self._set_library_conversation_link_receipt(
                 workspace_name, active.workspace_id
             )
+            if on_insert is not None:
+                on_insert(active.workspace_id, conversation_id)
         self._invalidate_library_workspace_depth_state()
         self._sync_library_conversation_reader()
         return workspace_name
@@ -14282,40 +14308,27 @@ class LibraryScreen(BaseAppScreen):
     def _link_selected_conversation_for_hand_off(self) -> Callable[[], None] | None:
         """Link for "Use as source" and return its take-back (TASK-34000.35 L-09).
 
-        The active workspace and whether the conversation is already its
-        member are read BEFORE linking, so the take-back removes only a
-        membership this press inserted (pre-flight D8). It never reads the
-        visible receipt: a block standing again hides that receipt (and
-        Undo's gate with it), but the press still owns its link.
+        The take-back removes only a membership this press inserted
+        (pre-flight D8), as the link's own read reports it (``on_insert``):
+        one read, so a failed read links nothing (review Minor 1, fail
+        closed) and the link's notice says so. It never reads the visible
+        receipt: a block standing again hides that receipt (and Undo's gate
+        with it), but the press still owns its link.
 
         Returns:
             ``None`` when the link failed; a no-op when this press inserted
-            nothing (already a member, or no active workspace was read);
-            otherwise a callable that removes that one membership by its
-            workspace id and clears the receipt.
+            nothing (already a member); otherwise a callable that removes
+            that one membership by its workspace id and clears the receipt.
         """
         registry = getattr(self.app_instance, "workspace_registry_service", None)
-        conversation_id = str(
-            self._conversations_state.reader_state.loaded_id or ""
-        ).strip()
-        workspace_id = ""
-        try:
-            active = registry.get_active_workspace() if registry is not None else None
-            if active is not None and conversation_id and not any(
-                membership.workspace_id == active.workspace_id
-                for membership in registry.get_item_memberships(
-                    item_type="conversation", item_id=conversation_id
-                )
-            ):
-                workspace_id = active.workspace_id
-        except Exception:
-            logger.opt(exception=True).warning(
-                "Library conversation memberships could not be read before linking."
-            )
-        if not self._link_selected_conversation_to_workspace():
+        inserted: list[tuple[str, str]] = []
+        if not self._link_selected_conversation_to_workspace(
+            on_insert=lambda *key: inserted.append(key)
+        ):
             return None
-        if not workspace_id:
+        if not inserted:
             return lambda: None
+        ((workspace_id, conversation_id),) = inserted
 
         def take_back() -> None:
             try:
