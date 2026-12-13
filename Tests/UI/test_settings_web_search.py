@@ -357,7 +357,7 @@ async def test_still_encrypted_saved_key_reads_as_not_configured(request, setup)
     path.write_text(toml.dumps(raw), encoding="utf-8")
     model.revert()
     field = catalog.BACKENDS["serper"].fields[0]
-    blocker = "Serper: Saved API key is still encrypted — re-enter or clear it."
+    blocker = "Saved API key for Serper is still encrypted — re-enter or clear it."
 
     assert model.field_status(field) == (
         "Saved API key is still encrypted — re-enter or clear it."

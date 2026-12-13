@@ -46,7 +46,7 @@ def test_a_still_encrypted_saved_key_is_a_setup_blocker_not_a_missing_key():
     raw = {"SearchEngines": {"serper_search_api_key": STRANDED}}
 
     assert catalog.setup_issues("serper", raw) == [
-        "Serper: Saved API key is still encrypted — re-enter or clear it."
+        "Saved API key for Serper is still encrypted — re-enter or clear it."
     ]
 
 
@@ -63,9 +63,12 @@ def test_web_search_uses_readiness_s_one_still_encrypted_sentence():
     )
     assert catalog.still_encrypted_source(SERPER_KEY) == STILL_ENCRYPTED_REASON
     assert catalog.still_encrypted_hint(SERPER_KEY) == STILL_ENCRYPTED_REENTER_OR_CLEAR
-    assert catalog.setup_issues(
+    (blocker,) = catalog.setup_issues(
         "serper", {"SearchEngines": {"serper_search_api_key": STRANDED}}
-    ) == ["Serper: " + STILL_ENCRYPTED_REENTER_OR_CLEAR]
+    )
+    # The blocker keeps its neighbours' "for <Backend>" shape (diff check,
+    # Minor 1) and differs from the shared sentence only by the backend.
+    assert blocker.replace(" for Serper", "", 1) == STILL_ENCRYPTED_REENTER_OR_CLEAR
 
 
 def test_a_hand_encrypted_plain_field_is_named_by_its_own_label():

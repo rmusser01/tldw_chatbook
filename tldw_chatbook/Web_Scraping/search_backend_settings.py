@@ -239,19 +239,30 @@ def still_encrypted_source(field: FieldSpec) -> str:
     return f"Saved {field.label} is still encrypted"
 
 
+def _still_encrypted_ending() -> str:
+    """Readiness's shared " — re-enter or clear it." ending, defined only there."""
+    from tldw_chatbook.Chat.provider_readiness import (
+        STILL_ENCRYPTED_REASON,
+        STILL_ENCRYPTED_REENTER_OR_CLEAR,
+    )
+
+    return STILL_ENCRYPTED_REENTER_OR_CLEAR.removeprefix(STILL_ENCRYPTED_REASON)
+
+
 def still_encrypted_hint(field: FieldSpec) -> str:
     """The still-encrypted source plus readiness's shared "re-enter or clear" ending.
 
     For an API key this is exactly ``STILL_ENCRYPTED_REENTER_OR_CLEAR``, the
     sentence Speech & TTS shows too (TASK-34100.4.1).
     """
-    from tldw_chatbook.Chat.provider_readiness import (
-        STILL_ENCRYPTED_REASON,
-        STILL_ENCRYPTED_REENTER_OR_CLEAR,
-    )
+    return still_encrypted_source(field) + _still_encrypted_ending()
 
-    return STILL_ENCRYPTED_REENTER_OR_CLEAR.replace(
-        STILL_ENCRYPTED_REASON, still_encrypted_source(field), 1
+
+def still_encrypted_blocker(field: FieldSpec, backend: BackendSpec) -> str:
+    """Setup blocker naming the backend, shaped like its "... for <Backend>" neighbours."""
+    return (
+        f"Saved {field.label} for {backend.label} is still encrypted"
+        f"{_still_encrypted_ending()}"
     )
 
 
@@ -297,7 +308,7 @@ def setup_issues(backend_id: str, raw: Mapping[str, object]) -> list[str]:
     values = resolve_backend_fields(backend_id, raw)
     issues = [
         (
-            f"{backend.label}: {still_encrypted_hint(field)}"
+            still_encrypted_blocker(field, backend)
             if saved_field_still_encrypted(field, raw)
             else f"Add {field.label} for {backend.label} (or set {field.env_var})."
         )

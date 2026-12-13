@@ -198,8 +198,8 @@ A saved key that is still encrypted (encryption was turned off with the key
 left encrypted, or the config was copied from a profile that uses encryption)
 is never sent. Its source line reads "Saved API key is still encrypted —
 re-enter or clear it." (once a replacement or clear is staged, just "Saved API
-key is still encrypted."), the setup status reads "Setup incomplete: Serper:
-Saved API key is still encrypted — re-enter or clear it." (with that
+key is still encrypted."), the setup status reads "Setup incomplete: Saved API
+key for Serper is still encrypted — re-enter or clear it." (with that
 backend's name), **Test saved settings** stays unavailable, and the default
 backend line warns the same way. Enter the key again, or use **Clear local…**
 and save. An environment variable for that backend still takes precedence.

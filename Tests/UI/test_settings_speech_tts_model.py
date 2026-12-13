@@ -2035,7 +2035,8 @@ async def test_inspector_branches_on_local_encrypted_not_on_shadowing(
     # Code review (Minor 2): the inspector inferred "still encrypted" from
     # local_saved, an Environment source and NOT local_shadowed. Each state
     # below flips local_shadowed against that inference; the copy must follow
-    # local_encrypted alone. A Replace then saves plaintext, so the flag clears.
+    # local_encrypted alone. Clear (with the environment variable still set)
+    # and Replace both reset the flag, so the line goes away.
     from dataclasses import replace
 
     from textual.widgets import Collapsible, Static
@@ -2053,28 +2054,22 @@ async def test_inspector_branches_on_local_encrypted_not_on_shadowing(
         return " ".join(str(node.render()) for node in details.query(Static))
 
     environment = {"ELEVENLABS_API_KEY": "environment-secret"}
-    encrypted = load_global_speech_tts_state(
-        {
-            "COMPREHENSIVE_CONFIG_RAW": {
-                "api_settings": {"elevenlabs": {"api_key": _STRANDED_CREDENTIAL}}
-            }
-        },
-        environment=environment,
-    )
-    credential = encrypted.credentials["elevenlabs"]
-    assert credential.local_encrypted is True
-    encrypted.credentials["elevenlabs"] = replace(credential, local_shadowed=True)
-    app = _PanelHarness(configure_provider="elevenlabs", state=encrypted)
-    async with app.run_test(size=(150, 150)) as pilot:
-        await pilot.pause()
-        technical = technical_copy(app)
-        assert STILL_ENCRYPTED_REENTER_OR_CLEAR in technical
-        assert "A saved local fallback is shadowed." not in technical
 
-        panel = app.query_one("#panel", SpeechTTSSettingsPanel)
-        panel.submit_credential_mutation(
-            "elevenlabs", CredentialIntent.REPLACE, "replacement-secret"
+    def encrypted_under_environment():
+        state = load_global_speech_tts_state(
+            {
+                "COMPREHENSIVE_CONFIG_RAW": {
+                    "api_settings": {"elevenlabs": {"api_key": _STRANDED_CREDENTIAL}}
+                }
+            },
+            environment=environment,
         )
+        assert state.credentials["elevenlabs"].local_encrypted is True
+        return state
+
+    async def save_credential(app, pilot, intent, value):
+        panel = app.query_one("#panel", SpeechTTSSettingsPanel)
+        panel.submit_credential_mutation("elevenlabs", intent, value)
         await pilot.pause()
         panel.receive_stts_settings_save_result(
             STTSSettingsSaveResult(
@@ -2086,6 +2081,45 @@ async def test_inspector_branches_on_local_encrypted_not_on_shadowing(
             )
         )
         await pilot.pause()
+        await pilot.pause()  # the panel recomposes in call_later
+        return panel
+
+    flipped = encrypted_under_environment()
+    flipped.credentials["elevenlabs"] = replace(
+        flipped.credentials["elevenlabs"], local_shadowed=True
+    )
+    app = _PanelHarness(configure_provider="elevenlabs", state=flipped)
+    async with app.run_test(size=(150, 150)) as pilot:
+        await pilot.pause()
+        technical = technical_copy(app)
+        assert STILL_ENCRYPTED_REENTER_OR_CLEAR in technical
+        assert "A saved local fallback is shadowed." not in technical
+
+    # Clear with the environment variable still set: the source stays
+    # Environment, so only the reset flag removes the still-encrypted line.
+    app = _PanelHarness(
+        configure_provider="elevenlabs", state=encrypted_under_environment()
+    )
+    async with app.run_test(size=(150, 150)) as pilot:
+        await pilot.pause()
+        assert STILL_ENCRYPTED_REENTER_OR_CLEAR in technical_copy(app)
+        panel = await save_credential(app, pilot, CredentialIntent.CLEAR, None)
+        assert [event.delete_setting_keys for event in app.events] == [
+            ("elevenlabs_api_key",)
+        ]
+        assert panel.state.credentials["elevenlabs"].local_encrypted is False
+        technical = technical_copy(app)
+        assert "Credential provenance: Environment;" in technical
+        assert STILL_ENCRYPTED_REENTER_OR_CLEAR not in technical
+
+    app = _PanelHarness(
+        configure_provider="elevenlabs", state=encrypted_under_environment()
+    )
+    async with app.run_test(size=(150, 150)) as pilot:
+        await pilot.pause()
+        panel = await save_credential(
+            app, pilot, CredentialIntent.REPLACE, "replacement-secret"
+        )
         assert panel.state.credentials["elevenlabs"].local_encrypted is False
 
     plain = load_global_speech_tts_state(

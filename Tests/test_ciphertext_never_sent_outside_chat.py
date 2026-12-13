@@ -606,7 +606,7 @@ def test_settings_test_search_never_sends_a_still_encrypted_saved_key(monkeypatc
     assert sent == []
     assert result.ok is False
     assert result.message == (
-        "Serper: Saved API key is still encrypted — re-enter or clear it."
+        "Saved API key for Serper is still encrypted — re-enter or clear it."
     )
 
 
