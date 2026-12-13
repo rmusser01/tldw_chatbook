@@ -36,6 +36,7 @@
 **What to do.**
 - After `run_forever()` returns, run the loop again until the queued tasks settle: `loop.run_until_complete(...)` over `asyncio.all_tasks()`, as `asyncio.run` does at teardown. Handles still in the ready queue run before that drain's first step.
 - Make that set final first. Check admission and queue each call under the lock that marks the service closed, and stop the loop only after marking it. A later call is then refused with a typed error instead of reaching a stopped or closed loop.
+- A typed refusal still loses what the refused call would have written. Review round 2 found that a `complete_run` settle refused behind finalize left its process row `published` on disk, which kept plugins out of backups. Keep the owning record live until such a call lands, so close refuses (retryably) instead, and test the on-disk row, not just the caller's outcome.
 - In the test, stop a stranded worker in a `finally` that still runs when the close's own bound raises. In one control here, `wait_for(close)` raised before the cleanup line; close's untimed `to_thread(thread.join)` stayed blocked, and the run sat 120 s in loop teardown until pytest-timeout fired.
 
 ## A fake processor result with a top-level title hid that blank-title imports never read PDF metadata (TASK-34000.33, 2026-12-03)

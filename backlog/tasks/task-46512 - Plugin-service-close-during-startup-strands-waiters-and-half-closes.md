@@ -110,4 +110,49 @@ The reviewer's probes are in `/private/tmp/claude-501/s/100002625798/scratchpad/
 - `Tests/Plugins` at -n 4: 1314 passed, 4 skipped, 3 failed. The 3 are the same dev reds as above, with the same errors.
 - `ruff check`, `ruff --select F` and `ruff format --check` on both files: clean. `Tests/lint/ruff_gate.py`: exit 0. `scripts/preflight.sh`: all checks passed, with the reviewed diagnostic-inventory row.
 - `service.py` is now 2813 lines; it still has no size-ratchet row.
+
+**Review round 2 (2026-12-13, at ac8225a55f).** Both round-1 Importants were confirmed fixed. One new Important came from round 1's refusal behaviour.
+
+**Behaviour change from base.** A terminal call queued while finalize runs is now refused with `plugin_service_closed` (round 1: `finish` marks the service closed, and the drain refuses each queued `_invoke`). On base such a call usually ran after `usage.shutdown()` had saved the clean checkpoint, or hung if it landed behind the stop. The refusal follows `_invoke`'s rule that nothing queued before shutdown runs after the final clean checkpoint.
+
+**Important: a refused `complete_run` settle left the run "maybe live" on disk.**
+- `complete_run` popped its `_live_runs` record before it queued its terminal settle. Close therefore passed `plugin_owned_work_not_drained` and finalized ahead of the settle, then refused it.
+- The rootless run does not block `usage.shutdown()`, so its process row stayed `published` in `registry.sqlite3`. Backups then report `plugin_writers_active` until a later plugin unlock settles the row. If a checkpoint save fails with no data roots, the next session's `_reserve_launch` refuses the installation.
+- Fix: `complete_run` still adds `_terminal_runs` and sets `completed` first, but keeps the record until the settle returns, then pops it in a `finally`. A close meanwhile refuses `plugin_owned_work_not_drained` (retryable, as for any live run), or comes after the settle is recorded.
+- Hook (`hooks.py`) and MCP (`connection_ownership.py`) settles already pop their records inside the worker settle, so close waits for them the same way. `settle_data_user` has no production caller.
+- **Trade-off:** an app shutdown that races a finishing run now sees a retryable `plugin_owned_work_not_drained`. Dev already produces that for a run that is still live.
+- Test `test_a_close_during_a_runs_settle_waits_for_the_settle_to_be_recorded`:
+  1. Builds a published, rootless run with a live record.
+  2. Pauses `complete_run` on an agent thread after its terminal record, before its settle.
+  3. Closes, expecting `plugin_owned_work_not_drained`.
+  4. Lets the settle land, retries the close, and reads the row from `registry.sqlite3`.
+  - On ac8225a55f the first close succeeded, the settle was refused (`plugin_service_closed`), and the row stayed `published`.
+
+**Nits:**
+- `_log_unseen_refusal` now also allow-lists `RootUsage.shutdown`'s fixed `PermissionError` codes (`root_users_not_drained`, `root_authority_unavailable`, `root_cleanup_or_recovery_pending`). Any other error still logs only its type name.
+  - The `logger.warning` statement itself is unchanged, so its inventory digest did not move. The inventory check passes without `--write`.
+- A refusal is now logged at most once per finalize, and only when no close raises it. A `_Finalize` record holds the finalize future, a count of the closes waiting on it, and a `reported` flag, all changed under the service lock.
+  - `finish` logs the refusal only if no close is still waiting.
+  - A close that receives the refusal marks it reported and raises it.
+  - The last close to give up logs it only if finalize had already settled.
+  - The `reported` flag also covers a close giving up in the instant between the future's result and `finish`. No test pins that thread race.
+- Tests:
+  - `test_a_refused_finalize_after_a_cancelled_close_is_logged_and_retryable` is parametrized over a typed refusal, a root-usage `PermissionError` code, and an OS `PermissionError` that names a path (only "PermissionError" is logged).
+  - `test_a_refusal_is_logged_once_and_only_if_no_close_raises_it[waits]`: a joined retry raises the refusal and nothing is logged. On ac8225a55f one wrong log appeared.
+  - `[gives-up]`: two closes give up and exactly one log appears. On ac8225a55f there were two.
+  - `test_a_close_that_gives_up_after_the_refusal_landed_logs_it`: the close is cancelled only after `finish` ran.
+
+**Reproduced on ac8225a55f's `service.py`:** the 4 round-2 tests that cover the old behaviour failed (the root-usage logging node, both once-only nodes, and the `complete_run` test). The typed and OS-error logging nodes passed, as they should.
+
+**Controls (round-2 fixed file, one change reverted at a time):**
+- Pop the run before the settle: only the `complete_run` test fails.
+- No `PermissionError` allow-list: only the root-usage logging node fails.
+- `claim_unseen_refusal` ignores waiting closes: the `[waits]` node and the late-give-up test fail.
+- The last close to give up never logs: only the late-give-up test fails.
+
+**Runs after review round 2 (macOS, scratch-profile runner; no log has an "Operation not permitted" line):**
+- The file passed 24 of 24 in each of 6 runs, with `-W error::RuntimeWarning -W error::pytest.PytestUnraisableExceptionWarning`. No run logged "never retrieved", "never awaited", "Task was destroyed" or "Event loop is closed".
+- `Tests/Plugins` at -n 4: 1320 passed, 4 skipped, 3 failed. The 3 are the same dev reds, with the same errors.
+- `check_persistent_diagnostic_inventory.py`: verified with no drift. `ruff check`, `ruff --select F` and `ruff format --check`: clean. `Tests/lint/ruff_gate.py`: exit 0. `scripts/preflight.sh`: all checks passed.
+- `service.py` is now 2872 lines; it still has no size-ratchet row.
 <!-- SECTION:NOTES:END -->
