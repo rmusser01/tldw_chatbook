@@ -1740,3 +1740,50 @@ async def test_picker_worker_passes_no_count_without_a_media_db(tmp_path):
     await fake._review_set_picker_worker()
 
     assert fake._pushed_kwargs == [{"read_later_count": None}]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("count", "expected"),
+    [
+        (0, "Saved for later · find it in Media ▸ Sets ▸ Review read-later."),
+        (3, "Saved for later · find it in Media ▸ Sets ▸ Review read-later (3)."),
+    ],
+)
+async def test_read_later_save_notice_drops_a_zero_count(count, expected):
+    """Ruling R4: a count of 0 right after a successful save means the counter
+    reads another store, so the notice leaves the number out rather than
+    saying "(0)". Any other count is quoted as is."""
+    notices: list[tuple[str, dict]] = []
+    saves: list[int] = []
+
+    async def run_call(call, *args, isolate_in_worker=False, **kwargs):
+        return call(*args, **kwargs)
+
+    async def refresh(_media_id):
+        return None
+
+    fake = SimpleNamespace(
+        app_instance=SimpleNamespace(
+            media_reading_scope_service=SimpleNamespace(
+                save_to_read_it_later=lambda *, mode, media_id: saves.append(media_id)
+            ),
+            media_db=SimpleNamespace(count_read_it_later_media=lambda: count),
+            notify=lambda message, **kwargs: notices.append((str(message), kwargs)),
+        ),
+        _run_library_service_call=run_call,
+        _refresh_library_media_detail=refresh,
+    )
+    for name in (
+        "_library_media_backing_id",
+        "_library_read_later_count",
+        "_notify_library_media_read_later_warning",
+    ):
+        setattr(fake, name, MethodType(getattr(LibraryMediaController, name), fake))
+
+    await LibraryMediaController._toggle_library_media_read_later(
+        fake, "local:media:7", currently_saved=False
+    )
+
+    assert saves == [7]
+    assert notices == [(expected, {"markup": False})]
