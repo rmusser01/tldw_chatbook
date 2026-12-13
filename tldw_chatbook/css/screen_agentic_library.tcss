@@ -2073,6 +2073,15 @@ with stray left-edge border fragments), and padding 0 1 so the full
     padding: $ds-space-0;
 }
 
+/* TASK-34000.32 (S-16) fix round 1: a focused mode that is not the active
+   one must not impersonate it. The global Button:focus grants bold
+   underline, which is the active mode's signature (the Lab and MCP
+   mode-chip guard, _lab.tcss). */
+.library-media-reader-mode:focus,
+.library-media-reader-mode:hover:focus {
+    text-style: bold;
+}
+
 /* TASK-34000.32 (S-16): the active Reader mode carries "✓ " in its label
    (non-colour, so it survives monochrome) and reads bold-underlined in the
    active ink -- TASK-45400.7's emphasis without its border and padding,
@@ -2080,6 +2089,21 @@ with stray left-edge border fragments), and padding 0 1 so the full
    rides the Library sheet, not the boot CSS. */
 .library-media-reader-mode.library-media-reader-mode-active {
     color: $ds-active-fg;
+    text-style: bold underline;
+}
+
+/* Fix round 1 (review I-1): the active ink is for the resting fill only.
+   The rule above (0,2,0) beat Button:focus and Button:hover (0,1,1) for
+   colour, so a focused or hovered active mode painted $ds-active-fg over
+   their fill: 2.33:1 on tokyo-night. Focused or hovered, it takes that
+   fill's own ink; the mark and the underline still say "active". */
+.library-media-reader-mode.library-media-reader-mode-active:hover {
+    color: $ds-hover-fg;
+}
+
+.library-media-reader-mode.library-media-reader-mode-active:focus,
+.library-media-reader-mode.library-media-reader-mode-active:hover:focus {
+    color: $ds-focus-fg;
     text-style: bold underline;
 }
 

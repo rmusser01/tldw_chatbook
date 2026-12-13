@@ -64,6 +64,13 @@ def painted_whole(painted: str, label: str) -> bool:
     "More ▴"), and a label wrapped onto two lines never matches. Every
     region-level label check in this file goes through here, the census
     included.
+
+    Its limit (review M-2): a whole-word prefix of a longer label still
+    passes ("More" in "More actio"), and so does a label against a border
+    ("Info│"). Against a copied expectation that hides a production label
+    lengthened and then cut at a word or a border, so the Reader's buttons
+    are also read one by one against their live labels
+    (:func:`assert_buttons_painted_whole`).
     """
     return re.search(rf"(?<!\w){re.escape(label)}(?![\w…])", painted) is not None
 
@@ -74,12 +81,38 @@ def assert_painted_whole(painted: str, labels, *, context) -> None:
     assert not missing, (context, missing, painted)
 
 
+def assert_buttons_painted_whole(host, container, *, context) -> list[str]:
+    """Every Button in ``container`` paints its own live label, exactly, in its own box.
+
+    Review M-2: the expectation is the widget's label, not a copy, and the
+    text read is the button's own cells, so a label cut at a word boundary
+    or under a border no longer passes. A button pushed past its row reads
+    whatever is painted where it was laid out, which is never its label.
+
+    Returns:
+        The labels read, in DOM order.
+    """
+    labels = []
+    for button in container.query(Button):
+        label = " ".join(str(button.label).split())
+        painted = " ".join(_painted(host, button.region).split())
+        assert painted == label, (context, label, painted)
+        labels.append(label)
+    assert labels, (context, "no buttons")
+    return labels
+
+
 async def _settle_paint(screen, pilot, *, passes: int = 20) -> None:
     """Wait for two identical consecutive frames.
 
     The Reader's primary row stacks on its first ``Resize`` (the viewer's
     ``on_resize``), so a frame painted after a single pause can be the
     pre-stack one (pre-flight D9).
+
+    Text only (review M-4): two identical frames can fall inside a
+    timer-driven transient, such as Textual's 0.2 s ``-active`` press flash
+    after a click. A claim about style waits for the state it depends on
+    first (see ``_painted_mode_style``).
     """
     previous = None
     for _ in range(passes):
@@ -153,6 +186,13 @@ def _assert_rows_whole(host, screen, active: str, *, more_label: str) -> None:
         ("Find", "Note", "Read later", "Use in Console", more_label),
         context=active,
     )
+    for selector in (
+        "#library-media-reader-mode-toolbar",
+        "#library-media-reader-primary-toolbar",
+    ):
+        assert_buttons_painted_whole(
+            host, screen.query_one(selector), context=(active, selector)
+        )
 
 
 def test_painted_whole_is_bounded_on_both_sides():
@@ -170,6 +210,10 @@ def test_painted_whole_is_bounded_on_both_sides():
     assert painted_whole("  ○ Find  Note", "Find")
     assert painted_whole("  Use in Console  More ▴ ", "More ▴")
     assert not painted_whole("  Show in\n  Finder ", "Show in Finder")  # wrapped
+    # The limit the docstring states: a whole-word prefix, or a border right
+    # after the label, still passes; assert_buttons_painted_whole closes it.
+    assert painted_whole("  More actio", "More")
+    assert painted_whole(" Info│", "Info")
 
 
 def test_the_active_mode_reads_check_and_the_row_fits_the_narrowest_reader():
@@ -304,4 +348,129 @@ async def test_the_reveal_action_is_painted_whole_at_80x24(monkeypatch, platform
         assert_painted_whole(
             strip, ("Edit metadata", label, "Move to trash"), context=platform
         )
+        assert_buttons_painted_whole(
+            host,
+            screen.query_one("#library-media-reader-more-actions"),
+            context=platform,
+        )
         _assert_rows_whole(host, screen, "read", more_label="More ▴")
+
+
+#: Fix round 1 (review I-1): themes where the active mode's ink fell below
+#: AA before the fix. tokyo-night (Textual's own): 2.33:1 on the focus fill
+#: (hover 6.77, a guard there). industrial_gearworks (an app theme): 3.53:1
+#: on the focus fill and 3.47:1 on the hover fill, so it pins both rules.
+#: textual-dark cleared the focus fill by 0.07 and cannot pin this. Not
+#: paradise_virtua or earthy_nature: there the house hover ink itself
+#: ($ds-hover-fg, every hovered Button) is below AA on the hover fill.
+LOW_CONTRAST_THEMES = ("tokyo-night", "industrial_gearworks")
+
+
+def _contrast(style) -> float:
+    """WCAG contrast of a painted segment's foreground on its background."""
+
+    def luminance(color) -> float:
+        def channel(value: int) -> float:
+            c = value / 255
+            return c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4
+
+        red, green, blue = color.get_truecolor()
+        return 0.2126 * channel(red) + 0.7152 * channel(green) + 0.0722 * channel(blue)
+
+    lighter, darker = sorted(
+        (luminance(style.color), luminance(style.bgcolor)), reverse=True
+    )
+    return (lighter + 0.05) / (darker + 0.05)
+
+
+async def _painted_mode_style(host, screen, pilot, mode: str, label: str, *, state):
+    """The painted style of "✓ <label>" once ``state(button)`` holds and paint settles.
+
+    A style claim waits for the state it is about (focus, hover, the press
+    flash gone), never for frame stability alone: ``_settle_paint`` compares
+    text, and two identical frames can fall inside Textual's 0.2 s ``-active``
+    press flash (review M-4).
+    """
+    selector = f"#library-media-reader-select-{mode}"
+    await _wait_for_condition(
+        pilot,
+        lambda: state(screen.query_one(selector, Button))
+        and not screen.query_one(selector, Button).has_class("-active"),
+        message=lambda: f"{selector} never reached the state under test",
+    )
+    await _settle_paint(screen, pilot)
+    button = screen.query_one(selector, Button)
+    assert state(button), (mode, screen.focused, button.mouse_hover)
+    style = _painted_style(host, button, f"✓ {label}")
+    assert style is not None, (mode, _painted(host, button.region))
+    return style
+
+
+@pytest.mark.parametrize("theme", LOW_CONTRAST_THEMES)
+async def test_the_active_mode_reads_at_aa_when_focused_or_hovered(theme):
+    """Review I-1: the active mode's "✓ <label>" keeps at least 4.5:1 on its
+    painted fill while focused (where every mode click leaves focus) and
+    while hovered.
+
+    RED on 56403a1f21: the active rule (0,2,0) beat ``Button:focus`` and
+    ``Button:hover`` (0,1,1) for ``color``, so the label painted
+    ``$ds-active-fg`` over the focus or hover fill.
+    """
+    from tldw_chatbook.css.Themes.themes import ALL_THEMES
+
+    host = _reader_host()
+    async with host.run_test(size=(80, 24)) as pilot:
+        # Registered as TldwCli registers them; Textual's own are built in.
+        for registered in ALL_THEMES:
+            host.register_theme(registered)
+        host.theme = theme
+        screen = _active_library_screen(host)
+        await _wait_for_library_shell(screen, pilot)
+        await _open_reader(screen, pilot)
+        await _wait_for_active_mode(screen, pilot, "read")
+
+        # Hovered, not focused: focus is still where opening the Reader left
+        # it (asserted), and the user's mouse moves onto "✓ Read".
+        assert screen.focused is not screen.query_one(
+            "#library-media-reader-select-read", Button
+        ), screen.focused
+        await pilot.hover("#library-media-reader-select-read")
+        hovered = await _painted_mode_style(
+            host,
+            screen,
+            pilot,
+            "read",
+            "Read",
+            state=lambda b: b.mouse_hover and screen.focused is not b,
+        )
+        assert _contrast(hovered) >= 4.5, (theme, "hover", _contrast(hovered), hovered)
+
+        # Focused, not hovered: the user's click on Analysis leaves focus on
+        # it; the mouse then moves off the row.
+        await _terminal_click(
+            host, pilot, screen.query_one("#library-media-reader-select-analysis", Button)
+        )
+        await _wait_for_active_mode(screen, pilot, "analysis")
+        await pilot.hover("#library-media-reader-primary-toolbar", offset=(0, 0))
+        focused = await _painted_mode_style(
+            host,
+            screen,
+            pilot,
+            "analysis",
+            "Analysis",
+            state=lambda b: screen.focused is b and not b.mouse_hover,
+        )
+        assert _contrast(focused) >= 4.5, (theme, "focus", _contrast(focused), focused)
+
+        # Review M-1: Tab on to Highlights (not the active mode). Focused, it
+        # must not wear the active mode's underline.
+        await pilot.press("tab")
+        highlights = screen.query_one("#library-media-reader-select-highlights", Button)
+        await _wait_for_condition(
+            pilot,
+            lambda: screen.focused is highlights,
+            message=lambda: f"Tab from Analysis landed on {screen.focused!r}",
+        )
+        await _settle_paint(screen, pilot)
+        style = _painted_style(host, highlights, "Highlights")
+        assert style is not None and not style.underline, (theme, style)
