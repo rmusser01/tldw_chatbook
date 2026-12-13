@@ -549,8 +549,11 @@ async def test_mounted_legacy_management_clear_needs_no_upgrade_space(
     cap = 1024**2 + 2 * path.stat().st_size - 8192
     monkeypatch.setattr(runtime, "MAX_CACHE_BYTES", cap)
     monkeypatch.setattr(service_module, "MAX_CACHE_BYTES", cap)
+    # Commit 729a512a21 switched status() to cleanup_only=True; probe the
+    # standard upgrade opener directly to confirm upgrade space is exhausted.
     with pytest.raises(ValueError, match="index_cache_limit"):
-        service.status(key)
+        with service._store(key):
+            pass
     mod = card_module()
     card = mod.ProjectIndexBindingCard(
         binding.binding_id, workspace_id="legacy-ws", root=str(root)
