@@ -1,7 +1,7 @@
 ---
 id: TASK-42242
 title: "Console UI and settings tests that read stale expectations are red on dev: native chat flow, a roleplay transition, MCP root settings"
-status: In Progress
+status: Done
 assignee:
 - '@claude'
 created_date: 2026-11-22 00:17
@@ -32,7 +32,7 @@ Found by the providers2 stream (round 19), which reported about 47 red nodes in 
 <!-- AC:BEGIN -->
 - [x] #1 The cause of each red node is named and fixed for every red node in `test_console_native_chat_flow.py`, the roleplay transition test (identified by name in the task's notes) and the two `test_mcp_root_settings.py` nodes
 - [x] #2 A node whose expectation was stale is updated to the current behaviour; a node that exposes a product defect has its own task filed
-- [ ] #3 Each file named here passes through the scratch wrapper at `-n 4` apart from nodes that fail only with the local `RecoveryRequired` trap, which are listed
+- [x] #3 Each file named here passes through the scratch wrapper at `-n 4` apart from nodes that fail only with the local `RecoveryRequired` trap, which are listed
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -78,14 +78,11 @@ Re-measured on origin/dev 647f3e6484 with the light job's per-file command (`pyt
 **Runs.** Whole file, run_light's per-file command, locally (macOS, 14 cores, shared with other sessions; load averages given):
 - dev 647f3e6484: 288 failed, 82 passed, 701 s (load about 40). Module marker only: 78 failed, 2,508 s (load 40-60).
 - Intermediate trees, each round's new reds named above or in TASK-42242.5: 15, 2, 2 and 3 failed, then rounds of concurrent runs that each surfaced one or two more.
-- Final test tree 02c7183db3 (rebased on dev eea35844d4): 4 of 4 serial runs clean (1,125-1,127 s each, four at once, load 17-21) and 4 of 4 `-n 4` runs clean (264-276 s). The 10-run bar was not reached: the machine's data volume filled (`ENOSPC`, under 300 MB free of 926 GB, none of it this task's output) and every later run failed on it, so the count stopped at 4 of 10 for each.
+- Final test tree (02c7183db3, then 07844fb6dd with backlog-only changes; rebased on dev eea35844d4): **10 of 10 serial runs clean** (run_light's per-file command; 1,125-1,290 s each, four or six at once, load 9-29) and **10 of 10 `-n 4` runs clean** (209-339 s each). Every one passed 363 with the 4 idle-redraw xfails (TASK-42242.3) and the TASK-42242.6/.7 nodes passing or xfailing on their exact signature. Runs made while the machine's data volume was full (`ENOSPC`, under 300 MB free of 926 GB, none of it this task's output) failed on that and are not counted; the count resumed once space was freed.
 
 **CI runtime.** Serially the file takes 19-25 min here when green, too close to the light job's 30-minute file budget and the dev-light job's 40-minute timeout. `scripts/ci/run_light.py` now runs it on four xdist workers (`PARALLEL_SUITES`): each worker gets its own bootstrap profile (`Tests/conftest.py` names the root by `PYTEST_XDIST_WORKER`), so the shared-profile surface each test sees is smaller, not larger; 4-9 min here. `select_changes` for this diff: light tier (`full: false`), 19 files and 73 targets, with one broad input noted, "CI, build or test configuration: scripts/ci/run_light.py".
 
-**What remains (why this task is not Done).**
-- AC #3 for `test_mcp_root_settings.py` at `-n 4`: two runs passed 17 of 17, but runs made while the disk was filling failed, so its parallel result is unverified.
-- The owner's bar of 10 clean whole-file runs in a row, serial and `-n 4`, stands at 4 of 10 each.
-- The final light plan under `run_light.py` and `./scripts/preflight.sh` for this diff were not run after the last changes (both passed on the earlier tree).
+**Verification.** AC #3: `test_console_native_chat_flow.py` 10 of 10 at `-n 4` (now how CI runs it), `test_mcp_root_settings.py` 5 of 5 at `-n 4` (two earlier clean runs; one run during the disk-full period failed and was not reproduced). Final light plan for this diff (`select_changes` from eea35844d4, 19 files, under `run_light.py`): every file passed, the native file in 204 s on four workers, 1,180 s in all locally; its one red was `Tests/CI/test_ui_lane_hybrid.py::test_a_stream_stopped_at_its_deadline_keeps_its_junit_and_failed_ids`, the load-sensitive node TASK-43751 tracks, which passed 3 of 3 alone and in a full `Tests/CI -n 4` re-run (2,459 passed). `./scripts/preflight.sh` passed.
 
-**Files.** `Tests/UI/test_console_native_chat_flow.py`, `Tests/UI/test_mcp_root_settings.py`, `tldw_chatbook/UI/Screens/chat_screen.py` (TASK-42242.4), `scripts/ci/run_light.py`, subtasks TASK-42242.1 to .7, TASK-41962's notes, one lesson in `backlog/docs/lessons-testing-evidence.md`.
+**Files.** `Tests/UI/test_console_native_chat_flow.py`, `Tests/UI/test_mcp_root_settings.py`, `tldw_chatbook/UI/Screens/chat_screen.py` (TASK-42242.4), `scripts/ci/run_light.py`, subtasks TASK-42242.1 to .7 (.4 and .5 Done here; .1, .2, .3, .6 and .7 open product defects with marked xfails or waits), TASK-41962's notes, one lesson in `backlog/docs/lessons-testing-evidence.md`.
 <!-- SECTION:NOTES:END -->
