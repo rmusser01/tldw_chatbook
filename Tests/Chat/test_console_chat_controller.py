@@ -8845,8 +8845,10 @@ async def test_two_saved_turns_keep_history_references_through_production_trace(
         # teardown, the shutdown reopened chat_db after the closes, and that
         # handle outlived the test.
         try:
-            store.end_app_runtime()
-            await gateway.aclose()
+            try:
+                store.end_app_runtime()
+            finally:
+                await gateway.aclose()
         finally:
             try:
                 await shut_down_controllers([controller])
