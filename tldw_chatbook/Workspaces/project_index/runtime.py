@@ -355,19 +355,20 @@ async def close_index_first(app, owners) -> None:
     ``close_project_index_service`` finishes draining before it surfaces a
     cancellation that arrived meanwhile. Raising it there skipped every other
     app-owned lifecycle for a direct caller (TASK-46190), so it is held while
-    ``owners(app, True)`` retires them, then raised after them. A later owner's
-    own error still propagates, as it would have, with the held cancellation
-    attached as its cause: neither is lost.
+    ``owners(app, _index_closed=True)`` retires them, then raised after them. A
+    later owner's own error still propagates, as it would have, with the held
+    cancellation as its cause, or as a note when the error already has a chain
+    of its own: nothing is lost.
 
     Args:
         app: The application whose project index closes first.
-        owners: The app's owner shutdown, called as ``owners(app, True)`` once
-            the index has closed (the defining class's function, so a host that
+        owners: The app's owner shutdown, called as
+            ``owners(app, _index_closed=True)`` once the index has closed (the defining class's function, so a host that
             borrows only some methods runs the same body).
 
     Raises:
         asyncio.CancelledError: The held cancellation, or one an owner raised.
-        BaseException: An owner's failure, chained to any held cancellation.
+        BaseException: An owner's failure, carrying any held cancellation.
     """
     held = None
     try:
@@ -375,13 +376,16 @@ async def close_index_first(app, owners) -> None:
     except asyncio.CancelledError as cancelled:
         held = cancelled
     try:
-        await owners(app, True)
+        await owners(app, _index_closed=True)
     except asyncio.CancelledError:
         raise
     except BaseException as error:
         if held is None:
             raise
-        raise error from held
+        if error.__cause__ is None and error.__context__ is None:
+            raise error from held
+        error.add_note(f"Held project-index cancellation: {held!r}")
+        raise
     if held is not None:
         raise held
 
