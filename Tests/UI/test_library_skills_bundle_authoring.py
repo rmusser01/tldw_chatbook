@@ -7,6 +7,8 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+
+pytestmark = pytest.mark.bootstrap_profile
 from textual.widgets import Button, Input, Static, TextArea
 
 from Tests.Skills.test_skills_library_flow import (

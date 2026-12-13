@@ -1126,9 +1126,16 @@
 #library-skill-description:focus,
 #library-skill-argument-hint:focus,
 #library-skill-allowed-tools:focus,
-#library-skill-model:focus,
-#library-skill-file-path-input:focus {
+#library-skill-model:focus {
     border: tall $ds-input-focus-accent;
+    outline: none;
+    background: $ds-input-focus-bg;
+    color: $ds-text-primary;
+    text-style: bold;
+}
+
+#library-skill-file-path-input:focus {
+    border: tall $ds-active-fg;
     outline: none;
     background: $ds-input-focus-bg;
     color: $ds-text-primary;

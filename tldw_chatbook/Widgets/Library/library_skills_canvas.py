@@ -1879,71 +1879,6 @@ class LibrarySkillsListCanvas(PostRecomposeCallback, VerticalScroll):
         )
         yield Static("Body", classes="library-prompt-field-label", markup=False)
         yield TextArea(editor_state.body, id="library-skill-body")
-        draft = self._effective_supporting_file_draft()
-        if draft is not None:
-            selected_path = (
-                draft.selected_path
-                if draft.selected_path in draft.staged_contents
-                else ""
-            )
-            selected_content = (
-                draft.staged_contents.get(selected_path, "") if selected_path else ""
-            )
-            yield Static(
-                "Supporting files & scripts",
-                classes="library-prompt-field-label",
-                markup=False,
-            )
-            with Vertical(id="library-skill-files-list", classes="h-auto"):
-                for child in self._supporting_file_list_children(draft):
-                    yield child
-            yield Input(
-                placeholder="Relative path, e.g. scripts/tool.py or references/api.md",
-                id="library-skill-file-path-input",
-            )
-            with Horizontal(classes="ds-toolbar library-skills-actions h-auto"):
-                yield Button(
-                    "Add file",
-                    id="library-skill-file-add",
-                    classes="library-canvas-action",
-                    compact=True,
-                )
-                yield Button(
-                    "+ Python script",
-                    id="library-skill-file-new-py",
-                    classes="library-canvas-action",
-                    compact=True,
-                )
-                yield Button(
-                    "+ Shell script",
-                    id="library-skill-file-new-sh",
-                    classes="library-canvas-action",
-                    compact=True,
-                )
-                yield Button(
-                    "Remove file",
-                    id="library-skill-file-remove",
-                    classes="library-canvas-action",
-                    compact=True,
-                    disabled=not bool(selected_path),
-                )
-            yield Static(
-                _supporting_file_default_hint(selected_path),
-                id="library-skill-file-hint",
-                classes="library-prompt-field-hint",
-                markup=False,
-            )
-            editor_label = Static(
-                f"Editing: {selected_path}" if selected_path else "",
-                id="library-skill-file-editor-label",
-                classes="library-prompt-field-label",
-                markup=False,
-            )
-            editor_label.display = bool(selected_path)
-            yield editor_label
-            file_editor = TextArea(selected_content, id="library-skill-file-editor")
-            file_editor.display = bool(selected_path)
-            yield file_editor
         advanced_fields = Vertical(id="library-skill-advanced-fields")
         advanced_fields.styles.display = "block" if advanced else "none"
         with advanced_fields:
@@ -2169,6 +2104,71 @@ class LibrarySkillsListCanvas(PostRecomposeCallback, VerticalScroll):
             )
             secondary_delete.display = clean and self.more_actions_open
             yield secondary_delete
+        draft = self._effective_supporting_file_draft()
+        if draft is not None:
+            selected_path = (
+                draft.selected_path
+                if draft.selected_path in draft.staged_contents
+                else ""
+            )
+            selected_content = (
+                draft.staged_contents.get(selected_path, "") if selected_path else ""
+            )
+            yield Static(
+                "Supporting files & scripts",
+                classes="library-prompt-field-label",
+                markup=False,
+            )
+            with Vertical(id="library-skill-files-list", classes="h-auto"):
+                for child in self._supporting_file_list_children(draft):
+                    yield child
+            yield Input(
+                placeholder="Relative path, e.g. scripts/tool.py or references/api.md",
+                id="library-skill-file-path-input",
+            )
+            with Horizontal(classes="ds-toolbar library-skills-actions h-auto"):
+                yield Button(
+                    "Add file",
+                    id="library-skill-file-add",
+                    classes="library-canvas-action",
+                    compact=True,
+                )
+                yield Button(
+                    "+ Python script",
+                    id="library-skill-file-new-py",
+                    classes="library-canvas-action",
+                    compact=True,
+                )
+                yield Button(
+                    "+ Shell script",
+                    id="library-skill-file-new-sh",
+                    classes="library-canvas-action",
+                    compact=True,
+                )
+                yield Button(
+                    "Remove file",
+                    id="library-skill-file-remove",
+                    classes="library-canvas-action",
+                    compact=True,
+                    disabled=not bool(selected_path),
+                )
+            yield Static(
+                _supporting_file_default_hint(selected_path),
+                id="library-skill-file-hint",
+                classes="library-prompt-field-hint",
+                markup=False,
+            )
+            editor_label = Static(
+                f"Editing: {selected_path}" if selected_path else "",
+                id="library-skill-file-editor-label",
+                classes="library-prompt-field-label",
+                markup=False,
+            )
+            editor_label.display = bool(selected_path)
+            yield editor_label
+            file_editor = TextArea(selected_content, id="library-skill-file-editor")
+            file_editor.display = bool(selected_path)
+            yield file_editor
 
     def _compose_trust_panel(self, editor_state: SkillEditorState) -> ComposeResult:
         """Render the trust panel: state line, changed-files, Unlock/Review/Approve.

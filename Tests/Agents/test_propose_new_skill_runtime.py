@@ -6,6 +6,8 @@ from types import SimpleNamespace
 
 import pytest
 
+pytestmark = pytest.mark.bootstrap_profile
+
 from Tests.Agents.conftest import join_fleet_children
 from tldw_chatbook.Agents.agent_models import (
     AGENT_KIND_PRIMARY,

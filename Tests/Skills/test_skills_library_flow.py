@@ -17,6 +17,8 @@ from __future__ import annotations
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+
+pytestmark = pytest.mark.bootstrap_profile
 from textual.widgets import Button, Input, SelectionList, Static, TextArea
 
 from tldw_chatbook.Library.library_shell_state import LIBRARY_ROW_CREATE_SKILL

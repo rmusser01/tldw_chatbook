@@ -12,6 +12,8 @@ from typing import Any
 
 import pytest
 
+pytestmark = pytest.mark.bootstrap_profile
+
 from tldw_chatbook.Agents.agent_models import (
     PROPOSE_NEW_SKILL_TOOL_NAME,
     RUN_DONE,
