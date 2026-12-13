@@ -1611,8 +1611,20 @@ def test_a_rung_run_joins_no_existing_fleet_and_leaves_its_children_alone(
     opened a fleet, a rung send's run gets no fleet coordinator and no
     progress inbox -- it offers no sub-agent or progress tool, so it must
     not spawn into or read from that fleet -- while the fleet and its live
-    child stay where they were for the turns that can see them."""
+    child stay where they were for the turns that can see them.
+
+    Code review (2026-12-12, item 1): the live sub-agent view keeps showing
+    that fleet DURING the rung reply. The rung's run is the published one
+    but has no fleet of its own, and ``fleet_snapshot`` answered from it
+    alone, so the Inspector's fleet rows, their Cancel buttons, the cost
+    ticker's fleet tokens and the "children still running" checks all went
+    blank for the whole reply. Past the rung (a tool-less full send, which
+    joins the fleet) the child showed. Here one child keeps running and a
+    second finishes mid-reply with its token count, which the cost total
+    then includes, as it does for a run that joined the fleet."""
+    from tldw_chatbook.Agents.agent_models import RUN_DONE
     from tldw_chatbook.Agents.agent_service import AgentService
+    from tldw_chatbook.UI.Console_Modules.agent import ConsoleAgentController
     from Tests.Chat.test_console_light_surface_context_meter import _no_ask_user
 
     assert save_setting_to_cli_config("tools", "full_agent_tools_enabled", True)
@@ -1638,9 +1650,29 @@ def test_a_rung_run_joins_no_existing_fleet_and_leaves_its_children_alone(
     fleet = bridge._fleet_coordinators.get("conv-light")
     assert fleet is not None, "the full send opened no fleet"
     assert handed[-1][0] is fleet and handed[-1][1] is not None
-    # The fleet has a live child (a sub-agent still working).
-    assert fleet.reserve(task="research", agent=None) is not None
-    assert fleet.live_count() == 1
+    # The fleet has a live child (a sub-agent still working), and a second
+    # that finishes while the rung reply is streaming.
+    working = fleet.reserve(task="research", agent=None)
+    finishing = fleet.reserve(task="summarise", agent=None)
+    assert working is not None and finishing is not None
+    assert fleet.live_count() == 2
+    during: dict[str, object] = {}
+    cost_view = SimpleNamespace(
+        _ensure_console_agent_bridge=lambda: bridge,
+        _current_console_rail_conversation_id=lambda: "conv-light",
+    )
+    streamed = gateway.stream_chat
+
+    async def stream_and_look(resolution, messages, tools=None, **kwargs):
+        during["listed"] = {h.handle_id for h in bridge.fleet_snapshot("conv-light")}
+        fleet.finish(finishing.handle_id, RUN_DONE, total_tokens=1_234)
+        during["fleet_tokens"] = ConsoleAgentController._console_agent_fleet_token_total(
+            cost_view
+        )
+        async for chunk in streamed(resolution, messages, tools=tools, **kwargs):
+            yield chunk
+
+    gateway.stream_chat = stream_and_look
 
     second = _send(
         bridge,
@@ -1656,3 +1688,5 @@ def test_a_rung_run_joins_no_existing_fleet_and_leaves_its_children_alone(
     assert handed[-1] == (None, None), handed[-1]
     assert bridge._fleet_coordinators.get("conv-light") is fleet
     assert fleet.live_count() == 1
+    assert during["listed"] == {working.handle_id, finishing.handle_id}, during
+    assert during["fleet_tokens"] == 1_234, during

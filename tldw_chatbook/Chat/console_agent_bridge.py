@@ -8573,7 +8573,7 @@ class ConsoleAgentBridge:
 
         Returns ``[]`` -- never raises -- for a conversation id with no run
         currently published (never run, no run in flight right now, the
-        run's own fleet is off at ``[agents] max_live_subagents <= 1``, or
+        conversation never had a fleet (``max_live_subagents <= 1``), or
         the published run simply hasn't spawned anything yet). Returns
         copies (``FleetCoordinator.snapshot()``'s own contract, via
         ``AgentService.fleet_snapshot()``): the coordinator itself is never
@@ -8595,7 +8595,12 @@ class ConsoleAgentBridge:
         """
         service = self._fleet_services.get(conversation_id)
         if service is not None:
-            return service.fleet_snapshot()
+            # TASK-34100.5.3.1 code review: a run with no fleet of its own (the
+            # light rung) leaves the conversation's fleet in place; show that
+            # fleet, as a run that joined it would, never an empty view.
+            return service.fleet_snapshot() or self._conversation_fleet_handles(
+                conversation_id
+            )
         # PR3a-1 Task 6a -- SECOND TIER: no run is in flight, but a child
         # of a finished one may still be working. Before this tier a
         # survivor was invisible the instant its turn returned
