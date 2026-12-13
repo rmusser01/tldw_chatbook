@@ -4461,9 +4461,7 @@ Dossier §1 row L-19 and §3 "L-19, AC#5". The select toolbar has Clear·Export�
 - [ ] **6. Follow-ups** (IDs swept against origin/dev and every worktree, per `lessons-backlog-hygiene.md`):
   - **Census PR:** whole-file entries in `scripts/ui_pr_gate_census.txt` (and the measured `MINIMUM_FILES` block in `scripts/check_ui_pr_gate_census.py`) for `Tests/UI/test_library_media_reveal_original.py`, `Tests/UI/test_library_label_census_80x24.py` and `Tests/UI/test_library_media_cross_page_selection.py`, each run 3/3 green first.
   - **Lessons PR:** only if a task surfaced a generalisable trap; state the incident.
-  - **A clean Escape out of a Media form** returns focus to its opener (ruling R1: AC#2 names Save and Cancel only).
   - **TASK-34000.41 AC#3** ("labels must not shift") conflicts with the unpadded "✓ " now on five Library strips: owner to amend its wording.
   - **ASCII glyph mode:** route the Reader's "✓ " through `resolve_glyph()` once #4028's LIB-26 lands (it maps ✓ to "[x]").
   - If Task 1 stopped on its triage branch: the metadata Save's late-page focus (TASK-43528 / #3993).
   - **Import label cuts** (pre-flight P8): every line Task 5 put in `IMPORT_CUTS_OWNED_BY_PR_4085`, filed against #4085's Import view; when it is fixed, its entry leaves that set.
-  - **Windows reveal:** `explorer /select,` can misparse a path containing a comma (unchanged from the moved `local_files_screen` code).
