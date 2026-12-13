@@ -40,6 +40,23 @@ Environment:
     HANDOFF_TERM_START_MODES  IN,OUT, the console modes the session began with;
                    the shell has changed them by the time the host starts
     HANDOFF_START_LOG  where Python's stdout and stderr go (see quiet_start.py)
+    HANDOFF_UI_CRASH_REPORT  0 = say nothing to the shell when the UI crashes and
+                   end with the code the entry point gives, as before (control
+                   run). Otherwise the host tells the shell at the crash
+                   ("ui_crashed") and again when Textual has stopped writing to
+                   the terminal ("ui_stopped"), and its process ends with
+                   Textual's return code for a crash (see ui_crash_exit_code)
+    HANDOFF_CRASH_LOCALS  1 = after a quiet start keep Textual's own traceback
+                   in the host's log. It prints the local variables of every
+                   frame, and the log is a file on disk. Otherwise the log gets
+                   a plain traceback, with no variable's value
+    HANDOFF_TEST_UI_CRASH  test only: WHEN[:SECONDS], an unhandled exception on
+                   the UI thread that long after: "shown" (the first show),
+                   "first-show" (while the first show is being made), "hidden"
+                   (the first hide after a show), "never-shown" (the host's
+                   first report, before any show)
+    HANDOFF_TEST_SLOW_CRASH_EXIT_S  test only: after a crash, block the UI thread
+                   this long before Textual's run returns, as a slow shutdown would
     HANDOFF_TEST_SLOW_SIGNAL_EXIT_S  test only: block the UI thread this long before
                    the exit a first signal asked for, as a slow shutdown would
     HANDOFF_TEST_STALL_S  test only: block the UI thread this long once the shell is
@@ -111,6 +128,15 @@ TERMINAL_FIRST = os.environ.get("HANDOFF_TERMINAL_FIRST", "1") == "1"
 TEST_STALL_S = float(os.environ.get("HANDOFF_TEST_STALL_S") or 0.0)
 TEST_SLOW_EXIT_S = float(os.environ.get("HANDOFF_TEST_SLOW_EXIT_S") or 0.0)
 TEST_NO_CHANNEL_WATCH = os.environ.get("HANDOFF_TEST_NO_CHANNEL_WATCH") == "1"
+# A crash of the UI (an exception nothing handled: Textual prints it and its
+# run returns). After a quiet start the shell cannot see that print, and the
+# application's entry point ends with code 0 all the same.
+UI_CRASH_REPORT = os.environ.get("HANDOFF_UI_CRASH_REPORT", "1") == "1"
+CRASH_LOCALS = os.environ.get("HANDOFF_CRASH_LOCALS", "0") == "1"
+TEST_UI_CRASH, _, _crash_after = os.environ.get("HANDOFF_TEST_UI_CRASH", "").partition(":")
+TEST_UI_CRASH_AFTER_S = float(_crash_after or 0.0)
+TEST_SLOW_CRASH_EXIT_S = float(os.environ.get("HANDOFF_TEST_SLOW_CRASH_EXIT_S") or 0.0)
+_ui_crash_code = 0
 # The host's exit code when it stops because the shell is gone.
 EXIT_SHELL_LOST = 75
 # Everything either program can have left on in the terminal: Textual's mouse,
@@ -124,6 +150,16 @@ LEAVE_SCREEN = "\x1b[?1049l"
 SHOW_CURSOR = "\x1b[?25h"
 
 _log_lock = threading.Lock()
+
+
+def ui_crash_exit_code() -> int:
+    """For a host's entry point, once its run has returned.
+
+    Textual's return code if the UI crashed (1), else 0. The entry point ends
+    the process with it: the shell then learns of the crash from the exit code
+    even if no message reached it.
+    """
+    return _ui_crash_code if UI_CRASH_REPORT else 0
 
 
 def log(**record: object) -> None:
@@ -377,6 +413,13 @@ class HandoffMixin:
         # until the first show. Everything it would write is dropped.
         self._skip_driver_start = START_HIDDEN
         self._dropped_before_first_show = 0
+        # A crash of the UI: what was raised, and when. Once Textual's driver
+        # has stopped after one, this UI writes nothing more to the terminal.
+        self._ui_crash: str | None = None
+        self._t_ui_crash = 0.0
+        self._driver_done = False
+        self._dropped_after_stop = 0
+        self._test_crash_set = False
 
     # -- driver: count (and, by guard, drop) writes made while suspended
     def get_driver_class(self):  # type: ignore[no-untyped-def]
@@ -392,6 +435,9 @@ class HandoffMixin:
                     self._size = START_SIZE  # told by the shell, not asked for
 
             def write(self, data: str) -> None:
+                if app._driver_done:
+                    app._dropped_after_stop += 1
+                    return  # after a crash: the shell has been told it may draw
                 if app._skip_driver_start:
                     app._dropped_before_first_show += 1
                     return  # no writer thread yet, and the terminal is the shell's
@@ -410,9 +456,16 @@ class HandoffMixin:
                 if app._late_capture and LATE == "forward" and DRAIN in ("both", "stop"):
                     app._drain_at_stop()
 
+            def stop_application_mode(self) -> None:
+                super().stop_application_mode()
+                app._after_driver_stop(self)
+
             def close(self) -> None:
                 super().close()
                 app._note_mode_reset()
+                if app._ui_crash is not None and TEST_SLOW_CRASH_EXIT_S:
+                    log(kind="test_slow_crash_exit", s=TEST_SLOW_CRASH_EXIT_S)
+                    time.sleep(TEST_SLOW_CRASH_EXIT_S)  # a shutdown that takes long
 
             def start_application_mode(self) -> None:
                 if app._skip_driver_start:
@@ -481,14 +534,131 @@ class HandoffMixin:
             log(kind="run_raised", error=repr(error)[:300])
             raise
         finally:
+            if self._ui_crash is not None:
+                global _ui_crash_code
+                _ui_crash_code = int(getattr(self, "return_code", None) or 1)
+            streams = [type(sys.stdout).__name__, type(sys.stderr).__name__]
+            if quiet_start.FILE is not None and UI_CRASH_REPORT:
+                # An app that ended while hidden leaves Textual's print capture
+                # in Python's two streams (see _print_error_renderables). What
+                # the host prints from here on belongs in its log again.
+                sys.stdout = sys.stderr = quiet_start.FILE
+            log(kind="streams_after_run", found=streams)
             # Textual's own word on how its run ended: 1 after a crash of the UI.
             log(kind="run_returned", shell_gone=bool(self._shell_gone),
-                return_code=getattr(self, "return_code", None))
+                return_code=getattr(self, "return_code", None), ui_crash=self._ui_crash,
+                ms_after_crash=(round((time.perf_counter() - self._t_ui_crash) * 1000.0, 1)
+                                if self._ui_crash is not None else None),
+                dropped_after_stop=self._dropped_after_stop)
             if previous is not None:
                 # The application's handler again for the rest of its own
                 # shutdown; a child without one has nothing left to interrupt.
                 signal.signal(signal.SIGINT, self._app_sigint or signal.SIG_IGN)
             self._after_run()
+
+    # -- a crash of the UI
+    def _handle_exception(self, error: Exception) -> None:
+        """Textual's sink for an exception nothing handled; the app exits after it.
+
+        Textual prints the traceback when it has shut down. After a quiet start
+        that print goes to the host's log, so the shell is told here, at once.
+        """
+        if self._ui_crash is None:
+            first_line = str(error).strip().splitlines()[:1]
+            self._ui_crash = (f"{type(error).__name__}: {first_line[0][:200]}" if first_line
+                              else type(error).__name__)
+            self._t_ui_crash = time.perf_counter()
+            log(kind="ui_crashed", error=self._ui_crash, suspended=self._handoff_suspended,
+                never_shown=self._skip_driver_start, reported=UI_CRASH_REPORT)
+            if UI_CRASH_REPORT:
+                # The shell first: writing the traceback took a third of a
+                # second in one run of the full application.
+                self._send_from_any_thread(event="ui_crashed", error=self._ui_crash,
+                                           suspended=self._handoff_suspended,
+                                           never_shown=self._skip_driver_start,
+                                           t=time.time_ns())
+            if quiet_start.FILE is not None and UI_CRASH_REPORT:
+                # Written now, plainly: Textual prints its own traceback only
+                # when its shutdown has finished, and a host that is ended
+                # before that would leave nothing behind.
+                in_log = False
+                with contextlib.suppress(Exception):
+                    quiet_start.FILE.write("The UI crashed (an exception nothing handled):\n"
+                                           + "".join(traceback.format_exception(error)))
+                    quiet_start.FILE.flush()
+                    in_log = True
+                log(kind="ui_crash_traceback", in_log=in_log,
+                    ms=round((time.perf_counter() - self._t_ui_crash) * 1000.0, 1))
+        super()._handle_exception(error)  # type: ignore[misc]
+
+    def _fatal_error(self) -> None:
+        """Textual renders its traceback here, with every frame's local variables.
+
+        On a terminal that is what Textual shows today. After a quiet start the
+        print goes to a file, where a variable's value (a key, a message) would
+        stay. The plain traceback is in the log already, so Textual's is left out.
+        """
+        renderables = self._exit_renderables  # type: ignore[attr-defined]
+        before = len(renderables)
+        super()._fatal_error()  # type: ignore[misc]
+        if quiet_start.FILE is not None and UI_CRASH_REPORT and not CRASH_LOCALS:
+            left_out = len(renderables) - before
+            del renderables[before:]
+            log(kind="textual_traceback_left_out", renderables=left_out)
+
+    def _print_error_renderables(self) -> None:
+        """Textual's own print of the traceback, at the end of its shutdown.
+
+        It goes to ``sys.stderr``. Textual points that at its print capture
+        while it runs, and ``suspend`` points it at the console; a crash while
+        hidden unwinds the two out of order and leaves the capture in place,
+        so the traceback was printed nowhere. With a quiet start it belongs in
+        the host's log, wherever the two left ``sys.stderr``.
+        """
+        if quiet_start.FILE is None or not UI_CRASH_REPORT:
+            super()._print_error_renderables()  # type: ignore[misc]
+            return
+        with contextlib.redirect_stdout(quiet_start.FILE), \
+                contextlib.redirect_stderr(quiet_start.FILE):
+            super()._print_error_renderables()  # type: ignore[misc]
+
+    def _after_driver_stop(self, driver: object) -> None:
+        """Textual's driver has left application mode. After a crash that was
+        its last word on the terminal: say so, so the shell can draw while the
+        rest of the shutdown runs."""
+        if self._ui_crash is None or self._driver_done or not UI_CRASH_REPORT:
+            return
+        writer = getattr(driver, "_writer_thread", None)
+        joined = False
+        if writer is not None and writer.is_alive():
+            writer.stop()  # joins it: everything Textual queued is written
+            joined = True
+        self._driver_done = True
+        ms = round((time.perf_counter() - self._t_ui_crash) * 1000.0, 1)
+        log(kind="ui_stopped", ms_after_crash=ms, writer_joined=joined,
+            suspended=self._handoff_suspended, modes=list(_console_modes() or ()))
+        self._send_from_any_thread(event="ui_stopped", ms_after_crash=ms, t=time.time_ns())
+
+    def _send_from_any_thread(self, **message: object) -> None:
+        loop = self._loop
+        if loop is None or loop.is_closed():
+            return
+        if threading.get_ident() == getattr(self, "_thread_id", None):
+            self._send(**message)
+            return
+        with contextlib.suppress(RuntimeError):
+            loop.call_soon_threadsafe(lambda: self._send(**message))
+
+    def _arm_test_crash(self) -> None:
+        self._test_crash_set = True
+        log(kind="test_crash_armed", when=TEST_UI_CRASH, after_s=TEST_UI_CRASH_AFTER_S)
+        if TEST_UI_CRASH_AFTER_S > 0:
+            self.set_timer(TEST_UI_CRASH_AFTER_S, self._test_crash)  # type: ignore[attr-defined]
+        else:
+            self.call_later(self._test_crash)  # type: ignore[attr-defined]
+
+    def _test_crash(self) -> None:
+        raise RuntimeError(f"test: the UI crashes ({TEST_UI_CRASH})")
 
     def _on_ctrl_c_signal(self, signum: int, frame: object) -> None:
         self._ctrl_c_signals += 1
@@ -1065,6 +1235,9 @@ class HandoffMixin:
                     mode_gap_ms=self._mode_gap_ms, late_drained=self._late_drained,
                     **late_facts)
                 self.handoff_hidden()
+                if not self._test_crash_set and TEST_UI_CRASH == (
+                        "never-shown" if reason == "boot" else "hidden"):
+                    self._arm_test_crash()
                 try:
                     await self._show.wait()
                 finally:
@@ -1097,6 +1270,8 @@ class HandoffMixin:
             now = Size(*shutil.get_terminal_size())
             if RESIZE_ON_RESUME or now != self.size:  # type: ignore[attr-defined]
                 self.post_message(events.Resize(now, now))  # type: ignore[attr-defined]
+        if TEST_UI_CRASH == "first-show" and not self._test_crash_set:
+            self._arm_test_crash()
         self.refresh(layout=True)  # type: ignore[attr-defined]
         self.call_after_refresh(self._announce_shown, t_resume)  # type: ignore[attr-defined]
 
@@ -1110,3 +1285,5 @@ class HandoffMixin:
         self._send(event="shown", t_resume=t_resume, t=time.time_ns(), **self._stats())
         size = self.size  # type: ignore[attr-defined]
         log(kind="shown", size=[size.width, size.height])
+        if TEST_UI_CRASH == "shown" and not self._test_crash_set:
+            self._arm_test_crash()

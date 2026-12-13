@@ -74,7 +74,12 @@ class StepFailed(RuntimeError):
 QUESTION = re.compile(r"\x1b_Gi=(\d+)[^\x1b]*\x1b\\|\x1b\[16t|\x1b\[0?c|\x1b\[6n")
 # The lines the ratatui shell draws while the host starts (shell first).
 SHELL_LINES = ("SHELL-STUB ratatui frame=", "host starting for ", "host stopping for ",
-               "shell keys=", "keys: q or Ctrl+C = stop the start")
+               "shell keys=", "keys: q or Ctrl+C = stop the start",
+               # ... and after a crash of the host's UI, while the host shuts down.
+               "the application's UI crashed: ", "host shutting down for ",
+               "keys: Ctrl+C = ask the host to end now",
+               # ... and with the host attached.
+               "child tick n=", "keys: l = legacy UI, q = quit")
 
 
 def no_paths(line: str) -> str:
@@ -112,6 +117,7 @@ class Harness:
         self.legacy_text: list[int] = []
         self.shell_text: list[int] = []
         self.left_screen: list[int] = []  # when a program left the alternate screen
+        self.ending_text: list[int] = []  # the shell's frame after a crash of the host's UI
         self.bytes_out = 0
         self.pending: list[str] = []
         self.feed_errors = 0
@@ -153,7 +159,7 @@ class Harness:
             env["HANDOFF_SHELL_FIRST"] = "1"
         if getattr(self.args, "late", None):
             env["HANDOFF_LATE"] = self.args.late
-        if self.args.scenario == "latekeys":
+        if self.args.scenario in ("latekeys", "uicrash"):
             env["HANDOFF_KEYLOG"] = "1"
         for item in self.args.env or []:
             key, _, value = item.partition("=")
@@ -201,6 +207,8 @@ class Harness:
                     self.shell_text.append(now)
                 if "\x1b[?1049l" in data:
                     self.left_screen.append(now)
+                if "state=ENDING" in data:
+                    self.ending_text.append(now)
                 # Parsed lazily in screen_text(): parsing here would slow the
                 # read loop and push back on the programs under test.
                 self.pending.append(data)
@@ -1226,6 +1234,153 @@ class Harness:
                 shell_exit.get("modes") == [start["orig_in"], start["orig_out"]],
         }
 
+    def scenario_uicrash(self) -> None:
+        """The host's UI crashes after its first report (HANDOFF_TEST_UI_CRASH):
+        on screen, while its first show is being made, hidden after a show, or
+        before any show. What the shell shows, and how the session ends."""
+        import hand_check
+
+        args = self.args
+        when, _, after = (self.env_set("HANDOFF_TEST_UI_CRASH") or "").partition(":")
+        if when not in ("shown", "first-show", "hidden", "never-shown"):
+            raise StepFailed("uicrash needs --env HANDOFF_TEST_UI_CRASH=WHEN[:SECONDS]")
+        self.boot()
+        start = self.shell("start")[0]
+        assert self.proc is not None
+        wrapper_pid = self.proc.pid  # stays on the console after the two programs
+        args.allow_exit = True
+
+        def host(kind: str) -> list[dict]:
+            return [r for r in load(self.child_log) if r.get("kind") == kind]
+
+        asked_show = None
+        if when != "never-shown":
+            asked_show = time.time_ns()
+            self.type("l", pace=0)
+            self.wait(lambda: self.shell("handoff_to_legacy") or host("ui_crashed"),
+                      args.step_timeout, "the first show, or the crash")
+        if when == "hidden":
+            time.sleep(float(getattr(args, "shown_for", 1.0)))
+            self.to_shell()
+        crash = self.wait(lambda: host("ui_crashed"), args.step_timeout + float(after or 0),
+                          "the crash of the host's UI")[0]
+        t_crash = crash["t"]
+        # While the host shuts down: what is on the screen, and who reads keys.
+        end_keys = int(getattr(args, "end_keys", 0) or 0)
+        ctrl_c = int(getattr(args, "end_ctrlc", 0) or 0)
+        ctrl_c_at = float(getattr(args, "end_ctrlc_at", 1.0))
+        cycle = ["x", "\x1b[A", "\r", "y", "\x1b[B", "\t"]
+        typed, sent_ctrl_c, samples = 0, [], 0
+        # Per line the shell did not draw: in how many samples, first and last
+        # seen (seconds into the shell's screen).
+        foreign: dict[str, list[float]] = {}
+        deadline = time.monotonic() + 150.0  # the application's own bound is 120 s
+        while not self.shell("exit") and time.monotonic() < deadline:
+            # From the shell's first frame of that screen on the wire: before
+            # it, this harness's picture still holds what was there last.
+            if self.shell("ending") and self.first_after(self.ending_text, t_crash):
+                since = (time.time_ns() - self.shell("ending")[0]["t"]) / 1e9
+                found = self.foreign_lines()
+                if self.shell("after_child_exit"):
+                    # The host has gone since: the shell is leaving that screen
+                    # and printing its last lines, which are not part of it.
+                    break
+                samples += 1
+                for line in found:
+                    seen = foreign.setdefault(no_paths(line)[:160], [0, round(since, 2), 0.0])
+                    seen[0] += 1
+                    seen[2] = round(since, 2)
+                if typed < end_keys and since > 0.2:
+                    self.proc.write(cycle[typed % len(cycle)])
+                    typed += 1
+                if len(sent_ctrl_c) < ctrl_c and since > ctrl_c_at + len(sent_ctrl_c) * 1.0:
+                    sent_ctrl_c.append(time.time_ns())
+                    self.proc.write("\x03")
+            time.sleep(0.05)
+        shell_exit = self.wait(lambda: self.shell("exit"), 150, "the shell's exit")[-1]
+        time.sleep(0.8)
+        modes_after = hand_check.console_modes_of(wrapper_pid)
+        records = load(self.child_log)
+        lines = [line.strip() for line in self.screen_text().splitlines() if line.strip()]
+        ending = (self.shell("ending") or [{}])[0]
+        heard = (self.shell("ui_crashed") or [{}])[0]
+        stopped = next((r for r in records if r.get("kind") == "ui_stopped"), {})
+        returned = next((r for r in records if r.get("kind") == "run_returned"), {})
+        gone = (self.shell("child_exited") or self.shell("after_child_exit") or [{}])[0]
+        shown = (self.shell("ui_crash_shown") or self.shell("host_last_lines_shown") or [{}])[0]
+        seen_ending = self.first_after(self.ending_text, t_crash)
+        left = [stamp for stamp in self.left_screen if stamp >= t_crash]
+
+        start_log_path = Path(str(self.shell_log) + ".host-start.log")
+        start_log_text = (start_log_path.read_text(encoding="utf-8", errors="replace")
+                          if start_log_path.exists() else "")
+
+        def after_crash(stamp: object) -> float | None:
+            return round((int(stamp) - t_crash) / 1e6, 1) if stamp else None
+
+        listing = subprocess.run(["tasklist", "/FI", f"PID eq {self.child_pid}", "/NH"],
+                                 capture_output=True, text=True, check=False).stdout
+        self.results["ui_crash"] = {
+            "when": when, "after_s": float(after or 0), "error": crash.get("error"),
+            "host_reports": crash.get("reported"),
+            "traceback_written_ms": next((r.get("ms") for r in records
+                                          if r.get("kind") == "ui_crash_traceback"), None),
+            "shown_before_the_crash": any(r["t"] < t_crash
+                                          for r in self.shell("handoff_to_legacy")),
+            "show_asked_ms_before_crash": (round((t_crash - asked_show) / 1e6, 1)
+                                           if asked_show else None),
+            "shell_heard_ms": after_crash(heard.get("t")),
+            "shell_state_when_heard": heard.get("state"),
+            "textual_stopped_ms": stopped.get("ms_after_crash"),
+            "ending_screen": bool(ending), "ending_from": ending.get("from"),
+            "shell_took_terminal_for_it": ending.get("took_terminal"),
+            "ending_logged_ms": after_crash(ending.get("t")),
+            "ending_seen_on_terminal_ms": after_crash(seen_ending),
+            "console_modes_seen_at_ending": ending.get("seen"),
+            "console_modes_set_at_ending": ending.get("set"),
+            "retaken_after_textual_stopped": len(self.shell("ending_retaken")),
+            "run_returned_ms": returned.get("ms_after_crash"),
+            "host_writes_dropped_after_stop": returned.get("dropped_after_stop"),
+            "host_gone_ms": after_crash(gone.get("t")),
+            "shell_gone_ms": after_crash(shell_exit.get("t")),
+            "alternate_screen_left_ms": [after_crash(stamp) for stamp in left][:4],
+            "shell_code": shell_exit.get("code"), "host_code": shell_exit.get("host_code"),
+            "killed_after_crash": shell_exit.get("killed_after_crash"),
+            "shell_said_crashed": any("the application's UI crashed" in line for line in lines),
+            "error_on_screen": any(str(crash.get("error")) in line for line in lines),
+            "log_lines_shown": shown.get("lines_shown"),
+            "lines_in_start_log": shown.get("lines_in_start_log"),
+            # Rich titles the box of a frame's variables "locals".
+            "local_variables_in_start_log": ("locals \u2500" in start_log_text
+                                             if start_log_path.exists() else None),
+            "plain_traceback_in_start_log": ("The UI crashed (an exception nothing handled)"
+                                             in start_log_text),
+            "screen_after": [no_paths(line)[:170] for line in lines][-18:],
+            "screen_samples_while_ending": samples,
+            "lines_not_the_shells_while_ending": len(foreign),
+            "lines_not_the_shells_examples": list(foreign)[:6],
+            "lines_not_the_shells_samples_first_last_s": [foreign[line] for line in
+                                                          list(foreign)[:6]],
+            "last_sample_with_such_a_line_s": max((seen[2] for seen in foreign.values()),
+                                                  default=None),
+            "keys_typed_while_ending": typed,
+            # The shell's own count at its exit; a key typed later than that
+            # stays in the console's buffer for whoever reads next.
+            "keys_read_while_ending": (shell_exit.get("keys_by_state") or {}).get("ENDING"),
+            "ctrl_c_typed_while_ending": len(sent_ctrl_c),
+            "ctrl_c_typed_ms": [after_crash(stamp) for stamp in sent_ctrl_c],
+            "end_signals_sent_by_shell": shell_exit.get("end_signals_sent"),
+            "host_on_ctrl_c": [str(r.get("did")) for r in records
+                               if r.get("kind") == "ctrl_c_signal" and r["t"] >= t_crash],
+            "console_modes_at_start": [start["orig_in"], start["orig_out"]],
+            "console_modes_at_shell_exit": shell_exit.get("modes"),
+            "console_modes_after": modes_after,
+            "console_modes_as_at_start": modes_after == [start["orig_in"], start["orig_out"]],
+            "host_log_after": [str(r.get("kind")) for r in records if r.get("t", 0) >= t_crash
+                               and r.get("kind") not in ("stats", "key", "poll")][:12],
+            "host_left_running": str(self.child_pid) in listing,
+        }
+
     def scenario_quitleg(self) -> None:
         self.boot()
         self.to_legacy()
@@ -1279,7 +1434,15 @@ def main() -> int:
                         help="typed-twice: seconds between the two Ctrl+C")
     parser.add_argument("--scenario", default="main",
                         choices=["freeze", "main", "quitleg", "latekeys", "start",
-                                 "startstop", "startfail", "startloss"])
+                                 "startstop", "startfail", "startloss", "uicrash"])
+    parser.add_argument("--shown-for", type=float, default=1.0,
+                        help="uicrash, hidden: seconds on screen before the hide")
+    parser.add_argument("--end-keys", type=int, default=0,
+                        help="uicrash: keys to type while the shell shows the crash")
+    parser.add_argument("--end-ctrlc", type=int, default=0,
+                        help="uicrash: Ctrl+C presses while the shell shows the crash")
+    parser.add_argument("--end-ctrlc-at", type=float, default=1.0,
+                        help="uicrash: seconds into that screen for the first Ctrl+C")
     parser.add_argument("--late", default=None, choices=["forward", "drop", "deliver"],
                         help="what the legacy UI does with keys it reads after the return key")
     parser.add_argument("--burst", type=int, default=10, help="latekeys: keys per cycle")
@@ -1308,7 +1471,7 @@ def main() -> int:
     parser.add_argument("--resize-on-resume", action="store_true")
     args = parser.parse_args()
     args.allow_exit = False
-    if args.scenario in ("startstop", "startloss"):
+    if args.scenario in ("startstop", "startloss", "uicrash"):
         # A waiting process in front that lets Ctrl+C signals through, as a
         # window started by hand does.
         args.root_wrapper = "ctrl-c"

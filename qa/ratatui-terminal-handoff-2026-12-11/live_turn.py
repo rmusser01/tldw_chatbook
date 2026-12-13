@@ -766,6 +766,20 @@ class LiveHarness(Harness):
                                       if r.get("kind") in ("entry_raised", "run_raised")), None)
         self.results["profile_after"] = self._profile_after()
 
+    def scenario_uicrash(self) -> None:
+        """The full application's UI crashes after its first report
+        (--env HANDOFF_TEST_UI_CRASH=WHEN[:SECONDS])."""
+        self.app_args()
+        super().scenario_uicrash()
+        records = load(self.child_log)
+        crash = next((r["t"] for r in records if r.get("kind") == "ui_crashed"), None)
+        names = {"ui_stopped": "Textual stopped", "run_returned": "run returned",
+                 "exit_code_passed_on": "exit code passed on", "exit": "entry point left"}
+        self.results["ui_crash"]["host_marks_ms_after_crash"] = {
+            names[r["kind"]]: round((r["t"] - crash) / 1e6, 1)
+            for r in records if r.get("kind") in names and crash is not None and r["t"] >= crash}
+        self.results["profile_after"] = self._profile_after()
+
     def scenario_bootsigint(self) -> None:
         self.app_args()
         self.args.allow_exit = True
@@ -1025,7 +1039,15 @@ def main() -> int:
     parser.add_argument("--scenario", default="look",
                         choices=["look", "idle", "visible", "stream", "approval", "lateenter",
                                  "sigint", "ctrlcflood", "bootsigint", "startagain",
-                                 "shellloss", "start", "startfail", "startloss"])
+                                 "shellloss", "start", "startfail", "startloss", "uicrash"])
+    parser.add_argument("--shown-for", type=float, default=1.0,
+                        help="uicrash, hidden: seconds on screen before the hide")
+    parser.add_argument("--end-keys", type=int, default=0,
+                        help="uicrash: keys to type while the shell shows the crash")
+    parser.add_argument("--end-ctrlc", type=int, default=0,
+                        help="uicrash: Ctrl+C presses while the shell shows the crash")
+    parser.add_argument("--end-ctrlc-at", type=float, default=1.0,
+                        help="uicrash: seconds into that screen for the first Ctrl+C")
     parser.add_argument("--late", default=None, choices=["forward", "drop", "deliver"],
                         help="what the app does with keys it reads after the return key")
     parser.add_argument("--late-hold", type=float, default=8.0,
@@ -1109,7 +1131,7 @@ def main() -> int:
     # shellloss: a waiting process in front of the shell, so that ending the
     # shell does not close the console (--no-root-wrapper shows what that does).
     args.root_wrapper = args.scenario == "shellloss" and not args.no_root_wrapper
-    if args.scenario in ("sigint", "ctrlcflood", "bootsigint", "startloss"):
+    if args.scenario in ("sigint", "ctrlcflood", "bootsigint", "startloss", "uicrash"):
         # A waiting process in front that lets Ctrl+C signals through, as a
         # window started by hand does; and the logs of every key.
         args.root_wrapper = "ctrl-c"

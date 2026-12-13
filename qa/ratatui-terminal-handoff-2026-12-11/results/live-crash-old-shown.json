@@ -1,0 +1,199 @@
+{
+  "label": "live-crash-old-shown",
+  "scenario": "uicrash",
+  "guard": "both",
+  "quit_mode": "resume",
+  "child": "full-app",
+  "late": "forward",
+  "provider_chunked": false,
+  "provider_nodelay": false,
+  "boot_to_shell_ms": 21570.9,
+  "hello": {
+    "boot_ms": 19174.7479,
+    "guard": "both",
+    "quit_mode": "resume",
+    "textual": "8.2.8",
+    "driver": "WindowsResizeDriver/WindowsDriver",
+    "app": "HandoffTldwCli",
+    "pid": 43688
+  },
+  "shell": "ratatui",
+  "console_modes": {
+    "orig_in": 503,
+    "orig_out": 7,
+    "between_in": 502,
+    "raw_in": 152,
+    "raw_out": 7
+  },
+  "ui_crash": {
+    "when": "shown",
+    "after_s": 2.0,
+    "error": "RuntimeError: test: the UI crashes (shown)",
+    "host_reports": true,
+    "traceback_written_ms": null,
+    "shown_before_the_crash": true,
+    "show_asked_ms_before_crash": 3802.0,
+    "shell_heard_ms": 8.6,
+    "shell_state_when_heard": "LEGACY",
+    "textual_stopped_ms": 240.9,
+    "ending_screen": false,
+    "ending_from": null,
+    "shell_took_terminal_for_it": null,
+    "ending_logged_ms": null,
+    "ending_seen_on_terminal_ms": null,
+    "console_modes_seen_at_ending": null,
+    "console_modes_set_at_ending": null,
+    "retaken_after_textual_stopped": 0,
+    "run_returned_ms": 859.2,
+    "host_writes_dropped_after_stop": 4,
+    "host_gone_ms": 1115.8,
+    "shell_gone_ms": 1116.7,
+    "alternate_screen_left_ms": [
+      242.8,
+      1115.7
+    ],
+    "shell_code": 1,
+    "host_code": 1,
+    "killed_after_crash": false,
+    "shell_said_crashed": true,
+    "error_on_screen": true,
+    "log_lines_shown": 0,
+    "lines_in_start_log": 0,
+    "local_variables_in_start_log": null,
+    "plain_traceback_in_start_log": false,
+    "screen_after": [
+      "SHELL-STUB-EXITED\u258e           \u2502     Setup complete \u2014 llama.cpp \u00b7 stub-model. Ready \u00b7 not tested \u2014 type a      \u2502",
+      "\u2502                               message to begin.                               \u2502",
+      "New conversation          \u2502                                                                               \u2502",
+      "Chats                 \u25be    \u2502                                                                               \u2502",
+      "Today                    \u2502                                                                               \u2502",
+      "Chat 1              \ud83d\udcac    \u2502                                                                               \u2502",
+      "\u2502                                                                               \u2502",
+      "\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500  \u2502                                                                               \u2502",
+      "Character \u00b7 No chats   \u25b8    \u2502                                                                               \u2502",
+      "\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2585 \u2502                                                                               \u2502",
+      "Model                  \u25b8    \u2502                                                                               \u2502",
+      "\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500  \u2502                                                                               \u2502",
+      "\u25bc Details                   \u2502                                                                               \u2502",
+      "\u2502                                                                               \u2502",
+      "\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500",
+      "Provider: llama.cpp \u00b7 Model: stub-model \u00b7 System Prompt: off \u00b7 Assistant: General \u00b7 Sources: 0 \u00b7 Approvals: 0 pend\u25c0 \u25b6",
+      "\u2588  Composer \u25be  Menu  \u258cAsk, command, or paste task...   Send disabled: type a message       Send         Dictate",
+      "Ctrl+Shift+F focus | F6 next pane | F1 help | Alt+M switch model | Ctrl+O chat settings | Ctrl+P \u00b7 Ctrl+Q"
+    ],
+    "screen_samples_while_ending": 0,
+    "lines_not_the_shells_while_ending": 0,
+    "lines_not_the_shells_examples": [],
+    "lines_not_the_shells_samples_first_last_s": [],
+    "last_sample_with_such_a_line_s": null,
+    "keys_typed_while_ending": 0,
+    "keys_read_while_ending": null,
+    "ctrl_c_typed_while_ending": 0,
+    "ctrl_c_typed_ms": [],
+    "end_signals_sent_by_shell": 0,
+    "host_on_ctrl_c": [],
+    "console_modes_at_start": [
+      503,
+      7
+    ],
+    "console_modes_at_shell_exit": [
+      503,
+      7
+    ],
+    "console_modes_after": [
+      503,
+      7
+    ],
+    "console_modes_as_at_start": true,
+    "host_log_after": [
+      "ui_crashed",
+      "ui_stopped",
+      "loop_stalled",
+      "streams_after_run",
+      "run_returned",
+      "exit_code_passed_on",
+      "entry_raised",
+      "exit",
+      "interpreter_exit"
+    ],
+    "host_left_running": false,
+    "host_marks_ms_after_crash": {
+      "Textual stopped": 240.9,
+      "run returned": 858.5,
+      "exit code passed on": 859.5,
+      "entry point left": 860.3
+    }
+  },
+  "profile_after": {
+    "databases": [
+      {
+        "name": "agent_runs.db",
+        "bytes": 540672,
+        "integrity_check": "ok",
+        "tables": 39
+      },
+      {
+        "name": "evals.db",
+        "bytes": 229376,
+        "integrity_check": "ok",
+        "tables": 20
+      },
+      {
+        "name": "tldw_chatbook_ChaChaNotes.db",
+        "bytes": 4595712,
+        "integrity_check": "ok",
+        "tables": 200
+      },
+      {
+        "name": "tldw_chatbook_library_collections.db",
+        "bytes": 225280,
+        "integrity_check": "ok",
+        "tables": 19
+      },
+      {
+        "name": "tldw_chatbook_library_ingest_jobs.db",
+        "bytes": 24576,
+        "integrity_check": "ok",
+        "tables": 2
+      },
+      {
+        "name": "tldw_chatbook_media_v2.db",
+        "bytes": 413696,
+        "integrity_check": "ok",
+        "tables": 23
+      },
+      {
+        "name": "tldw_chatbook_prompts.db",
+        "bytes": 180224,
+        "integrity_check": "ok",
+        "tables": 17
+      },
+      {
+        "name": "tldw_chatbook_scheduled_tasks.db",
+        "bytes": 208896,
+        "integrity_check": "ok",
+        "tables": 15
+      },
+      {
+        "name": "tldw_chatbook_subscriptions.db",
+        "bytes": 229376,
+        "integrity_check": "ok",
+        "tables": 23
+      },
+      {
+        "name": "tldw_chatbook_workspaces.db",
+        "bytes": 135168,
+        "integrity_check": "ok",
+        "tables": 11
+      }
+    ],
+    "application_log_on_the_signal": [
+      "Full agent tools upgrade check: outcome=light signal=none"
+    ]
+  },
+  "bytes_out": 82033,
+  "pyte_feed_errors": 0,
+  "shell_ticks_stopped_records": 1,
+  "shell_max_tick_gap_ms": 1633.8047,
+  "date": "2026-12-13"
+}

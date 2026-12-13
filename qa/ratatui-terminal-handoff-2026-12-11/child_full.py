@@ -42,7 +42,7 @@ import private_profile
 private_profile.enter(args.profile)
 os.environ["HANDOFF_WINRESIZE"] = "0"  # the production driver adapter must do this itself
 
-from handoff_child import GUARD, QUIT_MODE, HandoffMixin, log
+from handoff_child import GUARD, QUIT_MODE, HandoffMixin, log, ui_crash_exit_code
 
 log(kind="start", guard=GUARD, quit_mode=QUIT_MODE, pid=os.getpid(), app="full",
     main_thread=threading.main_thread().native_id)
@@ -160,6 +160,11 @@ if __name__ == "__main__":
         if os.environ.get("HANDOFF_TEST_FAIL_AT_START") == "1":
             raise RuntimeError("test: the host fails while it starts")
         app_entry._run_module_main()
+        if ui_crash_exit_code():
+            # The application's entry point does not pass Textual's return
+            # code on: after a crash of the UI it ends with code 0.
+            log(kind="exit_code_passed_on", code=ui_crash_exit_code())
+            raise SystemExit(ui_crash_exit_code())
     except BaseException as error:  # what ended an interrupted start
         log(kind="entry_raised", error=repr(error)[:300])
         raise

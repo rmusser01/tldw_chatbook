@@ -347,6 +347,11 @@ class Story:
         self.own_signals = 0  # stop signals the shell sent and has not seen arrive yet
         self.lost_at_start: dict | None = None
         self.last_lines: dict | None = None
+        # A crash of the host's UI
+        self.ui_crash: dict | None = None
+        self.crash_screen: dict | None = None
+        self.crash_shown: dict | None = None
+        self.end_signals = 0
 
     def line(self, record: dict, who: str, text: str) -> None:
         stamp = record.get("t", 0)
@@ -466,6 +471,9 @@ class Story:
         elif kind == "late_keys_after_hidden":
             self.stragglers += int(record.get("count") or 0)
             self.line(record, "key", f"{record.get('count')} late key(s) AFTER the host's report")
+        elif kind == "child_ticks_stopped" and self.ui_crash:
+            self.line(record, "shell", "the host's reports stopped (it is shutting down "
+                      "after the crash)")
         elif kind == "child_ticks_stopped":
             self._trouble(record, "shell", f"the host stopped ticking for "
                           f"{record.get('silent_s', 0):.1f} s (shell state {record.get('state')})")
@@ -494,6 +502,28 @@ class Story:
                 self.own_signals += 1
             self.line(record, "shell", "stop asked while the host starts ("
                       + ("a key" if record.get("why") == "key" else "a Ctrl+C signal") + ")")
+        elif kind == "ui_crashed":
+            self.ui_crash = record
+            self.line(record, "shell", f"THE HOST'S UI CRASHED: {record.get('error')} "
+                      f"(the shell's state: {record.get('state')})")
+        elif kind == "ending":
+            self.crash_screen = record
+            how = "took the terminal" if record.get("took_terminal") else "held the terminal"
+            self.line(record, "SWITCH", f"shell on screen with the crash; it {how} "
+                      f"{record.get('ms_after_crash_heard', 0):.0f} ms after it heard")
+        elif kind == "end_signal":
+            self.end_signals += 1
+            if record.get("signal_sent"):
+                self.own_signals += 1
+            self.line(record, "shell", "Ctrl+C on the crash screen: a Ctrl+C signal sent to "
+                      f"the host ({record.get('signals_sent')})")
+        elif kind == "end_wait_over":
+            self._trouble(record, "shell", "the host did not end within "
+                          f"{record.get('waited_s', 0):.0f} s of the crash and was ended")
+        elif kind == "ui_crash_shown":
+            self.crash_shown = record
+            self.line(record, "shell", "printed the crash and the last "
+                      f"{record.get('lines_shown')} lines of the host's log")
         elif kind == "host_last_lines_shown":
             self.last_lines = record
             self.line(record, "shell", f"showed the last {record.get('lines_shown')} lines of "
@@ -575,6 +605,16 @@ class Story:
         elif kind == "shell_lost_forced_exit":
             self._trouble(record, "host", f"did not stop within {record.get('after_s')} s of the "
                           "shell's end and was ended from a thread")
+        elif kind == "ui_crashed":
+            hidden = ("never shown" if record.get("never_shown")
+                      else "hidden" if record.get("suspended") else "on screen")
+            self.line(record, "host", f"its UI crashed ({hidden}): {record.get('error')}")
+        elif kind == "ui_stopped":
+            self.line(record, "host", "Textual left the terminal "
+                      f"{record.get('ms_after_crash')} ms after the crash")
+        elif kind == "ctrl_c_signal" and self.end_signals:
+            # Asked for on the shell's crash screen; the host answers by its own rule.
+            self.line(record, "host", f"the Ctrl+C signal the shell sent: {record.get('did')}")
         elif kind == "ctrl_c_signal":
             self.signals["host"] += 1
             text = f"Ctrl+C arrived as a SIGNAL, not a key; {record.get('did') or 'ignored'}"
@@ -585,6 +625,9 @@ class Story:
         elif kind in ("terminal_restore_failed", "shell_watch_failed"):
             self._trouble(record, "host", f"{kind.replace('_', ' ')}: "
                           f"{record.get('error') or record.get('state')}")
+        elif kind == "loop_stalled" and self.ui_crash:
+            self.line(record, "host", f"its shutdown after the crash held the UI thread for "
+                      f"{record.get('stalled_s')} s")
         elif kind == "loop_stalled":
             self._trouble(record, "host", f"event loop stalled for {record.get('stalled_s')} s")
         elif kind in ("drain_failed", "held_keys_failed", "suspend_not_supported"):
@@ -689,6 +732,8 @@ class Story:
             if signals:
                 lines.append(f"  Ctrl+C arrived as a signal {signals} time(s) at this helper: "
                              + ("sent on purpose" if self.signalled else
+                                "the shell sent it to the host, and every program in the "
+                                "window gets it" if self.end_signals or self.start_stops else
                                 "the console was in its start mode when it was typed"))
             left = self.wrapper_end.get("left_running") or []
             lines.append("  still running after the shell ended: "
@@ -732,6 +777,18 @@ class Story:
                              f"{self.last_lines.get('lines_shown')} log lines (the host ended "
                              + ("while it was starting)" if self.last_lines.get("at_start")
                                 else "by itself)"))
+        if self.ui_crash:
+            screen, shown = self.crash_screen, self.crash_shown
+            lines.append(f"  the host's UI crashed:  {self.ui_crash.get('error')}")
+            lines.append("    the shell "
+                         + (("took the terminal and showed it" if screen.get("took_terminal")
+                             else "showed it on its own screen") if screen
+                            else "did NOT show it while the host shut down")
+                         + (f"; afterwards it printed the error and {shown.get('lines_shown')} "
+                            "log lines" if shown else "; afterwards it printed NOTHING")
+                         + f"; exit codes {self.shell_code} (shell), {self.host_code} (host)"
+                         + (f"; Ctrl+C on that screen {self.end_signals} time(s)"
+                            if self.end_signals else ""))
         if self.ended_at_boot.startswith("ctrl_c"):
             lines.append("  Ctrl+C before the first screen ended the run, as it should; the "
                          "shell put the terminal back")

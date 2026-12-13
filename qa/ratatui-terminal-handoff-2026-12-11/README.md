@@ -1531,10 +1531,8 @@ one here is about the pseudo-terminal, not about the rule.
 - The start log also takes what the host prints after its first show. A
   fault in the spike's own first try showed what that means: its host
   crashed at the first show, Textual's traceback went into the log, the
-  host's exit code was 0, and the shell said nothing. The shell now prints
-  the log's last lines when a host ends by itself with another exit code
-  than 0, which that one did not have. How the shell learns of a UI crash
-  is open.
+  host's exit code was 0, and the shell said nothing.
+  [The next section](#a-crash-of-textuals-ui) is what was built for it.
 - Stopping a start was run once at each moment in the table, in a new
   profile. A pending migration of an older database was not interrupted.
 - What `q` and Ctrl+C do on the starting screen, and that a Ctrl+C during
@@ -1546,12 +1544,207 @@ one here is about the pseudo-terminal, not about the rule.
 - Linux: the questions and replies are the same bytes; the terminal modes
   and the signal are not. Part of the Linux check.
 
+## A crash of Textual's UI
+
+The gap the section above left open: after a quiet start the host's
+traceback goes to its log, the application's entry points end with exit
+code 0 after a UI crash (`tldw_chatbook/app_entry.py` calls `run()` and
+drops Textual's return code), and the shell said nothing. Built in the
+spike on 2026-12-13: the host tells the shell, the shell shows the crash
+while the host shuts down, and both end with an exit code that is not 0.
+The owner has not reviewed the design. The crash is a test exception on the
+UI thread (`HANDOFF_TEST_UI_CRASH`), under the pseudo-terminal with the
+harness playing a plain terminal. Product code is unchanged.
+
+### Times per action
+
+The full application in a new profile, the shell first
+(`results/live-crash-*.json`). Times are from the host's record of the
+crash. "On screen" is two runs that crashed 2 s after the first show and two
+that crashed while the first show was being made; "hidden" is two that
+crashed 2 s after a return to the shell and two that were never shown.
+
+| Action | Host on screen (4 runs) | Host hidden (4 runs) |
+| --- | --- | --- |
+| The shell has heard of the crash | 2.0 to 10.5 ms | 10.2 to 16.8 ms |
+| Textual has left the terminal | 186 to 671 ms | 144 to 175 ms in 3 runs, 5.75 s in one |
+| The shell's screen with the error is on the terminal | 197 to 697 ms | 18 to 22 ms |
+| Textual's run has returned: the application's shutdown is done | 0.76 to 3.40 s | 0.83 to 7.80 s |
+| The host is gone | 0.98 to 3.62 s | 1.08 to 8.63 s |
+| The shell is gone: terminal back, error and log lines printed | 0.98 to 3.63 s | 1.09 to 8.64 s |
+
+Before, which is the same build with the report off
+(`live-crash-noreport*.json`, 2 runs): the shell printed nothing about a
+crash, and both exit codes were 0.
+
+The shutdown made slow on purpose, and Ctrl+C on the shell's screen
+(`HANDOFF_TEST_SLOW_CRASH_EXIT_S`, one run each):
+
+| Case | Full application | Minimal child |
+| --- | --- | --- |
+| Shutdown 12 s longer | host gone by itself after 16.2 s; the shell's screen sampled 280 times, no line but the shell's | after 12.2 s; 226 samples, none |
+| One Ctrl+C, 1.2 s after the crash | host gone 1.3 s after the key, exit code 130; the 8 s stretch was cut short | the 6 s stretch ran in full; exit code 130 |
+| A second Ctrl+C a second later | host gone 45 ms after it, exit code `0xC000013A` | 13 ms after it, exit code 130 |
+| The host does not end within the shell's bound (set to 4 s) | not run | the shell ended it 4.03 s after the crash and said so; the log had the traceback |
+
+The minimal child (`results/crash-min-*.json`, one run per moment): the
+shell heard after 3.1 to 10.0 ms, Textual left the terminal after 111 to
+208 ms, the shell's screen was there after 154 and 223 ms (on screen) and
+9 and 12.5 ms (hidden), and the host was gone after 0.19 to 0.27 s.
+
+### How it is built
+
+- **The host says so at the crash.** Textual sends every exception nothing
+  handled to one place (`App._handle_exception`) and then shuts down. The
+  mixin overrides it: it sends the shell `ui_crashed` with the first line
+  of the error, and then writes a plain traceback to the host's log.
+  Textual's own traceback is left out of the log, because it prints every
+  frame's local variables (`HANDOFF_CRASH_LOCALS=1` keeps it).
+- **The host says when Textual has left the terminal.** Textual's driver
+  leaves application mode before the rest of the shutdown runs. After a
+  crash the mixin's driver joins Textual's writer thread there, drops every
+  later write, and sends `ui_stopped`. From that message on the host writes
+  nothing to the terminal.
+- **The shell shows the crash while the host shuts down.** At `ui_stopped`
+  the shell takes the terminal (state `ENDING`), draws the error and a
+  count of seconds, and reads keys. If the host was hidden the shell holds
+  the terminal already and draws at `ui_crashed`; it takes the terminal
+  again at `ui_stopped`, because Textual's stop resets the console's input
+  mode even when it was hidden. Ctrl+C on that screen sends the host a
+  Ctrl+C signal, which the application answers by its own rule.
+- **The shell waits for the host's own exit,** as long as the application's
+  bound allows (`HANDOFF_BOOT_EXIT_WAIT_S`, 120 s). It used to end a host
+  10 s after its channel closed.
+- **At the end** the shell puts the terminal back and prints the error, how
+  the host ended, the last 12 lines of the host's log and where that log
+  is. Its exit code is the host's, and 1 if the host's was 0.
+- **The exit code is the fallback.** The entry points of the children pass
+  on Textual's return code after a crash (`ui_crash_exit_code()`), so a
+  shell that got no message still sees a code that is not 0 and prints the
+  end of the log.
+- `HANDOFF_UI_CRASH_REPORT=0` turns all of it off in the host (control
+  run). `HANDOFF_TEST_UI_CRASH=WHEN[:SECONDS]` raises an exception on the UI
+  thread: `shown`, `first-show`, `hidden` or `never-shown`.
+  `HANDOFF_TEST_SLOW_CRASH_EXIT_S` makes the shutdown after it slow.
+
+### What the runs show
+
+Full application, 16 runs with a crash; minimal child, 17.
+
+- **The shell said so every time the host reported:** 14 of 14 and 15 of
+  15 runs. It printed the error line and how the host ended, and after a
+  quiet start 12 lines of the host's log. Exit codes were 1 and 1, or 130
+  and 130 after a Ctrl+C (`0xC000013A` once, below).
+- **Nothing but the shell's lines was on its crash screen:** 794 samples
+  in 12 runs of the full application and 685 in 13 of the minimal child,
+  from the screen's first frame until the host was gone. That frame was on
+  the terminal 10 to 26 ms after Textual's last byte (16 runs).
+- **Keys typed there were read by the shell:** 36 of 36 and 18 of 18.
+- **The console modes were the start's after every run** (33 of 33), and
+  no host was left running.
+- **The plain traceback was in the log** in each of the 25 runs with a
+  quiet start and the report on, also where the shell ended the host
+  before its shutdown had finished.
+- **Textual's boxes of local variables were in no log** (11 and 11 runs).
+  They were in all three that asked for Textual's own traceback
+  (`HANDOFF_CRASH_LOCALS=1`), and with the report off in both runs that
+  crashed on screen, as before this work.
+- **The profiles were whole.** All 10 databases of each of the 16 profiles
+  passed `integrity_check` after the crash. Four of them were started
+  again: the host's first report came after 16.1 to 18.4 s, each saved a
+  streamed turn whole, and the databases passed again.
+- **The earlier order (host first) reports a crash too:** the shell
+  printed its two lines and ended with code 1 (4 runs). It has no crash
+  screen there, because the host prints to the terminal itself.
+- **The earlier cases still pass** (`results/crash-regress-summary.json`,
+  81 runs, none failed): the 20 helper cases in each order; late keys in
+  each order (420 typed late in each, all read by the shell in order, none
+  by Textual), 20 switch cycles and a quit from Textual; 21 starts, stops
+  and shell losses of the minimal child with the shell first; and 16 runs
+  of the full application (a streamed turn hidden and on screen, a late
+  Enter, a signal hidden and on screen, the loss of the shell, a Ctrl+C
+  flood with no signal, two starts with 91 of 91 keys read by the shell, a
+  failed start, two stopped starts and their second starts, and a streamed
+  turn and a signal in the earlier order).
+
+### What building it found
+
+- **After a crash while hidden, Textual's traceback was printed nowhere.**
+  Textual points `sys.stderr` at its own capture while it runs, and
+  `App.suspend()` points it at the console for the length of the hold. A
+  crash inside the hold unwinds the two out of order and leaves the
+  capture in place, so the print at the end of the shutdown is lost
+  (`results/crash-min-before-fix-*.json`: 2 lines in the log, none of them
+  the traceback). It is so in the earlier order as well. The host now
+  writes a plain traceback itself, at the crash.
+- **A host that is ended during its shutdown left no traceback either,**
+  because Textual prints it last. Same fix.
+- **Textual's traceback prints the local variables of every frame.** On a
+  terminal that is what Textual does today. After a quiet start the same
+  print would go to a file on disk. The spike leaves it out and keeps the
+  plain one.
+- **Writing the traceback can be slow.** It took 2 to 13 ms in 10 runs of
+  the full application and 0.41 and 0.46 s in the two that crashed during
+  the first show (not traced). The host tells the shell before it writes;
+  in a run of the same day that wrote first, the shell heard 0.33 s late.
+- **A hidden host's stop still resets the console's input mode,** so the
+  shell takes the terminal again when Textual has stopped (once in each of
+  the 9 hidden runs).
+- **How long Textual keeps the terminal after a crash varies.** It was
+  0.1 to 0.7 s in 13 of 14 runs of the full application and 5.75 s in one
+  that crashed while it started hidden (not traced). When the host is on
+  screen the shell cannot draw before that, and the user sees Textual's
+  last frame, as today.
+- **What one Ctrl+C does depends on where the host's shutdown is.** It is
+  the application's own rule (`Utils/app_shutdown.py`, TASK-19561): a
+  first signal asks the running app to exit, or unwinds the main thread
+  with `SystemExit(130)` when no app is registered any more; a second
+  ends the process. After a crash the first can therefore do nothing (the
+  exit is under way; seen in two runs of the same day, where the 8 s
+  stretch ran in full) or cut the rest of the shutdown short (the two runs
+  in the table). The application's handler ran 0.02 to 0.97 s after the
+  shell sent the signal (6 runs, not traced). The second Ctrl+C in the
+  table arrived while the interpreter was exiting, hence `0xC000013A`.
+
+### Limits
+
+- A pseudo-terminal, Windows, and a harness that plays the terminal.
+  Nothing here was seen in a real window; [HAND_CHECKS.md](HAND_CHECKS.md)
+  part 9 has the steps.
+- One kind of crash: a test exception on the UI thread, at four moments.
+  Not run: a crash during a streamed turn or with an approval waiting, an
+  exception in a worker thread, and an error that brings its own rendering
+  (a stylesheet error), which Textual sends down another path.
+- A host that crashes and never leaves the terminal was not tried. The
+  shell would wait for the application's bound (120 s) and then end it.
+- The slow shutdown is a stand-in that blocks the UI thread. What the
+  application's own long shutdown does with a Ctrl+C was not run.
+- The exit code is passed on by the spike's children, and only for a
+  crash. The product's entry points drop it; that is a product change.
+- The shell shows no local variables, where Textual shows them today.
+  Whether it should is open.
+- The shell prints the log's last 12 lines. Lines the application wrote
+  after the traceback would push it out of them; none were written in
+  these runs. The shell prints the log's path as well.
+- The earlier cases were run again before two last changes that only run
+  after a crash: the report sent ahead of the traceback write, and the
+  harness's screen sampler.
+- One run of an earlier build of the same day saw the crash screen's
+  first frame about 130 ms after Textual's stop. No raw output was kept
+  from it, and the 16 runs here show 10 to 26 ms.
+- Linux: the messages are the same; the terminal modes and the signal are
+  not. Part of the Linux check.
+
 ## Not tested
 
 - The shell first in a real window: what a real terminal answers to the
-  three questions, an image drawn with that answer, a terminal that answers
-  later than the shell's bound, and a UI crash after the first show
+  three questions, an image drawn with that answer, and a terminal that
+  answers later than the shell's bound
   ([above](#the-shell-on-screen-first)).
+- A UI crash in a real window; a host that crashes and never leaves the
+  terminal; a crash during a streamed turn or with an approval waiting; an
+  error with a rendering of its own, such as a stylesheet error
+  ([above](#a-crash-of-textuals-ui)).
 - Late keys: mouse, focus and paste reports that arrive at a switch, Alt
   combinations, and a keyboard in a real terminal window.
   [HAND_CHECKS.md](HAND_CHECKS.md) has the steps.
@@ -1592,12 +1785,12 @@ one here is about the pseudo-terminal, not about the rule.
 
 | File | Role |
 | --- | --- |
-| `shell-rs/` | The ratatui shell (binary `shell-rs`). Spawns the child on the same console; loopback control channel with a per-launch token. Handles forwarded late keys before it reads the console. Ends the session and puts the terminal back when the host ends, and keeps Ctrl+C a key between the two programs. With `HANDOFF_SHELL_FIRST=1` it draws and reads before it starts the host, asks the terminal about images, starts the host hidden and quiet, and can stop a start. Windows only. |
+| `shell-rs/` | The ratatui shell (binary `shell-rs`). Spawns the child on the same console; loopback control channel with a per-launch token. Handles forwarded late keys before it reads the console. Ends the session and puts the terminal back when the host ends, and keeps Ctrl+C a key between the two programs. With `HANDOFF_SHELL_FIRST=1` it draws and reads before it starts the host, asks the terminal about images, starts the host hidden and quiet, and can stop a start. When the host reports a crash of its UI it shows the error while the host shuts down, then prints the error and the end of the host's log. Windows only. |
 | `shell-rs/src/console.rs` | A small ratatui Console view (binary `console`). Owns the terminal, starts `child_host.py` and draws what it streams. |
 | `shell_stub.py` | Python stand-in for the shell, written before Rust was installed. Same protocol and log format. It has neither the lifetime rule nor the Ctrl+C fix. |
-| `handoff_child.py` | The Textual side: suspend, hold, resume, guards, late-key capture, the read of the console's buffer at each switch, the watch on the shell and the stop when it is gone, the hidden start (Textual's driver does not start before the first show), counters. A mixin. |
+| `handoff_child.py` | The Textual side: suspend, hold, resume, guards, late-key capture, the read of the console's buffer at each switch, the watch on the shell and the stop when it is gone, the hidden start (Textual's driver does not start before the first show), the report of a UI crash to the shell and the plain traceback in the host's log, counters. A mixin. |
 | `quiet_start.py` | Imported first by a host: points Python's `stdout` and `stderr` at the start log the shell names, so the host's start lines stay off the terminal. |
-| `child_min.py` | Minimal Textual app using the mixin. |
+| `child_min.py` | Minimal Textual app using the mixin. Like the other children, its process ends with Textual's return code after a UI crash. |
 | `child_late.py` | `child_min.py` with a focused input field, so that a key reaching the Textual UI shows in the field. Test switches for a start: a delay, a failure, a slow or ignored Ctrl+C. |
 | `child_prod.py` | Production `TextualAppGuards`, full app CSS and `LogsScreen` in a private profile, isolated as `qa/windows-terminal-resize-2026-10-28/native_probe.py` is. |
 | `private_profile.py` | Puts a child in a private profile and saves the few settings the runs need. Refuses to go on if any profile path resolves outside that profile. |
@@ -1609,11 +1802,11 @@ one here is about the pseudo-terminal, not about the rule.
 | `profile_window.py` | CPU per thread for a stretch of a run, and py-spy for the stacks. Used by `live_turn.py` and `floor_turn.py`. |
 | `stack_summary.py` | Turns a profiled run into CPU-seconds per kind of work. Wrote `results/profile-*.json`. |
 | `stub_provider.py` | Loopback stand-in for a llama.cpp server: a paced streamed reply, or one tool call. Logs every request. `--chunked` streams with chunked transfer encoding; the runs before the trace did not use it. |
-| `live_turn.py` | Drives `child_full.py` through a streamed turn, an approval, a late Enter, the loss of the shell, a Ctrl+C signal, a Ctrl+C before the first screen, Ctrl+C floods at switches, or a start with the shell first (watched, failed, or with the shell ended), on top of `harness_conpty.py`. |
+| `live_turn.py` | Drives `child_full.py` through a streamed turn, an approval, a late Enter, the loss of the shell, a Ctrl+C signal, a Ctrl+C before the first screen, Ctrl+C floods at switches, a start with the shell first (watched, failed, or with the shell ended), or a crash of the UI, on top of `harness_conpty.py`. |
 | `collect_live.py` | Copies a live run's summary into `results/` without local paths. |
 | `harness_conpty.py` | Drives everything under a Windows pseudo-terminal and measures. Can answer the questions programs ask the terminal, as a plain, a Sixel or a Kitty-graphics terminal would. |
 | `HAND_CHECKS.md` | Steps for checking the handoff by hand in a real terminal window. Not run yet. |
-| `hand_check.py` | Helper for those steps. Starts a run with the key logs on (`run --shell-first` for the shell on screen first), prints which program read each key and what the terminal answered the shell, ends one process at once or timed into a switch, sends the run's window a Ctrl+C signal, and prints the console modes. Standard library only. |
+| `hand_check.py` | Helper for those steps. Starts a run with the key logs on (`run --shell-first` for the shell on screen first), prints which program read each key and what the terminal answered the shell, ends one process at once or timed into a switch, sends the run's window a Ctrl+C signal, prints what the shell did about a crash of the UI, and prints the console modes. Standard library only. |
 | `hand_check_pty.py` | Tries `hand_check.py`, the kill cases, Ctrl+C at a switch and at boot, and a Ctrl+C sent as a signal, under the pseudo-terminal. Wrote `results/hand-pty-*.json`. |
 | `summarize.py` | Prints one result file compactly. |
 | `results/*.json` | One summary per run; the full-application runs are `live-*.json`. Local paths are replaced. Raw per-run logs and screens were not kept. |
@@ -1667,6 +1860,12 @@ C:\path\to\hvenv\Scripts\python.exe qa\ratatui-terminal-handoff-2026-12-11\harne
   HANDOFF_TEST_START_DELAY_S=3` stands in for the application's imports, and
   `--env HANDOFF_START_HIDDEN=0 --env HANDOFF_START_LOG=` is the control with
   the rule off.
+- A crash of the UI: `--scenario uicrash --shell-first --terminal-answers plain
+  --env HANDOFF_TEST_UI_CRASH=shown:1` (or `first-show`, `hidden:1`,
+  `never-shown:1`). `--env HANDOFF_TEST_SLOW_CRASH_EXIT_S=4` makes the
+  shutdown after it slow, `--end-keys 6` types on the shell's crash screen,
+  `--end-ctrlc 2` presses Ctrl+C there, and `--env HANDOFF_UI_CRASH_REPORT=0`
+  is the control with the report off.
 - For `child_prod.py` add `--child prod-parts --child-args "<abs path>\child_prod.py|--profile|<private profile dir>" --real-marker "Application logs" --boot-timeout 180`.
   The profile directory must sit under an owned private parent, not `%TEMP%`.
   Delete it afterwards.

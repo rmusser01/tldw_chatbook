@@ -12,7 +12,7 @@ expect, it also says where that comes from: a pseudo-terminal run, or a
 reading of the code.
 
 Time: about 30 minutes for parts 1 to 5 in one kind of window, 20 more
-for parts 6 and 7, and 10 for part 8.
+for parts 6 and 7, and 10 each for parts 8 and 9.
 
 ## What you need
 
@@ -434,6 +434,50 @@ first").
 Steps 5 to 7 were tried once each with this helper under the
 pseudo-terminal, where the terminal answers nothing.
 
+## Part 9: a crash of Textual's UI
+
+After a start as in part 8 the host cannot print a traceback to the window,
+so the shell has to say that the UI crashed (README, "A crash of Textual's
+UI"). `HANDOFF_TEST_UI_CRASH` makes the minimal child's UI raise an exception
+that nothing handles, and `HANDOFF_TEST_SLOW_CRASH_EXIT_S` makes its shutdown
+after that take as long as the application's may:
+
+```powershell
+.venv\Scripts\python.exe qa\ratatui-terminal-handoff-2026-12-11\hand_check.py run wt-c1 --shell-first --env HANDOFF_TEST_UI_CRASH=shown:5 --env HANDOFF_TEST_SLOW_CRASH_EXIT_S=10
+```
+
+1. **A crash on screen.** Start the run, press `l`, and wait 5 s. Textual's
+   box should go and the shell's lines should be there instead: `state=ENDING`,
+   the line `the application's UI crashed: RuntimeError: test: the UI crashes
+   (shown)`, and a line `host shutting down for … s` that counts up. Did
+   anything of Textual's screen stay in the window? Did a traceback flash by?
+   Did the terminal ring its bell (Textual rings it at a crash)? In the
+   pseudo-terminal no line but the shell's was on that screen.
+2. **Type while it counts:** letters, arrows, Enter. The `shell keys=` line
+   should count each of them once, and nothing else should happen.
+3. **After 10 s** the prompt is back. Window A should show three things: a
+   line `shell-rs: the application's UI crashed: …`, a line `shell-rs: the
+   host then ended on its own (exit code 1). The terminal was put back.`, and
+   the last lines of the host's log, each behind `  | `, with the error as
+   the last of them. Type at the prompt: do the keys echo as usual? The
+   totals should have a line `the host's UI crashed`, exit codes 1 and 1,
+   and console modes the same as at the start.
+4. **Ctrl+C on that screen.** New run with
+   `HANDOFF_TEST_SLOW_CRASH_EXIT_S=60`. After the crash press Ctrl+C once and
+   wait a few seconds. The count should go on: the shell passes the Ctrl+C
+   to the host as a signal, and the host's rule for a first signal asks for
+   an exit that is under way already. Press it again: the run should end at
+   once, with `the host then ended after Ctrl+C (exit code 130)`.
+5. **A crash while hidden.** New run with `HANDOFF_TEST_UI_CRASH=hidden:5`.
+   Press `l`, then Ctrl+B, and wait. The shell's screen should change to
+   `state=ENDING` with nothing of Textual's in between, and end as in step 3.
+6. **A crash before the first show.** New run with
+   `HANDOFF_TEST_UI_CRASH=never-shown:5`. Press nothing. The same as step 5,
+   from the shell's ordinary screen.
+
+The six steps were tried once each with this helper under the
+pseudo-terminal, step 2 with letters only.
+
 ## What to record
 
 For each kind of window: the run names, and for each part what only eyes can
@@ -449,6 +493,7 @@ tell. The logs hold the rest.
 | 6 K1 to K9 | | | |
 | 7 S1 to S3 | | | |
 | 8 shell first; the terminal's answer | | | |
+| 9 a UI crash | | | |
 
 ## Limits of these steps
 
@@ -456,8 +501,8 @@ tell. The logs hold the rest.
   application: no Console, no composer, no streamed reply.
 - Windows only.
 - One keyboard, one mouse and the terminals on one machine.
-- A process is ended without warning. A Python error that unwinds is a
-  different case: Textual puts the terminal back itself on its way out.
+- In part 6 a process is ended without warning. An exception in Textual's
+  UI is part 9. Any other Python error that unwinds was not tried by hand.
 - `hand_check.py`, its kills and its signal were tried under the
   pseudo-terminal (`hand_check_pty.py`), not in a window.
 - Ctrl+Break, and closing the window while the two programs run, are not in

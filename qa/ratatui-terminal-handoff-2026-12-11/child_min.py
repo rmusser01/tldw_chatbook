@@ -13,7 +13,7 @@ from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.widgets import RichLog, Static
 
-from handoff_child import GUARD, QUIT_MODE, HandoffMixin, log
+from handoff_child import GUARD, QUIT_MODE, HandoffMixin, log, ui_crash_exit_code
 
 
 class LegacyApp(HandoffMixin, App):
@@ -43,5 +43,7 @@ if __name__ == "__main__":
     log(kind="start", guard=GUARD, quit_mode=QUIT_MODE, pid=os.getpid())
     try:
         LegacyApp().run()
+        if ui_crash_exit_code():
+            raise SystemExit(ui_crash_exit_code())  # the UI crashed: not code 0
     finally:
         log(kind="exit")

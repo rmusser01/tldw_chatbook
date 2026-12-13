@@ -48,6 +48,16 @@
 //! Controls: HANDOFF_ASK_TERMINAL=0 (the shell does not ask), and
 //! HANDOFF_START_HIDDEN=0 or an empty HANDOFF_START_LOG (the host starts as
 //! it does without the shell).
+//!
+//! A crash of the host's UI (an exception nothing handled). The host says so
+//! at once ("ui_crashed", with the error's first line), and again when
+//! Textual has stopped writing to the terminal ("ui_stopped"). With a quiet
+//! host (shell first) the shell then takes the terminal, shows the error
+//! (state ENDING) and waits for the host's own exit, as long as the
+//! application's bound allows; Ctrl+C there sends the host a Ctrl+C signal.
+//! When the host has ended the shell puts the terminal back, prints the
+//! error and the end of the host's log, and exits with a code that is not 0.
+//! A host that says nothing is still caught by its exit code.
 
 use std::{
     collections::{hash_map::RandomState, BTreeMap, VecDeque},
@@ -581,6 +591,9 @@ fn run() -> io::Result<i32> {
     let mut host_env: Vec<(&str, String)> = Vec::new();
     let start_log =
         env::var("HANDOFF_START_LOG").unwrap_or_else(|_| format!("{}.host-start.log", log.path));
+    // The host's own output is in that log and not on the terminal: shell
+    // first, and no control run has taken the log away.
+    let host_quiet = shell_first && !env::var("HANDOFF_START_LOG").is_ok_and(|v| v.is_empty());
     if shell_first {
         // The host must get the Ctrl+C signal this shell sends to stop a
         // start. An inherited "ignore Ctrl+C" would reach the host too.
@@ -726,10 +739,21 @@ fn run() -> io::Result<i32> {
     let mut exit_code = 0;
     let mut channel_closed = false;
     let mut ctrl_c_logged: u64 = 0;
+    // A crash of the host's UI: what was raised, and when the shell heard.
+    let mut ui_crash: Option<String> = None;
+    let mut ui_crash_at: Option<Instant> = None;
+    // Textual has just said it wrote its last to the terminal.
+    let mut ui_stopped = false;
+    // The shell shows the crash while the host shuts down: since when.
+    let mut ending: Option<Instant> = None;
+    let mut end_signals: u64 = 0;
+    let mut killed_after_crash = false;
+    // The channel has closed and the shell goes on (see ENDING).
+    let mut channel_done = false;
 
     loop {
         // -- the host connects when its UI is up (shell first: not before)
-        if rx.is_none() {
+        if rx.is_none() && !channel_done {
             match listener.accept() {
                 Ok((stream, _)) => {
                     stream.set_nonblocking(false)?;
@@ -878,6 +902,26 @@ fn run() -> io::Result<i32> {
                         "child_resume_ms": ms(t_resume, t_child),
                         "size": message["size"], "cycle": cycles}));
                 }
+                "ui_crashed" => {
+                    // Textual prints the error when it has shut down. After a
+                    // quiet start that print is in the host's log, and the
+                    // host's entry point may still end with code 0: this
+                    // message is how the shell knows.
+                    if ui_crash.is_none() {
+                        ui_crash = Some(message["error"].as_str().unwrap_or("unknown").to_string());
+                        ui_crash_at = Some(Instant::now());
+                    }
+                    log.write(json!({"kind": "ui_crashed", "state": state,
+                        "error": message["error"], "suspended": message["suspended"],
+                        "never_shown": message["never_shown"]}));
+                }
+                "ui_stopped" => {
+                    ui_stopped = true;
+                    let (seen_in, seen_out) = console_modes();
+                    log.write(json!({"kind": "ui_stopped", "state": state,
+                        "ms_after_crash": message["ms_after_crash"],
+                        "modes": [seen_in, seen_out]}));
+                }
                 "report" => {
                     let mut record = message.clone();
                     record["kind"] = json!("child_report");
@@ -886,9 +930,55 @@ fn run() -> io::Result<i32> {
                 _ => {}
             }
         }
-        if channel_closed {
+        // -- after a crash of the host's UI: show it while the host shuts down
+        if ui_crash.is_some() && host_quiet {
+            // The shell may draw if it holds the terminal already (the host
+            // was hidden), or once Textual has stopped, or once the host's
+            // loop is gone. Textual's stop resets the console's input mode
+            // even when it was hidden, so the terminal is taken again then.
+            if (ending.is_none() && (owns_terminal || ui_stopped || channel_closed)) || ui_stopped {
+                let (seen_in, seen_out) = console_modes();
+                let took = !owns_terminal;
+                take_terminal(&mut term)?;
+                owns_terminal = true;
+                let (set_in, set_out) = console_modes();
+                let after_ms = ui_crash_at.map(|at| at.elapsed().as_secs_f64() * 1000.0);
+                if ending.is_none() {
+                    ending = Some(Instant::now());
+                    late_keys.clear();
+                    log.write(
+                        json!({"kind": "ending", "from": state, "took_terminal": took,
+                        "ui_stopped": ui_stopped, "channel_closed": channel_closed,
+                        "ms_after_crash_heard": after_ms,
+                        "seen": [seen_in, seen_out], "set": [set_in, set_out]}),
+                    );
+                    state = "ENDING";
+                } else {
+                    log.write(
+                        json!({"kind": "ending_retaken", "ms_after_crash_heard": after_ms,
+                        "seen": [seen_in, seen_out], "set": [set_in, set_out]}),
+                    );
+                }
+                ui_stopped = false;
+                draw_ending(
+                    &mut term,
+                    &mut frames,
+                    ui_crash.as_deref().unwrap_or(""),
+                    ending.map_or(0.0, |at| at.elapsed().as_secs_f64()),
+                    keys,
+                )?;
+                last_frame = Instant::now();
+            }
+        }
+        if channel_closed && !channel_done {
             log.write(json!({"kind": "channel_closed", "state": state}));
-            break;
+            if ending.is_none() {
+                break;
+            }
+            // The host's UI is gone and its process is finishing. The shell
+            // goes on drawing and reading until that process has ended.
+            channel_done = true;
+            rx = None;
         }
 
         let now = Instant::now();
@@ -902,7 +992,9 @@ fn run() -> io::Result<i32> {
         }
 
         // -- input and drawing, only while this process owns the terminal
-        if matches!(state, "SHELL" | "STARTING" | "STOPPING") && quitting_at.is_none() {
+        if (matches!(state, "SHELL" | "STARTING" | "STOPPING") && quitting_at.is_none())
+            || state == "ENDING"
+        {
             let mut to_legacy = false;
             let mut quit = false;
             let mut stop_key = false;
@@ -966,7 +1058,16 @@ fn run() -> io::Result<i32> {
                     }
                 }
             }
-            if stop_key {
+            if stop_key && state == "ENDING" {
+                // The host is shutting down after a crash of its UI. A Ctrl+C
+                // signal is answered by its own rule: a second one ends it at
+                // once.
+                let sent = unsafe { GenerateConsoleCtrlEvent(CTRL_C_EVENT, 0) } != 0;
+                end_signals += 1;
+                log.write(json!({"kind": "end_signal", "signal_sent": sent,
+                    "signals_sent": end_signals,
+                    "s_since_ending": ending.map(|at| at.elapsed().as_secs_f64())}));
+            } else if stop_key {
                 // The host has no channel yet: a Ctrl+C signal is the one way
                 // to ask it to end, and it answers by its own rule (a second
                 // one ends it at once). The shell waits for its exit.
@@ -1002,6 +1103,15 @@ fn run() -> io::Result<i32> {
                 if let Some(writer) = writer.as_mut() {
                     writer.write_all(b"{\"cmd\":\"quit\"}\n")?;
                 }
+            } else if last_frame.elapsed() > Duration::from_millis(100) && state == "ENDING" {
+                last_frame = Instant::now();
+                draw_ending(
+                    &mut term,
+                    &mut frames,
+                    ui_crash.as_deref().unwrap_or(""),
+                    ending.map_or(0.0, |at| at.elapsed().as_secs_f64()),
+                    keys,
+                )?;
             } else if last_frame.elapsed() > Duration::from_millis(100) && state != "SHELL" {
                 last_frame = Instant::now();
                 draw_starting(
@@ -1050,6 +1160,16 @@ fn run() -> io::Result<i32> {
                 killed_at_start = true;
             }
         }
+        if let Some(at) = ui_crash_at {
+            // The host shuts down by its own rule after a crash; the shell
+            // waits as long as the application's bound allows.
+            if at.elapsed() > boot_exit_wait && !killed_after_crash {
+                log.write(json!({"kind": "end_wait_over",
+                    "waited_s": at.elapsed().as_secs_f64()}));
+                let _ = child.kill();
+                killed_after_crash = true;
+            }
+        }
         if let Some(status) = child.try_wait()? {
             log.write(json!({"kind": "child_exited", "code": status.code(), "state": state}));
             break;
@@ -1064,12 +1184,15 @@ fn run() -> io::Result<i32> {
         }
     }
 
-    // A start that is being stopped has the application's bound, not 10 s.
-    let grace = stopping.map_or(Duration::from_secs(10), |started| {
-        boot_exit_wait
-            .saturating_sub(started.elapsed())
-            .max(Duration::from_secs(10))
-    });
+    // A start that is being stopped, and a host that shuts down after a crash
+    // of its UI, have the application's bound, not 10 s.
+    let grace = stopping
+        .or(ui_crash_at)
+        .map_or(Duration::from_secs(10), |started| {
+            boot_exit_wait
+                .saturating_sub(started.elapsed())
+                .max(Duration::from_secs(10))
+        });
     let deadline = Instant::now() + grace;
     let status = loop {
         if let Some(status) = child.try_wait()? {
@@ -1078,6 +1201,7 @@ fn run() -> io::Result<i32> {
         if Instant::now() > deadline {
             let _ = child.kill();
             killed_at_start = stopping.is_some();
+            killed_after_crash = killed_after_crash || ui_crash.is_some();
             exit_code = 4;
             break None;
         }
@@ -1108,6 +1232,8 @@ fn run() -> io::Result<i32> {
         exit_code = host_code.unwrap_or(1);
         if failed_at_start && exit_code == 0 {
             exit_code = 3;
+        } else if ui_crash.is_some() && exit_code == 0 {
+            exit_code = 1; // the host's entry point did not pass the crash on
         }
     }
     let host_code_text = host_code.map_or("unknown".to_string(), |code| code.to_string());
@@ -1122,6 +1248,45 @@ fn run() -> io::Result<i32> {
             } else {
                 "ended on its own"
             },
+        );
+    } else if let Some(error) = ui_crash.as_ref() {
+        // The host's UI crashed and said so. Textual printed the traceback
+        // where the host's output goes: with a quiet host that is its log,
+        // and the shell shows the end of it. Otherwise Textual printed it on
+        // this terminal itself.
+        eprintln!("shell-rs: the application's UI crashed: {error}");
+        eprintln!(
+            "shell-rs: the host {} (exit code {host_code_text}). The terminal was put back.",
+            if killed_after_crash {
+                "did not end in time and was ended"
+            } else if end_signals > 0 {
+                "then ended after Ctrl+C"
+            } else {
+                "then ended on its own"
+            },
+        );
+        let text = if host_quiet {
+            std::fs::read_to_string(&start_log).unwrap_or_default()
+        } else {
+            String::new()
+        };
+        let lines: Vec<&str> = text
+            .lines()
+            .filter(|line| !line.trim().is_empty())
+            .collect();
+        let tail = &lines[lines.len().saturating_sub(12)..];
+        if !tail.is_empty() {
+            eprintln!("shell-rs: the last lines of the host's log ({start_log}):");
+        }
+        for line in tail {
+            eprintln!("  | {line}");
+        }
+        log.write(
+            json!({"kind": "ui_crash_shown", "error": error, "code": host_code,
+            "host_quiet": host_quiet, "lines_shown": tail.len(),
+            "lines_in_start_log": lines.len(), "killed": killed_after_crash,
+            "ending_screen_s": ending.map(|at| at.elapsed().as_secs_f64()),
+            "end_signals_sent": end_signals}),
         );
     } else if failed_at_start || (shell_first && !asked && signals == 0 && exit_code != 0) {
         // The host has no terminal to print to (ADR-385 Q8): what it wrote
@@ -1166,9 +1331,39 @@ fn run() -> io::Result<i32> {
         "stopped_at_start": stopped_at_start, "failed_at_start": failed_at_start,
         "host_left_by_itself": stopped_at_start.then_some(!killed_at_start),
         "waited_ms": stop_waited_ms, "stop_signals_sent": stop_signals,
+        "keys": keys, "keys_by_state": keys_by_state,
+        "ui_crash": ui_crash, "ending_screen": ending.is_some(),
+        "end_signals_sent": end_signals, "killed_after_crash": killed_after_crash,
         "ctrl_c_signals": CTRL_C_SIGNALS.load(Ordering::Relaxed)}),
     );
     Ok(exit_code)
+}
+
+/// The frame after a crash of the host's UI, while the host shuts down.
+fn draw_ending(
+    term: &mut Term,
+    frames: &mut u64,
+    error: &str,
+    seconds: f64,
+    keys: u64,
+) -> io::Result<()> {
+    *frames += 1;
+    let frame_no = *frames;
+    term.draw(|frame| {
+        let area = frame.area();
+        let lines = vec![
+            Line::from(format!(
+                "SHELL-STUB ratatui frame={frame_no} state=ENDING size={}x{}",
+                area.width, area.height
+            )),
+            Line::from(format!("the application's UI crashed: {error}")),
+            Line::from(format!("host shutting down for {seconds:.1} s")),
+            Line::from(format!("shell keys={keys}")),
+            Line::from("keys: Ctrl+C = ask the host to end now (twice: at once)"),
+        ];
+        frame.render_widget(Paragraph::new(lines), area);
+    })?;
+    Ok(())
 }
 
 /// The frame while the host starts, or while a stopped start ends.

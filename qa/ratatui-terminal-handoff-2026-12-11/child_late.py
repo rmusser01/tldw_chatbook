@@ -16,7 +16,7 @@ from textual.app import ComposeResult
 from textual.widgets import Input
 
 from child_min import LegacyApp
-from handoff_child import GUARD, LATE, QUIT_MODE, log
+from handoff_child import GUARD, LATE, QUIT_MODE, log, ui_crash_exit_code
 
 
 class LateKeysApp(LegacyApp):
@@ -77,5 +77,7 @@ if __name__ == "__main__":
     try:
         test_start()
         LateKeysApp().run()
+        if ui_crash_exit_code():
+            raise SystemExit(ui_crash_exit_code())  # the UI crashed: not code 0
     finally:
         log(kind="exit")
