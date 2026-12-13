@@ -6,7 +6,6 @@ import builtins
 import importlib
 import sys
 import types
-from types import SimpleNamespace
 
 import pytest
 from loguru import logger
