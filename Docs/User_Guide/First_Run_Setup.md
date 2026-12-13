@@ -824,7 +824,9 @@ encrypted" for such a key, never "Saved in local config", and Settings ▸ Speec
 local credential is available.": re-enter or clear it there. Settings ▸
 Overview ▸ **Switch Source / Server** leaves the API token field empty for a
 still-encrypted saved token and says "Saved API key is still encrypted —
-re-enter or clear it." beside it.
+enter a new one to replace it, or leave this empty to keep it." beside it. That
+modal has no clear action: leaving the field empty keeps the saved token
+unchanged when you activate a server.
 
 ## Setting up another machine
 

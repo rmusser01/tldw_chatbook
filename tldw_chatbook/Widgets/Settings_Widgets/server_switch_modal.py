@@ -29,8 +29,12 @@ from textual.widgets import Button, Input, Static
 from tldw_chatbook.Widgets.state_checkbox import StateCheckbox
 from tldw_chatbook.Widgets.status_line import set_status_line
 
-#: ADR-343 / TASK-34100.4.2 wording, shared with the other settings surfaces.
-STILL_ENCRYPTED_TOKEN_NOTE = "Saved API key is still encrypted — re-enter or clear it."
+#: ADR-343's lead-in, as on the other settings surfaces; the rest is this
+#: modal's own: it has no clear action, and a blank field keeps the saved token.
+STILL_ENCRYPTED_TOKEN_NOTE = (
+    "Saved API key is still encrypted — enter a new one to replace it, "
+    "or leave this empty to keep it."
+)
 
 
 class ServerSwitchModal(ModalScreen[Optional[dict]]):
@@ -282,16 +286,21 @@ class ServerSwitchModal(ModalScreen[Optional[dict]]):
         url = self._validated_root_url()
         if not url:
             return
-        self.dismiss(
-            {
-                "action": "activate",
-                "base_url": url,
-                "auth_token": self._entered_token(),
-                "approve_server_trusted_sync": self.query_one(
-                    "#server-switch-sync-consent", StateCheckbox
-                ).value,
-            }
-        )
+        decision = {
+            "action": "activate",
+            "base_url": url,
+            "approve_server_trusted_sync": self.query_one(
+                "#server-switch-sync-consent", StateCheckbox
+            ).value,
+        }
+        # TASK-34100.4.1: a blank field over a still-encrypted saved token keeps
+        # that token (a later unlock may read it); only a typed token is saved.
+        token = self._entered_token()
+        if self._saved_auth_token_encrypted and not token:
+            decision["keep_saved_auth_token"] = True
+        else:
+            decision["auth_token"] = token
+        self.dismiss(decision)
 
     @on(Button.Pressed, "#server-switch-local")
     def handle_local_pressed(self, event: Button.Pressed) -> None:

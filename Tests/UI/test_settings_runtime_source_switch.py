@@ -243,11 +243,15 @@ def test_manual_sync_action_only_offers_supported_operations(status, expected_ti
 # Settings ▸ Overview ▸ Switch Source / Server prefilled the masked API-token
 # field with the raw `[tldw_api] auth_token`. With a still-encrypted saved
 # token the field looked configured, Test Connection sent the ciphertext as
-# `X-API-KEY`, and Activate saved it back. The value is read in
+# `X-API-KEY`, and Activate saved it back (item 1b: a blank field now keeps
+# the saved token instead of wiping it). The value is read in
 # settings_screen.py and sent by server_switch_modal.py, so the AC#3 static
 # check (per module) cannot see this path; these tests pin it.
 
-_STILL_ENCRYPTED_TOKEN_COPY = "Saved API key is still encrypted — re-enter or clear it."
+_STILL_ENCRYPTED_TOKEN_COPY = (
+    "Saved API key is still encrypted — enter a new one to replace it, "
+    "or leave this empty to keep it."
+)
 _FAKE_TOKEN = "tldw-fake-token-for-tests"
 
 
@@ -392,7 +396,8 @@ async def test_switch_modal_never_sends_or_saves_a_still_encrypted_token(monkeyp
     for request in sent:
         assert not any("enc:" in value for value in request.headers.values())
         assert "x-api-key" not in request.headers
-    assert decision["auth_token"] == ""
+    assert "auth_token" not in decision
+    assert decision["keep_saved_auth_token"] is True
     assert token_value == ""
 
 
@@ -436,4 +441,115 @@ async def test_switch_modal_sends_a_plain_saved_token_as_x_api_key(monkeypatch):
         _FAKE_TOKEN
     ]
     assert decision["auth_token"] == _FAKE_TOKEN
+    assert "keep_saved_auth_token" not in decision
     assert not modal.query("#server-switch-token-note")
+
+
+# --- TASK-34100.4.1 review r2, item 1b: a blank field keeps the saved token --
+#
+# The token field starts empty when the saved token is still encrypted. A user
+# who opens the modal only to change the URL must not wipe that token: in a
+# locked session (encryption on, never unlocked) a later unlock could still
+# read it. Only a token the user types is written. These run the real config
+# write against a selected scratch profile and compare the token by hash.
+
+_NEW_FAKE_TOKEN = "tldw-fake-replacement-token"
+_NEW_URL = "http://127.0.0.1:19"
+
+
+def _select_server_config(tmp_path, monkeypatch, token: str, *, encryption_on: bool):
+    from Tests.Backup_Recovery.config_test_support import select_config_source
+
+    config_file = tmp_path / "config.toml"
+    source = select_config_source(monkeypatch, config_file)
+    seed = (
+        "[tldw_api]\n"
+        'base_url = "http://127.0.0.1:9"\n'
+        f'auth_token = "{token}"\n'
+    )
+    if encryption_on:
+        seed += "\n[encryption]\nenabled = true\n"
+    config_file.write_text(seed, encoding="utf-8")
+    source.load_settings(force_reload=True)
+    monkeypatch.setattr(
+        settings_screen, "save_settings_to_cli_config", source.save_settings_to_cli_config
+    )
+    return config_file
+
+
+def _saved_tldw_api(config_file) -> tuple[str, str]:
+    """Return (base_url, sha256 of auth_token) without exposing the token."""
+    import hashlib
+    import tomllib
+
+    section = tomllib.loads(config_file.read_text(encoding="utf-8"))["tldw_api"]
+    token = str(section.get("auth_token", ""))
+    return section["base_url"], hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+async def _activate_from_modal(
+    modal: ServerSwitchModal, *, url: str, token: str | None = None
+) -> dict:
+    app = App()
+    decisions: list = []
+    async with app.run_test(size=(120, 40)) as pilot:
+        await app.push_screen(modal, decisions.append)
+        await pilot.pause()
+        modal.query_one("#server-switch-url", Input).value = url
+        if token is not None:
+            modal.query_one("#server-switch-token", Input).value = token
+        modal.handle_activate_pressed(MagicMock())
+        await pilot.pause()
+    return decisions[0]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "encryption_on", [True, False], ids=["encryption-on-locked", "encryption-off-stranded"]
+)
+async def test_activate_with_a_blank_field_keeps_a_still_encrypted_saved_token(
+    tmp_path, monkeypatch, encryption_on
+):
+    ciphertext = _encrypted_fake_token()
+    config_file = _select_server_config(
+        tmp_path, monkeypatch, ciphertext, encryption_on=encryption_on
+    )
+    _url_before, token_hash_before = _saved_tldw_api(config_file)
+    app, _notified, provider = _fake_app()
+
+    decision = await _activate_from_modal(_open_switch_modal(ciphertext), url=_NEW_URL)
+    await SettingsScreen._perform_runtime_source_switch(
+        _fake_self(app, "server-a"), decision
+    )
+
+    url_after, token_hash_after = _saved_tldw_api(config_file)
+    assert url_after == _NEW_URL
+    assert token_hash_after == token_hash_before
+    provider.store_static_server_credential.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_activate_with_a_typed_token_replaces_a_still_encrypted_saved_token(
+    tmp_path, monkeypatch
+):
+    ciphertext = _encrypted_fake_token()
+    config_file = _select_server_config(
+        tmp_path, monkeypatch, ciphertext, encryption_on=False
+    )
+    app, _notified, provider = _fake_app()
+
+    decision = await _activate_from_modal(
+        _open_switch_modal(ciphertext), url=_NEW_URL, token=_NEW_FAKE_TOKEN
+    )
+    await SettingsScreen._perform_runtime_source_switch(
+        _fake_self(app, "server-a"), decision
+    )
+
+    import hashlib
+
+    url_after, token_hash_after = _saved_tldw_api(config_file)
+    assert url_after == _NEW_URL
+    assert token_hash_after == hashlib.sha256(_NEW_FAKE_TOKEN.encode()).hexdigest()
+    provider.store_static_server_credential.assert_called_once_with(
+        "server-a", _NEW_FAKE_TOKEN
+    )
