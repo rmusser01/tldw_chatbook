@@ -5,6 +5,12 @@ or RAG Answer run neither heading was on screen. The toggles now share a
 two-column grid; the run lands the Answer or Evidence heading and its first
 line in view while the focused control stays painted (TASK-32751).
 
+The run test also pins the painted Sources strip at two rows or fewer, so a
+taller strip that still squeezes the heading in fails AC#5's pin too, not
+only AC#6's. AC#5 names 100x30 and 120x36; 80x24 and 160x45 pin the
+measured behaviour at the narrowest and the large size (coordinator ruling
+before review; the brief specifies nothing at 80x24).
+
 Real app, production stylesheet (rebuild the bundle after any .tcss edit),
 one boot per test. A counting retrieval fake and a recording answer callable
 stand at the seams. The click trigger posts the terminal's MouseDown/MouseUp
@@ -112,7 +118,7 @@ async def _open_search(host, pilot):
     return screen
 
 
-@pytest.mark.parametrize("size", [(100, 30), (120, 36)])
+@pytest.mark.parametrize("size", [(80, 24), (100, 30), (120, 36), (160, 45)])
 @pytest.mark.parametrize("mode", ["search", "rag"])
 @pytest.mark.parametrize("trigger", ["enter-in-query", "click-run"])
 async def test_run_lands_heading_and_first_line_in_view(monkeypatch, size, mode, trigger):
@@ -169,9 +175,14 @@ async def test_run_lands_heading_and_first_line_in_view(monkeypatch, size, mode,
             # "1 result for '…'.", directly under the heading (pre-flight T5).
             _assert_painted(screen, screen.query_one("#library-rag-results-heading"))
             _assert_painted(screen, screen.query_one("#library-rag-results-count-line"))
+        # The spec's two-row Sources, painted, not merely a heading that still
+        # fits: a 10-row strip passed the checks above at 100x30.
+        strip = screen.query_one("#library-rag-scope-toggles")
+        _assert_painted(screen, strip)
+        assert strip.region.height <= 2, strip.region
 
 
-@pytest.mark.parametrize("size", [(100, 30), (120, 36), (160, 45)])
+@pytest.mark.parametrize("size", [(80, 24), (100, 30), (120, 36), (160, 45)])
 async def test_sources_toggles_share_rows_without_gaps(size):
     """AC#6: four toggles, no blank rows between them, sharing rows -- at
     most two rows at 100 columns -- and every label painted whole."""
