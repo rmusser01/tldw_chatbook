@@ -3,11 +3,11 @@ id: TASK-46540
 title: >-
   Dev's Tests/Architecture reds after #4079/#4071: Agents→Chat import,
   app-lookup overcount, unreviewed producer and __main__ route
-status: In Progress
+status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-13 01:13'
-updated_date: '2026-12-13 01:13'
+updated_date: '2026-12-13 04:20'
 labels:
   - architecture-review-2026-10-25
   - ci
@@ -35,17 +35,80 @@ The reds, as they read on #4129's head:
 5. `test_backup_owner_inventory.py::test_every_persistence_source_symbol_has_reviewed_owner_row`: the `open` in `Tools/project_index_scan_worker.py` moved from `capture_candidate` to `_capture_candidate_text` with no reviewed row.
 6. `test_recovery_entrypoints.py::test_every_package_main_route_has_reviewed_classification`: `Tools/external_file_scan.py` is a new `__main__` route with no reviewed classification.
 
+Two more reds in the same `ci:full` lane, added to this task on 2026-12-13 (both fail on clean dev `eea35844d4`):
+7. `Tests/Chat/test_console_fork_transition_census.py::test_every_public_direct_fork_field_assignment_is_fenced_or_classified`: #4071's `ConsoleChatStore.iter_read_only_messages_newest_first` is unclassified.
+8. `Tests/test_config_load_settings_table_guard.py::test_default_config_template_bytes_are_unchanged`: #4079 changed `default_config.toml` without re-pinning its hash.
+
 Each test's message names the fix: move the shared piece below Chat; reach the app's services explicitly rather than by name; review the producer's owner, resolver, cohort and exclusion; classify the new route. Owner rulings bind: no census pin is raised and no private name is added to the frozen allowlist ("Public service, own PR"), and a module that grows past its size row gets the row raised, not squeezed ("expand limits, never contort code").
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 No module in Agents or LLM_Calls imports a `Chat.console_*` module that is not frozen in the boundary test; the shared piece lives below Chat and no allow-row is added
-- [ ] #2 The app string-lookup census measures Chat at or below its 167 pin, by reaching the app's services through typed attributes or explicit public accessors
-- [ ] #3 The app string-lookup census measures UI at or below its 1310 pin the same way
-- [ ] #4 The census finds no private app name outside the frozen allowlist (fixed by #4129; confirmed on this base)
-- [ ] #5 The moved project-index capture `open` has a reviewed owner-inventory row, after confirming it is the same producer the old `capture_candidate` row covered
-- [ ] #6 The external-file worker's `__main__` route has a reviewed classification
-- [ ] #7 Each fix is pinned by the test that was red, with a negative control that turns it red again
-- [ ] #8 No census pin is raised and no private name is added to `app_private_attrs.txt`
+- [x] #1 No module in Agents or LLM_Calls imports a `Chat.console_*` module that is not frozen in the boundary test; the shared piece lives below Chat and no allow-row is added
+- [x] #2 The app string-lookup census measures Chat at or below its 167 pin, by reaching the app's services through typed attributes or explicit public accessors
+- [x] #3 The app string-lookup census measures UI at or below its 1310 pin the same way
+- [x] #4 The census finds no private app name outside the frozen allowlist (fixed by #4129; confirmed on this base)
+- [x] #5 The moved project-index capture `open` has a reviewed owner-inventory row, after confirming it is the same producer the old `capture_candidate` row covered
+- [x] #6 The external-file worker's `__main__` route has a reviewed classification
+- [x] #7 Each fix is pinned by the test that was red, with a negative control that turns it red again
+- [x] #8 No census pin is raised and no private name is added to `app_private_attrs.txt`
+- [x] #9 The Console fork-transition census classifies or fences `iter_read_only_messages_newest_first` on the merits
+- [x] #10 The default config template pin matches the shipped template, re-pinned on purpose only after #4079's template change is reviewed as intended
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. Boundary (red 1, #4079 7119659e0d): `Agents/local_tool_provider._external_file_specs` needs only the three external-file tool names from `Chat.console_external_file_search`. Move `SEARCH_EXTERNAL_FILES`, `READ_EXTERNAL_MATCH` and `PROPOSE_WORKSPACE_FOLDER` to `Tools/external_file_scan.py`, the module both sides already import for this feature (Tools is below Chat; the layer map ranks both domain). The Console module keeps importing the names because its own code uses them. No allow-row.
+2. Census Chat +4 (red 2, #4079 7119659e0d/70cdb3f1f0): in `console_external_file_search`, read `workspace_registry_service` through the existing ADR-250 accessor `app_services.read_workspace_registry`, read `served_relay_publisher` through a new `app_services.read_served_relay_publisher` (typed on `ConsoleApplicationServices`) at both of its sites (also `console_interrupt_rounds.request_folder_access`), and fetch `app.notify` by attribute with an AttributeError fallback, as TASK-46180 did.
+3. Census UI +4 (red 3, #4071 e16c8a117b): in `UI/Console_Modules/side_chat_retention`, read the app's public `runtime_policy`, `current_runtime_backend`, `active_server_id` and `notes_scope_service` by attribute with the same fallback, so doubles without them still read None.
+4. Red 4: confirm `test_no_new_private_app_attribute_lookups` passes on this base (#4129).
+5. Inventory (red 5, #4079 1aea221be9): confirm the `open` in `_capture_candidate_text` is the one `capture_candidate` held (AST diff), review it on the merits (read-only, user-owned roots, now also reached by the external-file worker) and move its row with a reviewed classification.
+6. Route (red 6, #4079 7119659e0d): review `Tools/external_file_scan.py`'s `__main__` (spawned by `workspace_tool_executor._spawn_worker(external_read=True)`, stdin request, read-only, no config import) and classify it.
+7. For each: the red test green, plus a negative control restored by Edit. Re-measure size ratchets and the perf guards for touched modules; report any growth of #4177's rows instead of editing them.
+8. Verify: Tests/Architecture whole, every changed test file and every file referencing moved/changed code, preflight.
+9. Added 2026-12-13 (coordinator): fork census (#4071 e16c8a117b) - read the census docstring and `iter_read_only_messages_newest_first`; it writes only onto `_read_only_snapshot`'s detached copies, like the already-classified `read_only_messages_for_session`, so classify it as a safe non-transition.
+10. Added 2026-12-13 (coordinator): config template pin (#4079 7119659e0d) - confirm the pin matches the template before #4079 and that #4079's two lines are the only change since; they are intended (the code defaults `external_folder_access_enabled` to true and the feature plan specifies the line), so re-pin with a dated comment.
+<!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Fixes the eight reds listed above, which exist on dev today. Base: #4129's head `76e663bbb1` on dev `abf3c256bf`. No census pin was raised, no private name or non-literal row was added, and no boundary allow-row was added.
+
+**Causes** (all merged on light-tier runs that skip these files):
+- #4079 (merge 38248ac7bb): 7119659e0d added the Agents→`Chat.console_external_file_search` import, three of the four Chat lookups, the `Tools/external_file_scan.py` `__main__` route and the `[tools] external_folder_access_enabled` template lines; 70cdb3f1f0 added the fourth Chat lookup; 1aea221be9 moved `capture_candidate`'s `open` into `_capture_candidate_text`.
+- #4071 (merge e63ea3f765): e16c8a117b added the four UI lookups in `side_chat_retention.py` and `ConsoleChatStore.iter_read_only_messages_newest_first`.
+- #3513 contributed none of these.
+
+**Census breakdown**, from the test's own `_scan` with a per-site recorder (`.b3-fu/devred-arch/census_breakdown.py`). Chat went from 167 to 171 through #4079: `console_external_file_search.py` `notify`, `served_relay_publisher` and `workspace_registry_service`, plus `console_interrupt_rounds.py` `served_relay_publisher`. UI went from 1314 to 1318 through #4071's `side_chat_retention.py` `runtime_policy`, `current_runtime_backend`, `active_server_id` and `notes_scope_service`; #4129 had already removed context_spend's four. On this branch Chat is 167 and UI 1310. Every other package is unchanged (`<root>` 96, total 1789), the non-literal record still has 58 rows, and no new private name appears.
+
+**Changes**
+- Boundary: `SEARCH_EXTERNAL_FILES`, `READ_EXTERNAL_MATCH` and `PROPOSE_WORKSPACE_FOLDER` moved to `Tools/external_file_scan.py`. That module is the worker those tools run, and both sides already imported it. `local_tool_provider` reads the names from there. The Console imports the two names its own code uses. `test_console_external_worker_reviews` now reads `READ_EXTERNAL_MATCH` from Tools instead of through the Chat module.
+- Chat census: a new `app_services.read_served_relay_publisher` is typed on `ConsoleApplicationServices` and serves both served-mode checks. The registry is read through the existing `read_workspace_registry`. `_notify_pin` fetches `app.notify` by attribute with an AttributeError fallback, the TASK-46180 pattern.
+- UI census: `side_chat_retention._app_value(lambda: app.<attr>)` reads the four public TldwCli attributes by attribute and returns None for a double that lacks one, as the by-name defaults did.
+- Owner inventory: an AST diff shows the `os.open` block moved verbatim from `capture_candidate` into `_capture_candidate_text`. On review it is an O_RDONLY/O_NOFOLLOW read beneath a caller-pinned root (a project-index binding folder, or a user-reviewed external folder) and writes nothing. The row moved to the new symbol as `external_input`; the old row was the unreviewed `unsupported | miscellaneous` bucket.
+- Route: `Tools/external_file_scan.py` is classified `external_read_only_worker`. The app spawns it as `python -I -B -m` with one stdin request; it only reads beneath a pinned root and imports neither config nor the app (probe: `tldw_chatbook.config` not in `sys.modules`).
+- Fork census: `iter_read_only_messages_newest_first` joins `SAFE_NON_TRANSITION_ASSIGNMENTS`. Like `read_only_messages_for_session`, it writes only onto `_read_only_snapshot`'s detached copies.
+- Template pin: the old pin equals the template before #4079, and #4079's two lines are the only change since. They are intended (the code's default for the key is true, and the feature plan specifies the line). Re-pinned with a dated comment.
+
+**Negative controls.** Each fix's old shape was restored by Edit on a clean tree. All seven tests went red with dev's own messages, and Edit restored them to a clean `git status`.
+
+**Verification** (2026-12-13, plain pytest with config isolation; scripts and logs in `.b3-fu/devred-arch/`):
+- `Tests/Architecture` whole: 1600 passed, 4 skipped, 10 failed. The 10 are exactly #4177's module-size rows and nothing else; measured against #4177's values, only `console_interrupt_rounds.py` (+1) would stay red.
+- The eight reds' tests, plus the services-bundle test, on the final head: 154 passed.
+- Each changed test file, run whole, passes.
+- Behaviour, every test file that references a moved or changed module (126 files), run one directory per process: red only where base is red too. Base was run under the same options with git-archived `76e663bbb1`. The exceptions were three ids, each green when re-run alone (load-shaped), and three teardown errors that came from the `tmp_path_retention_policy=failed` option and are green without it.
+- Worker-spawning tests need an overlay venv. The shared `.venv`'s editable finder maps `tldw_chatbook` to a removed worktree, so `python -I -m tldw_chatbook...` workers crash locally on base and head alike (see `lessons-live-verification.md`, "An isolated (`python -I`) worker ignores cwd"). A private venv whose `.pth` puts the arm's tree first fixes it: the external-file files then pass 50/50 on both base and head, and 111/111 on the final head.
+- Perf guards (preimport payload, ui-ready census, boot-budget messages, attention, retrieval shutdown): 29 passed.
+- `./scripts/preflight.sh`: all derived-artifact checks passed.
+- Ruff on the changed files: no new finding (B905 in `local_tool_provider` and B007 in `console_interrupt_rounds` are on base).
+
+**Open, not in scope.** These reds exist on dev today, outside this task's list, and this change neither causes nor fixes them; each fails identically on base:
+- `Tests/Chat/test_console_owner_live_bindings.py::test_interrupt_remount_reads_replaced_sink_and_controller_state[hook_review]`.
+- The other behaviour reds the base comparison lists (`.b3-fu/devred-arch/base_failed_ids.txt`). Locally they look environment- or key-shaped: the Google native-tool tests, `RecoveryRequired` private-profile children, MCP schema tests, and the search-backend and wrong-file-hazard tests.
+
+**Files:** `Agents/local_tool_provider.py`, `Chat/console_external_file_search.py`, `Chat/console_interrupt_rounds.py`, `Tools/external_file_scan.py`, `UI/Console_Modules/side_chat_retention.py`, `app_services.py`, `backlog/docs/backup-recovery-owner-inventory.md`, `Tests/Architecture/test_recovery_entrypoints.py`, `Tests/Chat/test_console_external_worker_reviews.py`, `Tests/Chat/test_console_fork_transition_census.py`, `Tests/test_config_load_settings_table_guard.py`.
+
+**Ratchets.** `console_interrupt_rounds.py` grows +1 (the lazy `app_services` import): 6623 against #4177's row 6622. Per the brief this is reported, not edited. `local_tool_provider.py` stays at 5658. The other touched modules have no row. The preimport payload, first-send warm-up and ui-ready census measured identically on base and head (559/559 modules and 425,390 LOC; 202/203; 1041/1042), so no boot budget moved and no ADR-097 row is needed.
+<!-- SECTION:NOTES:END -->
