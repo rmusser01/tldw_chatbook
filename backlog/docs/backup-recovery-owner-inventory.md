@@ -3829,6 +3829,7 @@ in b5251e9a6e). The seven `settings.*` owners left with the Tools settings windo
 | tldw_chatbook/UI/LLM_Management/vllm_profiles.py | _open_existing_regular_file | open | 1 | unsupported | miscellaneous |
 | tldw_chatbook/UI/Library_Modules/library_export_controller.py | _read_export_artifact_facts | ZipFile | 1 | unsupported | miscellaneous |
 | tldw_chatbook/UI/Library_Modules/library_file_export.py | write_export_text | atomic_write_text | 1 | unsupported | miscellaneous |
+| tldw_chatbook/UI/Library_Modules/library_media_controller.py | LibraryMediaController._open_library_media_original_url | open | 1 | unsupported | miscellaneous |
 | tldw_chatbook/UI/Library_Modules/library_media_controller.py | LibraryMediaController._record_library_media_editor_draft | write | 1 | unsupported | miscellaneous |
 | tldw_chatbook/UI/Navigation/buddy_management.py | BuddyManagementCoordinator._review_petdex | write_bytes | 1 | unsupported | miscellaneous |
 | tldw_chatbook/UI/Persona_Modules/portrait_performance.py | PortraitPerformanceController.handle.read | open | 1 | unsupported | miscellaneous |
