@@ -18,6 +18,8 @@ from tldw_chatbook.Prompt_Management.prompt_variables import (
     PromptVariableApplication,
     PromptVariablePlan,
     compile_prompt_variables,
+    escaped_variable_names,
+    literal_brace_notice,
     validate_prompt_application_guards,
 )
 from tldw_chatbook.Widgets.glyph_fallback import ascii_glyph_mode
@@ -25,10 +27,12 @@ from tldw_chatbook.Widgets.modal_dismissal import SafeModalDismissMixin
 
 
 MODAL_ID = "prompt-variables-dialog"
+TITLE_ID = "prompt-variables-title"
 DESTINATION_COPY_ID = "prompt-variables-destination"
 SYSTEM_CHECKBOX_ID = "prompt-variables-apply-system"
 SYSTEM_STATE_ID = "prompt-variables-system-state"
 SYSTEM_COPY_ID = "prompt-variables-system-copy"
+INSTRUCTIONS_ID = "prompt-variables-instructions"
 VARIABLES_SCROLL_ID = "prompt-variables-scroll"
 STATUS_ID = "prompt-variables-status"
 APPLY_BUTTON_ID = "prompt-variables-apply"
@@ -38,6 +42,11 @@ VARIABLE_ROW_CLASS = "prompt-variable-row"
 VARIABLE_INPUT_CLASS = "prompt-variable-input"
 
 SYSTEM_CHECKBOX_COPY = "Replace the current session System prompt with this System lane"
+# TASK-34000.35 (L-26): one state-based title for every entry point, and the
+# words that say a Prompt's Instructions (its System lane) are not applied.
+USE_PROMPT_TITLE = "Use prompt in Console"
+VARIABLES_TITLE = "Prompt variables"
+INSTRUCTIONS_NOT_APPLIED_COPY = "Instructions not applied."
 
 
 class GlyphCheckbox(Checkbox):
@@ -110,7 +119,10 @@ class PromptVariablesDialog(
     def compose(self) -> ComposeResult:
         with Vertical(id=MODAL_ID):
             yield Static(
-                "Prompt variables", classes="console-modal-header", markup=False
+                self._title_copy,
+                id=TITLE_ID,
+                classes="console-modal-header",
+                markup=False,
             )
             yield Static(
                 self._destination_copy,
@@ -130,6 +142,15 @@ class PromptVariablesDialog(
                         id=SYSTEM_COPY_ID,
                         markup=False,
                     )
+                # Unstyled on purpose: the boot sheet must not grow, and a
+                # plain Static fills the width and wraps.
+                instructions = Static(
+                    INSTRUCTIONS_NOT_APPLIED_COPY,
+                    id=INSTRUCTIONS_ID,
+                    markup=False,
+                )
+                instructions.display = not self._system_selected
+                yield instructions
             with VerticalScroll(id=VARIABLES_SCROLL_ID, can_focus=False):
                 yield from self._variable_rows()
             yield Static(self._status_copy, id=STATUS_ID, markup=False)
@@ -154,6 +175,19 @@ class PromptVariablesDialog(
         return "Append to the current Console draft"
 
     @property
+    def _title_copy(self) -> str:
+        if self._plan.is_valid and not self._plan.variables:
+            return USE_PROMPT_TITLE
+        return VARIABLES_TITLE
+
+    @property
+    def _active_escaped_names(self) -> tuple[str, ...]:
+        return escaped_variable_names(
+            self.request.system_text if self._system_selected else None,
+            self.request.user_text,
+        )
+
+    @property
     def _has_active_lane(self) -> bool:
         return self._system_selected or self.request.user_text is not None
 
@@ -173,7 +207,10 @@ class PromptVariablesDialog(
             if self._plan.issues[0].code == "name_too_long":
                 return "A Prompt variable name exceeds 64 characters."
             return "This Prompt has more than 64 variables."
-        return ""
+        return literal_brace_notice(
+            self._active_escaped_names,
+            has_variables=bool(self._plan.variables),
+        )
 
     def _compile_active_plan(self) -> PromptVariablePlan:
         return compile_prompt_variables(
@@ -252,6 +289,9 @@ class PromptVariablesDialog(
             f"#{ORIGINAL_BUTTON_ID}", Button
         ).disabled = not self._can_use_original
         self.query_one(f"#{STATUS_ID}", Static).update(self._status_copy)
+        self.query_one(f"#{TITLE_ID}", Static).update(self._title_copy)
+        for line in self.query(f"#{INSTRUCTIONS_ID}"):
+            line.display = not self._system_selected
 
     def _application(self, *, render: bool) -> PromptVariableApplication:
         self._capture_visible_values()
@@ -274,6 +314,9 @@ class PromptVariablesDialog(
             composer_fingerprint=self.request.composer_fingerprint,
             system_fingerprint=(
                 self.request.system_fingerprint if apply_system else None
+            ),
+            instructions_left_out=(
+                self.request.system_text is not None and not apply_system
             ),
         )
 

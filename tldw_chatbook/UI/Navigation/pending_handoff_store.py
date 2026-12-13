@@ -714,6 +714,7 @@ class PendingHandoffStore:
                 target_session_id=value.target_session_id,
                 composer_fingerprint=value.composer_fingerprint,
                 system_fingerprint=value.system_fingerprint,
+                instructions_left_out=value.instructions_left_out,
                 created_monotonic=value.created_monotonic,
             )
         if channel is HandoffChannel.CONSOLE_FLEET_COMPLETION:

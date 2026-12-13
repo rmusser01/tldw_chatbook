@@ -473,7 +473,8 @@ change the saved Recipe, or switch to Console.
 
 System and User lanes may contain variables such as `{customer}`. Names are
 case-sensitive and must match `[A-Za-z_][A-Za-z0-9_]*`; `{customer}` and
-`{Customer}` are different names. The shared **Prompt variables** dialog lists
+`{Customer}` are different names. The shared dialog (titled **Prompt variables**
+when the Prompt has variables, **Use prompt in Console** when it has none) lists
 each name once, in first-occurrence order across System then User, and uses the
 one entered value for every occurrence in both lanes. Blank values are valid,
 and braces inside an entered value stay literal rather than becoming another
@@ -491,11 +492,24 @@ message `A Prompt variable name exceeds 64 characters.` or
 `This Prompt has more than 64 variables.`; **Use original placeholders** stays
 enabled.
 
+The editor and the dialog both say when a lane holds a `{{name}}` escape. While
+the **Instructions** or **Message template** lane in Basic mode contains one,
+a hint under the Message template reads, for example,
+`{{customer}} is inserted as the literal text {customer}; write {customer} with single braces to be asked for a value.`
+It follows your typing and disappears when the last escape is gone. When the
+shared dialog opens for such a Prompt, its status line says
+`{{customer}} will be inserted as {customer}` before you press **Apply**
+(prefixed `No variables — ` when the Prompt has no variables; with more than
+two escapes it names the first and counts the rest). Blocking messages such as
+`Select a lane to apply` take that line's place while they apply.
+
 A System lane is always a separate choice. The checkbox reads
 `Replace the current session System prompt with this System lane`, paints
 **☐** while off and **☑** while on (`[ ]` / `[x]` with ASCII glyphs), and
 starts **Off** — the word beside it says so too, so the state never depends on
-colour. Turning it on may add System-only fields without discarding values you
+colour. While it is off, the line `Instructions not applied.` sits under it, so
+you can see before inserting that the Prompt's Instructions will be left out;
+it disappears when you turn replacement on. Turning it on may add System-only fields without discarding values you
 already entered. **Apply** fills all active lanes; **Use original placeholders**
 applies the selected lanes unchanged; **Cancel** applies nothing. A System-only
 Prompt, including one whose User lane is blank, has no active lane until you

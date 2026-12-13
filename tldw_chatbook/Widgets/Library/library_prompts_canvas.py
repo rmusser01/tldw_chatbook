@@ -44,6 +44,10 @@ from tldw_chatbook.Library.library_shell_state import (
 from tldw_chatbook.Prompt_Management.prompt_batch_models import (
     PromptBatchDeleteResult,
 )
+from tldw_chatbook.Prompt_Management.prompt_variables import (
+    escaped_variable_names,
+    literal_brace_hint,
+)
 from tldw_chatbook.Widgets.Library.library_choice_strip import (
     compose_library_choice_strip,
 )
@@ -1697,6 +1701,17 @@ class LibraryPromptsListCanvas(PostRecomposeCallback, Vertical):
                         read_only=effective_mode != "basic" or item_locked,
                         id="library-prompt-user",
                     )
+                    # TASK-34000.35 (L-26, ruling R8): say what {{name}} does
+                    # while either lane holds one.
+                    escaped_names = escaped_variable_names(basic_system, basic_user)
+                    escape_hint = Static(
+                        literal_brace_hint(escaped_names),
+                        id="library-prompt-escape-hint",
+                        classes="library-prompt-field-hint",
+                        markup=False,
+                    )
+                    escape_hint.display = bool(escaped_names)
+                    yield escape_hint
                 keywords = Input(
                     value=editor_state.keywords_csv,
                     placeholder="Keywords (comma-separated)",
@@ -2062,6 +2077,7 @@ class LibraryPromptsListCanvas(PostRecomposeCallback, Vertical):
     async def _basic_prompt_text_changed(self, event: TextArea.Changed) -> None:
         """Reconcile live Basic lanes without replaying pre-mount text."""
         event.stop()
+        self._sync_escape_hint()
         if self.editor_mode != "basic" or self.basic_unavailable_reason:
             return
         if self.editor_state is None or self.editor_state.block_editor_state is None:
@@ -2089,6 +2105,18 @@ class LibraryPromptsListCanvas(PostRecomposeCallback, Vertical):
             )
         )
 
+    def _sync_escape_hint(self) -> None:
+        """Re-read both Basic lanes and update the ``{{name}}`` authoring hint."""
+        try:
+            hint = self.query_one("#library-prompt-escape-hint", Static)
+            system = self.query_one("#library-prompt-system", TextArea).text
+            user = self.query_one("#library-prompt-user", TextArea).text
+        except NoMatches:
+            return
+        names = escaped_variable_names(system, user)
+        hint.update(literal_brace_hint(names))
+        hint.display = bool(names)
+
     def _sync_block_preview(self, state: PromptBlockEditorState) -> None:
         current = self.editor_state
         if current is not None:
@@ -2113,3 +2141,6 @@ class LibraryPromptsListCanvas(PostRecomposeCallback, Vertical):
             if preview.text != value:
                 with preview.prevent(TextArea.Changed):
                     preview.load_text(value)
+        # The loads above suppress Changed, so an Advanced edit reaches the
+        # Basic lanes without passing _basic_prompt_text_changed.
+        self._sync_escape_hint()

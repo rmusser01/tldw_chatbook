@@ -1,4 +1,7 @@
-"""Pure, single-pass Prompt variable lexing and rendering."""
+"""Pure, single-pass Prompt variable lexing and rendering.
+
+It also states, for the dialog and the editor hint, which `{{name}}` escapes a lane holds.
+"""
 
 from __future__ import annotations
 
@@ -89,6 +92,9 @@ class PromptVariableApplication:
         target_session_id: Exact Console session authorized by the caller.
         composer_fingerprint: Captured composer snapshot digest for replacement.
         system_fingerprint: Authorized System text digest when System applies.
+        instructions_left_out: Lane flag: the source Prompt had a System lane
+            (Instructions) that this application does not apply. A fact for
+            the post-insert receipt; it carries no text.
         created_monotonic: Monotonic request creation time.
         expires_monotonic: Derived exact application expiry time.
     """
@@ -101,14 +107,23 @@ class PromptVariableApplication:
     target_session_id: str
     composer_fingerprint: str | None = field(repr=False)
     system_fingerprint: str | None = field(repr=False)
+    instructions_left_out: bool = False
     created_monotonic: float = field(default_factory=time.monotonic)
     expires_monotonic: float = field(init=False, repr=False)
 
     def __post_init__(self) -> None:
-        if type(self.apply_system) is not bool or type(self.apply_user) is not bool:
+        if (
+            type(self.apply_system) is not bool
+            or type(self.apply_user) is not bool
+            or type(self.instructions_left_out) is not bool
+        ):
             raise TypeError("Prompt application lane flags must be booleans")
         if not self.apply_system and not self.apply_user:
             raise ValueError("Prompt application requires at least one lane")
+        if self.instructions_left_out and self.apply_system:
+            raise ValueError(
+                "Prompt application cannot both apply and leave out Instructions"
+            )
         _validate_lane_payload("System", self.system_text, self.apply_system)
         _validate_lane_payload("User", self.user_text, self.apply_user)
         validate_prompt_application_guards(
@@ -147,6 +162,152 @@ class PromptVariableApplication:
             message="Prompt application current monotonic time is invalid",
         )
         return current >= self.expires_monotonic
+
+
+def escaped_variable_names(*lanes: str | None) -> tuple[str, ...]:
+    """Return the names a lane writes as ``{{name}}``, which insert literally.
+
+    The walk uses the ADR-310 lexer's own rules, so it agrees with rendering:
+    ``{{`` followed by a valid variable name and ``}`` (``{{name}}`` or
+    ``{{name}``) is an escape of that name; ``{{"key": ...}}``, ``{{ name }}``
+    and ``{{{name}}}`` (a variable inside literal braces) are not. Used by the
+    shared dialog's notice and the Prompts editor hint, never by a
+    notification.
+
+    Args:
+        *lanes: Lane texts in System-then-User order; ``None`` lanes are
+            skipped.
+
+    Returns:
+        Unique escaped names in first-occurrence order across the lanes.
+
+    Raises:
+        TypeError: If a lane is neither text nor ``None``.
+    """
+    names: dict[str, None] = {}
+    for text in lanes:
+        if text is None:
+            continue
+        if not isinstance(text, str):
+            raise TypeError("Prompt lane must be text")
+        index = 0
+        while index < len(text):
+            if text.startswith("{{", index):
+                escaped = _variable_at(text, index + 1)
+                if escaped is None:
+                    index += 2
+                    continue
+                name, end = escaped
+                names.setdefault(name, None)
+                index = end + 1 if text.startswith("}", end) else end
+                continue
+            if text.startswith("}}", index):
+                index += 2
+                continue
+            if text[index] == "{":
+                variable = _variable_at(text, index)
+                if variable is not None:
+                    index = variable[1]
+                    continue
+            index += 1
+    return tuple(names)
+
+
+def _escape_copy(name: str) -> str:
+    return "{{" + name + "}}"
+
+
+def _single_brace_copy(name: str) -> str:
+    return "{" + name + "}"
+
+
+def literal_brace_notice(names: tuple[str, ...], *, has_variables: bool) -> str:
+    """Return the shared dialog's one-row notice for ``{{name}}`` escapes.
+
+    Lists at most two names so the notice fits the dialog's single status row
+    at the 64x24 floor.
+
+    Args:
+        names: Escaped names from :func:`escaped_variable_names`.
+        has_variables: Whether the active plan asks for any variable values.
+
+    Returns:
+        The notice, or ``""`` when there is no escape.
+    """
+    if not names:
+        return ""
+    if len(names) <= 2:
+        escapes = ", ".join(_escape_copy(name) for name in names)
+        literals = ", ".join(_single_brace_copy(name) for name in names)
+        notice = f"{escapes} will be inserted as {literals}"
+    else:
+        notice = (
+            f"{_escape_copy(names[0])} and {len(names) - 1} more will be "
+            "inserted with single braces"
+        )
+    return notice if has_variables else f"No variables — {notice}"
+
+
+def literal_brace_hint(names: tuple[str, ...]) -> str:
+    """Return the Prompts editor's authoring hint for ``{{name}}`` escapes.
+
+    Args:
+        names: Escaped names from :func:`escaped_variable_names`; the hint
+            names the first.
+
+    Returns:
+        The hint, or ``""`` when there is no escape.
+    """
+    if not names:
+        return ""
+    escape = _escape_copy(names[0])
+    single = _single_brace_copy(names[0])
+    return (
+        f"{escape} is inserted as the literal text {single}; write {single} "
+        "with single braces to be asked for a value."
+    )
+
+
+def prompt_insert_receipt(
+    *, placeholder_count: int, instructions_left_out: bool
+) -> str | None:
+    """Return Console's post-insert receipt, which counts and names nothing.
+
+    The receipt is a notification, so under ADR-310 it carries no variable or
+    lane content: only a placeholder count and the Instructions lane flag.
+
+    Args:
+        placeholder_count: Unique ``{name}`` placeholders left in the inserted
+            User text.
+        instructions_left_out: Whether the Prompt's Instructions (System
+            lane) were not applied.
+
+    Returns:
+        The receipt, or ``None`` when there is nothing to say.
+
+    Raises:
+        TypeError: If the count is not an int or the flag is not a bool.
+        ValueError: If the count is negative.
+    """
+    if type(placeholder_count) is not int:
+        raise TypeError("Placeholder count must be an integer")
+    if placeholder_count < 0:
+        raise ValueError("Placeholder count cannot be negative")
+    if type(instructions_left_out) is not bool:
+        raise TypeError("Instructions flag must be a boolean")
+    parts = ["Prompt inserted"]
+    if placeholder_count == 1:
+        parts.append(
+            "1 placeholder was left unfilled — it's shown in the composer"
+        )
+    elif placeholder_count > 1:
+        parts.append(
+            f"{placeholder_count} placeholders were left unfilled — they're "
+            "shown in the composer"
+        )
+    if instructions_left_out:
+        parts.append("Instructions not applied")
+    return " · ".join(parts) if len(parts) > 1 else None
 
 
 def fingerprint_system_text(text: str) -> str:
