@@ -303,13 +303,116 @@ _pause_child(Path(sys.argv[1]))
     )
 
 
+def _trusted_alias(path):
+    """`path` through a root-owned platform symlink (macOS `/var`, `/tmp`), or None.
+
+    `private_paths._trusted_symlink` traverses only root-owned links no one else
+    can write; Linux reports every symlink as 0o777, so it has none.
+    """
+    from pathlib import Path
+
+    resolved = path.resolve()
+    for link in (Path("/var"), Path("/tmp")):
+        if link.is_symlink() and link.lstat().st_uid == 0:
+            target = link.resolve()
+            if resolved.is_relative_to(target) and resolved != target:
+                return link / resolved.relative_to(target)
+    return None
+
+
+def _alias_child(root, mode):
+    import sqlite3
+    from threading import Event
+
+    from Tests.Backup_Recovery.test_core_owners import application_authority
+    from tldw_chatbook.Backup_Recovery import storage_admission as storage
+    from tldw_chatbook.Backup_Recovery.models import (
+        DISCOVERY_CONTEXT_KEY,
+        DiscoveryContext,
+    )
+    from tldw_chatbook.Backup_Recovery.profile_paths import database_path
+    from tldw_chatbook.DB import private_sqlite as private
+    from tldw_chatbook.TTS.recovery import _SCHEMA, recovery_adapters
+
+    root = root.resolve()
+    config = {
+        "paths": {"data_dir": str(_trusted_alias(root) / "data")},
+        "general": {"users_name": "Ada"},
+        DISCOVERY_CONTEXT_KEY: DiscoveryContext(root / "profile.toml", "p"),
+    }
+    # The default TTS store path stays lexical (ADR-126 Ruling87).
+    source = database_path(config, "tts_profiles_db_path")
+    canonical = source.resolve()
+    assert source != canonical
+    canonical.parent.mkdir(parents=True, mode=0o700)
+    db = sqlite3.connect(canonical)
+    for sql in sorted(
+        _SCHEMA[0][1], key=lambda text: not text.startswith("CREATE TABLE")
+    ):
+        db.execute(sql)
+    db.execute("PRAGMA user_version=4")
+    db.close()
+    canonical.chmod(0o600)
+    adapter = next(a for a in recovery_adapters() if a.owner_id == "tts.profile_store")
+    item = next(
+        i
+        for i in adapter.discover(config)
+        if i.path == source and i.status == "included"
+    )
+    stage = root / "stage"
+    stage.mkdir(mode=0o700)
+    destination = stage / "tts.db"
+    if mode == "ordinary":
+        private.copy_private_sqlite("recovery.files.tts", source, destination)
+    else:
+        # What `capture.py` does: the lexical item path is both the scope's
+        # source and the adapter's.
+        authority = application_authority(root, source, pytest.MonkeyPatch())
+        names = ("core", "bootstrap.unbound")
+        # Another private database beside it, reached through the same alias.
+        foreign = source.with_name("foreign.sqlite")
+        sqlite3.connect(foreign).close()
+        foreign.chmod(0o600)
+        with authority.maintenance(names, 1) as session:
+            with session.capture_scope((item.path,), stage):
+                adapter.capture(item, destination, Event())
+                # The alias is admitted by identity, not by its spelling.
+                with pytest.raises(ValueError, match="capture_sqlite_source_changed"):
+                    private.copy_private_sqlite(
+                        "recovery.files.tts", foreign, stage / "foreign.db"
+                    )
+        assert not storage._failed_capture_holds
+        assert _probe(authority.control_root, names) == "entered"
+    db = sqlite3.connect(destination)
+    assert db.execute("PRAGMA user_version").fetchone() == (4,)
+    db.close()
+    assert not _pin_jobs()
+    assert _drains()
+
+
+@POSIX_HELPER
+@pytest.mark.parametrize("mode", ["ordinary", "capture"])
+def test_copy_through_a_trusted_alias_retires_its_resources(tmp_path, mode):
+    if _trusted_alias(tmp_path) is None:
+        pytest.skip("the temp root is under no root-owned symlink (macOS only)")
+    _run_private_child(
+        tmp_path,
+        """
+import sys
+from pathlib import Path
+from Tests.DB.test_sqlite_source_pin_lifetime import _alias_child
+_alias_child(Path(sys.argv[1]), sys.argv[2])
+""",
+        mode,
+    )
+
+
 @POSIX_HELPER
 def test_missing_source_is_refused_by_the_helper_and_the_pin_job_retires(
     tmp_path, monkeypatch
 ):
     import time
 
-    from tldw_chatbook.Backup_Recovery import storage_admission as storage
     from tldw_chatbook.DB import private_sqlite as private
     from tldw_chatbook.DB import private_sqlite_process as process
     from tldw_chatbook.Utils.private_paths import PrivatePathError
@@ -322,7 +425,7 @@ def test_missing_source_is_refused_by_the_helper_and_the_pin_job_retires(
         return leases[-1]
 
     monkeypatch.setattr(process.HelperLease, "start", start)
-    before = set(storage._raw_operations)
+    assert not _pin_jobs()
     deadline = process.OperationDeadline(time.monotonic() + 30)
     with private._helper_operation(2, deadline) as reservation:
         with pytest.raises(PrivatePathError):
@@ -339,7 +442,7 @@ def test_missing_source_is_refused_by_the_helper_and_the_pin_job_retires(
             "private_path_error"
         ]
         assert leases[0].cleanup_state == "reaped"
-    assert storage._raw_operations == before
+    assert not _pin_jobs()
 
 
 @POSIX_HELPER
@@ -384,8 +487,10 @@ def test_capture_mismatched_pin_refuses_before_any_helper_starts(tmp_path, monke
                         deadline=deadline,
                     ):
                         pytest.fail("foreign pin was admitted")
-                # No helper started, so no preflight ran and nothing was opened.
+                # No helper started, so no preflight ran and nothing was opened,
+                # and the refused pin's job retired.
                 assert starts == []
+                assert not _pin_jobs()
                 # Control: the scope's own source is pinned by a helper.
                 with private._pin_sqlite_source(
                     "recovery.files.tts",
@@ -431,7 +536,6 @@ def test_windows_pin_holds_its_descriptors_in_process(tmp_path):
     import time
     import warnings
 
-    from tldw_chatbook.Backup_Recovery import storage_admission as storage
     from tldw_chatbook.DB import private_sqlite as private
     from tldw_chatbook.DB.private_sqlite_process import OperationDeadline
 
@@ -439,7 +543,7 @@ def test_windows_pin_holds_its_descriptors_in_process(tmp_path):
     db = sqlite3.connect(source)
     db.execute("CREATE TABLE records(value)")
     db.close()
-    before = set(storage._raw_operations)
+    assert not _pin_jobs()
     deadline = OperationDeadline(time.monotonic() + 30)
     with warnings.catch_warnings():
         # Windows ACL privacy is unclaimed (ADR-029); the warning is once per owner.
@@ -458,4 +562,4 @@ def test_windows_pin_holds_its_descriptors_in_process(tmp_path):
                     private.os.fstat(pinned.file_fd),
                     private.os.stat(source, follow_symlinks=False),
                 )
-    assert storage._raw_operations == before
+    assert not _pin_jobs()
