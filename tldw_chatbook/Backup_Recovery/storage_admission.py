@@ -2494,7 +2494,8 @@ class _CaptureScope:
                 # way; the identity is still this pinned no-follow walk's.
                 try:
                     canonical = source.resolve(strict=True)
-                except OSError:
+                except (OSError, RuntimeError):
+                    # Python 3.12 reports a symlink loop as RuntimeError.
                     raise ValueError("capture_sqlite_source_changed") from None
                 if result[0] is None or (canonical, *result[0][:2]) not in self.sources:
                     raise ValueError("capture_sqlite_source_changed")

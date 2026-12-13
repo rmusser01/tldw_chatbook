@@ -311,9 +311,11 @@ def _trusted_alias(path):
     """
     from pathlib import Path
 
+    from tldw_chatbook.Utils import private_paths
+
     resolved = path.resolve()
     for link in (Path("/var"), Path("/tmp")):
-        if link.is_symlink() and link.lstat().st_uid == 0:
+        if link.is_symlink() and private_paths._trusted_symlink(link.lstat()):
             target = link.resolve()
             if resolved.is_relative_to(target) and resolved != target:
                 return link / resolved.relative_to(target)
