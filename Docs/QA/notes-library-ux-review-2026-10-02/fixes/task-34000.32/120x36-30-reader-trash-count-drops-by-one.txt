@@ -1,0 +1,36 @@
+                       ╭────────────╮
+ ⌃1 Home  ⌃2 Console   │ ⌃3 Library │ ⌃4 Roleplay  ⌃5 Watchlists  ⌃7 Schedules  ⌃8 Workflows  ⌃0 ACP  F2 Lab    More ▾
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Library | Local
+┌──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
+│   N  ┌──────────────────────────────────────────────────────┐  I                                                     │
+│   a  │ Media (20)                                           │  t                                                     │
+│   v  │ Media · 20 of 24 · all types · sort: Newest          │  e                                                     │
+│      │  ▊▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▎ Clear filter   │  m                                                     │
+│      │  ▊  Title/keyword…                  ▎                │  s                                                     │
+│      │  ▊▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▎                │                                                        │
+│      │    type: All types                                   │                                                        │
+│      │                                                      │                                                        │
+│      │ 1 selected · 1 on this page                          │                                                        │
+│      │    Select all 20 shown                               │                                                        │
+│ ---> │    Clear       Export       Review                   │                                                        │
+│      │                                                      │                                                        │
+│      │                                                      │                                                        │
+│      │    ○ Analyze       Keywords…                         │                                                        │
+│      │ OpenAI is not ready (Missing API key).               │<---                     ● ● ● ● ●                      │
+│      │                                                      │                                                        │
+│      │          Delete                                      │                                                        │
+│      │    Done                                              │                                                        │
+│ ---> │ ✓ deleted · 1 item · in Trash                        │                                                        │
+│      │    Undo     Dismiss                                  │                                                        │
+│      │ █☑ Spaced repetition, explained                      │                                                        │
+│      │ █    article · updated 2m · loading                ▆ │                                                        │
+│      │  ☐ Grocery receipt (OCR text) v2                     │                                                        │
+│      │      plaintext · updated 2m · analysed               │                                                        │
+│      │  ☐ How SQLite FTS5 ranks results                     │                                                        │
+│      │      article · updated 8m                            │                                                        │
+│      │  ☐ Lecture 4 — Transformers (transcript)             │                                                        │
+│      │                      1-20 of 20                      │                                                        │
+│      └──────────────────────────────────────────────────────┘                                                        │
+└──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+  / focus search | F6 next pane | space toggle selection | s done selecting | F1 · Ctrl+P · Ctrl+Q

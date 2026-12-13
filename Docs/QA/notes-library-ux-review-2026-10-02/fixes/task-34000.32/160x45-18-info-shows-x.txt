@@ -1,0 +1,45 @@
+                       ╭────────────╮
+ ⌃1 Home  ⌃2 Console   │ ⌃3 Library │ ⌃4 Roleplay  ⌃5 Watchlists  ⌃7 Schedules  ⌃8 Workflows  ⌃0 ACP  F2 Lab  F3 Logs  F4 Settings  F5 Research  F7 Me  More ▾
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Library | Local
+┌──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
+│ ┌────────────────────────────────┐  N  ┌──────────────────────────────────────────────────────┐  I  Q3 planning memo                                         │
+│ │ Navigation                     │  a  │ Media (25)      Sets                                 │  t  Seed                                                     │
+│ │     Import…                    │  v  │ Media · 25 of 25 · all types · sort: Newest          │  e    ○ Find  Note  Read later  Use in Console  More ▴       │
+│ │ ▊▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▎▊▔▎  │     │  ▊▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▎ Clear filter   │  m  This tab has no text to search · switch to Read or       │
+│ │ ▊ Search Library…        ▎▊x▎  │     │  ▊  Title/keyword…                  ▎                │  s  Analysis.                                                │
+│ │ ▊▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▎▊▁▎  │     │  ▊▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▎                │                                                              │
+│ │                                │     │    type: All types    sort: Newest                   │       Edit metadata      Move to trash                       │
+│ │ ─────────────────────────────  │     │                                                      │       Read  Analysis  Highlights  ✓ Info                     │
+│ │ Browse                    ▾    │     │    Export…     Trash     Select                      │     Type: document                                           │
+│ │  ▸ Media (25) — your files     │     │    Review these                                      │     Author: Seed                                             │
+│ │    Conversations (0)           │     │ █▸ Q3 planning memo                                  │     Keywords: seed, document, livekw, x                      │
+│ │    Notes (122)                 │     │ █    document · updated just now · loaded            │     Updated: now                                             │
+│ │    Prompts (0) — reuse         │     │    Grocery receipt (OCR text)                        │                                                              │
+│ │    Skills (1) — AI add-ons     │<--- │      plaintext · updated just now                    │     Backend: local                                           │
+│ │    Collections (0)             │     │    paper retrieval practice                          │     Canonical ID: local:media:12                             │
+│ │    Search / RAG — find all     │     │      pdf · updated 1m                                │     Original source: local://seed/11                         │
+│ │ ─────────────────────────────  │     │    Podcast: Deep Work revisited (ep. 112) — trans…   │     Stored representation: Complete stored text              │
+│ │ Artifacts                 ▾    │     │      audio · updated 1m                              │     Use in Console sends: Complete stored text excerpt       │
+│ │    All artifacts               │     │    Research notes — interview synthesis (export)     │<---                                                          │
+│ │    Chatbooks                   │     │      document · updated 1m                           │                                                              │
+│ │    Reports                     │     │    How SQLite FTS5 ranks results                     │                                                              │
+│ │    Dreams                      │     │      article · updated 1m                            │                                                              │
+│ │ ─────────────────────────────  │     │    Lecture 4 — Transformers (transcript)             │                                                              │
+│ │ Create                    ▾    │     │      video · updated 1m                              │                                                              │
+│ │    New note                    │<--- │    The Dispossessed — sample chapter               ▄ │                                                              │
+│ │    New prompt                  │     │      ebook · updated 1m                              │                                                              │
+│ │    New skill                   │     │    paper-retrieval-practice                          │                                                              │
+│ │ ─────────────────────────────  │     │      pdf · updated 1m                                │                                                              │
+│ │ Study                     ▾    │     │    Kitchen timer manual                              │                                                              │
+│ │    Study decks (0)             │     │      document · updated 1m                           │                                                              │
+│ │    Flashcards due: 0           │     │    City council minutes 2026-09                      │                                                              │
+│ │    Quizzes (0)                 │     │      document · updated 1m                           │                                                              │
+│ │ ─────────────────────────────  │     │    Onboarding checklist                              │                                                              │
+│ │ Import / Export           ▾    │     │      document · updated 1m                           │                                                              │
+│ │    Import…                     │     │               1-20 of 25 · Page 1 of 2               │                                                              │
+│ │    Export                    ▇ │     │              Already on the first page.              │                                                              │
+│ │  ▾ scroll for more             │     │                 ○ Previous     Next                  │                                                              │
+│ └────────────────────────────────┘     └──────────────────────────────────────────────────────┘                                                              │
+└──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+  / focus search | F6 next pane | ] next item | n note | l read later | c use in Console | t trash | s select | esc close | F1 · Ctrl+P · Ctrl+Q

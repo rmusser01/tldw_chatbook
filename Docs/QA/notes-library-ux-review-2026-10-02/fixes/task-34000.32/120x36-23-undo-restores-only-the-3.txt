@@ -1,0 +1,36 @@
+                       ╭────────────╮
+ ⌃1 Home  ⌃2 Console   │ ⌃3 Library │ ⌃4 Roleplay  ⌃5 Watchlists  ⌃7 Schedules  ⌃8 Workflows  ⌃0 ACP  F2 Lab    More ▾
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Library | Local
+┌──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
+│   N  ┌──────────────────────────────────────────────────────┐  I  Select a media item to read it here.               │
+│   a  │ Media (23)      Sets                                 │  t                                                     │
+│   v  │ Media · 23 of 25 · all types · sort: Newest          │  e                                                     │
+│      │  ▊▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▎ Clear filter   │  m                                                     │
+│      │  ▊  Title/keyword…                  ▎                │  s                                                     │
+│      │  ▊▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▎                │                                                        │
+│      │    type: All types    sort: Newest                   │                                                        │
+│      │                                                      │                                                        │
+│      │    Export…     Trash     Select                      │                                                        │
+│      │    Review these                                      │                                                        │
+│ ---> │ █  Server logs excerpt 2026-09-27                    │                                                        │
+│      │ █    plaintext · updated just now                    │                                                        │
+│      │    Spaced repetition, explained                      │                                                        │
+│      │      article · updated just now                      │                                                        │
+│      │  ▸ Grocery receipt (OCR text) v2                     │<---                                                    │
+│      │      plaintext · updated just now · analysed       ▃ │                                                        │
+│      │    Podcast: Deep Work revisited (ep. 112) — trans…   │                                                        │
+│      │      audio · updated 6m                              │                                                        │
+│ ---> │    Research notes — interview synthesis (export)     │                                                        │
+│      │      document · updated 6m                           │                                                        │
+│      │    How SQLite FTS5 ranks results                     │                                                        │
+│      │      article · updated 6m                            │                                                        │
+│      │    Lecture 4 — Transformers (transcript)             │                                                        │
+│      │      video · updated 6m                              │                                                        │
+│      │    The Dispossessed — sample chapter                 │                                                        │
+│      │               1-20 of 23 · Page 1 of 2               │                                                        │
+│      │              Already on the first page.              │                                                        │
+│      │                 ○ Previous     Next                  │                                                        │
+│      └──────────────────────────────────────────────────────┘                                                        │
+└──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+  / focus search | F6 next pane | s select | esc focus rail | F1 help · Ctrl+P palette · Ctrl+Q quit

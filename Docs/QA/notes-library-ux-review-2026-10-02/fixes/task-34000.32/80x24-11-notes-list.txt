@@ -1,0 +1,24 @@
+                       ╭────────────╮
+ ⌃1 Home  ⌃2 Console   │ ⌃3 Library │ ⌃4 Roleplay  ⌃5 Watchlists  ⌃7 S  More ▾
+────────────────────────────────────────────────────────────────────────────────
+ Library | Local
+  Library notes  |  Folder files
+  N   Library notes · Ready · Next: Create a note or add from files.         N
+  a                                                                          o
+  v   Notes (122)                                                            t
+      Filter  Filter notes… (Enter)                                          e
+        New     Sort: Newest     Select                                      s
+        Add from files…     Export
+--->    New folder
+
+      ▸ Agent_Lessons                                                      <---
+      ▸ Journal
+      ▸ Meetings
+--->  ▸ Projects
+      ▸ Recipes
+      ▸ Research                                                          ▃
+      ▸ Study
+      ▾ Unfiled
+     █  Quotes · 19m
+        Scratch · 19m
+  n new | / find | g folder | esc rail | F1 · F6 · Ctrl+P · Ctrl+Q

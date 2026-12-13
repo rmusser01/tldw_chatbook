@@ -1,0 +1,24 @@
+                       ╭────────────╮
+ ⌃1 Home  ⌃2 Console   │ ⌃3 Library │ ⌃4 Roleplay  ⌃5 Watchlists  ⌃7 S  More ▾
+────────────────────────────────────────────────────────────────────────────────
+ Library | Local
+  Library notes  |  Folder files
+┌────────────────────────┐  N
+│ Navigation             │  a
+│     Import…            │  v
+│ ▊▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▎▊▔▎  │
+│ ▊ Search Library ▎▊x▎  │
+│ ▊▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▎▊▁▎  │                     No folder linked
+│                        │<---
+│ ─────────────────────▂ │     Folder files edits Markdown files in a folder on
+│ Browse            ▾    │        disk, in place. Nothing is copied into the
+│    Media (20)          │                         Library.
+│    Conversations (0)   │
+│  ▸ Notes (122)         │<---                  Choose folder…
+│    Prompts (0)         │
+│    Skills (1)          │
+│    Collections (0)     │
+│    Search / RAG        │
+│  ▾ scroll for more     │
+└────────────────────────┘
+  F6 next pane | esc notes | F1 help · Ctrl+P palette · Ctrl+Q quit

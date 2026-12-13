@@ -1,0 +1,24 @@
+                       ╭────────────╮
+ ⌃1 Home  ⌃2 Console   │ ⌃3 Library │ ⌃4 Roleplay  ⌃5 Watchlists  ⌃7 S  More ▾
+────────────────────────────────────────────────────────────────────────────────
+ Library | Local
+   Imported items are searchable in your Library and can be used as context in
+   chat.
+
+   ╭──────────────────────────────────────────────────────────────────────────╮
+   │ ▶ Import behavior · analysis off                                         │▂
+   ╰──────────────────────────────────────────────────────────────────────────╯
+
+   Title (optional)         Author (optional)         Keywords (optional)
+ N ▊▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▎ ▊▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▎ ▊▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▎
+ a ▊ Defaults to source   ▎ ▊ e.g. Ada Lovelace     ▎ ▊ comma-separated       ▎
+ v ▊▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▎ ▊▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▎ ▊▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▎
+
+   ────────────────────────────────────────────────────────────────────────────▄
+
+   Queue
+
+   This queue: 2 done
+
+    ▼ more — scroll for the rest
+  typing in field | esc back | F1 · F6 · Ctrl+P · Ctrl+Q

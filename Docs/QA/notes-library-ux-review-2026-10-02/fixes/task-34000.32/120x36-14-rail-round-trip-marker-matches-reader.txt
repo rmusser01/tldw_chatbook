@@ -1,0 +1,36 @@
+                       ╭────────────╮
+ ⌃1 Home  ⌃2 Console   │ ⌃3 Library │ ⌃4 Roleplay  ⌃5 Watchlists  ⌃7 Schedules  ⌃8 Workflows  ⌃0 ACP  F2 Lab    More ▾
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Library | Local
+┌──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
+│   N  ┌──────────────────────────────────────────────────────┐  I       ‹ Back                                        │
+│   a  │ Media (25)┃     Sets     ┃                           │  t  Grocery receipt (OCR text) v2                      │
+│   v  │ Media · 25 of 25 · all types · sort: Newest          │  e  Seed                                               │
+│      │  ▊▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▎ Clear filter   │  m    ○ Find  Note  Read later  Use in Console  More   │
+│      │  ▊  Title/keyword…                  ▎                │  s  This tab has no text to search · switch to Read or │
+│      │  ▊▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▎                │     Analysis.                                          │
+│      │    type: All types    sort: Newest                   │                                                        │
+│      │                                                      │       Read  Analysis  Highlights  ✓ Info               │
+│      │    Export…     Trash     Select                      │     Type: markdown (stored as plaintext)               │
+│      │    Review these                                      │     Author: Seed                                       │
+│ ---> │  ▸ Grocery receipt (OCR text) v2                     │     Keywords: seed, plaintext, livekw, x               │
+│      │      plaintext · updated just now · analysed · lo…   │     Updated: now                                       │
+│      │    Q3 planning memo                                  │                                                        │
+│      │      document · updated 3m                           │     Backend: local                                     │
+│      │    paper retrieval practice                          │<--- Canonical ID: local:media:7                        │
+│      │      pdf · updated 4m                              ▃ │     Original source: local://seed/6                    │
+│      │    Podcast: Deep Work revisited (ep. 112) — trans…   │     Stored representation: Complete stored text        │
+│      │      audio · updated 5m                              │     Use in Console sends: Stored text excerpt          │
+│ ---> │    Research notes — interview synthesis (export)     │     (truncated)                                        │
+│      │      document · updated 5m                           │                                                        │
+│      │    How SQLite FTS5 ranks results                     │                                                        │
+│      │      article · updated 5m                            │                                                        │
+│      │    Lecture 4 — Transformers (transcript)             │                                                        │
+│      │      video · updated 5m                              │                                                        │
+│      │    The Dispossessed — sample chapter                 │                                                        │
+│      │               1-20 of 25 · Page 1 of 2               │                                                        │
+│      │              Already on the first page.              │                                                        │
+│      │                 ○ Previous     Next                  │                                                        │
+│      └──────────────────────────────────────────────────────┘                                                        │
+└──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+  / focus search | F6 next pane | ] next item | n note | l read later | c use in Console | F1 · Ctrl+P · Ctrl+Q

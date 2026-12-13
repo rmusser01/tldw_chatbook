@@ -1,0 +1,36 @@
+                       ╭────────────╮
+ ⌃1 Home  ⌃2 Console   │ ⌃3 Library │ ⌃4 Roleplay  ⌃5 Watchlists  ⌃7 Schedules  ⌃8 Workflows  ⌃0 ACP  F2 Lab    More ▾
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Library | Local
+┌──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
+│   N  ┌──────────────────────────────────────────────────────┐  I       ‹ Back                                        │
+│   a  │ Media (25)                                           │  t  Grocery receipt (OCR text) v2                      │
+│   v  │ Media · 25 of 25 · all types · sort: Newest          │  e  Seed                                               │
+│      │  ▊▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▎ Clear filter   │  m    ○ Find  Note  Read later  Use in Console  More   │
+│      │  ▊  Title/keyword…                  ▎                │  s  This tab has no text to search · switch to Read or │
+│      │  ▊▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▎                │     Analysis.                                          │
+│      │    type: All types                                   │                                                        │
+│      │                                                      │       Read  Analysis  Highlights  ✓ Info               │
+│      │ Delete 4 selected items (2 not on this page)? You    │     Type: markdown (stored as plaintext)               │
+│      │ can undo right away, or restore later from Trash.    │     Author: Seed                                       │
+│ ---> │ 4 selected · 2 on this page                          │     Keywords: seed, plaintext, livekw, x               │
+│      │ Actions include 2 not on this page.                  │     Updated: now                                       │
+│      │                                                      │                                                        │
+│      │        Delete    Cancel                              │     Backend: local                                     │
+│      │    Done                                              │<--- Canonical ID: local:media:7                        │
+│      │ █☑ Spaced repetition, explained                      │     Original source: local://seed/6                    │
+│      │ █    article · updated 14m                           │     Stored representation: Complete stored text        │
+│      │  ☑ Server logs excerpt 2026-09-27                    │     Use in Console sends: Stored text excerpt          │
+│ ---> │      plaintext · updated 14m                         │     (truncated)                                        │
+│      │  ☐ 学習メモ — 日本語の文法                           │                                                        │
+│      │      document · updated 14m                          │                                                        │
+│      │  ☐ Voice memo 2026-09-29                             │                                                        │
+│      │      audio · updated 14m                          ╭─────────────────────────────────────────────────────────╮ │
+│      │  ☐ A field guide to Markdown tables               │                                                         │ │
+│      │      article · updated 14m                        │ Delete skipped 1 selected item that is no longer in the │ │
+│      │              21-25 of 25 · Page 2 of 2            │ Library ("Q3 planning memo"); it left the selection.    │ │
+│      │                   No more results.                │                                                         │ │
+│      │                 Previous     ○ Next               ╰─────────────────────────────────────────────────────────╯ │
+│      └──────────────────────────────────────────────────────┘                                                        │
+└──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+  / focus search | F6 next pane | esc cancel delete | F1 help · Ctrl+P palette · Ctrl+Q quit

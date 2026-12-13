@@ -1,0 +1,36 @@
+                       ╭────────────╮
+ ⌃1 Home  ⌃2 Console   │ ⌃3 Library │ ⌃4 Roleplay  ⌃5 Watchlists  ⌃7 Schedules  ⌃8 Workflows  ⌃0 ACP  F2 Lab    More ▾
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Library | Local
+┌──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
+│   N  ┌──────────────────────────────────────────────────────┐  I       ‹ Back                                        │
+│   a  │ Media (25)      Sets                                 │  t  Grocery receipt (OCR text)                         │
+│   v  │ Media · 25 of 25 · all types · sort: Newest          │  e  Seed                                               │
+│      │  ▊▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▎ Clear filter   │  m    ○ Find  Note  Read later  Use in Console  More   │
+│      │  ▊  Title/keyword…                  ▎                │  s  Finish editing the analysis first.                 │
+│      │  ▊▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▎                │                                                        │
+│      │    type: All types    sort: Newest                   │       Read  ✓ Analysis  Highlights  Info               │
+│      │                                                      │     ┌────────────────────────────────────────────────┐ │
+│      │    Export…     Trash     Select                      │     │ istcl                                          │ │
+│      │    Review these                                      │     │                                                │ │
+│ ---> │    Q3 planning memo                                  │     │                                                │ │
+│      │      document · updated 2m                           │     │                                                │ │
+│      │  ▸ Grocery receipt (OCR text)                        │     │                                                │ │
+│      │      plaintext · updated 2m · loaded                 │     │                                                │ │
+│      │    paper retrieval practice                          │<--- │                                                │ │
+│      │      pdf · updated 3m                              ▃ │     │                                                │ │
+│      │    Podcast: Deep Work revisited (ep. 112) — trans…   │     │                                                │ │
+│      │      audio · updated 3m                              │     │                                                │ │
+│ ---> │    Research notes — interview synthesis (export)     │     │                                                │ │
+│      │      document · updated 3m                           │     │                                                │ │
+│      │    How SQLite FTS5 ranks results                     │     │                                                │ │
+│      │      article · updated 3m                            │     │                                                │ │
+│      │    Lecture 4 — Transformers (transcript)             │     │                                                │ │
+│      │      video · updated 3m                              │     │                                                │ │
+│      │    The Dispossessed — sample chapter                 │     │                                                │ │
+│      │               1-20 of 25 · Page 1 of 2               │     │                                                │ │
+│      │              Already on the first page.              │     │                                                │ │
+│      │                 ○ Previous     Next                  │     └────────────────────────────────────────────────┘ │
+│      └──────────────────────────────────────────────────────┘            Save         Discard changes                │
+└──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+  typing in field | esc save or discard first | after esc: / focus search | F1 · F6 · Ctrl+P · Ctrl+Q

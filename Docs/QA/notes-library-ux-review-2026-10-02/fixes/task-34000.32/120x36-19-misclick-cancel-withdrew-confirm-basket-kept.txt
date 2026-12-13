@@ -1,0 +1,36 @@
+                       ╭────────────╮
+ ⌃1 Home  ⌃2 Console   │ ⌃3 Library │ ⌃4 Roleplay  ⌃5 Watchlists  ⌃7 Schedules  ⌃8 Workflows  ⌃0 ACP  F2 Lab    More ▾
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Library | Local
+┌──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
+│   N  ┌──────────────────────────────────────────────────────┐  I       ‹ Back                                        │
+│   a  │ Media (25)                                           │  t  Grocery receipt (OCR text) v2                      │
+│   v  │ Media · 25 of 25 · all types · sort: Newest          │  e  Seed                                               │
+│      │  ▊▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▎ Clear filter   │  m    ○ Find  Note  Read later  Use in Console  More   │
+│      │  ▊  Title/keyword…                  ▎                │  s  This tab has no text to search · switch to Read or │
+│      │  ▊▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▎                │     Analysis.                                          │
+│      │    type: All types                                   │                                                        │
+│      │                                                      │       Read  Analysis  Highlights  ✓ Info               │
+│      │ 5 selected · 2 on this page                          │     Type: markdown (stored as plaintext)               │
+│      │ Actions include 3 not on this page.                  │     Author: Seed                                       │
+│ ---> │                                                      │     Keywords: seed, plaintext, livekw, x               │
+│      │    Select all 5 shown                                │     Updated: now                                       │
+│      │    Clear       Export       Review                   │                                                        │
+│      │                                                      │     Backend: local                                     │
+│      │                                                      │<--- Canonical ID: local:media:7                        │
+│      │    ○ Analyze       Keywords…                         │     Original source: local://seed/6                    │
+│      │ OpenAI is not ready (Missing API key).               │     Stored representation: Complete stored text        │
+│      │                                                      │     Use in Console sends: Stored text excerpt          │
+│ ---> │          Delete                                      │     (truncated)                                        │
+│      │    Done                                              │                                                        │
+│      │ █☑ Spaced repetition, explained                      │                                                        │
+│      │ █    article · updated 14m                           │                                                        │
+│      │  ☑ Server logs excerpt 2026-09-27                  ▄ │                                                        │
+│      │      plaintext · updated 14m                         │                                                        │
+│      │  ☐ 学習メモ — 日本語の文法                           │                                                        │
+│      │              21-25 of 25 · Page 2 of 2               │                                                        │
+│      │                   No more results.                   │                                                        │
+│      │                 Previous     ○ Next                  │                                                        │
+│      └──────────────────────────────────────────────────────┘                                                        │
+└──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+  / focus search | F6 next pane | space toggle selection | s done selecting | F1 · Ctrl+P · Ctrl+Q

@@ -1,0 +1,36 @@
+                       ╭────────────╮
+ ⌃1 Home  ⌃2 Console   │ ⌃3 Library │ ⌃4 Roleplay  ⌃5 Watchlists  ⌃7 Schedules  ⌃8 Workflows  ⌃0 ACP  F2 Lab    More ▾
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Library | Local
+┌──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
+│ ┌───────────────────────────┐  N    I       ‹ Back                                                                   │
+│ │ Navigation                │  a    t  Grocery receipt (OCR text) v2                                                 │
+│ │     Import…               │  v    e  Seed                                                                          │
+│ │ ▊▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▎▊▔▎  │       m    ○ Find  Note  Read later  Use in Console  More                              │
+│ │ ▊ Search Library…   ▎▊x▎  │       s  This tab has no text to search · switch to Read or Analysis.                  │
+│ │ ▊▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▎▊▁▎  │                                                                                        │
+│ │                           │            Read  Analysis  Highlights  ✓ Info                                          │
+│ │ ────────────────────────  │          Type: markdown (stored as plaintext)                                          │
+│ │ Browse               ▾    │          Author: Seed                                                                  │
+│ │ █▸ Media (25)             │          Keywords: seed, plaintext, livekw, x                                          │
+│ │    Conversations (0)      │<---      Updated: now                                                                  │
+│ │    Notes (122)            │                                                                                        │
+│ │    Prompts (0) — reuse    │          Backend: local                                                                │
+│ │    Skills (1)             │          Canonical ID: local:media:7                                                   │
+│ │    Collections (0)        │     ---> Original source: local://seed/6                                               │
+│ │    Search / RAG           │          Stored representation: Complete stored text                                   │
+│ │ ────────────────────────  │          Use in Console sends: Stored text excerpt (truncated)                         │
+│ │ Artifacts            ▾    │                                                                                        │
+│ │    All artifacts          │<---                                                                                    │
+│ │    Chatbooks              │                                                                                        │
+│ │    Reports              ▆ │                                                                                        │
+│ │    Dreams                 │                                                                                        │
+│ │ ────────────────────────  │                                                                                        │
+│ │ Create               ▾    │                                                                                        │
+│ │    New note               │                                                                                        │
+│ │    New prompt             │                                                                                        │
+│ │    New skill              │                                                                                        │
+│ │  ▾ scroll for more        │                                                                                        │
+│ └───────────────────────────┘                                                                                        │
+└──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+  / focus search | F6 next pane | ] next item | n note | l read later | c use in Console | F1 · Ctrl+P · Ctrl+Q

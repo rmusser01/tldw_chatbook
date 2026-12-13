@@ -1,0 +1,36 @@
+                       ╭────────────╮
+ ⌃1 Home  ⌃2 Console   │ ⌃3 Library │ ⌃4 Roleplay  ⌃5 Watchlists  ⌃7 Schedules  ⌃8 Workflows  ⌃0 ACP  F2 Lab    More ▾
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Library | Local
+┌──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
+│   N  ┌──────────────────────────────────────────────────────┐  I       ‹ Back                                        │
+│   a  │ Media (1)      Sets                                  │  t  reveal then delete                                 │
+│   v  │ Media · 1 of 25 · filter “reveal”…      Clear        │  e  file:///Users/macbook-dev/Documents/GitHub/tldw_ch │
+│      │  ▊▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▎ Clear filter   │  m  atbook/.worktrees/.nlrev-harness/fixtures/p3a/docs │
+│      │  ▊  reveal                          ▎                │  s  /reveal then delete.md                             │
+│      │  ▊▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▎                │       Find  Note  Read later  Use in Console  More ▴   │
+│      │    type: All types    sort: Newest                   │       Edit metadata      Move to trash                 │
+│      │                                                      │       ✓ Read  Analysis  Highlights  Info               │
+│      │    Export…     Trash     Select                      │      Rendered (selected) |      Raw                    │
+│      │    Review these                                      │     ┌────────────────────────────────────────────────┐ │
+│ ---> │ 1 result · Enter opens                               │     │                                                │ │
+│      │  ▸ reveal then delete                                │     │                                                │ │
+│      │      plaintext · updated 3m · loaded                 │     │   Reveal then delete                           │ │
+│      │                                                      │     │                                                │ │
+│      │                                                      │<--- │   A Markdown import whose file the live run    │ │
+│      │                                                      │     │   deletes, so the Reader must stop offering    │ │
+│      │                                                      │     │   Show in Finder.                              │ │
+│      │                                                      │     │                                                │ │
+│ ---> │                                                      │     │                                                │ │
+│      │                                                      │     │                                                │ │
+│      │                                                      │     │                                                │ │
+│      │                                                      │     │                                                │ │
+│      │                                                      │     │                                                │ │
+│      │                                                      │     │                                                │ │
+│      │                                                      │     │                                                │ │
+│      │                                                      │     │                                                │ │
+│      │                                                      │     │                                                │ │
+│      │                       1-1 of 1                       │     └────────────────────────────────────────────────┘ │
+│      └──────────────────────────────────────────────────────┘                                                        │
+└──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+  / focus search | F6 next pane | ctrl+f find | n note | l read later | c use in Console | F1 · Ctrl+P · Ctrl+Q

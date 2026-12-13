@@ -1,0 +1,45 @@
+                       ╭────────────╮
+ ⌃1 Home  ⌃2 Console   │ ⌃3 Library │ ⌃4 Roleplay  ⌃5 Watchlists  ⌃7 Schedules  ⌃8 Workflows  ⌃0 ACP  F2 Lab  F3 Logs  F4 Settings  F5 Research  F7 Me  More ▾
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Library | Local
+┌──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
+│ ┌────────────────────────────────┐  N  ┌──────────────────────────────────────────────────────┐  I  paper retrieval practice                                 │
+│ │ Navigation                     │  a  │ Media (25)                                           │  t  file:///Users/macbook-dev/Documents/GitHub/tldw_chatbook │
+│ │     Import…                    │  v  │ Media · 25 of 25 · all types · sort: Newest          │  e  /.worktrees/.nlrev-harness/fixtures/p3a/docs/paper       │
+│ │ ▊▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▎▊▔▎  │     │  ▊▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▎ Clear filter   │  m  retrieval practice.pdf                                   │
+│ │ ▊ Search Library…        ▎▊x▎  │     │  ▊  Title/keyword…                  ▎                │  s    ○ Find  Note  Read later  Use in Console  More ▴       │
+│ │ ▊▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▎▊▁▎  │     │  ▊▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▎                │     This tab has no text to search · switch to Read or       │
+│ │                                │     │    type: All types                                   │     Analysis.                                                │
+│ │ ─────────────────────────────  │     │                                                      │                                                              │
+│ │ Browse                    ▾    │     │ 20 selected · 20 on this page                        │       Edit metadata    Show in Finder     Move to trash      │
+│ │  ▸ Media (25) — your files     │     │    Select all 20 shown                               │       Read  Analysis  Highlights  ✓ Info                     │
+│ │    Conversations (0)           │     │    Clear       Export       Review                   │     Type: pdf                                                │
+│ │    Notes (122)                 │     │                                                      │     URL:                                                     │
+│ │    Prompts (0) — reuse         │     │                                                      │     file:///Users/macbook-dev/Documents/GitHub/tldw_chatbook │
+│ │    Skills (1) — AI add-ons     │<--- │    ○ Analyze       Keywords…                         │     /.worktrees/.nlrev-harness/fixtures/p3a/docs/paper       │
+│ │    Collections (0)             │     │    Add keyword…     Remove keyword…                  │     retrieval practice.pdf                                   │
+│ │    Search / RAG — find all     │     │ OpenAI is not ready (Missing API key).               │     Updated: now                                             │
+│ │ ─────────────────────────────  │     │                                                      │                                                              │
+│ │ Artifacts                 ▾    │     │          Delete                                      │     Backend: local                                           │
+│ │    All artifacts               │     │    Done                                              │<--- Canonical ID: local:media:25                             │
+│ │    Chatbooks                   │     │  ☑ paper retrieval practice                          │     Original source:                                         │
+│ │    Reports                     │     │      pdf · updated 2m · loaded                       │     file:///Users/macbook-dev/Documents/GitHub/tldw_chatbook │
+│ │    Dreams                      │     │  ☑ reveal then delete                                │     /.worktrees/.nlrev-harness/fixtures/p3a/docs/paper       │
+│ │ ─────────────────────────────  │     │      plaintext · updated 2m                          │     retrieval practice.pdf                                   │
+│ │ Create                    ▾    │     │  ☑ Workshop handout                                  │     Stored representation: Complete stored text              │
+│ │    New note                    │<--- │      pdf · updated 7m                              ▃ │     Use in Console sends: Complete stored text excerpt       │
+│ │    New prompt                  │     │  ☑ Garden plan 2027                                  │                                                              │
+│ │    New skill                   │     │      document · updated 7m                           │                                                              │
+│ │ ─────────────────────────────  │     │  ☑ Interview with a librarian                        │                                                              │
+│ │ Study                     ▾    │     │      audio · updated 7m                              │                                                              │
+│ │    Study decks (0)             │     │  ☑ Changelog 2026-09                                 │                                                              │
+│ │    Flashcards due: 0           │     │      plaintext · updated 7m                          │                                                              │
+│ │    Quizzes (0)                 │     │  ☑ Conference talk notes                             │                                                              │
+│ │ ─────────────────────────────  │     │      document · updated 7m                           │                                                              │
+│ │ Import / Export           ▾    │     │  ☑ Thesis proposal v3                                │                                                              │
+│ │    Import…                     │     │               1-20 of 25 · Page 1 of 2               │                                                              │
+│ │    Export                    ▇ │     │              Already on the first page.              │                                                              │
+│ │  ▾ scroll for more             │     │                 ○ Previous     Next                  │                                                              │
+│ └────────────────────────────────┘     └──────────────────────────────────────────────────────┘                                                              │
+└──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+  / focus search | F6 next pane | n note | l read later | c use in Console | t trash | esc close | F1 help · Ctrl+P palette · Ctrl+Q quit

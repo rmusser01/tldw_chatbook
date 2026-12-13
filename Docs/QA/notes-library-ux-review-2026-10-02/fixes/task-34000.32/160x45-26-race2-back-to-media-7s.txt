@@ -1,0 +1,45 @@
+                       ╭────────────╮
+ ⌃1 Home  ⌃2 Console   │ ⌃3 Library │ ⌃4 Roleplay  ⌃5 Watchlists  ⌃7 Schedules  ⌃8 Workflows  ⌃0 ACP  F2 Lab  F3 Logs  F4 Settings  F5 Research  F7 Me  More ▾
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Library | Local
+┌──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
+│ ┌────────────────────────────────┐  N  ┌──────────────────────────────────────────────────────┐  N  Reviewing: 2 selected items — 1 of 1 · 0 reviewed · this │
+│ │ Navigation                     │  a  │ Media (20)      Sets                                 │  o  item is not in the set                                   │
+│ │     Import…                    │  v  │ Media · 20 of 20 · all types · sort: Newest          │  t  The Dispossessed — sample chapter                        │
+│ │ ▊▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▎▊▔▎  │     │  ▊▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▎ Clear filter   │  e  Seed                                                     │
+│ │ ▊ Search Library…        ▎▊x▎  │     │  ▊  Title/keyword…                  ▎                │  s    Find  Note  Read later  Use in Console  More           │
+│ │ ▊▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▎▊▁▎  │     │  ▊▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▎                │       ✓ Read  Analysis  Highlights  Info                     │
+│ │                                │     │    type: All types    sort: Newest                   │      Rendered (selected) |      Raw                          │
+│ │ ─────────────────────────────  │     │                                                      │     ┌──────────────────────────────────────────────────────┐ │
+│ │ Browse                    ▾    │     │    Export…     Trash     Select                      │     │                                                      │ │
+│ │  ▸ Media (20) — your files     │     │    Review these                                      │     │                                                      │ │
+│ │    Conversations (0)           │     │ █  Grocery receipt (OCR text) v2                     │     │   The Dispossessed — sample chapter                  │ │
+│ │    Notes (122)                 │     │ █    plaintext · updated 2m · analysed               │     │                                                      │ │
+│ │    Prompts (0) — reuse         │     │  · Spaced repetition, explained                      │     │   Stored text for The Dispossessed — sample          │ │
+│ │    Skills (1) — AI add-ons     │<--- │      article · updated 2m                            │     │   chapter.                                           │ │
+│ │    Collections (0)             │     │    How SQLite FTS5 ranks results                     │     │                                                      │ │
+│ │    Search / RAG — find all     │     │      article · updated 12m                           │     │   Paragraph 1 of The Dispossessed — sample           │ │
+│ │ ─────────────────────────────  │     │    Lecture 4 — Transformers (transcript)             │     │   chapter.                                           │ │
+│ │ Artifacts                 ▾    │     │      video · updated 12m                             │     │                                                      │ │
+│ │    All artifacts               │     │  ▸ The Dispossessed — sample chapter                 │<--- │   Paragraph 2 of The Dispossessed — sample           │ │
+│ │    Chatbooks                   │     │      ebook · updated 12m · loaded                    │     │   chapter.                                           │ │
+│ │    Reports                     │     │    paper-retrieval-practice                          │     │                                                      │ │
+│ │    Dreams                      │     │      pdf · updated 12m                               │     │   Paragraph 3 of The Dispossessed — sample           │ │
+│ │ ─────────────────────────────  │     │    Kitchen timer manual                              │     │   chapter.                                           │ │
+│ │ Create                    ▾    │     │      document · updated 12m                          │     │                                                      │ │
+│ │    New note                    │<--- │    City council minutes 2026-09                      │     │   Paragraph 4 of The Dispossessed — sample           │ │
+│ │    New prompt                  │     │      document · updated 12m                          │     │   chapter.                                           │ │
+│ │    New skill                   │     │    Onboarding checklist                              │     │                                                      │ │
+│ │ ─────────────────────────────  │     │      document · updated 12m                          │     │   Paragraph 5 of The Dispossessed — sample        ▃▃ │ │
+│ │ Study                     ▾    │     │    Birdsong field recording                          │     │   chapter.                                           │ │
+│ │    Study decks (0)             │     │      audio · updated 12m                             │     │                                                      │ │
+│ │    Flashcards due: 0           │     │    Thesis proposal v3                                │     │   Paragraph 6 of The Dispossessed — sample           │ │
+│ │    Quizzes (0)                 │     │      pdf · updated 12m                               │     │   chapter.                                           │ │
+│ │ ─────────────────────────────  │     │    Conference talk notes                             │     │                                                      │ │
+│ │ Import / Export           ▾    │     │      document · updated 12m                          │     │   Paragraph 7 of The Dispossessed — sample           │ │
+│ │    Import…                     │     │    Changelog 2026-09                                 │     │   chapter.                                           │ │
+│ │    Export                    ▇ │     │      plaintext · updated 12m                         │     │                                                      │ │
+│ │  ▾ scroll for more             │     │                      1-20 of 20                      │     └──────────────────────────────────────────────────────┘ │
+│ └────────────────────────────────┘     └──────────────────────────────────────────────────────┘                                                              │
+└──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+  / focus search | F6 next pane | ] next (marks reviewed) | [ prev in set | m toggle reviewed | R exit review | 1 of 1 · 0 reviewed | F1 · Ctrl+P · Ctrl+Q

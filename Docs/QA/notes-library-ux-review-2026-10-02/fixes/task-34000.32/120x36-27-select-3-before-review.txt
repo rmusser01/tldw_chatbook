@@ -1,0 +1,36 @@
+                       ╭────────────╮
+ ⌃1 Home  ⌃2 Console   │ ⌃3 Library │ ⌃4 Roleplay  ⌃5 Watchlists  ⌃7 Schedules  ⌃8 Workflows  ⌃0 ACP  F2 Lab    More ▾
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Library | Local
+┌──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
+│   N  ┌──────────────────────────────────────────────────────┐  I       ‹ Back                                        │
+│   a  │ Media (22)                                           │  t  Lecture 4 — Transformers (transcript)              │
+│   v  │ Media · 22 of 25 · all types · sort: Newest          │  e  Seed                                               │
+│      │  ▊▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▎ Clear filter   │  m    ○ Find  Note  Read later  Use in Console  More   │
+│      │  ▊  Title/keyword…                  ▎                │  s  This tab has no text to search · switch to Read or │
+│      │  ▊▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▎                │     Analysis.                                          │
+│      │    type: All types                                   │                                                        │
+│      │                                                      │       Read  Analysis  Highlights  ✓ Info               │
+│      │ 3 selected · 3 on this page                          │     Type: video                                        │
+│      │    Select all 20 shown                               │     Author: Seed                                       │
+│ ---> │    Clear       Export       Review                   │     Keywords: seed, video, livekw                      │
+│      │                                                      │     Updated: 7m                                        │
+│      │                                                      │                                                        │
+│      │    ○ Analyze       Keywords…                         │     Backend: local                                     │
+│      │ OpenAI is not ready (Missing API key).               │<--- Canonical ID: local:media:10                       │
+│      │                                                      │     Original source: local://seed/9                    │
+│      │          Delete                                      │     Stored representation: Complete stored text        │
+│      │    Done                                              │     Use in Console sends: Stored text excerpt          │
+│ ---> │  ☑ Server logs excerpt 2026-09-27                    │     (truncated)                                        │
+│      │      plaintext · updated 1m                        ▆ │                                                        │
+│      │  ☑ Spaced repetition, explained                      │                                                        │
+│      │      article · updated 1m                            │                                                        │
+│      │  ☐ Grocery receipt (OCR text) v2                     │                                                        │
+│      │      plaintext · updated 1m · analysed               │                                                        │
+│      │ █☑ Research notes — interview synthesis (export)     │                                                        │
+│      │               1-20 of 22 · Page 1 of 2               │                                                        │
+│      │              Already on the first page.              │                                                        │
+│      │                 ○ Previous     Next                  │                                                        │
+│      └──────────────────────────────────────────────────────┘                                                        │
+└──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+  / focus search | F6 next pane | space toggle selection | s done selecting | F1 · Ctrl+P · Ctrl+Q

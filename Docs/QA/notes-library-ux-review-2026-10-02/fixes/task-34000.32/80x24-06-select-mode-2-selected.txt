@@ -1,0 +1,24 @@
+                       ╭────────────╮
+ ⌃1 Home  ⌃2 Console   │ ⌃3 Library │ ⌃4 Roleplay  ⌃5 Watchlists  ⌃7 S  More ▾
+────────────────────────────────────────────────────────────────────────────────
+ Library | Local
+  N  Media (20)                                                              I
+  a  Media · 20 of 20 · all types · sort: Newest                             t
+  v   ▊▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▎ Clear filter    e
+      ▊  Title/keyword…                                    ▎                 m
+      ▊▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▎                 s
+        type: All types
+--->
+     2 selected · 2 on this page
+        Select all 20 shown
+        Clear       Export       Review                                    <---
+
+
+--->    ○ Analyze       Keywords…
+     OpenAI is not ready (Missing API key).
+
+              Delete
+        Done
+     █☑ Grocery receipt (OCR text) v2
+                                   1-20 of 20
+  / focus search | F6 next pane | F1 · Ctrl+P · Ctrl+Q

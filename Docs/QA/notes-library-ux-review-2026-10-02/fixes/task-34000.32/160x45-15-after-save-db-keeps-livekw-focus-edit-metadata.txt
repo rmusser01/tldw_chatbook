@@ -1,0 +1,45 @@
+                       ╭────────────╮
+ ⌃1 Home  ⌃2 Console   │ ⌃3 Library │ ⌃4 Roleplay  ⌃5 Watchlists  ⌃7 Schedules  ⌃8 Workflows  ⌃0 ACP  F2 Lab  F3 Logs  F4 Settings  F5 Research  F7 Me  More ▾
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Library | Local
+┌──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
+│ ┌────────────────────────────────┐  N  ┌──────────────────────────────────────────────────────┐  I  paper retrieval practice                                 │
+│ │ Navigation                     │  a  │ Media (25)                                           │  t  file:///Users/macbook-dev/Documents/GitHub/tldw_chatbook │
+│ │     Import…                    │  v  │ Media · 25 of 25 · all types · sort: Newest          │  e  /.worktrees/.nlrev-harness/fixtures/p3a/docs/paper       │
+│ │ ▊▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▎▊▔▎  │     │  ▊▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▎ Clear filter   │  m  retrieval practice.pdf                                   │
+│ │ ▊ Search Library…        ▎▊x▎  │     │  ▊  Title/keyword…                  ▎                │  s    ○ Find  Note  Read later  Use in Console  More ▴       │
+│ │ ▊▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▎▊▁▎  │     │  ▊▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▎                │     This tab has no text to search · switch to Read or       │
+│ │                                │     │    type: All types                                   │     Analysis.                                                │
+│ │ ─────────────────────────────  │     │                                                      │                                                              │
+│ │ Browse                    ▾    │     │ 20 selected · 20 on this page                        │       Edit metadata    Show in Finder     Move to trash      │
+│ │  ▸ Media (25) — your files     │     │    Select all 20 shown                               │       Read  Analysis  Highlights  ✓ Info                     │
+│ │    Conversations (0)           │     │    Clear       Export       Review                   │     Type: pdf                                                │
+│ │    Notes (122)                 │     │                                                      │     URL:                                                     │
+│ │    Prompts (0) — reuse         │     │                                                      │     file:///Users/macbook-dev/Documents/GitHub/tldw_chatbook │
+│ │    Skills (1) — AI add-ons     │<--- │    ○ Analyze       Keywords…                         │     /.worktrees/.nlrev-harness/fixtures/p3a/docs/paper       │
+│ │    Collections (0)             │     │ OpenAI is not ready (Missing API key).               │     retrieval practice.pdf                                   │
+│ │    Search / RAG — find all     │     │                                                      │     Keywords: livekw                                         │
+│ │ ─────────────────────────────  │     │          Delete                                      │     Updated: now                                             │
+│ │ Artifacts                 ▾    │     │    Done                                              │                                                              │
+│ │    All artifacts               │     │  ☑ paper retrieval practice                          │<--- Backend: local                                           │
+│ │    Chatbooks                   │     │      pdf · updated just now · loaded                 │     Canonical ID: local:media:25                             │
+│ │    Reports                     │     │  ☑ Podcast: Deep Work revisited (ep. 112) — trans…   │     Original source:                                         │
+│ │    Dreams                      │     │      audio · updated just now                        │     file:///Users/macbook-dev/Documents/GitHub/tldw_chatbook │
+│ │ ─────────────────────────────  │     │  ☑ Grocery receipt (OCR text)                        │     /.worktrees/.nlrev-harness/fixtures/p3a/docs/paper       │
+│ │ Create                    ▾    │     │      plaintext · updated just now                    │     retrieval practice.pdf                                   │
+│ │    New note                    │<--- │  ☑ Research notes — interview synthesis (export)   ▄ │     Stored representation: Complete stored text              │
+│ │    New prompt                  │     │      document · updated just now                     │     Use in Console sends: Complete stored text excerpt       │
+│ │    New skill                   │     │  ☑ How SQLite FTS5 ranks results                     │                                                              │
+│ │ ─────────────────────────────  │     │      article · updated just now                      │                                                              │
+│ │ Study                     ▾    │     │  ☑ Lecture 4 — Transformers (transcript)             │                                                              │
+│ │    Study decks (0)             │     │      video · updated just now                        │                                                              │
+│ │    Flashcards due: 0           │     │  ☑ The Dispossessed — sample chapter                 │                                                              │
+│ │    Quizzes (0)                 │     │      ebook · updated just now                        │                                                              │
+│ │ ─────────────────────────────  │     │  ☑ Q3 planning memo                                  │                                                              │
+│ │ Import / Export           ▾    │     │      document · updated just now                     │                                                              │
+│ │    Import…                     │     │               1-20 of 25 · Page 1 of 2               │                                                              │
+│ │    Export                    ▇ │     │              Already on the first page.              │                                                              │
+│ │  ▾ scroll for more             │     │                 ○ Previous     Next                  │                                                              │
+│ └────────────────────────────────┘     └──────────────────────────────────────────────────────┘                                                              │
+└──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+  / focus search | F6 next pane | n note | l read later | c use in Console | t trash | esc close | F1 help · Ctrl+P palette · Ctrl+Q quit
