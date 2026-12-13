@@ -12,7 +12,6 @@ from textual.widgets import Button, Select, Static
 
 from ...DB.ChaChaNotes_DB import CharactersRAGDBError
 from ...Research_Workspace import QualifiedWorkspaceRef, WorkspaceDataSource
-from ...Research_Workspace.chat_history import PAGE_SIZE, saved_messages
 
 
 class ResearchChatRegion(VerticalScroll):
@@ -78,6 +77,8 @@ class ResearchChatRegion(VerticalScroll):
 
     @work(exclusive=True, group="research-chat-page")
     async def _read(self, db, ref, offset: int) -> None:
+        from ...Research_Workspace.chat_history import saved_messages
+
         try:
             rows, more = await asyncio.to_thread(saved_messages, db, ref, offset)
         except (CharactersRAGDBError, sqlite3.Error, OSError):
@@ -115,6 +116,8 @@ class ResearchChatRegion(VerticalScroll):
     @on(Button.Pressed, "#research-chat-previous")
     @on(Button.Pressed, "#research-chat-next")
     def change_page(self, event: Button.Pressed) -> None:
+        from ...Research_Workspace.chat_history import PAGE_SIZE
+
         event.stop()
         self._show_page(
             max(

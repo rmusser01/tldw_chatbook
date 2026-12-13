@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from functools import partial
+from functools import cached_property, partial
 from typing import Any
 
 from loguru import logger
@@ -94,6 +94,13 @@ def poll_enrolled_notes_deletions(app: Any) -> None:
 
 class ManualSyncWiringMixin:
     """Own the native sync selection and reactivate capture after startup."""
+
+    @cached_property
+    def reading_bookmark_sync(self):
+        """Share the library control from the first enrollment or scheduled pass."""
+        from .Sync_Interop.reading_control import ReadingSyncControl
+
+        return ReadingSyncControl(self)
 
     def _manual_notes_workspace_id(self) -> str | None:
         from .DB.base_db import operation_owned_connection

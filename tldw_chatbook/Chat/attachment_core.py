@@ -21,7 +21,6 @@ from uuid import uuid4
 
 from loguru import logger
 
-from tldw_chatbook.Chat.attachment_metadata import is_raster_image
 from tldw_chatbook.Utils.file_handlers import ProcessedFile, file_handler_registry
 from tldw_chatbook.Utils.path_validation import is_safe_path
 from tldw_chatbook.model_capabilities import (
@@ -320,6 +319,8 @@ def _read_original_attachment(
     file_path: str, allowed_root: str | None
 ) -> PendingAttachment:
     """Take one bounded snapshot of the user's selected regular file in a worker."""
+    from tldw_chatbook.Chat.attachment_metadata import is_raster_image
+
     root = allowed_root or os.path.expanduser("~")
     path = Path(file_path).resolve(strict=True)
     if not is_safe_path(path, root):

@@ -19,7 +19,6 @@ from pydantic import (
 )
 
 from tldw_chatbook.Agents.agent_models import ConsoleSubmissionOrigin as ConsoleSubmissionOrigin
-from tldw_chatbook.Chat.attachment_metadata import is_raster_image
 from tldw_chatbook.Chat.console_endpoint_provenance import (
     ConsoleEndpointProvenance,
 )
@@ -1158,6 +1157,8 @@ class MessageAttachment:
     @property
     def is_image(self) -> bool:
         """Unnamed legacy MIME defaults to an image for provider compatibility."""
+        from tldw_chatbook.Chat.attachment_metadata import is_raster_image
+
         return not self.mime_type or is_raster_image(self.mime_type)
 
 

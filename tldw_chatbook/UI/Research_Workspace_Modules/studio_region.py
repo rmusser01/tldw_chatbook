@@ -2,6 +2,7 @@
 
 import asyncio
 import sqlite3
+from typing import TYPE_CHECKING
 
 from rich.text import Text
 from textual import on, work
@@ -16,9 +17,10 @@ from ...Research_Workspace import (
     WorkspaceDataSource,
 )
 from ...Workspaces.registry_service import LocalWorkspaceRegistryService
-from ...Workspaces.research_studio import ResearchStudioStore
 from .quick_notes_section import ResearchQuickNotesSection
-from .studio_editor import OUTPUT_LABELS, StudioEditor
+
+if TYPE_CHECKING:
+    from ...Workspaces.research_studio import ResearchStudioStore
 
 _PAGE_SIZE = 12
 
@@ -80,6 +82,8 @@ class ResearchStudioRegion(VerticalScroll):
             and controller.selected_data_source is WorkspaceDataSource.LOCAL
             and isinstance(registry, LocalWorkspaceRegistryService)
         ):
+            from ...Workspaces.research_studio import ResearchStudioStore
+
             self._store = ResearchStudioStore(registry)
             self._capture = controller.capture_request()
         self._refresh(0)
@@ -115,11 +119,13 @@ class ResearchStudioRegion(VerticalScroll):
     @work(group="research-studio-list", exclusive=True)
     async def _read(
         self,
-        store: ResearchStudioStore,
+        store: "ResearchStudioStore",
         capture: ResearchRequestContext,
         offset: int,
         selected: str | None,
     ) -> None:
+        from .studio_editor import OUTPUT_LABELS
+
         try:
             rows, total = await asyncio.to_thread(
                 store.list, capture.ref.workspace_id, offset=offset, limit=_PAGE_SIZE
@@ -205,6 +211,8 @@ class ResearchStudioRegion(VerticalScroll):
                     if result
                     else "Output removed from Studio."
                 )
+
+        from .studio_editor import StudioEditor
 
         self.app.push_screen(StudioEditor(controller, store, saved), callback=finished)
 

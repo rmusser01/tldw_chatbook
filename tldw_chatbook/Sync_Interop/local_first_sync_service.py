@@ -11,7 +11,6 @@ from loguru import logger
 from tldw_chatbook.Backup_Recovery.runtime_producer_lifetime import (
     ProducerLifetime,
 )
-from tldw_chatbook.Sync_Interop.envelope_applier import SyncEnvelopeApplier
 from tldw_chatbook.Sync_Interop.sync_state import NOTES_ORGANIZATION_DOMAINS
 from tldw_chatbook.Sync_Interop.sync_state import is_local_first_sync_profile_mode
 from tldw_chatbook.Sync_Interop.validation import (
@@ -605,6 +604,8 @@ class LocalFirstSyncService:
         except Exception as exc:
             self._record_sync_error(profile=profile, stage="pull", exc=exc)
             raise
+        from tldw_chatbook.Sync_Interop.envelope_applier import SyncEnvelopeApplier
+
         applier = SyncEnvelopeApplier(
             dataset_key=key,
             local_store=self.local_store,
@@ -800,6 +801,8 @@ class LocalFirstSyncService:
                 next_cursor=page.get("next_cursor"),
                 envelope_count=len(envelopes),
             )
+            from tldw_chatbook.Sync_Interop.envelope_applier import SyncEnvelopeApplier
+
             applier = SyncEnvelopeApplier(
                 local_store=self.local_store,
                 notes_organization_repository=organization_repository,
