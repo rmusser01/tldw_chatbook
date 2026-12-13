@@ -6118,7 +6118,7 @@ class ConsoleProviderGateway:
             if automatic is not None:
                 prepared = _cap_automatic_prepared(prepared, resolution.max_tokens)
             if probe := _copy_source_sys.modules.get(_SETUP_PROBE_SCOPE):  # TASK-34100.28 AC#5
-                probe.observe_dispatched_request(resolution, prepared)
+                before_provider_dispatch = probe.observe_dispatch(resolution, prepared, before_provider_dispatch)
             if isinstance(messages, PreparedProviderRequest) and tools is not None:
                 if thaw_json(messages.tools) != thaw_json(tuple(tools)):
                     raise ValueError(

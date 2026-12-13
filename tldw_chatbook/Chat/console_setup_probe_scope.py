@@ -6,10 +6,13 @@ is running, and none may import the probe to find out (ADR-097: the probe
 stays off boot and off ``_ui_ready``). Each looks this module up in
 ``sys.modules`` and does nothing when it was never loaded:
 
-* ``ConsoleProviderGateway.stream_chat`` hands the prepared request to
-  :func:`observe_dispatched_request` (so the probe can compare its estimate
-  with what was actually sent, AC#5, and start Console's first-token clock
-  at dispatch, review round r1), each item until the first non-blank one to
+* ``ConsoleProviderGateway.stream_chat`` wraps its pre-send callback with
+  :func:`observe_dispatch`, so the probe learns of the request when it goes
+  out -- once Console's last pre-send gate has passed, right before the
+  adapter sends (code review, Minor 1: not at preparation, which a stop
+  during the pre-send wait never gets past) -- to compare its estimate with
+  what was sent (AC#5) and start Console's first-token clock (review round
+  r1). It hands each item until the first non-blank one to
   :func:`observe_answer` (the answer starting, reasoning included), and a
   failure to :func:`observe_probe_failure`, which records it for the probe's
   category (AC#7) and answers whether the readiness ledger must skip it: a
@@ -37,7 +40,7 @@ import contextvars
 import threading
 import time
 from collections import deque
-from collections.abc import Callable, Iterator
+from collections.abc import Awaitable, Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Any
@@ -58,12 +61,13 @@ class SetupProbeScope:
         conversation_id: The saved conversation, once it is known.
         failure: The provider failure the gateway saw, if any.
         dispatched_input_tokens: ``accounting.total_input_tokens`` of the
-            request the gateway prepared for dispatch.
+            request that went out; ``None`` until it does.
         dispatched_reply_cap: The reply cap that request carried.
-        dispatched_fields: The resolution's cap and reasoning fields at
-            dispatch, for diagnostics.
+        dispatched_fields: The resolution's cap and reasoning fields of the
+            request that went out, for diagnostics.
         readiness_skipped: True once a probe-only 400 skipped the ledger.
-        dispatched_at: ``time.monotonic()`` when the request went out.
+        dispatched_at: ``time.monotonic()`` when the request went out: Console's
+            last pre-send gate passed and the adapter was about to send.
         answered_at: ``time.monotonic()`` of the provider's first non-blank
             item (text, reasoning or anything else it streams).
         on_dispatch: Called (on the dispatching thread) when the request
@@ -127,10 +131,38 @@ def probe_scope(scope: SetupProbeScope) -> Iterator[SetupProbeScope]:
                 _IN_FLIGHT.remove(scope)
 
 
-def observe_dispatched_request(resolution: Any, prepared: Any) -> None:
-    """Record the request the gateway is about to send for an active probe."""
+def observe_dispatch(
+    resolution: Any,
+    prepared: Any,
+    before_provider_dispatch: Callable[[], Awaitable[None]] | None,
+) -> Callable[[], Awaitable[None]] | None:
+    """Return the gateway's pre-send callback, noting an active probe's send.
+
+    Args:
+        resolution: The resolution the request is sent with.
+        prepared: The prepared request about to be sent.
+        before_provider_dispatch: The gateway's own pre-send callback (Console's
+            last gate before the adapter sends), if any.
+
+    Returns:
+        ``before_provider_dispatch`` itself outside a probe. For a probe, a
+        callback that awaits it and, once it has passed, records the request
+        as dispatched; a stop or failure inside it records nothing.
+    """
     scope = _ACTIVE.get()
     if scope is None:
+        return before_provider_dispatch
+
+    async def dispatching() -> None:
+        if before_provider_dispatch is not None:
+            await before_provider_dispatch()
+        _record_dispatch(scope, resolution, prepared)
+
+    return dispatching
+
+
+def _record_dispatch(scope: SetupProbeScope, resolution: Any, prepared: Any) -> None:
+    if scope.dispatched_at is not None:
         return
     accounting = getattr(prepared, "accounting", None)
     capacity = getattr(prepared, "capacity", None)
@@ -149,9 +181,8 @@ def observe_dispatched_request(resolution: Any, prepared: Any) -> None:
             "thinking_budget_tokens",
         )
     }
-    if scope.dispatched_at is None:
-        scope.dispatched_at = time.monotonic()
-        _notify(scope.on_dispatch)
+    scope.dispatched_at = time.monotonic()
+    _notify(scope.on_dispatch)
 
 
 def observe_answer(item: Any) -> bool:

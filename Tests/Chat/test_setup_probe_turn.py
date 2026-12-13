@@ -1003,6 +1003,46 @@ async def test_a_reply_that_spent_the_whole_cap_thinking_is_a_thinking_only_repl
         assert result.first_token_seconds is not None  # the thinking started it
 
 
+async def test_skip_while_the_send_waits_to_dispatch_reports_nothing_dispatched(
+    tmp_path, monkeypatch, _ledger
+) -> None:
+    """Code review (Minor 1): "dispatched" means the request went out. A
+    probe stopped while its send waits at Console's pre-send pause (trace
+    maintenance) sent nothing: it reports no dispatched tokens or cap, and
+    writes nothing to the shared readiness ledger."""
+    from tldw_chatbook.Chat.console_setup_probe import stop_setup_probe
+
+    async with _console(tmp_path, monkeypatch) as console:
+        app = _app_for(console)
+        controller = console.controller
+        waiting = asyncio.Event()
+        wait = controller._wait_for_trace_maintenance_dispatch
+
+        async def observed_wait():
+            waiting.set()
+            await wait()
+
+        monkeypatch.setattr(controller, "_wait_for_trace_maintenance_dispatch", observed_wait)
+        controller.pause_trace_maintenance_dispatch()
+        sent = len(console.http_payloads)
+        try:
+            probe = asyncio.ensure_future(
+                run_setup_probe(app, "llama_cpp", "qwen3.7-27b", first_token_timeout=0)
+            )
+            await asyncio.wait_for(waiting.wait(), timeout=10)
+            assert stop_setup_probe(app) is True
+            result = await asyncio.wait_for(probe, timeout=10)
+        finally:
+            controller.resume_trace_maintenance_dispatch()
+
+        assert result.category is SetupProbeCategory.STOPPED, result
+        assert len(console.http_payloads) == sent
+        assert result.dispatched_input_tokens is None, result
+        assert result.dispatched_reply_cap is None, result
+        assert result.dispatched_fields == {}
+        assert _no_reply_for() is None
+
+
 #: A provider's success reply, per wire format, for the hosted wire tests.
 _HOSTED_REPLIES = {
     "openai": {
