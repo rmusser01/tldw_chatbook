@@ -487,6 +487,7 @@ async def run_setup_probe(
     from .console_setup_probe_scope import (
         SetupProbeScope,
         acknowledge_probe_marks,
+        conversation_unseen_marks,
         probe_scope,
     )
 
@@ -562,6 +563,9 @@ async def run_setup_probe(
             if on_chunk is not None:
                 on_chunk(chunk)
 
+        marks = runtime.console_local_marks_service() if runtime is not None else None
+        # The user's own unseen replies in a reused conversation stay unseen.
+        marks_before = conversation_unseen_marks(marks, session.persisted_conversation_id)
         unsubscribe = subscribe_stream_chunks(controller.store, session.id, observe)
         try:
             with probe_scope(scope):
@@ -615,12 +619,7 @@ async def run_setup_probe(
                     visible_copy = str(
                         controller.run_state_for(session.id).visible_copy or ""
                     )
-                acknowledge_probe_marks(
-                    runtime.console_local_marks_service()
-                    if runtime is not None
-                    else None,
-                    scope.conversation_id,
-                )
+                acknowledge_probe_marks(marks, scope.conversation_id, before=marks_before)
         finally:
             unsubscribe()
             if runtime is not None:

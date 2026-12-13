@@ -297,22 +297,44 @@ def visible_attention_marks(
     )
 
 
-def acknowledge_probe_marks(service: Any, conversation_id: str | None) -> int:
-    """Remove the terminal marks a probe left on its own conversation.
+def conversation_unseen_marks(
+    service: Any, conversation_id: str | None
+) -> frozenset[tuple[str, str]]:
+    """The unseen terminal marks ``conversation_id`` holds now.
+
+    Args:
+        service: The ``ConversationLocalMarksService``.
+        conversation_id: A saved conversation, or ``None``.
+
+    Returns:
+        Its ``(conversation_id, receipt_id)`` pairs.
+    """
+    if service is None or not conversation_id:
+        return frozenset()
+    return frozenset(
+        pair for pair in service.list_console_unseen_marks() if pair[0] == conversation_id
+    )
+
+
+def acknowledge_probe_marks(
+    service: Any,
+    conversation_id: str | None,
+    *,
+    before: frozenset[tuple[str, str]] = frozenset(),
+) -> int:
+    """Remove the terminal marks the probe's own turn left on its conversation.
 
     Args:
         service: The ``ConversationLocalMarksService``.
         conversation_id: The probe's saved conversation.
+        before: The conversation's marks taken before the probe's turn: the
+            user's own unseen replies, which stay (code review, Minor 6).
 
     Returns:
         How many marks were removed.
     """
-    if service is None or not conversation_id:
-        return 0
     removed = 0
-    for pair in tuple(service.list_console_unseen_marks()):
-        if pair[0] != conversation_id:
-            continue
+    for pair in conversation_unseen_marks(service, conversation_id) - before:
         with _IN_FLIGHT_LOCK:
             _ACKNOWLEDGED.append(pair)
         if service.acknowledge_console_unseen(*pair) is True:

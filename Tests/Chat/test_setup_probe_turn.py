@@ -1043,6 +1043,47 @@ async def test_skip_while_the_send_waits_to_dispatch_reports_nothing_dispatched(
         assert _no_reply_for() is None
 
 
+async def test_a_probe_acknowledges_only_its_own_turns_marks(
+    tmp_path, monkeypatch
+) -> None:
+    """Code review (Minor 6): a probe reusing a "Setup test" conversation
+    that holds the user's own unseen reply (a turn that finished while its tab
+    was not on screen) removes only the mark its own turn left. The user's
+    stays for Console's "!" and toast."""
+    from tldw_chatbook.Chat.console_setup_probe_conversation import (
+        remember_probe_conversation,
+    )
+
+    async with _console(tmp_path, monkeypatch) as console:
+        app = _app_for(console)
+        tab = console.store.create_session(activate=False)
+        earlier = await console.controller.submit_draft("Earlier", session_id=tab.id)
+        assert earlier.accepted, earlier.visible_copy
+        conversation_id = next(
+            row.persisted_conversation_id
+            for row in console.store.sessions()
+            if row.id == tab.id
+        )
+        users = {
+            pair
+            for pair in app.marks.list_console_unseen_marks()
+            if pair[0] == conversation_id
+        }
+        assert users, "the user's own reply left an unseen mark"
+        remember_probe_conversation(app, conversation_id, "llama_cpp", "qwen3.7-27b")
+
+        result = await run_setup_probe(app, "llama_cpp", "qwen3.7-27b")
+
+        assert result.category is SetupProbeCategory.REPLIED, result
+        assert result.conversation_id == conversation_id
+        after = {
+            pair
+            for pair in app.marks.list_console_unseen_marks()
+            if pair[0] == conversation_id
+        }
+        assert after == users
+
+
 #: A provider's success reply, per wire format, for the hosted wire tests.
 _HOSTED_REPLIES = {
     "openai": {
