@@ -1708,9 +1708,21 @@ FirstRunSetupWizard.setup-frame-snug .setup-frame-exit-row {
 FirstRunSetupWizard.setup-frame-snug SummaryStep {
     padding: $ds-space-0 $ds-space-2;
 }
+/* CI extras round: below 40 rows nothing blank sits above the read-back.
+   The short tier drops the blank rows under the title and the note too (it
+   kept one under each), and the Full track's empty defaults note takes no
+   row. Without the optional search extras the Search row wraps onto two
+   rows at 80 and 100 columns; these rows keep eight read-back lines in view
+   with or without them. */
+FirstRunSetupWizard.setup-frame-short .setup-frame-summary-title,
+FirstRunSetupWizard.setup-frame-short .setup-frame-summary-note,
 FirstRunSetupWizard.setup-frame-snug .setup-frame-summary-title,
 FirstRunSetupWizard.setup-frame-snug .setup-frame-summary-note {
     margin-bottom: $ds-space-0;
+}
+FirstRunSetupWizard.setup-frame-short .setup-frame-summary-note-empty,
+FirstRunSetupWizard.setup-frame-snug .setup-frame-summary-note-empty {
+    display: none;
 }
 
 /* a11y-04, tall tier (>= 50 rows): the panel is capped, and the choice

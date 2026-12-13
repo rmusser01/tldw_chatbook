@@ -319,8 +319,9 @@ Setup fits the terminal it runs in:
   nothing to do, the number for steps still ahead) and names only the step
   you are on, as in `✓ ! 3 Model 4 5 6`. The Back, Next and Exit buttons
   take one row, and the focused one is drawn bold and underlined. On the
-  Summary the five exits take two rows, so most of the read-back lines stay
-  in view.
+  Summary the five exits take two rows and the read-back starts right under
+  the title and the note, so most of the read-back lines stay in view
+  whether or not the optional extras are installed.
 - **From 30 up to 40 rows** (100×30, for example) the frame keeps its full
   title, tracker and buttons, but the Summary is compact as in the short
   layout: its exits take two rows with no blank rows between them, and the

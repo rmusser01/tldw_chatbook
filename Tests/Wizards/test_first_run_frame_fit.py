@@ -18,6 +18,7 @@ Provider's first paint at 100x30 (Implementation Notes record the failures).
 from __future__ import annotations
 
 import asyncio
+import sys
 from contextlib import asynccontextmanager
 from typing import AsyncIterator
 
@@ -46,6 +47,7 @@ from tldw_chatbook.UI.Wizards.FirstRunSetupWizard import (
     ProviderChoiceList,
     SetupWizardContainer,
 )
+from tldw_chatbook.Utils import local_stt_providers, optional_deps
 
 pytestmark = pytest.mark.bootstrap_profile
 
@@ -363,11 +365,98 @@ async def test_short_tier_header_keeps_the_step_name_and_every_attention_mark():
         assert step.region.y == 1, "the step viewport starts under the one header row"
 
 
+#: The optional-extra modules the Summary's own probes look for
+#: (``embeddings_rag_deps_installed``, ``parakeet_onnx_deps_installed``,
+#: ``installed_local_providers``). numpy is left out: it is a base dependency.
+_SUMMARY_EXTRA_MODULES = tuple(
+    sorted(
+        {
+            name
+            for name in optional_deps.EMBEDDINGS_RAG_REQUIRED_MODULES
+            if name != "numpy"
+        }
+        | {"onnx_asr"}
+        | {
+            name
+            for names in local_stt_providers.LOCAL_PROVIDER_MODULES.values()
+            for name in names
+        }
+    )
+)
+
+
+@pytest.fixture(params=("extras-present", "extras-missing"))
+def summary_extras(request, monkeypatch) -> bool:
+    """Run a Summary test with the optional extras installed, then without.
+
+    CI's dev-smoke lane installs the base dependencies only, where the Search
+    row reads "…automatic search would use keyword search: the optional
+    search extras aren't installed" and wraps at 80 and 100 columns; a local venv
+    with every extra names the embedding model on one row instead (queue run
+    49138950785 failed both Summary fit tests that passed locally). Missing:
+    those modules are blocked in ``sys.modules``, so the real probes run and
+    find nothing, as on CI. Present: the probes are patched at their source,
+    since CI cannot import the packages.
+
+    Returns:
+        True for the extras-present run.
+    """
+    present = request.param == "extras-present"
+    if present:
+        monkeypatch.setattr(optional_deps, "embeddings_rag_deps_installed", lambda: True)
+        monkeypatch.setattr(optional_deps, "parakeet_onnx_deps_installed", lambda: True)
+        everything_here = tuple(
+            provider
+            for provider in local_stt_providers.LOCAL_STT_PROVIDERS
+            if provider not in local_stt_providers.DARWIN_ONLY_PROVIDERS
+            or sys.platform == "darwin"
+        )
+        monkeypatch.setattr(
+            local_stt_providers, "installed_local_providers", lambda: everything_here
+        )
+    else:
+        for name in _SUMMARY_EXTRA_MODULES:
+            monkeypatch.setitem(sys.modules, name, None)
+        assert not optional_deps.embeddings_rag_deps_installed()
+        assert not optional_deps.parakeet_onnx_deps_installed()
+        assert local_stt_providers.installed_local_providers() == ()
+    return present
+
+
+def _assert_read_back_right_under_its_heading(step: Widget, where: str) -> None:
+    """Below 40 rows no blank row sits above the read-back (CI extras round).
+
+    It starts on the row under the title, or under the Quick track's
+    defaults note; Full's note stays empty and takes no row. The short tier
+    used to keep a blank row under each, and Full's empty note took one: the
+    blank rows that put the eighth line off screen without the search extras.
+    """
+    title = step.query_one(".setup-frame-summary-title", Static)
+    note = step.query_one("#setup-summary-defaults-note", Static)
+    rows = step.query_one("#setup-summary-rows", Static)
+    if not str(note.render()).strip():
+        assert note.region.height == 0, (
+            f"{where}: the empty defaults note takes rows at {note.region}"
+        )
+    above = title
+    if note.region.height:
+        assert note.region.y == title.region.bottom, (
+            f"{where}: a blank row sits under the title {title.region}, above "
+            f"the defaults note {note.region}"
+        )
+        above = note
+    assert rows.region.y == above.region.bottom, (
+        f"{where}: a blank row sits between {above.region} and the "
+        f"read-back {rows.region}"
+    )
+
+
 @asynccontextmanager
 async def _summary_with_every_exit(
     track: str, size: tuple[int, int]
 ) -> AsyncIterator[tuple[FirstRunSetupWizard, Widget]]:
-    """The Summary at ``size``, its five exits asserted on screen."""
+    """The Summary at ``size``: its five exits on screen, nothing blank
+    above the read-back, and the ✗ Provider line in view."""
     async with _opened(track, size) as (pilot, wizard):
         await _show(pilot, wizard, wizard_state.STEP_SUMMARY)
         _container, step = current_step(wizard)
@@ -380,6 +469,7 @@ async def _summary_with_every_exit(
             assert _fully_visible(button) and step.region.contains_region(
                 button.region
             ), f"{size} {track}: {button.id} at {button.region} is not on screen"
+        _assert_read_back_right_under_its_heading(step, f"{size} {track}")
         lines = _summary_visible_lines(wizard, step)
         # Provider's ✗ line is first in build order too, so this reads that
         # the line shows, not the sort (test_summary_lines_put_attention_
@@ -390,43 +480,47 @@ async def _summary_with_every_exit(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("track", TRACKS)
-async def test_short_tier_summary_shows_eight_lines_and_all_exits(track):
-    """AC#1: eight read-back lines and all five exits -- at 80x24."""
+async def test_short_tier_summary_shows_eight_lines_and_all_exits(track, summary_extras):
+    """AC#1: eight read-back lines and all five exits -- at 80x24, with the
+    optional extras installed or not (``summary_extras``)."""
     async with _summary_with_every_exit(track, (80, 24)) as (wizard, step):
         visible = _summary_visible_lines(wizard, step)
+        extras = "extras present" if summary_extras else "extras missing"
         assert len(visible) >= 8, (
-            f"{track}: only {len(visible)} read-back lines visible at 80x24: {visible}"
+            f"{track}, {extras}: only {len(visible)} read-back lines visible "
+            f"at 80x24: {visible}"
         )
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("track", TRACKS)
-async def test_100x30_summary_shows_eight_read_back_rows_and_all_exits(track):
+async def test_100x30_summary_shows_eight_read_back_rows_and_all_exits(
+    track, summary_extras
+):
     """Review r2 (R2-4/F3, coordinator ruling C): the fit list at 100x30.
 
     The regular tier kept the spaced exits there, so the Summary painted 2
     (Quick) or 5 (Full) read-back rows -- against 14 at 100x29, in the short
     tier. From 30 up to 40 rows the Summary is compact now: every row between
-    its defaults note and the exits is read-back. Counted in painted rows, as
-    the r2 live review measured: Quick's Tools line wraps onto five rows at
-    this width, so Quick shows six whole lines (eight need 18 step rows; the
-    regular frame leaves 15 -- Implementation Notes).
+    its title or defaults note and the exits is read-back (the shared helper
+    checks it). Counted in painted rows, as the r2 live review measured:
+    Quick's Tools line wraps onto five rows at this width, so Quick shows six
+    whole lines (eight need 18 step rows; the regular frame leaves 15 --
+    Implementation Notes). Full shows eight whole lines with the optional
+    extras installed or not (``summary_extras``, CI extras round).
     """
     async with _summary_with_every_exit(track, (100, 30)) as (wizard, step):
+        extras = "extras present" if summary_extras else "extras missing"
         painted = _summary_visible_rows(wizard, step)
         assert len(painted) >= 8 and all(painted), (
-            f"{track}: {len(painted)} read-back rows at 100x30, "
+            f"{track}, {extras}: {len(painted)} read-back rows at 100x30, "
             f"blank ones included: {painted}"
-        )
-        note = step.query_one("#setup-summary-defaults-note", Static)
-        rows = step.query_one("#setup-summary-rows", Static)
-        assert rows.region.y == note.region.bottom, (
-            f"{track}: a spacing row sits between the defaults note "
-            f"{note.region} and the read-back {rows.region}"
         )
         if track == wizard_state.TRACK_FULL:
             lines = _summary_visible_lines(wizard, step)
-            assert len(lines) >= 8, f"only {len(lines)} lines at 100x30: {lines}"
+            assert len(lines) >= 8, (
+                f"{extras}: only {len(lines)} lines at 100x30: {lines}"
+            )
 
 
 @pytest.mark.asyncio

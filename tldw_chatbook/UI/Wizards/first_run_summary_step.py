@@ -133,10 +133,15 @@ class SummaryStep(SetupStep):
         """
         with Vertical(classes="setup-summary"):
             yield Static("Setup summary", classes="setup-title setup-frame-summary-title")
+            # Empty until the Quick note fills it (never on Full); while empty
+            # it takes no row below 40 rows (TASK-34100.12 CI extras round).
             yield Static(
                 "",
                 id="setup-summary-defaults-note",
-                classes="setup-subtitle setup-frame-summary-note",
+                classes=(
+                    "setup-subtitle setup-frame-summary-note "
+                    "setup-frame-summary-note-empty"
+                ),
                 markup=False,
             )
             # markup=False: row labels/details come from persisted config data
@@ -214,6 +219,7 @@ class SummaryStep(SetupStep):
         # subtree is a no-op, not a NoMatches.
         for widget in self.query("#setup-summary-defaults-note").results(Static):
             widget.update(note)
+            widget.set_class(not note, "setup-frame-summary-note-empty")
 
     def _render_running(self) -> bool:
         return self._render_worker is not None and self._render_worker.is_running
