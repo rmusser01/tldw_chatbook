@@ -185,6 +185,7 @@ for c in ET.parse(sys.argv[1]).iter("testcase"):
   - In RAG Answer every row now **fills the query and asks nothing**. With a ready provider the row focuses Run. Without one (PF5), Run is disabled, so focus lands on the query box, the same landing as "Ask as RAG Answer", and the run gate's own reason shows as a warning. That state keeps today's copy ("Select an entry to run it again." / "Re-runs under the current mode (RAG Answer)."), which is what gate16's pin asserts.
   - The new code never calls `_start_library_rag_query` in RAG mode, so a provider call from a history row is impossible by construction, not merely gated.
   - This keeps the controller's "prefer not to edit gate16".
+  - **Overridden by controller ruling 4 (2026-12-11), during Task 2.** A RAG-mode row that only fills must not say "Re-runs", whatever the provider state. Every RAG-mode row now reads "Fills the query box under the current mode (RAG Answer)." (plus "Press Run to ask \<target\>" when a provider is ready), gate16's RAG-38 pin was edited to match, and gate16 took the module `bootstrap_profile` marker (37 of its 71 nodes died at setup with RecoveryRequired once the light job ran it whole).
 - **R2 (amended by PF3), after Run, focus goes to the query box.** AC#7 and AC#1 land keyboard users on Run. Pressing Run disables Run in place while the run is in flight, and Textual blurs a focused control that disables (`textual/widget.py:4090-4104` `watch_disabled`).
   - On dev, `Screen._reset_focus` then falls back to Run's first focusable sibling, `#library-rag-mode-toggle` (`textual/screen.py:1046-1056`), so the keyboard user's next Enter flipped the mode.
   - Run now moves focus to the query box **synchronously, before** the refresh that disables it (Task 2). The question just sent is there, and Enter there runs again.
@@ -3185,7 +3186,7 @@ The toggles move into a two-column grid with one row each and no gaps (R6), usin
   - Add `## Implementation Notes` with `--notes` (the task has none yet; lessons-backlog-hygiene: `--notes` replaces). Cover:
     - per finding, the approach and files;
     - planner rulings R1-R7 and pre-flight rulings PF1-PF6, especially:
-      - R1/PF5: gate16 is untouched. RAG without a ready provider fills the query, focuses the query box and says why, with its copy unchanged;
+      - R1/PF5, as overridden by controller ruling 4 (2026-12-11): gate16's RAG-38 pin WAS edited and the file took the `bootstrap_profile` marker. Every RAG-mode Recent searches row, with or without a ready provider, now says "Fills the query box under the current mode (RAG Answer)…" instead of "Re-runs…". RAG without a ready provider fills the query, focuses the query box and says why;
       - R2/PF3: on dev, a keyboard Run left focus on the **mode toggle**, whose next Enter flipped the mode; Run now moves focus to the query box synchronously before it disables;
       - PF1: whether the honesty fold test's size changed, and to what;
       - PF2: whether the sheet-ceiling fallback was needed;
