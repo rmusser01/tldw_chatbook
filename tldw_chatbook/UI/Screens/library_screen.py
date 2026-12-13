@@ -26189,6 +26189,19 @@ class LibraryScreen(BaseAppScreen):
                 "_media_state.sort_choices_visible",
             )
         if (
+            # TASK-34000.32 (L-19, review I-1): the select toolbar's
+            # Keywords… chooser follows the same grammar -- Escape closes it
+            # and refocuses Keywords…, and the footer says "esc cancel".
+            self._library_media_list_surface_active(require_focus=False)
+            and self._media_state.select_mode
+            and self._media_state.keyword_choices_visible
+        ):
+            return (
+                "keyword",
+                "#library-media-keywords-selected",
+                "_media_state.keyword_choices_visible",
+            )
+        if (
             self._library_selected_row_id == LIBRARY_ROW_BROWSE_PROMPTS
             and self._prompts_state.view == "list"
             and self._prompts_state.sort_choices_visible
@@ -26235,6 +26248,7 @@ class LibraryScreen(BaseAppScreen):
         canvas_kind = {
             "_media_state.type_choices_visible": "media",
             "_media_state.sort_choices_visible": "media",
+            "_media_state.keyword_choices_visible": "media",
             "_prompts_state.sort_choices_visible": "prompts",
             "_skills_state.sort_choices_visible": "skills",
             "_export_state.quality_choices_visible": "export",

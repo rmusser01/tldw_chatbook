@@ -906,6 +906,14 @@ class LocalMediaReadingService:
             ]
         else:
             raise ValueError(f"Unsupported local keyword update mode: {mode}")
+        if set(next_keywords) == set(current):
+            # TASK-34000.32 (L-19, review minor 1): nothing to change is not a
+            # write -- no new version, no sync row -- and the caller is told.
+            return {
+                "media_id": normalized_media_id,
+                "keywords": current,
+                "unchanged": True,
+            }
         self.update_media_metadata(normalized_media_id, keywords=next_keywords)
         return {
             "media_id": normalized_media_id,

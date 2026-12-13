@@ -1557,6 +1557,10 @@ class LibraryMediaCanvas(PostRecomposeCallback, RecomposeCaptureGuard, Vertical)
                         choice_class="library-media-keyword-choice",
                         options=MEDIA_KEYWORD_CHOICES,
                         active_value="",
+                        # Gated with Keywords… itself (review minor 3).
+                        disabled=bool(
+                            self.mutation_action_reason or self.stale_action_reason
+                        ),
                     )
                 if self.analysis_action_reason:
                     # task-31981: surface the blocker inline (below its own

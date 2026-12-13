@@ -709,7 +709,11 @@ _BUDGETS: dict[str, int] = {
     # one-keyword dialog, the validation, and the per-item worker that
     # resolves the basket first, names refused items and hands focus back
     # (+282): 12003 -> 12285 (measured).
-    "tldw_chatbook/UI/Library_Modules/library_media_controller.py": 12285,
+    # 2026-12-12, TASK-34000.32 L-19 review fix round 1 (same owner
+    # decision): the receipt counts only items the keyword changed, the
+    # write parks focus on nothing and lands it after, arming Delete closes
+    # the chooser (+46/-9): 12285 -> 12322 (measured).
+    "tldw_chatbook/UI/Library_Modules/library_media_controller.py": 12322,
     # 2026-09-08, wave-8 task 2 (notes controller PR, notes series 2/N):
     # born governed. 185 moved methods carrying 3,934 source lines of body,
     # plus the module docstring, imports, the constructor's 93 keyword-only

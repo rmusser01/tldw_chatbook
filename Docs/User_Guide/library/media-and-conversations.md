@@ -255,21 +255,29 @@ checked item, on the Analyze row (it fits at 80 columns, so there is no
 overflow menu):
 
 - Pressing it opens two choices in place, **Add keyword…** and **Remove
-  keyword…** (pressing Keywords… again, or leaving select mode, closes
-  them). Either choice asks for the keyword in a small dialog whose title
-  names the count — "Add a keyword to 3 items", with "(2 not on this page)"
-  when some are on other pages. **Enter** or **Apply** runs it; Escape,
-  Cancel or a click outside changes nothing.
+  keyword…**. **Escape** closes them and puts focus back on Keywords…, as
+  it does for the Library's other choosers (the footer reads "esc
+  cancel" while they are open); pressing Keywords… again, arming Delete or
+  leaving select mode closes them too. Either choice asks for the keyword
+  in a small dialog whose title names the count — "Add a keyword to 3
+  items", with "(2 not on this page)" when some are on other pages.
+  **Enter** or **Apply** runs it; Escape, Cancel or a click outside changes
+  nothing.
 - One keyword at a time: a comma is refused ("Enter one keyword at a time —
-  a comma separates keywords.") and nothing is written. The keyword is
-  stored as typed, apart from the same clean-up the metadata form applies.
+  a comma separates keywords.") and nothing is written. Keywords are stored
+  in lower case ("Reading" is saved as "reading"), after the same clean-up
+  the metadata form applies.
 - It runs on every checked item, including those on other pages, in the
   order you checked them, and the selection stays so you can run another.
-  A notice names the result — "Added "reading" to 3 items." — and any item
-  that could not be changed, by name ("Couldn't change 1 item ("Q3
-  budget"); it left the selection."); the others still change. Like the
-  other bulk actions it first checks the items are still in the Library and
-  names any that are not.
+  While it runs nothing is focused, so a stray key cannot collapse a pane;
+  focus returns to Keywords… when it finishes. A notice names the result
+  and counts only the items it changed — "Added "reading" to 3 items; 2
+  already had it." (or "…; 2 did not have it." for Remove); an item that
+  already had the keyword, or lacked it, is left untouched. Any item that
+  could not be changed is named ("Couldn't change 1 item ("Q3 budget"); it
+  left the selection."); the others still change. Like the other bulk
+  actions it first checks the items are still in the Library and names any
+  that are not.
 
 - **"Export…"** (hidden while selecting) exports the whole current scope —
   for Media that means the current type filter — and the select-mode

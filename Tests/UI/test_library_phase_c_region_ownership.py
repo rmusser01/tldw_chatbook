@@ -15,13 +15,14 @@ any of them silently:
 
 1. ``_MEDIA_MIGRATED_ROWS`` (16) -- canvas-origin AND their behaviour already
    lives in ``LibraryMediaController``. These moved to ``LibraryMediaCanvas``.
-2. ``_MEDIA_DEFERRED_CANVAS_ORIGIN_ROWS`` (22) -- canvas-origin, but the
-   handler BODY is still screen-native (outside the media series'
-   ``_MEDIA_CLUSTER_METHOD_NAMES``). Moving the `@on` without the body would
-   force the canvas to reach back through the screen, which the
-   named-constructor-dependency canon retired. They stay until a phase-A
-   extraction gives them a controller home; pinned here so the reason is
-   recorded rather than remembered.
+2. ``_MEDIA_DEFERRED_CANVAS_ORIGIN_ROWS`` (22) -- canvas-origin, but their
+   `@on` still routes through a one-line screen delegator. When this census
+   was written their bodies were screen-native; every one has since moved
+   to ``LibraryMediaController`` (the TASK-36952.3 series; Keywords… was
+   born there, TASK-34000.32), so all 22 are in the media series'
+   ``_MEDIA_CLUSTER_METHOD_NAMES``. What remains is the routing move itself,
+   which no task has taken; pinned here so that is recorded rather than
+   remembered.
 3. ``_MEDIA_PERMANENT_SCREEN_ROWS`` (47) -- NOT canvas-origin. Permanent.
 
 The origin of every row below was established by reading where the control is
@@ -353,11 +354,11 @@ def test_a_permanent_row_stays_on_the_screen(name: str) -> None:
 def test_a_deferred_canvas_origin_row_stays_until_its_body_moves(name: str) -> None:
     """Canvas-origin, but its behaviour is not the controller's yet.
 
-    The blocker is recorded, not hidden: these 22 bodies are screen-native
-    and outside the media series' ``_MEDIA_CLUSTER_METHOD_NAMES``, so the
-    canvas would have to call back through the screen to run them. When a
-    later extraction gives one of them a controller home, move it to
-    ``_MEDIA_MIGRATED_ROWS`` -- this test failing is the reminder.
+    Recorded, not hidden: these 22 rows still route through a screen
+    delegator, though their bodies now live on ``LibraryMediaController``
+    (see the module docstring). When a phase-C pass moves one's `@on` onto
+    the canvas, move it to ``_MEDIA_MIGRATED_ROWS`` -- this test failing is
+    the reminder.
     """
     from tldw_chatbook.UI.Screens.library_screen import LibraryScreen
 

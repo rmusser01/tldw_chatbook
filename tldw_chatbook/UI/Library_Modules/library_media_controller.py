@@ -6848,7 +6848,10 @@ class LibraryMediaController:
             viewer.show_form_status("edit", "")
         if not committed and not remove_ids and not upsert_items:
             if has_authority:
-                self._sync_library_media_browse_state(None)
+                # TASK-34000.32 (L-19): a write that changed nothing still
+                # lands its caller's focus target (only Keywords… passes one
+                # without committing).
+                self._sync_library_media_browse_state(focus_identity or None)
             return
         controller = self._library_media_browse_controller
         controller.reconcile_committed_mutation(
@@ -7185,6 +7188,10 @@ class LibraryMediaController:
         ):
             return
         self._media_state.confirming_bulk_delete = True
+        # TASK-34000.32 (L-19, review minor 7): the question replaces the
+        # select toolbar, and the Keywords… chooser with it; Cancel must not
+        # bring the chooser back.
+        self._media_state.keyword_choices_visible = False
         # task-4022: a new confirmation supersedes any receipt still
         # showing from a previous bulk delete -- this action's own
         # completion will set a fresh one.
@@ -9924,10 +9931,18 @@ class LibraryMediaController:
             if remove
             else f"Add a keyword to {count} {noun}{where}"
         )
+        # The Apply starts the write only after the dialog has handed focus
+        # back to Keywords… (review minor 2): claimed inside the dismissal,
+        # the dialog's late restore re-focused a Keywords… the write's repaint
+        # then pruned, and Textual parked focus on the pane grip (where Enter
+        # collapses the pane). Claimed after it, the claim's own parking on
+        # nothing holds until the completion lands Keywords….
         self.app.push_screen(
             LibraryNoteKeywordDialog(title=title),
             lambda keyword: (
-                self._bulk_keyword_library_media(media_ids, keyword, remove=remove)
+                self.call_after_refresh(
+                    self._bulk_keyword_library_media, media_ids, keyword, remove=remove
+                )
                 if keyword
                 else None
             ),
@@ -9974,6 +9989,12 @@ class LibraryMediaController:
             if callable(notify):
                 notify(LIBRARY_MEDIA_CHANGE_IN_PROGRESS_COPY, severity="warning")
             return False
+        # Review minor 2: the claim's repaint gates every canvas control off
+        # and prunes Keywords…, and Textual would park focus on the pane
+        # grip, where Enter collapses the pane, for the whole write. Nothing
+        # focused is the safe spot (the screen's keys all refuse mid-write);
+        # the completion lands focus back on Keywords….
+        self.set_focus(None)
         self._claim_library_media_mutation(
             self._run_library_media_bulk_keyword(media_ids, parts[0], remove=remove)
         )
@@ -9997,9 +10018,12 @@ class LibraryMediaController:
            goes on. Refused items are named in the receipt and leave the
            selection. A missing service refuses nothing: one warning, and
            the selection stays.
+        4. The receipt counts only items the keyword changed, and says how
+           many already had it (or lacked it); the service writes nothing
+           for those.
 
-        The open item's detail is re-read so the Reader's keywords match. The
-        interlock is released on every path.
+        The open item's detail is re-read when the run changed it, so the
+        Reader's keywords match. The interlock is released on every path.
 
         Args:
             media_ids: The basket the dialog was asked for, in selection order.
@@ -10036,9 +10060,12 @@ class LibraryMediaController:
                 return
             live = self._media_state.row_selection.ids
             failed: list[str] = []
+            # Review minor 1: an item that already had the keyword (or lacked
+            # it, for Remove) is not rewritten and is not counted as changed.
+            unchanged: list[str] = []
             for media_id in (c for c in resolved if c in live):
                 try:
-                    await self._run_library_service_call(
+                    result = await self._run_library_service_call(
                         update,
                         mode="local",
                         media_id=self._required_library_media_backing_id(media_id),
@@ -10052,8 +10079,11 @@ class LibraryMediaController:
                     )
                     failed.append(media_id)
                 else:
-                    changed.append(media_id)
-            if not changed and not failed:
+                    unchanged_here = isinstance(result, Mapping) and bool(
+                        result.get("unchanged")
+                    )
+                    (unchanged if unchanged_here else changed).append(media_id)
+            if not (changed or unchanged or failed):
                 return
             titles = await self._library_media_item_titles(failed) if failed else ()
             self._media_state.row_selection.discard_all(failed)
@@ -10062,10 +10092,17 @@ class LibraryMediaController:
                 return "item" if n == 1 else "items"
 
             message = (
-                f'Removed "{keyword}" from {len(changed)} {items(len(changed))}.'
+                f'Removed "{keyword}" from {len(changed)} {items(len(changed))}'
                 if remove
-                else f'Added "{keyword}" to {len(changed)} {items(len(changed))}.'
+                else f'Added "{keyword}" to {len(changed)} {items(len(changed))}'
             )
+            if unchanged:
+                message += (
+                    f"; {len(unchanged)} did not have it"
+                    if remove
+                    else f"; {len(unchanged)} already had it"
+                )
+            message += "."
             if failed:
                 message += (
                     f" Couldn't change {len(failed)} {items(len(failed))} "
