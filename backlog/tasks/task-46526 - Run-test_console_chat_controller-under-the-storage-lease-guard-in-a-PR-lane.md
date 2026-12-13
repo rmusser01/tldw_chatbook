@@ -9,12 +9,13 @@ labels:
   - testing
   - backup-recovery
 dependencies: []
+priority: medium
 ---
 
 ## Description
 
 <!-- SECTION:DESCRIPTION:BEGIN -->
-In TASK-45910, 21 nodes of `Tests/Chat/test_console_chat_controller.py` left 25 storage leases live for the rest of their xdist worker, and every later backup-pause test in that worker then failed its drain. No lane runs the file under `--storage-lease-guard` (TASK-38986), so a new leak there would come back unseen and break mixed lanes far from its source.
+In TASK-45910, 21 nodes of `Tests/Chat/test_console_chat_controller.py` left 25 storage leases live for the rest of their xdist worker, and every later backup-pause test in that worker then failed its drain. No lane runs the whole file under `--storage-lease-guard` (TASK-38986). One node does: `test_review_hook_gives_a_mutating_builtin_the_mutation_effect`, listed at `.github/workflows/derived-artifacts.yml:2769`, with the guard flag at `:2801`. A new leak in any other node would come back unseen and break mixed lanes far from its source.
 
 Measured at -n 4 for 368 nodes: 114.8 s on macOS at load 21-25 (125 s for the pre-fix copy); a reviewer measured about 46-49 s. The lane edit is a workflow change (`.github/workflows/derived-artifacts.yml`), so it belongs in a lanes PR, not a task PR.
 <!-- SECTION:DESCRIPTION:END -->

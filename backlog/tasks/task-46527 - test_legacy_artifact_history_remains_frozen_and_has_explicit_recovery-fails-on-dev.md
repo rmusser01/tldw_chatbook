@@ -9,6 +9,7 @@ labels:
   - console
   - trace
 dependencies: []
+priority: high
 ---
 
 ## Description
