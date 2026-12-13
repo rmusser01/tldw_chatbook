@@ -4527,12 +4527,14 @@ def _moves_the_profile(running: Mapping[str, Any], edited: Mapping[str, Any]) ->
     A save cut where TOML is still valid can drop ``users_name`` or
     ``data_dir``, and a deliberate edit can change them. Installed while the
     app runs, either moves the profile under open stores: a bound profile then
-    refuses every selection, an unbound one silently changes folders. An
-    unreadable selection counts as a change.
+    refuses every selection, an unbound one silently changes folders. A
+    selection that cannot be read (a non-string name or path) or looked at
+    (an OSError, such as a default data folder that cannot be listed) counts
+    as a change: let through, it emptied the cache.
     """
     try:
         return _storage_selection(edited) != _storage_selection(running)
-    except ValueError:
+    except (ValueError, OSError):
         return True
 
 

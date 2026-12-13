@@ -492,6 +492,42 @@ assert results == ['edited-in-place'] * 8, 'edit_not_read: ' + report
 assert (len(merges), installed) == (1, 1), 'queued_readers_reread: ' + report
 """ + _DONE
 
+_SELECTION_UNREADABLE = _PROFILE + r"""
+from tldw_chatbook.Backup_Recovery import profile_paths
+
+def attempt(read):
+    try:
+        return read()
+    except Exception as error:
+        return f'raised {type(error).__name__}: {error}'
+
+user_dir = config.get_user_data_dir()
+installed = config._CONFIG_CACHE
+good = selected.read_text(encoding='utf-8')
+real_base = profile_paths.selected_default_base_data_dir
+
+def base_cannot_be_looked_at():
+    raise <<ERROR>>
+
+# A save cut before [paths]: the edited config has no data_dir, so its
+# selection needs the default data folder, which cannot be looked at.
+profile_paths.selected_default_base_data_dir = base_cannot_be_looked_at
+with open(selected, 'r+', encoding='utf-8') as handle:
+    handle.write(good[: good.index('[paths]')])
+    handle.truncate()
+time.sleep(WINDOW)
+seen = attempt(cli)
+profile_paths.selected_default_base_data_dir = real_base
+failure = config.get_config_load_failure()
+after = [attempt(config.get_user_data_dir), config._CONFIG_CACHE is installed]
+report = f'seen={seen!r} after={after} failure={failure}'
+print(report)
+assert seen == 'fixture' and after == [user_dir, True], 'running_config_lost: ' + report
+assert failure is not None and 'apply on next launch' in failure.message, (
+    'not_refused: ' + report
+)
+""" + _DONE
+
 _NO_NEW_STATS = _PROFILE + r"""
 settings()
 counts = {'stat': 0}
@@ -691,6 +727,24 @@ def test_readers_queued_on_one_edit_read_it_once(tmp_path):
     _run(tmp_path, "throttle", "queued", script=_QUEUED_READERS, timeout=60)
     log = (tmp_path / "restart-output.log").read_text(encoding="utf-8")
     print(next(line for line in log.splitlines() if line.startswith("results=")))
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        pytest.param("PermissionError(13, 'Permission denied')", id="permission"),
+        pytest.param("NotADirectoryError(20, 'Not a directory')", id="not_a_directory"),
+    ],
+)
+def test_a_selection_that_cannot_be_looked_at_is_refused(tmp_path, error):
+    """Code review re-review (item 2): working out where the edited config
+    keeps its data can raise OSError, not only ValueError. For example, the
+    default data folder's ``os.lstat`` can fail, or a custom database path
+    can hold a symlink loop. Uncaught, that fell to the generic
+    ``except Exception`` and emptied the cache (the F1 crash route); it is
+    refused like a profile move."""
+    script = _SELECTION_UNREADABLE.replace("<<ERROR>>", error)
+    _run(tmp_path, "throttle", "unreadable-selection", script=script, timeout=60)
 
 
 def test_an_in_app_save_is_not_read_back_as_an_external_edit(tmp_path, monkeypatch):
