@@ -4489,6 +4489,41 @@ def _unfinished_edit(config_path: Path, detail: str) -> _RefusedConfigEdit:
     )
 
 
+def _storage_selection(config: Mapping[str, Any]) -> tuple:
+    """Where a config keeps the profile's data (TASK-34700 code review).
+
+    The user data directory, every database path and the embedding model
+    cache: what raw-participant profile selection and the database owners
+    derive from the installed config.
+
+    Raises:
+        ValueError: A profile name or path that is not a string.
+    """
+    return (
+        profile_paths.user_data_dir(config),
+        tuple(
+            profile_paths.database_path(config, row[1])
+            for row in profile_paths.DATABASE_PATHS
+        ),
+        profile_paths.setting(config, "embedding_config", "model_cache_dir"),
+    )
+
+
+def _moves_the_profile(running: Mapping[str, Any], edited: Mapping[str, Any]) -> bool:
+    """Whether an external edit would change where the running profile's data is.
+
+    A save cut where TOML is still valid can drop ``users_name`` or
+    ``data_dir``, and a deliberate edit can change them. Installed while the
+    app runs, either moves the profile under open stores: a bound profile then
+    refuses every selection, an unbound one silently changes folders. An
+    unreadable selection counts as a change.
+    """
+    try:
+        return _storage_selection(edited) != _storage_selection(running)
+    except ValueError:
+        return True
+
+
 @_config_participants.guarded
 def _load_cli_config_bootstrap_unlocked(
     force_reload: bool = False,
@@ -4590,6 +4625,13 @@ def _load_cli_config_bootstrap_unlocked(
         if _schema_conflict is not None:
             logger.warning(_schema_conflict)
         loaded_config = _merge_user_config_over_shipped_defaults(user_config_from_file)
+        if keep_running and _moves_the_profile(_CONFIG_CACHE, loaded_config):
+            raise _RefusedConfigEdit(
+                f"The saved {config_path.name} changes the profile or where it keeps "
+                "its data (users_name, data_dir, a database path or the model cache); "
+                "profile and storage changes apply on next launch, so the running "
+                "settings were kept until then."
+            )
         logger.info(f"Successfully loaded and merged CLI config from {config_path}")
         decryption = _decrypt_config_section_with_status(loaded_config, strict=True)
         if decryption.succeeded:

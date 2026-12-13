@@ -26,7 +26,12 @@ from Tests.Backup_Recovery.config_test_support import select_config_source
 from Tests.Backup_Recovery.test_bound_config_companions import _SCRIPT
 from Tests.Backup_Recovery.test_home_citation_retirement import _run
 
-_PROFILE = _SCRIPT.split("assert config.get_cli_setting")[0] + r"""
+# The edits change [general] edited, not users_name: an external edit of the
+# profile's name or data folder applies on next launch (TASK-34700 code
+# review, Important 1; the broken-save cases below cover that refusal).
+_PROFILE = _SCRIPT.split("assert config.get_cli_setting")[0].replace(
+    'users_name="fixture"\\n', 'users_name="fixture"\\nedited="fixture"\\n'
+) + r"""
 import time
 assert config._CONFIG_STAT_THROTTLE_SECONDS == 1.0
 WINDOW = 1.1
@@ -37,24 +42,24 @@ def edit_in_place(new):
     with open(selected, 'r+', encoding='utf-8') as handle:
         text = handle.read()
         handle.seek(0)
-        handle.write(text.replace('"fixture"', '"' + new + '"'))
+        handle.write(text.replace('edited="fixture"', 'edited="' + new + '"'))
         handle.truncate()
     assert os.stat(selected).st_ino == before
 
 def replace_atomically(new):
     # Another process saving by temp file and rename: a new inode.
     staged = selected.with_name('config.toml.staged')
-    staged.write_text(selected.read_text().replace('"fixture"', '"' + new + '"'))
+    staged.write_text(selected.read_text().replace('edited="fixture"', 'edited="' + new + '"'))
     staged.chmod(0o600)
     before = os.stat(selected).st_ino
     os.replace(staged, selected)
     assert os.stat(selected).st_ino != before
 
 def cli():
-    return config.get_cli_setting('general', 'users_name')
+    return config.get_cli_setting('general', 'edited')
 
 def settings():
-    return config.load_settings()['general']['users_name']
+    return config.load_settings()['general']['edited']
 
 assert cli() == 'fixture' and settings() == 'fixture'
 time.sleep(WINDOW)
@@ -155,7 +160,7 @@ assert os.stat(selected).st_ino != original
 with open(aside, 'r+', encoding='utf-8') as handle:
     text = handle.read()
     handle.seek(0)
-    handle.write(text.replace('"fixture"', '"renamed-back-in"'))
+    handle.write(text.replace('edited="fixture"', 'edited="renamed-back-in"'))
     handle.truncate()
 os.rename(aside, selected)
 assert os.stat(selected).st_ino == original  # the config's old identity, new content
@@ -241,15 +246,31 @@ def attempt(read):
     except Exception as error:
         return f'raised {type(error).__name__}: {error}'
 
+def profile_folders():
+    return {str(path) for path in Path.home().parent.rglob('default_user')}
+
+folders = profile_folders()
 # A save read before it finished, written in place. The edit it was saving
-# renames the user and adds a value with a two-byte character.
-edit = (good.replace('"fixture"', '"half-saved"') + '[g20]\nnote = "Zo\u00eb"\n').encode('utf-8')
+# adds a number, a comment and a value with a two-byte character.
+edit = (
+    good.replace('[paths]\n', 'g20_retries = 12345\n# g20: the paths table follows\n[paths]\n')
+    + '[g20]\nnote = "Zo\u00eb"\n'
+).encode('utf-8')
 unfinished = {
     'truncated': edit[: edit.index(b'data_dir="') + len('data_dir="') + 3],  # inside a string
     'cut_multibyte': edit[: edit.index('\u00eb'.encode('utf-8')) + 1],  # inside a character
     'partial_bom': b'\xef\xbb',  # two of a byte order mark's three bytes
     'empty': b'',  # truncated by the editor, nothing written yet
     'header_only': b'# tldw_chatbook configuration\n',  # only the opening comment
+    # Code review (Important 1): cut where TOML is still valid, the save
+    # drops the profile's name or data folder.
+    'after_general_header': edit[: edit.index(b'users_name')],  # {'general': {}}
+    'before_paths': edit[: edit.index(b'[paths]')],
+    'inside_number': edit[: edit.index(b'12345') + 2],
+    'inside_comment': edit[: edit.index(b'# g20') + 5],
+    # A whole, deliberate edit that renames the profile, or names it badly.
+    'renamed_user': edit.replace(b'users_name="fixture"', b'users_name="renamed"'),
+    'non_string_name': edit.replace(b'users_name="fixture"', b'users_name=5'),
 }['<<SAVE>>']
 with open(selected, 'r+b') as handle:
     handle.write(unfinished)
@@ -268,7 +289,13 @@ kept = config._CONFIG_CACHE is installed
 failure = config.get_config_load_failure()
 asides = sorted(path.name for path in selected.parent.glob('config.toml.corrupt-*'))
 logged = (len(refusals), len(errors))
-reason = 'is not valid TOML' if '<<SAVE>>' == 'truncated' else 'is empty or incomplete'
+reason = {'truncated': 'is not valid TOML'}.get('<<SAVE>>', 'is empty or incomplete')
+if '<<SAVE>>' in {
+    'after_general_header', 'before_paths', 'inside_number', 'inside_comment',
+    'renamed_user', 'non_string_name',
+}:
+    reason = 'profile and storage changes apply on next launch'
+strays = sorted(profile_folders() - folders)
 # The repair is a valid save, picked up in the next window.
 with open(selected, 'r+', encoding='utf-8') as handle:
     handle.write(good.replace('[general]\n', '[general]\ng20_marker = "repaired"\n'))
@@ -277,7 +304,7 @@ time.sleep(WINDOW)
 repaired = [config.get_cli_setting('general', 'g20_marker'), cli(), settings()]
 report = (
     f'seen={seen!r} broken={broken} next_window={next_window} kept={kept} '
-    f'failure={failure} asides={len(asides)} logged={logged} repaired={repaired} '
+    f'failure={failure} asides={len(asides)} logged={logged} strays={strays} repaired={repaired} '
     f'failure_after_repair={config.get_config_load_failure()}'
 )
 print(report)
@@ -286,6 +313,7 @@ assert broken == {'user_dir': user_dir, 'models': models, 'settings': 'fixture'}
     'running_config_lost: ' + report
 )
 assert next_window == ['fixture', user_dir] and kept, 'cache_not_kept: ' + report
+assert strays == [], 'profile_folder_moved: ' + report
 # Code review (Minors 3, 5): said once, in plain words; the save is still on
 # disk, so no copy is made of it.
 assert failure is not None and reason in failure.message, 'failure_not_recorded: ' + report
@@ -332,7 +360,7 @@ assert later == ['saved-during-the-read'] * 2, 'edit_missed_for_good: ' + report
 
 _FINISHED_WHILE_IT_FAILED = _PROFILE + _REWRITE + r"""
 good = selected.read_text(encoding='utf-8')
-pending = [good.replace('"fixture"', '"finished"')]
+pending = [good.replace('edited="fixture"', 'edited="finished"')]
 
 def the_save_finishes(message):
     if pending and 'the running settings were kept' in message:
@@ -464,9 +492,11 @@ def test_a_mid_edit_break_keeps_the_last_good_config_until_it_is_repaired(tmp_pa
     _run(tmp_path, "throttle", "broken", script=_BROKEN_THEN_REPAIRED, timeout=60)
 
 
-@pytest.mark.parametrize(
-    "save", ["truncated", "cut_multibyte", "partial_bom", "empty", "header_only"]
-)
+_VALID_CUTS = ["after_general_header", "before_paths", "inside_number", "inside_comment"]
+_SAVES = ["truncated", "cut_multibyte", "partial_bom", "empty", "header_only", *_VALID_CUTS]
+
+
+@pytest.mark.parametrize("save", [*_SAVES, "renamed_user", "non_string_name"])
 @pytest.mark.parametrize("first", ["cli", "settings"])
 def test_a_broken_save_while_running_keeps_the_running_config(tmp_path, first, save):
     """Review r2 (g20-r2-F1): an invalid save made while the app runs, such
@@ -488,6 +518,27 @@ def test_a_broken_save_while_running_keeps_the_running_config(tmp_path, first, s
     built-in defaults."""
     script = _BROKEN_SAVE_WHILE_RUNNING.replace("<<FIRST>>", first).replace("<<SAVE>>", save)
     _run(tmp_path, "throttle", "broken-running", script=script, timeout=60)
+
+
+@pytest.mark.parametrize("save", [*_VALID_CUTS, "renamed_user"])
+def test_a_save_that_moves_the_profile_keeps_an_unbound_profile_where_it_is(tmp_path, save):
+    """Code review (Important 1): a save cut where TOML is still valid (16% of
+    the shipped template's cuts sampled every 7th byte) parses, and it can
+    drop ``users_name`` or ``[paths] data_dir``. Installed, it moved the
+    running profile: a bound profile refused every later ``get_user_data_dir``
+    with ``config_directory_selection_changed``, and an unbound one silently
+    moved its data to ``default_user`` and made a stray ``chat_dicts`` tree.
+    The bound case is above; this is the same save without a profile binding.
+    A deliberate rename is refused too: profile and storage changes apply on
+    next launch, as Settings says for its own storage paths."""
+    script = (
+        _BROKEN_SAVE_WHILE_RUNNING.replace("<<FIRST>>", "cli")
+        .replace("<<SAVE>>", save)
+        .replace("bind_profile(root,selected,('profile',),root/'admission')", "")
+        .replace("assert str(parent) not in before[0]['roots']", "assert before==[]")
+    )
+    assert "bind_profile(root" not in script
+    _run(tmp_path, "throttle", "broken-unbound", script=script, timeout=60)
 
 
 @pytest.mark.parametrize(

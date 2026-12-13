@@ -32,15 +32,19 @@ async def _until(pilot, ready, what: str, timeout: float = 60.0) -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("cut", ["inside_a_header", "after_general_header"])
 @private_profile_test
-async def test_console_composes_after_a_broken_save_and_the_repair_is_read(request):
+async def test_console_composes_after_a_broken_save_and_the_repair_is_read(request, cut):
+    """``after_general_header`` is valid TOML that drops ``users_name`` (code
+    review, Important 1): installed, it moved the running profile to
+    ``default_user``, and it is refused like a broken save instead."""
     from tldw_chatbook import config
 
     assert config.save_settings_to_cli_config(
         {
             "splash_screen": {"enabled": False},
             "first_run": {"setup_completed": True},
-            "general": {"default_tab": "home"},
+            "general": {"default_tab": "home", "users_name": "g20user"},
         }
     )
     from tldw_chatbook.app import TldwCli
@@ -59,9 +63,15 @@ async def test_console_composes_after_a_broken_save_and_the_repair_is_read(reque
         path = config._get_effective_config_path()
         good = path.read_text(encoding="utf-8")
         user_dir = config.get_user_data_dir()
-        # The save stopped part-way through a table header.
+        assert user_dir.name == "g20user", user_dir
+        # The save stopped part-way through a table header, or just after the
+        # [general] header, where TOML is still valid.
+        if cut == "inside_a_header":
+            end = good.rindex("\n[") + 4
+        else:
+            end = good.index("[general]\n") + len("[general]\n")
         with open(path, "r+", encoding="utf-8") as handle:
-            handle.write(good[: good.rindex("\n[") + 4])
+            handle.write(good[:end])
             handle.truncate()
         await asyncio.sleep(_WINDOW)
         config.get_cli_setting("general", "users_name")  # sees the broken save
