@@ -18,7 +18,11 @@ About 110 Tests/Backup_Recovery nodes fail on dev. Another session measured them
 Grouped by cause, the reds are a mix:
 - test doubles that predate attributes the product now reads (a restore plan without `retained_configs`, a `run_worker` stub that returns nothing);
 - tests that still call removed methods or count reads a newer feature also makes;
-- product defects: the MCP restored-root review dialog renders its message as markup, and the change-review provider's database reads keep a worker handle open.
+- five product defects:
+  - two dialogs render user text as markup: the MCP restored-root review dialog and the delete confirmation dialog;
+  - the change-review provider's database reads and its revert keep a worker handle open;
+  - the MCP permission store shows a store still awaiting its recovery review, through its display getters and its strict reader;
+  - app shutdown skips the other app-owned lifecycles when a cancellation arrives while the project index drains.
 
 Each node needs its own cause. This task tracks the burn-down batch by batch.
 <!-- SECTION:DESCRIPTION:END -->
@@ -46,7 +50,7 @@ Status 2026-12-12. Branch arch/bl-br-reds, rebased onto dev 02768d14b8 (the earl
   - console_read_retirement 3: 9209fb16cf;
   - briefing_audio_dependencies 15 and briefing_audio_restore 1: 47a172537e. These now SKIP without the optional pydub; they are not green.
 - That left the 61 ids listed below: 60 Backup_Recovery nodes plus the Tests/DB node.
-- At the rebase, 3 of the 61 were already green: navigation_maintenance[flush] (f6e7174135); the Tests/DB node (dev's b71e21ba48); created_owner_rollback[projects] (5/5 green, no change). Batch 2 turned 31 green and batch 3 turned 9 green. 18 stay red, each with a filed task.
+- At the rebase, 3 of the 61 were already green: navigation_maintenance[flush] (f6e7174135); the Tests/DB node (dev's b71e21ba48); created_owner_rollback[projects] (5/5 green here, no change; a reviewer's runs failed it twice with `release_capability_unavailable` from `qualification._release_for_roots`, which reads the helper and filesystem facts of the machine it runs on, and this branch touches none of that code). Batch 2 turned 31 green and batch 3 turned 9 green. 18 stay red, each with a filed task.
 
 **Product defects fixed (each with a test red before and green after):**
 1. **MCP restored-root review dialog** rendered markup (06e812e2bf).
@@ -71,7 +75,7 @@ Status 2026-12-12. Branch arch/bl-br-reds, rebased onto dev 02768d14b8 (the earl
 - admission_closed_gate (2) and replacement_admission_recovery[unrelated]: f177f84302. For [unrelated] the refusal is layered, so the control is the pre-change file-only removal.
 - character scope_check (2) and finite_batch (2): 95ca4bf47b. known_conversation[custom_db]: fd87db07f4.
 - missing_config_publication (3): 060f99cdca. rag_profile_admission (3): 2a34af1f0b. bootstrap (1): 6fdf5ecd8f.
-- speech_delivery[stop]: 9ec50c6143. Correction to 8b7c4cc824's message, which says no caller sends a Stop that names a message but no lifecycle: message.py:1811-1815 sends one when the Console owns no speech for the message (stop_owner None). Traced: the only TTSPlaybackLifecycle is the Console speech request's own (message.py:1289), and it stays `_console_speech_owner` until it ends or is replaced. So a deferred autoplay always carries a lifecycle the Console Stop names, and a lifecycle-less Stop meets no Console autoplay. Not a defect.
+- speech_delivery[stop]: 9ec50c6143. Correction to 8b7c4cc824's message, which says no caller sends a Stop that names a message but no lifecycle: message.py:1811-1815 sends one when the Console owns no speech for the message (stop_owner None). Traced: the Console's only TTSPlaybackLifecycle is its speech request's own (message.py:1289); the other two, tts_events.py:1163 (Buddy) and :1315 (hands-free), carry synthetic `buddy-`/`handsfree-` message ids that no Console Stop names. The Console's lifecycle stays `_console_speech_owner` until it ends or is replaced. So a deferred autoplay always carries a lifecycle the Console Stop names, and a lifecycle-less Stop meets no Console autoplay. Not a defect.
 - settings_rag write chains (3): c4f25178a4.
 - mcp_recovery_catalog, recovered_media, navigation[flush]: see their commits.
 
@@ -160,4 +164,12 @@ Status 2026-12-12. Branch arch/bl-br-reds, rebased onto dev 02768d14b8 (the earl
 **Other dev reds seen while verifying (not this branch's):**
 - the module-size ratchet for 10 modules (agent_runtime, agent_service, local_tool_provider, console_chat_controller and 6 more): their line counts are identical on origin/dev;
 - 7 Chat/Tools/UI nodes (agent swap/diff, document expansion gate, settings tools section), red with origin/dev's product files.
+
+**Second review fixes** (2026-12-13):
+- **Strict permission reads fail closed.** `read_snapshot_strict` read a store whose recovery review was pending, or whose review state could not be checked, as missing. Tool Pack receipt reconciliation then took the referenced set as empty and unlinked receipts older than a day that the real profiles reference; one EPERM during startup was enough. It now raises `PermissionStoreSnapshotError("unavailable")`, so `read_profile_inventory_snapshot` refuses too. Every strict caller fails closed on it: the built-in gate refuses; Tool Pack listing and reconciliation report `authority_unavailable`, import reports `store_invalid` and bind `lifecycle_invalid`; a session approval raises the refusal, as it already did for an unreadable store. The new test in `Tests/MCP/test_permission_store_read_errors.py` fails on the previous seam with `DID NOT RAISE`. The unbound-root recovery test now expects the refusal. A/B over the 14 MCP files red in a broad run (Tests/MCP, Tool_Packs, Workflows, the gate, the workbench, the Backup_Recovery MCP files): both runs fail the same 20 nodes, with this seam and with the previous one.
+- **Held cancellation and the owner's own chain.** `close_index_first` attaches the held cancellation as the owner error's cause only when that error has no chain of its own; otherwise it adds a note. New test. `_index_closed` is keyword-only.
+- **Git trust dialog.** `SessionGitTrustDialog` escaped the repository path for markup, but `ConfirmationDialog` renders its message literally, so a `[` showed a stray backslash, and the test pinned that backslash. The escape and the now-unused `markup` flag are gone, and the test expects the path as written.
+- **Notes.** The Description names the five product defects. The speech trace names the Buddy and hands-free lifecycles.
+- **Checks.** The size ratchet run serially gives the same 10 dev rows, none of them a file this branch touches. ruff F is clean on the changed files.
+- **Dev red found while verifying, fixed elsewhere:** `Tests/UI/test_tool_profile_app_ownership.py::test_tool_writes_drain_before_a_later_owner_can_fail` (TASK-46510, #4178).
 <!-- SECTION:NOTES:END -->
