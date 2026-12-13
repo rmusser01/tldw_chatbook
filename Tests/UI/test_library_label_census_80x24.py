@@ -684,6 +684,36 @@ async def _wait_for_painted(screen, pilot, selector: str) -> None:
     )
 
 
+#: Each Reader mode's own body. ``_compose_active_body`` composes only the
+#: active mode's; Read's ``#library-media-reader-mode-read`` wraps just the
+#: image preview, and its text body is the sibling below.
+MODE_BODIES = {
+    "read": "#library-media-viewer-content",
+    "analysis": "#library-media-reader-mode-analysis",
+    "highlights": "#library-media-reader-mode-highlights",
+    "info": "#library-media-reader-mode-info",
+}
+
+
+async def _wait_for_mode_body(host, screen, pilot, mode: str) -> None:
+    """The named mode's own body is on screen with text (re-review).
+
+    Both toolbars, and so every ``reader {mode}`` pin, are composed in every
+    mode, and the mode state flips before the viewer rebuilds: without this
+    a mode whose body composed nothing, or a frame still showing the
+    previous mode, passed. Only the active mode's body is ever composed, so
+    its body painted with text is that mode's frame.
+    """
+    await _wait_for_active_mode(screen, pilot, mode)
+    selector = MODE_BODIES[mode]
+    await _wait_for_painted(screen, pilot, selector)
+    await _wait_for_condition(
+        pilot,
+        lambda: any(_painted(host, body.region).strip() for body in screen.query(selector)),
+        message=lambda: f"{selector} is painted blank",
+    )
+
+
 async def _route(
     screen,
     pilot,
@@ -714,14 +744,14 @@ async def _route(
 
 
 class _CutProbe(App[None]):
-    """A census that cannot fail proves nothing: these six must read
-    cut / ok / cut / cut / cut / ok."""
+    """A census that cannot fail proves nothing: these seven must read
+    cut / ok / cut / cut / cut / ok / cut."""
 
     CSS = """
     #probe-row { width: 12; height: 1; }
     #probe-row Button { width: auto; min-width: 0; }
     .probe-ellipsis { width: 12; text-wrap: nowrap; text-overflow: ellipsis; }
-    #probe-check-cut { width: 16; }
+    #probe-check-cut, #probe-radio-cut { width: 16; }
     """
 
     def compose(self) -> ComposeResult:
@@ -737,20 +767,25 @@ class _CutProbe(App[None]):
         # Review minor 1: a toggle's label is on ``.label``, its glyph first.
         yield Checkbox("Obsidian vault", id="probe-check-cut")
         yield Checkbox("On", id="probe-check-ok")
+        yield RadioButton("Notes to folder only", id="probe-radio-cut")
 
 
 async def test_the_census_sees_a_cut_and_accepts_an_honest_ellipsis():
     app = _CutProbe()
-    async with app.run_test(size=(40, 14)) as pilot:
+    async with app.run_test(size=(40, 18)) as pilot:
         await _settle_paint(app.screen, pilot)
         cuts, seen = census(app.screen, roots=())
         found = "\n".join(cuts + offpane_buttons(app.screen, roots=()))
-    probes = {"#probe-ok", "#probe-bare", "#probe-described", "#probe-check-cut", "#probe-check-ok"}
-    assert probes | {"Obsidian vault", "On"} <= seen, seen
+    probes = {
+        "#probe-ok", "#probe-bare", "#probe-described",
+        "#probe-check-cut", "#probe-check-ok", "#probe-radio-cut",
+    }
+    assert probes | {"Obsidian vault", "On", "Notes to folder only"} <= seen, seen
     assert "probe-cut" in found, found
     assert "probe-bare" in found, found  # an ellipsis with no tooltip is a cut
     assert "probe-described" in found, found  # the tooltip must be the full text
     assert "probe-check-cut" in found, found  # a toggle is read by its label
+    assert "probe-radio-cut" in found, found  # a RadioButton, the same way
     assert "probe-ok" not in found, found
     assert "probe-check-ok" not in found, found  # its glyph is not a cut
 
@@ -783,6 +818,7 @@ async def test_media_list_reader_and_select_have_no_cut_label():
                 lambda mode=mode: screen._media_state.reader_session.mode == mode,
                 message=f"{mode} never selected",
             )
+            await _wait_for_mode_body(host, screen, pilot, mode)
             await _route(
                 screen, pilot, found, f"reader {mode}", pane="library-media-viewer",
                 must_see=("#library-media-reader-find", f"#library-media-reader-select-{mode}"),
@@ -940,7 +976,13 @@ async def test_sync_setup_configure_has_no_cut_label_at_the_80x24_canvas_width()
 
 
 async def test_the_recovery_dialog_has_no_cut_label_at_60x24():
-    """The review caught "Review recovered pa" at 60x24 (Folder files)."""
+    """Ruling R5's recovery-dialog route, at 60x24: the dialog itself.
+
+    S-16's 'Review recovered pa' was not this dialog. It was the Folder files
+    link-row Button "Review recovered pairing…", which TASK-36513 retired
+    (relabelled "Review…" with a tooltip, ``min-width: 0``, and shown only
+    while a pairing is pending). The dialog's heading wraps (``height: auto``).
+    """
     from tldw_chatbook.Notes.recovery_review import NotesRecoveryReview
     from tldw_chatbook.UI.Screens.library_screen import LibraryScreen
     from tldw_chatbook.Widgets.Library.notes_recovery_dialog import NotesRecoveryDialog
