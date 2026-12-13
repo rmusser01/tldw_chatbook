@@ -16,6 +16,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
+from loguru import logger
+
 from .admission import LivePluginFences, PluginAdmission, PluginUnavailable
 from .review import OperationReceipt, PluginReview
 from .revocation import RevocationRequest, RevocationTarget
@@ -115,6 +117,33 @@ def _shielded(future):
     shielded = asyncio.shield(waiting)
     shielded.add_done_callback(_failed)
     return waiting, shielded
+
+
+async def _settle_queued():
+    """Finish the worker's queued calls after its stop (TASK-46512).
+
+    ``loop.stop()`` ends the batch in hand: a task created in it never takes
+    its first step, and a task finished in it never runs its done callbacks,
+    so its caller would wait for good. Close marks the service closed before
+    it stops the worker and calls are queued only while it is open, so this
+    set is final; each ``_invoke`` not yet started is refused at once.
+    """
+    tasks = asyncio.all_tasks() - {asyncio.current_task()}
+    if tasks:
+        # ponytail: work still running after 5 s is dropped at the loop's
+        # close, as before; no call admitted while closing awaits anything.
+        await asyncio.wait(tasks, timeout=5)
+
+
+def _log_unseen_refusal(done):
+    if not done.cancelled() and (error := done.exception()) is not None:
+        # A typed refusal's code only: other errors may name profile paths.
+        detail = (
+            str(error) if isinstance(error, PluginUnavailable) else type(error).__name__
+        )
+        logger.warning(
+            "Plugin service close refused after its caller gave up: {}", detail
+        )
 
 
 class PluginService:
@@ -261,6 +290,7 @@ class PluginService:
                     raise PluginUnavailable("plugin_service_closed")
                 ready.set_result(loop)
             loop.run_forever()
+            loop.run_until_complete(_settle_queued())
         except BaseException as error:  # noqa: BLE001
             startup_error = error
         finally:
@@ -302,27 +332,33 @@ class PluginService:
         # plain wrap_future waiter would cancel it, the worker's set_result
         # would fail, and the worker would exit before it ever ran.
         loop = await _shielded(self._start(terminal=terminal))[1]
-        if preparation is not None:
-            preparation.check(self)
-            with self._lock:
-                preparation.check_memory(self)
-                future = asyncio.run_coroutine_threadsafe(
-                    self._invoke(callback, terminal=terminal), loop
-                )
-            return await preparation.join(future)
-        return await asyncio.wrap_future(
-            asyncio.run_coroutine_threadsafe(
-                self._invoke(callback, terminal=terminal), loop
-            )
-        )
+        if preparation is None:
+            return await asyncio.wrap_future(self._submit(loop, callback, terminal))
+        preparation.check(self)
+        with self._lock:
+            preparation.check_memory(self)
+            future = self._submit(loop, callback, terminal)
+        return await preparation.join(future)
 
     def _call_from_agent(self, callback, *, terminal=False):
         if threading.current_thread() is threading.main_thread():
             raise RuntimeError("plugin synchronous checks require an agent worker")
         loop = self._start(terminal=terminal).result()
-        return asyncio.run_coroutine_threadsafe(
-            self._invoke(callback, terminal=terminal), loop
-        ).result()
+        return self._submit(loop, callback, terminal).result()
+
+    def _submit(self, loop, callback, terminal):
+        """Queue a call on the worker, admitted under the lock close marks it closed by.
+
+        TASK-46512: a caller can resume after its start landed and close began.
+        Close marks the service closed before it stops the worker, so a call is
+        either queued before that stop (and settled by ``_settle_queued``) or
+        refused here with a typed error; never queued on a stopped loop.
+        """
+        with self._lock:
+            self._require_open(terminal=terminal)
+            return asyncio.run_coroutine_threadsafe(
+                self._invoke(callback, terminal=terminal), loop
+            )
 
     async def bootstrap(self, passphrase: str) -> None:
         def operation():
@@ -2740,15 +2776,20 @@ class PluginService:
 
             # Root settlement runs on the owning worker; callers can still submit
             # exact terminal evidence after a refused close, but never new grants.
-            # A retry joins a finalize still pending: a second one would queue
-            # behind the first one's stop and never run.
-            finalized = self._finalizing
-            if finalized is None or (finalized.done() and _failed(finalized)):
-                finalized = self._finalizing = asyncio.run_coroutine_threadsafe(
-                    self._invoke(finalize, terminal=True), loop
-                )
-                finalized.add_done_callback(finish)
-            await _shielded(finalized)[1]
+            # A retry joins a finalize still pending rather than queueing one
+            # that the first one's success would refuse.
+            with self._lock:
+                finalized = self._finalizing
+                if finalized is None or (finalized.done() and _failed(finalized)):
+                    finalized = self._submit(loop, finalize, True)
+                    self._finalizing = finalized
+                    finalized.add_done_callback(finish)
+            try:
+                await _shielded(finalized)[1]
+            except (asyncio.CancelledError, GeneratorExit):
+                # Nobody is left to see a refusal that lands after this.
+                finalized.add_done_callback(_log_unseen_refusal)
+                raise
         elif thread is not None:
             # TASK-45977: wait without touching the shared start. A close
             # cancelled (or closed) meanwhile re-raises; _worker refuses the

@@ -165,7 +165,7 @@ async def test_a_failed_start_after_a_cancelled_waiter_still_closes(
 
 
 @pytest.mark.asyncio
-async def test_a_cancelled_close_leaves_the_start_alone_and_stops_it_later(
+async def test_a_cancelled_close_leaves_the_start_alone_and_its_worker_ends(
     tmp_path, monkeypatch
 ):
     """A close cancelled during the start neither cancels it nor strands its worker."""
@@ -178,12 +178,12 @@ async def test_a_cancelled_close_leaves_the_start_alone_and_stops_it_later(
         await _wait_closed(service)
         closing.cancel()
         with pytest.raises(asyncio.CancelledError):
-            await closing
+            await asyncio.wait_for(closing, 10)
         assert not service._ready.cancelled()
     finally:
         release.set()
-    # Whether the start then succeeds (its loop is stopped) or is refused, the
-    # worker thread must end rather than run on behind a closed service.
+    # The start is refused when it lands (TASK-46512), or fails off qualified
+    # platforms; either way the worker thread ends, never runs on behind close.
     await asyncio.to_thread(thread.join, 10)
     assert not thread.is_alive()
 
@@ -206,7 +206,7 @@ async def test_a_cancelled_close_leaves_no_failed_start_unretrieved(
             await _wait_closed(service)
             closing.cancel()
             with pytest.raises(asyncio.CancelledError):
-                await closing
+                await asyncio.wait_for(closing, 10)
         finally:
             release.set()
         thread = service._thread
@@ -223,10 +223,10 @@ async def test_a_cancelled_close_leaves_no_failed_start_unretrieved(
 
 
 @pytest.mark.asyncio
-async def test_a_close_whose_coroutine_is_closed_still_stops_a_late_start(
+async def test_a_close_whose_coroutine_is_closed_still_ends_a_late_start(
     tmp_path, monkeypatch
 ):
-    """GeneratorExit is not swallowed, and a start that lands later is stopped (review M1)."""
+    """GeneratorExit is not swallowed, and a start that lands later ends (review M1)."""
     entered, release = threading.Event(), threading.Event()
     service = _held_service(tmp_path, monkeypatch, entered, release)
     try:
@@ -286,7 +286,7 @@ async def test_a_cancelled_start_is_joined_not_raised_by_close(tmp_path, monkeyp
 async def _settle_close(closing, cancelled):
     if cancelled:
         with pytest.raises(asyncio.CancelledError):
-            await closing
+            await asyncio.wait_for(closing, 10)
     else:
         await asyncio.wait_for(closing, 10)
 
@@ -323,7 +323,8 @@ async def test_a_live_startup_waiter_never_hangs_when_close_begins(
             await _settle_close(closing, cancel_close)
         finally:
             stranded = await _end_worker(service, thread)
-    assert outcome == "ran" or isinstance(outcome, PluginUnavailable), outcome
+    assert isinstance(outcome, PluginUnavailable), outcome
+    assert str(outcome) == "plugin_service_closed"
     assert not stranded
 
 
@@ -343,7 +344,7 @@ async def test_a_close_cancelled_during_finalize_still_ends_the_worker(
         assert await asyncio.to_thread(entered.wait, 5), "close never finalized"
         closing.cancel()
         with pytest.raises(asyncio.CancelledError):
-            await closing
+            await asyncio.wait_for(closing, 10)
     finally:
         release.set()
         stranded = await _end_worker(service, thread)
@@ -367,7 +368,7 @@ async def test_a_retried_close_during_a_cancelled_finalize_completes(
         assert await asyncio.to_thread(entered.wait, 5), "close never finalized"
         closing.cancel()
         with pytest.raises(asyncio.CancelledError):
-            await closing
+            await asyncio.wait_for(closing, 10)
         retry = asyncio.create_task(service.aclose())
         for _ in range(5):  # the retry reaches its wait before finalize ends
             await asyncio.sleep(0)
@@ -409,3 +410,155 @@ async def test_a_start_that_lands_after_close_began_never_runs_unfinalized(
     started = service._ready.exception() is None
     assert not stranded
     assert shutdowns or not started, "the start ran without its usage shutdown"
+
+
+def _signal_queued(monkeypatch, service):
+    """Set an event when the next call is queued on the worker."""
+    queued, original = threading.Event(), service._invoke
+
+    def invoke(callback, *, terminal=False):
+        queued.set()
+        return original(callback, terminal=terminal)
+
+    monkeypatch.setattr(service, "_invoke", invoke)
+    return queued
+
+
+def _in_agent_thread(call):
+    """Run ``call`` on a daemon thread, so a hung call cannot hold the run."""
+    outcome = []
+
+    def run():
+        try:
+            outcome.append(call())
+        except BaseException as error:  # noqa: BLE001
+            outcome.append(error)
+
+    thread = threading.Thread(target=run, name="agent", daemon=True)
+    thread.start()
+    return thread, outcome
+
+
+@managed_runtime
+@pytest.mark.asyncio
+@pytest.mark.parametrize("via", ["event-loop", "agent-thread"])
+async def test_a_terminal_call_queued_during_finalize_still_resolves(
+    tmp_path, monkeypatch, via
+):
+    """A call queued before the worker's stop is settled, not cut off with it."""
+    from tldw_chatbook.Plugins.admission import PluginUnavailable
+
+    service = _service(tmp_path)
+    await asyncio.wait_for(service._call(lambda: None), 10)
+    thread = service._thread
+    entered, release = threading.Event(), threading.Event()
+    _watch_usage_shutdown(monkeypatch, entered, release)
+    try:
+        closing = asyncio.create_task(service.aclose())
+        assert await asyncio.to_thread(entered.wait, 5), "close never finalized"
+        queued = _signal_queued(monkeypatch, service)
+        # Terminal evidence is still admitted while the service is closing.
+        if via == "event-loop":
+            call = asyncio.create_task(service._call(lambda: "ran", terminal=True))
+        else:
+            agent, outcome = _in_agent_thread(
+                lambda: service._call_from_agent(lambda: "ran", terminal=True)
+            )
+        assert await asyncio.to_thread(queued.wait, 5), "the call was never queued"
+    finally:
+        release.set()
+    try:
+        if via == "event-loop":
+            try:
+                result = await asyncio.wait_for(call, 10)  # hung for good before
+            except PluginUnavailable as error:
+                result = error
+        else:
+            await asyncio.to_thread(agent.join, 10)
+            assert outcome, "the agent thread's call never returned"
+            result = outcome[0]
+        await asyncio.wait_for(closing, 10)
+    finally:
+        stranded = await _end_worker(service, thread)
+    # Nothing runs after the final clean checkpoint; the call is refused.
+    assert isinstance(result, PluginUnavailable), result
+    assert not stranded
+
+
+@managed_runtime
+@pytest.mark.asyncio
+async def test_a_waiter_whose_start_landed_before_close_is_refused(tmp_path):
+    """A waiter that resumes only after finalize closed the loop gets a typed refusal."""
+    from tldw_chatbook.Plugins.admission import PluginUnavailable
+
+    service = _service(tmp_path)
+    waiter = asyncio.create_task(service._call(lambda: "ran"))
+    await asyncio.sleep(0)  # the waiter now waits on the shared start
+    service._ready.result(10)  # the start lands while this loop is busy
+    closing = asyncio.create_task(service.aclose())
+
+    def finalize_and_end_the_worker_first():
+        service._finalizing.result(10)
+        service._thread.join(10)
+
+    asyncio.get_running_loop().call_soon(finalize_and_end_the_worker_first)
+    try:
+        try:
+            outcome = await asyncio.wait_for(waiter, 10)
+        except PluginUnavailable as error:
+            outcome = error
+        await asyncio.wait_for(closing, 10)
+    finally:
+        stranded = await _end_worker(service, service._thread)
+    assert isinstance(outcome, PluginUnavailable), outcome  # RuntimeError before
+    assert not stranded
+
+
+@managed_runtime
+@pytest.mark.asyncio
+async def test_a_refused_finalize_after_a_cancelled_close_is_logged_and_retryable(
+    tmp_path, monkeypatch
+):
+    """Nobody awaits that refusal, so it is logged; the close can be retried."""
+    from loguru import logger
+
+    from tldw_chatbook.Plugins import data_cleanup
+    from tldw_chatbook.Plugins.admission import PluginUnavailable
+
+    service = _service(tmp_path)
+    await asyncio.wait_for(service._call(lambda: None), 10)
+    thread = service._thread
+    entered, release = threading.Event(), threading.Event()
+    original = data_cleanup.RootUsage.shutdown
+
+    def refused(self):
+        entered.set()
+        assert release.wait(5)
+        raise PluginUnavailable("plugin_data_cleanup_not_drained")
+
+    monkeypatch.setattr(data_cleanup.RootUsage, "shutdown", refused)
+    messages = []
+    sink = logger.add(messages.append, level="WARNING", format="{message}")
+    try:
+        closing = asyncio.create_task(service.aclose())
+        assert await asyncio.to_thread(entered.wait, 5), "close never finalized"
+        closing.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(closing, 10)
+        release.set()
+        for _ in range(500):
+            if any("plugin_data_cleanup_not_drained" in str(m) for m in messages):
+                break
+            await asyncio.sleep(0.01)
+        else:
+            raise AssertionError(f"the refusal was never logged: {messages}")
+        # Left as an uncancelled refused close leaves it: closing, retryable.
+        assert service._closing and not service._closed and thread.is_alive()
+        monkeypatch.setattr(data_cleanup.RootUsage, "shutdown", original)
+        await asyncio.wait_for(service.aclose(), 10)
+        assert service._closed
+    finally:
+        release.set()
+        logger.remove(sink)
+        stranded = await _end_worker(service, thread)
+    assert not stranded
