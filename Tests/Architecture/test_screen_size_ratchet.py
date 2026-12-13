@@ -1868,6 +1868,11 @@ _BUDGETS: dict[str, tuple[str, int, int]] = {
     #: set (``_open_read_later_review_set``, which the Sets picker now shares,
     #: and ``_start_pending_library_read_later_review``):
     #: 33665 -> 33695 lines, 1318 -> 1320 methods (measured).
+    #: 2026-12-13, TASK-34000.36 fix round 1 (owner decision: expand limits,
+    #: don't contort code): both Read later doors resume an active, unfinished
+    #: Read later set (``_resolve_active_review_set_landing``'s
+    #: ``unfinished_origin``), and Home's link lands focus in the Reader:
+    #: 33695 -> 33725 lines, methods unchanged at 1320 (measured).
     "tldw_chatbook/UI/Screens/library_screen.py": ("LibraryScreen", 33812, 1319),
 }
 
