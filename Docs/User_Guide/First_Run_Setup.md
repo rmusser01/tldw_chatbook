@@ -383,9 +383,13 @@ Setup fits the terminal it runs in:
 
 Moving the keyboard to a control scrolls the step only as far as needed to
 show it, together with the help and status lines directly under it (the
-key field's "Needs an OpenAI API key …" line, for example), so the step's
-heading stays in view where it fits; Welcome opens with its heading and the
-track choice both visible at 80×24. In the provider list, what has to show
+key field's "Needs an OpenAI API key …" line, for example). While the
+step's heading is in view and the control fits under it, the heading stays
+and those lines show as far as they fit below it, so every step opens with
+its heading, with or without the optional extras (without the search extras
+the Search step's keyword-mode explanation can run a line below the fold at
+100×30); Welcome opens with its heading and the track choice both visible at
+80×24. In the provider list, what has to show
 is the highlighted provider, so Provider opens with its heading in view at
 80×24 and 100×30 as well, and arrowing down the list scrolls the step along
 with it. When arrowing picks a provider, the step also scrolls that

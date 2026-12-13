@@ -286,7 +286,9 @@ def reveal_after_refresh(widget: Widget) -> None:
     does not move anything, and a widget taller than its viewport shows its
     top. What has to show is the control's group: its row, and the helper
     and status lines under it (review r2 g09v6-r2-F5: at 120x40 the key
-    field landed on the step's last row with its help below the fold). The
+    field landed on the step's last row with its help below the fold), but
+    never at the cost of a step heading in view that the control fits under
+    (:func:`scroll_to_show`'s ``keep``; CI extras round). The
     provider list's target is its highlighted row: the list scrolls the step
     to that row whenever the highlight moves
     (``ProviderChoiceList.watch_highlighted``), so while the row shows,
@@ -341,9 +343,19 @@ def reveal_after_refresh(widget: Widget) -> None:
         if scroller is None or not screen.can_view_entire(scroller):
             widget.scroll_visible(animate=False, immediate=True)
             return
-        scroll_to_show(scroller, _rows_of(group), _rows_of([widget]))
+        scroll_to_show(
+            scroller, _rows_of(group), _rows_of([widget]), keep=_heading_row(scroller)
+        )
 
     screen.call_after_refresh(reveal)
+
+
+def _heading_row(step: Widget) -> int | None:
+    """The screen row of ``step``'s heading: its first shown ``.setup-title``."""
+    for title in step.query(".setup-title"):
+        if title.display and title.region.height:
+            return title.region.y
+    return None
 
 
 #: The latest focus reveal asked for on each screen (re-review 2, item 3).
@@ -457,7 +469,11 @@ def _rows_of(widgets: Iterable[Widget]) -> tuple[int, int]:
 
 
 def scroll_to_show(
-    scroller: Widget, wanted: tuple[int, int], anchor: tuple[int, int]
+    scroller: Widget,
+    wanted: tuple[int, int],
+    anchor: tuple[int, int],
+    *,
+    keep: int | None = None,
 ) -> None:
     """Scroll ``scroller`` the least that shows ``wanted``, keeping ``anchor``.
 
@@ -466,10 +482,17 @@ def scroll_to_show(
     highlighted provider row) out of view; an anchor taller than the view
     shows its top. Never centres, never animates.
 
+    ``keep`` is the step heading's row. While the heading is in view and the
+    anchor fits under it, the scroll stops with the heading on the top row,
+    and ``wanted`` shows as far as it fits below (CI extras round: without
+    the search extras the Search step's keyword-mode note took the heading
+    away at 100x30 on first paint, though its choice fitted under it).
+
     Args:
         scroller: The scrolling container both live in.
         wanted: ``(top, bottom)`` rows to bring into view.
         anchor: ``(top, bottom)`` rows that must stay in view.
+        keep: The heading's row, which stays in view when it can.
     """
     view = scroller.scrollable_content_region
     offset = int(scroller.scroll_y)
@@ -485,6 +508,10 @@ def scroll_to_show(
         top = anchor_top
     elif anchor_bottom > top + view.height:
         top = anchor_bottom - view.height
+    if keep is not None:
+        keep_top = keep + shift
+        if offset <= keep_top < top and anchor_bottom - keep_top <= view.height:
+            top = keep_top
     top = max(0, min(top, scroller.max_scroll_y))
     if top != offset:
         scroller.scroll_to(y=top, animate=False, immediate=True)

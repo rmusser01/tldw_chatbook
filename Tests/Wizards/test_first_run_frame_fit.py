@@ -797,6 +797,94 @@ async def test_welcome_first_paint_shows_heading_and_focused_track_choice(track,
         assert _fully_visible(choice) and step.region.contains_region(choice.region)
 
 
+def _content_rows(step: Widget, widget_rows: tuple[int, int]) -> tuple[int, int]:
+    """Screen rows ``(top, bottom)`` as rows of ``step``'s scrolled content."""
+    shift = int(step.scroll_y) - step.scrollable_content_region.y
+    return widget_rows[0] + shift, widget_rows[1] + shift
+
+
+def _focus_anchor(step: Widget, focused: Widget) -> tuple[int, int] | None:
+    """The screen rows a step's first paint must show for ``focused``.
+
+    The highlighted row for the provider list (its own reveal target), the
+    widget otherwise; None for a control docked outside the scrolled content
+    (the Summary's exits) or outside the step (the nav buttons).
+    """
+    if step not in focused.ancestors:
+        return None
+    node: Widget | None = focused
+    while node is not None and node is not step:
+        if node.styles.dock not in ("", "none"):
+            return None
+        node = node.parent if isinstance(node.parent, Widget) else None
+    if isinstance(focused, ProviderChoiceList) and focused.highlighted is not None:
+        row = _highlighted_row(focused)
+        return None if row is None else (row.y, row.bottom)
+    return focused.region.y, focused.region.bottom
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("size", ((80, 24), (100, 30)), ids=("80x24", "100x30"))
+async def test_each_step_opens_with_its_heading_when_its_focus_fits_under_it(
+    size, summary_extras
+):
+    """A step's first paint keeps its heading whenever the focused control
+    fits under it, with the optional extras installed or not (CI extras
+    round, follow-up 1).
+
+    Without the search extras the Search step shows its keyword-mode note
+    under the choice, and the reveal of that helper line (review r2
+    g09v6-r2-F5) scrolled the step one row at 100x30: the heading "Search
+    your documents (optional)" went above the fold on first paint, though
+    the choice fitted under it. The note still starts in view, and shows
+    whole wherever it fits under the heading too.
+    """
+    extras = "extras present" if summary_extras else "extras missing"
+    async with _opened(wizard_state.TRACK_FULL, size) as (pilot, wizard):
+        checked = []
+        for step_id in wizard_state.active_step_ids(
+            wizard_state.TRACK_FULL, key_entered=False
+        ):
+            await _show(pilot, wizard, step_id)
+            _container, step = current_step(wizard)
+            where = f"{size[0]}x{size[1]} {extras} {step_id}"
+            heading = next(
+                (title for title in step.query(".setup-title") if title.display),
+                None,
+            )
+            focused = wizard.app.focused
+            anchor = None if focused is None else _focus_anchor(step, focused)
+            if heading is None or anchor is None:
+                continue
+            view = step.scrollable_content_region.height
+            heading_top = _content_rows(step, (heading.region.y, heading.region.bottom))[0]
+            anchor_bottom = _content_rows(step, anchor)[1]
+            if anchor_bottom - heading_top > view:
+                continue  # the control cannot show with the heading
+            checked.append(step_id)
+            assert _fully_visible(heading), (
+                f"{where}: the heading at {heading.region} is scrolled away "
+                f"(scroll {step.scroll_y}) though {focused!r} fits under it"
+            )
+            _assert_focus_visible(wizard, where)
+            if step_id == wizard_state.STEP_RAG and not summary_extras:
+                note = step.query_one("#setup-rag-keyword-mode", Static)
+                viewport = step.scrollable_content_region
+                assert viewport.y <= note.region.y < viewport.bottom, (
+                    f"{where}: the keyword-mode note at {note.region} does not "
+                    f"start in the viewport {viewport}"
+                )
+                note_bottom = _content_rows(step, (note.region.y, note.region.bottom))[1]
+                if note_bottom - heading_top <= view:
+                    assert _fully_visible(note), (
+                        f"{where}: the keyword-mode note at {note.region} fits "
+                        f"under the heading but is cut"
+                    )
+        assert wizard_state.STEP_RAG in checked, (
+            f"{size} {extras}: the Search step was never checked: {checked}"
+        )
+
+
 @pytest.mark.asyncio
 async def test_moving_focus_scrolls_the_least_that_shows_the_target():
     """AC#2: never centre -- a control just below the fold lands on the bottom edge."""
