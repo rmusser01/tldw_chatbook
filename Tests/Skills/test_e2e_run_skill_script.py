@@ -257,10 +257,11 @@ def e2e_bridge_env(tmp_path, monkeypatch) -> Callable[..., _E2EEnv]:
         bridge.run_reply(
             conversation_id="conv-e2e-script",
             session_id=session.id,
-            # 1ad2b49d7d reads ``resolution.model`` on every model turn, so a
-            # bare ``object()`` failed the scripted turn before it logged a
-            # record; since 75945d049d a run log counts as available only once
-            # it holds one. A real resolution lets the plain turn complete.
+            # Since ed75116d83 (the stall watchdog) every streamed turn reads
+            # ``resolution.provider`` unguarded, so a bare ``object()`` fails
+            # the scripted turn before it logs a record. That went unseen
+            # until 75945d049d, which counts a run log as available only once
+            # it holds a record. A real resolution lets the plain turn complete.
             resolution=ConsoleProviderResolution(
                 provider="scripted",
                 base_url="",
