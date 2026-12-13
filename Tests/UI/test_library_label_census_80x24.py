@@ -15,6 +15,7 @@ Opening the Reader is setup, not the subject, and keeps ``press()``.
 
 from __future__ import annotations
 
+import re
 from types import SimpleNamespace
 
 import pytest
@@ -50,6 +51,27 @@ def _painted(host, region) -> str:
         strips[y].crop(region.x, region.right).text
         for y in range(region.y, min(region.bottom, len(strips)))
     )
+
+
+def painted_whole(painted: str, label: str) -> bool:
+    """Whether ``label`` is painted exactly, bounded on both sides.
+
+    TASK-34000.32 fix round 0: a bare ``label in painted`` read "Information
+    ab" -- a longer label cut at the pane edge -- as "Info" painted whole.
+    Whole means the exact label with no letter or digit before it, and no
+    letter, digit or "…" after it (a run-on, or an ellipsis cut). A mark
+    that is not a word character may sit beside it ("✓ Read", "○ Find",
+    "More ▴"), and a label wrapped onto two lines never matches. Every
+    region-level label check in this file goes through here, the census
+    included.
+    """
+    return re.search(rf"(?<!\w){re.escape(label)}(?![\w…])", painted) is not None
+
+
+def assert_painted_whole(painted: str, labels, *, context) -> None:
+    """Assert every label in ``labels`` is :func:`painted_whole` in ``painted``."""
+    missing = [label for label in labels if not painted_whole(painted, label)]
+    assert not missing, (context, missing, painted)
 
 
 async def _settle_paint(screen, pilot, *, passes: int = 20) -> None:
@@ -115,14 +137,39 @@ def _painted_style(host, widget, text: str):
 def _assert_rows_whole(host, screen, active: str, *, more_label: str) -> None:
     """The mode row and the primary row, read from the painted frame."""
     modes = _painted(host, screen.query_one("#library-media-reader-mode-toolbar").region)
-    for other_mode, other in MODES:
-        expected = f"✓ {other}" if other_mode == active else other
-        assert expected in modes, (active, modes)
+    assert_painted_whole(
+        modes,
+        [f"✓ {other}" if other_mode == active else other for other_mode, other in MODES],
+        context=active,
+    )
+    # One mark: a stray "✓" before a mode the user did not pick would still
+    # leave that mode's bare name bounded.
+    assert modes.count("✓") == 1, (active, modes)
     actions = _painted(
         host, screen.query_one("#library-media-reader-primary-toolbar").region
     )
-    for action in ("Find", "Note", "Read later", "Use in Console", more_label):
-        assert action in actions, (active, actions)
+    assert_painted_whole(
+        actions,
+        ("Find", "Note", "Read later", "Use in Console", more_label),
+        context=active,
+    )
+
+
+def test_painted_whole_is_bounded_on_both_sides():
+    """Fix round 0: the label check this file (and the census) leans on
+    cannot read a cut label as whole. A self-test of the helper, so it
+    passes on any tree; the painted tests' controls are in the task report.
+    """
+    row = "  ✓ Read  Analysis  Highlights  Information ab"
+    assert painted_whole(row, "✓ Read")
+    assert painted_whole(row, "Analysis")
+    assert not painted_whole(row, "Info")  # a run-on: a longer label, cut
+    assert not painted_whole("  Keywords…  ", "Keywords")  # an ellipsis cut
+    assert not painted_whole("  Highlight ", "Highlights")  # cut short
+    assert not painted_whole("  xFind  ", "Find")  # a letter before it
+    assert painted_whole("  ○ Find  Note", "Find")
+    assert painted_whole("  Use in Console  More ▴ ", "More ▴")
+    assert not painted_whole("  Show in\n  Finder ", "Show in Finder")  # wrapped
 
 
 def test_the_active_mode_reads_check_and_the_row_fits_the_narrowest_reader():
@@ -254,6 +301,7 @@ async def test_the_reveal_action_is_painted_whole_at_80x24(monkeypatch, platform
         strip = _painted(
             host, screen.query_one("#library-media-reader-more-actions").region
         )
-        for action in ("Edit metadata", label, "Move to trash"):
-            assert action in strip, (platform, strip)
+        assert_painted_whole(
+            strip, ("Edit metadata", label, "Move to trash"), context=platform
+        )
         _assert_rows_whole(host, screen, "read", more_label="More ▴")
