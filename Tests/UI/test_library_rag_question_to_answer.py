@@ -412,7 +412,13 @@ async def test_double_click_on_ask_never_flips_a_source(monkeypatch, provider):
     landing = (
         "library-rag-run-query" if provider == "ready" else "library-rag-query-input"
     )
-    async with host.run_test(size=(100, 30)) as pilot:
+    # TASK-34000.34 L-23: Sources now take two rows, so at 100x30 the landing
+    # no longer scrolls a toggle under the pointer. These heights put one
+    # there again (measured: 100x21-22 with a provider, 100x27-28 without);
+    # `_click_ask_and_land` still asserts the hazard rather than assuming it,
+    # and every assertion after it is unchanged.
+    size = (100, 22) if provider == "ready" else (100, 28)
+    async with host.run_test(size=size) as pilot:
         screen, _ = await _search_the_question(host, pilot, focus_ask=False)
         scope_before = set(screen._rag_search_state.scope_deselected)
         counts_before = (len(service.calls), len(answers))
@@ -467,7 +473,8 @@ async def test_a_click_after_the_landing_interval_toggles(monkeypatch):
     expired stamp."""
     clock = _freeze_landing_clock(monkeypatch)
     host, service, answers = _host(every_source=True)
-    async with host.run_test(size=(100, 30)) as pilot:
+    # TASK-34000.34 L-23: 100x22, not 100x30 -- see the double-click test.
+    async with host.run_test(size=(100, 22)) as pilot:
         screen, _ = await _search_the_question(host, pilot, focus_ask=False)
         scope_before = set(screen._rag_search_state.scope_deselected)
         counts_before = (len(service.calls), len(answers))

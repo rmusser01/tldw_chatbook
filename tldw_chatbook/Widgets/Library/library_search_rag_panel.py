@@ -431,8 +431,9 @@ class LibrarySearchRagPanel(PostRecomposeCallback, VerticalScroll):
                 _scope_summary(self.state),
                 id="library-rag-scope-summary",
             )
-            for toggle in library_rag_scope_toggle_children(self.state):
-                yield toggle
+            with Horizontal(id="library-rag-scope-toggles", classes="ds-toolbar"):
+                for toggle in library_rag_scope_toggle_children(self.state):
+                    yield toggle
             # task-12 (spec §10.0/§10.1): the legacy-chunk report line --
             # "Chunked by an older engine: N items" -- lives HERE, on the
             # Library RAG surface ADR-003 names as the owner (not Settings).
@@ -500,12 +501,16 @@ def scope_toggle_label(option: LibraryRagSourceOption) -> str:
 
 
 def library_rag_scope_toggle_children(state: LibraryRagPanelState) -> list[Widget]:
-    """Return one full-width toggle `Button` per real source type (B2).
+    """Return one compact toggle `Button` per real source type (B2).
 
     Shared by the panel's own `compose()` and the screen's incremental
     refresh so both build identical toggles from the same state. Only
     `LIBRARY_RAG_SCOPE_TOGGLE_SOURCE_TYPES` (notes/media/conversations) get
     a toggle -- workspaces/collections have no retrieval seam of their own.
+
+    TASK-34000.34 L-23: the four sit in ``#library-rag-scope-toggles``, a
+    two-column grid (one row each, no gaps), so Sources takes two rows at
+    every width.
 
     Args:
         state: Current Library Search/RAG panel display state.
@@ -521,6 +526,7 @@ def library_rag_scope_toggle_children(state: LibraryRagPanelState) -> list[Widge
             classes="library-rag-scope-toggle",
             disabled=not option.available,
             tooltip=f"Toggle {option.label} in the retrieval scope.",
+            compact=True,
         )
         for option in state.scope.options
         if option.source_type in LIBRARY_RAG_SCOPE_TOGGLE_SOURCE_TYPES

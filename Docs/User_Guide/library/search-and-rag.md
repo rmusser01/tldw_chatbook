@@ -46,7 +46,8 @@ Top to bottom on the main canvas:
   selected sources followed by what's off, e.g. "Scope: Notes, Conversations
   (Media, Prompts off)") and one toggle per source type — ☐/☑ **Notes**,
   **Media**, **Conversations**, **Prompts**, each with its count, e.g.
-  "☑ Media (1)".
+  "☑ Media (1)" — laid out two to a row, so the block stays short and the
+  Answer or Evidence heading lands in view after a run, even at 100x30.
 - **"Answer"** (RAG Answer mode only) — the generated answer, its
   citations, or an honest abstention; sits between "Sources" and the
   evidence rows. Nothing renders here in Search mode, or before a RAG

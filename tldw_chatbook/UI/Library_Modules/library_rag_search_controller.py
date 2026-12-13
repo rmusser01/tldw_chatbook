@@ -1176,9 +1176,9 @@ class LibraryRagSearchController:
         """Absorb a Sources press that is a double-click's stray second click.
 
         TASK-34000.34 L-13 fix round 3. A pointer landing on Run or the query
-        box scrolls the panel, and at 100x30 it can put a Sources toggle under
-        the pointer: the second click of a double-click on "Ask as RAG Answer"
-        or a Recent searches row then flipped that source, and its MouseDown
+        box scrolls the panel, and at some heights (e.g. 100x22) it can put a
+        Sources toggle under the pointer: the second click of a double-click
+        on "Ask as RAG Answer" or a Recent searches row then flipped it; its MouseDown
         took focus from Run. Within `App.CLICK_CHAIN_TIME_THRESHOLD` of the
         landing (`LibraryRagSearchState.pointer_landing`), the press is
         ignored and focus goes back to the landing target. The stamp is
