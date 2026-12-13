@@ -605,12 +605,13 @@ async def test_a_character_navigation_clears_a_pending_read_later_landing():
 
 
 @pytest.mark.parametrize("active", ["another-origin", "finished-read-later"])
-async def test_home_link_builds_a_fresh_set_unless_read_later_is_active_and_unfinished(
+async def test_home_link_builds_a_fresh_set_when_no_read_later_set_is_unfinished(
     tmp_path, active
 ):
-    """Review M2, the other half of the rule: only an ACTIVE, UNFINISHED
-    Read later set is resumed. Another origin's active set, or a Read later
-    set already finished, gives way to a freshly built Read later set.
+    """Review M2 and ruling 2, the other half of the rule: an UNFINISHED Read
+    later set, active or paused, is resumed (see the paused pin below). With
+    none -- only another origin's set, or a Read later set already finished
+    -- a fresh Read later set is built.
 
     Guard on c9052a643c (which always builds); live once resuming exists.
     """
@@ -758,9 +759,10 @@ def test_reconcile_pinned_items_mirrors_the_store(
         ReviewSetItem(position, bid, f"t{bid}", position == 0, "d" if position == 0 else None)
         for position, bid in enumerate(pinned)
     )
-    result, new_cursor = reconcile_pinned_items(
-        items, cursor, [(bid, f"t{bid}") for bid in saved]
+    result, new_cursor, truncated = reconcile_pinned_items(
+        items, cursor, saved, {bid: f"t{bid}" for bid in saved}, cap=500
     )
+    assert truncated is False
     assert tuple(item.backing_media_id for item in result) == expected
     assert [item.position for item in result] == list(range(len(expected)))
     assert new_cursor == expected_cursor
@@ -880,5 +882,228 @@ async def test_a_paused_read_later_set_is_reactivated_not_rebuilt(tmp_path):
             )
             assert _active_set(screen).set_id == newer
             await _wait_for_reader(screen, pilot, expected[1])
+    finally:
+        db.close_connection()
+
+
+# --- TASK-34000.36 fix round 3 ----------------------------------------------
+
+
+def test_reconcile_caps_only_what_it_appends():
+    """Re-review N4: the cap never drops an item that is still saved, nor its
+    done mark -- an older saved item outside the newest-titles window is kept.
+    Only appended items are capped, and the cut is reported."""
+    from tldw_chatbook.Library.review_set_state import (
+        ReviewSetItem,
+        reconcile_pinned_items,
+    )
+
+    items = (ReviewSetItem(0, 4, "t4", True, "d"), ReviewSetItem(1, 2, "t2", False))
+    saved_ids = (9, 8, 2, 7, 4)  # every saved id, newest first; 4 and 2 still saved
+    titles = {9: "t9", 8: "t8", 7: "t7"}  # the newest-titles window: no 4, no 2
+    result, cursor, truncated = reconcile_pinned_items(
+        items, 1, saved_ids, titles, cap=3
+    )
+    assert [(i.backing_media_id, i.done, i.done_at) for i in result] == [
+        (4, True, "d"), (2, False, None), (9, False, None)
+    ]
+    assert cursor == 1
+    assert truncated is True  # 8 and 7 are saved but left out
+
+
+async def _choose_in_sets(host, screen, pilot, selector: str) -> Button:
+    """Open Sets by key, then press ``selector`` in its picker by key, and
+    wait until the press has settled back on Library."""
+    from tldw_chatbook.Widgets.Library.library_review_set_picker import (
+        LibraryReviewSetPickerDialog,
+    )
+
+    await _press_by_key(screen, pilot, "#library-media-review-sets")
+    await _wait_for_condition(
+        pilot,
+        lambda: isinstance(host.screen, LibraryReviewSetPickerDialog),
+        message="the Sets picker never opened",
+    )
+    picker = host.screen
+    await _wait_for_condition(  # a pushed modal composes a frame later
+        pilot,
+        lambda: picker.query_one(selector, Button).region.height > 0,
+        message=f"{selector} never laid out",
+    )
+    button = picker.query_one(selector, Button)
+    button.focus()
+    await _wait_for_condition(
+        pilot, lambda: picker.focused is button, message=f"{selector} never focused"
+    )
+    await pilot.press("enter")
+    await _wait_for_condition(
+        pilot,
+        lambda: host.screen is screen and _review_work_settled(screen),
+        message=f"the {selector} press never settled",
+    )
+    return button
+
+
+async def test_home_resume_leaves_media_select_mode_so_the_walk_works(tmp_path):
+    """Re-review N1: Media's Select mode survives leaving Library, and a
+    resume must leave it before the Reader opens (task-31233), as the build
+    does -- otherwise "]" is dead in the Reader it opened.
+
+    RED on ff2e40f47d: the resume opens over armed Select mode and "]" does
+    nothing.
+    """
+    host, app, screen, db, ids, _notices = _real_library(tmp_path, saved=(1, 3))
+    try:
+        async with host.run_test(size=SIZE) as pilot:
+            await _wait_for_library_shell(screen, pilot)
+            screen.apply_navigation_context(_home_read_later_context())
+            await _wait_for_reader(screen, pilot, ids[3])  # the set exists now
+            await _wait_for_condition(
+                pilot, lambda: _review_work_settled(screen), message="never settled"
+            )
+            screen._media_controller._exit_library_media_viewer()  # setup: the list
+            await _wait_for_condition(
+                pilot, lambda: screen._media_state.view == "list", message="never listed"
+            )
+            screen._media_controller._toggle_library_media_select_mode()  # setup: Select
+            assert screen._media_state.select_mode is True
+
+            await _apply_while_suspended(host, screen, pilot, _home_read_later_context())
+            await _wait_for_condition(
+                pilot,
+                lambda: _review_work_settled(screen)
+                and screen._media_state.view == "viewer"
+                and getattr(screen.focused, "id", None) == "library-media-reader-find",
+                message=lambda: (
+                    f"the resume never landed in the Reader: view={screen._media_state.view!r} "
+                    f"select_mode={screen._media_state.select_mode} focused={screen.focused!r}"
+                ),
+            )
+            await pilot.press("]")  # the user's walk key, on the landed control
+            await _wait_for_condition(
+                pilot,
+                lambda: screen._media_state.reader_session.loaded_id == f"local:media:{ids[1]}"
+                and screen._media_state.reader_session.pending_request is None,
+                message=lambda: (
+                    f'"]" never advanced: select_mode={screen._media_state.select_mode} '
+                    f"session={screen._media_state.reader_session!r}"
+                ),
+            )
+            assert screen._media_state.select_mode is False
+    finally:
+        db.close_connection()
+
+
+async def test_the_picker_row_resumes_read_later_caught_up_with_the_store(tmp_path):
+    """Re-review N2: every door that resumes a Read later set reconciles it
+    the same way -- here the picker's own row for the set, not its "Review
+    read-later" action. M equals the store, Home's and Sets' counts.
+
+    RED on ff2e40f47d: the row's Open activates the set as pinned.
+    """
+    host, app, screen, db, ids, _notices = _real_library(tmp_path, saved=(0, 2))
+    try:
+        async with host.run_test(size=SIZE) as pilot:
+            await _wait_for_library_shell(screen, pilot)
+            await _open_media_list(screen, pilot)  # setup
+            await _choose_in_sets(host, screen, pilot, "#library-review-set-picker-read-later")
+            await _wait_for_reader(screen, pilot, ids[2])
+            first = _active_set(screen)
+            screen.action_library_media_next_item()  # setup: the Reader's "]"
+            await _wait_for_reader(screen, pilot, ids[0])
+
+            db.save_media_to_read_it_later(ids[3])  # saved since
+            row = await _choose_in_sets(host, screen, pilot, "#library-review-set-open-0")
+            assert row.review_set_id == first.set_id  # it was the set's own row
+            assert [i.backing_media_id for i in _active_set(screen).items] == [
+                ids[2], ids[0], ids[3]
+            ]
+            assert db.count_read_it_later_media() == 3
+            assert app._local_read_later_count() == 3
+            assert await screen._media_controller._library_read_later_count() == 3
+            await _wait_for_reader(screen, pilot, ids[0])  # where the walk stood
+    finally:
+        db.close_connection()
+
+
+async def test_resume_past_the_cap_keeps_saved_items_and_says_so(tmp_path, monkeypatch):
+    """Re-review N4, with the cap shrunk to 2 through its one seam
+    (``review_set_state.REVIEW_SET_CAP``, read at call time):
+    - the set's only item is saved for later but older than the newest-titles
+      window (cap + 1), and it is reviewed: it stays, done mark and all;
+    - only the newest new save is appended; the cut is said out loud.
+
+    RED on ff2e40f47d: the old item and its mark are dropped, and the set
+    fills with the window instead.
+    """
+    from tldw_chatbook.Library import review_set_state
+
+    host, app, screen, db, ids, notices = _real_library(tmp_path, saved=(0,))
+    try:
+        async with host.run_test(size=SIZE) as pilot:
+            await _wait_for_library_shell(screen, pilot)
+            service = screen._review_set_service()  # setup: a reviewed one-item set
+            set_id = service.create_review_set("Read later", "read_later", [(ids[0], TITLES[0])])
+            service.mark_item_done(set_id, ids[0], True)
+            for index in (1, 2, 3):
+                db.save_media_to_read_it_later(ids[index])
+            assert db.list_read_it_later_media_ids() == [ids[3], ids[2], ids[1], ids[0]]
+            monkeypatch.setattr(review_set_state, "REVIEW_SET_CAP", 2)
+
+            screen.apply_navigation_context(_home_read_later_context())
+            await _wait_for_condition(
+                pilot, lambda: _review_work_settled(screen), message="never settled"
+            )
+            resumed = _active_set(screen)
+            assert resumed.set_id == set_id
+            assert [(i.backing_media_id, i.done) for i in resumed.items] == [
+                (ids[0], True), (ids[3], False)
+            ]
+            assert ("Showing the first 2 saved items.", {"severity": "warning"}) in notices
+            await _wait_for_reader(screen, pilot, ids[0])
+    finally:
+        db.close_connection()
+
+
+async def test_the_rail_auto_resume_catches_read_later_up_with_the_store(tmp_path):
+    """Re-review N2, the fourth door: entering Media from the rail with the
+    Read later set active resumes it at its cursor (task-31234) -- caught up
+    with the store like every other door.
+
+    RED (the auto-resume without the shared resume, as on ff2e40f47d): the
+    set keeps the item un-saved since, and M is 2 against a store of 1.
+    """
+    host, app, screen, db, ids, _notices = _real_library(tmp_path, saved=(1, 3))
+    reading = LocalMediaReadingService(db)
+    try:
+        async with host.run_test(size=SIZE) as pilot:
+            await _wait_for_library_shell(screen, pilot)
+            screen.apply_navigation_context(_home_read_later_context())
+            await _wait_for_reader(screen, pilot, ids[3])
+            await _wait_for_condition(
+                pilot, lambda: _review_work_settled(screen), message="never settled"
+            )
+            # Setup: back to the list, as auto-resume opens only from it.
+            screen._media_controller._exit_library_media_viewer()
+            await _wait_for_condition(
+                pilot, lambda: screen._media_state.view == "list", message="never listed"
+            )
+            reading.remove_from_read_it_later(ids[3])  # the current item leaves
+
+            screen.query_one("#library-row-browse-notes", Button).press()  # setup
+            await _wait_for_condition(
+                pilot,
+                lambda: screen._library_selected_row_id == "browse-notes",
+                message="Notes never opened",
+            )
+            screen.query_one("#library-row-browse-media", Button).press()  # the rail entry
+            await _wait_for_condition(
+                pilot,
+                lambda: [i.backing_media_id for i in _active_set(screen).items] == [ids[1]],
+                message=lambda: f"never caught up: {_active_set(screen)!r}",
+            )
+            assert db.count_read_it_later_media() == 1
+            assert app._local_read_later_count() == 1
+            await _wait_for_reader(screen, pilot, ids[1])
     finally:
         db.close_connection()

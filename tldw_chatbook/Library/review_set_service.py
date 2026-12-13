@@ -16,7 +16,7 @@ from __future__ import annotations
 import sqlite3
 from contextlib import contextmanager
 from datetime import datetime, timezone
-from typing import Callable, Iterable, Iterator, Sequence
+from typing import Callable, Iterable, Iterator, Mapping, Sequence
 from uuid import uuid4
 
 from tldw_chatbook.DB.Library_Collections_DB import LibraryCollectionsDB
@@ -364,29 +364,29 @@ class ReviewSetService:
             )
 
     def resume_newest_unfinished(
-        self, origin: str, saved: Sequence[tuple[int, str]]
-    ) -> ReviewSet | None:
-        """Resume the newest unfinished set of ``origin``, mirroring ``saved``.
+        self,
+        origin: str,
+        saved_ids: Sequence[int],
+        titles: Mapping[int, str],
+        *,
+        cap: int,
+    ) -> tuple[ReviewSet | None, bool]:
+        """Resume the newest unfinished set of ``origin``, caught up with a store.
 
-        TASK-34000.36 fix round 2: one write transaction does all of this, so
-        no reader sees a half-reconciled set:
-        - pick the newest unfinished, non-dismissed set of ``origin``, active
-          or paused (``created_at``, then insertion order);
-        - reconcile its items and cursor with ``saved``
-          (:func:`reconcile_pinned_items`);
-        - make it the one active set.
-
-        Nothing is written when no such set exists, or when nothing of it
-        would remain (an empty ``saved``).
+        TASK-34000.36 fix rounds 2-3: the newest unfinished, non-dismissed set
+        of ``origin``, active or paused (``created_at``, then insertion order),
+        is resumed as :meth:`resume_set` does, in the same write transaction
+        as the pick.
 
         Args:
             origin: Provenance tag to resume (``'read_later'``).
-            saved: The membership store's ``(backing_media_id, title)`` pairs.
+            saved_ids: Every id in the store, newest first.
+            titles: Titles for the ids that may be appended.
+            cap: The most items the set holds; only appended items are capped.
 
         Returns:
-            The resumed :class:`ReviewSet`, or ``None``.
+            ``(set, truncated)``; the set is ``None`` when nothing was resumed.
         """
-        timestamp = self._now()
         with self._write() as conn:
             row = conn.execute(
                 "SELECT set_id FROM review_sets WHERE origin = ? "
@@ -394,34 +394,85 @@ class ReviewSetService:
                 "ORDER BY created_at DESC, rowid DESC LIMIT 1",
                 (str(origin),),
             ).fetchone()
-            review_set = self._read_review_set(conn, row["set_id"]) if row else None
-            if review_set is None:
-                return None
-            items, cursor = reconcile_pinned_items(
-                review_set.items, review_set.cursor, saved
-            )
-            if not items:
-                return None
+            if row is None:
+                return None, False
+            return self._resume_in(conn, row["set_id"], saved_ids, titles, cap, False)
+
+    def resume_set(
+        self,
+        set_id: str,
+        saved_ids: Sequence[int],
+        titles: Mapping[int, str],
+        *,
+        cap: int,
+        reopen: bool = False,
+    ) -> tuple[ReviewSet | None, bool]:
+        """Catch ``set_id`` up with a membership store and make it active.
+
+        TASK-34000.36 fix rounds 2-3, in one write transaction, so no reader
+        sees a half-reconciled set:
+        - reconcile its items and cursor (:func:`reconcile_pinned_items`);
+        - clear ``completed_at`` when ``reopen`` is set or an item is left
+          unreviewed;
+        - make it the one active set.
+
+        Nothing is written when the set is missing or dismissed, or when
+        nothing of it would remain (an empty store).
+
+        Args:
+            set_id: The set to resume.
+            saved_ids: Every id in the store, newest first.
+            titles: Titles for the ids that may be appended.
+            cap: The most items the set holds; only appended items are capped.
+            reopen: Clear the completion stamp, as picking a set does.
+
+        Returns:
+            ``(set, truncated)``; the set is ``None`` when nothing was resumed.
+        """
+        with self._write() as conn:
+            return self._resume_in(conn, set_id, saved_ids, titles, cap, reopen)
+
+    def _resume_in(
+        self,
+        conn: sqlite3.Connection,
+        set_id: str,
+        saved_ids: Sequence[int],
+        titles: Mapping[int, str],
+        cap: int,
+        reopen: bool,
+    ) -> tuple[ReviewSet | None, bool]:
+        """The body of both resumes, inside the caller's write transaction."""
+        review_set = self._read_review_set(conn, set_id)
+        if review_set is None:
+            return None, False
+        items, cursor, truncated = reconcile_pinned_items(
+            review_set.items, review_set.cursor, saved_ids, titles, cap=cap
+        )
+        if not items:
+            return None, False
+        timestamp = self._now()
+        conn.execute("DELETE FROM review_set_items WHERE set_id = ?", (set_id,))
+        conn.executemany(
+            "INSERT INTO review_set_items("
+            "set_id, position, backing_media_id, title_snapshot, done, done_at) "
+            "VALUES(?, ?, ?, ?, ?, ?)",
+            [
+                (set_id, item.position, item.backing_media_id,
+                 item.title_snapshot, 1 if item.done else 0, item.done_at)
+                for item in items
+            ],
+        )
+        if reopen or not all(item.done for item in items):
             conn.execute(
-                "DELETE FROM review_set_items WHERE set_id = ?", (review_set.set_id,)
+                "UPDATE review_sets SET completed_at = NULL WHERE set_id = ?", (set_id,)
             )
-            conn.executemany(
-                "INSERT INTO review_set_items("
-                "set_id, position, backing_media_id, title_snapshot, done, done_at) "
-                "VALUES(?, ?, ?, ?, ?, ?)",
-                [
-                    (review_set.set_id, item.position, item.backing_media_id,
-                     item.title_snapshot, 1 if item.done else 0, item.done_at)
-                    for item in items
-                ],
-            )
-            self._deactivate_all(conn, timestamp)
-            conn.execute(
-                "UPDATE review_sets SET cursor = ?, active = 1, updated_at = ? "
-                "WHERE set_id = ?",
-                (int(cursor), timestamp, review_set.set_id),
-            )
-            return self._read_review_set(conn, review_set.set_id)
+        self._deactivate_all(conn, timestamp)
+        conn.execute(
+            "UPDATE review_sets SET cursor = ?, active = 1, updated_at = ? "
+            "WHERE set_id = ?",
+            (int(cursor), timestamp, set_id),
+        )
+        return self._read_review_set(conn, set_id), truncated
 
     def reopen(self, set_id: str) -> None:
         """Clear a set's completion stamp, keeping its done marks.

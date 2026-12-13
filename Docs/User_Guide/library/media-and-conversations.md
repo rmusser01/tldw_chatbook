@@ -626,11 +626,15 @@ them one by one, with your place and progress saved between visits.
   and active state intact) and **Dismiss** to clear the receipt. **Review
   read-later (N)** in the same picker opens your Read later set, newest saves
   first; N is how many items are saved for later. The first press builds the
-  set. Later presses (and Home's read-it-later suggestion) pick up the set you
-  have not finished, even when another set paused it, at the item you
-  reached. Items saved since are added at the end, and items you removed
-  from Read later or trashed drop out, so the set always holds N items.
-  Focus lands on the Reader's first control (Find). With
+  set. Later presses pick up the set you have not finished, at the item you
+  reached, even when another set paused it. So do Home's read-it-later
+  suggestion, the set's own row in this picker, and entering Media with it
+  active. Each time the set is opened this way it catches up with what is
+  saved for later: items saved since are added at the end, and items you
+  removed from Read later or trashed drop out. Saving or removing items while
+  it is open shows on its next opening. Above 500 saved items it shows the
+  first 500 and says so. Focus lands on the Reader's first control (Find).
+  With
   none saved it reads "○ Review read-later (0)" and cannot be pressed, and
   its reason sits right above it: "Review read-later unavailable — nothing
   is saved for later. Press Read later on an open Media item."

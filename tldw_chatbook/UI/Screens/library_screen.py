@@ -31236,6 +31236,14 @@ class LibraryScreen(BaseAppScreen):
                 return
             if action != PICKER_OPEN:
                 return
+            chosen = await self._run_library_service_call(
+                service.get_review_set, set_id, isolate_in_worker=True
+            )
+            if chosen is not None and chosen.origin == "read_later":
+                # TASK-34000.36 fix round 3 (N2): a Read later set's own row
+                # resumes it as every other Read later door does.
+                await self._open_read_later_review_set(set_id)
+                return
             landing = await self._run_library_service_call(
                 self._activate_review_set, set_id, isolate_in_worker=True
             )
@@ -31301,40 +31309,38 @@ class LibraryScreen(BaseAppScreen):
         finally:
             self._review_dismiss_undo_in_flight = False
 
-    async def _open_read_later_review_set(self) -> None:
+    async def _open_read_later_review_set(self, set_id: str | None = None) -> None:
         """Open the Read later review set in the Reader.
 
-        Sets' "Review read-later (N)" and Home's read-it-later link (TASK-32910)
-        both land here, so both open the same set. TASK-34000.36 fix rounds 1-2:
-        - the newest unfinished Read later set, active or paused, is resumed
-          and made to mirror the read-later store (AC#7: "N of M" is the count
-          Home and Sets show);
-        - a set is built only when no unfinished one exists;
-        - focus lands in the opened item, as a pick from a stage-holding list
-          does (TASK-38981).
+        Every Read later door lands here: Home's read-it-later link
+        (TASK-32910), Sets' "Review read-later (N)", and the picker's own row
+        for a Read later set (``set_id``). TASK-34000.36 fix rounds 1-3:
+        - the set resumes through :meth:`_resume_read_later_review_set`,
+          caught up with the read-later store (AC#7);
+        - one is built only when there is none to resume;
+        - Media's Select mode is left first, as the build does (task-31233),
+          or "]" is dead in the Reader;
+        - focus lands in the opened item (TASK-38981).
 
         A failure is said out loud.
+
+        Args:
+            set_id: The picker row's set; ``None`` resumes the newest
+                unfinished Read later set.
         """
         try:
             pairs = await self._review_read_later_pairs()
-            service = self._review_set_service()
-            resumed = None
-            if service is not None and pairs:
-                resumed = await self._run_library_service_call(
-                    service.resume_newest_unfinished,
-                    "read_later",
-                    pairs,
-                    isolate_in_worker=True,
-                )
-            opening = (
-                resumed.items[resumed.cursor].backing_media_id
-                if resumed is not None
-                else (pairs[0][0] if pairs else None)
+            resumed = await self._resume_read_later_review_set(
+                set_id, pairs=pairs, reopen=set_id is not None
             )
+            opening = resumed if resumed is not None else (pairs[0][0] if pairs else None)
             if opening is not None:
+                if getattr(self._media_state, "select_mode", False):
+                    self._exit_library_media_select_mode(announce_discard=False)
+                    _sync_library_canvas(self, "media")
                 self._arm_stage_pick_landing("media", f"local:media:{opening}")
             if resumed is not None:
-                self._open_library_media_viewer(f"local:media:{opening}")
+                self._open_library_media_viewer(f"local:media:{resumed}")
                 return
             self._create_and_open_review_set("Read later", "read_later", pairs)
         except Exception:
@@ -31342,6 +31348,80 @@ class LibraryScreen(BaseAppScreen):
             self._notify_review_set(
                 "Couldn't open your read-later items.", severity="error"
             )
+
+    async def _resume_read_later_review_set(
+        self,
+        set_id: str | None = None,
+        *,
+        pairs: list[tuple[int, str]] | None = None,
+        reopen: bool = False,
+    ) -> int | None:
+        """Resume a Read later set, caught up with the store: the one place.
+
+        TASK-34000.36 fix round 3 (N2): Home, Sets' "Review read-later", the
+        picker's own row and the rail auto-resume all come here, so the set
+        catches up with the read-later store the same way each time it is
+        opened. When the cap leaves saved items out, that is said.
+
+        Args:
+            set_id: Resume this set if it is a Read later set; ``None``
+                resumes the newest unfinished one, active or paused.
+            pairs: The store's newest titled pairs, when already read.
+            reopen: Clear a completion stamp, as picking a set does.
+
+        Returns:
+            The backing id at the resumed set's cursor, or ``None`` when no
+            Read later set was resumed.
+        """
+        from tldw_chatbook.Library.review_set_state import REVIEW_SET_CAP
+
+        service = self._review_set_service()
+        if service is None:
+            return None
+        if set_id is not None:
+            chosen = await self._run_library_service_call(
+                service.get_review_set, set_id, isolate_in_worker=True
+            )
+            if chosen is None or chosen.origin != "read_later":
+                return None
+        if pairs is None:
+            pairs = await self._review_read_later_pairs()
+        lister = getattr(
+            getattr(self.app_instance, "media_db", None),
+            "list_read_it_later_media_ids",
+            None,
+        )
+        if not pairs or not callable(lister):
+            return None
+        # Every saved id (uncapped): an older saved item is kept, never dropped.
+        saved_ids = await self._run_library_service_call(lister, isolate_in_worker=True)
+        titles = dict(pairs)
+        if set_id is None:
+            resumed, truncated = await self._run_library_service_call(
+                service.resume_newest_unfinished,
+                "read_later",
+                saved_ids,
+                titles,
+                isolate_in_worker=True,
+                cap=REVIEW_SET_CAP,
+            )
+        else:
+            resumed, truncated = await self._run_library_service_call(
+                service.resume_set,
+                set_id,
+                saved_ids,
+                titles,
+                isolate_in_worker=True,
+                cap=REVIEW_SET_CAP,
+                reopen=reopen,
+            )
+        if resumed is None:
+            return None
+        if truncated:
+            self._notify_review_set(
+                f"Showing the first {REVIEW_SET_CAP} saved items.", severity="warning"
+            )
+        return resumed.items[resumed.cursor].backing_media_id
 
     def _start_pending_library_read_later_review(self) -> None:
         """Consume Home's read-it-later link once the Library can open a set."""
@@ -31544,7 +31624,12 @@ class LibraryScreen(BaseAppScreen):
             )
             if landing is None:
                 return
-            _set_id, backing_id = landing
+            set_id, backing_id = landing
+            # TASK-34000.36 fix round 3 (N2): an active Read later set catches
+            # up with the read-later store on Media entry too.
+            caught_up = await self._resume_read_later_review_set(set_id)
+            if caught_up is not None:
+                backing_id = caught_up
             if (
                 self._library_selected_row_id != LIBRARY_ROW_BROWSE_MEDIA
                 or self._media_state.view != "list"

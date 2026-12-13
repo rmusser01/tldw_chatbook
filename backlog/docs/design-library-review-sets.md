@@ -72,7 +72,7 @@ review_sets(
 
 review_set_items(
     set_id            TEXT NOT NULL REFERENCES review_sets(set_id),
-    position          INTEGER NOT NULL,  -- pinned order, 0-based, dense at creation, NEVER renumbered
+    position          INTEGER NOT NULL,  -- pinned order, 0-based, dense at creation, NEVER renumbered (except read_later: see below)
     backing_media_id  INTEGER NOT NULL,  -- the local Media(id); canonical id derived as local:media:{n}
     title_snapshot    TEXT NOT NULL,     -- title at pin time, for the list UI when an item is gone
     done              INTEGER NOT NULL DEFAULT 0,
@@ -89,6 +89,22 @@ Notes:
   `WHERE active = 1` read.
 - **Position is pinned; it never renumbers** — deletions leave a tombstone
   (see §7) so the cursor and "X of M" stay stable and resumable.
+- **Exception: `read_later` sets mirror the store** (TASK-34000.36, owner
+  ruling 2026-12-13, AC#7). Home's count and the set it opens must count the
+  same items, so each time a Read later set is opened (Home, Sets ▸ Review
+  read-later, its own picker row, or the Media auto-resume) it catches up
+  with the read-later store in one write transaction
+  (`ReviewSetService.resume_set` / `resume_newest_unfinished`):
+  - items still saved keep their order and done marks;
+  - un-saved or trashed items are dropped;
+  - new saves are appended;
+  - positions are renumbered densely;
+  - the cursor follows its item, or the next remaining one.
+
+  The cap applies only to appended items, with a "Showing the first N saved
+  items." notice. The newest unfinished Read later set, active or paused, is
+  resumed rather than a sibling built. Between opens the set may lag the
+  store.
 - `backing_media_id` (int) is stored, not the canonical string — one derive
   (`f"local:media:{n}"`) at read time, matching how the browse result already
   carries both.
@@ -181,7 +197,8 @@ constraints the build must honor:
   (`run_worker(thread=True)`), not on the UI thread.
 - **Not perfectly atomic.** An item ingested *during* the multi-page collect
   could be missed or seen twice; de-duplicate by id at build and accept minor
-  drift — a set is a snapshot "as of creation," not a live query.
+  drift — a set is a snapshot "as of creation," not a live query (a
+  `read_later` set excepted: it catches up with the store when opened, §2).
 
 ---
 
@@ -254,7 +271,7 @@ When a set is active and the Reader is in its plain item view:
 
 | Case | Behavior |
 |---|---|
-| **Item deleted mid-set** | The position becomes a **tombstone**, detected by a **runtime resolve** against the Media DB (no FK exists — §2). The walker **skips tombstones**; the list UI shows the `title_snapshot` greyed as "removed". "X of M" counts **live** items; completion ignores tombstones. Positions never renumber, so the cursor stays stable. |
+| **Item deleted mid-set** | The position becomes a **tombstone**, detected by a **runtime resolve** against the Media DB (no FK exists — §2). The walker **skips tombstones**; the list UI shows the `title_snapshot` greyed as "removed". "X of M" counts **live** items; completion ignores tombstones. Positions never renumber, so the cursor stays stable (a `read_later` set drops it instead when it next catches up with the store, §2). |
 | **Every item tombstoned** | A set with **zero live items** is not "complete" — it is **empty**. Show an empty state ("all items in this set were removed") and offer **dismiss**; never stamp `completed_at` on an empty set. |
 | **Re-ingest / dedup** | The set pins `backing_media_id`. If a deleted item is re-ingested as a **new** Media row (new id), it is a *different* item and is **not** auto-added — the old position stays a tombstone. If ingest dedup **reuses** the same Media id, the item simply resolves again and the set is intact. (No silent membership mutation — a pinned set is a snapshot.) |
 | **Multiple concurrent sets** | Allowed to **exist**; exactly **one active** at a time. Creating a new set deactivates the previous (its cursor is saved). The picker (§6) switches between them. |
