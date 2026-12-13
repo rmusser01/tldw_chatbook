@@ -2,12 +2,32 @@
 
 ## What this screen is for
 
-Library is where everything the app knows about lives: media you've
-imported, conversations from Console, notes, prompts, skills, and
-Collections, registered Chatbooks, and reports — plus search and RAG over all of it, and the import/export
-tools that move content in and out. Reach for it to add source material,
-find something you saved, or hand a bundle of sources off to Console or
-Study. This page is the orientation tour; the details live on these pages:
+Press **Ctrl+3** to open Library. If you know the type, open its section
+directly. On the full landing page, expand **Find, continue or add** for
+shortcuts by task. The landing focus starts in the navigation rail, on
+Media when available, Import on the Starter rail, or Nav if collapsed.
+
+* **Find remembered words.** Press `/` outside an editor. **Search words**
+  looks in available notes, media, conversations and prompts. Check the
+  selected sources and any retrieval warnings before interpreting a miss.
+  Browse **Collections** for saved pages, **Skills** for tools and
+  **Artifacts** for Chatbooks, Reports and Dreams.
+* **Check a claim.** Choose **Ask with sources** to request an answer.
+  Retrieval depends on your profile and index. Check the provider before
+  running it. Use the match count button to reach evidence. On a card,
+  Enter selects it, `o` opens it and `u` stages it in Console. Use
+  **Return to results** when offered to resume the same search. Check the
+  chat and citations before sending. Staging alone doesn't send a message.
+* **Save something.** Use Quick Capture in Collections for a link. Import
+  a page or file to process it into Media. Saved text may be readable
+  before semantic retrieval is available. Interrupted jobs need a retry.
+  Skipped jobs keep their reason and cannot be retried as failures.
+* **Organize and study.** Note folders and keywords, saved page filters,
+  and prompt collections each operate within their own section. Check
+  the source list before opening Study. It doesn't transfer a highlighted
+  passage or generate a study pack just by opening.
+
+Detailed guides follow.
 
 - [Media & conversations](library/media-and-conversations.md) — browse imported media (with the media viewer) and your Console conversations.
 - [Notes](library/notes.md) — the notes list, editor, templates, reviewed import, and lasting folder sync.
@@ -240,26 +260,20 @@ readable measure rather than stretched across the whole canvas.
     **Import / Export** (Import…, Export). Each row is one line: the
     title with its count, plus a dim plain-language gloss on some of the
     jargon rows (Media — "your files", Prompts — "reuse", Skills — "AI
-    add-ons", Search / RAG — "find all"). A gloss renders whole or not at
+    add-ons", Search / RAG — "4 types"). A gloss renders whole or not at
     all, and never flickers on or off just because a count arrived. Two
     rows stay bare on purpose: **Conversations** and **Notes** are
-    already plain words and carry no gloss. **Collections** does have one
-    — "saved captures" — but it is the longest, and it needs 34 cells of
-    row width where the rail's default gives it 33, so on an ordinary
-    wide terminal that row reads bare. Widen the rail past the default
-    (Settings offers up to 48 cells) and the gloss appears; so does the
-    single-pane narrow stage below 64 columns, where the rail takes the
-    whole terminal rather than a fraction of it. When a row's title and
+    already plain words and carry no gloss. **Collections** shows
+    "saved pages" when the rail has room. When a row's title and
     count together would otherwise be cut mid-word, a handful of rows
     (Conversations, Flashcards, Collections) fall back to a short label
-    ("Chats", "Cards", "Captures") instead of an ellipsis, so no row
+    ("Chats", "Cards", "Pages") instead of an ellipsis, so no row
     label ever cuts off mid-word and the count always stays visible.
     The three Study rows are hand-offs (they are a
     two-step trip out of Library), so they group under their own section —
     one row each. That click opens a
     Library-local staging canvas showing what will carry into Study, not
-    the Study screen itself, and the canvas says so ("This page shows what
-    carries over"); **Continue in Study** inside that canvas is
+    the Study screen itself. **Continue in Study** inside that canvas is
     the click that actually leaves, and **Escape** returns to the hub. The
     selected row is marked **▸**, and the Flashcards row shows "due: N"
     instead of a plain count;
@@ -681,7 +695,7 @@ here in Library.
   Library…** box) first.
 - **Clicking Study decks / Flashcards / Quizzes doesn't open Study.**
   That's by design — the row opens a Library-local staging canvas first
-  (it opens with "This page shows what carries over"); press **Continue in Study** inside it to
+  (check the listed sources first). Press **Continue in Study** inside it to
   actually leave Library, or **Escape** to return to the hub. Generation
   and review run in the Study screen; Escape there returns to this
   staging canvas.

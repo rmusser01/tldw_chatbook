@@ -8,10 +8,13 @@ from typing import Any, Callable
 from tldw_chatbook.Utils.input_validation import escape_markup
 from textual.app import ComposeResult
 from textual.containers import Horizontal, Vertical
-from textual.widgets import Button, Static
+from textual.widgets import Button, Collapsible, Static
 
 from tldw_chatbook.Library.library_shell_state import (
     LIBRARY_CANVAS_KIND_NOTES_CREATE,
+    LIBRARY_ROW_BROWSE_COLLECTIONS,
+    LIBRARY_ROW_BROWSE_CONVERSATIONS,
+    LIBRARY_ROW_BROWSE_MEDIA,
     LIBRARY_ROW_BROWSE_SEARCH,
     LIBRARY_ROW_CREATE_NOTE,
     LIBRARY_ROW_INGEST_MEDIA,
@@ -344,14 +347,21 @@ class LibraryLandingCanvas(_RetainedSyncCallback, Vertical):
                 classes="destination-section",
                 markup=False,
             )
-        with Horizontal(id="library-hub-actions", classes="ds-toolbar"):
-            yield self._action_button(
+        # The guided steps already offer import. Keep the retained controls
+        # for lifecycle transitions, but avoid extra Tab stops while the rail
+        # provides New note and Explore all tools.
+        actions = Horizontal(id="library-hub-actions", classes="ds-toolbar")
+        actions.display = not get_started or self.state.show_explore
+        with actions:
+            import_button = self._action_button(
                 "Import…",
                 "Add files, links, and transcripts to your Library.",
                 LIBRARY_ROW_INGEST_MEDIA,
                 "ingest-media",
                 "library-hub-action-import",
             )
+            import_button.display = not get_started
+            yield import_button
             yield self._action_button(
                 "New note",
                 "Create a new note.",
@@ -362,7 +372,7 @@ class LibraryLandingCanvas(_RetainedSyncCallback, Vertical):
             if not get_started:
                 yield self._action_button(
                     "Search",
-                    "Search everything in the Library.",
+                    "Search notes, media, conversations and prompts.",
                     LIBRARY_ROW_BROWSE_SEARCH,
                     "search",
                     "library-hub-action-search",
@@ -371,6 +381,15 @@ class LibraryLandingCanvas(_RetainedSyncCallback, Vertical):
                 yield Button("Explore all tools", id="library-hub-explore-all")
         if self.state.show_retry:
             yield Button("Retry source check", id="library-hub-retry-evidence")
+        if not get_started:
+            with Collapsible(title="Find, continue or add", id="library-start"):
+                yield Static(
+                    "Find words in notes, media, conversations and prompts. "
+                    "Browse Artifacts for reports, chatbooks and dreams.",
+                    classes="h-auto",
+                )
+                for action in _START_ACTIONS:
+                    yield self._action_button(*action)
 
     #: task-32072: "1 Add · 2 Find · 3 Use" named three steps and gave a
     #: control for only the first, so a first-timer had no path from "I
@@ -379,7 +398,7 @@ class LibraryLandingCanvas(_RetainedSyncCallback, Vertical):
     #: to do first -- the same line, never colour alone.
     _GET_STARTED_STEPS = (
         ("import", "Import a file", "Add files, links, and transcripts."),
-        ("find", "Find it", "Search everything you have added."),
+        ("find", "Find it", "Search notes, media, conversations and prompts."),
         ("use", "Use it in Console", "Send a search result to Console as evidence."),
     )
 
@@ -395,7 +414,7 @@ class LibraryLandingCanvas(_RetainedSyncCallback, Vertical):
 
     def _compose_get_started_steps(self) -> ComposeResult:
         """Compose the three sequenced Get started controls and one reason."""
-        strip = Horizontal(id="library-hub-steps", classes="ds-toolbar")
+        strip = Vertical(id="library-hub-steps", classes="ds-toolbar")
         strip.add_class("h-auto")
         blocks: list[str] = []
         with strip:
@@ -515,6 +534,52 @@ class LibraryLandingCanvas(_RetainedSyncCallback, Vertical):
             self.call_later(self._replace_recent_rows, serial)
             return
         self._complete_targeted_sync()
+
+
+_START_ACTIONS = (
+    (
+        "Find words",
+        "Choose sources or ask a question.",
+        LIBRARY_ROW_BROWSE_SEARCH,
+        "search",
+        "library-start-find",
+    ),
+    (
+        "Read documents & media",
+        "Browse imported files and reading progress.",
+        LIBRARY_ROW_BROWSE_MEDIA,
+        "media",
+        "library-start-read",
+    ),
+    (
+        "Resume a conversation",
+        "Choose a conversation before opening Console.",
+        LIBRARY_ROW_BROWSE_CONVERSATIONS,
+        "conversations",
+        "library-start-resume",
+    ),
+    (
+        "Save a link in Collections",
+        "Choose Quick Capture to save a URL.",
+        LIBRARY_ROW_BROWSE_COLLECTIONS,
+        "collections",
+        "library-start-link",
+    ),
+    (
+        "Import files or page text",
+        "Import into Media or check recent imports.",
+        LIBRARY_ROW_INGEST_MEDIA,
+        "ingest-media",
+        "library-start-import",
+    ),
+    (
+        "Write a note",
+        "Create a Library note.",
+        LIBRARY_ROW_CREATE_NOTE,
+        LIBRARY_CANVAS_KIND_NOTES_CREATE,
+        "library-start-note",
+    ),
+)
 
 
 class LibraryStudyHandoffCanvas(_RetainedSyncCallback, Vertical):

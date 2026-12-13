@@ -1760,7 +1760,7 @@ class LibraryPromptsListCanvas(PostRecomposeCallback, Vertical):
                 with advanced_extras:
                     if self.membership_state is not None:
                         yield Static(
-                            "Collections",
+                            "Prompt collections",
                             classes="library-prompt-field-label",
                             markup=False,
                         )
@@ -1901,7 +1901,7 @@ class LibraryPromptsListCanvas(PostRecomposeCallback, Vertical):
                             "library-canvas-action",
                         ),
                         (
-                            "Collections",
+                            "Prompt collections",
                             "library-prompt-more-collections",
                             "library-canvas-action",
                         ),

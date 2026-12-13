@@ -85,22 +85,11 @@ def _ready_library_rag_provider(monkeypatch):
     )
 
 
-async def _wait_for_library_shell_ready(screen, pilot, *, timeout: float = 2.0) -> None:
-    """Wait for the Library rail shell (not the retired 3-pane workbench).
+async def _wait_for_library_shell_ready(screen, pilot, *, timeout: float = 15.0) -> None:
+    """Use the production shell suite's bounded, condition-first readiness check."""
+    from Tests.UI.test_library_shell import _wait_for_library_shell
 
-    Mirrors ``Tests/UI/test_library_shell.py::_wait_for_library_shell`` for
-    suites that use the generic ``DestinationHarness``.
-    """
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        if getattr(screen, "_library_loaded", False) and screen.query("#library-rail"):
-            await pilot.pause()
-            await pilot.pause()
-            return
-        await pilot.pause(0.01)
-    raise AssertionError(
-        f"Library shell never loaded. Visible text: {_visible_text(screen)}"
-    )
+    await _wait_for_library_shell(screen, pilot, timeout=timeout, attempts=0)
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -1539,6 +1528,7 @@ async def test_library_search_rag_mode_mounts_native_panel_without_leaving_libra
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile
 async def test_library_search_rag_panel_exposes_blocked_recovery_for_empty_query() -> (
     None
 ):
@@ -1558,7 +1548,7 @@ async def test_library_search_rag_panel_exposes_blocked_recovery_for_empty_query
         visible_text = _visible_text(screen)
 
         assert query_input.value == ""
-        assert str(run_button.label) == "Run"
+        assert str(run_button.label) == "Search words"
         assert run_button.disabled is True
         assert "Enter a question or search query" in str(run_button.tooltip)
         assert not screen.query(".library-rag-result-action")
@@ -1573,7 +1563,7 @@ async def test_library_search_rag_panel_exposes_blocked_recovery_for_empty_query
         assert (
             "Blocked | Enter a question before running retrieval." not in visible_text
         )
-        assert "Scope: all local sources" in visible_text
+        assert "Scope: all available search types" in visible_text
         # A4: the retired-workbench shortcuts line is gone; Enter-to-run
         # keeps working (covered by the keyboard-enter pilot below).
         assert not screen.query("#library-rag-query-shortcuts")
@@ -1581,6 +1571,7 @@ async def test_library_search_rag_panel_exposes_blocked_recovery_for_empty_query
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile
 async def test_library_search_rag_task_loop_orders_query_before_scope_and_results() -> (
     None
 ):
@@ -1603,7 +1594,7 @@ async def test_library_search_rag_task_loop_orders_query_before_scope_and_result
         assert child_ids.index("library-rag-source-scope") < child_ids.index(
             "library-rag-results"
         )
-        assert "Scope: all local sources" in _visible_text(screen)
+        assert "Scope: all available search types" in _visible_text(screen)
 
 
 @pytest.mark.asyncio
@@ -2099,6 +2090,7 @@ async def test_library_search_rag_keyword_mode_never_renders_coverage_note() -> 
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile
 async def test_library_search_rag_selected_result_launches_console_live_work() -> None:
     app = _build_test_app()
     _seed_library_sources(app)
@@ -2160,7 +2152,7 @@ async def test_library_search_rag_selected_result_launches_console_live_work() -
     assert launch_kwargs["source"] == "Library Search/RAG"
     assert launch_kwargs["title"] == "Incident Review"
     assert launch_kwargs["status"] == "staged"
-    assert launch_kwargs["recovery"] == "Review citations before sending."
+    assert launch_kwargs["recovery"] == "Evidence staged. Review the chat and citations before sending."
     assert launch_kwargs["action_label"] == "Review evidence in Console"
     payload = launch_kwargs["payload"]
     assert payload["target_id"] == "local:library-rag:note-42:chunk-7"
@@ -2707,6 +2699,7 @@ async def test_library_search_rag_u_on_focused_card_selects_then_stages() -> Non
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile
 async def test_library_search_rag_server_result_launches_server_console_live_work() -> (
     None
 ):
@@ -2755,7 +2748,7 @@ async def test_library_search_rag_server_result_launches_server_console_live_wor
     assert launch_kwargs["source"] == "Library Search/RAG"
     assert launch_kwargs["title"] == "Server Incident Review"
     assert launch_kwargs["status"] == "staged"
-    assert launch_kwargs["recovery"] == "Review citations before sending."
+    assert launch_kwargs["recovery"] == "Evidence staged. Review the chat and citations before sending."
     assert launch_kwargs["action_label"] == "Review evidence in Console"
     payload = launch_kwargs["payload"]
     assert payload["target_id"] == "server:library-rag:server-note-42:chunk-9"

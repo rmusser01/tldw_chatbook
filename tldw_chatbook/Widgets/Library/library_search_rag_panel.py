@@ -54,6 +54,10 @@ from tldw_chatbook.Widgets.Library.library_canvas_sync import (
 )
 
 
+# The short viewport cannot fit two query controls and the first hit.
+_SHORT_SEARCH_HEIGHT = 24
+
+
 class LibrarySearchRagPanel(PostRecomposeCallback, VerticalScroll):
     """Display the source scope, query controls, and evidence results."""
 
@@ -89,14 +93,65 @@ class LibrarySearchRagPanel(PostRecomposeCallback, VerticalScroll):
         """Keep the current keyboard control visible after text reflows."""
         self.call_after_refresh(self._reveal_focused_control)
 
+    def _after_recompose(self) -> None:
+        """Reconcile fresh query widgets after mode and source changes."""
+        self.call_after_refresh(self._sync_query_editor)
+
     def _reveal_focused_control(self) -> None:
         """Reveal live panel focus without restoring an older focus choice."""
         if not self.is_attached:
             return
         focused = self.screen.focused
+        self._sync_query_editor()
         if focused is not None and self in focused.ancestors:
             self.scroll_to(y=self.scroll_y, animate=False, immediate=True)
             focused.scroll_visible(animate=False, immediate=True)
+        elif getattr(focused, "id", None) == "library-search-input":
+            # The rail retains keyboard focus across resize. Re-anchor the
+            # evidence after reflow instead of retaining the old row offset.
+            if self.query("#library-rag-results-count-line") or self.query(
+                "#library-rag-empty-state, #library-rag-service-error"
+            ):
+                self.scroll_to_widget(
+                    self.query_one("#library-rag-results-heading"),
+                    animate=False,
+                    immediate=True,
+                    top=True,
+                )
+
+    def _sync_query_editor(self) -> None:
+        """Keep a single word-search editor when the short rail is usable.
+
+        The rail submits only keyword searches. Never take away the answer
+        editor or hide the field someone is editing during a resize.
+        """
+        if not self.is_attached:
+            return
+        for editor in self.query("#library-rag-query-input"):
+            compact = (
+                self.screen.size.height <= _SHORT_SEARCH_HEIGHT
+                and self.state.query_state.mode == "search"
+                and not editor.has_focus
+            )
+            editor.display = not compact or not any(
+                field in self.screen.focus_chain
+                for field in self.screen.query("#library-search-input")
+            )
+
+    @on(Button.Pressed, "#library-rag-jump")
+    def _jump_to_evidence(self, event: Button.Pressed) -> None:
+        """Move to the first live card only on explicit request."""
+        event.stop()
+        for card in self.query(".library-rag-result-card"):
+            card.focus()
+            break
+
+    def sync_evidence_jump(self, state: LibraryRagPanelState) -> None:
+        """Keep the count and first match reachable next to the query."""
+        jump = self.query_one("#library-rag-jump", Button)
+        jump.display = bool(state.results)
+        if state.results:
+            jump.label = _jump_label(state)
 
     def on_show(self) -> None:
         """Fetch the legacy-chunk report once the canvas is actually visible.
@@ -260,6 +315,7 @@ class LibrarySearchRagPanel(PostRecomposeCallback, VerticalScroll):
         )
 
     def on_mount(self) -> None:
+        self.call_after_refresh(self._sync_query_editor)
         run = get_library_rechunk_run(self.app)
         run.changed.subscribe(self, self._sync_rechunk_feedback, immediate=True)
         self._sync_rechunk_feedback(run)
@@ -327,6 +383,16 @@ class LibrarySearchRagPanel(PostRecomposeCallback, VerticalScroll):
             )
             for child in library_rag_query_status_children(self.state):
                 yield child
+            if self.state.query_state.mode == "rag":
+                yield Static(
+                    _answer_scope_notice(),
+                    id="library-rag-answer-scope",
+                    classes="h-auto",
+                    markup=False,
+                )
+            jump = Button(_jump_label(self.state), id="library-rag-jump", compact=True)
+            jump.display = bool(self.state.results)
+            yield jump
             yield Button(
                 self.state.query_state.run_action.label,
                 id=self.state.query_state.run_action.widget_id,
@@ -346,6 +412,10 @@ class LibrarySearchRagPanel(PostRecomposeCallback, VerticalScroll):
             yield Static(
                 _scope_summary(self.state),
                 id="library-rag-scope-summary",
+            )
+            yield Static(
+                "For saved pages, skills or outputs, browse Collections, Skills or Artifacts.",
+                classes="library-rag-quiet-line",
             )
             for toggle in library_rag_scope_toggle_children(self.state):
                 yield toggle
@@ -391,6 +461,37 @@ class LibrarySearchRagPanel(PostRecomposeCallback, VerticalScroll):
         ):
             for child in library_rag_history_children(self.state):
                 yield child
+
+
+def _answer_scope_notice() -> str:
+    """Explain the configured route without starting retrieval or a provider."""
+    try:
+        from ...RAG_Search.simplified.active_config import (
+            resolve_active_rag_search_mode,
+        )
+
+        mode = resolve_active_rag_search_mode()
+    except Exception as error:
+        logger.debug("Library retrieval profile unavailable ({})", type(error).__name__)
+        mode = None
+    method = {
+        "plain": "keyword",
+        "semantic": "semantic",
+        "hybrid": "hybrid",
+    }.get(mode, "unknown")
+    return (
+        f"Retrieval profile · {method}. "
+        "Generating an answer sends your question and retrieved evidence to the provider."
+    )
+
+
+def _jump_label(state: LibraryRagPanelState) -> str:
+    if not state.results:
+        return "Show evidence"
+    count = len(state.results)
+    noun = "match" if count == 1 else "matches"
+    title = " ".join(state.results[0].title.split())
+    return f"{count} {noun} · Go to {escape_markup(title)}"
 
 
 def _scope_summary(state: LibraryRagPanelState) -> str:

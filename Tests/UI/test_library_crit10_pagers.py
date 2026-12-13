@@ -138,7 +138,7 @@ async def test_collections_canvas_is_named_collections_not_quick_capture():
     async with app.run_test(size=(235, 52)) as pilot:
         await pilot.pause()
         heading = app.query_one("#library-collections-header", Static)
-        assert str(heading.renderable) == "Collections"
+        assert str(heading.renderable) == "Collections · saved pages"
         titled = [
             widget
             for widget in app.query(Static)
@@ -148,6 +148,24 @@ async def test_collections_canvas_is_named_collections_not_quick_capture():
         assert "Quick Capture" in str(
             app.query_one("#library-collections-quick-capture", Button).label
         )
+
+
+@pytest.mark.asyncio
+async def test_unknown_capture_capability_explains_disabled_action_without_inviting_it():
+    request = CapturePageRequest(AUTHORITY)
+    state = CollectionsCaptureControllerState(
+        authority_key=AUTHORITY,
+        requested_scope=request,
+        applied_scope=request,
+        page=CapturePage(request, (), 0),
+    )
+    app = _ItemsApp(CollectionsCaptureReaderPresentation(state=state, capabilities=None))
+    async with app.run_test(size=(80, 24)):
+        assert app.query_one("#library-collections-quick-capture", Button).disabled
+        reason = app.query_one("#library-collections-capture-reason", Static)
+        assert "Availability has not been checked" in str(reason.renderable)
+        empty = app.query_one("#library-collections-items-empty", Static)
+        assert str(empty.renderable) == "No saved captures yet."
 
 
 @pytest.mark.asyncio

@@ -85,8 +85,8 @@ _ROUTE_ENTRY_SELECTORS = {
     LIBRARY_ROW_ARTIFACTS_CHATBOOKS: "#library-artifacts-list",
     LIBRARY_ROW_ARTIFACTS_REPORTS: "#library-artifacts-list",
     LIBRARY_ROW_ARTIFACTS_DREAMS: "#library-artifacts-list",
-    # The hub: where Esc from Ingest lands (``_focus_library_hub_entry``).
-    "": "#library-hub-action-import",
+    # Bare arrivals start in Browse. Escape from Ingest has its own target.
+    "": "#library-row-browse-media",
 }
 
 if TYPE_CHECKING:
@@ -296,6 +296,20 @@ class LibraryNavigationController:
             found = screen.query(collections._library_collections_empty_entry_target())
             target = found.first() if found else None
         else:
+            if selector is None and not row:
+                # Only the visible rail owns a bare arrival. A compact rail
+                # replaces Browse with Import. A collapsed rail has one handle.
+                for candidate in (
+                    "#library-rail-open",
+                    _ROUTE_ENTRY_SELECTORS[""],
+                    "#library-row-ingest-import-media",
+                    "#library-hub-step-import",
+                    "#library-hub-action-import",
+                ):
+                    matches = screen.query(candidate)
+                    if matches and matches.first() in screen.focus_chain:
+                        selector = candidate
+                        break
             selector = selector or _ROUTE_ENTRY_SELECTORS.get(row)
             found = screen.query(selector) if selector else ()
             target = found.first() if found else None

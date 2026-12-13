@@ -313,7 +313,11 @@ def collect_ingest_option_errors(
 # real pre-flight summary.
 INGEST_INTRO_WHAT_COPY = "Import a file, a whole folder, or a URL. Supported: {types}."
 INGEST_INTRO_NEXT_COPY = (
-    "Imported items are searchable in your Library and can be used as context in chat."
+    "Imports go to Media. For a bookmark, use Quick Capture in Collections. "
+    "Check analysis and semantic search separately."
+)
+INGEST_STORAGE_RECEIPT = (
+    "Saved in Media · check analysis and semantic search readiness separately."
 )
 
 # Re-exported from library_ingest_jobs.py (the lowest-level pure module in

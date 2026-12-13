@@ -32,11 +32,14 @@ Top to bottom on the main canvas:
   spacing; it used to read "Library Search/RAG").
 - **Query row** — the **"mode: ✓ Search ⇄ RAG Answer"** toggle (both modes
   are on the label with ✓ on the active one; one click flips to the other),
-  the query box ("Ask or search Library sources"), and **Run** (reads
+  the query box ("Ask or search Library sources"), and **Search words** or **Ask with sources** (reads
   "Searching…" while a search is in flight). A one-line status sits
-  underneath.
+  underneath. In a short terminal, use the rail to enter words. Collapsing
+  the rail restores the panel editor with the same draft. Answer mode
+  keeps its own editor and names the configured retrieval method. Changing
+  mode alone does not generate an answer.
 - **"Sources"** — the scope block: a "Scope: …" summary line (reads "Scope:
-  all local sources" when every available source is selected, otherwise the
+  all available search types" when every available source is selected, otherwise the
   selected sources followed by what's off, e.g. "Scope: Notes, Conversations
   (Media, Prompts off)") and one toggle per source type — ☐/☑ **Notes**,
   **Media**, **Conversations**, **Prompts**, each with its count, e.g.
@@ -65,7 +68,7 @@ Top to bottom on the main canvas:
 
 ### Running a query
 
-Type into "Ask or search Library sources" and press Enter or **Run**. The
+Type into "Ask or search Library sources" and press Enter or the button for the active mode. The
 gates are gentle: with no query the status line reads "Enter a question or
 search query."; with every source toggled off it reads "Select at least one
 source." Those are quiet nudges, not errors. Real failures are louder — a
@@ -79,7 +82,7 @@ other mode and resets the current results. Its tooltip names which mode a
 press switches *to* and, for RAG Answer, that it's the paid one: "Next:
 RAG Answer — calls a paid provider." / "Next: Search — stays local." Once you're in RAG Answer
 mode with a provider configured, the query row's status line (silent in
-Search mode) names what Run will bill before you press it: "To openai ·
+Search mode) names the answer provider before you press it: "To openai ·
 gpt-4.1-mini: question + evidence" — the provider and the model from your
 saved defaults (Settings ▸ Providers & Models, the same `[chat_defaults]`
 pair First Run wrote; a model saved under the provider's own section is
@@ -216,8 +219,8 @@ real counts arrive — the toggle strip and the run gate read the same
 either way.
 
 Scope changes do not restart an in-flight search or regenerate its answer;
-the answer remains based on the evidence retrieved for that run. Press Run
-to retrieve and answer with the new scope. With every source off, Run stays
+the answer remains based on the evidence retrieved for that run. Press **Ask with sources**
+to retrieve and answer with the new scope. With every source off, the action stays
 disabled until you select a source again.
 
 ### Older-engine chunks: the report line and Re-chunk
@@ -309,7 +312,7 @@ Four outcomes:
   question, the same sentence is what the model itself is asked to say
   back.
 - **A failed call** — "Answer failed: \<reason>" plus "Run the query
-  again to retry."; there's no separate retry button, since **Run**
+  again to retry."; there's no separate retry button, since **Ask with sources**
   already re-triggers both retrieval and the answer step.
 
 **What it cost.** Every outcome above gets a quiet footer line naming what
@@ -334,7 +337,7 @@ from "your notes were never searched."
 **Needs its own provider.** Separately from the embeddings support
 retrieval itself needs, RAG Answer mode needs an LLM provider *with a
 working credential* configured — an endpoint name alone is no longer
-enough to unblock Run. If no provider is selected, or the selected provider
+enough to enable the action. If no provider is selected, or the selected provider
 has no usable credential, the panel says **"No analysis provider is configured ·
 Set one in Settings ▸ Providers & Models."** and offers **"Open Settings ▸
 Providers"**. Tab to the button and press Enter to open that Settings category.
@@ -342,7 +345,7 @@ The credential-specific environment/config remedy remains in the log.
 
 Return to Library with **Ctrl+3**, which opens the Library landing, and reopen
 **Search / RAG**. Your query, mode and source choices are retained; both
-query fields show the same draft. Run and the recovery action refresh to reflect
+query fields show the same draft. The query and recovery actions refresh to reflect
 current provider readiness, without repeating a search or generating an answer.
 
 An empty Library instead offers **"Open Import media"**. It opens the existing

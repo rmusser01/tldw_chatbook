@@ -1,8 +1,8 @@
 ---
 id: TASK-41716
 title: "A Library landing return leaves keyboard focus on the nav bar's Home button"
-status: To Do
-assignee: []
+status: In Progress
+assignee: [codex]
 created_date: 2026-11-18 06:57
 updated_date: 2026-11-19 19:58
 labels:
@@ -30,5 +30,21 @@ Owner decision, 2026-11-19: "Content (rail list)". A cold landing (booting strai
 - [ ] #1 A fresh landing (boot to Library, or arrival from another screen) and a reused bare return focus the rail's first Browse row (Media); on the Get started compact rail of a new profile they focus Import…, as F6 does today; with the rail collapsed for the session, they focus the collapsed rail's **Nav** handle
 - [ ] #2 A pilot test pins the focused widget id on each landing path in AC#1 (boot, arrival from another screen, reused return, Get started, collapsed rail), each red before the fix
 - [ ] #3 A landing that already sets its own focus, such as a deep link into a destination or a click on a rail row, keeps it
-- [ ] #4 Docs/User_Guide/library.md describes the landing
+- [x] #4 Docs/User_Guide/library.md describes the landing
 <!-- AC:END -->
+
+## Implementation Plan
+
+ADR required: no
+ADR path: N/A
+Reason: Follow the existing landing focus decision, ADR-212 and the existing navigation admission path.
+
+1. Correct the landing-only resume fallback for a new, expanded or collapsed rail.
+2. Keep explicit entry focus, navigation targets and deep links authoritative.
+3. Check a mounted landing and verify the resulting Tab and activation behavior.
+
+## Implementation Notes
+
+The Library navigation controller now prefers Media on expanded bare arrivals, Import for Starter and the Nav handle when collapsed. The screen preserves deliberate in-content focus. The production CSS cold-entry check, F1 blank and focused returns, Starter geometry and every route selector passed. Full application boot, destination switching and collapsed re-entry still need explicit coverage.
+
+See Docs/QA/library-ux-agent-validation-2026-12-11.md for limitations and outstanding validation.

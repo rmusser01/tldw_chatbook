@@ -3989,7 +3989,7 @@ async def test_page_failure_that_retains_rows_keeps_the_select_invitation():
     async with host.run_test(size=(235, 52)) as pilot:
         screen = await _open_media_list(host, pilot)
         empty = screen.query_one("#library-media-reader-empty", Static)
-        assert str(empty.content) == "Select a media item to read it here."
+        assert str(empty.content) == "Press Enter on a media row to read it here."
 
         await _force_media_page_failure(
             host, screen, pilot, sqlite3.OperationalError("database is locked")
@@ -3999,8 +3999,8 @@ async def test_page_failure_that_retains_rows_keeps_the_select_invitation():
         assert len(rows) == 2
         assert not any(row.disabled for row in rows)
         empty = screen.query_one("#library-media-reader-empty", Static)
-        assert str(empty.content) == "Select a media item to read it here."
-        assert "Select a media item to read it here." in _painted(host, empty.region)
+        assert str(empty.content) == "Press Enter on a media row to read it here."
+        assert "Press Enter on a media row to read it here." in _painted(host, empty.region)
 
 
 def _h1_markdown_host() -> LibraryProductionCSSHarness:

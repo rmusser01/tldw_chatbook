@@ -119,7 +119,7 @@ async def test_media_shell_mounts_library_items_reader_and_its_two_grips():
             MEDIA_GRIP_WIDTH,
         ]
         assert shell.content_region.contains_region(reader.region)
-        assert "Select a media item to read it here." in _painted_text_in_region(
+        assert "Press Enter on a media row to read it here." in _painted_text_in_region(
             pilot.app, reader.region
         )
         assert screen.query_one("#library-rail-collapse", Button).display is False

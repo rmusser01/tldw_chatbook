@@ -503,6 +503,7 @@ from ..Library_Modules.library_conversations_controller import (
     LibraryConversationsController,
 )
 from ..Library_Modules.library_conversations_state import LibraryConversationsState
+from ..Library_Modules.library_evidence_return import EvidenceReturn, return_button
 from ..Library_Modules.library_export_controller import LibraryExportController
 from ..Library_Modules.library_export_state import LibraryExportState
 from ..Library_Modules.library_ingest_state import LibraryIngestState
@@ -1358,7 +1359,7 @@ class LibraryScreen(BaseAppScreen):
     #: context-covered reserved key renders verbatim in the screen entry
     #: and drops from the global cluster (the task-2860 rule).
     LIBRARY_SHORTCUTS = (
-        ("u", "use Library context in Console"),
+        ("u", "stage evidence in Console"),
         ("enter", "select evidence"),
         ("o", "open evidence"),
         ("/", "focus search"),
@@ -1525,6 +1526,7 @@ class LibraryScreen(BaseAppScreen):
                 "library-hub-recent-notes",
                 "library-hub-recent-media",
                 "library-hub-recent-conversations",
+                "library-hub-step-import",
                 "library-hub-action-import",
                 "library-ingest-path",
             ),
@@ -2561,6 +2563,7 @@ class LibraryScreen(BaseAppScreen):
             LibraryLandingAttentionAction | None
         ) = None
         self._library_navigation_context_generation: int = 0
+        self._evidence_return: EvidenceReturn | None = None
         from ..Library_Modules import library_unavailable_navigation
 
         self._unavailable_navigation = library_unavailable_navigation
@@ -2814,7 +2817,7 @@ class LibraryScreen(BaseAppScreen):
                 lambda: self._invalidate_library_workspace_depth_state()
             ),
             open_library_item_by_id=(
-                lambda *a, **k: self._open_library_item_by_id(*a, **k)
+                lambda *a, **k: self._open_evidence_source(*a, **k)
             ),
             safe_text=lambda *a, **k: self._safe_text(*a, **k),
             select_library_rail_row=(
@@ -4574,7 +4577,9 @@ class LibraryScreen(BaseAppScreen):
         if not widget_id:
             return ""
         if widget_id in ("library-rag-query-input", "library-rag-run-query"):
-            return "run search"
+            return "ask with sources" if self._rag_search_state.mode == "rag" else "run search"
+        if widget_id == "library-rag-jump":
+            return "focus evidence"
         if widget_id == "library-rag-mode-toggle":
             return "switch mode"
         if widget_id.startswith("library-rag-scope-toggle-"):
@@ -4864,10 +4869,18 @@ class LibraryScreen(BaseAppScreen):
         # two places the live walk actually pressed it.
         enter_label = self._library_focus_enter_label()
         if self._library_selected_row_id == LIBRARY_ROW_BROWSE_SEARCH:
+            on_card = self._focused_library_rag_result_card_index() is not None
+            can_stage = on_card or (
+                bool(self._rag_search_state.results)
+                and not isinstance(self.focused, Input)
+                and self._library_rag_panel_state().use_in_console_action.enabled
+            )
             shortcuts = tuple(
                 ("enter", enter_label) if pair[0] == "enter" else pair
                 for pair in shortcuts
-                if pair[0] != "enter" or enter_label
+                if (pair[0] != "enter" or enter_label)
+                and (pair[0] != "o" or on_card)
+                and (pair[0] != "u" or can_stage)
             )
         elif enter_label and not any(pair[0] == "enter" for pair in shortcuts):
             # task-32546 AC#1: the same honest-footer rule on a surface whose
@@ -9310,6 +9323,7 @@ class LibraryScreen(BaseAppScreen):
         along the MRO separately for this event (the on_mount contract).
         """
         self._library_screen_suspended = True
+        self._set_evidence_return(None)
         self._artifacts_navigation.invalidate()
         self._artifacts_share_controller.suspend()
         if self._artifacts_controller is not None:
@@ -9398,7 +9412,9 @@ class LibraryScreen(BaseAppScreen):
         # Review r11s: Textual's resume auto-focus (run next, same dispatch)
         # sends a Library with nothing focused to the nav bar, where Enter leaves.
         self.AUTO_FOCUS = "" if self.focused is None else None
-        if self.focused is None:
+        if self.focused is None or (
+            not self._library_selected_row_id and self.focused.id == "nav-home"
+        ):
             self._navigation_controller.land_entry_focus_after_resume()
 
     def _stop_library_media_selection_debounce(self) -> None:
@@ -15313,6 +15329,7 @@ class LibraryScreen(BaseAppScreen):
         preferences = self._library_rail_preferences()
 
         yield from self._unavailable_navigation.compose_character_return(self)
+        yield return_button(self._evidence_return is not None)
         yield Static(
             self._library_header_line(shell.header_line),
             id="library-header-line",
@@ -16079,6 +16096,10 @@ class LibraryScreen(BaseAppScreen):
             if authority is None or state.authority_key != authority.key:
                 return None
             return state.exact_total
+        # While visiting Collections, its page is authoritative. A prefetched
+        # zero must not contradict an unavailable or still-loading Items pane.
+        if self._library_selected_row_id == LIBRARY_ROW_BROWSE_COLLECTIONS:
+            return None
         # "all" is ``LibraryCollectionsState.active_scope``'s unfiltered
         # default -- the only scope the unfiltered prefetch answers for.
         if self._collections_state.active_scope != "all":
@@ -20810,6 +20831,7 @@ class LibraryScreen(BaseAppScreen):
 
     def _acknowledge_library_destination_change(self) -> None:
         """Resync the lifecycle carrier after an explicit route is admitted."""
+        self._set_evidence_return(None)
         if self.is_mounted:
             self._sync_library_lifecycle_status()
 
@@ -21709,7 +21731,9 @@ class LibraryScreen(BaseAppScreen):
     def _rail_switch_keeps_media_reader(self) -> bool:
         return self._media_controller._rail_switch_keeps_media_reader()
 
-    async def _select_library_rail_row(self, row_id: str) -> None:
+    async def _select_library_rail_row(
+        self, row_id: str, *, origin: EvidenceReturn | None = None
+    ) -> None:
         """Apply a rail-row selection and recompose the canvas from it.
 
         Shared by the rail-row press handler and in-canvas mode shortcuts so
@@ -21734,7 +21758,9 @@ class LibraryScreen(BaseAppScreen):
         if release_source is False:
             return
         try:
-            await self._select_library_rail_row_after_source_admission(row_id)
+            await self._select_library_rail_row_after_source_admission(
+                row_id, origin=origin
+            )
         finally:
             if callable(release_source):
                 release_source()
@@ -21742,6 +21768,8 @@ class LibraryScreen(BaseAppScreen):
     async def _select_library_rail_row_after_source_admission(
         self,
         row_id: str,
+        *,
+        origin: EvidenceReturn | None = None,
     ) -> None:
         """Recompose a rail destination while source admission is held."""
         if self._prompts_state.mutation_in_flight:
@@ -21858,6 +21886,19 @@ class LibraryScreen(BaseAppScreen):
         if media_form_dirty and row_id != LIBRARY_ROW_BROWSE_MEDIA:
             self._notify_media_editor_dirty_veto()
             return
+        if origin is not None:
+            # A file/note flush can yield to another route or owner. Recheck
+            # after these awaits, before exposing the old search.
+            authority = await self._resolve_library_onboarding_admission_key()
+            if origin is not self._evidence_return:
+                return
+            if (
+                authority != origin.authority
+                or origin.generation != self._library_navigation_context_generation
+            ):
+                self._set_evidence_return(None)
+                self.notify("Library changed. Start a new search.", severity="warning")
+                return
         self._artifacts_share_controller.invalidate_pending_presentation()
         if row_id != "artifacts-chatbooks":
             self._artifacts_navigation.invalidate()
@@ -24764,7 +24805,9 @@ class LibraryScreen(BaseAppScreen):
         would swallow them as literal text.
         """
         try:
-            self.query_one("#library-hub-action-import", Button).focus()
+            self.query_one(
+                "#library-hub-step-import, #library-hub-action-import", Button
+            ).focus()
         except (NoMatches, QueryError):
             pass
 
@@ -32294,6 +32337,65 @@ class LibraryScreen(BaseAppScreen):
 
     async def action_library_rag_result_card_open(self) -> None:
         return await self._rag_search_controller.action_library_rag_result_card_open()
+
+    def _set_evidence_return(self, origin: EvidenceReturn | None) -> None:
+        if origin is self._evidence_return:
+            return
+        self._evidence_return = origin
+        if self.is_mounted:
+            for button in self.query("#library-return-results"):
+                button.display = origin is not None
+
+    @on(Button.Pressed, "#library-return-results")
+    async def return_to_evidence(self, event: Button.Pressed) -> None:
+        """Route through normal save guards and never re-run the search."""
+        event.stop()
+        origin = self._evidence_return
+        if origin is None or not event.button.is_attached:
+            return
+        await self._select_library_rail_row(LIBRARY_ROW_BROWSE_SEARCH, origin=origin)
+        if self._library_selected_row_id == LIBRARY_ROW_BROWSE_SEARCH:
+            self.call_after_refresh(origin.restore, self)
+
+    async def _open_evidence_source(
+        self,
+        source_type: str,
+        record_id: str,
+        *,
+        display_name: str,
+        evidence_index: int,
+        evidence_id: str,
+    ) -> None:
+        """Keep a single origin on an admitted Search → source transition."""
+        if self._library_selected_row_id != LIBRARY_ROW_BROWSE_SEARCH:
+            return
+        generation = self._library_navigation_context_generation
+        authority = await self._resolve_library_onboarding_admission_key()
+        panels = self.query("#library-search-rag-panel")
+        if not panels or generation != self._library_navigation_context_generation:
+            return
+        source_scroll = panels.first().scroll_offset.y
+        await self._open_library_item_by_id(
+            source_type, record_id, display_name=display_name
+        )
+        # Conversations use rail admission. Other evidence opens go
+        # directly to detail and keep the current navigation generation.
+        generation += int(source_type == "conversations")
+        if (
+            self._library_navigation_context_generation == generation
+            and self._library_selected_row_id != LIBRARY_ROW_BROWSE_SEARCH
+            and not self._library_screen_suspended
+            and (authority[2] != "server" or authority[4] is not None)
+        ):
+            self._set_evidence_return(
+                EvidenceReturn(
+                    authority,
+                    evidence_id,
+                    evidence_index,
+                    source_scroll,
+                    generation,
+                )
+            )
 
     async def _open_library_item_by_id(
         self,

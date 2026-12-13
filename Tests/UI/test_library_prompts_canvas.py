@@ -852,7 +852,7 @@ async def test_prompt_more_actions_is_inline_and_escape_restores_opener_focus():
             "Export…",
             "Copy Markdown",
             "Duplicate",
-            "Collections",
+            "Prompt collections",
             "History",
             "Delete",
         }
