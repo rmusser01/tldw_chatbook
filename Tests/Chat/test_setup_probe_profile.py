@@ -143,10 +143,23 @@ def test_a_probe_parameter_is_one_the_probe_set_differently() -> None:
     own = ConsoleSessionSettings(provider="openai", model="gpt-5-mini")
 
     changed = plan.changed_parameters(own)
-    assert {"max_tokens", "max_completion_tokens", "reasoning_effort"} <= changed
-    # The session already sends the same effort and cap: a 400 naming them
-    # would fail a normal send too, so they are not probe-only.
-    same = replace(own, max_tokens=1280, reasoning_effort="low")
+    assert {"reasoning_effort", "reasoning", "effort"} <= changed
+    # Coordinator ruling 2026-12-13, pending owner confirmation (code
+    # review, Minor 3): every ordinary send carries a reply cap, so a 400
+    # naming the cap is never probe-only, whatever value the probe sent.
+    assert not changed & {
+        "max_tokens",
+        "max_completion_tokens",
+        "max_output_tokens",
+        "maxoutputtokens",
+        "num_predict",
+        "n_predict",
+    }
+    assert probe_reply_plan("openai", "gpt-4.1-mini").changed_parameters(
+        replace(own, model="gpt-4.1-mini", max_tokens=4096)
+    ) == frozenset()
+    # The session already sends the same effort: not probe-only either.
+    same = replace(own, reasoning_effort="low")
     assert plan.changed_parameters(same) == frozenset()
 
 

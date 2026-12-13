@@ -48,7 +48,8 @@ _LLAMA_CPP_FAMILY = frozenset(
 #: Effort values from least to most reasoning (the values Console validates).
 _EFFORT_ORDER = ("none", "minimal", "low", "medium", "high", "xhigh")
 
-#: Wire names a provider may use, in a 400, for each field the probe sets.
+#: Wire names a provider may use, in a 400, for each field the probe sets
+#: (``max_tokens`` is listed for diagnostics; it is never probe-only).
 _WIRE_NAMES: Mapping[str, tuple[str, ...]] = MappingProxyType(
     {
         "max_tokens": (
@@ -90,7 +91,13 @@ class ProbeReplyPlan:
     thinks_anyway: bool = False
 
     def changed_parameters(self, settings: Any) -> frozenset[str]:
-        """Return the wire names of the fields this plan sets differently.
+        """Return the wire names of the reasoning fields this plan adds or changes.
+
+        Coordinator ruling 2026-12-13, pending owner confirmation (code
+        review, Minor 3): a parameter is probe-only only if an ordinary send
+        does not carry it at all, or it is a reasoning field the probe adds
+        or changes. Every ordinary send carries a reply cap, so the cap is
+        never probe-only: a 400 naming it records readiness like any other.
 
         Args:
             settings: The session's own settings (or ``None``).
@@ -100,7 +107,6 @@ class ProbeReplyPlan:
         """
         names: set[str] = set()
         for field_name in (
-            "max_tokens",
             "reasoning_effort",
             "thinking_effort",
             "thinking_budget_tokens",

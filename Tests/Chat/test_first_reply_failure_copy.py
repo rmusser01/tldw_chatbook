@@ -1349,3 +1349,148 @@ def test_only_a_field_shaped_error_param_is_kept(body, param) -> None:
     with sensitive_llm_request():
         quiet_bespoke = bespoke()
     assert getattr(quiet_bespoke, "provider_param", None) is None
+
+
+#: A 400 naming the reply cap (OpenAI-compatible shape; constructed: the
+#: probe's 256 and 1,280 are within every hosted model's limit).
+COMPATIBLE_400_NAMING_MAX_TOKENS = json.dumps(
+    {
+        "error": {
+            "message": "max_tokens is too large: 256. This model supports at most 128.",
+            "type": "invalid_request_error",
+            "param": "max_tokens",
+            "code": None,
+        }
+    }
+)
+#: A 400 whose message says "reasoning" without naming a parameter.
+UNRELATED_400_SAYING_REASONING = json.dumps(
+    {
+        "error": {
+            "message": "The reasoning model is temporarily unavailable for this request.",
+            "type": "invalid_request_error",
+            "param": None,
+            "code": None,
+        }
+    }
+)
+
+
+@pytest.mark.asyncio
+async def test_a_probe_400_naming_the_reply_cap_records_readiness() -> None:
+    """Code review (Minor 3), coordinator ruling 2026-12-13 pending owner
+    confirmation: a parameter is probe-only only if an ordinary send does not
+    carry it, or it is a reasoning field the probe adds or changes. Every
+    ordinary send carries a reply cap, so a probe 400 naming ``max_tokens``
+    records readiness like any other failure: the earlier 'no reply' ends."""
+    from tldw_chatbook.Chat.console_provider_gateway import (
+        ConsoleProviderGateway,
+        ConsoleProviderResolution,
+    )
+    from tldw_chatbook.Chat.console_session_settings import (
+        CONSOLE_SEND_OUTCOMES,
+        ConsoleSessionSettings,
+    )
+    from tldw_chatbook.Chat.console_setup_probe_failures import categorize_failure
+    from tldw_chatbook.Chat.console_setup_probe_profile import probe_reply_plan
+    from tldw_chatbook.Chat.console_setup_probe_scope import (
+        SetupProbeScope,
+        probe_scope,
+    )
+
+    raw = _raised_from_http(
+        ChatBadRequestError(provider="openai", message="Bad request."),
+        400,
+        COMPATIBLE_400_NAMING_MAX_TOKENS,
+    )
+
+    def refuse(**_kwargs):
+        raise raw
+
+    resolution = ConsoleProviderResolution(
+        provider="openai",
+        base_url="https://api.openai.com/v1",
+        model="gpt-4.1-mini",
+        ready=True,
+        execution_key="openai",
+        api_key="synthetic-test-key",
+        streaming=False,
+        max_tokens=256,
+    )
+    # The probe's real plan for an ordinary model against a session cap.
+    scope = SetupProbeScope(
+        session_id="s-probe",
+        probe_parameters=probe_reply_plan("openai", "gpt-4.1-mini").changed_parameters(
+            ConsoleSessionSettings(provider="openai", model="gpt-4.1-mini", max_tokens=4096)
+        ),
+    )
+    CONSOLE_SEND_OUTCOMES.clear()
+    CONSOLE_SEND_OUTCOMES.record_no_reply("openai", "gpt-4.1-mini")
+    try:
+        with probe_scope(scope), pytest.raises(ChatBadRequestError):
+            _ = [
+                item
+                async for item in ConsoleProviderGateway(chat_api_call_fn=refuse).stream_chat(
+                    resolution, [{"role": "user", "content": "q"}]
+                )
+            ]
+        standing = CONSOLE_SEND_OUTCOMES.outcome_for(
+            "openai", "gpt-4.1-mini", "synthetic-test-key"
+        )
+    finally:
+        CONSOLE_SEND_OUTCOMES.clear()
+
+    assert scope.readiness_skipped is False
+    assert standing is None
+    assert (
+        categorize_failure(
+            scope.failure, provider="openai", probe_parameters=scope.probe_parameters
+        )
+        == "other"
+    )
+
+
+@pytest.mark.parametrize(
+    ("body", "probe_only"),
+    [
+        # Generic words anywhere on the chain are not a parameter.
+        (UNRELATED_400_SAYING_REASONING, False),
+        # The provider's own parameter-naming shapes are.
+        (OPENAI_UNSUPPORTED_PARAMETER_400, True),
+        (
+            '{"error": {"message": "Unsupported parameter: \'reasoning_effort\' is not '
+            'supported with this model.", "type": "invalid_request_error"}}',
+            True,
+        ),
+        (
+            '{"type": "error", "error": {"type": "invalid_request_error", "message": '
+            '"thinking.type: Input tag \'disabled\' found using \'type\' does not '
+            'match any of the expected tags"}}',
+            True,
+        ),
+    ],
+)
+def test_only_a_named_parameter_makes_a_400_probe_only(body, probe_only) -> None:
+    """Code review (Minor 3): the text fallback matches the provider's
+    parameter-naming patterns (an argument or parameter named, a quoted
+    name, a leading field path), never a generic word such as "reasoning"
+    in a sentence."""
+    from tldw_chatbook.Chat.console_setup_probe_failures import (
+        is_probe_parameter_rejection,
+    )
+
+    exc = _raised_from_http(
+        ChatBadRequestError(provider="openai", message="Bad request."), 400, body
+    )
+    names = {"reasoning_effort", "reasoning", "effort", "thinking", "output_config"}
+
+    assert is_probe_parameter_rejection(exc, names) is probe_only
+    # The same through the gateway's content-free error, which keeps the
+    # provider's sentence only in its copy.
+    projected = ChatBadRequestError(provider="openai", status_code=400)
+    projected.console_copy = (
+        "Provider error from OpenAI: bad request. Status: 400. OpenAI says: “"
+        + json.loads(body)["error"]["message"]
+        + "”"
+    )
+    assert is_probe_parameter_rejection(projected, names) is probe_only

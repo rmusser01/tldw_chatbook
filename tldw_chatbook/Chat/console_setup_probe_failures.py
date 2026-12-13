@@ -161,6 +161,29 @@ def _is_connection_failure(exc: BaseException) -> bool:
     return bool(_CONNECTION_WORDS.search(_words(exc)))
 
 
+#: How providers name a request field in a 400's message: after "argument",
+#: "parameter" or "field" (OpenAI's "Unrecognized request argument supplied:
+#: reasoning_effort", "Unsupported parameter: 'x'"), in straight quotes or
+#: backticks, or as the leading field path of a message (Anthropic's
+#: "thinking.type: Input tag ..."). Request fields are lower-case paths.
+_FIELD = r"[a-z_][a-z0-9_]*(?:\.[a-z0-9_\[\]]+)*"
+_NAMED_PARAMETER = re.compile(
+    rf"\b(?:argument|parameter|field)s?(?:\s+supplied)?\s*:?\s*['\"`]?({_FIELD})"
+    rf"|['\"`]({_FIELD})['\"`]"
+    rf"|(?:^|[“\"]|says:\s)({_FIELD}):\s"
+)
+
+
+def _named_parameters(text: str) -> set[str]:
+    """The request fields ``text`` names in the providers' naming shapes."""
+    return {
+        name
+        for match in _NAMED_PARAMETER.finditer(text)
+        for name in match.groups()
+        if name
+    }
+
+
 def is_thinking_capture_failure(exc: BaseException) -> bool:
     """Whether Console could not close a thinking block the reply opened.
 
@@ -185,7 +208,10 @@ def is_probe_parameter_rejection(
 
     Returns:
         True for an HTTP 400 whose ``error.param`` or message names one of
-        ``probe_parameters``; False for anything else. The param is read
+        ``probe_parameters``; False for anything else. A message names a
+        parameter only in the providers' own naming shapes
+        (:func:`_named_parameters`); a generic word such as "reasoning" in
+        a sentence does not (code review, Minor 3). The param is read
         from the raw body or, once the gateway has made the error
         content-free, from the ``provider_param`` it keeps (review round
         r2, V2-1: OpenAI's "Unsupported value: 'low' is not supported with
@@ -202,10 +228,9 @@ def is_probe_parameter_rejection(
         for param in params
     ):
         return True
-    text = _words(exc).lower()
     return any(
-        re.search(rf"(?<![a-z0-9_]){re.escape(name)}(?![a-z0-9_])", text)
-        for name in names
+        candidate.split(".")[0] in names
+        for candidate in _named_parameters(_words(exc))
     )
 
 
