@@ -51,6 +51,10 @@ from Tests.UI.test_library_media_render_fixes import (
 from Tests.UI.test_library_media_side_by_side import _open_media_list
 from Tests.UI.test_library_shell import _wait_for_condition
 
+# TASK-34000.32: the mounted row-click tests build their app through
+# ``_row_click_host``, which reads config (fail-closed without the profile).
+pytestmark = pytest.mark.bootstrap_profile
+
 
 def _bind_media_mutation_seams(fake):
     """Give direct method fakes the production mutation boundary shape."""
