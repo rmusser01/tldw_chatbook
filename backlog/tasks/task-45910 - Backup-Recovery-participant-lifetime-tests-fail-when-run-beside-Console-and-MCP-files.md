@@ -1,9 +1,11 @@
 ---
 id: TASK-45910
 title: Backup-Recovery participant lifetime tests fail when run beside Console and MCP files
-status: To Do
-assignee: []
+status: Done
+assignee:
+  - '@claude'
 created_date: '2026-12-11 08:14'
+updated_date: '2026-12-13 10:50'
 labels:
   - follow-up
   - flaky-test
@@ -31,7 +33,60 @@ It is not yet known whether the cause is state that a Console, Chat or MCP test 
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 The cause is named: either the earlier test and the state it leaves that the participant tests read, or load alone, shown by the same failures at the same load without the other files
-- [ ] #2 If state leaks, the test or product that leaks it cleans up, or the participant tests stop depending on it, and the mixed 15-file run passes these three files under load
-- [ ] #3 If load alone causes it, the timing the tests depend on is named and each test waits for its condition rather than a wall-clock bound
+- [x] #1 The cause is named: either the earlier test and the state it leaves that the participant tests read, or load alone, shown by the same failures at the same load without the other files
+- [x] #2 If state leaks, the test or product that leaks it cleans up, or the participant tests stop depending on it, and the mixed 15-file run passes these three files under load
+- [x] #3 If load alone causes it, the timing the tests depend on is named and each test waits for its condition rather than a wall-clock bound
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+Findings so far (dev 1d6794e3f4, before any change): the 15-file set (`_arch-sdd/drd-check.sh`, PR #4081's check) fails the same participant nodes, nearly all at `assert pause.drain(...)`. A read-only per-test probe of `storage_admission` showed only `Tests/Chat/test_console_chat_controller.py` raising the process's non-startup live-lease count (21 nodes, 25 leases), and none of them ever released. Every leaked lease belongs to a SQLite handle of a store the test built under `tmp_path` and dropped without closing every handle; the store itself is collected, but `_live_leases` -> lease -> `resource_participant` -> `connections` keeps the handle open, so `_LocalPause.drain` refuses for the rest of the worker.
+
+1. Prove the cause: pinned order (serial, the leakers then the three files) fails; the three files alone pass under matching synthetic load; the 14 files without the controller file pass at -n 4.
+2. Fix at the owner, `test_console_chat_controller.py`: each leaking test closes every handle of the stores it builds (`close_idle_connections()` for the same-file registry across threads, `close()` for a store's own thread). No change in the participant files or product code.
+3. Controls: the probe shows zero leaked leases per test after the fix; reverting one close brings its leak back and the pinned-order run fails again.
+4. Re-run the mixed 15-file set at -n 4 at least twice under load; the three files must pass.
+5. Checks: ruff F, ruff_gate, preflight.
+<!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+**Cause (AC #1): leaked SQLite handles from `Tests/Chat/test_console_chat_controller.py`, not load.** Every failing participant node fails at `assert pause.drain(...)`: a local pause drains every non-startup live lease in the process (`storage_admission._LocalPause.drain`). Twenty-one controller nodes left 25 such leases open for the rest of their xdist worker. Each lease is the storage lease of a SQLite handle on a store the test built under `tmp_path` and dropped. The store is collected, but `_live_leases` -> lease -> `resource_participant` -> `connections` keeps the handle alive, so its `__del__` close never runs. There were four shapes:
+- no close at all: `AgentRunsDB` in the two inactive-receipt tests and the two agent-bridge tests, and `WorkspaceDB` in `_two_workspace_registry`;
+- `close_connection()`, which closes only the calling thread's handle, after other threads had opened their own: the settle/writer threads in the three late-settlement nodes, and the `asyncio_0` and `console-agent-loop` threads in both durable-capture nodes;
+- a handle reopened after the test's closes: `shut_down_console_controllers` (Tests/Chat/conftest.py) shuts the controller down at teardown, and when the shutdown is refused for a pending dispatch, `_abandon_preparation` -> `_dispatch_branch_transaction` reopens `chat_db` on the main thread. This hit 9 nodes of `test_two_saved_turns_keep_history_references_through_production_trace` and its callers (`[changed-history]`, eight `-fresh`/cold retry nodes);
+- process-wide product state: the first `@`-reference expansion in a process builds `workspace_file_roots._default_registry_instance` (the session profile's `tldw_chatbook_workspaces.db`) on the loop's default-executor thread `asyncio_0`, and that handle outlived the thread and the test. This hit `test_reference_expansion_reaches_provider_but_echo_stays_raw` whenever it was the first in its worker to build it.
+
+No other file of the 15 changed the count. The probe was a read-only `-p` plugin outside the tree. It recorded the `storage_admission` counts before and after each test. A second probe recorded `participant.owner_id` and a `StorageLease.__init__` stack to name each handle's store and opener.
+
+**Evidence (dev 1d6794e3f4, `-p no:randomly`, run.sh).**
+- Mixed 15-file set (`_arch-sdd/drd-check.sh`, PR #4081's check) at -n 4, before the fix:
+  - 35 failed at load 40-45 and 33 failed at load 39-41, almost all participant nodes, on all four workers;
+  - every worker ended with leaked leases (5/2/14/4).
+  - These two runs also had macOS access refusals, which accounted for the 2-3 Console nodes among the failures. The participant set matched drd-check2's.
+- Load alone: the three files alone at -n 4 under 40 synthetic CPU spinners: 127/127 passed at load 50-73, and 127/127 at load 74-79.
+- Pinned order, serial: two leakers (`test_late_settlement_waits_for_terminal_writer_without_conflict`, `test_inactive_receipt_failure_preserves_compatibility_marker`, 3 leases) then the three files. Result: 29 failed, the task's exact 19/7/3 split (load 76-80). With the fix, the same order passed 129/129.
+- Bisect: the 14 files without the controller file at -n 4: 298 passed (load 35-57).
+
+**Fix (AC #2), all in `Tests/Chat/test_console_chat_controller.py`.** No product or participant-test change.
+- `owned_store` fixture: each test-built store is closed with `close()`, then `close_idle_connections()` (every same-file handle on any thread). It is used by the inactive-receipt, agent-bridge and review-hook tests, and `_two_workspace_registry` now takes it.
+- The `finally` blocks of the late-settlement and durable-capture tests assert `close_idle_connections()` after the threads have joined.
+- The two-turn test shuts its controller down in its own `finally`, tolerating exactly the pending-dispatch refusal as the conftest does, before its closes. `begin_shutdown` sets `_disposed` first, so the conftest then skips it.
+- `owned_workspace_registry` fixture on the three `@`-reference tests. It resets the process registry and closes every handle of the instance the test built, following `test_fleet_client_lifecycle.py`'s `owned_workspace_registry`, plus the cross-thread close.
+
+**Results after the fix.**
+- Mixed 15-file set at -n 4 with 36 spinners: 666/666 passed with the probe at zero leaked leases on all workers (load 17-87), and 666/666 in a plain run (load 59-82).
+- The leaker subset serially: 47 passed, 0 leaked.
+
+**Controls.**
+- Disabling every close above (`owned_store` teardown, the four `close_idle_connections()` asserts, the in-test shutdown, the registry fixture's close) brought back 26 leases on 22 nodes, each fix's own nodes.
+- The pinned order flips 29 failed -> 129 passed with the fix and nothing else changed.
+
+**AC #3** does not apply: load alone does not cause the failures (above), so the participant tests' wall-clock bounds were left alone.
+
+**Checks.** `ruff check --select F` clean; `ruff_gate` rc 0 (RATCHET OK); preflight passed. No product code changed, so no Architecture inventories or ratchets apply.
+
+**Lesson** added to `backlog/docs/lessons-testing-evidence.md`.
+<!-- SECTION:NOTES:END -->

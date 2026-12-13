@@ -2735,13 +2735,35 @@ async def test_active_session_failure_toast_not_refired_on_terminal_restamp():
     assert len(toasts) == 1
 
 
-def test_inactive_direct_terminal_outcome_publishes_and_corrects_receipt(tmp_path):
+@pytest.fixture
+def owned_store():
+    """Close every handle of each store a test builds, at teardown (TASK-45910).
+
+    A dropped store's open handle is never collected: its storage lease's
+    participant holds it. The lease then stays live for the rest of the
+    worker, and every later backup pause test there fails its drain.
+    """
+    stores = []
+
+    def own(store):
+        stores.append(store)
+        return store
+
+    yield own
+    for store in stores:
+        store.close()
+        assert store.close_idle_connections(), f"{store!r} still has a handle in use"
+
+
+def test_inactive_direct_terminal_outcome_publishes_and_corrects_receipt(
+    tmp_path, owned_store
+):
     store = ConsoleChatStore()
     active = store.ensure_session(title="Active")
     background = store.create_session(title="Background", ephemeral=True)
     store.switch_session(active.id)
     service = ConsoleActivityReceiptService(
-        AgentRunsDB(tmp_path / "activity-runs.db"), None
+        owned_store(AgentRunsDB(tmp_path / "activity-runs.db")), None
     )
     controller = ConsoleChatController(
         store=store,
@@ -2770,12 +2792,14 @@ def test_inactive_direct_terminal_outcome_publishes_and_corrects_receipt(tmp_pat
     assert controller.run_marker_for(background.id) is ConsoleRunMarker.FINISHED_OK
 
 
-def test_inactive_receipt_failure_preserves_compatibility_marker(tmp_path, monkeypatch):
+def test_inactive_receipt_failure_preserves_compatibility_marker(
+    tmp_path, monkeypatch, owned_store
+):
     store = ConsoleChatStore()
     active = store.ensure_session(title="Active")
     background = store.create_session(title="Background", ephemeral=True)
     store.switch_session(active.id)
-    database = AgentRunsDB(tmp_path / "activity-runs.db")
+    database = owned_store(AgentRunsDB(tmp_path / "activity-runs.db"))
     service = ConsoleActivityReceiptService(database, None)
     controller = ConsoleChatController(
         store=store,
@@ -4027,7 +4051,7 @@ def test_review_hook_leaves_non_file_builtins_unflagged():
     assert row.path_precheck_failed is False
 
 
-def _two_workspace_registry(tmp_path):
+def _two_workspace_registry(tmp_path, owned_store):
     """Build a REAL registry with two workspaces, each bound to a DIFFERENT
     folder, and ws-b set ACTIVE. Used by the round-1-review CRITICAL 1
     regression tests below: a fake registry that merely raises (the
@@ -4039,7 +4063,7 @@ def _two_workspace_registry(tmp_path):
     from tldw_chatbook.Workspaces import LocalWorkspaceRegistryService
 
     registry = LocalWorkspaceRegistryService(
-        WorkspaceDB(tmp_path / "ws.sqlite", client_id="review-hook-test")
+        owned_store(WorkspaceDB(tmp_path / "ws.sqlite", client_id="review-hook-test"))
     )
     registry.ensure_default_workspace()
     registry.create_workspace(workspace_id="ws-a", name="A")
@@ -4057,7 +4081,7 @@ def _two_workspace_registry(tmp_path):
 
 
 def test_review_hook_precheck_uses_the_runs_workspace_not_the_active_one(
-    monkeypatch, tmp_path
+    monkeypatch, tmp_path, owned_store
 ):
     """Round 1 review CRITICAL 1: `path_precheck_failed` (threaded through
     `build_tool_review_hook`'s `workspace_id` param) must resolve THIS RUN's
@@ -4074,7 +4098,7 @@ def test_review_hook_precheck_uses_the_runs_workspace_not_the_active_one(
     sandbox = tmp_path / "sandbox"
     sandbox.mkdir()
     monkeypatch.setattr(fot, "_tool_sandbox_root", lambda: sandbox.resolve())
-    registry, folder_a, _folder_b = _two_workspace_registry(tmp_path)
+    registry, folder_a, _folder_b = _two_workspace_registry(tmp_path, owned_store)
     monkeypatch.setattr(wfr, "_registry_factory", lambda: registry)
 
     target_in_a = folder_a / "notes.txt"
@@ -4103,7 +4127,7 @@ def test_review_hook_precheck_uses_the_runs_workspace_not_the_active_one(
 
 
 def test_review_hook_precheck_does_not_fall_back_to_the_active_workspace(
-    monkeypatch, tmp_path
+    monkeypatch, tmp_path, owned_store
 ):
     """Inverse of the above: a path inside ws-b's (the ACTIVE workspace's)
     folder, while the reviewed run is bound to ws-a (which does NOT cover
@@ -4120,7 +4144,7 @@ def test_review_hook_precheck_does_not_fall_back_to_the_active_workspace(
     sandbox = tmp_path / "sandbox"
     sandbox.mkdir()
     monkeypatch.setattr(fot, "_tool_sandbox_root", lambda: sandbox.resolve())
-    registry, _folder_a, folder_b = _two_workspace_registry(tmp_path)
+    registry, _folder_a, folder_b = _two_workspace_registry(tmp_path, owned_store)
     monkeypatch.setattr(wfr, "_registry_factory", lambda: registry)
 
     target_in_b = folder_b / "notes.txt"
@@ -5319,7 +5343,7 @@ async def test_controller_direct_replays_live_session_thinking_policy() -> None:
 
 @pytest.mark.asyncio
 async def test_controller_agent_replays_same_live_session_thinking_policy(
-    tmp_path,
+    tmp_path, owned_store
 ) -> None:
     store = ConsoleChatStore()
     session = _arm_session(store)
@@ -5336,7 +5360,9 @@ async def test_controller_agent_replays_same_live_session_thinking_policy(
     )
     gateway = ThinkingHistoryGateway()
     bridge = ConsoleAgentBridge(
-        agent_runs_db=AgentRunsDB(tmp_path / "thinking-runs.db", client_id="task4"),
+        agent_runs_db=owned_store(
+            AgentRunsDB(tmp_path / "thinking-runs.db", client_id="task4")
+        ),
         store=store,
         provider_gateway=gateway,
     )
@@ -5422,7 +5448,7 @@ def test_controller_thinking_sidecars_exclude_opaque_application_copy() -> None:
 # send ("Hooks unavailable") before the prepared-payload assertions.
 @pytest.mark.bootstrap_profile
 async def test_controller_bridge_agent_service_bound_private_history_on_real_send(
-    tmp_path, monkeypatch
+    tmp_path, monkeypatch, owned_store
 ):
     monkeypatch.setenv("TLDW_AGENTS_RUN_LOG_EVICT_ENABLED", "true")
     monkeypatch.setenv("TLDW_AGENTS_RUN_LOG_EVICT_MIN_RECENT_ROUNDS", "1")
@@ -5441,7 +5467,7 @@ async def test_controller_bridge_agent_service_bound_private_history_on_real_sen
     ).provider_continuation = _controller_history_checkpoint("JOINED-PRIVATE-CANARY ")
     gateway = ContinuationHistoryGateway()
     bridge = ConsoleAgentBridge(
-        agent_runs_db=AgentRunsDB(tmp_path / "runs.db", client_id="task6"),
+        agent_runs_db=owned_store(AgentRunsDB(tmp_path / "runs.db", client_id="task6")),
         store=store,
         provider_gateway=gateway,
     )
@@ -8194,6 +8220,8 @@ async def test_durable_capture_on_composes_exact_trace_request_through_real_agen
         runs_db.close()
         await gateway.aclose()
         chat_db.close_connection()
+        # The agent loop and executor threads opened their own handles (TASK-45910).
+        assert chat_db.close_idle_connections()
 
 
 @pytest.mark.asyncio
@@ -8794,8 +8822,18 @@ async def test_two_saved_turns_keep_history_references_through_production_trace(
         store.end_app_runtime()
         runs_db.close()
         await gateway.aclose()
+        # TASK-45910: shut down before the closes below. Left to the conftest's
+        # teardown, a shutdown refused for a pending dispatch reopened chat_db on
+        # this thread after them, and that handle outlived the test.
+        try:
+            await asyncio.wait_for(controller.shutdown(), 5)
+        except ValueError as error:
+            if str(error) != "Resolve pending dispatch before changing conversation branches.":
+                raise
         chat_db.close_connection()
         trace_observer.close_connection()
+        # Every handle on the file, whichever thread or store opened it.
+        assert chat_db.close_idle_connections()
 
 
 @pytest.mark.asyncio
@@ -10774,6 +10812,8 @@ def test_late_settlement_decision_serializes_with_terminal_commit(
         if controller_thread.ident is not None:
             controller_thread.join(timeout=1)
         db.close_connection()
+        # Both settle threads opened their own handles (TASK-45910).
+        assert db.close_idle_connections()
 
 
 def test_late_settlement_waits_for_terminal_writer_without_conflict(tmp_path) -> None:
@@ -10850,6 +10890,8 @@ def test_late_settlement_waits_for_terminal_writer_without_conflict(tmp_path) ->
         controller_thread.join(timeout=1)
         bridge_thread.join(timeout=1)
         db.close_connection()
+        # Both writer threads opened their own handles (TASK-45910).
+        assert db.close_idle_connections()
 
 
 def test_abandoned_variant_rejects_late_thinking_from_restored_attempt(
@@ -11678,7 +11720,26 @@ class _PayloadCapturingGateway(StreamingGateway):
             yield chunk
 
 
+@pytest.fixture
+def owned_workspace_registry(monkeypatch):
+    """Own the process-wide workspace registry an expansion builds (TASK-45910).
+
+    The first expansion in a process builds it on the loop's executor thread,
+    and that thread's handle outlived the test. Close every handle of the
+    instance this test built; monkeypatch then restores the previous one.
+    """
+    from tldw_chatbook.Tools import workspace_file_roots
+
+    monkeypatch.setattr(workspace_file_roots, "_default_registry_instance", None)
+    yield
+    registry = workspace_file_roots._default_registry_instance
+    if registry is not None:
+        registry.db.close()
+        assert registry.db.close_idle_connections()
+
+
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("owned_workspace_registry")
 async def test_reference_expansion_reaches_provider_but_echo_stays_raw(
     monkeypatch, tmp_path
 ):
@@ -11729,6 +11790,7 @@ async def test_email_at_sign_is_not_expanded(monkeypatch):
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("owned_workspace_registry")
 async def test_expansion_failure_sends_raw_draft(monkeypatch, tmp_path):
     from tldw_chatbook.Chat import console_references as refs
     from tldw_chatbook.Tools.workspace_file_roots import run_file_sandbox
@@ -11753,6 +11815,7 @@ async def test_expansion_failure_sends_raw_draft(monkeypatch, tmp_path):
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("owned_workspace_registry")
 async def test_leading_reference_draft_still_gets_audit_row(monkeypatch, tmp_path):
     """Qodo #7 (PR #2313): a draft STARTING with @ is excluded from ordinary
     library preparation, but its expansion must still leave the audit row."""
