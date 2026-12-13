@@ -111,7 +111,11 @@ _BUDGETS: dict[str, int] = {
     # 1568 -> 1571 (+3), a send the tools check outlasts says so by name.
     # 2026-12-07, TASK-33621.4 / TASK-33620.1 (PR #3739 rebased onto dev 6c52973283):
     # 1571 -> 1578 (+7), exact measurement.
-    "tldw_chatbook/UI/Console_Modules/composer_run_controls.py": 1578,
+    # 2026-12-13, owner decision 2026-10-04 (expand limits, never contort
+    # code): PR #4071 (Console side questions) grew it 1,578 -> 1,631 (+53) and
+    # merged on a light-tier run that did not run this file. Dev eea35844d4's
+    # exact measurement.
+    "tldw_chatbook/UI/Console_Modules/composer_run_controls.py": 1631,
     # 2026-11-05, rebased onto dev 29592ecc9b: 1314 -> 1330 (polish-1b's
     # own +16; same owner decision: expand limits, don't contort code).
     # 2026-11-06, rebased onto dev 2684e5453f: 1314 -> 1330 (polish-1b's
@@ -524,7 +528,11 @@ _BUDGETS: dict[str, int] = {
     # rebased onto dev 2fc70869d4 -- dev measures 29239, this branch adds 4:
     # 29243, exact. It fits inside dev's row (29246), which is kept: never
     # lower dev's row.
-    "tldw_chatbook/Chat/console_chat_controller.py": 29246,
+    # 2026-12-13, owner decision 2026-10-04 (expand limits, never contort
+    # code): PR #4079 (Console external folder access) grew it 29,244 -> 29,247
+    # (+3) and merged on a light-tier run that did not run this file. Dev
+    # eea35844d4's exact measurement.
+    "tldw_chatbook/Chat/console_chat_controller.py": 29247,
     # ADR-220: existing interrupt and compaction owners gain explicit coordination.
     # TASK-41637, 2026-11-18: +9, a round armed with no running app and no
     # answerable view fails closed instead of waiting forever (dev's row +
@@ -532,7 +540,11 @@ _BUDGETS: dict[str, int] = {
     # 2026-11-24, round-24 stack: dev measures 6,304 and TASK-41948 (the Console
     # harnesses run their apps on the host) is a net -3; the row goes down to
     # the measurement, 6,307 -> 6,301.
-    "tldw_chatbook/Chat/console_interrupt_rounds.py": 6301,
+    # 2026-12-13, owner decision 2026-10-04 (expand limits, never contort
+    # code): PR #4079 (Console external folder access) grew it 6,300 -> 6,622
+    # (+322) and merged on a light-tier run that did not run this file. Dev
+    # eea35844d4's exact measurement.
+    "tldw_chatbook/Chat/console_interrupt_rounds.py": 6622,
     # PR3295, 2026-10-31: explicit user size waiver; measured integrated owner.
     # 2026-10-31 PR3295 R1: user-waived cap; exact remembered-prompt-delta measurement.
     "tldw_chatbook/Chat/console_context_compaction.py": 4217,
@@ -610,7 +622,11 @@ _BUDGETS: dict[str, int] = {
     # placement. 22,309 -> 22,323, exact measurement.
     # 2026-12-10, owner decision 2026-10-04 (expand limits): TASK-34100.3.1 rebased onto
     # dev 2fc70869d4 -- dev measures 22404, this branch adds 14: 22418, exact.
-    "tldw_chatbook/Chat/console_chat_store.py": 22418,
+    # 2026-12-13, owner decision 2026-10-04 (expand limits, never contort
+    # code): PR #4071 (Console side questions) grew it 22,418 -> 22,427 (+9)
+    # and merged on a light-tier run that did not run this file. Dev
+    # eea35844d4's exact measurement.
+    "tldw_chatbook/Chat/console_chat_store.py": 22427,
     # TASK-33622.14: the aggregate Roleplay draft guard moved to
     # UI/Persona_Modules/roleplay_draft_guard.py (dev had grown to 16,533,
     # over this row; the move brings it to 16,397).
@@ -1168,7 +1184,11 @@ _BUDGETS: dict[str, int] = {
     # `origin/dev` 9e33252708 — see the module docstring's second pass.
     # 2026-12-08, PR #4039 (bde492dccb, parked citation query key + failure
     # clear): +28 -> 14,311, exact measurement.
-    "tldw_chatbook/UI/Screens/watchlists_collections_screen.py": 14311,
+    # 2026-12-13, owner decision 2026-10-04 (expand limits, never contort
+    # code): PR #4143 (TASK-45545) grew it 14,310 -> 14,385 (+75) and merged on
+    # a light-tier run that did not run this file. Dev eea35844d4's exact
+    # measurement.
+    "tldw_chatbook/UI/Screens/watchlists_collections_screen.py": 14385,
     # TASK-33921: 10,854 on dev 2026-10-03 (over by 450); the Voice step moved
     # to UI/Wizards/first_run_voice_step.py. TASK-34100.1: every other step
     # moved to its own module (9,866 -> 3,149), then the busy line and the
@@ -1567,7 +1587,11 @@ _BUDGETS: dict[str, int] = {
     # 93a831b28e): 7,751 -> 7,753, dev's exact measurement.
     # 2026-12-07, PR #3919 (agent runtime ownership): 7753 -> 7783.
     # 2026-12-08, TASK-33620.1.1 (PR #3820): 7,783 -> 7,777 (-6), exact.
-    "tldw_chatbook/Agents/agent_service.py": 7777,
+    # 2026-12-13, owner decision 2026-10-04 (expand limits, never contort
+    # code): PR #4079 (Console external folder access) grew it 7,755 -> 7,789
+    # (+34) and merged on a light-tier run that did not run this file. Dev
+    # eea35844d4's exact measurement.
+    "tldw_chatbook/Agents/agent_service.py": 7789,
     # 2026-10-31, PR #3259: explicit user size-limit waiver. Pin the
     # actual current-base N-32 file-body F6 integration at 9,541 lines.
     # TASK-36513, 2026-11-03 (size waiver per the burn-down brief: re-pin at
@@ -1737,7 +1761,11 @@ _BUDGETS: dict[str, int] = {
     # write to the agent bridge.
     # 2026-12-05, dev ratchet catch-up (PR #3973, rebased onto dev
     # 93a831b28e): 8,458 -> 8,459, dev's exact measurement.
-    "tldw_chatbook/Chat/console_provider_gateway.py": 8459,
+    # 2026-12-13, owner decision 2026-10-04 (expand limits, never contort
+    # code): PR #4079 (Console external folder access) grew it 8,459 -> 8,471
+    # (+12) and merged on a light-tier run that did not run this file. Dev
+    # eea35844d4's exact measurement.
+    "tldw_chatbook/Chat/console_provider_gateway.py": 8471,
     # 2026-10-27, TASK-33620.15.22 (owner decision: a fix over a size ratchet
     # raises the row with a dated comment; never squeeze code to fit):
     # 7024 -> 7043 (+19). Send's readiness gets one owner,
@@ -2076,7 +2104,11 @@ _BUDGETS: dict[str, int] = {
     # for retry, so the ADR-110/ADR-200 fallback predicate names it (dev's 502
     # reached the chain once its retries ran out).
     # 2026-12-07, PR #3854 / TASK-33620.1.18.1.9 (hook context trace component): 4184 -> 4187.
-    "tldw_chatbook/Agents/agent_runtime.py": 4187,
+    # 2026-12-13, owner decision 2026-10-04 (expand limits, never contort
+    # code): PR #4079 (Console external folder access) grew it 4,186 -> 4,210
+    # (+24) and merged on a light-tier run that did not run this file. Dev
+    # eea35844d4's exact measurement.
+    "tldw_chatbook/Agents/agent_runtime.py": 4210,
     # 2026-11-20, TASK-42014 (owner rule: raise by the change's own lines):
     # 6108 -> 6110 (+2) -- the credential buttons carry the class their
     # press handler selects, so a press a recompose forwards still runs it.
@@ -2089,7 +2121,11 @@ _BUDGETS: dict[str, int] = {
     # 2026-11-02, TASK-37655 (owner rule: a fix over a size ratchet raises the
     # row with a dated comment): dev 88af9f9379's 5,851 + 3 = 5,854. The remote
     # preflight mirror folds Unicode normalization like the worker.
-    "tldw_chatbook/Agents/local_tool_provider.py": 5558,
+    # 2026-12-13, owner decision 2026-10-04 (expand limits, never contort
+    # code): PR #4079 (Console external folder access) grew it 5,558 -> 5,658
+    # (+100) and merged on a light-tier run that did not run this file. Dev
+    # eea35844d4's exact measurement.
+    "tldw_chatbook/Agents/local_tool_provider.py": 5658,
     # 2026-11-02, TASK-37655 (owner rule: a fix over a size ratchet raises the
     # row with a dated comment): dev 88af9f9379's bundle measures 5,705 (its row says
     # 5,706); this branch's fold changes -- the bundled fold_path_part, git
@@ -2262,7 +2298,11 @@ _BUDGETS: dict[str, int] = {
     # 2026-11-02, TASK-37655 review (owner rule: a fix over a size ratchet
     # raises the row with a dated comment): dev 88af9f9379's 4,304 + 1 = 4,305. The
     # exclusion dedupe/remove import the shared fold_path_part.
-    "tldw_chatbook/Workspaces/registry_service.py": 4360,
+    # 2026-12-13, owner decision 2026-10-04 (expand limits, never contort
+    # code): PR #4079 (Console external folder access) grew it 4,360 -> 4,490
+    # (+130) and merged on a light-tier run that did not run this file. Dev
+    # eea35844d4's exact measurement.
+    "tldw_chatbook/Workspaces/registry_service.py": 4490,
     # 2026-11-03, TASK-36527 review round 3, under the owner's 2026-10-31 size
     # waiver: each workspace-reachable entry point and call_after_refresh
     # target opens with the two-line `_going_away()` guard: 4207 -> 4253.
