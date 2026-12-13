@@ -13,6 +13,19 @@ from ...Widgets.Console.console_selection_menu import ConsoleSelectionNoteReques
 from .review_selection import SideAnswerNoteSource
 
 
+def _app_value(read: Callable[[], Any]) -> Any:
+    """``read()`` of one public app attribute, or None when the app lacks it.
+
+    The side question reads the app's services by attribute, not by name
+    (TASK-46540); an owner without one (a test double) reads None, as the
+    by-name reads' defaults did.
+    """
+    try:
+        return read()
+    except AttributeError:
+        return None
+
+
 def _source_stamp(screen: Any, store: Any) -> tuple[Any, ...] | None:
     """Read resident ownership only, including changes away and back."""
     if store is None or not store.active_session_id:
@@ -22,7 +35,7 @@ def _source_stamp(screen: Any, store: Any) -> tuple[Any, ...] | None:
     if session is None or store.has_pending_workspace_projection(session_id):
         return None
     app = screen.app_instance
-    policy = getattr(app, "runtime_policy", None)
+    policy = _app_value(lambda: app.runtime_policy)
     destination = session.library_destination_runtime.resolved_destination
     return (
         session_id,
@@ -43,8 +56,8 @@ def _source_stamp(screen: Any, store: Any) -> tuple[Any, ...] | None:
         store.conversation_context_epoch(session_id),
         store.session_settings_revision(session_id),
         policy.snapshot() if policy is not None else None,
-        getattr(app, "current_runtime_backend", None),
-        getattr(app, "active_server_id", None),
+        _app_value(lambda: app.current_runtime_backend),
+        _app_value(lambda: app.active_server_id),
     )
 
 
@@ -60,7 +73,8 @@ class _NotesDestination:
     @classmethod
     def capture(cls, screen: Any) -> _NotesDestination | None:
         """Pin even a cold first-use route without opening SQLite on the UI loop."""
-        service = getattr(screen.app_instance, "notes_scope_service", None)
+        app = screen.app_instance
+        service = _app_value(lambda: app.notes_scope_service)
         local = getattr(service, "local_notes_service", None)
         template = getattr(local, "unified_db_template", None)
         path = getattr(template, "db_path_str", None)
