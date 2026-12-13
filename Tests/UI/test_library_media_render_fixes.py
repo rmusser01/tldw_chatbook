@@ -1712,6 +1712,28 @@ def _plain_local_host() -> LibraryProductionCSSHarness:
     return LibraryProductionCSSHarness(app)
 
 
+async def _wait_for_plain_body_painted(host, screen, pilot) -> None:
+    """Wait until the Raw body of ``_plain_local_host``'s row 1 paints its first line.
+
+    TASK-34000.32 fix round 0: the Raw view paints blank strips until its
+    first ``Resize`` builds the wrap index (``VirtualizedRawContent``'s
+    ``on_resize`` / ``render_line``), and that Resize can land after the
+    Reader chrome ``_open_first_reader_row`` waits for. A single frame read
+    straight after it was the blank one under load: 2 of 200 runs at load
+    10-35 on the branch, and the same unindexed, blank body at the read in 1
+    of 40 traced runs on base d5595f68e3.
+    """
+    await _wait_for_condition(
+        pilot,
+        lambda: "Line 1 of recording 1."
+        in _painted(host, screen.query_one("#library-media-viewer-content-text").region),
+        message=lambda: (
+            "the Raw body never painted its first line: "
+            f"{_painted(host, screen.query_one('#library-media-viewer').region)[:600]!r}"
+        ),
+    )
+
+
 @pytest.mark.asyncio
 async def test_local_reader_chrome_stops_before_the_sixth_row():
     """task-31277 (critique #4 P2): nine rows of chrome before the first
@@ -1724,6 +1746,7 @@ async def test_local_reader_chrome_stops_before_the_sixth_row():
     async with host.run_test(size=(235, 52)) as pilot:
         screen = await _open_media_list(host, pilot)
         await _open_first_reader_row(screen, pilot)
+        await _wait_for_plain_body_painted(host, screen, pilot)
         viewer = screen.query_one("#library-media-viewer")
         body = screen.query_one("#library-media-viewer-content-text")
         chrome = body.region.y - viewer.region.y
@@ -1777,6 +1800,8 @@ async def test_reader_body_wraps_at_a_reading_measure():
     async with host.run_test(size=(235, 52)) as pilot:
         screen = await _open_media_list(host, pilot)
         await _open_first_reader_row(screen, pilot)
+        # The same Raw-body race as the chrome test above.
+        await _wait_for_plain_body_painted(host, screen, pilot)
         box = screen.query_one("#library-media-viewer-content")
         body = screen.query_one("#library-media-viewer-content-text")
         # The box spans the full pane while the text retains its reading
@@ -2626,10 +2651,22 @@ async def test_more_reads_as_an_open_disclosure_while_it_is_open():
         assert "More ▴" in _painted(host, primary.region)
 
         screen.query_one("#library-media-reader-more", Button).press()
+
+        # TASK-34000.32 fix round 0: the close rebuilds the Reader, and the
+        # strip goes first. "No strip" alone was also true mid-rebuild: at
+        # that moment, under 8 parallel runs, 10 of 40 still had the old row
+        # painting "More ▴" and 6 of 40 had no row (NoMatches). Base
+        # d5595f68e3 failed 9-13 of 40 the same way. Every run reached "More"
+        # within one pause, so wait for the rebuilt row to paint it.
+        def closed_and_repainted() -> bool:
+            if screen.query("#library-media-reader-more-actions"):
+                return False
+            primary = screen.query_one("#library-media-reader-primary-toolbar")
+            painted = _painted(host, primary.region)
+            return "More" in painted and "More ▴" not in painted
+
         await _wait_for_condition(
-            pilot,
-            lambda: not screen.query("#library-media-reader-more-actions"),
-            message="More never closed.",
+            pilot, closed_and_repainted, message="More never closed."
         )
         primary = screen.query_one("#library-media-reader-primary-toolbar")
         assert "More ▴" not in _painted(host, primary.region)
