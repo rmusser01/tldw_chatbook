@@ -110,12 +110,18 @@ class SetupProbeResult:
             judges, and the one TASK-34100.29 shows ("first token in N s").
             ``None`` when no answer came.
         elapsed_seconds: Seconds from submit to the end of the turn.
-        visible_copy: Console's own copy for a refusal or failure.
+        visible_copy: Console's own copy for a refusal or failure, already
+            sanitized (key-shaped text hidden). This is the text
+            TASK-34100.29 renders for a failure (escaped as any reply).
         readiness_skipped: True when a probe-only 400 left readiness alone.
         dispatched_input_tokens: Input tokens of the request actually sent.
         dispatched_reply_cap: The reply cap that request carried.
         dispatched_fields: The resolution's cap and reasoning fields at dispatch.
-        failure: The provider exception, when one was seen.
+        failure: The RAW exception the probe saw (the provider's, or the
+            one Console's turn raised), for classification and tests
+            only. Its text is unsanitized and may carry the provider's
+            body: never render ``str(failure)`` -- render
+            ``visible_copy`` (code review, Minor 7).
     """
 
     category: SetupProbeCategory
@@ -423,6 +429,17 @@ def _outcome(
     return SetupProbeCategory.REPLIED if saved else SetupProbeCategory.REPLY_NOT_SAVED
 
 
+def _settled_late(
+    runtime: Any, marks: Any, conversation_id: str | None, before: Any
+) -> None:
+    """A turn whose caller left has settled: clear its marks, refresh attention."""
+    from .console_setup_probe_scope import acknowledge_probe_marks
+
+    acknowledge_probe_marks(marks, conversation_id, before=before)
+    if runtime is not None:
+        runtime.request_console_attention_refresh()
+
+
 def _first_token_seconds(
     scope: Any, first_chunk_at: float | None, submitted_at: float, timed_out: bool
 ) -> float | None:
@@ -488,6 +505,7 @@ async def run_setup_probe(
         SetupProbeScope,
         acknowledge_probe_marks,
         conversation_unseen_marks,
+        hold_in_flight_until,
         probe_scope,
     )
 
@@ -594,6 +612,16 @@ async def run_setup_probe(
                     controller.signal_stop(session_id=session.id)
                     task.cancel()
                     await asyncio.wait({task}, timeout=_CALLER_GONE_DRAIN_SECONDS)
+                    if not task.done():
+                        # Still settling: it stays a probe turn until it ends
+                        # (code review, Minor 8).
+                        hold_in_flight_until(
+                            scope,
+                            task,
+                            lambda: _settled_late(
+                                runtime, marks, session.persisted_conversation_id, marks_before
+                            ),
+                        )
                 if stalled and not running.stopped:
                     timed_out = True
                     if not task.done():

@@ -93,6 +93,9 @@ class SetupProbeScope:
     on_dispatch: Callable[[], None] | None = field(default=None, repr=False)
     on_answer: Callable[[], None] | None = field(default=None, repr=False)
     on_blank: Callable[[], None] | None = field(default=None, repr=False)
+    #: True while a turn whose caller went away is still settling: the scope
+    #: stays in flight past ``probe_scope`` (:func:`hold_in_flight_until`).
+    held: bool = field(default=False, repr=False)
 
 
 _ACTIVE: contextvars.ContextVar[SetupProbeScope | None] = contextvars.ContextVar(
@@ -127,8 +130,41 @@ def probe_scope(scope: SetupProbeScope) -> Iterator[SetupProbeScope]:
     finally:
         _ACTIVE.reset(token)
         with _IN_FLIGHT_LOCK:
-            if scope in _IN_FLIGHT:
+            if scope in _IN_FLIGHT and not scope.held:
                 _IN_FLIGHT.remove(scope)
+
+
+def hold_in_flight_until(
+    scope: SetupProbeScope, task: Any, settled: Callable[[], None] | None = None
+) -> None:
+    """Keep ``scope`` in flight until ``task`` (the probe's turn) finishes.
+
+    A caller that cancels a probe gets control back after a bounded drain;
+    a stopped turn that has not settled by then is still a probe turn (code
+    review, Minor 8). Its toast, tab marker and "!" stay suppressed until it
+    finishes; then ``settled`` runs (the probe acknowledges the marks the
+    turn left) and the scope leaves flight.
+
+    Args:
+        scope: The probe's record.
+        task: The probe's ``submit_draft`` task.
+        settled: Called once the task is done, before the scope leaves.
+    """
+    scope.held = True
+
+    def release(_task: Any) -> None:
+        try:
+            if settled is not None:
+                settled()
+        except Exception:  # noqa: BLE001 -- releasing the scope must not fail
+            pass
+        finally:
+            with _IN_FLIGHT_LOCK:
+                scope.held = False
+                if scope in _IN_FLIGHT:
+                    _IN_FLIGHT.remove(scope)
+
+    task.add_done_callback(release)
 
 
 def observe_dispatch(

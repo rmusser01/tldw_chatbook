@@ -1084,6 +1084,69 @@ async def test_a_probe_acknowledges_only_its_own_turns_marks(
         assert after == users
 
 
+async def test_a_turn_still_settling_after_its_caller_left_stays_hidden(
+    tmp_path, monkeypatch
+) -> None:
+    """Code review (Minor 8): when the caller cancels and the stopped turn
+    does not settle within the bounded drain, the probe still leaves, but
+    its turn stays a probe turn until it settles: the scope stays in flight
+    (no toast, tab marker or "!"), and once it settles the probe releases it
+    and acknowledges the marks the turn left."""
+    from tldw_chatbook.Chat import console_setup_probe
+    from tldw_chatbook.Chat import console_setup_probe_scope as scope_module
+    from tldw_chatbook.Chat.console_setup_probe_conversation import (
+        find_probe_conversation,
+    )
+
+    monkeypatch.setattr(console_setup_probe, "_CALLER_GONE_DRAIN_SECONDS", 0.2)
+    async with _console(tmp_path, monkeypatch, response_mode="stream") as console:
+        app = _app_for(console)
+        outcomes: list[tuple[str, object]] = []
+        console.controller.notify_run_outcome = lambda sid, status: outcomes.append(
+            (sid, status)
+        )
+        entered = asyncio.Event()
+        settled = asyncio.Event()
+
+        async def slow_to_settle(_resolution, _messages, **_kwargs):
+            entered.set()
+            try:
+                await asyncio.Event().wait()  # never answers
+                yield "never"
+            finally:
+                await asyncio.sleep(1.0)  # the stopped stream takes a while to close
+                settled.set()
+
+        monkeypatch.setattr(console.gateway, "stream_chat", slow_to_settle)
+        probe = asyncio.ensure_future(
+            run_setup_probe(app, "llama_cpp", "qwen3.7-27b", first_token_timeout=0)
+        )
+        await asyncio.wait_for(entered.wait(), timeout=10)
+        probe.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await probe
+
+        # The probe left after its 0.2 s drain; its turn is still settling.
+        assert not settled.is_set()
+        assert len(scope_module._IN_FLIGHT) == 1
+        await asyncio.wait_for(settled.wait(), timeout=10)
+        for _ in range(100):
+            if not scope_module._IN_FLIGHT:
+                break
+            await asyncio.sleep(0.02)
+
+        assert scope_module._IN_FLIGHT == []
+        assert console_setup_probe._RUNNING == {}
+        assert outcomes == []
+        conversation_id = find_probe_conversation(app, "llama_cpp", "qwen3.7-27b")
+        assert conversation_id
+        assert [
+            pair
+            for pair in app.marks.list_console_unseen_marks()
+            if pair[0] == conversation_id
+        ] == []
+
+
 #: A provider's success reply, per wire format, for the hosted wire tests.
 _HOSTED_REPLIES = {
     "openai": {
