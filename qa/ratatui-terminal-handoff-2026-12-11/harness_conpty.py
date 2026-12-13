@@ -17,6 +17,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import statistics
 import subprocess
 import threading
@@ -64,6 +65,22 @@ class StepFailed(RuntimeError):
     pass
 
 
+# What a program asks a terminal about images: Kitty graphics, the size of a
+# cell in pixels, and the primary attributes (which say whether it has Sixel).
+# The last one is the pseudo-terminal's own: where the cursor is. It asks that
+# when a program reads the screen's state after writing something the
+# pseudo-terminal passed on without knowing it (the Kitty question), and it
+# holds all output for up to 0.5 s until the terminal has answered.
+QUESTION = re.compile(r"\x1b_Gi=(\d+)[^\x1b]*\x1b\\|\x1b\[16t|\x1b\[0?c|\x1b\[6n")
+# The lines the ratatui shell draws while the host starts (shell first).
+SHELL_LINES = ("SHELL-STUB ratatui frame=", "host starting for ", "host stopping for ",
+               "shell keys=", "keys: q or Ctrl+C = stop the start")
+
+
+def no_paths(line: str) -> str:
+    return re.sub(r"[A-Za-z]:[\\/][^\s\"']*", "<path>", line)
+
+
 # Stays for a while after the shell has ended, as a terminal's own shell does.
 ROOT_WRAPPER = ("import subprocess, sys, time; code = subprocess.call(sys.argv[1:]); "
                 "time.sleep(40); raise SystemExit(code)")
@@ -94,10 +111,26 @@ class Harness:
         self.lock = threading.Lock()
         self.legacy_text: list[int] = []
         self.shell_text: list[int] = []
+        self.left_screen: list[int] = []  # when a program left the alternate screen
         self.bytes_out = 0
         self.pending: list[str] = []
         self.feed_errors = 0
         self.proc: PtyProcess | None = None
+        # ADR-385 rule 2 (Q8): the shell draws first, and the host leaves the
+        # terminal alone until its first show.
+        self.shell_first = bool(getattr(args, "shell_first", False))
+        # Which terminal this harness plays when a program asks it something.
+        # "none": a terminal that answers nothing, as in every earlier run.
+        self.answers = getattr(args, "terminal_answers", None) or "none"
+        self.questions: dict[str, list[int]] = {"kitty": [], "cell": [], "attrs": [],
+                                                "cursor": []}
+        self.answered = 0
+        self._question_tail = ""
+        # --raw-out: every chunk the programs wrote to the terminal, with its time.
+        self.raw_log = (open(self.dir / "terminal-out.jsonl", "w", encoding="utf-8",  # noqa: SIM115
+                             buffering=1)
+                        if getattr(args, "raw_out", False) else None)
+        self.child_pid: int | None = None
         self.results: dict[str, object] = {
             "label": args.label, "scenario": args.scenario, "guard": args.guard,
             "quit_mode": args.quit_mode, "child": args.child, "late": getattr(args, "late", None) or "forward",
@@ -116,6 +149,8 @@ class Harness:
             PYTHONUNBUFFERED="1",
             PYTHONUTF8="1",
         )
+        if self.shell_first:
+            env["HANDOFF_SHELL_FIRST"] = "1"
         if getattr(self.args, "late", None):
             env["HANDOFF_LATE"] = self.args.late
         if self.args.scenario == "latekeys":
@@ -156,15 +191,161 @@ class Harness:
                 time.sleep(0.005)
                 continue
             now = time.time_ns()
+            if self.raw_log is not None:
+                self.raw_log.write(json.dumps({"t": now, "data": data}) + "\n")
             with self.lock:
                 self.bytes_out += len(data)
                 if (self.args.real_marker or "TEXTUAL-LEGACY") in data:
                     self.legacy_text.append(now)
                 if "SHELL-STUB" in data:
                     self.shell_text.append(now)
+                if "\x1b[?1049l" in data:
+                    self.left_screen.append(now)
                 # Parsed lazily in screen_text(): parsing here would slow the
                 # read loop and push back on the programs under test.
                 self.pending.append(data)
+            self._terminal_part(data, now)
+
+    def _terminal_part(self, data: str, now: int) -> None:
+        """Count the questions programs ask the terminal, and answer them in
+        the order asked, as the terminal named by --terminal-answers would.
+        The pseudo-terminal asks for the attributes once itself, at its start,
+        and keeps that answer to itself."""
+        text = self._question_tail + data
+        counted = len(self._question_tail)
+        for match in QUESTION.finditer(text):
+            if match.end() <= counted:
+                continue  # seen with the chunk before
+            asked = match.group(0)
+            if asked.startswith("\x1b_G"):
+                kind = "kitty"
+                reply = f"\x1b_Gi={match.group(1)};OK\x1b\\" if self.answers == "kitty" else ""
+            elif asked.endswith("t"):
+                kind, reply = "cell", "\x1b[6;20;10t"
+            elif asked.endswith("n"):
+                kind, reply = "cursor", ""
+                if self.answers != "none":
+                    self.screen_text()  # brings the screen up to this chunk
+                    with self.lock:
+                        reply = f"\x1b[{self.screen.cursor.y + 1};{self.screen.cursor.x + 1}R"
+            else:
+                kind = "attrs"
+                reply = "\x1b[?62;4c" if self.answers == "sixel" else "\x1b[?62c"
+            self.questions[kind].append(now)
+            if self.answers != "none" and reply and self.proc is not None:
+                self.proc.write(reply)
+                self.answered += 1
+        self._question_tail = text[-80:]
+
+    def env_set(self, name: str) -> str | None:
+        """A setting given to the two programs with --env."""
+        for item in self.args.env or []:
+            key, _, value = item.partition("=")
+            if key == name:
+                return value
+        return None
+
+    def foreign_lines(self) -> list[str]:
+        """Lines on screen that the shell did not draw."""
+        return [line.strip() for line in self.screen_text().splitlines()
+                if line.strip() and not line.strip().startswith(SHELL_LINES)]
+
+    def attached(self) -> list[dict]:
+        """The host has reported, and the shell holds the terminal."""
+        return self.shell("host_attached") if self.shell_first else self.shell("took_terminal")
+
+    def watch_start(self, stop=None) -> dict:
+        """Shell first: watch the terminal while the host starts.
+
+        Samples the screen for lines the shell did not draw, types a key per
+        sample (all of them must be read by the shell), and reads the console
+        modes the shell saw four times a second (its stats records). Ends when
+        the host has attached, or when ``stop`` says so.
+        """
+        first = self.wait(lambda: self.shell("took_terminal"), 30,
+                          "the shell's first frame")[0]
+        seen = self.wait(lambda: self.shell_text[:1], 10,
+                         "the shell's first frame in the terminal output")[0]
+        shell_modes = [first["set_in"], first["set_out"]]
+        type_keys = bool(getattr(self.args, "start_keys", False))
+        every = float(getattr(self.args, "sample_every", 0.25) or 0.25)
+        cycle = ["x", "\x1b[A", "\r", "y", "\x1b[B", "\t"]
+        samples, typed, typed_while_asked = 0, 0, 0
+        foreign: dict[str, int] = {}
+        deadline = time.monotonic() + self.args.boot_timeout
+        while (not self.attached() and time.monotonic() < deadline
+               and self.proc is not None and self.proc.isalive()
+               and not self.shell("exit") and not (stop and stop())):
+            samples += 1
+            for line in self.foreign_lines():
+                foreign.setdefault(no_paths(line)[:160], samples)
+            if type_keys:
+                asking = (self.env_set("HANDOFF_ASK_TERMINAL") != "0"
+                          and not self.shell("term_asked"))
+                # While the shell asks, a plain letter: an arrow is three
+                # characters in the input mode a question needs. Each key is
+                # written whole, as a terminal sends it.
+                self.proc.write("x" if asking else cycle[typed % len(cycle)])
+                typed += 1
+            time.sleep(every)
+        asked = (self.shell("term_asked") or [{}])[0]
+        attach = (self.shell("host_attached") or [{}])[0]
+        if type_keys and attach:
+            typed_while_asked = int(asked.get("typed") or 0)
+            try:
+                self.wait(lambda: (self.shell_stats().get("keys") or 0) + typed_while_asked
+                          >= typed, 5, "the shell to read every key typed during the start")
+            except StepFailed:
+                pass  # reported below as a count that does not add up
+        stats = [r for r in self.shell("stats") if r.get("state") == "STARTING"]
+        host = load(self.child_log)
+        start_log = Path(str(self.shell_log) + ".host-start.log")
+        start_lines = (start_log.read_text(encoding="utf-8", errors="replace").splitlines()
+                       if start_log.exists() else [])
+        facts = next((r for r in host if r.get("kind") == "host_start_facts"), {})
+        told = next((r for r in host if r.get("kind") == "image_answer"), {})
+        shell_keys = self.shell_stats().get("keys") if attach else None
+        while_starting = ((self.shell_stats().get("keys_by_state") or {}).get("STARTING") or 0)
+        return {
+            # The shell's own clock, from the start of its main to its first frame.
+            "first_frame_ms": round(float(first.get("first_frame_ms") or 0), 1),
+            # This harness's clock: from starting the shell to the frame's text.
+            "first_frame_seen_ms": round((seen - self.t_spawn) / 1e6, 1),
+            "host_attached_ms": attach.get("after_ms") and round(attach["after_ms"], 1),
+            "frames_before_attach": attach.get("frames"),
+            "terminal_played": self.answers,
+            "shell_asked": {k: asked.get(k) for k in
+                            ("answered", "sixel", "tgp", "cell", "took_ms", "typed")} or None,
+            "questions_on_the_wire": {k: len(v) for k, v in self.questions.items()},
+            "keys_typed": typed, "keys_read_by_shell": shell_keys,
+            # Read by the shell before the host attached (the rest, if any,
+            # went to another reader of the same console).
+            "keys_read_while_starting": while_starting,
+            "attached_within_the_watch": bool(attach),
+            "keys_read_while_asking": typed_while_asked,
+            "all_keys_read": (typed == (shell_keys or 0) + typed_while_asked
+                              if type_keys and attach else None),
+            "screen_samples": samples, "lines_not_the_shells": len(foreign),
+            "lines_not_the_shells_examples": list(foreign)[:8],
+            "shell_modes": shell_modes, "mode_samples": len(stats),
+            "mode_samples_not_the_shells": sorted({tuple(r["modes"]) for r in stats
+                                                   if r["modes"] != shell_modes}),
+            "mode_samples_by_input_mode": {
+                str(mode): sum(1 for r in stats if r["modes"][0] == mode)
+                for mode in sorted({r["modes"][0] for r in stats})},
+            "modes_at_attach": attach.get("modes"),
+            "host_driver_start_skipped": any(r.get("kind") == "driver_start_skipped"
+                                             for r in host),
+            "textual_started_before_attach": any(
+                r.get("kind") == "driver_started" and r["t"] < (attach.get("t") or 0)
+                for r in host),
+            "host_saw_modes_at_mount": facts.get("console_modes"),
+            "host_quiet": facts.get("quiet"), "image_class": facts.get("image_class"),
+            "image_answer_told": {k: told.get(k) for k in
+                                  ("told", "terminal_answered", "sixel", "tgp", "cell",
+                                   "cell_from_terminal")} if told else None,
+            "start_log_lines": len(start_lines),
+        }
 
     def screen_text(self) -> str:
         with self.lock:
@@ -249,9 +430,12 @@ class Harness:
     # -- steps shared by scenarios
     def boot(self) -> None:
         self.spawn()
-        took = self.wait(lambda: self.shell("took_terminal"), self.args.boot_timeout,
-                         "the shell to take the terminal after the child's first hide")
+        if self.shell_first:
+            self.results["start"] = self.watch_start()
+        took = self.wait(self.attached, self.args.boot_timeout,
+                         "the host's first report, with the shell holding the terminal")
         self.results["boot_to_shell_ms"] = round((took[0]["t"] - self.t_spawn) / 1e6, 1)
+        took = self.shell("took_terminal")
         hello = self.shell("hello")
         self.results["hello"] = {k: hello[0].get(k) for k in
                                  ("boot_ms", "guard", "quit_mode", "textual", "driver", "app",
@@ -839,6 +1023,209 @@ class Harness:
         self.type("q", pace=0)
         self.finish()
 
+    # -- shell first (ADR-385 rule 2, Q8)
+    def scenario_start(self) -> None:
+        """A start with the shell on screen first, then the first show of the
+        legacy UI, keys into it, back to the shell, and a quit."""
+        self.boot()
+        if getattr(self.args, "start_only", False):
+            time.sleep(0.5)
+            self.results["screen_after_attach"] = [no_paths(line)[:120]
+                                                   for line in self.foreign_lines()][:8]
+            self.type("q", pace=0)
+            self.finish()
+            return
+        shown = self.to_legacy()
+        host = load(self.child_log)
+        self.results["first_show"] = {
+            "internal_ms": shown["internal_ms"], "observed_ms": round(shown["observed_ms"], 1),
+            "size": shown["size"],
+            "textual_starts": sum(1 for r in host if r.get("kind") == "driver_started")}
+        if "field" in self.child_stats():
+            self.results["first_show"]["typed_into_field"] = self.type_visible("abc", "")
+        back = self.to_shell()
+        self.results["back_to_shell"] = {"internal_ms": back["internal_ms"],
+                                         "observed_ms": round(back["observed_ms"], 1)}
+        # What Textual tried to write before its first show, all of it dropped.
+        self.results["first_show"]["host_writes_dropped_before"] = self.child_stats_after(
+            back["t_took"]).get("dropped_before_first_show")
+        self.type("q", pace=0)
+        self.finish()
+
+    def scenario_startstop(self) -> None:
+        """Shell first: stop a start. A typed Ctrl+C or q is a key at the
+        shell, which sends the host a Ctrl+C signal and waits for its exit."""
+        import hand_check
+
+        args = self.args
+        args.allow_exit = True
+        self.spawn()
+        self.wait(lambda: self.shell("took_terminal"), 30, "the shell's first frame")
+        start = self.shell("start")[0]
+        shell_pid = int(start["pid"])
+
+        def host(kind: str) -> list[dict]:
+            return [r for r in load(self.child_log) if r.get("kind") == kind]
+
+        if args.stop_at != "ask":
+            self.wait(lambda: host("start"), args.boot_timeout, "the host's start")
+            time.sleep(float(args.stop_at))
+        watch = {"shell": shell_pid}
+        if host("start"):
+            self.child_pid = int(host("start")[0]["pid"])
+            watch["host"] = self.child_pid
+        handles = {role: hand_check.watch_handle(pid) for role, pid in watch.items()}
+        state_then = self.shell_stats().get("state") or "STARTING"
+        sent = time.perf_counter_ns()
+        if args.stop_how == "sent":
+            helper = hand_check.start_ctrl_c_signal(shell_pid)
+            assert helper.stdout is not None
+            report = json.loads(helper.stdout.readline() or "{}")
+            sent = int((report.get("sent") or [sent])[0])
+        else:
+            self.type("q" if args.stop_how == "q" else "\x03", pace=0)
+        gone: dict[str, float] = {}
+        foreign: dict[str, int] = {}
+        second_ms = None
+        next_look = 0.0
+        deadline = time.perf_counter() + 90.0
+        while len(gone) < len(handles) and time.perf_counter() < deadline:
+            for role, handle in handles.items():
+                if role not in gone and hand_check.ended_within(handle, 0):
+                    gone[role] = round((time.perf_counter_ns() - sent) / 1e6, 1)
+            since = (time.perf_counter_ns() - sent) / 1e9
+            if args.stop_how == "typed-twice" and second_ms is None and since >= args.second_after:
+                second_ms = round(since * 1000, 1)
+                self.type("\x03", pace=0)
+            if not gone and time.perf_counter() > next_look:
+                next_look = time.perf_counter() + 0.2
+                lines = self.foreign_lines()
+                if not self.shell("child_exited"):  # the shell's screen was still up
+                    for line in lines:
+                        foreign.setdefault(no_paths(line)[:160], 1)
+            time.sleep(0.0005)
+        for handle in handles.values():
+            if handle is not None:
+                hand_check.KERNEL32.CloseHandle(hand_check.wintypes.HANDLE(handle))
+        time.sleep(0.8)
+        shell_log = load(self.shell_log)
+        shell_exit = next((r for r in reversed(shell_log) if r.get("kind") == "exit"), {})
+        waited = shell_exit.get("waited_ms")
+        lines = [line.strip() for line in self.screen_text().splitlines() if line.strip()]
+        start_log = Path(str(self.shell_log) + ".host-start.log")
+        start_lines = [line for line in (start_log.read_text(encoding="utf-8", errors="replace")
+                                         if start_log.exists() else "").splitlines()
+                       if line.strip()]
+        self.results["stop"] = {
+            "how": args.stop_how, "at": args.stop_at, "shell_state_then": state_then,
+            "gone_ms": {role: gone.get(role) for role in watch},
+            "second_ctrl_c_at_ms": second_ms,
+            "stop_records": [{k: r.get(k) for k in ("why", "signal_sent", "signals_sent")}
+                             for r in shell_log if r.get("kind") == "stop_at_start"],
+            "signals_at_shell": shell_exit.get("ctrl_c_signals"),
+            "signals_sent_by_shell": shell_exit.get("stop_signals_sent"),
+            "host_did": [r.get("did") for r in host("ctrl_c_signal")],
+            "host_was_started": shell_exit.get("host_started", True),
+            "shell_code": shell_exit.get("code"), "host_code": shell_exit.get("host_code"),
+            "stopped_at_start": shell_exit.get("stopped_at_start"),
+            "host_left_by_itself": shell_exit.get("host_left_by_itself"),
+            "shell_waited_ms": None if waited is None else round(waited, 1),
+            "console_modes_after": shell_exit.get("modes"),
+            "console_modes_as_at_start":
+                shell_exit.get("modes") == [start["orig_in"], start["orig_out"]],
+            "lines_not_the_shells_while_stopping": len(foreign),
+            "lines_not_the_shells_examples": list(foreign)[:6],
+            "shell_said": [no_paths(line[line.index("shell-rs:"):])[:200]
+                           for line in lines if "shell-rs:" in line][-2:],
+            "start_log_tail": [no_paths(line)[:160] for line in start_lines[-3:]],
+        }
+        left = [role for role in watch if role not in gone]
+        self.results["stop"]["left_running"] = left
+        if left and self.child_pid:
+            subprocess.run(["taskkill", "/F", "/T", "/PID", str(self.child_pid)],
+                           capture_output=True, check=False)
+
+    def scenario_startloss(self) -> None:
+        """Shell first: the shell is ended while the host starts. The shell
+        held the terminal, and the host has shown nothing yet."""
+        import hand_check
+
+        args = self.args
+        args.allow_exit = True
+        self.spawn()
+        self.wait(lambda: self.shell("took_terminal"), 30, "the shell's first frame")
+        start = self.shell("start")[0]
+        shell_pid = int(start["pid"])
+
+        def host(kind: str) -> list[dict]:
+            return [r for r in load(self.child_log) if r.get("kind") == kind]
+
+        self.wait(lambda: host("start"), args.boot_timeout, "the host's start")
+        time.sleep(float(args.stop_at))
+        self.child_pid = int(host("start")[0]["pid"])
+        handle = hand_check.watch_handle(self.child_pid)
+        assert self.proc is not None
+        wrapper_pid = self.proc.pid  # stays on the console after the two programs
+        ended = time.perf_counter_ns()
+        wall = time.time_ns()
+        hand_check.terminate(shell_pid)
+        gone = None
+        deadline = time.perf_counter() + 150.0  # the application's own bound is 120 s
+        while gone is None and time.perf_counter() < deadline:
+            if hand_check.ended_within(handle, 0):
+                gone = round((time.perf_counter_ns() - ended) / 1e6, 1)
+            time.sleep(0.001)
+        if handle is not None:
+            hand_check.KERNEL32.CloseHandle(hand_check.wintypes.HANDLE(handle))
+        time.sleep(0.5)
+        modes_after = hand_check.console_modes_of(wrapper_pid)
+        records = load(self.child_log)
+        back = next((r for r in records if r.get("kind") == "terminal_put_back_first"), None)
+        left = [stamp for stamp in self.left_screen if stamp >= wall]
+        self.results["shell_lost_at_start"] = {
+            "s_after_the_host_started": float(args.stop_at),
+            "host_gone_ms": gone,
+            "host_noticed": next((str(r.get("kind")) for r in records if r.get("t", 0) >= wall
+                                  and str(r.get("kind")).startswith("shell_lost")), None),
+            "terminal_put_back_ms": None if back is None else round((back["t"] - wall) / 1e6, 1),
+            "alternate_screen_left_ms": round((left[0] - wall) / 1e6, 1) if left else None,
+            "console_modes_at_start": [start["orig_in"], start["orig_out"]],
+            "console_modes_after": modes_after,
+            "console_modes_as_at_start": modes_after == [start["orig_in"], start["orig_out"]],
+            "host_log_after": [str(r.get("kind")) for r in records if r.get("t", 0) >= wall
+                               and r.get("kind") not in ("stats", "key", "poll")][:10],
+            "host_left_running": gone is None,
+        }
+        if gone is None:
+            subprocess.run(["taskkill", "/F", "/T", "/PID", str(self.child_pid)],
+                           capture_output=True, check=False)
+
+    def scenario_startfail(self) -> None:
+        """Shell first: the host ends while it starts. It had no terminal to
+        print to, so the shell shows what it wrote on its way out."""
+        self.args.allow_exit = True
+        self.spawn()
+        shell_exit = self.wait(lambda: self.shell("exit"), self.args.boot_timeout,
+                               "the shell's exit")[-1]
+        time.sleep(0.8)
+        start = self.shell("start")[0]
+        failed = (self.shell("host_last_lines_shown") or [{}])[0]
+        lines = [line.strip() for line in self.screen_text().splitlines() if line.strip()]
+        self.results["start_failure"] = {
+            "shell_code": shell_exit.get("code"), "host_code": shell_exit.get("host_code"),
+            "failed_at_start": shell_exit.get("failed_at_start"),
+            "ended_after_s": round((shell_exit["t"] - start["t"]) / 1e9, 2),
+            "lines_shown": failed.get("lines_shown"),
+            "lines_in_start_log": failed.get("lines_in_start_log"),
+            "shell_said_so": any("the host ended while it was starting" in line
+                                 for line in lines),
+            "error_on_screen": any("the host fails while it starts" in line for line in lines),
+            "screen_tail": [no_paths(line)[:160] for line in lines][-8:],
+            "console_modes_after": shell_exit.get("modes"),
+            "console_modes_as_at_start":
+                shell_exit.get("modes") == [start["orig_in"], start["orig_out"]],
+        }
+
     def scenario_quitleg(self) -> None:
         self.boot()
         self.to_legacy()
@@ -871,8 +1258,28 @@ def main() -> int:
     parser.add_argument("--shell-exe", default=None, help="the ratatui shell; default is the stub")
     parser.add_argument("--out", required=True)
     parser.add_argument("--label", required=True)
+    parser.add_argument("--shell-first", action="store_true",
+                        help="ADR-385 Q8: the shell draws first; the host starts hidden")
+    parser.add_argument("--terminal-answers", default="none",
+                        choices=["none", "plain", "sixel", "kitty"],
+                        help="which terminal this harness plays when it is asked about images")
+    parser.add_argument("--start-keys", action="store_true",
+                        help="shell first: type a key per sample while the host starts")
+    parser.add_argument("--raw-out", action="store_true",
+                        help="keep every chunk written to the terminal (terminal-out.jsonl)")
+    parser.add_argument("--sample-every", type=float, default=0.25)
+    parser.add_argument("--start-only", action="store_true",
+                        help="start: quit once the host has attached")
+    parser.add_argument("--stop-at", default="1.0",
+                        help="startstop: seconds after the host's start, or 'ask' "
+                             "(while the shell asks the terminal)")
+    parser.add_argument("--stop-how", default="typed",
+                        choices=["typed", "q", "sent", "typed-twice"])
+    parser.add_argument("--second-after", type=float, default=1.0,
+                        help="typed-twice: seconds between the two Ctrl+C")
     parser.add_argument("--scenario", default="main",
-                        choices=["freeze", "main", "quitleg", "latekeys"])
+                        choices=["freeze", "main", "quitleg", "latekeys", "start",
+                                 "startstop", "startfail", "startloss"])
     parser.add_argument("--late", default=None, choices=["forward", "drop", "deliver"],
                         help="what the legacy UI does with keys it reads after the return key")
     parser.add_argument("--burst", type=int, default=10, help="latekeys: keys per cycle")
@@ -901,6 +1308,10 @@ def main() -> int:
     parser.add_argument("--resize-on-resume", action="store_true")
     args = parser.parse_args()
     args.allow_exit = False
+    if args.scenario in ("startstop", "startloss"):
+        # A waiting process in front that lets Ctrl+C signals through, as a
+        # window started by hand does.
+        args.root_wrapper = "ctrl-c"
     return Harness(args).run()
 
 

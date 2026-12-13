@@ -1,0 +1,67 @@
+{
+  "case": "kill-host-shell-shown",
+  "label": "hand-pty-first-kill-host-shell-shown",
+  "wrapper_ended": true,
+  "shell_exit_code": 1,
+  "console_modes_before": [
+    503,
+    7
+  ],
+  "console_modes_after": [
+    503,
+    7
+  ],
+  "console_modes_same": true,
+  "terminal_modes_last_switched": {
+    "focus_reports": true,
+    "alternate_screen": false,
+    "cursor_shown": true,
+    "mouse_1000": false,
+    "mouse_1003": false,
+    "mouse_1015": false,
+    "mouse_1006": false,
+    "bracketed_paste": false
+  },
+  "left_running_8s_after_shell_ended": [],
+  "ctrl_c_signals_at_wrapper": 0,
+  "shell_log_end": [
+    "after_child_exit:SHELL",
+    "released_terminal",
+    "host_last_lines_shown",
+    "exit"
+  ],
+  "host_log_end": [
+    "driver_start_skipped",
+    "host_start_facts",
+    "hidden"
+  ],
+  "kill": {
+    "target": "host",
+    "when": "now",
+    "detail": "at once",
+    "mid_switch": null,
+    "others_gone_ms": {
+      "launcher": 5.2,
+      "shell": 18.6
+    }
+  },
+  "shell_reported": {
+    "code": 1,
+    "host_code": 1,
+    "restored_from": "SHELL",
+    "host_left_by_itself": null,
+    "waited_ms": null
+  },
+  "host_on_shell_loss": null,
+  "ctrl_c": {
+    "signals_at_shell": 0,
+    "signals_at_host": 0,
+    "host_did": [],
+    "keys_at_shell": 0,
+    "keys_at_textual": 0,
+    "between_in": 502,
+    "host_last_field": ""
+  },
+  "made_by": "hand_check_pty.py with HANDOFF_SHELL_FIRST=1",
+  "date": "2026-12-13"
+}

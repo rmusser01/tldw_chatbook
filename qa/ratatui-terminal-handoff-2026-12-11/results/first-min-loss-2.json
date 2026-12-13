@@ -1,0 +1,36 @@
+{
+  "label": "first-min-loss-2",
+  "scenario": "startloss",
+  "guard": "both",
+  "quit_mode": "resume",
+  "child": "late",
+  "late": "forward",
+  "shell_lost_at_start": {
+    "s_after_the_host_started": 2.0,
+    "host_gone_ms": 51.7,
+    "host_noticed": "shell_lost_at_start",
+    "terminal_put_back_ms": 10.0,
+    "alternate_screen_left_ms": 10.0,
+    "console_modes_at_start": [
+      503,
+      7
+    ],
+    "console_modes_after": [
+      503,
+      7
+    ],
+    "console_modes_as_at_start": true,
+    "host_log_after": [
+      "shell_lost_at_start",
+      "terminal_put_back_first",
+      "exit",
+      "interpreter_exit"
+    ],
+    "host_left_running": false
+  },
+  "bytes_out": 1765,
+  "pyte_feed_errors": 0,
+  "shell_ticks_stopped_records": 0,
+  "shell_max_tick_gap_ms": 0.0,
+  "date": "2026-12-13"
+}

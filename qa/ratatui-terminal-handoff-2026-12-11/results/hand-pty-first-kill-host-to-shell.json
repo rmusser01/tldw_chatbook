@@ -1,0 +1,67 @@
+{
+  "case": "kill-host-to-shell",
+  "label": "hand-pty-first-kill-host-to-shell",
+  "wrapper_ended": true,
+  "shell_exit_code": 1,
+  "console_modes_before": [
+    503,
+    7
+  ],
+  "console_modes_after": [
+    503,
+    7
+  ],
+  "console_modes_same": true,
+  "terminal_modes_last_switched": {
+    "focus_reports": true,
+    "alternate_screen": false,
+    "cursor_shown": true,
+    "mouse_1000": false,
+    "mouse_1003": false,
+    "mouse_1015": false,
+    "mouse_1006": false,
+    "bracketed_paste": false
+  },
+  "left_running_8s_after_shell_ended": [],
+  "ctrl_c_signals_at_wrapper": 0,
+  "shell_log_end": [
+    "channel_closed:LEGACY",
+    "after_child_exit:LEGACY",
+    "host_last_lines_shown",
+    "exit"
+  ],
+  "host_log_end": [
+    "hidden",
+    "driver_started",
+    "shown"
+  ],
+  "kill": {
+    "target": "host",
+    "when": "to-shell",
+    "detail": "40.7 ms after this helper saw the switch begin; the switch had not finished",
+    "mid_switch": true,
+    "others_gone_ms": {
+      "launcher": 5.6,
+      "shell": 14.2
+    }
+  },
+  "shell_reported": {
+    "code": 1,
+    "host_code": 1,
+    "restored_from": "LEGACY",
+    "host_left_by_itself": null,
+    "waited_ms": null
+  },
+  "host_on_shell_loss": null,
+  "ctrl_c": {
+    "signals_at_shell": 0,
+    "signals_at_host": 0,
+    "host_did": [],
+    "keys_at_shell": 0,
+    "keys_at_textual": 0,
+    "between_in": 502,
+    "host_last_field": ""
+  },
+  "made_by": "hand_check_pty.py with HANDOFF_SHELL_FIRST=1",
+  "date": "2026-12-13"
+}

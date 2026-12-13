@@ -46,7 +46,15 @@ runs, 0.4 to 9.7 s later, by the host's own exit each time, and each
 profile started again afterwards; in the other 3 it was read as a key and
 the start went on
 ([before the first screen](#before-the-first-screen-in-the-full-application)).
-All of this was built and run under the pseudo-terminal on 2026-12-12. Steps for checking the handoff
+With the shell on screen first, as the owner then decided (ADR-385 Q8), its
+first frame is up 3 ms after it starts, where it used to come with the
+host's first report 16 to 22 s later. Nothing but the shell reached the
+terminal before the application's first show, and all 13 interrupted starts
+stopped. The application's first screen then takes about a second longer
+to appear, because its first paint moves to that moment
+([the shell on screen first](#the-shell-on-screen-first)).
+All of this was built and run under the pseudo-terminal on 2026-12-12 and
+2026-12-13. Steps for checking the handoff
 by hand in a real terminal window are in [HAND_CHECKS.md](HAND_CHECKS.md);
 they have not been run.
 
@@ -1298,16 +1306,19 @@ One Ctrl+C a run, at a chosen moment of the application's start, 13 runs
   and in its input. This is read from these runs and from the code; no run
   showed the clash. The owner decided it the same day (ADR-385 Q8, now in
   rule 2): until its first show the host leaves the terminal alone, and
-  the shell asks the terminal and passes the answer on. Not built here.
+  the shell asks the terminal and passes the answer on. That was built the
+  next day, and runs with the rule off then showed the clash
+  ([the shell on screen first](#the-shell-on-screen-first)).
 
 ### Limits
 
 - A pseudo-terminal, Windows. In a window:
   [HAND_CHECKS.md](HAND_CHECKS.md), part 7.
 - The full application was run with one signal, not two.
-- The spike's shell does not ask the terminal about images and its host is
-  not silent before its first show (ADR-385 Q8): neither is built, and the
-  shell still takes the terminal only after the host's first report.
+- These runs had the earlier order of start: the shell took the terminal
+  only after the host's first report, did not ask the terminal about
+  images, and its host was not silent. The order ADR-385 Q8 asks for is
+  [below](#the-shell-on-screen-first).
 - Before the first screen the full application was interrupted once at
   each moment in the table, 13 runs in all, in a new profile. A pending
   migration of an older database was not interrupted, and a Ctrl+C in the
@@ -1325,8 +1336,222 @@ One Ctrl+C a run, at a chosen moment of the application's start, 13 runs
 - Linux has its own form of all this (`SIGINT`, the terminal's `ISIG`
   flag). It is part of the Linux check.
 
+## The shell on screen first
+
+ADR-385 rule 2, as the owner decided it on 2026-12-12 (Q8): until its first
+show the host leaves the terminal alone, and the shell asks the terminal
+about images and passes the answer on. Built in the spike on 2026-12-13
+behind `HANDOFF_SHELL_FIRST=1`; without it the order is the one every
+section above ran. The harness answered as a terminal would
+(`--terminal-answers`); every earlier run had a terminal that answers
+nothing. Product code is unchanged. The machine was at 13 to 56% CPU at
+the start of the seven runs that recorded it.
+
+### Times per action
+
+The full application in a new profile, both orders on the same day
+(`results/live-first-*.json`). "Before" is the order of the sections above:
+the host first, and the shell on screen at the host's first report
+(`live-first-old-*` and `live-first-raw-old*`, with a terminal that answers
+unless the cell says otherwise).
+
+| Action | Shell first | Before |
+| --- | --- | --- |
+| Launch to the shell's first frame | 2.4 to 4.3 ms in the shell, 29 to 119 ms seen from outside (18 runs) | 15.5 to 18.6 s (5 runs); 21.2 to 22.5 s with a terminal that answers nothing (3 runs) |
+| The shell asks the terminal and has the answer | 6.2 to 9.6 ms (17 runs); 1005 ms with a terminal that answers nothing (1 run, the shell's 1 s bound) | the shell does not ask |
+| Launch to the host's first report | 15.5 to 20.2 s, median 16.9 (18 runs) | 15.5 to 18.6 s, median 16.7 (5 runs) |
+| `l` to the host's report that the application is shown, the first time | 355 to 1417 ms, median 833 (11 runs) | 357 to 1305 ms, median 670 (5 runs) |
+| `l` to the application's first text on the terminal, the first time | 913 to 1606 ms, median 1372 (11 runs) | 105 to 1053 ms, median 206 (5 runs) |
+| Ctrl+C or `q` while the host starts, to the host gone | 81 ms to 4.5 s by the moment; 13 of 13 starts stopped | 0.4 to 9.7 s in 10 of 13; the other 3 went on (2026-12-12) |
+| A second start after a stopped one, to the host's first report | 11.1 to 15.1 s (13 of 13 came up) | not run on the same day |
+
+Stopping a start, by the moment (`results/live-first-stop-*.json`). Times
+are from the key, or from the signal in the one run where the helper sent
+it:
+
+| The application was | Runs | What answered the signal | Host gone | Shell gone, terminal back | Host exit code |
+| --- | --- | --- | --- | --- | --- |
+| importing, 2.1 and 5.1 s after it started | 2 | Python's own `KeyboardInterrupt` | 81 and 296 ms | 91 and 304 ms | `0xC000013A` |
+| in its main for 0.4 s, its handlers not yet set | 1 | Python's own `KeyboardInterrupt` | 344 ms | 358 ms | `0xC000013A` |
+| building the app, 0.1 to 3.3 s in; one of them stopped with `q` | 5 | the application's handler, which unwinds | 0.32 to 2.81 s | 0.33 to 2.83 s | 130 |
+| in Textual's run for 0.3 s, never shown | 1 | the application's handler, which unwinds | 729 ms | 742 ms | 130 |
+| mounting its first screen, never shown, 1.1 to 3.1 s in; one signal sent by the helper | 3 | the application's ordinary exit | 2.44 to 4.49 s | 2.44 to 4.50 s | 0 |
+| in the same stretch; Ctrl+C typed twice, 1.0 s apart | 1 | the ordinary exit, then the hard exit at the second | 1030 ms, 29 ms after the second | 1039 ms | 130 |
+
+The minimal child (`results/first-min-*.json`): the shell's first frame
+after 2.7 to 2.8 ms, the terminal's answer in 7.9 to 9.4 ms, the first show
+14 to 20 ms after `l` (6 runs).
+
+### How it is built
+
+- **The shell** takes the terminal before it starts anything, draws a
+  starting screen, and asks the terminal three questions in one write: the
+  Kitty graphics query, the cell size (`CSI 16 t`) and the primary device
+  attributes, which every terminal answers, as the end mark. It reads the
+  replies itself with the console's input in the mode replies need, for at
+  most 1 s (`HANDOFF_ASK_TIMEOUT_MS`), then starts the host. These are the
+  questions `textual_image` asks today.
+- **What the shell passes to the host**, in its environment: whether the
+  terminal answered, Sixel, Kitty graphics, the cell size, the terminal's
+  size, and the console modes the session began with.
+- **The host** (`quiet_start.py`, first import) points Python's `stdout`
+  and `stderr` at a start log beside the shell's log. `child_full.py`
+  gives `textual_image` the shell's answer before the application imports
+  it, so it asks nothing. Textual's driver does not start, and every write
+  it makes is dropped and counted, until the first show; the first show
+  starts the driver for the first time.
+- **While the host starts the shell draws and reads.** `q` or Ctrl+C is a
+  key there. The shell sends the host a Ctrl+C signal and waits for the
+  host's own exit, as long as the application's bound allows (120 s). A
+  second Ctrl+C sends a second signal. A Ctrl+C typed while the shell is
+  still asking the terminal ends the shell before any host exists.
+- **A host that ends while it starts** has no terminal to print to. The
+  shell puts the terminal back and prints the last 12 lines of the start
+  log under a line that says so, and ends with the host's exit code.
+
+### What the runs show
+
+- **Nothing but the shell reached the terminal before the first show.**
+  18 starts of the full application: 634 looks at the screen found no line
+  the shell had not drawn, and 1180 samples of the console's modes were all
+  the shell's. On the wire each run had one Kitty question, one cell-size
+  question, two attribute questions and one cursor question; the second
+  attribute question and the cursor question are the pseudo-terminal's own.
+  The application asked nothing. Its 24 start lines were in the start log.
+- **Keys typed during the start were read by the shell.** One key every
+  half second (`x`, Up, Enter, `y`, Down, Tab in turn), 222 keys in six
+  runs: 220 read as keys by the shell, and 2 typed while the shell was
+  asking a terminal that answers nothing, which that read took and counted.
+- **The application used the answer it was told.** `textual_image` chose
+  its Sixel class when the terminal said Sixel, its Kitty class when the
+  terminal answered the Kitty question, and half cells otherwise, with the
+  terminal's cell size (`image_class` in the results). When the terminal
+  answered nothing it was told so and used half cells with its default cell
+  size. No image was drawn in any run.
+- **With the rule off, the clash the earlier section predicted is there**
+  (`results/live-first-ctl-*.json`; the application asks and writes, the
+  shell draws and reads; 8 runs).
+  - The application's start lines were on the shell's screen: 58 to 221
+    different lines a run that the shell had not drawn.
+  - With keys typed during the start, the application's question did not
+    end while the typing went on in 4 of 6 runs: 83 and 85 s where the
+    typing stopped after 90 s, and not within 240 s where it went on for
+    240 s. The host never reported in those two. `textual_image` gives each
+    read 2 s, not the whole question, and the reply it waits for had been
+    read by the shell (read from its code, `capture_until_primary_da`). In
+    the other 2 runs the application got the reply first, and 2 typed keys
+    in each went to a reader that was not the shell.
+  - With no key typed (1 run) the question failed after 2.9 s, and the
+    shell had read 5 characters nobody typed: the terminal's reply.
+  - With the application told the answer but neither hidden nor quiet (1
+    run): no question, 73 lines on the shell's screen, and Textual's input
+    mode in 15 of 67 samples.
+- **Every start that was interrupted stopped, and the profile started
+  again.** 13 of 13 (table); the two moments at which a typed Ctrl+C was a
+  key that nobody acted on are gone, because the application no longer
+  asks the terminal and Textual no longer takes the input before the first
+  show. In all 13 the host left by itself, the shell ended none, its exit
+  code was 130, no line but the shell's was on the screen, the console
+  modes were as before the run and nothing was left running. The second
+  start on each profile took a turn and saved the whole reply; all ten
+  databases were there with `integrity_check` ok.
+- **A host that failed while starting was shown by the shell.** The full
+  application raised in its main (1 run): the shell printed its line and 12
+  of the 28 lines in the start log, the error among them, 7.5 s after
+  launch; both exit codes were 1 and the console modes were as before.
+- **The first show now pays for the first paint.** The host's "shown"
+  report comes about as soon as before (table), but the application's
+  first text is on the terminal about a second later than before. In the
+  two runs of each order whose terminal output was kept, the first text
+  came 765 and 850 ms after Textual started, against 84 and 105 ms before:
+  there Textual had painted once at the start, and its first show was a
+  repaint. Which part of the first paint the time goes to was not traced.
+  ADR-385 rule 3 leaves open whether the host should draw once while
+  hidden.
+- **Whether the start itself is slower or faster was not shown.** Launch to
+  the host's first report was within the spread of the runs in both orders
+  when the terminal answers. When it answers nothing the old order waits
+  for it in the application (3.8 s from its main to the app build, against
+  0.7 to 1.7 s in every other run); the shell's bound for the same wait is
+  1 s.
+- **The earlier cases still pass with the shell first.** The full
+  application: a streamed reply with four hides and three shows during it,
+  the reply on screen from start to end, a late Enter, a Ctrl+C signal
+  hidden and on screen (host gone 556 and 544 ms), the shell ended during a
+  reply, and 300 Ctrl+C written across five switches, all read as keys (7
+  runs, `results/live-first-reg-*.json`). The minimal child: the 20 kill,
+  signal and Ctrl+C cases of `hand_check_pty.py`
+  (`results/hand-pty-first-*.json`).
+
+### What the rule brought with it
+
+Building the rule added things it does not name; ADR-385 rule 2 lists
+them. They are in the spike, and the owner has not reviewed them. The last
+one here is about the pseudo-terminal, not about the rule.
+
+- **The shell must pass the console's start modes to the host.** The host
+  used to read them at its own start. With the shell first the console is
+  already in the shell's raw mode by then, and a host that outlived the
+  shell put that mode back: the console was left in `0x98` in 8 of 8
+  shell-loss cases (`results/hand-pty-firstb-*.json`), and in its start
+  mode in 8 of 8 once the shell passed the modes on.
+- **The host must watch the shell from its own start, not from its first
+  screen.** A shell ended while the host started left the host starting,
+  hidden, with nothing on the terminal; it was gone only when the console
+  closed 40.2 s later (`results/first-min-loss-before-fix.json`). Now a
+  thread started with the host's first import waits on the shell's
+  process, puts the terminal back and ends the start by the application's
+  Ctrl+C rule. Minimal child, 5 runs: the terminal was back 9 to 14 ms
+  after the shell was ended and the host was gone after 52 to 57 ms, after
+  3.0 s when its exit takes 3 s, and after 5.0 s by the spike's bound when
+  it ignores the signal. Full application, 3 runs
+  (`results/live-first-loss-*.json`): the terminal was back after 230 ms
+  while it imported, 3 ms while it built the app and 1.6 s while it
+  mounted its first screen, and the host was gone after 0.4, 2.3 and 3.0 s.
+  The watch runs inside the host's interpreter and waits when that is
+  busy; the 1.6 s was not traced further.
+- **`textual_image` has to be told through its private cache**
+  (`probe_terminal._result`). It has no public way.
+- **The pseudo-terminal asks the terminal for the cursor position** when a
+  program reads the screen's state after a write the pseudo-terminal passed
+  on without knowing it, and holds all output until the answer comes, about
+  0.5 s when none does. The shell's first redraw after its question took
+  507 ms with a silent stand-in and 3.5 ms once the harness answered. Every
+  earlier run had the silent stand-in; a real terminal answers.
+
+### Limits
+
+- A pseudo-terminal, Windows, and a harness that plays the terminal. No
+  real terminal's answers were read, and no image was drawn.
+  [HAND_CHECKS.md](HAND_CHECKS.md) says how to start a run this way in a
+  window.
+- The quiet start covers Python's `stdout` and `stderr`. A write straight
+  to the console by a library, or by a program the host starts, is not
+  stopped; none was seen in these runs.
+- The start log also takes what the host prints after its first show. A
+  fault in the spike's own first try showed what that means: its host
+  crashed at the first show, Textual's traceback went into the log, the
+  host's exit code was 0, and the shell said nothing. The shell now prints
+  the log's last lines when a host ends by itself with another exit code
+  than 0, which that one did not have. How the shell learns of a UI crash
+  is open.
+- Stopping a start was run once at each moment in the table, in a new
+  profile. A pending migration of an older database was not interrupted.
+- What `q` and Ctrl+C do on the starting screen, and that a Ctrl+C during
+  the terminal question ends the shell at once, are the spike's choices.
+- The shell's question is bounded at 1 s, and a terminal that answers
+  later than that was not tried; its late reply would be read as keys.
+- With the flag off, the shell and the host behave as in the sections
+  above. The Python stand-in shell is unchanged.
+- Linux: the questions and replies are the same bytes; the terminal modes
+  and the signal are not. Part of the Linux check.
+
 ## Not tested
 
+- The shell first in a real window: what a real terminal answers to the
+  three questions, an image drawn with that answer, a terminal that answers
+  later than the shell's bound, and a UI crash after the first show
+  ([above](#the-shell-on-screen-first)).
 - Late keys: mouse, focus and paste reports that arrive at a switch, Alt
   combinations, and a keyboard in a real terminal window.
   [HAND_CHECKS.md](HAND_CHECKS.md) has the steps.
@@ -1367,15 +1592,16 @@ One Ctrl+C a run, at a chosen moment of the application's start, 13 runs
 
 | File | Role |
 | --- | --- |
-| `shell-rs/` | The ratatui shell (binary `shell-rs`). Spawns the child on the same console; loopback control channel with a per-launch token. Handles forwarded late keys before it reads the console. Ends the session and puts the terminal back when the host ends, and keeps Ctrl+C a key between the two programs. Windows only. |
+| `shell-rs/` | The ratatui shell (binary `shell-rs`). Spawns the child on the same console; loopback control channel with a per-launch token. Handles forwarded late keys before it reads the console. Ends the session and puts the terminal back when the host ends, and keeps Ctrl+C a key between the two programs. With `HANDOFF_SHELL_FIRST=1` it draws and reads before it starts the host, asks the terminal about images, starts the host hidden and quiet, and can stop a start. Windows only. |
 | `shell-rs/src/console.rs` | A small ratatui Console view (binary `console`). Owns the terminal, starts `child_host.py` and draws what it streams. |
 | `shell_stub.py` | Python stand-in for the shell, written before Rust was installed. Same protocol and log format. It has neither the lifetime rule nor the Ctrl+C fix. |
-| `handoff_child.py` | The Textual side: suspend, hold, resume, guards, late-key capture, the read of the console's buffer at each switch, the watch on the shell and the stop when it is gone, counters. A mixin. |
+| `handoff_child.py` | The Textual side: suspend, hold, resume, guards, late-key capture, the read of the console's buffer at each switch, the watch on the shell and the stop when it is gone, the hidden start (Textual's driver does not start before the first show), counters. A mixin. |
+| `quiet_start.py` | Imported first by a host: points Python's `stdout` and `stderr` at the start log the shell names, so the host's start lines stay off the terminal. |
 | `child_min.py` | Minimal Textual app using the mixin. |
-| `child_late.py` | `child_min.py` with a focused input field, so that a key reaching the Textual UI shows in the field. |
+| `child_late.py` | `child_min.py` with a focused input field, so that a key reaching the Textual UI shows in the field. Test switches for a start: a delay, a failure, a slow or ignored Ctrl+C. |
 | `child_prod.py` | Production `TextualAppGuards`, full app CSS and `LogsScreen` in a private profile, isolated as `qa/windows-terminal-resize-2026-10-28/native_probe.py` is. |
 | `private_profile.py` | Puts a child in a private profile and saves the few settings the runs need. Refuses to go on if any profile path resolves outside that profile. |
-| `child_full.py` | The real application in a private profile, with the mixin added. Counts the Console poll's ticks; with `HANDOFF_PAUSE_POLL=1` it pauses that poll while hidden. |
+| `child_full.py` | The real application in a private profile, with the mixin added. Counts the Console poll's ticks; with `HANDOFF_PAUSE_POLL=1` it pauses that poll while hidden. Gives `textual_image` the shell's answer about the terminal. |
 | `child_headless.py` | The app's own Console engine (`MobileChatService`) in a private profile, with no Textual application. Takes `send` and `quit` on stdin. |
 | `floor_turn.py` | Drives `child_headless.py` through the same two turns and measures them. No pseudo-terminal. |
 | `child_host.py` | The same engine behind the ratatui client's loopback channel, in a private profile. `--trace` times the reply's text at each stage inside it. |
@@ -1383,11 +1609,11 @@ One Ctrl+C a run, at a chosen moment of the application's start, 13 runs
 | `profile_window.py` | CPU per thread for a stretch of a run, and py-spy for the stacks. Used by `live_turn.py` and `floor_turn.py`. |
 | `stack_summary.py` | Turns a profiled run into CPU-seconds per kind of work. Wrote `results/profile-*.json`. |
 | `stub_provider.py` | Loopback stand-in for a llama.cpp server: a paced streamed reply, or one tool call. Logs every request. `--chunked` streams with chunked transfer encoding; the runs before the trace did not use it. |
-| `live_turn.py` | Drives `child_full.py` through a streamed turn, an approval, a late Enter, the loss of the shell, a Ctrl+C signal, a Ctrl+C before the first screen or Ctrl+C floods at switches, on top of `harness_conpty.py`. |
+| `live_turn.py` | Drives `child_full.py` through a streamed turn, an approval, a late Enter, the loss of the shell, a Ctrl+C signal, a Ctrl+C before the first screen, Ctrl+C floods at switches, or a start with the shell first (watched, failed, or with the shell ended), on top of `harness_conpty.py`. |
 | `collect_live.py` | Copies a live run's summary into `results/` without local paths. |
-| `harness_conpty.py` | Drives everything under a Windows pseudo-terminal and measures. |
+| `harness_conpty.py` | Drives everything under a Windows pseudo-terminal and measures. Can answer the questions programs ask the terminal, as a plain, a Sixel or a Kitty-graphics terminal would. |
 | `HAND_CHECKS.md` | Steps for checking the handoff by hand in a real terminal window. Not run yet. |
-| `hand_check.py` | Helper for those steps. Starts a run with the key logs on, prints which program read each key, ends one process at once or timed into a switch, sends the run's window a Ctrl+C signal, and prints the console modes. Standard library only. |
+| `hand_check.py` | Helper for those steps. Starts a run with the key logs on (`run --shell-first` for the shell on screen first), prints which program read each key and what the terminal answered the shell, ends one process at once or timed into a switch, sends the run's window a Ctrl+C signal, and prints the console modes. Standard library only. |
 | `hand_check_pty.py` | Tries `hand_check.py`, the kill cases, Ctrl+C at a switch and at boot, and a Ctrl+C sent as a signal, under the pseudo-terminal. Wrote `results/hand-pty-*.json`. |
 | `summarize.py` | Prints one result file compactly. |
 | `results/*.json` | One summary per run; the full-application runs are `live-*.json`. Local paths are replaced. Raw per-run logs and screens were not kept. |
@@ -1408,7 +1634,8 @@ qa\ratatui-terminal-handoff-2026-12-11\shell-rs\target\release\shell-rs.exe qa\r
 ```
 
 [HAND_CHECKS.md](HAND_CHECKS.md) has the steps for a full check by hand, with
-a helper that shows which program read each key.
+a helper that shows which program read each key. Set
+`$env:HANDOFF_SHELL_FIRST="1"` first for the shell on screen first.
 
 The harness needs an interpreter with `pywinpty` and `pyte`, kept apart from
 the project environment:
@@ -1432,6 +1659,14 @@ C:\path\to\hvenv\Scripts\python.exe qa\ratatui-terminal-handoff-2026-12-11\harne
   Textual's own behaviour; add `--bounces 0 --escapes 0 --floods 0 --switch-rounds 0`
   to it, because those steps assume forwarding. On a loaded machine raise
   `--key-wait` and `--step-timeout`.
+- The shell first: add `--shell-first --terminal-answers plain` (or `sixel`,
+  `kitty`, `none`) to any scenario. `--scenario start --start-keys` watches
+  a start and types during it; `startstop --stop-how typed` (or `q`, `sent`,
+  `typed-twice`) stops one; `startfail --env HANDOFF_TEST_FAIL_AT_START=1`
+  fails one; `startloss --stop-at 2` ends the shell during one. `--env
+  HANDOFF_TEST_START_DELAY_S=3` stands in for the application's imports, and
+  `--env HANDOFF_START_HIDDEN=0 --env HANDOFF_START_LOG=` is the control with
+  the rule off.
 - For `child_prod.py` add `--child prod-parts --child-args "<abs path>\child_prod.py|--profile|<private profile dir>" --real-marker "Application logs" --boot-timeout 180`.
   The profile directory must sit under an owned private parent, not `%TEMP%`.
   Delete it afterwards.
@@ -1458,6 +1693,12 @@ C:\path\to\hvenv\Scripts\python.exe qa\ratatui-terminal-handoff-2026-12-11\live_
   init+1` (a mark of the start, plus seconds; `--signal-how sent` sends a
   signal where a typed Ctrl+C would be a key). A second start on the same
   `--profile`: `--scenario startagain`.
+- The shell first: `--scenario start --shell-first --terminal-answers plain
+  --start-keys` (`--start-only` ends at the host's first report, `--raw-out`
+  keeps the terminal's output); `--scenario startloss --stop-at 8.5` ends
+  the shell that many seconds after the host began; `--scenario startfail
+  --env HANDOFF_TEST_FAIL_AT_START=1` fails the start. The other scenarios
+  take `--shell-first` too.
 - A Ctrl+C sent as a signal in the middle of a reply: `--scenario sigint`
   (`--hide-first` for a hidden application). Ctrl+C written across
   switches: `--scenario ctrlcflood`, and with `--env

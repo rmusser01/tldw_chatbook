@@ -1,0 +1,132 @@
+{
+  "label": "live-first-ctl-1",
+  "scenario": "start",
+  "guard": "both",
+  "quit_mode": "resume",
+  "child": "full-app",
+  "late": "forward",
+  "provider_chunked": false,
+  "provider_nodelay": false,
+  "start": {
+    "first_frame_ms": 2.4,
+    "first_frame_seen_ms": 34.4,
+    "host_attached_ms": 16448.3,
+    "frames_before_attach": 151,
+    "terminal_played": "plain",
+    "shell_asked": {
+      "answered": null,
+      "sixel": null,
+      "tgp": null,
+      "cell": null,
+      "took_ms": null,
+      "typed": null
+    },
+    "questions_on_the_wire": {
+      "kitty": 1,
+      "cell": 1,
+      "attrs": 2,
+      "cursor": 2
+    },
+    "keys_typed": 33,
+    "keys_read_by_shell": 37,
+    "keys_read_while_starting": 31,
+    "attached_within_the_watch": true,
+    "keys_read_while_asking": 0,
+    "all_keys_read": false,
+    "screen_samples": 33,
+    "lines_not_the_shells": 58,
+    "lines_not_the_shells_examples": [
+      "fig.py module is being imported/executed NOW.pip install tokenizers",
+      "ured chat dictionaries folder exists: <path>",
+      "<a line with a local path>",
+      "2026-12-13 00:42:28.743 -08:00 | DEBUG    | tldw_chatbook.config:_load_settings_uncached:3798 - load_settings: Configura",
+      "<a line with a local path>",
+      "2026-12-13 00:42:28.743 -08:00 | INFO     | tldw_chatbook.config:<module>:8998 - Default API Endpoint (from config.py gl",
+      "obal scope): openai.561 -08:00 | INFO     | tldw_chatbook.config:_load_cli_config_bootstrap_unlocked:4523 - Created defa",
+      "ult CLI config file at <path>"
+    ],
+    "shell_modes": [
+      152,
+      7
+    ],
+    "mode_samples": 61,
+    "mode_samples_not_the_shells": [
+      [
+        520,
+        7
+      ]
+    ],
+    "mode_samples_by_input_mode": {
+      "152": 48,
+      "520": 13
+    },
+    "modes_at_attach": [
+      152,
+      7
+    ],
+    "host_driver_start_skipped": false,
+    "textual_started_before_attach": true,
+    "host_saw_modes_at_mount": [
+      520,
+      7
+    ],
+    "host_quiet": false,
+    "image_class": "halfcell",
+    "image_answer_told": null,
+    "start_log_lines": 0
+  },
+  "boot_to_shell_ms": 16476.1,
+  "hello": {
+    "boot_ms": 15300.1654,
+    "guard": "both",
+    "quit_mode": "resume",
+    "textual": "8.2.8",
+    "driver": "WindowsResizeDriver/WindowsDriver",
+    "app": "HandoffTldwCli",
+    "pid": 11928
+  },
+  "shell": "ratatui",
+  "console_modes": {
+    "orig_in": 503,
+    "orig_out": 7,
+    "between_in": 502,
+    "raw_in": 152,
+    "raw_out": 7
+  },
+  "exit": {
+    "shell_alive_after": false,
+    "shell_exit_status": 0,
+    "shell_code_logged": 0,
+    "child_code": 0,
+    "modes_after_child_exit": [
+      152,
+      7
+    ],
+    "final_modes": [
+      503,
+      7
+    ],
+    "final_modes_equal_original": true,
+    "child_exit_logged": true,
+    "child_process_left_running": false
+  },
+  "bytes_out": 16145,
+  "pyte_feed_errors": 0,
+  "shell_ticks_stopped_records": 1,
+  "shell_max_tick_gap_ms": 1050.1811,
+  "start_marks_s_after_the_shell_started": {
+    "host started": 0.76,
+    "its main entered": 6.91,
+    "app build began": 8.16,
+    "app built": 11.51,
+    "run entered": 11.51,
+    "Textual started": 11.52,
+    "first report": 16.44,
+    "from its main to the app build, s": 1.25,
+    "shell samples while starting, by console input mode": {
+      "152": 48,
+      "520": 13
+    }
+  },
+  "date": "2026-12-13"
+}

@@ -11,8 +11,8 @@ Nothing in this file has been run in a real window. Where a step says what to
 expect, it also says where that comes from: a pseudo-terminal run, or a
 reading of the code.
 
-Time: about 30 minutes for parts 1 to 5 in one kind of window, and 20 more
-for parts 6 and 7.
+Time: about 30 minutes for parts 1 to 5 in one kind of window, 20 more
+for parts 6 and 7, and 10 for part 8.
 
 ## What you need
 
@@ -376,6 +376,64 @@ the host has. The helper sends the signal from window B; no key is typed:
   says how long each program took to go, and the run's totals say `a Ctrl+C
   signal was sent on purpose`.
 
+## Part 8: the shell on screen first
+
+ADR-385 rule 2 as the owner decided it on 2026-12-12 (Q8): the shell draws
+and reads from the start and asks the terminal about images, and the host
+leaves the terminal alone until its first show. `--shell-first` starts a run
+that way. The minimal child starts in under a second, so these runs make it
+wait 8 s first, as the application's imports would:
+
+```powershell
+.venv\Scripts\python.exe qa\ratatui-terminal-handoff-2026-12-11\hand_check.py run wt-f1 --shell-first --env HANDOFF_TEST_START_DELAY_S=8
+```
+
+Not known from any run: what a real terminal answers. Under the
+pseudo-terminal a harness played the terminal (README, "The shell on screen
+first").
+
+1. **Start the run and watch window A.** The shell's four lines should be
+   there at once, with `state=STARTING` and a line `host starting for … s`
+   that counts up. Did anything else appear in window A before the count
+   stopped: a line of text, a flicker, the cursor somewhere else? In the
+   pseudo-terminal nothing did, in 18 starts of the full application.
+2. **Type while it counts:** letters (not `q`), arrows, Enter, Tab. The
+   shell's `shell keys=` line should count each of them once, and window B
+   should print none of them as read by Textual.
+3. **What did the terminal answer?** Window B prints it about as soon as
+   the shell is up: `the terminal answered in … ms: Sixel yes/no, Kitty
+   graphics yes/no, cell WxH pixels`, or that it did not answer within a
+   second. Write the line down for each kind of window. Windows Terminal
+   should say Sixel yes from version 1.22 on; the classic console window is
+   not expected to answer the first two questions. Both are expectations
+   from their documentation, not from a run.
+4. **When the count stops** the state becomes `SHELL` and the ordinary
+   four lines are there. `l` shows Textual for the first time. Does its
+   screen come up whole, at the window's size, with the keys typed in step
+   2 absent from its field? Ctrl+B, then `q`.
+5. **Stop a start.** New run, same command. While it counts, press Ctrl+C
+   once. Window A should print `shell-rs: the start was stopped; the host
+   ended on its own (exit code …). The terminal was put back.` and the
+   prompt, and the totals should say the console modes are the same as at
+   the start. Do it again with `q` instead.
+6. **A start that fails.** New run with `--env HANDOFF_TEST_FAIL_AT_START=1`
+   added. Window A should print `shell-rs: the host ended while it was
+   starting (exit code 1). The terminal was put back. Its last lines:` and
+   below it the host's traceback, each line behind `  | `.
+7. **End the shell while the host starts.** New run; while it counts, in
+   window B:
+
+   ```powershell
+   .venv\Scripts\python.exe qa\ratatui-terminal-handoff-2026-12-11\hand_check.py kill wt-f4 --target shell --when now
+   ```
+
+   Then answer the questions under "After a kill". In the pseudo-terminal
+   the host put the terminal back 9 to 14 ms after the shell was ended and
+   was gone after 52 to 57 ms (3 runs).
+
+Steps 5 to 7 were tried once each with this helper under the
+pseudo-terminal, where the terminal answers nothing.
+
 ## What to record
 
 For each kind of window: the run names, and for each part what only eyes can
@@ -390,6 +448,7 @@ tell. The logs hold the rest.
 | 5 focus and resize | | | |
 | 6 K1 to K9 | | | |
 | 7 S1 to S3 | | | |
+| 8 shell first; the terminal's answer | | | |
 
 ## Limits of these steps
 

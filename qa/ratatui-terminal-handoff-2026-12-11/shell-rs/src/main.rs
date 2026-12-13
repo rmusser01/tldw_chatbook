@@ -30,8 +30,24 @@
 //! A Ctrl+C signal that still arrives is counted and left to the host, whose
 //! own rule answers it with a bounded exit; this shell ends when the host
 //! does. Before the host's first report it ends the session: the shell waits
-//! for the host's own exit (HANDOFF_BOOT_EXIT_WAIT_S, 5 s here) before it
-//! ends the host itself.
+//! for the host's own exit (HANDOFF_BOOT_EXIT_WAIT_S, 120 s, the application's
+//! own bound) before it ends the host itself.
+//!
+//! HANDOFF_SHELL_FIRST=1 (ADR-385 rule 2, Q8): the shell draws and reads
+//! before the host exists. It takes the terminal at once, asks the terminal
+//! which image protocols it has, and only then spawns the host, with the
+//! answer (HANDOFF_TERM_*), HANDOFF_START_HIDDEN=1 (Textual must not touch
+//! the terminal before its first show) and HANDOFF_START_LOG (where the
+//! host's start lines go in place of the terminal). It also passes the
+//! console modes the session began with (HANDOFF_TERM_START_MODES), which
+//! the host needs to put the terminal back if the shell is lost, and the
+//! terminal's size (HANDOFF_TERM_SIZE). While the host starts,
+//! `q` or Ctrl+C stops the start: the shell sends the host a Ctrl+C signal
+//! and waits for the host's own exit; a second Ctrl+C sends a second signal.
+//! A host that ends while it starts has its last lines printed by the shell.
+//! Controls: HANDOFF_ASK_TERMINAL=0 (the shell does not ask), and
+//! HANDOFF_START_HIDDEN=0 or an empty HANDOFF_START_LOG (the host starts as
+//! it does without the shell).
 
 use std::{
     collections::{hash_map::RandomState, BTreeMap, VecDeque},
@@ -74,7 +90,41 @@ unsafe extern "system" {
     fn GetConsoleMode(handle: *mut c_void, mode: *mut u32) -> i32;
     fn SetConsoleMode(handle: *mut c_void, mode: u32) -> i32;
     fn SetConsoleCtrlHandler(handler: Option<extern "system" fn(u32) -> i32>, add: i32) -> i32;
+    fn GenerateConsoleCtrlEvent(ctrl_event: u32, process_group: u32) -> i32;
+    fn WaitForSingleObject(handle: *mut c_void, milliseconds: u32) -> u32;
+    fn GetNumberOfConsoleInputEvents(handle: *mut c_void, count: *mut u32) -> i32;
+    fn ReadConsoleInputW(
+        handle: *mut c_void,
+        buffer: *mut InputRecord,
+        length: u32,
+        read: *mut u32,
+    ) -> i32;
 }
+
+/// Windows' KEY_EVENT_RECORD.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct KeyEventRecord {
+    key_down: i32,
+    repeat_count: u16,
+    virtual_key: u16,
+    scan_code: u16,
+    unicode_char: u16,
+    control_keys: u32,
+}
+
+/// Windows' INPUT_RECORD. Its union is as large as a key record, and only
+/// key records are looked at here.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct InputRecord {
+    event_type: u16,
+    _padding: u16,
+    key: KeyEventRecord,
+}
+
+const KEY_EVENT: u16 = 0x0001;
+const ENABLE_VIRTUAL_TERMINAL_INPUT: u32 = 0x0200;
 
 const ENABLE_PROCESSED_INPUT: u32 = 0x0001;
 const ENABLE_PROCESSED_OUTPUT: u32 = 0x0001;
@@ -83,6 +133,9 @@ const CTRL_C_EVENT: u32 = 0;
 /// The shell's exit code when a Ctrl+C signal ended the session before the
 /// host's first report.
 const EXIT_CTRL_C_AT_BOOT: i32 = 130;
+/// How long the shell waits for the host's own exit when a start is stopped:
+/// the application's own bound for a graceful exit.
+const BOOT_EXIT_WAIT_S: f64 = 120.0;
 
 /// Console modes found at start, for the repair on any way out.
 static ORIG_IN: AtomicU32 = AtomicU32::new(u32::MAX);
@@ -133,6 +186,122 @@ fn restore_start_state(leave_screen: bool) {
 }
 
 type Term = Terminal<CrosstermBackend<io::Stdout>>;
+
+/// What the terminal said about images (ADR-385 Q8: the shell asks, once,
+/// before the host exists, and passes the answer on).
+#[derive(Default)]
+struct TermAnswer {
+    /// The terminal answered the last question (its primary attributes).
+    answered: bool,
+    sixel: bool,
+    /// The Kitty terminal graphics protocol.
+    tgp: bool,
+    /// A cell in pixels, (width, height), if the terminal said.
+    cell: Option<(u32, u32)>,
+    took_ms: f64,
+    /// Characters read that were no part of an answer: typed meanwhile.
+    typed: u64,
+    ctrl_c_typed: bool,
+}
+
+/// The parameters of the first `ESC <intro> ... <last>` in `text`, and where
+/// it starts and ends.
+fn find_reply(text: &str, intro: &str, last: char) -> Option<(usize, usize, String)> {
+    let start = text.find(intro)?;
+    let body = &text[start + intro.len()..];
+    let end = body.find(last)?;
+    if !body[..end]
+        .chars()
+        .all(|c| c.is_ascii_digit() || c == ';' || c == '=' || c == 'O' || c == 'K')
+    {
+        return None;
+    }
+    Some((
+        start,
+        start + intro.len() + end + last.len_utf8(),
+        body[..end].to_string(),
+    ))
+}
+
+/// Asks the terminal the three questions `textual_image` asks (Kitty
+/// graphics, the size of a cell, and the primary attributes, which every
+/// terminal answers and which say whether it has Sixel), and reads the
+/// replies itself. The shell holds the terminal, in raw mode on its own
+/// screen; the caller redraws afterwards, because a terminal that does not
+/// know the first question prints part of it.
+fn ask_terminal(timeout: Duration) -> TermAnswer {
+    let started = Instant::now();
+    let mut got = String::new();
+    unsafe {
+        let hin = GetStdHandle(-10i32 as u32);
+        let mut mode = 0u32;
+        GetConsoleMode(hin, &mut mode);
+        // Replies arrive as characters only in this input mode.
+        SetConsoleMode(
+            hin,
+            (mode | ENABLE_VIRTUAL_TERMINAL_INPUT) & !ENABLE_PROCESSED_INPUT,
+        );
+        let mut out = io::stdout();
+        let _ = out.write_all(b"\x1b_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA\x1b\\\x1b[16t\x1b[c");
+        let _ = out.flush();
+        while let Some(left) = timeout.checked_sub(started.elapsed()) {
+            if WaitForSingleObject(hin, (left.as_millis() as u32).clamp(1, 50)) != 0 {
+                continue;
+            }
+            let mut pending = 0u32;
+            GetNumberOfConsoleInputEvents(hin, &mut pending);
+            for _ in 0..pending {
+                let mut record = InputRecord::default();
+                let mut read = 0u32;
+                if ReadConsoleInputW(hin, &mut record, 1, &mut read) == 0 || read == 0 {
+                    break;
+                }
+                if record.event_type == KEY_EVENT
+                    && record.key.key_down != 0
+                    && record.key.unicode_char != 0
+                {
+                    if let Some(c) = char::from_u32(record.key.unicode_char as u32) {
+                        got.push(c);
+                    }
+                }
+            }
+            if find_reply(&got, "\x1b[?", 'c').is_some() || got.contains('\x03') {
+                break; // the last question is answered, or Ctrl+C was typed
+            }
+        }
+        SetConsoleMode(hin, mode);
+    }
+    let mut answer = TermAnswer {
+        took_ms: started.elapsed().as_secs_f64() * 1000.0,
+        ..TermAnswer::default()
+    };
+    let mut rest = got;
+    if let Some((start, end, params)) = find_reply(&rest, "\x1b[?", 'c') {
+        answer.answered = true;
+        answer.sixel = params.split(';').any(|p| p == "4");
+        rest.replace_range(start..end, "");
+    }
+    if let Some((start, end, params)) = find_reply(&rest, "\x1b[6;", 't') {
+        let mut parts = params.split(';').filter_map(|p| p.parse::<u32>().ok());
+        if let (Some(height), Some(width)) = (parts.next(), parts.next()) {
+            answer.cell = Some((width, height));
+        }
+        rest.replace_range(start..end, "");
+    }
+    if let Some((start, end, params)) = find_reply(&rest, "\x1b_Gi=", '\x1b') {
+        answer.tgp = params.ends_with(";OK");
+        // The reply ends with ESC and a backslash.
+        let end = if rest[end..].starts_with('\\') {
+            end + 1
+        } else {
+            end
+        };
+        rest.replace_range(start..end, "");
+    }
+    answer.typed = rest.chars().count() as u64;
+    answer.ctrl_c_typed = rest.contains('\x03');
+    answer
+}
 
 /// Console input and output modes, read straight from Windows (evidence only).
 fn console_modes() -> (u32, u32) {
@@ -237,12 +406,12 @@ fn end_at_boot(child: &mut Child, log: &Log, why: &str, code: i32) -> i32 {
         // The signal reached the host too, and the host's own rule answers
         // it with a bounded exit. The shell waits for that exit and does not
         // cut it off: the application may be writing while it starts. The
-        // bound here is the spike's; a product shell waits as long as the
-        // application's own bound allows.
+        // bound is the application's own (its ordinary exit took up to 9.7 s
+        // while it was still mounting its first screen).
         let wait = env::var("HANDOFF_BOOT_EXIT_WAIT_S")
             .ok()
             .and_then(|v| v.parse::<f64>().ok())
-            .unwrap_or(5.0);
+            .unwrap_or(BOOT_EXIT_WAIT_S);
         let deadline = started + Duration::from_secs_f64(wait.max(0.0));
         loop {
             if let Ok(Some(_)) = child.try_wait() {
@@ -372,6 +541,7 @@ fn main() {
 }
 
 fn run() -> io::Result<i32> {
+    let t_run = Instant::now();
     let args: Vec<String> = env::args().collect();
     let separator = args
         .iter()
@@ -388,6 +558,7 @@ fn run() -> io::Result<i32> {
     // The input mode this shell leaves when it hands the terminal over.
     let processed_between = env::var("HANDOFF_PROCESSED_BETWEEN").is_ok_and(|v| v == "1");
     let between_in = (!processed_between).then_some(orig_in & !ENABLE_PROCESSED_INPUT);
+    let shell_first = env::var("HANDOFF_SHELL_FIRST").is_ok_and(|v| v == "1");
     unsafe {
         SetConsoleCtrlHandler(Some(on_console_ctrl), 1);
     }
@@ -398,48 +569,144 @@ fn run() -> io::Result<i32> {
     log.write(
         json!({"kind": "start", "shell": "ratatui", "orig_in": orig_in, "orig_out": orig_out,
                      "raw_in": null, "raw_out": null, "size": [width, height],
-                     "between_in": between_in, "pid": std::process::id()}),
+                     "between_in": between_in, "pid": std::process::id(),
+                     "shell_first": shell_first}),
     );
 
+    let mut term: Term = Terminal::new(CrosstermBackend::new(io::stdout()))?;
+    let mut state = "BOOT";
+    let mut owns_terminal = false;
+    let mut frames: u64 = 0;
+    // What the host is told at its start, when the shell is there first.
+    let mut host_env: Vec<(&str, String)> = Vec::new();
+    let start_log =
+        env::var("HANDOFF_START_LOG").unwrap_or_else(|_| format!("{}.host-start.log", log.path));
+    if shell_first {
+        // The host must get the Ctrl+C signal this shell sends to stop a
+        // start. An inherited "ignore Ctrl+C" would reach the host too.
+        unsafe {
+            SetConsoleCtrlHandler(None, 0);
+        }
+        take_terminal(&mut term)?;
+        owns_terminal = true;
+        state = "STARTING";
+        draw_starting(&mut term, &mut frames, state, 0.0, 0)?;
+        let first_frame_ms = t_run.elapsed().as_secs_f64() * 1000.0;
+        let (set_in, set_out) = console_modes();
+        log.write(json!({"kind": "took_terminal", "reason": "start",
+            "seen_in": orig_in, "seen_out": orig_out, "set_in": set_in, "set_out": set_out,
+            "size": [width, height], "cycles": 0, "first_frame_ms": first_frame_ms}));
+        if !env::var("HANDOFF_ASK_TERMINAL").is_ok_and(|v| v == "0") {
+            let timeout_ms = env::var("HANDOFF_ASK_TIMEOUT_MS")
+                .ok()
+                .and_then(|v| v.parse::<u64>().ok())
+                .unwrap_or(1000);
+            let answer = ask_terminal(Duration::from_millis(timeout_ms));
+            let asked_at = Instant::now();
+            // A terminal that does not know a question prints part of it.
+            term.clear()?;
+            let clear_ms = asked_at.elapsed().as_secs_f64() * 1000.0;
+            draw_starting(&mut term, &mut frames, state, 0.0, 0)?;
+            let redraw_ms = asked_at.elapsed().as_secs_f64() * 1000.0;
+            log.write(json!({"kind": "term_asked", "answered": answer.answered,
+                "clear_ms": clear_ms, "redraw_ms": redraw_ms,
+                "sixel": answer.sixel, "tgp": answer.tgp,
+                "cell": answer.cell.map(|(w, h)| vec![w, h]),
+                "took_ms": answer.took_ms, "typed": answer.typed,
+                "ctrl_c_typed": answer.ctrl_c_typed}));
+            let flag = |on: bool| if on { "1" } else { "0" }.to_string();
+            host_env.push(("HANDOFF_TERM_ANSWERED", flag(answer.answered)));
+            host_env.push(("HANDOFF_TERM_SIXEL", flag(answer.sixel)));
+            host_env.push(("HANDOFF_TERM_TGP", flag(answer.tgp)));
+            host_env.push((
+                "HANDOFF_TERM_CELL",
+                answer
+                    .cell
+                    .map_or(String::new(), |(w, h)| format!("{w}x{h}")),
+            ));
+            if answer.ctrl_c_typed {
+                // Typed while the terminal was being asked: no host to stop yet.
+                release_terminal(&mut term, between_in)?;
+                restore_start_state(false);
+                let (mode_in, mode_out) = console_modes();
+                log.write(json!({"kind": "exit", "modes": [mode_in, mode_out],
+                    "code": EXIT_CTRL_C_AT_BOOT, "host_code": null,
+                    "restored_from": state, "stopped_at_start": true,
+                    "host_started": false, "ctrl_c_signals": 0}));
+                return Ok(EXIT_CTRL_C_AT_BOOT);
+            }
+        }
+        host_env.push(("HANDOFF_TERM_SIZE", format!("{width}x{height}")));
+        // The host puts the terminal back itself if this shell is lost. It
+        // cannot read the session's start state any more: the console is in
+        // this shell's raw mode before the host exists.
+        host_env.push(("HANDOFF_TERM_START_MODES", format!("{orig_in},{orig_out}")));
+        if env::var_os("HANDOFF_START_HIDDEN").is_none() {
+            host_env.push(("HANDOFF_START_HIDDEN", "1".to_string()));
+        }
+        if env::var_os("HANDOFF_START_LOG").is_none() {
+            let _ = std::fs::remove_file(&start_log);
+            host_env.push(("HANDOFF_START_LOG", start_log.clone()));
+        }
+    }
+
     let t_spawn = now_ns();
-    let mut child = Command::new(&child_cmd[0])
+    let spawned = Instant::now();
+    let mut command = Command::new(&child_cmd[0]);
+    command
         .args(&child_cmd[1..])
         .env("HANDOFF_ADDR", format!("127.0.0.1:{port}"))
         .env("HANDOFF_TOKEN", &secret)
-        .env("HANDOFF_SHELL_PID", std::process::id().to_string())
-        .spawn()?;
+        .env("HANDOFF_SHELL_PID", std::process::id().to_string());
+    for (name, value) in &host_env {
+        command.env(name, value);
+    }
+    let mut child = command.spawn()?;
 
     listener.set_nonblocking(true)?;
     let accept_deadline = Instant::now() + Duration::from_secs(180);
-    let stream = loop {
-        match listener.accept() {
-            Ok((stream, _)) => break stream,
-            Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
-                if CTRL_C_SIGNALS.load(Ordering::Relaxed) > 0 {
-                    return Ok(end_at_boot(
-                        &mut child,
-                        &log,
-                        "ctrl_c_before_connect",
-                        EXIT_CTRL_C_AT_BOOT,
-                    ));
+    let mut writer: Option<TcpStream> = None;
+    let mut rx: Option<Receiver<Msg>> = None;
+    // The shell that draws first reads keys and draws while it waits for the
+    // host, in the loop below. The other one waits here, with nothing on screen.
+    if !shell_first {
+        let stream = loop {
+            match listener.accept() {
+                Ok((stream, _)) => break stream,
+                Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                    if CTRL_C_SIGNALS.load(Ordering::Relaxed) > 0 {
+                        return Ok(end_at_boot(
+                            &mut child,
+                            &log,
+                            "ctrl_c_before_connect",
+                            EXIT_CTRL_C_AT_BOOT,
+                        ));
+                    }
+                    if child.try_wait()?.is_some() || Instant::now() > accept_deadline {
+                        return Ok(end_at_boot(&mut child, &log, "child_never_connected", 3));
+                    }
+                    thread::sleep(Duration::from_millis(10));
                 }
-                if child.try_wait()?.is_some() || Instant::now() > accept_deadline {
-                    return Ok(end_at_boot(&mut child, &log, "child_never_connected", 3));
-                }
-                thread::sleep(Duration::from_millis(10));
+                Err(error) => return Err(error),
             }
-            Err(error) => return Err(error),
-        }
-    };
-    stream.set_nonblocking(false)?;
-    stream.set_nodelay(true)?;
-    let mut writer = stream.try_clone()?;
-    let rx = spawn_reader(stream);
+        };
+        stream.set_nonblocking(false)?;
+        stream.set_nodelay(true)?;
+        writer = Some(stream.try_clone()?);
+        rx = Some(spawn_reader(stream));
+    }
 
-    let mut term: Term = Terminal::new(CrosstermBackend::new(io::stdout()))?;
-
-    let mut state = "BOOT";
-    let mut owns_terminal = false;
+    let boot_exit_wait = Duration::from_secs_f64(
+        env::var("HANDOFF_BOOT_EXIT_WAIT_S")
+            .ok()
+            .and_then(|v| v.parse::<f64>().ok())
+            .unwrap_or(BOOT_EXIT_WAIT_S)
+            .max(0.0),
+    );
+    // A start that is being stopped: since when, and how it went.
+    let mut stopping: Option<Instant> = None;
+    let mut stop_signals: u64 = 0;
+    let mut killed_at_start = false;
     let mut keys: u64 = 0;
     let mut keys_by_state: BTreeMap<&str, u64> = BTreeMap::new();
     let key_log = env::var("HANDOFF_KEYLOG").is_ok_and(|v| v == "1");
@@ -450,7 +717,6 @@ fn run() -> io::Result<i32> {
     let mut last_tick = Value::Null;
     let mut last_tick_at = Instant::now();
     let mut max_tick_gap_ms = 0.0f64;
-    let mut frames: u64 = 0;
     let mut t_show_sent: i64 = 0;
     let mut cycles: u64 = 0;
     let mut frozen_logged = false;
@@ -462,6 +728,26 @@ fn run() -> io::Result<i32> {
     let mut ctrl_c_logged: u64 = 0;
 
     loop {
+        // -- the host connects when its UI is up (shell first: not before)
+        if rx.is_none() {
+            match listener.accept() {
+                Ok((stream, _)) => {
+                    stream.set_nonblocking(false)?;
+                    stream.set_nodelay(true)?;
+                    writer = Some(stream.try_clone()?);
+                    rx = Some(spawn_reader(stream));
+                    log.write(json!({"kind": "host_connected",
+                        "after_ms": spawned.elapsed().as_secs_f64() * 1000.0}));
+                }
+                Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                    if Instant::now() > accept_deadline {
+                        return Ok(end_at_boot(&mut child, &log, "child_never_connected", 3));
+                    }
+                }
+                Err(error) => return Err(error),
+            }
+        }
+
         // -- Ctrl+C that arrived as a signal (it should be a key: see the top)
         let ctrl_c_signals = CTRL_C_SIGNALS.load(Ordering::Relaxed);
         if ctrl_c_signals > ctrl_c_logged {
@@ -478,11 +764,18 @@ fn run() -> io::Result<i32> {
                     EXIT_CTRL_C_AT_BOOT,
                 ));
             }
+            if state == "STARTING" {
+                // Sent by another program. The host answers it by its own
+                // rule; the shell waits for that, as for its own.
+                state = "STOPPING";
+                stopping = Some(Instant::now());
+                log.write(json!({"kind": "stop_at_start", "why": "signal"}));
+            }
         }
 
         // -- messages from the child
-        loop {
-            let message = match rx.try_recv() {
+        while let Some(receiver) = rx.as_ref() {
+            let message = match receiver.try_recv() {
                 Ok(Msg::Line(message)) => message,
                 Ok(Msg::Closed) | Err(mpsc::TryRecvError::Disconnected) => {
                     channel_closed = true;
@@ -514,10 +807,19 @@ fn run() -> io::Result<i32> {
                     frozen_logged = false;
                 }
                 "hidden" => {
+                    if state == "STOPPING" {
+                        // The host got this far on its way out.
+                        log.write(json!({"kind": "hidden_while_stopping"}));
+                        continue;
+                    }
                     let t_seen = now_ns();
                     let (seen_in, seen_out) = console_modes();
-                    take_terminal(&mut term)?;
-                    owns_terminal = true;
+                    // Shell first: it has held the terminal since its start.
+                    let held_since_start = owns_terminal;
+                    if !held_since_start {
+                        take_terminal(&mut term)?;
+                        owns_terminal = true;
+                    }
                     state = "SHELL";
                     draw(
                         &mut term,
@@ -538,9 +840,15 @@ fn run() -> io::Result<i32> {
                     });
                     let (set_in, set_out) = console_modes();
                     let (width, height) = size();
-                    log.write(json!({"kind": "took_terminal", "reason": message["reason"],
-                        "seen_in": seen_in, "seen_out": seen_out, "set_in": set_in,
-                        "set_out": set_out, "size": [width, height], "cycles": cycles}));
+                    if held_since_start {
+                        log.write(json!({"kind": "host_attached",
+                            "after_ms": spawned.elapsed().as_secs_f64() * 1000.0,
+                            "modes": [seen_in, seen_out], "frames": frames, "keys": keys}));
+                    } else {
+                        log.write(json!({"kind": "took_terminal", "reason": message["reason"],
+                            "seen_in": seen_in, "seen_out": seen_out, "set_in": set_in,
+                            "set_out": set_out, "size": [width, height], "cycles": cycles}));
+                    }
                     let t_req = message["t_req"].as_i64().unwrap_or(0);
                     let t_child = message["t"].as_i64().unwrap_or(0);
                     log.write(
@@ -594,9 +902,10 @@ fn run() -> io::Result<i32> {
         }
 
         // -- input and drawing, only while this process owns the terminal
-        if state == "SHELL" && quitting_at.is_none() {
+        if matches!(state, "SHELL" | "STARTING" | "STOPPING") && quitting_at.is_none() {
             let mut to_legacy = false;
             let mut quit = false;
+            let mut stop_key = false;
             // Late keys first: they were typed before anything that is still
             // in the console's buffer.
             while let Some(entry) = late_keys.pop_front() {
@@ -631,10 +940,18 @@ fn run() -> io::Result<i32> {
                                 log.write(json!({"kind": "key", "src": "console",
                                     "key": key_name(key.code, key.modifiers)}));
                             }
-                            match key.code {
-                                KeyCode::Char('l') => to_legacy = true,
-                                KeyCode::Char('q') => quit = true,
-                                _ => {}
+                            let ctrl_c = key.code == KeyCode::Char('c')
+                                && key.modifiers.contains(KeyModifiers::CONTROL);
+                            if state == "SHELL" {
+                                match key.code {
+                                    KeyCode::Char('l') => to_legacy = true,
+                                    KeyCode::Char('q') => quit = true,
+                                    _ => {}
+                                }
+                            } else if ctrl_c
+                                || (state == "STARTING" && key.code == KeyCode::Char('q'))
+                            {
+                                stop_key = true;
                             }
                         }
                         Event::Key(_) => {}
@@ -644,10 +961,23 @@ fn run() -> io::Result<i32> {
                     }
                     // After the handoff key, leave every later event in the
                     // console's buffer: it belongs to the legacy UI now.
-                    if to_legacy || quit || !event::poll(Duration::ZERO)? {
+                    if to_legacy || quit || stop_key || !event::poll(Duration::ZERO)? {
                         break;
                     }
                 }
+            }
+            if stop_key {
+                // The host has no channel yet: a Ctrl+C signal is the one way
+                // to ask it to end, and it answers by its own rule (a second
+                // one ends it at once). The shell waits for its exit.
+                let sent = unsafe { GenerateConsoleCtrlEvent(CTRL_C_EVENT, 0) } != 0;
+                stop_signals += 1;
+                if state == "STARTING" {
+                    state = "STOPPING";
+                    stopping = Some(Instant::now());
+                }
+                log.write(json!({"kind": "stop_at_start", "why": "key",
+                    "signal_sent": sent, "signals_sent": stop_signals}));
             }
             if to_legacy {
                 state = "LEGACY";
@@ -661,13 +991,26 @@ fn run() -> io::Result<i32> {
                 returned += rest.len() as u64;
                 t_show_sent = now_ns();
                 let command = json!({"cmd": "show", "keys": rest});
-                writer.write_all(format!("{command}\n").as_bytes())?;
+                if let Some(writer) = writer.as_mut() {
+                    writer.write_all(format!("{command}\n").as_bytes())?;
+                }
             } else if quit {
                 quitting_at = Some(Instant::now());
                 log.write(json!({"kind": "quit_requested", "state": state,
                     "late_keys_discarded": late_keys.len()}));
                 late_keys.clear();
-                writer.write_all(b"{\"cmd\":\"quit\"}\n")?;
+                if let Some(writer) = writer.as_mut() {
+                    writer.write_all(b"{\"cmd\":\"quit\"}\n")?;
+                }
+            } else if last_frame.elapsed() > Duration::from_millis(100) && state != "SHELL" {
+                last_frame = Instant::now();
+                draw_starting(
+                    &mut term,
+                    &mut frames,
+                    state,
+                    spawned.elapsed().as_secs_f64(),
+                    keys,
+                )?;
             } else if last_frame.elapsed() > Duration::from_millis(100) {
                 last_frame = Instant::now();
                 draw(
@@ -699,6 +1042,14 @@ fn run() -> io::Result<i32> {
                 "modes": [mode_in, mode_out], "size": [width, height]}));
         }
 
+        if let Some(started) = stopping {
+            if started.elapsed() > boot_exit_wait && !killed_at_start {
+                log.write(json!({"kind": "stop_wait_over",
+                    "waited_s": started.elapsed().as_secs_f64()}));
+                let _ = child.kill();
+                killed_at_start = true;
+            }
+        }
         if let Some(status) = child.try_wait()? {
             log.write(json!({"kind": "child_exited", "code": status.code(), "state": state}));
             break;
@@ -713,18 +1064,26 @@ fn run() -> io::Result<i32> {
         }
     }
 
-    let deadline = Instant::now() + Duration::from_secs(10);
+    // A start that is being stopped has the application's bound, not 10 s.
+    let grace = stopping.map_or(Duration::from_secs(10), |started| {
+        boot_exit_wait
+            .saturating_sub(started.elapsed())
+            .max(Duration::from_secs(10))
+    });
+    let deadline = Instant::now() + grace;
     let status = loop {
         if let Some(status) = child.try_wait()? {
             break Some(status);
         }
         if Instant::now() > deadline {
             let _ = child.kill();
+            killed_at_start = stopping.is_some();
             exit_code = 4;
             break None;
         }
-        thread::sleep(Duration::from_millis(20));
+        thread::sleep(Duration::from_millis(5));
     };
+    let stop_waited_ms = stopping.map(|started| started.elapsed().as_secs_f64() * 1000.0);
     let host_code = status.and_then(|s| s.code());
     let (mode_in, mode_out) = console_modes();
     log.write(json!({"kind": "after_child_exit", "code": host_code,
@@ -739,18 +1098,60 @@ fn run() -> io::Result<i32> {
     }
     restore_start_state(!owns_terminal);
     let asked = quitting_at.is_some();
-    if exit_code == 0 {
+    let stopped_at_start = stopping.is_some();
+    // Shell first: the host ended before its UI was up, and nobody asked.
+    let failed_at_start = state == "STARTING";
+    if stopped_at_start {
+        exit_code = EXIT_CTRL_C_AT_BOOT;
+    } else if exit_code == 0 {
         // The shell had no failure of its own: report the host's exit code.
         exit_code = host_code.unwrap_or(1);
+        if failed_at_start && exit_code == 0 {
+            exit_code = 3;
+        }
     }
+    let host_code_text = host_code.map_or("unknown".to_string(), |code| code.to_string());
     // A Ctrl+C signal is the host's to answer (its own rule: a bounded exit).
     // When the host ends after one, say so: its exit code may well be 0.
     let signals = CTRL_C_SIGNALS.load(Ordering::Relaxed);
-    if exit_code != 0 || (signals > 0 && !asked) {
+    if stopped_at_start {
+        eprintln!(
+            "shell-rs: the start was stopped; the host {} (exit code {host_code_text}). The terminal was put back.",
+            if killed_at_start {
+                "did not end in time and was ended"
+            } else {
+                "ended on its own"
+            },
+        );
+    } else if failed_at_start || (shell_first && !asked && signals == 0 && exit_code != 0) {
+        // The host has no terminal to print to (ADR-385 Q8): what it wrote
+        // on its way out is in its log, and the shell shows the end of it.
+        let text = std::fs::read_to_string(&start_log).unwrap_or_default();
+        let lines: Vec<&str> = text
+            .lines()
+            .filter(|line| !line.trim().is_empty())
+            .collect();
+        let tail = &lines[lines.len().saturating_sub(12)..];
+        eprintln!(
+            "shell-rs: the host ended {} (exit code {host_code_text}). The terminal was put back. Its last lines:",
+            if failed_at_start {
+                "while it was starting"
+            } else {
+                "on its own"
+            },
+        );
+        for line in tail {
+            eprintln!("  | {line}");
+        }
+        log.write(
+            json!({"kind": "host_last_lines_shown", "at_start": failed_at_start,
+            "code": host_code, "lines_shown": tail.len(), "lines_in_start_log": lines.len()}),
+        );
+    } else if exit_code != 0 || (signals > 0 && !asked) {
         eprintln!(
             "shell-rs: the host ended {} (exit code {}){}. The terminal was put back.",
             if asked { "after a quit" } else { "on its own" },
-            host_code.map_or("unknown".to_string(), |code| code.to_string()),
+            host_code_text,
             if signals > 0 {
                 "; a Ctrl+C signal had arrived"
             } else {
@@ -762,9 +1163,43 @@ fn run() -> io::Result<i32> {
     log.write(
         json!({"kind": "exit", "modes": [mode_in, mode_out], "code": exit_code,
         "host_code": host_code, "restored_from": state,
+        "stopped_at_start": stopped_at_start, "failed_at_start": failed_at_start,
+        "host_left_by_itself": stopped_at_start.then_some(!killed_at_start),
+        "waited_ms": stop_waited_ms, "stop_signals_sent": stop_signals,
         "ctrl_c_signals": CTRL_C_SIGNALS.load(Ordering::Relaxed)}),
     );
     Ok(exit_code)
+}
+
+/// The frame while the host starts, or while a stopped start ends.
+fn draw_starting(
+    term: &mut Term,
+    frames: &mut u64,
+    state: &str,
+    seconds: f64,
+    keys: u64,
+) -> io::Result<()> {
+    *frames += 1;
+    let frame_no = *frames;
+    term.draw(|frame| {
+        let area = frame.area();
+        let doing = if state == "STOPPING" {
+            "stopping"
+        } else {
+            "starting"
+        };
+        let lines = vec![
+            Line::from(format!(
+                "SHELL-STUB ratatui frame={frame_no} state={state} size={}x{}",
+                area.width, area.height
+            )),
+            Line::from(format!("host {doing} for {seconds:.1} s")),
+            Line::from(format!("shell keys={keys}")),
+            Line::from("keys: q or Ctrl+C = stop the start"),
+        ];
+        frame.render_widget(Paragraph::new(lines), area);
+    })?;
+    Ok(())
 }
 
 #[allow(clippy::too_many_arguments)]

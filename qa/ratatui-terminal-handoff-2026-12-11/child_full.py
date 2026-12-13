@@ -35,6 +35,8 @@ args = parser.parse_args()
 if os.environ.get("TERM") == "dumb":
     os.environ.pop("TERM")
 
+import quiet_start  # noqa: F401 - first: the host's start lines stay off the terminal
+
 import private_profile
 
 private_profile.enter(args.profile)
@@ -126,11 +128,37 @@ class HandoffTldwCli(HandoffMixin, app_module.TldwCli):
             COUNTS["catch_up"] += 1
 
 
+def tell_image_answer() -> None:
+    """The shell asked the terminal about images (ADR-385 Q8). Hand its answer
+    to ``textual_image``, which asks at import, has no public way to be told,
+    and keeps its answer in one place: with that filled in it does not ask."""
+    if os.environ.get("HANDOFF_TERM_ANSWERED") is None:
+        return
+    try:
+        from textual_image import _terminal
+    except Exception as error:  # noqa: BLE001 - an optional dependency
+        log(kind="image_answer", told=False, error=repr(error)[:200])
+        return
+    width, _, height = (os.environ.get("HANDOFF_TERM_CELL") or "").partition("x")
+    known = width.isdigit() and height.isdigit() and int(width) > 0 and int(height) > 0
+    cell = _terminal.CellSize(int(width), int(height)) if known else _terminal.CellSize(10, 20)
+    answer = _terminal.TerminalCapabilities(
+        cell, sixel=os.environ.get("HANDOFF_TERM_SIXEL") == "1",
+        tgp=os.environ.get("HANDOFF_TERM_TGP") == "1")
+    _terminal.probe_terminal._result = answer  # type: ignore[attr-defined]
+    log(kind="image_answer", told=True,
+        terminal_answered=os.environ.get("HANDOFF_TERM_ANSWERED") == "1",
+        sixel=answer.sixel, tgp=answer.tgp, cell=list(cell), cell_from_terminal=known)
+
+
 if __name__ == "__main__":
     app_entry.TldwCli = HandoffTldwCli
     sys.argv = [sys.argv[0], "--no-splash"]
     log(kind="app_entry")
     try:
+        tell_image_answer()
+        if os.environ.get("HANDOFF_TEST_FAIL_AT_START") == "1":
+            raise RuntimeError("test: the host fails while it starts")
         app_entry._run_module_main()
     except BaseException as error:  # what ended an interrupted start
         log(kind="entry_raised", error=repr(error)[:300])

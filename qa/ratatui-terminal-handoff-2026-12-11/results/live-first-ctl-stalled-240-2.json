@@ -1,0 +1,81 @@
+{
+  "label": "live-first-ctl-stalled-240-2",
+  "scenario": "start",
+  "guard": "both",
+  "quit_mode": "resume",
+  "child": "full-app",
+  "late": "forward",
+  "provider_chunked": false,
+  "provider_nodelay": false,
+  "start": {
+    "first_frame_ms": 2.2,
+    "first_frame_seen_ms": 28.3,
+    "host_attached_ms": null,
+    "frames_before_attach": null,
+    "terminal_played": "plain",
+    "shell_asked": {
+      "answered": null,
+      "sixel": null,
+      "tgp": null,
+      "cell": null,
+      "took_ms": null,
+      "typed": null
+    },
+    "questions_on_the_wire": {
+      "kitty": 1,
+      "cell": 1,
+      "attrs": 2,
+      "cursor": 1
+    },
+    "keys_typed": 357,
+    "keys_read_by_shell": null,
+    "keys_read_while_asking": 0,
+    "all_keys_read": null,
+    "screen_samples": 357,
+    "lines_not_the_shells": 221,
+    "lines_not_the_shells_examples": [
+      "enizers library not available. Install with: pip install tokenizers",
+      "ured chat dictionaries folder exists: <path>",
+      "<a line with a local path>",
+      "2026-12-13 00:27:52.399 -08:00 | DEBUG    | tldw_chatbook.config:_load_settings_uncached:3798 - load_settings: Configura",
+      "<a line with a local path>",
+      "2026-12-13 00:27:52.399 -08:00 | INFO     | tldw_chatbook.config:<module>:8998 - Default API Endpoint (from config.py gl",
+      "obal scope): openai.260 -08:00 | DEBUG    | tldw_chatbook.config:_load_settings_uncached:2197 - load_settings: Configura",
+      "<a line with a local path>"
+    ],
+    "shell_modes": [
+      152,
+      7
+    ],
+    "mode_samples": 523,
+    "mode_samples_not_the_shells": [
+      [
+        512,
+        7
+      ]
+    ],
+    "modes_at_attach": null,
+    "host_driver_start_skipped": false,
+    "textual_started_before_attach": false,
+    "host_saw_modes_at_mount": null,
+    "host_quiet": null,
+    "image_class": null,
+    "image_answer_told": null,
+    "start_log_lines": 0
+  },
+  "failed": "<a line with a local path>",
+  "bytes_out": 63777,
+  "pyte_feed_errors": 0,
+  "shell_ticks_stopped_records": 0,
+  "shell_max_tick_gap_ms": 0.0,
+  "note": "the rule off; keys typed for 240 s, then the watch gave up",
+  "start_marks_s_after_the_shell_started": {
+    "host started": 0.55,
+    "its main entered": 6.28,
+    "shell samples while starting, by console input mode": {
+      "152": 28,
+      "512": 495
+    }
+  },
+  "date": "2026-12-13"
+}

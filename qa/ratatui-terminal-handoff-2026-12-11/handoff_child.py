@@ -32,6 +32,14 @@ Environment:
                    app has no handler of its own, as the minimal children have
                    none, a stand-in for that rule is used. "ignore" counts the
                    signal and does nothing, as this spike first did: control run)
+    HANDOFF_START_HIDDEN  1 = the shell is on screen first (ADR-385 rule 2, Q8):
+                   Textual's driver does not start, and its writes are dropped
+                   and counted, until the first show. Set by the shell
+    HANDOFF_TERM_SIZE  COLSxROWS, the terminal's size as the shell found it; a
+                   host that starts hidden cannot ask
+    HANDOFF_TERM_START_MODES  IN,OUT, the console modes the session began with;
+                   the shell has changed them by the time the host starts
+    HANDOFF_START_LOG  where Python's stdout and stderr go (see quiet_start.py)
     HANDOFF_TEST_SLOW_SIGNAL_EXIT_S  test only: block the UI thread this long before
                    the exit a first signal asked for, as a slow shutdown would
     HANDOFF_TEST_STALL_S  test only: block the UI thread this long once the shell is
@@ -46,6 +54,7 @@ Environment:
 
 from __future__ import annotations
 
+import _thread
 import asyncio
 import atexit
 import contextlib
@@ -56,6 +65,8 @@ import sys
 import threading
 import time
 import traceback
+
+import quiet_start  # first: nothing written to the terminal before the first show
 
 import textual
 from textual import events
@@ -84,6 +95,14 @@ LIFETIME = os.environ.get("HANDOFF_LIFETIME", "1") == "1"
 # A Ctrl+C that arrives as a signal (owner's decision, 2026-12-12): the host
 # keeps the application's own rule. See Utils/app_shutdown.py (TASK-19561).
 SIGINT_RULE = os.environ.get("HANDOFF_SIGINT", "app")
+# The shell was there first and holds the terminal (ADR-385 rule 2, Q8):
+# Textual must not touch the terminal until the shell first asks for it.
+START_HIDDEN = os.environ.get("HANDOFF_START_HIDDEN", "0") == "1"
+# The terminal's size as the shell saw it ("COLSxROWS"): the host does not ask.
+_columns, _, _rows = os.environ.get("HANDOFF_TERM_SIZE", "").partition("x")
+START_SIZE = ((int(_columns), int(_rows))
+              if _columns.isdigit() and _rows.isdigit() and int(_columns) and int(_rows)
+              else None)
 EXIT_SIGINT = 130  # the application's exit code for SIGINT
 TEST_SLOW_SIGNAL_EXIT_S = float(os.environ.get("HANDOFF_TEST_SLOW_SIGNAL_EXIT_S", "0") or 0)
 SHELL_PID = int(os.environ.get("HANDOFF_SHELL_PID") or 0)
@@ -131,9 +150,23 @@ def _console_modes() -> tuple[int, int] | None:
         return None
 
 
-# The console modes when this process started. The shell has not taken the
-# terminal yet at that point, so these are the modes the session began with.
-START_MODES = _console_modes()
+def _start_modes() -> tuple[int, int] | None:
+    """The console modes the session began with: what this process puts back
+    if the shell is lost.
+
+    With the shell first (ADR-385 rule 2, Q8) the console is already in the
+    shell's raw mode when this process starts, so reading them here would
+    give the wrong answer (and did: eight of eight shell-loss runs left the
+    console in the shell's mode). The shell says what it found at its start.
+    Without that, this process is the first on the terminal and reads them.
+    """
+    told_in, _, told_out = os.environ.get("HANDOFF_TERM_START_MODES", "").partition(",")
+    if told_in.isdigit() and told_out.isdigit():
+        return int(told_in), int(told_out)
+    return _console_modes()
+
+
+START_MODES = _start_modes()
 
 
 def restore_terminal_after_shell_loss(leave_screen: bool = True) -> bool:
@@ -229,6 +262,54 @@ def track_input_parser() -> None:
     win32.XTermParser = TrackedParser  # type: ignore[misc]
 
 
+@contextlib.contextmanager
+def _quiet_streams():  # type: ignore[no-untyped-def]
+    """While hidden, Python's two streams stay on the start log. Textual's
+    ``suspend`` points them at the console, for a program that is given the
+    terminal; here the terminal is the shell's."""
+    if quiet_start.FILE is None:
+        yield
+        return
+    with contextlib.redirect_stdout(quiet_start.FILE), \
+            contextlib.redirect_stderr(quiet_start.FILE):
+        yield
+
+
+# Set when the application's own watch on the shell has taken over.
+_APP_WATCHES = threading.Event()
+
+
+def _watch_shell_from_the_start() -> None:
+    """Thread, from this process's start, with the shell first.
+
+    The shell holds the terminal while this process starts. If the shell is
+    lost then, nobody else can put the terminal back, and the application has
+    no UI and no watch of its own yet: without this, the host went on
+    starting, stayed hidden and never ended. The terminal goes back first,
+    and the start then ends by the application's own rule for a Ctrl+C signal
+    (the path a start stopped by the user takes), within the bound a lost
+    shell has everywhere else.
+    """
+    state = process_state(SHELL_PID, None)
+    if state == "running" or _APP_WATCHES.is_set():
+        return
+    noticed = time.perf_counter()
+    log(kind="shell_lost_at_start", state=state)
+    restored = restore_terminal_after_shell_loss(leave_screen=True)
+    log(kind="terminal_put_back_first", restored=restored, was_hidden=True, at="start",
+        ms=round((time.perf_counter() - noticed) * 1000.0, 1),
+        modes=list(_console_modes() or ()))
+    _thread.interrupt_main()
+    time.sleep(SHELL_LOSS_EXIT_S)
+    log(kind="shell_lost_forced_exit", how="start", after_s=SHELL_LOSS_EXIT_S)
+    os._exit(EXIT_SHELL_LOST)
+
+
+if START_HIDDEN and LIFETIME and SHELL_PID and sys.platform == "win32":
+    threading.Thread(target=_watch_shell_from_the_start, daemon=True,
+                     name="spike-shell-watch-start").start()
+
+
 class LateKeysRead(events.Event, bubble=False):
     """Marks, in the app's queue, the end of the keys Textual's input thread read."""
 
@@ -292,6 +373,10 @@ class HandoffMixin:
         self._loop: asyncio.AbstractEventLoop | None = None
         self._ctrl_c_signals = 0
         self._app_sigint = None  # the application's own SIGINT handler, if it has one
+        # Hidden start: Textual's driver has not been started, and is not
+        # until the first show. Everything it would write is dropped.
+        self._skip_driver_start = START_HIDDEN
+        self._dropped_before_first_show = 0
 
     # -- driver: count (and, by guard, drop) writes made while suspended
     def get_driver_class(self):  # type: ignore[no-untyped-def]
@@ -301,7 +386,15 @@ class HandoffMixin:
             track_input_parser()
 
         class CountingDriver(base):  # type: ignore[misc, valid-type]
+            def __init__(self, *args: object, **kwargs: object) -> None:
+                super().__init__(*args, **kwargs)
+                if app._skip_driver_start and self._size is None and START_SIZE:
+                    self._size = START_SIZE  # told by the shell, not asked for
+
             def write(self, data: str) -> None:
+                if app._skip_driver_start:
+                    app._dropped_before_first_show += 1
+                    return  # no writer thread yet, and the terminal is the shell's
                 if app._handoff_suspended:
                     app._suspended_writes += 1
                     if GUARD in ("driver", "both"):
@@ -310,6 +403,8 @@ class HandoffMixin:
                 super().write(data)
 
             def disable_input(self) -> None:
+                if app._skip_driver_start:
+                    return  # never started: no input thread, and nothing to read
                 super().disable_input()  # Textual's input thread is joined in here
                 app._t_input_stopped = time.perf_counter()
                 if app._late_capture and LATE == "forward" and DRAIN in ("both", "stop"):
@@ -320,6 +415,10 @@ class HandoffMixin:
                 app._note_mode_reset()
 
             def start_application_mode(self) -> None:
+                if app._skip_driver_start:
+                    # No console mode set, no escape written, no input thread.
+                    log(kind="driver_start_skipped")
+                    return
                 restore = None
                 if sys.platform == "win32":
                     restore = app._drain_at_start()
@@ -344,9 +443,17 @@ class HandoffMixin:
     def handoff_start(self) -> None:
         """Call from on_mount."""
         self._loop = asyncio.get_running_loop()
+        renderable = sys.modules.get("textual_image.renderable")
+        image = getattr(renderable, "Image", None)
+        log(kind="host_start_facts", start_hidden=START_HIDDEN,
+            quiet=quiet_start.FILE is not None,
+            # Each kind of image is a class named Image in a module of its own.
+            image_class=None if image is None else image.__module__.rsplit(".", 1)[-1],
+            console_modes=list(_console_modes() or ()))
         self.run_worker(self._channel(), group="channel", exit_on_error=False)  # type: ignore[attr-defined]
         threading.Thread(target=self._watchdog, daemon=True, name="spike-watchdog").start()
         if LIFETIME and SHELL_PID and sys.platform == "win32":
+            _APP_WATCHES.set()
             threading.Thread(target=self._watch_shell, daemon=True,
                              name="spike-shell-watch").start()
 
@@ -374,7 +481,9 @@ class HandoffMixin:
             log(kind="run_raised", error=repr(error)[:300])
             raise
         finally:
-            log(kind="run_returned", shell_gone=bool(self._shell_gone))
+            # Textual's own word on how its run ended: 1 after a crash of the UI.
+            log(kind="run_returned", shell_gone=bool(self._shell_gone),
+                return_code=getattr(self, "return_code", None))
             if previous is not None:
                 # The application's handler again for the rest of its own
                 # shutdown; a child without one has nothing left to interrupt.
@@ -467,7 +576,8 @@ class HandoffMixin:
         back already.
         """
         started = time.perf_counter()
-        was_hidden = self._handoff_suspended
+        # Never shown (a hidden start): the screen that is up is the shell's.
+        was_hidden = self._handoff_suspended or self._skip_driver_start
         driver = getattr(self, "_driver", None)
         if not was_hidden and driver is not None:
             # Textual holds the terminal: it stops reading and leaves the
@@ -548,6 +658,7 @@ class HandoffMixin:
         return {
             "n": self._n,
             "suspended": self._handoff_suspended,
+            "dropped_before_first_show": self._dropped_before_first_show,
             "keys": self._keys,
             "keys_while_suspended": self._keys_while_suspended,
             "swallowed": self._swallowed,
@@ -859,7 +970,13 @@ class HandoffMixin:
 
     async def _channel(self) -> None:
         host, port = ADDR.rsplit(":", 1)
-        reader, writer = await asyncio.open_connection(host, int(port))
+        try:
+            reader, writer = await asyncio.open_connection(host, int(port))
+        except OSError as error:
+            # Nobody listens: the shell went while this process was starting.
+            log(kind="channel_never_opened", error=type(error).__name__)
+            self._shell_lost("connect")
+            return
         self._channel_writer = writer
         driver_bases = [cls.__name__ for cls in type(self._driver).__mro__[1:3]]  # type: ignore[attr-defined]
         self._send(event="hello", token=TOKEN, pid=os.getpid(), guard=GUARD,
@@ -914,7 +1031,7 @@ class HandoffMixin:
         if self._hold_running:
             return
         self._hold_running = True
-        if LATE != "deliver":
+        if LATE != "deliver" and not self._skip_driver_start:
             # From this moment the user is typing at the shell.
             self._late_capture = True
             self._late_open = True
@@ -931,11 +1048,17 @@ class HandoffMixin:
         guard = (self.batch_update() if GUARD in ("batch", "both")  # type: ignore[attr-defined]
                  else contextlib.nullcontext())
         t_resume = 0
+        # Hidden start: Textual has read nothing, so there are no late keys.
+        never_shown = self._skip_driver_start
         try:
-            with guard, self.suspend():  # type: ignore[attr-defined]
+            with guard, self.suspend(), _quiet_streams():  # type: ignore[attr-defined]
                 self._handoff_suspended = True
                 self._hidden_count += 1
-                late, late_facts = await self._collect_late_keys()
+                if never_shown:
+                    self._late_open = False
+                    late, late_facts = [], {"late_wait_ms": 0.0, "late_timed_out": False}
+                else:
+                    late, late_facts = await self._collect_late_keys()
                 self._send(event="hidden", reason=reason, t_req=self._t_hide_req,
                            t=time.time_ns(), late_keys=late, **late_facts)
                 log(kind="hidden", reason=reason, late=len(late),
@@ -949,6 +1072,10 @@ class HandoffMixin:
                     # writes stay dropped until the process ends.
                     self._handoff_suspended = bool(self._shell_gone)
                     t_resume = time.time_ns()
+                    if (self._show.is_set() and not self._quit_requested
+                            and not self._shell_gone):
+                        # The first show: from here Textual may start its driver.
+                        self._skip_driver_start = False
                     if not self._quit_requested:
                         self.handoff_showing()
         except SuspendNotSupported as error:
@@ -960,11 +1087,16 @@ class HandoffMixin:
         if self._quit_requested:
             self.exit()  # type: ignore[attr-defined]
             return
-        if RESIZE_ON_RESUME:
+        if RESIZE_ON_RESUME or never_shown:
+            # The first show after a hidden start: the size was the shell's
+            # word, and the window may have changed since.
             import shutil
 
-            columns, lines = shutil.get_terminal_size()
-            self.post_message(events.Resize((columns, lines), (columns, lines)))  # type: ignore[attr-defined]
+            from textual.geometry import Size
+
+            now = Size(*shutil.get_terminal_size())
+            if RESIZE_ON_RESUME or now != self.size:  # type: ignore[attr-defined]
+                self.post_message(events.Resize(now, now))  # type: ignore[attr-defined]
         self.refresh(layout=True)  # type: ignore[attr-defined]
         self.call_after_refresh(self._announce_shown, t_resume)  # type: ignore[attr-defined]
 

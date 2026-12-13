@@ -1,0 +1,231 @@
+{
+  "label": "live-first-start-plain-1",
+  "scenario": "start",
+  "guard": "both",
+  "quit_mode": "resume",
+  "child": "full-app",
+  "late": "forward",
+  "provider_chunked": false,
+  "provider_nodelay": false,
+  "start": {
+    "first_frame_ms": 2.7,
+    "first_frame_seen_ms": 33.9,
+    "host_attached_ms": 17448.2,
+    "frames_before_attach": 165,
+    "terminal_played": "plain",
+    "shell_asked": {
+      "answered": true,
+      "sixel": false,
+      "tgp": false,
+      "cell": [
+        10,
+        20
+      ],
+      "took_ms": 7.833100000000001,
+      "typed": 0
+    },
+    "questions_on_the_wire": {
+      "kitty": 1,
+      "cell": 1,
+      "attrs": 2,
+      "cursor": 1
+    },
+    "keys_typed": 35,
+    "keys_read_by_shell": 35,
+    "keys_read_while_asking": 0,
+    "all_keys_read": true,
+    "screen_samples": 35,
+    "lines_not_the_shells": 0,
+    "lines_not_the_shells_examples": [],
+    "shell_modes": [
+      152,
+      7
+    ],
+    "mode_samples": 66,
+    "mode_samples_not_the_shells": [],
+    "modes_at_attach": [
+      152,
+      7
+    ],
+    "host_driver_start_skipped": true,
+    "textual_started_before_attach": false,
+    "host_saw_modes_at_mount": [
+      152,
+      7
+    ],
+    "host_quiet": true,
+    "image_class": "halfcell",
+    "image_answer_told": {
+      "told": true,
+      "terminal_answered": true,
+      "sixel": false,
+      "tgp": false,
+      "cell": [
+        10,
+        20
+      ],
+      "cell_from_terminal": true
+    },
+    "start_log_lines": 24
+  },
+  "boot_to_shell_ms": 17488.2,
+  "hello": {
+    "boot_ms": 17431.9952,
+    "guard": "both",
+    "quit_mode": "resume",
+    "textual": "8.2.8",
+    "driver": "WindowsResizeDriver/WindowsDriver",
+    "app": "HandoffTldwCli",
+    "pid": 17476
+  },
+  "shell": "ratatui",
+  "console_modes": {
+    "orig_in": 503,
+    "orig_out": 7,
+    "between_in": 502,
+    "raw_in": 152,
+    "raw_out": 7
+  },
+  "show": {
+    "internal_ms": 1253.5232,
+    "resume_ms": 890.2077,
+    "observed_ms": 1423.6,
+    "size": [
+      120,
+      40
+    ]
+  },
+  "send": {
+    "enter_to_request_ms": 1899.5,
+    "stream": true,
+    "tools": [],
+    "messages": 2
+  },
+  "sentinel_on_screen": true,
+  "hide": {
+    "internal_ms": 11.9823,
+    "suspend_ms": 1.7609,
+    "observed_ms": 123.8926
+  },
+  "exit": {
+    "shell_alive_after": false,
+    "shell_exit_status": 0,
+    "shell_code_logged": 0,
+    "child_code": 0,
+    "modes_after_child_exit": [
+      152,
+      7
+    ],
+    "final_modes": [
+      503,
+      7
+    ],
+    "final_modes_equal_original": true,
+    "child_exit_logged": true,
+    "child_process_left_running": false
+  },
+  "saved": {
+    "messages": 2,
+    "replies_with_last_line": 1,
+    "longest_reply_chars": 169,
+    "reply_has_needle": true,
+    "notes": []
+  },
+  "profile_after": {
+    "databases": [
+      {
+        "name": "agent_runs.db",
+        "bytes": 548864,
+        "integrity_check": "ok",
+        "tables": 39
+      },
+      {
+        "name": "evals.db",
+        "bytes": 229376,
+        "integrity_check": "ok",
+        "tables": 20
+      },
+      {
+        "name": "tldw_chatbook_ChaChaNotes.db",
+        "bytes": 4599808,
+        "wal_bytes": 0,
+        "integrity_check": "ok",
+        "tables": 200
+      },
+      {
+        "name": "tldw_chatbook_library_collections.db",
+        "bytes": 225280,
+        "integrity_check": "ok",
+        "tables": 19
+      },
+      {
+        "name": "tldw_chatbook_library_ingest_jobs.db",
+        "bytes": 24576,
+        "integrity_check": "ok",
+        "tables": 2
+      },
+      {
+        "name": "tldw_chatbook_media_v2.db",
+        "bytes": 413696,
+        "integrity_check": "ok",
+        "tables": 23
+      },
+      {
+        "name": "tldw_chatbook_prompts.db",
+        "bytes": 180224,
+        "integrity_check": "ok",
+        "tables": 17
+      },
+      {
+        "name": "tldw_chatbook_scheduled_tasks.db",
+        "bytes": 208896,
+        "integrity_check": "ok",
+        "tables": 15
+      },
+      {
+        "name": "tldw_chatbook_subscriptions.db",
+        "bytes": 229376,
+        "integrity_check": "ok",
+        "tables": 23
+      },
+      {
+        "name": "tldw_chatbook_workspaces.db",
+        "bytes": 135168,
+        "integrity_check": "ok",
+        "tables": 11
+      }
+    ],
+    "application_log_on_the_signal": [
+      "Full agent tools upgrade check: outcome=light signal=none"
+    ]
+  },
+  "session_end": {
+    "shell_code": 0,
+    "host_code": 0,
+    "shell_state_then": "SHELL",
+    "console_modes_after": [
+      503,
+      7
+    ],
+    "console_modes_as_at_start": true
+  },
+  "bytes_out": 173437,
+  "pyte_feed_errors": 0,
+  "shell_ticks_stopped_records": 0,
+  "shell_max_tick_gap_ms": 1169.4818,
+  "start_marks_s_after_the_shell_started": {
+    "host started": 0.72,
+    "its main entered": 7.19,
+    "app build began": 8.5,
+    "app built": 12.43,
+    "run entered": 12.43,
+    "Textual's start skipped": 12.44,
+    "first report": 17.44,
+    "Textual started": 18.04,
+    "from its main to the app build, s": 1.31,
+    "shell samples while starting, by console input mode": {
+      "152": 66
+    }
+  },
+  "date": "2026-12-13"
+}

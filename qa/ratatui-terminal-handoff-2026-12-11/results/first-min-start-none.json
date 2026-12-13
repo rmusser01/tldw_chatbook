@@ -1,0 +1,115 @@
+{
+  "label": "first-min-start-none",
+  "scenario": "start",
+  "guard": "both",
+  "quit_mode": "resume",
+  "child": "late",
+  "late": "forward",
+  "start": {
+    "first_frame_ms": 2.8,
+    "first_frame_seen_ms": 31.9,
+    "host_attached_ms": 3736.6,
+    "frames_before_attach": 38,
+    "terminal_played": "none",
+    "shell_asked": {
+      "answered": false,
+      "sixel": false,
+      "tgp": false,
+      "cell": null,
+      "took_ms": 1012.2384,
+      "typed": 4
+    },
+    "questions_on_the_wire": {
+      "kitty": 1,
+      "cell": 1,
+      "attrs": 2,
+      "cursor": 1
+    },
+    "keys_typed": 21,
+    "keys_read_by_shell": 17,
+    "keys_read_while_starting": 17,
+    "attached_within_the_watch": true,
+    "keys_read_while_asking": 4,
+    "all_keys_read": true,
+    "screen_samples": 21,
+    "lines_not_the_shells": 0,
+    "lines_not_the_shells_examples": [],
+    "shell_modes": [
+      152,
+      7
+    ],
+    "mode_samples": 14,
+    "mode_samples_not_the_shells": [],
+    "mode_samples_by_input_mode": {
+      "152": 14
+    },
+    "modes_at_attach": [
+      152,
+      7
+    ],
+    "host_driver_start_skipped": true,
+    "textual_started_before_attach": false,
+    "host_saw_modes_at_mount": [
+      152,
+      7
+    ],
+    "host_quiet": true,
+    "image_class": null,
+    "image_answer_told": null,
+    "start_log_lines": 2
+  },
+  "boot_to_shell_ms": 5284.4,
+  "hello": {
+    "boot_ms": 3735.5269,
+    "guard": "both",
+    "quit_mode": "resume",
+    "textual": "8.2.8",
+    "driver": "WindowsDriver/Driver",
+    "app": "LateKeysApp",
+    "pid": 58516
+  },
+  "shell": "ratatui",
+  "console_modes": {
+    "orig_in": 503,
+    "orig_out": 7,
+    "between_in": 502,
+    "raw_in": 152,
+    "raw_out": 7
+  },
+  "first_show": {
+    "internal_ms": 19.4582,
+    "observed_ms": 17.3,
+    "size": [
+      120,
+      40
+    ],
+    "textual_starts": 1,
+    "host_writes_dropped_before": 5
+  },
+  "back_to_shell": {
+    "internal_ms": 112.3113,
+    "observed_ms": 120.9
+  },
+  "exit": {
+    "shell_alive_after": false,
+    "shell_exit_status": 0,
+    "shell_code_logged": 0,
+    "child_code": 0,
+    "modes_after_child_exit": [
+      152,
+      7
+    ],
+    "final_modes": [
+      503,
+      7
+    ],
+    "final_modes_equal_original": true,
+    "child_exit_logged": true,
+    "child_process_left_running": false
+  },
+  "bytes_out": 32325,
+  "pyte_feed_errors": 0,
+  "shell_ticks_stopped_records": 0,
+  "shell_max_tick_gap_ms": 0.0,
+  "date": "2026-12-13"
+}

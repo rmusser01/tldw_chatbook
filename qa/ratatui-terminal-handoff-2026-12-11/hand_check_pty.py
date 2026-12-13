@@ -156,7 +156,10 @@ class Session:
         return [r for r in load(self.run / "shell.jsonl") if r.get("kind") == kind]
 
     def boot(self) -> None:
-        self.wait(lambda: self.shell("took_terminal"), 60, "the shell on screen")
+        # Shell first (HANDOFF_SHELL_FIRST=1): the shell has the terminal
+        # before the host exists; the session is up when the host has attached.
+        up = "host_attached" if self.env.get("HANDOFF_SHELL_FIRST") == "1" else "took_terminal"
+        self.wait(lambda: self.shell(up), 60, "the shell on screen")
         self.wait(lambda: "SHELL-STUB" in self.text(), 10, "the shell's frame")
 
     def to_textual(self) -> None:

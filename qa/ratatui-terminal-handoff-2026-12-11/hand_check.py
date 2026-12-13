@@ -339,6 +339,14 @@ class Story:
         self.restored_from: object = None
         self.killed: dict | None = None
         self.signalled: dict | None = None
+        # The shell on screen first (ADR-385 rule 2, Q8)
+        self.shell_first = False
+        self.term_asked: dict | None = None
+        self.attached: dict | None = None
+        self.start_stops: list[dict] = []
+        self.own_signals = 0  # stop signals the shell sent and has not seen arrive yet
+        self.lost_at_start: dict | None = None
+        self.last_lines: dict | None = None
 
     def line(self, record: dict, who: str, text: str) -> None:
         stamp = record.get("t", 0)
@@ -374,6 +382,19 @@ class Story:
                 self.line(record, "SIGNAL", f"   {role} gone {gone_ms:.0f} ms after the first"
                           if gone_ms is not None else f"   {role} STILL RUNNING")
 
+    @staticmethod
+    def _answer_text(record: dict) -> str:
+        if record.get("ctrl_c_typed"):
+            return "Ctrl+C was typed while the shell asked the terminal about images"
+        if not record.get("answered"):
+            return (f"the terminal did not answer the shell's questions about images within "
+                    f"{record.get('took_ms', 0):.0f} ms")
+        cell = record.get("cell")
+        return (f"the terminal answered in {record.get('took_ms', 0):.1f} ms: Sixel "
+                f"{'yes' if record.get('sixel') else 'no'}, Kitty graphics "
+                f"{'yes' if record.get('tgp') else 'no'}, cell "
+                + (f"{cell[0]}x{cell[1]} pixels" if cell else "size not given"))
+
     # -- the shell's log
     def _shell(self, record: dict, kind: str | None) -> None:
         if kind == "start":
@@ -388,7 +409,8 @@ class Story:
         elif kind == "handoff_to_shell":
             late = record.get("late_keys") or 0
             if record.get("reason") == "boot":
-                self.line(record, "SWITCH", "shell on screen (start)")
+                if not self.shell_first:  # shell first: it has been on screen all along
+                    self.line(record, "SWITCH", "shell on screen (start)")
                 return
             total = float(record.get("total_ms") or 0.0)
             self.to_shell_ms.append(total)
@@ -410,6 +432,11 @@ class Story:
                 self.line(record, "shell", "gave up the terminal (l)" + processed)
             else:
                 self.line(record, "shell", "left its own screen (exit)")
+        elif kind == "ctrl_c_signal" and self.own_signals > 0:
+            # The signal the shell sent the host to stop its start reaches
+            # every program on the console, the shell too.
+            self.own_signals -= 1
+            self.line(record, "shell", "its own stop signal to the host arrived here as well")
         elif kind == "ctrl_c_signal":
             self.signals["shell"] += int(record.get("count") or 1)
             text = (f"Ctrl+C arrived as a SIGNAL, not a key ({record.get('count')}, shell state "
@@ -449,6 +476,28 @@ class Story:
                       f"(shell state {record.get('state')})")
         elif kind in ("child_quit_timeout", "child_never_connected"):
             self._trouble(record, "shell", kind.replace("_", " "))
+        elif kind == "took_terminal" and record.get("reason") == "start":
+            self.shell_first = True
+            self.line(record, "SWITCH", "shell on screen before the host is started; first "
+                      f"frame {record.get('first_frame_ms', 0):.1f} ms after the shell began")
+        elif kind == "term_asked":
+            self.term_asked = record
+            self.line(record, "shell", self._answer_text(record))
+        elif kind == "host_attached":
+            self.attached = record
+            self.line(record, "SWITCH", "the host has reported; it took "
+                      f"{record.get('after_ms', 0) / 1000.0:.1f} s, and the shell read "
+                      f"{record.get('keys', 0)} keys meanwhile")
+        elif kind == "stop_at_start":
+            self.start_stops.append(record)
+            if record.get("signal_sent"):
+                self.own_signals += 1
+            self.line(record, "shell", "stop asked while the host starts ("
+                      + ("a key" if record.get("why") == "key" else "a Ctrl+C signal") + ")")
+        elif kind == "host_last_lines_shown":
+            self.last_lines = record
+            self.line(record, "shell", f"showed the last {record.get('lines_shown')} lines of "
+                      "the host's start log")
         elif kind == "quit_requested":
             self.line(record, "shell", "quit asked (q)")
         elif kind == "after_child_exit":
@@ -503,6 +552,9 @@ class Story:
             self.line(record, "host", f"asked to quit while {hidden}")
         elif kind == "exit":
             self.line(record, "host", "left its run loop")
+        elif kind == "shell_lost_at_start":
+            self.lost_at_start = record
+            self.line(record, "host", "THE SHELL IS GONE while the host starts; ending the start")
         elif kind == "shell_lost":
             self.shell_lost = record
             hidden = "hidden" if record.get("suspended") else "on screen"
@@ -652,6 +704,12 @@ class Story:
                          + (f"stopped {stopped.get('stop_ms')} ms after noticing; terminal put "
                             f"back: {'yes' if stopped.get('terminal_restored') else 'NO'}"
                             if stopped else "DID NOT LOG ITS STOP"))
+        elif self.lost_at_start:
+            first = self.terminal_first
+            lines.append("  the shell was lost while the host started: the host noticed"
+                         + (f", put the terminal back {first.get('ms')} ms later"
+                            if first and first.get("restored") else ", DID NOT put the terminal back")
+                         + " and ended its start")
         elif self.killed and self.killed.get("target") == "shell":
             lines.append("  the shell was lost:     THE HOST DID NOT NOTICE")
         if self.signalled:
@@ -660,6 +718,20 @@ class Story:
                          f"({self.signalled.get('sent') or self.signalled.get('times')}): "
                          + ", ".join(f"{role} gone {ms:.0f} ms later" if ms is not None
                                      else f"{role} STILL RUNNING" for role, ms in gone.items()))
+        if self.shell_first:
+            asked = self.term_asked
+            lines.append("  the shell was first:    "
+                         + (self._answer_text(asked) if asked else "it did not ask the terminal")
+                         + (f"; the host reported after {self.attached.get('after_ms', 0) / 1000.0:.1f} s"
+                            if self.attached else "; the host never reported"))
+            if self.start_stops:
+                lines.append(f"  the start was stopped:  asked {len(self.start_stops)} time(s); "
+                             f"the host's exit code was {self.host_code}")
+            if self.last_lines:
+                lines.append("  the shell showed the host's last "
+                             f"{self.last_lines.get('lines_shown')} log lines (the host ended "
+                             + ("while it was starting)" if self.last_lines.get("at_start")
+                                else "by itself)"))
         if self.ended_at_boot.startswith("ctrl_c"):
             lines.append("  Ctrl+C before the first screen ended the run, as it should; the "
                          "shell put the terminal back")
@@ -723,6 +795,8 @@ def cmd_run(args: argparse.Namespace) -> int:
     env.update(HANDOFF_KEYLOG="1", HANDOFF_CHILD_LOG=str(run / "child.jsonl"), PYTHONUTF8="1")
     if args.late:
         env["HANDOFF_LATE"] = args.late
+    if args.shell_first:
+        env["HANDOFF_SHELL_FIRST"] = "1"
     for item in args.env or []:
         key, _, value = item.partition("=")
         env[key] = value
@@ -917,6 +991,9 @@ def main() -> int:
     run.add_argument("--late", default=None, choices=["forward", "drop", "deliver"])
     run.add_argument("--env", action="append", help="NAME=value for both programs")
     run.add_argument("--shell-exe", default=None)
+    run.add_argument("--shell-first", action="store_true",
+                     help="ADR-385 Q8: the shell draws first, and the host leaves the "
+                          "terminal alone until its first show")
     run.set_defaults(call=cmd_run)
     follow = commands.add_parser("follow", help="print what each side reads, live")
     follow.add_argument("name")

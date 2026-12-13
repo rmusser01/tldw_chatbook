@@ -1,0 +1,127 @@
+{
+  "label": "live-first-loss-hidden",
+  "scenario": "startloss",
+  "guard": "both",
+  "quit_mode": "resume",
+  "child": "full-app",
+  "late": "forward",
+  "provider_chunked": false,
+  "provider_nodelay": false,
+  "shell_lost_at_start": {
+    "s_after_the_host_started": 13.0,
+    "host_gone_ms": 3024.2,
+    "host_noticed": "shell_lost",
+    "terminal_put_back_ms": 1599.4,
+    "alternate_screen_left_ms": 1599.4,
+    "console_modes_at_start": [
+      503,
+      7
+    ],
+    "console_modes_after": [
+      503,
+      7
+    ],
+    "console_modes_as_at_start": true,
+    "host_log_after": [
+      "shell_lost",
+      "terminal_put_back_first",
+      "shell_lost_exit_asked",
+      "channel_ended",
+      "run_returned",
+      "stopped_after_shell_loss",
+      "exit",
+      "interpreter_exit"
+    ],
+    "host_left_running": false,
+    "host_phases_s_after_it_began": {
+      "its main entered": 5.81,
+      "app build began": 7.07,
+      "app built": 10.69,
+      "run entered": 10.69,
+      "Textual's start skipped": 10.7
+    },
+    "host_raised": null
+  },
+  "profile_after": {
+    "databases": [
+      {
+        "name": "agent_runs.db",
+        "bytes": 540672,
+        "integrity_check": "ok",
+        "tables": 39
+      },
+      {
+        "name": "evals.db",
+        "bytes": 229376,
+        "integrity_check": "ok",
+        "tables": 20
+      },
+      {
+        "name": "tldw_chatbook_ChaChaNotes.db",
+        "bytes": 4595712,
+        "integrity_check": "ok",
+        "tables": 200
+      },
+      {
+        "name": "tldw_chatbook_library_collections.db",
+        "bytes": 225280,
+        "integrity_check": "ok",
+        "tables": 19
+      },
+      {
+        "name": "tldw_chatbook_library_ingest_jobs.db",
+        "bytes": 24576,
+        "integrity_check": "ok",
+        "tables": 2
+      },
+      {
+        "name": "tldw_chatbook_media_v2.db",
+        "bytes": 413696,
+        "integrity_check": "ok",
+        "tables": 23
+      },
+      {
+        "name": "tldw_chatbook_prompts.db",
+        "bytes": 180224,
+        "integrity_check": "ok",
+        "tables": 17
+      },
+      {
+        "name": "tldw_chatbook_scheduled_tasks.db",
+        "bytes": 208896,
+        "integrity_check": "ok",
+        "tables": 15
+      },
+      {
+        "name": "tldw_chatbook_subscriptions.db",
+        "bytes": 229376,
+        "integrity_check": "ok",
+        "tables": 23
+      },
+      {
+        "name": "tldw_chatbook_workspaces.db",
+        "bytes": 135168,
+        "integrity_check": "ok",
+        "tables": 11
+      }
+    ],
+    "application_log_on_the_signal": []
+  },
+  "bytes_out": 6215,
+  "pyte_feed_errors": 0,
+  "shell_ticks_stopped_records": 0,
+  "shell_max_tick_gap_ms": 0.0,
+  "start_marks_s_after_the_shell_started": {
+    "host started": 0.56,
+    "its main entered": 6.37,
+    "app build began": 7.63,
+    "app built": 11.25,
+    "run entered": 11.25,
+    "Textual's start skipped": 11.26,
+    "from its main to the app build, s": 1.26,
+    "shell samples while starting, by console input mode": {
+      "152": 51
+    }
+  },
+  "date": "2026-12-13"
+}

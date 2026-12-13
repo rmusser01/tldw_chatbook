@@ -1,0 +1,78 @@
+{
+  "label": "live-first-loss-build",
+  "scenario": "startloss",
+  "guard": "both",
+  "quit_mode": "resume",
+  "child": "full-app",
+  "late": "forward",
+  "provider_chunked": false,
+  "provider_nodelay": false,
+  "shell_lost_at_start": {
+    "s_after_the_host_started": 8.5,
+    "host_gone_ms": 2266.0,
+    "host_noticed": "shell_lost_at_start",
+    "terminal_put_back_ms": 3.0,
+    "alternate_screen_left_ms": 3.0,
+    "console_modes_at_start": [
+      503,
+      7
+    ],
+    "console_modes_after": [
+      503,
+      7
+    ],
+    "console_modes_as_at_start": true,
+    "host_log_after": [
+      "shell_lost_at_start",
+      "terminal_put_back_first",
+      "entry_raised",
+      "exit",
+      "interpreter_exit"
+    ],
+    "host_left_running": false,
+    "host_phases_s_after_it_began": {
+      "its main entered": 6.29,
+      "app build began": 7.53
+    },
+    "host_raised": "SystemExit(130)"
+  },
+  "profile_after": {
+    "databases": [
+      {
+        "name": "tldw_chatbook_ChaChaNotes.db",
+        "bytes": 4595712,
+        "integrity_check": "ok",
+        "tables": 200
+      },
+      {
+        "name": "tldw_chatbook_media_v2.db",
+        "bytes": 413696,
+        "integrity_check": "ok",
+        "tables": 23
+      },
+      {
+        "name": "tldw_chatbook_prompts.db",
+        "bytes": 180224,
+        "integrity_check": "ok",
+        "tables": 17
+      }
+    ],
+    "application_log_on_the_signal": [
+      "Received signal 2 outside the app's lifetime; unwinding."
+    ]
+  },
+  "bytes_out": 4328,
+  "pyte_feed_errors": 0,
+  "shell_ticks_stopped_records": 0,
+  "shell_max_tick_gap_ms": 0.0,
+  "start_marks_s_after_the_shell_started": {
+    "host started": 0.67,
+    "its main entered": 6.96,
+    "app build began": 8.2,
+    "from its main to the app build, s": 1.24,
+    "shell samples while starting, by console input mode": {
+      "152": 34
+    }
+  },
+  "date": "2026-12-13"
+}

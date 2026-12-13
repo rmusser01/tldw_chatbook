@@ -1,0 +1,36 @@
+{
+  "label": "first-min-loss-before-fix",
+  "scenario": "startloss",
+  "guard": "both",
+  "quit_mode": "resume",
+  "child": "late",
+  "late": "forward",
+  "shell_lost_at_start": {
+    "s_after_the_host_started": 2.0,
+    "host_gone_ms": 40196.0,
+    "host_noticed": null,
+    "terminal_put_back_ms": null,
+    "alternate_screen_left_ms": null,
+    "console_modes_at_start": [
+      503,
+      7
+    ],
+    "console_modes_after": null,
+    "console_modes_as_at_start": false,
+    "host_log_after": [
+      "app_init",
+      "app_init_done",
+      "run_enter",
+      "driver_start_skipped",
+      "host_start_facts",
+      "shell_watch_failed"
+    ],
+    "host_left_running": false
+  },
+  "bytes_out": 1666,
+  "pyte_feed_errors": 0,
+  "shell_ticks_stopped_records": 0,
+  "shell_max_tick_gap_ms": 0.0,
+  "note": "made before the host watched the shell from its own start",
+  "date": "2026-12-13"
+}

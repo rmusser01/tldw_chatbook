@@ -47,7 +47,7 @@ from pathlib import Path
 import psutil
 
 import hand_check
-from harness_conpty import SPIKE, Harness, StepFailed, load, summarize
+from harness_conpty import SPIKE, Harness, StepFailed, load, no_paths, summarize
 from profile_window import ProfileWindows
 
 SENTINEL = "STREAM-END-7F3A"
@@ -245,12 +245,15 @@ class LiveHarness(Harness):
         return {"sent": sent, "enter_to_request_ms": round((post["t"] - sent) / 1e6, 1),
                 "stream": post["stream"], "tools": post["tools"], "messages": post["messages"]}
 
-    def boot_app(self) -> None:
+    def app_args(self) -> None:
         url = self.start_provider()
         self.args.child_args = "|".join([str(SPIKE / "child_full.py"), "--profile",
                                          self.args.profile, "--provider-url", url,
                                          *sum((["--set", item] for item in self.args.set), [])])
         self.results["child"] = "full-app"
+
+    def boot_app(self) -> None:
+        self.app_args()
         self.boot()
         self.results["boot_to_shell_ms_note"] = "spawn to the shell owning the terminal"
 
@@ -722,14 +725,49 @@ class LiveHarness(Harness):
 
     @staticmethod
     def _no_paths(line: str) -> str:
-        return re.sub(r"[A-Za-z]:[\\/][^\s\"']*", "<path>", line)
+        return no_paths(line)
+
+    def scenario_start(self) -> None:
+        """Shell first: the application's start with the shell on screen, then
+        a show, a turn that is saved, a hide and a quit (the start facts are
+        recorded by ``boot``)."""
+        if self.args.start_only:
+            self.boot_app()
+            time.sleep(1.0)
+            self.shot("attached")
+            self.results["screen_after_attach"] = [no_paths(line)[:120]
+                                                   for line in self.foreign_lines()][:8]
+            self.quit_from_shell()
+            return
+        self.scenario_startagain()
+
+    def scenario_startfail(self) -> None:
+        self.app_args()
+        super().scenario_startfail()
+
+    def scenario_startloss(self) -> None:
+        """Shell first: the shell is ended while the full application starts
+        (--stop-at: seconds after the host process began)."""
+        self.app_args()
+        super().scenario_startloss()
+        records = load(self.child_log)
+        began = next((r["t"] for r in records if r.get("kind") == "start"), None)
+        names = {"app_entry": "its main entered", "app_init": "app build began",
+                 "app_init_done": "app built", "run_enter": "run entered",
+                 "driver_start_skipped": "Textual's start skipped", "hidden": "first report"}
+        lost = next((r["t"] for r in records
+                     if str(r.get("kind")).startswith("shell_lost")), None)
+        result = self.results["shell_lost_at_start"]
+        result["host_phases_s_after_it_began"] = {
+            names[r["kind"]]: round((r["t"] - began) / 1e9, 2)
+            for r in records if r.get("kind") in names and began is not None
+            and (lost is None or r["t"] <= lost)}
+        result["host_raised"] = next((str(r.get("error"))[:120] for r in records
+                                      if r.get("kind") in ("entry_raised", "run_raised")), None)
+        self.results["profile_after"] = self._profile_after()
 
     def scenario_bootsigint(self) -> None:
-        url = self.start_provider()
-        self.args.child_args = "|".join([str(SPIKE / "child_full.py"), "--profile",
-                                         self.args.profile, "--provider-url", url,
-                                         *sum((["--set", item] for item in self.args.set), [])])
-        self.results["child"] = "full-app"
+        self.app_args()
         self.args.allow_exit = True
         self.spawn()
 
@@ -743,7 +781,9 @@ class LiveHarness(Harness):
         marks = {"shell": lambda: self.shell("start"), "child": lambda: child("start"),
                  "config": lambda: child("config_saved"), "entry": lambda: child("app_entry"),
                  "init": lambda: child("app_init"), "initdone": lambda: child("app_init_done"),
-                 "run": lambda: child("run_enter"), "driver": lambda: child("driver_started"),
+                 "run": lambda: child("run_enter"),
+                 # Shell first: Textual's start is skipped until the first show.
+                 "driver": lambda: child("driver_started") or child("driver_start_skipped"),
                  "hello": lambda: self.shell("hello")}
         mark, _, delay = self.args.signal_after.partition("+")
         self.wait(marks[mark], self.args.boot_timeout, f"the start mark '{mark}'")
@@ -775,18 +815,33 @@ class LiveHarness(Harness):
             sent = int((report.get("sent") or [time.perf_counter_ns()])[0])
         else:
             sent = time.perf_counter_ns()
-            self.type("\x03", pace=0)
+            self.type("q" if self.args.signal_how == "q" else "\x03", pace=0)
         gone: dict[str, float] = {}
         lived_on = False
+        second_ms = None
+        foreign: dict[str, int] = {}
         next_look = time.perf_counter() + 0.25
         deadline = time.perf_counter() + 135.0  # the application's own bound is 120 s
         while len(gone) < len(handles) and time.perf_counter() < deadline:
             for role, handle in handles.items():
                 if role not in gone and hand_check.ended_within(handle, 0):
                     gone[role] = round((time.perf_counter_ns() - sent) / 1e6, 1)
+            since = (time.perf_counter_ns() - sent) / 1e9
+            if (self.args.signal_how == "typed-twice" and second_ms is None
+                    and since >= self.args.second_after):
+                second_ms = round(since * 1000, 1)
+                self.type("\x03", pace=0)
             if not gone and time.perf_counter() > next_look:
                 next_look = time.perf_counter() + 0.25
-                if self.shell("took_terminal"):
+                if self.shell_first:
+                    lines = self.foreign_lines()
+                    if not self.shell("child_exited"):  # the shell's screen was still up
+                        for line in lines:
+                            foreign.setdefault(no_paths(line)[:160], 1)
+                    if self.attached() and not self.shell("stop_at_start"):
+                        lived_on = True
+                        break
+                elif self.shell("took_terminal"):
                     lived_on = True  # the start went on to the shell's first screen
                     break
             time.sleep(0.0005)
@@ -819,7 +874,9 @@ class LiveHarness(Harness):
                 ("its main entered", "app_entry", records), ("app build began", "app_init", records),
                 ("app built", "app_init_done", records), ("run entered", "run_enter", records),
                 ("Textual took the terminal", "driver_started", records),
+                ("Textual's start skipped", "driver_start_skipped", records),
                 ("first report", "hello", shell_log),
+                ("host attached", "host_attached", shell_log),
                 ("shell took the terminal", "took_terminal", shell_log)):
             stamp = next((r["t"] for r in source if r.get("kind") == kind), None)
             if stamp is not None:
@@ -845,6 +902,18 @@ class LiveHarness(Harness):
             "gone_ms_after_q": {role: quit_ms.get(role) for role in watch} if lived_on else None,
             "shell_ended_why": next((r.get("why") for r in shell_log
                                      if r.get("kind") == "ended_at_boot"), None),
+            # Shell first: how the shell came to stop the start, and what it did.
+            "shell_first": self.shell_first,
+            "second_ctrl_c_at_ms": second_ms,
+            "stop_records": [{k: r.get(k) for k in ("why", "signal_sent", "signals_sent")}
+                             for r in shell_log if r.get("kind") == "stop_at_start"],
+            "signals_sent_by_shell": shell_exit.get("stop_signals_sent"),
+            "stopped_at_start": shell_exit.get("stopped_at_start"),
+            "lines_not_the_shells_before_the_end": len(foreign) if self.shell_first else None,
+            "lines_not_the_shells_examples": list(foreign)[:6],
+            "terminal_questions_on_the_wire": {k: len(v) for k, v in self.questions.items()},
+            "shell_said": [no_paths(line[line.index("shell-rs:"):])[:200] for line in lines
+                           if "shell-rs:" in line][-2:],
             "shell_code": shell_exit.get("code"),
             "host_code": shell_exit.get("host_code", after_child.get("code")),
             "host_left_by_itself": shell_exit.get("host_left_by_itself"),
@@ -956,7 +1025,7 @@ def main() -> int:
     parser.add_argument("--scenario", default="look",
                         choices=["look", "idle", "visible", "stream", "approval", "lateenter",
                                  "sigint", "ctrlcflood", "bootsigint", "startagain",
-                                 "shellloss"])
+                                 "shellloss", "start", "startfail", "startloss"])
     parser.add_argument("--late", default=None, choices=["forward", "drop", "deliver"],
                         help="what the app does with keys it reads after the return key")
     parser.add_argument("--late-hold", type=float, default=8.0,
@@ -1003,8 +1072,27 @@ def main() -> int:
     parser.add_argument("--signal-after", default="init+1",
                         help="bootsigint: a start mark (shell, child, config, entry, init, "
                              "initdone, run, driver, hello), plus seconds")
-    parser.add_argument("--signal-how", default="typed", choices=["typed", "sent"],
-                        help="bootsigint: Ctrl+C written as a key press, or sent as a signal")
+    parser.add_argument("--signal-how", default="typed",
+                        choices=["typed", "sent", "typed-twice", "q"],
+                        help="bootsigint: Ctrl+C written as a key press (twice, for the "
+                             "application's hard exit), or sent as a signal; q: the shell's "
+                             "other stop key (shell first)")
+    parser.add_argument("--stop-at", default="3.0",
+                        help="startloss: seconds after the host process began")
+    parser.add_argument("--raw-out", action="store_true",
+                        help="keep every chunk written to the terminal, with its time")
+    parser.add_argument("--start-only", action="store_true",
+                        help="start: quit once the host has attached")
+    parser.add_argument("--second-after", type=float, default=1.0,
+                        help="typed-twice: seconds between the two Ctrl+C")
+    parser.add_argument("--shell-first", action="store_true",
+                        help="ADR-385 Q8: the shell draws first; the host starts hidden")
+    parser.add_argument("--terminal-answers", default="none",
+                        choices=["none", "plain", "sixel", "kitty"],
+                        help="which terminal this harness plays when it is asked about images")
+    parser.add_argument("--start-keys", action="store_true",
+                        help="shell first: type a key per sample while the host starts")
+    parser.add_argument("--sample-every", type=float, default=0.5)
     parser.add_argument("--no-root-wrapper", action="store_true",
                         help="shellloss: start the shell as the pseudo-terminal's first process")
     parser.add_argument("--settle", type=float, default=6.0)
@@ -1021,7 +1109,7 @@ def main() -> int:
     # shellloss: a waiting process in front of the shell, so that ending the
     # shell does not close the console (--no-root-wrapper shows what that does).
     args.root_wrapper = args.scenario == "shellloss" and not args.no_root_wrapper
-    if args.scenario in ("sigint", "ctrlcflood", "bootsigint"):
+    if args.scenario in ("sigint", "ctrlcflood", "bootsigint", "startloss"):
         # A waiting process in front that lets Ctrl+C signals through, as a
         # window started by hand does; and the logs of every key.
         args.root_wrapper = "ctrl-c"
@@ -1031,7 +1119,7 @@ def main() -> int:
         # The shell waits for the host's own exit as long as the application's
         # own bound allows (120 s by default), not the spike's 5 s.
         args.env = [*(args.env or []), "HANDOFF_BOOT_EXIT_WAIT_S=120"]
-    if args.scenario == "shellloss" and not any(
+    if args.scenario in ("shellloss", "startloss") and not any(
             item.startswith("HANDOFF_SHELL_LOSS_EXIT_S=") for item in args.env or []):
         # ADR-385 rule 2: the host's bound is the shutdown bound the
         # application already has (120 s by default), not the spike's 5 s.
