@@ -472,6 +472,9 @@ class _RecordingSearchState:
         self.recovery_state = None
         self.answer_in_flight = True
         self.answer_in_flight_provider = "openai"
+        # TASK-34000.34 L-13 final review I1: an edit clears the rail's
+        # "Press Enter again" row, which it reads first (none is showing).
+        self.rail_ask_prompt_shown = False
 
 
 class _NoPanelScreen:

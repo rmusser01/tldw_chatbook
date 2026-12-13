@@ -20,12 +20,16 @@ import asyncio
 import pytest
 from textual import events
 from textual.pilot import _get_mouse_message_arguments
-from textual.widgets import Button, Input, Static
+from textual.widgets import Button, Collapsible, Input, Static
 
 from Tests.UI.app_factory import _build_test_app
 from Tests.UI.test_library_rag_history_keyboard import (
     _assert_landing_shows_mode_toggle_through_run,
     _freeze_landing_clock,
+    _point_on,
+    _rag_panel,
+    _scroll_to,
+    _second_click_on_run_is_absorbed,
     _terminal_click,
 )
 from Tests.UI.test_library_rag_result_focus import _assert_painted
@@ -62,7 +66,18 @@ class _CountingRetrieval:
         return {"results": []} if len(self.calls) == 1 else _rag_result_fixture()
 
 
-def _host(*, every_source: bool = False):
+class _QuestionMissRetrieval(_CountingRetrieval):
+    """Empty for the question asked in Search mode, rows for anything else,
+    so the offer can come back after a switch to RAG Answer and back."""
+
+    async def search(self, query, scope, mode, **kwargs):
+        self.calls.append({"query": query, "scope": scope, "mode": mode, **kwargs})
+        if mode == "search" and query == QUESTION:
+            return {"results": []}
+        return _rag_result_fixture()
+
+
+def _host(*, every_source: bool = False, question_misses: bool = False):
     app = _build_test_app()
     _seed_conversations(
         app,
@@ -74,7 +89,7 @@ def _host(*, every_source: bool = False):
         # Every Sources toggle enabled, so whichever one a landing scrolls
         # under the pointer could really flip (fix round 2, re-review N1).
         app.prompt_scope_service = _FakePromptScopeService(count=2)
-    service = _CountingRetrieval()
+    service = _QuestionMissRetrieval() if question_misses else _CountingRetrieval()
     app.library_rag_search_service = service
     answers: list[dict] = []
 
@@ -222,7 +237,12 @@ async def test_ask_as_rag_answer_switches_mode_keeps_question_and_calls_nothing(
 async def test_ask_as_rag_answer_by_mouse_lands_on_run_and_calls_nothing(monkeypatch):
     """The same zero-dispatch proof for a click: the press and the release are
     posted as the terminal driver sends them (lesson TASK-33003.12), so the
-    offer is hit-tested where it is painted, not where Pilot last saw it."""
+    offer is hit-tested where it is painted, not where Pilot last saw it.
+
+    Final review C1, keyboard arm: the clock is frozen, so the closing Enter
+    on Run falls inside the click interval after this pointer landing; it is
+    the user's own ask and is never absorbed."""
+    _freeze_landing_clock(monkeypatch)
     host, service, answers = _host()
     async with host.run_test(size=(100, 30)) as pilot:
         screen, _ = await _search_the_question(host, pilot, focus_ask=False)
@@ -265,7 +285,9 @@ async def test_ask_as_rag_answer_by_mouse_lands_on_run_and_calls_nothing(monkeyp
         _assert_painted(screen, field)
         assert PAID_LINE in _painted(screen)
         _assert_landing_shows_mode_toggle_through_run(screen)
-        # Non-vacuity: the user's own Run is what spends.
+        # The pointer landing is stamped (the guard's window is open) ...
+        assert getattr(_rag_panel(screen), "pointer_landing", None) is not None
+        # ... and the user's own Enter on Run still spends, once.
         await pilot.press("enter")
         await _until(pilot, lambda: len(answers) == 1, "Run never reached the provider")
         await _settle(screen, pilot)
@@ -444,7 +466,7 @@ async def test_double_click_on_ask_never_flips_a_source(monkeypatch, provider):
             toggle_id,
             landing,
         ], writes
-        assert screen._rag_search_state.pointer_landing is None  # used: cleared
+        assert _rag_panel(screen).pointer_landing is None  # used: cleared
 
         # The stamp is used: a deliberate single click flips the source, and
         # a second flips it back.
@@ -482,7 +504,7 @@ async def test_a_click_after_the_landing_interval_toggles(monkeypatch):
             host, screen, pilot, "library-rag-run-query"
         )
         # A pointer landing stamps itself with the clock and its target.
-        assert screen._rag_search_state.pointer_landing == (
+        assert _rag_panel(screen).pointer_landing == (
             1000.0,
             "library-rag-run-query",
         )
@@ -499,7 +521,7 @@ async def test_a_click_after_the_landing_interval_toggles(monkeypatch):
         await _settle(screen, pilot)
         assert "library-rag-run-query" not in writes, writes
         assert getattr(screen.focused, "id", None) == toggle_id
-        assert screen._rag_search_state.pointer_landing is None  # expired: cleared
+        assert _rag_panel(screen).pointer_landing is None  # expired: cleared
         assert (len(service.calls), len(answers)) == counts_before
 
 
@@ -522,7 +544,7 @@ async def test_enter_on_a_source_right_after_a_keyboard_landing_toggles(monkeypa
             "the keyboard Ask never landed on Run",
         )
         await _settle(screen, pilot)
-        assert screen._rag_search_state.pointer_landing is None
+        assert _rag_panel(screen).pointer_landing is None
         for _ in range(8):
             await pilot.press("tab")
             await pilot.pause()
@@ -545,3 +567,115 @@ async def test_enter_on_a_source_right_after_a_keyboard_landing_toggles(monkeypa
         )
         await _settle(screen, pilot)
         assert (len(service.calls), len(answers)) == counts_before
+
+
+async def _run_in_box(screen, pilot, text: str) -> None:
+    field = screen.query_one("#library-rag-query-input", Input)
+    field.value = text
+    await _wait_for_library_rag_query_ready(screen, pilot, text)
+    field.focus()
+    await pilot.pause()
+    await pilot.press("enter")
+    await _until(
+        pilot,
+        lambda: screen._rag_search_state.retrieval_status not in ("searching", ""),
+        f"{text!r} never settled",
+    )
+    await _settle(screen, pilot)
+
+
+async def _offer_again(screen, pilot) -> None:
+    """Back to Search by keyboard and the same question: the offer returns."""
+    screen.query_one("#library-rag-mode-toggle", Button).focus()
+    await pilot.press("enter")
+    await _until(
+        pilot, lambda: screen._rag_search_state.mode == "search", "no Search again"
+    )
+    await _settle(screen, pilot)
+    await _run_in_box(screen, pilot, QUESTION)
+    screen.query_one("#library-rag-history", Collapsible).collapsed = False
+    await _settle(screen, pilot)
+
+
+@pytest.mark.parametrize("size", [(80, 24), (100, 30), (120, 36)])
+async def test_double_click_on_ask_never_presses_run(monkeypatch, size):
+    """Final review C1. "Ask as RAG Answer" lands on Run, and the landing
+    scroll is deterministic, so at these sizes some scroll offset puts the
+    offer exactly where Run lands: a double-click there pressed Run with its
+    second click and billed the provider. After a pointer landing, the next
+    pointer press on ANY panel button inside the click interval is absorbed.
+    One boot: a first Ask learns where Run lands; the offer comes back
+    (Search, the same question) and offsets are tried until the hazard is
+    real -- Run under the pointer after the landing -- before the second
+    click. The clock is driven by hand."""
+    clock = _freeze_landing_clock(monkeypatch)
+    host, service, answers = _host(question_misses=True)
+    async with host.run_test(size=size) as pilot:
+        screen = _active_library_screen(host)
+        await _wait_for_library_shell(screen, pilot)
+        screen.query_one("#library-row-browse-search").press()
+        await _wait_for_selector(screen, pilot, "#library-rag-query-input")
+        for text in ("alpha", "beta", "gamma", "delta", "epsilon", QUESTION):
+            await _run_in_box(screen, pilot, text)
+        screen.query_one("#library-rag-history", Collapsible).collapsed = False
+        await _settle(screen, pilot)
+        panel = _rag_panel(screen)
+        ask = screen.query_one("#library-rag-ask-as-answer", Button)
+        ask.scroll_visible(animate=False)
+        await _settle(screen, pilot)
+        _terminal_click(host, screen, (ask.region.x + 2, ask.region.y))
+        await _until(
+            pilot,
+            lambda: screen._rag_search_state.mode == "rag"
+            and getattr(screen.focused, "id", None) == "library-rag-run-query",
+            "the first Ask never landed on Run",
+        )
+        await _settle(screen, pilot)
+        landing = screen.query_one("#library-rag-run-query", Button).region
+        await _offer_again(screen, pilot)
+        writes = _record_focus_writes(monkeypatch, screen)
+        hit = None
+        tried = []
+        offset = 0
+        while hit is None and offset <= panel.max_scroll_y and len(tried) < 6:
+            await _scroll_to(panel, pilot, offset)
+            offer = screen.query_one("#library-rag-ask-as-answer", Button)
+            point = _point_on(screen, landing, lambda widget: widget is offer)
+            offset += 1
+            if point is None:
+                continue
+            # Any earlier landing's stamp is long expired.
+            clock[0] += host.CLICK_CHAIN_TIME_THRESHOLD + 1.0
+            counts = (len(service.calls), len(answers))
+            mark = len(writes)
+            _terminal_click(host, screen, point)  # the first click: Ask, lands
+            await _until(
+                pilot,
+                lambda: screen._rag_search_state.mode == "rag"
+                and "library-rag-run-query" in writes[mark:],
+                f"the Ask never landed on Run: {writes[mark:]}",
+            )
+            await _settle(screen, pilot)
+            assert (len(service.calls), len(answers)) == counts  # Ask asks nothing
+            run = screen.query_one("#library-rag-run-query", Button)
+            under, _ = screen.get_widget_at(*point)
+            if under is run:
+                hit = point
+                break
+            # The landing is a minimal scroll, so where Run lands depends on
+            # where the panel started: aim at where it landed this time.
+            tried.append((offset - 1, under.id, run.region))
+            landing = run.region
+            offset = 0
+            await _offer_again(screen, pilot)
+        assert hit is not None, f"no offset put Run under the offer at {size}: {tried}"
+        await _second_click_on_run_is_absorbed(host, screen, pilot, hit)
+        assert (len(service.calls), len(answers)) == counts  # zero retrieval, zero paid
+        assert getattr(screen.focused, "id", None) == "library-rag-run-query"
+        # This attempt's writes: the offer's MouseDown, the landing, the
+        # second click's MouseDown on Run; the guard writes nothing more.
+        assert [w for w in writes[mark:] if w] == [
+            "library-rag-ask-as-answer",
+            "library-rag-run-query",
+            "library-rag-run-query",
+        ], writes[mark:]

@@ -155,21 +155,25 @@ def _terminal_click(host, screen, point) -> None:
 
 
 def _freeze_landing_clock(monkeypatch) -> list[float]:
-    """Drive the controller's landing clock by hand (TASK-34000.34 L-13 fix
-    round 3): ``clock[0]`` is "now" for a pointer landing's stamp and for
-    every Sources press that reads it, so no test sleeps to cross the
-    interval. ``raising=False`` lets the RED run reach its behavioural
-    assertion on a build with no clock."""
+    """Drive the landing clock by hand (TASK-34000.34 L-13 fix round 3):
+    ``clock[0]`` is "now" for a pointer landing's stamp and for every press
+    the panel's stray-press guard reads it for, so no test sleeps to cross
+    the interval. The guard lives on the panel since the final-review round
+    (C1); the controller held it before. Both are patched, with
+    ``raising=False``, so a RED run on either build reaches its behavioural
+    assertion."""
     from tldw_chatbook.UI.Library_Modules import library_rag_search_controller
+    from tldw_chatbook.Widgets.Library import library_search_rag_panel
 
     clock = [1000.0]
-    monkeypatch.setattr(
-        library_rag_search_controller,
-        "_landing_clock",
-        lambda: clock[0],
-        raising=False,
-    )
+    for module in (library_rag_search_controller, library_search_rag_panel):
+        monkeypatch.setattr(module, "_landing_clock", lambda: clock[0], raising=False)
     return clock
+
+
+def _rag_panel(screen):
+    """The mounted Search/RAG panel, which owns the stray-press guard."""
+    return screen.query_one("#library-search-rag-panel")
 
 
 PAID_LINE = "To openai · gpt-4.1-mini: question + evidence"
@@ -784,4 +788,109 @@ async def test_double_click_on_a_history_row_never_flips_a_source(monkeypatch):
             toggle_id,
             "library-rag-run-query",
         ], writes
-        assert screen._rag_search_state.pointer_landing is None  # used: cleared
+        assert _rag_panel(screen).pointer_landing is None  # used: cleared
+
+
+async def _scroll_to(panel, pilot, offset) -> None:
+    panel.scroll_to(y=offset, animate=False, immediate=True)
+    await pilot.wait_for_scheduled_animations()
+    await pilot.pause()
+
+
+def _point_on(screen, region, predicate):
+    """The first cell of `region` whose widget satisfies `predicate`, or None."""
+    for y in range(region.y, region.bottom):
+        for x in range(region.x, region.right):
+            under, _ = screen.get_widget_at(x, y)
+            if under is not None and predicate(under):
+                return (x, y)
+    return None
+
+
+async def _second_click_on_run_is_absorbed(host, screen, pilot, point) -> None:
+    """Post the double-click's second click on the Run the landing put under
+    `point`, and give it a bounded window to ask (final review C1). The
+    caller then asserts zero retrieval and zero paid calls, then focus."""
+    run = screen.query_one("#library-rag-run-query", Button)
+    under, _ = screen.get_widget_at(*point)
+    assert under is run and not run.disabled, under  # the hazard is real
+    _terminal_click(host, screen, point)
+    # The stray press reaches the guard, which spends the stamp ...
+    await _wait_until(
+        pilot,
+        lambda: getattr(_rag_panel(screen), "pointer_landing", None) is None,
+        "the second click never reached the panel's guard",
+    )
+    # ... and, over a bounded window, anything it started would show.
+    for _ in range(25):
+        await pilot.pause(0.02)
+    await _settle(screen, pilot)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("size", [(80, 24), (100, 30), (120, 36)])
+async def test_double_click_on_a_history_row_never_presses_run(monkeypatch, size):
+    """Final review C1. In RAG Answer a Recent searches row fills the query
+    and lands on Run, and the landing scroll is deterministic: at these sizes
+    some scroll offset puts a row exactly where Run lands. A double-click
+    there pressed Run with its second click and billed the provider. After a
+    pointer landing, the next pointer press on ANY panel button inside the
+    click interval is absorbed. The clock is driven by hand; the offset is
+    found by scanning, not hard-coded."""
+    clock = _freeze_landing_clock(monkeypatch)
+    host, _app, service, answers = _host("textual-dark")
+    async with host.run_test(size=size) as pilot:
+        screen = _active_library_screen(host)
+        await _open(screen, pilot)
+        for word in ("alpha", "beta", "gamma", "delta", "epsilon", "zeta"):
+            await _submit(screen, pilot, word)
+        screen.query_one("#library-rag-mode-toggle", Button).focus()
+        await pilot.press("enter")
+        await _settle(screen, pilot)
+        screen.query_one("#library-rag-history", Collapsible).collapsed = False
+        await _settle(screen, pilot)
+        panel = _rag_panel(screen)
+        run = screen.query_one("#library-rag-run-query", Button)
+        # One landing first, to learn where Run sits after one.
+        panel.scroll_end(animate=False, immediate=True)
+        await pilot.wait_for_scheduled_animations()
+        await pilot.pause()
+        last = screen.query_one("#library-rag-history-5", Button)
+        _terminal_click(host, screen, (last.region.x + 2, last.region.y))
+        await _wait_until(
+            pilot, lambda: screen.focused is run, "the first landing never happened"
+        )
+        await _settle(screen, pilot)
+        landing = run.region
+        hit = None
+        for offset in range(int(panel.scroll_offset.y) + 1, panel.max_scroll_y + 1):
+            await _scroll_to(panel, pilot, offset)
+            hit = _point_on(
+                screen, landing, lambda widget: widget.has_class("library-rag-history-row")
+            )
+            if hit is not None:
+                break
+        assert hit is not None, f"no scroll offset puts a row where Run lands at {size}"
+        row_id = screen.get_widget_at(*hit)[0].id
+        # The measuring landing's stamp is long expired.
+        clock[0] += host.CLICK_CHAIN_TIME_THRESHOLD + 1.0
+        counts = (len(service.calls), len(answers))
+        writes = _record_focus_writes(monkeypatch, screen)
+        _terminal_click(host, screen, hit)  # the first click: fills, lands on Run
+        await _wait_until(
+            pilot,
+            lambda: "library-rag-run-query" in writes,
+            f"the fill never landed on Run: {writes}",
+        )
+        await _settle(screen, pilot)
+        assert (len(service.calls), len(answers)) == counts  # the fill asks nothing
+        await _second_click_on_run_is_absorbed(host, screen, pilot, hit)
+        assert (len(service.calls), len(answers)) == counts  # zero retrieval, zero paid
+        assert screen.focused is run
+        # The first click's MouseDown, the landing, the second click's
+        # MouseDown on Run; the guard writes nothing more (Run is the target).
+        assert [w for w in writes if w] == [
+            row_id,
+            "library-rag-run-query",
+            "library-rag-run-query",
+        ], writes

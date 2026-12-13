@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from decimal import Decimal
 
 from loguru import logger
@@ -11,6 +12,7 @@ from textual import events, on
 from textual.app import ComposeResult
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.css.query import NoMatches
+from textual.errors import NoWidget
 from textual.widgets import Button, Collapsible, Static
 from textual.widget import Widget
 
@@ -76,11 +78,12 @@ class LibraryRagLandingButton(Button):
 
     "Ask as RAG Answer" and the Recent searches rows land on Run (or the
     query box), and that landing scrolls the panel. After a POINTER press it
-    can put a Sources toggle under the pointer, so the controller stamps
-    pointer landings (`LibraryRagSearchState.pointer_landing`). Pointer vs
-    keyboard comes from the press's own event, never from timing: a Click
-    reaches `on_click` before `Button._on_click` presses (Textual walks the
-    MRO), and Enter reaches `action_press`.
+    can put another panel button -- Run itself, a Sources toggle -- under the
+    pointer, so the controller stamps pointer landings on the panel
+    (`LibrarySearchRagPanel.note_pointer_landing`). Pointer vs keyboard comes
+    from the press's own event, never from timing: a Click reaches `on_click`
+    before `Button._on_click` presses (Textual walks the MRO), and Enter
+    reaches `action_press`.
     """
 
     #: Whether the last press came from a Click. The controller reads it
@@ -113,6 +116,24 @@ class LibraryRagLandingButton(Button):
         return pointer
 
 
+#: TASK-34000.34 L-13 (final review I1): the rail's two-step ask line.
+LIBRARY_RAG_RAIL_ASK_PROMPT_ID = "library-rag-rail-ask-prompt"
+
+
+def library_rag_rail_ask_prompt_text(query_state: LibraryRagQueryState) -> str:
+    """Return the rail's second-Enter prompt (final review I1).
+
+    Args:
+        query_state: The query state the refused rail Enter would have run.
+
+    Returns:
+        "Press Enter again to ask <model>" -- the provider when no model is
+        named. Shown with `markup=False`, so a bracketed name is literal.
+    """
+    target = query_state.ready_answer_model or query_state.ready_answer_provider
+    return f"Press Enter again to ask {target}"
+
+
 #: TASK-34000.34 L-13 (AC#2): the query box says what the current mode does.
 LIBRARY_RAG_SEARCH_PLACEHOLDER = "Words to find in Library sources"
 LIBRARY_RAG_ANSWER_PLACEHOLDER = "Ask a question about Library sources"
@@ -138,6 +159,12 @@ def library_rag_query_placeholder(state: LibraryRagPanelState) -> str:
     )
 
 
+#: TASK-34000.34 L-13: the clock a pointer landing's stamp and the press that
+#: reads it share. A module attribute, so tests drive it by hand instead of
+#: sleeping across `App.CLICK_CHAIN_TIME_THRESHOLD`.
+_landing_clock = time.monotonic
+
+
 class LibrarySearchRagPanel(PostRecomposeCallback, VerticalScroll):
     """Display the source scope, query controls, and evidence results."""
 
@@ -158,6 +185,13 @@ class LibrarySearchRagPanel(PostRecomposeCallback, VerticalScroll):
         # rebuild (the ingest canvas's template-name cache pattern), so the
         # fetched line survives `sync_state` recomposes without re-querying.
         self._legacy_chunk_report: str = ""
+        # TASK-34000.34 L-13 (final review C1): the stray-press guard's state.
+        # The last pointer landing on Run or the query box as `(landed_at,
+        # target_id)`; the widget the last pointer release landed on; and the
+        # verdict already given for the press being dispatched.
+        self._pointer_landing: tuple[float, str] | None = None
+        self._last_pointer_release: Widget | None = None
+        self._press_verdict: tuple[Button.Pressed, bool] | None = None
 
     def sync_state(self, state: LibraryRagPanelState) -> None:
         """Rebuild only this mounted Search/RAG panel from ``state``.
@@ -168,6 +202,114 @@ class LibrarySearchRagPanel(PostRecomposeCallback, VerticalScroll):
         self.preserve_same_id_focus_after_recompose()
         self.state = state
         self.refresh(recompose=True)
+
+    @property
+    def pointer_landing(self) -> tuple[float, str] | None:
+        """The open pointer-landing stamp, `(landed_at, target_id)`, or None."""
+        return self._pointer_landing
+
+    def note_pointer_landing(self, target_id: str | None) -> None:
+        """Stamp a landing on Run or the query box (`None`: a keyboard landing).
+
+        The newest landing decides, so a keyboard landing clears an older
+        pointer stamp.
+
+        Args:
+            target_id: The id the pointer landing focused, or None.
+        """
+        self._pointer_landing = (
+            (_landing_clock(), target_id) if target_id else None
+        )
+
+    def on_mouse_up(self, event: events.MouseUp) -> None:
+        """Remember what the pointer was released on.
+
+        A MouseUp bubbles here from the button under the pointer before that
+        button's Click becomes a `Button.Pressed`, so the guard can tell a
+        pointer press from a keyboard one by the press's own release. The
+        widget is hit-tested at the release's screen offset -- the same test
+        the App makes to turn a release into a Click -- because the event's
+        own `widget` is whatever its creator put there (None from a driver).
+        """
+        try:
+            released_on, _ = self.screen.get_widget_at(*event.screen_offset)
+        except NoWidget:
+            released_on = None
+        self._last_pointer_release = released_on
+
+    @on(Button.Pressed)
+    def _absorb_stray_press_after_pointer_landing(
+        self, event: Button.Pressed
+    ) -> None:
+        """Stop a double-click's stray second click before any handler runs.
+
+        Every panel button's press bubbles through here on its way to the
+        screen's routes, so one check covers Run, the mode toggle, Sources,
+        the evidence cards, Recent searches and the rest. The panel's own two
+        handlers (re-chunk, provider settings) ask the same verdict.
+        """
+        if self._stray_press_absorbed(event):
+            event.stop()
+            event.prevent_default()
+
+    def _stray_press_absorbed(self, event: Button.Pressed) -> bool:
+        """Whether this press is a double-click's stray second click.
+
+        TASK-34000.34 L-13 (fix round 3; final review C1). A pointer landing
+        on Run or the query box ("Ask as RAG Answer", a Recent searches row)
+        scrolls the panel by a fixed amount, so whatever the pointer was on
+        is replaced by content at a fixed offset -- at common sizes that is
+        Run itself, and a double-click's second click then asked a paid
+        model; elsewhere it was a Sources toggle. The next POINTER press on
+        any panel button within `App.CLICK_CHAIN_TIME_THRESHOLD` of the
+        landing is ignored and focus goes back to the landing target. The
+        stamp is cleared once used or expired. Pointer vs keyboard comes from
+        the press's own release (`on_mouse_up`), never timing: Enter on Run
+        right after a landing is the user's own ask.
+
+        One verdict per press, so the panel's own handlers can ask again.
+
+        Args:
+            event: The press being dispatched.
+
+        Returns:
+            True when the press must be ignored.
+        """
+        verdict = self._press_verdict
+        if verdict is not None and verdict[0] is event:
+            return verdict[1]
+        pointer = self._last_pointer_release is event.button
+        self._last_pointer_release = None
+        absorbed = False
+        stamp = self._pointer_landing
+        if stamp is not None:
+            landed_at, target_id = stamp
+            expired = _landing_clock() - landed_at > self.app.CLICK_CHAIN_TIME_THRESHOLD
+            if expired or pointer:
+                self._pointer_landing = None
+            if pointer and not expired:
+                absorbed = True
+                self._hand_focus_back(target_id, event.button)
+        self._press_verdict = (event, absorbed)
+        return absorbed
+
+    def _hand_focus_back(self, target_id: str, button: Widget) -> None:
+        """Give focus back to the landing target after an absorbed press.
+
+        Guarded: only while the stray press's own MouseDown (or nothing)
+        holds focus, only onto a target that is still here and focusable,
+        and not at all when the target already has it (a stray click on Run).
+
+        Args:
+            target_id: The id the landing focused.
+            button: The absorbed press's button.
+        """
+        focused = self.screen.focused
+        if focused is not None and focused is not button:
+            return
+        for target in self.query(f"#{target_id}"):
+            if target.focusable and target is not focused:
+                self.screen.set_focus(target, scroll_visible=False)
 
     def on_resize(self) -> None:
         """Keep the current keyboard control visible after text reflows."""
@@ -323,6 +465,8 @@ class LibrarySearchRagPanel(PostRecomposeCallback, VerticalScroll):
     @on(Button.Pressed, f"#{RECHUNK_BUTTON_ID}")
     def _handle_rechunk_legacy_pressed(self, event: Button.Pressed) -> None:
         event.stop()
+        if self._stray_press_absorbed(event):
+            return
         self._trigger_rechunk_legacy()
 
     @on(Button.Pressed, "#library-rag-open-provider-settings")
@@ -334,6 +478,8 @@ class LibrarySearchRagPanel(PostRecomposeCallback, VerticalScroll):
         that bubbles to the app, not a second navigation path.
         """
         event.stop()
+        if self._stray_press_absorbed(event):
+            return
         from ...UI.Navigation.main_navigation import NavigateToScreen
         from ...state.settings_config_models import SettingsCategoryId
 
@@ -1019,7 +1165,19 @@ def library_rag_query_status_children(state: LibraryRagPanelState) -> list[Widge
         classes="library-rag-callout is-blocked",
     )
     notice.display = bool(notice_text)
-    children: list[Widget] = [quiet_line, notice]
+    # TASK-34000.34 L-13 (final review I1): the rail's two-step ask. A rail
+    # Enter that would ask while the line above is off screen asks nothing;
+    # it shows the line and fills this row. Composed hidden: the controller
+    # fills and clears it in place, and every rebuild (a mode change) starts
+    # it hidden again.
+    rail_prompt = Static(
+        "",
+        id=LIBRARY_RAG_RAIL_ASK_PROMPT_ID,
+        classes="library-rag-quiet-line",
+        markup=False,
+    )
+    rail_prompt.display = False
+    children: list[Widget] = [quiet_line, notice, rail_prompt]
     shows_full_recovery = library_rag_query_shows_full_recovery(query_state)
     _log_query_recovery_record(query_state.recovery_copy if shows_full_recovery else "")
     if shows_full_recovery:

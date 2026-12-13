@@ -1418,6 +1418,101 @@ def library_rag_empty_state_quiet_copy(
     return f"No evidence matched '{escaped_query}'.\n{second_line}"
 
 
+def _library_rag_run_gate(
+    *,
+    mode: str,
+    unsafe_query: bool,
+    has_query: bool,
+    has_source_scope: bool,
+    dependencies_ready: bool,
+    index_ready: bool,
+    provider_ready: bool,
+    credential_recovery: str,
+) -> tuple[str, str, str, str]:
+    """Return the Run gate's verdict: `(reason, owner, next_action, recovery)`.
+
+    An empty reason means Run may run. One ladder, asked twice (TASK-34000.34
+    final review Minor 1): `LibraryRagQueryState.from_values` asks it for the
+    query in the box, and again with a safe, non-empty query for
+    `answer_target` ("would Run ask once a Recent searches row fills the
+    box?"), so a blocker added here closes both, never just Run.
+
+    Args:
+        mode: The normalized Search/RAG mode.
+        unsafe_query: Whether the box holds markup or script content.
+        has_query: Whether the box holds a (sanitized) query.
+        has_source_scope: Whether at least one source is in scope.
+        dependencies_ready: Whether the Search/RAG dependencies are present.
+        index_ready: Whether the selected sources are indexed.
+        provider_ready: Whether RAG Answer has a provider it can bill.
+        credential_recovery: The escaped remedy for a named provider that
+            cannot authenticate, or `""`.
+
+    Returns:
+        The first blocker's reason, owner, next action and recovery action,
+        or four empty strings.
+    """
+    if unsafe_query:
+        return (
+            "Enter a safe question or search query.",
+            "user",
+            "Remove markup or script content before running Search/RAG",
+            "Query input",
+        )
+    if not has_source_scope:
+        return (
+            _NO_SCOPE_DISABLED_REASON,
+            "Library source scope",
+            "Select or import a source before querying",
+            "Library source scope",
+        )
+    if not has_query:
+        return (
+            _EMPTY_QUERY_DISABLED_REASON,
+            "user",
+            "Type a query before running Search/RAG",
+            "Query input",
+        )
+    if not dependencies_ready:
+        return (
+            "Install or enable Search/RAG dependencies.",
+            "optional dependency",
+            "Install Search/RAG dependencies and restart",
+            "Settings or package extras",
+        )
+    if not index_ready:
+        return (
+            "Index selected Library sources before querying.",
+            "Library source index",
+            "Build or refresh the Library index",
+            "Library indexing",
+        )
+    if mode == "rag" and not provider_ready:
+        # Two different blockers wear this one branch (finding I1). A
+        # provider that is NAMED but cannot authenticate gets the readiness
+        # object's own remedy -- naming the env var and the config table --
+        # because telling that user to "select a provider/model" names a step
+        # they already completed. task-32236 (critique #9 row 5): the Media
+        # reader's identical condition already says this sentence; one
+        # missing key must not produce two remedies, one of them TOML. The
+        # structured record (owner, the config-table remedy) still reaches
+        # the log.
+        if credential_recovery:
+            return (
+                LIBRARY_RAG_NO_PROVIDER_BLOCKED_REASON,
+                "LLM provider credential",
+                "Add the provider credential, then run again",
+                credential_recovery,
+            )
+        return (
+            LIBRARY_RAG_NO_PROVIDER_BLOCKED_REASON,
+            "LLM provider",
+            "Select a provider and model before running a RAG answer",
+            "Settings ▸ Providers & Models",
+        )
+    return ("", "", "", "")
+
+
 @dataclass(frozen=True)
 class LibraryRagQueryState:
     """Display state for Library Search/RAG query controls."""
@@ -1595,55 +1690,17 @@ class LibraryRagQueryState:
         normalized_mode = _normalize_mode(mode)
         mode_label = "Search" if normalized_mode == "search" else "RAG Answer"
         normalized_top_k = _resolve_window_top_k(top_k)
-        disabled_reason = ""
-        owner = ""
-        next_action = ""
-        recovery_action = ""
-        if unsafe_query:
-            disabled_reason = "Enter a safe question or search query."
-            owner = "user"
-            next_action = "Remove markup or script content before running Search/RAG"
-            recovery_action = "Query input"
-        elif not has_source_scope:
-            disabled_reason = _NO_SCOPE_DISABLED_REASON
-            owner = "Library source scope"
-            next_action = "Select or import a source before querying"
-            recovery_action = "Library source scope"
-        elif not normalized_query:
-            disabled_reason = _EMPTY_QUERY_DISABLED_REASON
-            owner = "user"
-            next_action = "Type a query before running Search/RAG"
-            recovery_action = "Query input"
-        elif not dependencies_ready:
-            disabled_reason = "Install or enable Search/RAG dependencies."
-            owner = "optional dependency"
-            next_action = "Install Search/RAG dependencies and restart"
-            recovery_action = "Settings or package extras"
-        elif not index_ready:
-            disabled_reason = "Index selected Library sources before querying."
-            owner = "Library source index"
-            next_action = "Build or refresh the Library index"
-            recovery_action = "Library indexing"
-        elif normalized_mode == "rag" and not provider_ready:
-            # Two different blockers wear this one branch (finding I1). A
-            # provider that is NAMED but cannot authenticate gets the
-            # readiness object's own remedy -- naming the env var and the
-            # config table -- because telling that user to "select a
-            # provider/model" names a step they already completed.
-            if credential_recovery:
-                # task-32236 (critique #9 row 5): the Media reader's identical
-                # condition already says this sentence; one missing key must not
-                # produce two remedies, one of them TOML. The structured record
-                # (owner, the config-table remedy) still reaches the log.
-                disabled_reason = LIBRARY_RAG_NO_PROVIDER_BLOCKED_REASON
-                owner = "LLM provider credential"
-                next_action = "Add the provider credential, then run again"
-                recovery_action = credential_recovery
-            else:
-                disabled_reason = LIBRARY_RAG_NO_PROVIDER_BLOCKED_REASON
-                owner = "LLM provider"
-                next_action = "Select a provider and model before running a RAG answer"
-                recovery_action = "Settings ▸ Providers & Models"
+        gate_inputs = dict(
+            mode=normalized_mode,
+            has_source_scope=has_source_scope,
+            dependencies_ready=dependencies_ready,
+            index_ready=index_ready,
+            provider_ready=provider_ready,
+            credential_recovery=credential_recovery,
+        )
+        disabled_reason, owner, next_action, recovery_action = _library_rag_run_gate(
+            unsafe_query=unsafe_query, has_query=bool(normalized_query), **gate_inputs
+        )
 
         enabled = not disabled_reason
         recovery_copy = ""
@@ -1668,13 +1725,14 @@ class LibraryRagQueryState:
         # Same condition, by construction (TASK-34000.21): the model rides
         # with the provider or not at all.
         ready_answer_model = normalized_provider_model if ready_answer_provider else ""
-        # TASK-34000.34 L-27: only the query text may still hold Run back.
+        # TASK-34000.34 L-27: only the query text may still hold Run back --
+        # the same gate, asked with a safe, non-empty query in the box (final
+        # review Minor 1: derived, never restated, so a new blocker closes it).
         answer_target_open = (
             normalized_mode == "rag"
-            and provider_ready
-            and has_source_scope
-            and dependencies_ready
-            and index_ready
+            and not _library_rag_run_gate(
+                unsafe_query=False, has_query=True, **gate_inputs
+            )[0]
         )
         return cls(
             query=normalized_query,

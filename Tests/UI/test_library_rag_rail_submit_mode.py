@@ -616,6 +616,15 @@ async def test_a_follow_up_rail_question_shows_the_destination_before_it_spends(
         for _ in range(5):
             await pilot.pause(0.02)
         assert panel.scroll_offset == away
+        # Final review I1 (two-step): the line is off screen at this Enter,
+        # so it asks nothing -- it shows the line and asks for a second Enter.
+        await pilot.press("enter")
+        await _until(
+            pilot,
+            lambda: _prompt_shown(screen) and _is_painted(screen, line()),
+            "the off-screen Enter never showed the line",
+        )
+        assert (len(service.calls), len(answers)) == (0, 0)
         await pilot.press("enter")
         await _until(pilot, lambda: len(answers) == 1, "the first rail Enter never asked")
         await _settle(screen, pilot)
@@ -825,3 +834,129 @@ async def test_a_rail_submit_from_another_canvas_mid_run_is_never_stuck(monkeypa
             "beta",
             "search",
         )
+
+
+# --- Final review I1: a rail ask spends only with its destination painted ----
+
+RAIL_PROMPT = "Press Enter again to ask gpt-4.1-mini"
+
+
+def _rail_prompt(screen) -> Static:
+    return screen.query_one("#library-rag-rail-ask-prompt", Static)
+
+
+def _prompt_shown(screen) -> bool:
+    try:
+        prompt = _rail_prompt(screen)
+    except Exception:
+        return False
+    return bool(prompt.display) and str(prompt.render()) == RAIL_PROMPT
+
+
+@pytest.mark.parametrize("size", [(80, 24), (100, 30)])
+async def test_a_rail_re_ask_with_the_line_off_screen_shows_it_before_it_spends(
+    monkeypatch, size
+):
+    """Final review I1 (coordinator ruling, two-step). A rail Enter that would
+    ask spends only while "To openai · gpt-4.1-mini: question + evidence" is
+    painted. With the line already painted one Enter asks at once. After an
+    answer, the Evidence reveal takes the line off screen; Enter with the same
+    text then asks nothing: it scrolls the line into view (focus stays in the
+    rail) and says "Press Enter again to ask gpt-4.1-mini". The next Enter,
+    with the line painted, asks exactly once."""
+    host, service, answers = _host()
+    async with host.run_test(size=size) as pilot:
+        screen = await _open_search_in_rag(host, pilot)
+
+        def line() -> Static:
+            return screen.query_one("#library-rag-query-quiet-line", Static)
+
+        def counts() -> tuple[int, int]:
+            return (len(service.calls), len(answers))
+
+        rail = screen.query_one("#library-search-input", Input)
+        rail.focus()
+        await pilot.pause()
+        rail.value = QUESTION
+        await _until(pilot, lambda: _quiet(screen) == PAID_LINE, "no paid line")
+        await pilot.wait_for_scheduled_animations()
+        await pilot.pause()
+        # The line is painted: one Enter, one call.
+        assert _is_painted(screen, line())
+        await pilot.press("enter")
+        await _until(pilot, lambda: len(answers) == 1, "the first rail Enter never asked")
+        await _settle(screen, pilot)
+        assert counts() == (1, 1)
+        assert not _prompt_shown(screen)
+        # Non-vacuity: the answer's Evidence reveal took the line off screen.
+        assert not _is_painted(screen, line()), line().region
+        rail = await _rail_focused(screen, pilot)
+        writes = _record_focus_writes(monkeypatch, screen)
+        await pilot.press("enter")  # the same question again
+        await _until(
+            pilot,
+            lambda: _prompt_shown(screen) and _is_painted(screen, line()),
+            lambda: f"the first Enter never revealed the line: {line().region}",
+        )
+        for _ in range(10):
+            await pilot.pause(0.02)
+        assert counts() == (1, 1)  # zero retrieval, zero paid
+        _assert_painted(screen, line())
+        _assert_painted(screen, _rail_prompt(screen))
+        assert _row_text(screen, line()).strip() == PAID_LINE
+        # Focus stays in the rail (the submit remounts it, so the only focus
+        # write is onto the new rail box).
+        await _rail_focused(screen, pilot)
+        assert [w for w in writes if w and w != "library-search-input"] == [], writes
+        await pilot.press("enter")  # the line is painted: this one asks
+        await _until(pilot, lambda: len(answers) == 2, "the second Enter never asked")
+        await _settle(screen, pilot)
+        assert counts() == (2, 2)
+        assert not _prompt_shown(screen)
+
+
+async def test_the_rail_ask_prompt_clears_on_an_edit_and_on_a_mode_change():
+    """Final review I1: the "Press Enter again" prompt belongs to the Enter
+    that raised it. An edit clears it; so does a mode change. Nothing is asked
+    after the first answer."""
+    host, service, answers = _host()
+    async with host.run_test(size=(80, 24)) as pilot:
+        screen = await _open_search_in_rag(host, pilot)
+
+        def counts() -> tuple[int, int]:
+            return (len(service.calls), len(answers))
+
+        async def refused_enter() -> None:
+            # The reader scrolls the line away; Enter then asks nothing.
+            panel = screen.query_one("#library-search-rag-panel")
+            panel.scroll_end(animate=False, immediate=True)
+            await pilot.wait_for_scheduled_animations()
+            await pilot.pause()
+            line = screen.query_one("#library-rag-query-quiet-line", Static)
+            assert not _is_painted(screen, line), line.region
+            await _rail_focused(screen, pilot)
+            await pilot.press("enter")
+            await _until(pilot, lambda: _prompt_shown(screen), "no prompt")
+            assert counts() == (1, 1)
+
+        rail = screen.query_one("#library-search-input", Input)
+        rail.focus()
+        await pilot.pause()
+        rail.value = QUESTION
+        await _until(pilot, lambda: _quiet(screen) == PAID_LINE, "no paid line")
+        await pilot.press("enter")  # the line is painted: this one asks
+        await _until(pilot, lambda: len(answers) == 1, "the first rail Enter never asked")
+        await _settle(screen, pilot)
+        await refused_enter()
+        await _rail_focused(screen, pilot)
+        await pilot.press("end", "space")  # an edit
+        await _until(pilot, lambda: not _prompt_shown(screen), "an edit kept the prompt")
+        await refused_enter()
+        screen.query_one("#library-rag-mode-toggle", Button).focus()
+        await pilot.press("enter")  # a mode change
+        await _until(
+            pilot, lambda: screen._rag_search_state.mode == "search", "no mode change"
+        )
+        await _settle(screen, pilot)
+        assert not _prompt_shown(screen)
+        assert counts() == (1, 1)

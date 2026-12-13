@@ -338,7 +338,6 @@ redefined as a second, independently-drifting literal copy.
 from __future__ import annotations
 
 import dataclasses
-import time
 from typing import Any, TYPE_CHECKING
 from weakref import ref
 
@@ -390,7 +389,9 @@ from ...Widgets.Library import (
 )
 from ...Widgets.Library.library_search_rag_panel import (
     LIBRARY_RAG_ASK_AS_ANSWER_ID,
+    LIBRARY_RAG_RAIL_ASK_PROMPT_ID,
     LibraryRagLandingButton,
+    library_rag_rail_ask_prompt_text,
     library_rag_select_evidence_label,
     library_rag_use_in_console_button,
 )
@@ -404,12 +405,6 @@ from .screen_constants import (
 
 if TYPE_CHECKING:
     from ..Screens.library_screen import LibraryScreen
-
-
-#: TASK-34000.34 L-13 fix round 3: the clock a pointer landing's stamp and
-#: the Sources press that reads it share. A module attribute, so tests drive
-#: it by hand instead of sleeping across `App.CLICK_CHAIN_TIME_THRESHOLD`.
-_landing_clock = time.monotonic
 
 
 def _pressed_by_pointer(button: Any) -> bool:
@@ -813,6 +808,9 @@ class LibraryRagSearchController:
             # the keystrokes stay in the widget; only a SUBMIT (which selects
             # the Search/RAG row first) commits them.
             return
+        if event.value != self._library_rag_query:
+            # Final review I1: an edit ends the "Press Enter again" prompt.
+            self._hide_library_rag_rail_ask_prompt()
         # The question Run would send, not the raw text: the rule the query
         # box and the Recent searches fill share (`library_rag_query_changes_run`).
         changes_run = library_rag_query_changes_run(self._library_rag_query, event.value)
@@ -904,6 +902,14 @@ class LibraryRagSearchController:
         """
         event.stop()
         query = self._safe_text(event.value, max_length=LIBRARY_RAG_QUERY_MAX_LENGTH)
+        # TASK-34000.34 L-13 (final review I1): whether "To <provider> ·
+        # <model>" is painted at this Enter -- measured now, because the
+        # submit below rebuilds the canvas. Only the Search canvas can ask.
+        destination_painted = (
+            self._library_rag_paid_line_painted()
+            if self._library_selected_row_id == LIBRARY_ROW_BROWSE_SEARCH
+            else None
+        )
         changes_run = library_rag_query_changes_run(self._library_rag_query, query)
         self._library_rag_query = query
         remembered_mode = self._library_rag_mode
@@ -932,9 +938,63 @@ class LibraryRagSearchController:
             self._sync_library_rag_scope_toggle_and_run_gate_widgets()
         if query.strip():
             await self._start_library_rag_query(
-                ran_as_search_from_rail=ran_as_search_from_rail
+                ran_as_search_from_rail=ran_as_search_from_rail,
+                rail_destination_painted=destination_painted,
             )
         self.call_after_refresh(self._focus_library_search_input)
+
+    def _library_rag_paid_line_painted(self) -> bool:
+        """Whether the line above Run is fully on screen (final review I1)."""
+        try:
+            panel = self.query_one("#library-search-rag-panel", LibrarySearchRagPanel)
+            line = panel.query_one("#library-rag-query-quiet-line", Static)
+        except (NoMatches, QueryError):
+            return False
+        return bool(panel.display) and panel.scrollable_content_region.contains_region(
+            line.region
+        )
+
+    def _show_library_rag_rail_ask_prompt(self, panel_state: LibraryRagPanelState) -> None:
+        """Ask for a second Enter, with the line above Run brought into view.
+
+        TASK-34000.34 L-13 (final review I1, coordinator ruling: two-step). A
+        rail Enter that would ask while "To <provider> · <model>: question +
+        evidence" is off screen asks nothing: this fills the prompt row
+        ("Press Enter again to ask <model>") and, once it is laid out,
+        scrolls Run and the line (the prompt sits between them) into view.
+        Focus stays in the rail; the next Enter asks only while the line is
+        painted.
+
+        Args:
+            panel_state: The state the refused Enter would have run.
+        """
+        text = library_rag_rail_ask_prompt_text(panel_state.query_state)
+        for prompt in self.query(f"#{LIBRARY_RAG_RAIL_ASK_PROMPT_ID}"):
+            prompt.update(text)
+            prompt.display = True
+        self._library_rag_rail_ask_prompt_shown = True
+        self.call_after_refresh(self._reveal_library_rag_rail_ask)
+
+    def _reveal_library_rag_rail_ask(self) -> None:
+        """Scroll Run, the prompt and the line above them into view."""
+        try:
+            panel = self.query_one("#library-search-rag-panel", LibrarySearchRagPanel)
+            line = panel.query_one("#library-rag-query-quiet-line", Static)
+            run_button = panel.query_one("#library-rag-run-query", Button)
+        except (NoMatches, QueryError):
+            return
+        # Run first, then the line above it: two minimal scrolls paint both.
+        panel.scroll_to_widget(run_button, animate=False, immediate=True)
+        panel.scroll_to_widget(line, animate=False, immediate=True)
+
+    def _hide_library_rag_rail_ask_prompt(self) -> None:
+        """Clear the rail's second-Enter prompt: an edit, or a run, ends it."""
+        if not self._library_rag_rail_ask_prompt_shown:
+            return
+        self._library_rag_rail_ask_prompt_shown = False
+        for prompt in self.query(f"#{LIBRARY_RAG_RAIL_ASK_PROMPT_ID}"):
+            prompt.update("")
+            prompt.display = False
 
     def _focus_library_search_input(self) -> None:
         """Re-focus the search box after a submit-triggered recompose.
@@ -1002,6 +1062,8 @@ class LibraryRagSearchController:
         self._patch_sibling_library_search_input("#library-search-input", event.value)
         if event.value == self._library_rag_query:
             return
+        # Final review I1: an edit ends the rail's "Press Enter again" prompt.
+        self._hide_library_rag_rail_ask_prompt()
         changes_run = library_rag_query_changes_run(self._library_rag_query, event.value)
         self._library_rag_query = event.value
         if changes_run:
@@ -1153,15 +1215,11 @@ class LibraryRagSearchController:
         exact recompose, not just the next run. Still a transition (like
         the mode toggle), so the canvas recomposes to pick up the new
         toggle labels, run-gate state, the now-filtered evidence list, and
-        (if the scope is now empty) the A1 quiet line.
-
-        A press just after a pointer landing is absorbed instead
-        (`_absorb_press_after_pointer_landing`, TASK-34000.34 L-13 fix
-        round 3).
+        (if the scope is now empty) the A1 quiet line. (A double-click's
+        stray second click never gets here: the panel's guard stops it,
+        `LibrarySearchRagPanel._stray_press_absorbed`.)
         """
         event.stop()
-        if self._absorb_press_after_pointer_landing(event.button):
-            return
         button_id = event.button.id or ""
         source_type = button_id.removeprefix("library-rag-scope-toggle-")
         if source_type not in LIBRARY_RAG_SCOPE_TOGGLE_SOURCE_TYPES:
@@ -1171,41 +1229,6 @@ class LibraryRagSearchController:
         else:
             self._library_rag_scope_deselected.add(source_type)
         _sync_library_canvas(self, "search")
-
-    def _absorb_press_after_pointer_landing(self, button: Any) -> bool:
-        """Absorb a Sources press that is a double-click's stray second click.
-
-        TASK-34000.34 L-13 fix round 3. A pointer landing on Run or the query
-        box scrolls the panel, and at some heights (e.g. 100x22) it can put a
-        Sources toggle under the pointer: the second click of a double-click
-        on "Ask as RAG Answer" or a Recent searches row then flipped it; its
-        MouseDown took focus from Run. Within `App.CLICK_CHAIN_TIME_THRESHOLD`
-        of the landing (`LibraryRagSearchState.pointer_landing`), the press is
-        ignored and focus goes back to the landing target. The stamp is
-        cleared whether it is used or expired, so a later click toggles as
-        usual; a keyboard landing never stamps.
-
-        Args:
-            button: The pressed Sources toggle.
-
-        Returns:
-            True when the press was absorbed.
-        """
-        stamp = self._library_rag_pointer_landing
-        if stamp is None:
-            return False
-        self._library_rag_pointer_landing = None
-        landed_at, target_id = stamp
-        if _landing_clock() - landed_at > self.app.CLICK_CHAIN_TIME_THRESHOLD:
-            return False
-        # Guarded: only while the stray click's own MouseDown holds focus (or
-        # nothing does), and only onto a target that can still take it.
-        focused = self.focused
-        if target_id and (focused is None or focused is button):
-            for target in self.query(f"#{target_id}"):
-                if target.focusable:
-                    self._screen.set_focus(target, scroll_visible=False)
-        return True
 
     @on(Collapsible.Toggled, "#library-rag-history")
     def sync_library_rag_history_collapsed(self, event: Collapsible.Toggled) -> None:
@@ -1332,9 +1355,10 @@ class LibraryRagSearchController:
                 blurred by the panel's recompose. Pass `None` to skip this
                 check.
             pointer: Whether a Click asked for the landing. A pointer landing
-                stamps itself (`LibraryRagSearchState.pointer_landing`), so
-                the Sources toggle its scroll may put under the pointer
-                absorbs a double-click's second click (L-13 fix round 3).
+                stamps the panel (`LibrarySearchRagPanel.note_pointer_landing`),
+                so whatever panel button its scroll puts under the pointer --
+                Run itself, a Sources toggle -- absorbs a double-click's second
+                click (L-13 fix round 3; final review C1).
         """
         try:
             panel = self.query_one("#library-search-rag-panel", LibrarySearchRagPanel)
@@ -1363,12 +1387,14 @@ class LibraryRagSearchController:
         self._screen.set_focus(target, scroll_visible=False)
         target.call_after_refresh(target.scroll_visible, animate=False)
         # The newest landing decides: a keyboard one clears an older stamp.
-        self._library_rag_pointer_landing = (
-            (_landing_clock(), target.id or "") if pointer else None
-        )
+        # The panel's guard reads it (`_stray_press_absorbed`, final review C1).
+        panel.note_pointer_landing((target.id or None) if pointer else None)
 
     async def _start_library_rag_query(
-        self, *, ran_as_search_from_rail: bool = False
+        self,
+        *,
+        ran_as_search_from_rail: bool = False,
+        rail_destination_painted: bool | None = None,
     ) -> None:
         panel_state = self._library_rag_panel_state()
         run_action = panel_state.query_state.run_action
@@ -1377,6 +1403,12 @@ class LibraryRagSearchController:
             if callable(notify):
                 notify(run_action.disabled_reason, severity="warning")
             return
+        if rail_destination_painted is False and panel_state.query_state.mode == "rag":
+            # TASK-34000.34 L-13 (final review I1): a rail ask spends only
+            # with its destination painted; this Enter shows it instead.
+            self._show_library_rag_rail_ask_prompt(panel_state)
+            return
+        self._hide_library_rag_rail_ask_prompt()
         # TASK-34000.34 L-13 (AC#3): only the newest ADMITTED start decides
         # whether the outcome carries the rail's "ran as Search" note -- a
         # refused one (a second Enter while the forced Search still runs)
@@ -2238,7 +2270,11 @@ class LibraryRagSearchController:
         ):
             for widget in list(query_controls.query(f"#{widget_id}")):
                 await widget.remove()
-        kept = {"library-rag-query-quiet-line", "library-rag-retrieval-notice"}
+        kept = {
+            "library-rag-query-quiet-line",
+            "library-rag-retrieval-notice",
+            LIBRARY_RAG_RAIL_ASK_PROMPT_ID,
+        }
         callouts = [
             child
             for child in library_rag_query_status_children(panel_state)

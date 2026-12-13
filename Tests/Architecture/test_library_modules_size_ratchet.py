@@ -1275,7 +1275,12 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-12, TASK-34000.34 L-13 rail re-review N1 (owner decision
     # 2026-10-04, same rule): 2469 -> 2470 (+1). The session's first edit
     # that would ask decides it, so a later edit never pulls a reader back.
-    "tldw_chatbook/UI/Library_Modules/library_rag_search_controller.py": 2470,
+    # 2026-12-12, TASK-34000.34 L-13 final-review fix round (owner decision
+    # 2026-10-04, same rule): 2470 -> 2506 (+36). A rail ask with the paid
+    # line off screen shows it and asks for a second Enter (two-step, I1);
+    # the stray-press guard moved onto the panel, so the controller only
+    # stamps the landing (C1).
+    "tldw_chatbook/UI/Library_Modules/library_rag_search_controller.py": 2506,
     "tldw_chatbook/UI/Library_Modules/library_skill_import_controller.py": 805,
     # 2026-09-25, TASK-32954 (built-in skills): +3 lines threading the
     # Library-only `include_disabled_builtins` flag through the browse read so

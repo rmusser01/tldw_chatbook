@@ -412,7 +412,7 @@ def test_enter_chip_names_what_enter_does_in_each_mode(values, label):
     assert LibraryRagQueryState.from_values(**values).enter_label == label
 
 
-# --- L-13 fix round 3: the hand-back's guard and the pointer flag ----------
+# --- L-13: the stray-press guard after a pointer landing --------------------
 
 
 class _Focusable:
@@ -422,7 +422,8 @@ class _Focusable:
 
 
 class _RecordingScreen:
-    def __init__(self):
+    def __init__(self, focused=None):
+        self.focused = focused
         self.writes = []
 
     def set_focus(self, widget, *, scroll_visible=True):
@@ -433,55 +434,114 @@ _RUN = "library-rag-run-query"
 _QUERY_BOX = "library-rag-query-input"
 
 
+def _guarded_panel(monkeypatch, *, focused, targets, pressed, pointer=True):
+    """A stand-in `LibrarySearchRagPanel` for its stray-press guard: a pointer
+    landing on Run stamped at 1000.0, the clock at 1000.1 (inside the 0.5 s
+    interval), and the last pointer release on `pressed` when `pointer`."""
+    from types import SimpleNamespace
+
+    from tldw_chatbook.Widgets.Library import library_search_rag_panel as module
+
+    monkeypatch.setattr(module, "_landing_clock", lambda: 1000.1)
+    widgets = [_Focusable(widget_id, focusable=ok) for widget_id, ok in targets]
+    button = widgets[0] if pressed == "run" else _Focusable(pressed)
+    holder = {"pressed": button, "nothing": None}.get(focused, None)
+    if focused not in ("pressed", "nothing"):
+        holder = _Focusable(focused)
+    screen = _RecordingScreen(focused=holder)
+    panel = SimpleNamespace(
+        _pointer_landing=(1000.0, _RUN),
+        _last_pointer_release=button if pointer else None,
+        _press_verdict=None,
+        app=SimpleNamespace(CLICK_CHAIN_TIME_THRESHOLD=0.5),
+        screen=screen,
+        query=lambda selector: [w for w in widgets if selector == f"#{w.id}"],
+    )
+    panel._hand_focus_back = lambda target_id, pressed_button: (
+        module.LibrarySearchRagPanel._hand_focus_back(panel, target_id, pressed_button)
+    )
+    return module.LibrarySearchRagPanel, panel, SimpleNamespace(button=button), screen
+
+
 @pytest.mark.parametrize(
-    ("focused", "targets", "writes"),
+    ("pressed", "focused", "targets", "writes"),
     [
-        ("toggle", ((_RUN, True),), [_RUN]),
-        ("nothing", ((_RUN, True),), [_RUN]),
-        ("library-search-input", ((_RUN, True),), []),
-        ("toggle", ((_QUERY_BOX, True),), []),
-        ("toggle", ((_RUN, False),), []),
+        ("library-rag-scope-toggle-notes", "pressed", ((_RUN, True),), [_RUN]),
+        ("library-rag-mode-toggle", "pressed", ((_RUN, True),), [_RUN]),
+        ("library-rag-scope-toggle-notes", "nothing", ((_RUN, True),), [_RUN]),
+        ("run", "pressed", ((_RUN, True),), []),
+        ("library-rag-scope-toggle-notes", "library-search-input", ((_RUN, True),), []),
+        ("library-rag-scope-toggle-notes", "pressed", ((_QUERY_BOX, True),), []),
+        ("library-rag-scope-toggle-notes", "pressed", ((_RUN, False),), []),
     ],
     ids=[
         "stray-toggle-holds-focus",
+        "stray-mode-toggle-holds-focus",
         "nothing-focused",
+        "stray-press-on-run-itself",
         "focus-moved-elsewhere",
         "target-gone",
         "target-disabled",
     ],
 )
 def test_absorbed_press_hands_focus_back_only_when_guarded(
-    monkeypatch, focused, targets, writes
+    monkeypatch, pressed, focused, targets, writes
 ):
-    """Re-review 2 of round 3: a press inside the window is always absorbed
-    and the stamp cleared, but focus is written back only while the stray
-    toggle (or nothing) holds it, and only onto a target that is still there
-    and focusable -- never onto a newer choice, a stand-in, or a disabled Run."""
-    from types import SimpleNamespace
-
-    from tldw_chatbook.UI.Library_Modules import library_rag_search_controller as ctl
-
-    monkeypatch.setattr(ctl, "_landing_clock", lambda: 1000.1)
-    toggle = _Focusable("library-rag-scope-toggle-notes")
-    screen = _RecordingScreen()
-    widgets = [_Focusable(widget_id, focusable=ok) for widget_id, ok in targets]
-    controller = SimpleNamespace(
-        _library_rag_pointer_landing=(1000.0, _RUN),
-        app=SimpleNamespace(CLICK_CHAIN_TIME_THRESHOLD=0.5),
-        focused=(
-            toggle
-            if focused == "toggle"
-            else None if focused == "nothing" else _Focusable(focused)
-        ),
-        query=lambda selector: [w for w in widgets if selector == f"#{w.id}"],
-        _screen=screen,
+    """A pointer press on ANY panel button inside the interval after a
+    pointer landing is absorbed and the stamp cleared (final review C1). Focus
+    is written back only while the stray press's button (or nothing) holds
+    it, only onto a target that is still there and focusable, and not at all
+    when that target is the pressed button itself (a stray click on Run)."""
+    panel_type, panel, event, screen = _guarded_panel(
+        monkeypatch, focused=focused, targets=targets, pressed=pressed
     )
-    absorbed = ctl.LibraryRagSearchController._absorb_press_after_pointer_landing(
-        controller, toggle
-    )
-    assert absorbed is True
-    assert controller._library_rag_pointer_landing is None
+    assert panel_type._stray_press_absorbed(panel, event) is True
+    assert panel._pointer_landing is None
     assert screen.writes == writes
+    # One verdict per press: asking again for the same press says the same.
+    assert panel_type._stray_press_absorbed(panel, event) is True
+
+
+def test_a_keyboard_press_after_a_pointer_landing_is_never_absorbed(monkeypatch):
+    """Final review C1: the guard reads the pointer from the press's own
+    release, never from timing. Enter on Run right after a pointer landing is
+    the user's own ask: not absorbed, and the stamp is left for a stray
+    click."""
+    panel_type, panel, event, screen = _guarded_panel(
+        monkeypatch, focused="pressed", targets=((_RUN, True),), pressed="run",
+        pointer=False,
+    )
+    assert panel_type._stray_press_absorbed(panel, event) is False
+    assert panel._pointer_landing == (1000.0, _RUN)
+    assert screen.writes == []
+
+
+def test_answer_target_follows_every_run_gate_blocker(monkeypatch):
+    """Final review Minor 1: the answer target -- and the Enter chip that
+    names its model -- derives from the run gate itself, run with a safe,
+    non-empty query, so a blocker added to the gate later (here a stand-in
+    policy block) closes it too, instead of "press Run to ask <target>"
+    beside a Run that stays disabled."""
+    from tldw_chatbook.Library import library_rag_state as state_module
+    from tldw_chatbook.Library.library_rag_state import LibraryRagQueryState
+
+    real_gate = getattr(state_module, "_library_rag_run_gate", None)
+
+    def gate_with_a_policy_block(**kwargs):
+        if kwargs.get("has_query") and not kwargs.get("unsafe_query"):
+            return ("Policy blocks Library RAG.", "policy", "", "")
+        return real_gate(**kwargs)
+
+    monkeypatch.setattr(
+        state_module, "_library_rag_run_gate", gate_with_a_policy_block, raising=False
+    )
+    ready = dict(mode="rag", provider_name="openai", provider_model="gpt-4.1-mini")
+    empty_box = LibraryRagQueryState.from_values(query="", **ready)
+    assert empty_box.answer_target == ""
+    assert empty_box.enter_label == "ask"
+    # Non-vacuity: the stand-in blocker is what holds Run back.
+    asked = LibraryRagQueryState.from_values(query="why", **ready)
+    assert asked.run_action.disabled_reason == "Policy blocks Library RAG."
 
 
 def test_enter_clears_a_click_the_press_flash_swallowed(monkeypatch):

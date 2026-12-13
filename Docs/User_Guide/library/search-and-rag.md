@@ -20,7 +20,9 @@ Two ways, both inside the Library screen (**Ctrl+3** — see
 - Type into the rail's **"Search Library…"** box and press Enter — you land
   on this canvas and the query runs immediately — in the canvas's current
   mode when you are already on Search / RAG (in RAG Answer that is a paid
-  ask, with the model named above Run first), or as **Search** from any
+  ask, made only while the "To \<provider> · \<model>" line above Run is on
+  screen — otherwise the first Enter shows it and the second asks), or as
+  **Search** from any
   other canvas; if that overrode RAG Answer, the Evidence note line says
   "Ran as Search from the rail box".
   (Submitting the box empty just opens the canvas.)
@@ -461,11 +463,14 @@ your question and the model Run will ask all in view; nothing is sent until
 you press Run. When RAG Answer cannot ask yet, focus goes to the query box
 instead and the reason shows above **Run**. The button's tooltip checks the
 provider only: with no ready provider it says RAG Answer needs one first.
-A double-click on the button counts once: the landing can scroll a source
-button under the pointer, and a click on a source button within the same
-double-click interval is ignored, with focus handed back to **Run** (or the
-query box). A later click toggles the source as usual, and pressing the
-button from the keyboard never sets this up. A genuine retrieval failure — missing
+A double-click on the button counts once. The landing scrolls the panel, so
+the second click can land on whatever is now under the pointer — **Run**
+itself, the mode toggle or a source button. The first mouse click on any
+panel button within the double-click interval (half a second) after the
+landing is ignored, so it never asks the model, switches the mode back or
+toggles a source; focus stays on (or goes back to) **Run** or the query box.
+A click after the interval works as usual, and Enter is never ignored: Enter
+on **Run** right after the landing asks. A genuine retrieval failure — missing
 dependencies, an empty index, no provider, a policy block — is louder: the
 one-line reason callout described above.
 
@@ -511,8 +516,9 @@ does depends on the current mode:
   openai · gpt-4.1-mini: question + evidence". Nothing is sent until you
   press Enter on Run. If that question is still being answered, Run stays
   **Answering…** and focus moves to the query box instead. As with **Ask as
-  RAG Answer**, a double-click on an entry counts once: a source button the
-  landing scrolled under the pointer ignores the second click.
+  RAG Answer**, a double-click on an entry counts once: its second click is
+  ignored whatever the landing scrolled under the pointer — **Run**, the mode
+  toggle, a source button or another entry — so it never asks the model.
 - **RAG Answer that cannot ask yet** (no provider ready, or no source
   selected): the entry still goes into the query box, focus moves to the
   query box, and a notice says why Run cannot ask.
@@ -595,7 +601,7 @@ indexes — if RAG Answer mode reports an empty index, go there to backfill.
 
 | Key | Action |
 |---|---|
-| Enter (in the query box) | Run the search |
+| Enter (in the query box) | Run the search (Search), or ask the model (RAG Answer) — a paid provider call |
 | Tab | Move focus through the panel, including each evidence card in turn |
 | Shift+Tab | Move back through the panel controls to the query box |
 | `/` (outside a text field) | Focus the Library rail search; Enter there runs Search from another canvas, or the current mode on Search / RAG |
@@ -624,7 +630,12 @@ text, and submitting there runs in RAG Answer while you are on this canvas.
 A follow-up typed in the rail box after an answer brings the "To \<provider>
 · \<model>: question + evidence" line and **Run** back into view on its
 first real edit, without moving focus; only that first edit can scroll, so
-if you scroll away while typing, the panel stays where you put it.
+if you scroll away while typing, the panel stays where you put it. A rail
+Enter in RAG Answer asks only while that line is on screen. If it is not —
+you scrolled away, or an answer's evidence pushed it up — that Enter asks
+nothing: it brings the line and **Run** back into view (focus stays in the
+rail) and says "Press Enter again to ask \<model>" under it; the next Enter
+asks. The prompt goes away when you edit the question or switch mode.
 Submitting a new question from the rail while an older search or answer is
 still running is accepted rather than refused: it runs as soon as any
 older search finishes retrieving, and only the newer result is shown.

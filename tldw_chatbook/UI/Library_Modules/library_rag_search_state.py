@@ -222,6 +222,10 @@ class LibraryRagSearchState:
     # so later keystrokes never scroll; an admitted run starts the next
     # session. Never persisted.
     rail_paid_line_revealed: bool = False
+    # TASK-34000.34 L-13 (final review I1): True while the rail's "Press Enter
+    # again to ask <model>" row is showing, so an edit or a run clears it
+    # without looking anything up otherwise. Never persisted.
+    rail_ask_prompt_shown: bool = False
 
     # Placeholder default only -- see module docstring: the original
     # `__init__` line's `self._load_library_search_history()` call still
@@ -252,12 +256,3 @@ class LibraryRagSearchState:
     # Weak identity invalidates compose/recompose without retaining an old tree;
     # visibility still coalesces repeated snapshots before the mirror starts.
     scope_recovery_key: tuple[ReferenceType[Vertical], bool] | None = None
-    # TASK-34000.34 L-13 fix round 3: the last POINTER landing on Run or the
-    # query box ("Ask as RAG Answer", a Recent searches row), as
-    # `(landed_at, target_id)`. That landing scrolls the panel, and at
-    # 100x30 it can put a Sources toggle under the pointer; one Sources press
-    # within `App.CLICK_CHAIN_TIME_THRESHOLD` of it is the double-click's
-    # stray second click, absorbed with focus handed back to the target.
-    # Cleared once used or expired; a keyboard landing leaves `None`. Never
-    # persisted.
-    pointer_landing: tuple[float, str] | None = None
