@@ -51,6 +51,9 @@ from tldw_chatbook.UI.Watchlists_Modules.region_layout import Region, RegionLayo
 from tldw_chatbook.UI.Watchlists_Modules.rules_pane import RulesPane
 from tldw_chatbook.UI.Watchlists_Modules.runs_pane import RunsPane
 from tldw_chatbook.UI.Watchlists_Modules.sources_pane import SourcesPane
+from tldw_chatbook.UI.Watchlists_Modules.watchlists_tab_strip import (
+    WatchlistsCentreStatus,
+)
 from tldw_chatbook.UI.Watchlists_Modules.watchlists_workbench import (
     WatchlistsWorkbench,
 )
@@ -72,7 +75,7 @@ class _BatchObserver:
 
     Call-through wrappers on the two DOM methods `apply_section_view` drives:
     the body reconciliation (which mounts the permanent Reader and swaps the
-    section pane) and the header replacement. Only entries made while
+    section pane) and the centre header's update. Only entries made while
     `apply_section_view` itself is on the stack are recorded -- the drainer
     can legitimately run e.g. a rail `refresh_region_content` outside the
     swap (and outside the batch) in the same settle window, and that is not
@@ -82,13 +85,16 @@ class _BatchObserver:
     measured; see the module docstring).
     """
 
-    _METHODS = ("_reconcile_body", "_replace_header")
+    _METHODS = {
+        "_reconcile_body": WatchlistsWorkbench,
+        "show": WatchlistsCentreStatus,
+    }
 
     def __init__(self) -> None:
         self.entries: list[tuple[str, bool]] = []
         self._in_swap = False
         self._originals = {
-            name: getattr(WatchlistsWorkbench, name) for name in self._METHODS
+            name: getattr(owner, name) for name, owner in self._METHODS.items()
         }
         self._original_apply = WatchlistsWorkbench.apply_section_view
 
@@ -113,13 +119,13 @@ class _BatchObserver:
 
         WatchlistsWorkbench.apply_section_view = _bracketed_apply
         for name, original in self._originals.items():
-            setattr(WatchlistsWorkbench, name, _wrap(name, original))
+            setattr(self._METHODS[name], name, _wrap(name, original))
         return self
 
     def __exit__(self, *exc_info) -> None:
         WatchlistsWorkbench.apply_section_view = self._original_apply
         for name, original in self._originals.items():
-            setattr(WatchlistsWorkbench, name, original)
+            setattr(self._METHODS[name], name, original)
 
 
 @pytest.mark.parametrize(
@@ -154,7 +160,7 @@ async def test_the_cold_read_swap_runs_inside_one_batch_update(monkeypatch, layo
 
         assert screen.query("#wl-region-content"), "CONTENT must be back on Read"
         surfaces = {name for name, _ in observed.entries}
-        assert {"_reconcile_body", "_replace_header"} <= surfaces, (
+        assert set(_BatchObserver._METHODS) <= surfaces, (
             f"the swap must actually have exercised its DOM work: {observed.entries}"
         )
         unbatched = [name for name, batched in observed.entries if not batched]

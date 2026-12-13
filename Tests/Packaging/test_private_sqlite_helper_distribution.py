@@ -39,6 +39,7 @@ PRIVATE_HELPER_CLOSURE = frozenset(
         "tldw_chatbook/TTS/profile_sqlite_proof.py",
         "tldw_chatbook/TTS/profile_types.py",
         "tldw_chatbook/TTS/profile_validation.py",
+        "tldw_chatbook/Utils/platform_files.py",
         "tldw_chatbook/Utils/private_paths.py",
     }
 )

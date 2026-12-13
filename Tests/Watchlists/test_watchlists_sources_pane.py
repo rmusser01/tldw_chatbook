@@ -1,11 +1,12 @@
 """Tests for the Watchlists sources pane."""
 
-import time
 
 import pytest
 from rich.style import Style
 from textual.app import App, ComposeResult
 from textual.widgets import Button, DataTable, Input, Select, Static, Switch, TextArea
+
+from Tests.Watchlists.waits import until as _until, wait_until as _wait_until
 
 from tldw_chatbook.DB.Subscriptions_DB import SubscriptionsDB
 from tldw_chatbook.Subscriptions import LocalWatchlistsService
@@ -219,15 +220,6 @@ async def _open_page_create_form(pilot, app) -> SourcesPane:
     return pane
 
 
-async def _until(pilot, predicate, what: str, *, timeout: float = 20.0) -> None:
-    """Pause until ``predicate()`` holds, or fail naming ``what``."""
-    deadline = time.monotonic() + timeout
-    while not predicate():
-        if time.monotonic() >= deadline:
-            raise AssertionError(f"timed out waiting for {what}")
-        await pilot.pause(0.02)
-
-
 async def _until_form(pilot, pane) -> None:
     """Wait for the create form New opens.
 
@@ -245,6 +237,17 @@ async def _until_form(pilot, pane) -> None:
         return all(found and found.first().is_mounted for found in fields)
 
     await _until(pilot, form_mounted, "the create form")
+
+
+async def _open_filters(pilot, pane) -> None:
+    """Press the filter toggle and wait for the editor it mounts (TASK-46080)."""
+    pane.query_one("#sources-filter-toggle", Button).press()
+
+    def mounted() -> bool:
+        found = pane.query("#sources-filter-editor")
+        return bool(found) and found.first().is_mounted
+
+    await _until(pilot, mounted, "the filter editor")
 
 
 async def _create_through_the_form(pilot, app, **field_values) -> dict:
@@ -274,10 +277,7 @@ async def _create_through_the_form(pilot, app, **field_values) -> dict:
     assert not field_values, f"unhandled field values: {field_values}"
 
     pane.query_one("#sources-create-submit", Button).press()
-    for _ in range(50):
-        await pilot.pause()
-        if app.created_sources or app.create_error is not None:
-            break
+    await _wait_until(pilot, lambda: app.created_sources or app.create_error is not None)
     if app.create_error is not None:
         raise app.create_error
     assert app.created_sources, "the create request never reached the service"
@@ -376,8 +376,7 @@ async def test_create_is_refused_when_a_noise_line_is_not_valid_css(tmp_path):
         await pilot.pause()
 
         pane.query_one("#sources-create-submit", Button).press()
-        for _ in range(20):
-            await pilot.pause()
+        await _until(pilot, lambda: toasts, "the refusal")
 
         assert app.create_error is None, app.create_error
         assert not app.created_sources, (
@@ -534,8 +533,7 @@ async def test_sources_pane_renders_table_and_toolbar():
         assert pane.query_one("#sources-table", DataTable)
         assert not pane.query("#sources-type-select")
 
-        pane.query_one("#sources-filter-toggle", Button).press()
-        await pilot.pause()
+        await _open_filters(pilot, pane)
 
         editor = pane.query_one("#sources-filter-editor")
         labels = [
@@ -556,7 +554,7 @@ async def test_sources_pane_add_several_posts_one_bulk_open_request():
     async with app.run_test(size=(160, 42)) as pilot:
         pane = app.query_one(SourcesPane)
         pane.query_one("#sources-add-several-button", Button).press()
-        await pilot.pause()
+        await _until(pilot, lambda: app.captured_messages, "the bulk request")
 
         assert app.captured_messages == [("open_bulk_sources_requested", None)]
 
@@ -635,7 +633,14 @@ async def test_create_watchlist_from_selected_posts_canonical_ids(sample_sources
         await pilot.pause()
         pane.set_selected_source_ids(("source-3", "source-1"))
         pane.query_one("#sources-create-watchlist-selected", Button).press()
-        await pilot.pause()
+        await _until(
+            pilot,
+            lambda: any(
+                kind == "create_watchlist_from_selected_requested"
+                for kind, *_ in app.captured_messages
+            ),
+            "the create-watchlist request",
+        )
 
         assert app.captured_messages[-1] == (
             "create_watchlist_from_selected_requested",
@@ -689,8 +694,7 @@ async def test_toolbar_filter_selects_each_carry_a_visible_label():
     app = SourcesPaneHarness()
     async with app.run_test(size=(160, 42)) as pilot:
         pane = app.query_one(SourcesPane)
-        pane.query_one("#sources-filter-toggle", Button).press()
-        await pilot.pause()
+        await _open_filters(pilot, pane)
 
         editor = pane.query_one("#sources-filter-editor")
         assert [
@@ -778,7 +782,11 @@ async def test_sources_pane_new_source_form_posts_request():
         pane.query_one("#sources-create-active", Switch).value = True
         pane.query_one("#sources-create-tags", Input).value = "ai, news"
         pane.query_one("#sources-create-submit", Button).press()
-        await pilot.pause()
+        await _until(
+            pilot,
+            lambda: app.captured_messages and not pane.query("#sources-create-form"),
+            "the submit to close the form",
+        )
 
         assert not pane.query("#sources-create-form")
         assert len(app.captured_messages) == 1
@@ -812,7 +820,11 @@ async def test_sources_pane_new_source_form_carries_selected_check_frequency():
         pane.query_one("#sources-create-url", Input).value = "http://example.com/d"
         pane.query_one("#sources-create-frequency", Select).value = 86_400
         pane.query_one("#sources-create-submit", Button).press()
-        await pilot.pause()
+        await _until(
+            pilot,
+            lambda: app.captured_messages and not pane.query("#sources-create-form"),
+            "the submit to close the form",
+        )
 
         _kind, runtime_backend, payload = app.captured_messages[0]
         assert runtime_backend == "local"
@@ -832,8 +844,7 @@ async def test_backend_specific_create_type_options_and_filter_options():
             ("Atom", "atom"),
             ("Web page", "url"),
         ]
-        pane.query_one("#sources-filter-toggle", Button).press()
-        await pilot.pause()
+        await _open_filters(pilot, pane)
         table = pane.query_one("#sources-table", DataTable)
         type_select = pane.query_one("#sources-create-type", Select)
         assert _option_pairs(pane.query_one("#sources-type-select", Select)) == [
@@ -877,10 +888,7 @@ async def test_backend_switch_preserves_complete_draft_and_open_form():
         await _until_form(pilot, pane)
 
         pane.query_one("#sources-create-type", Select).value = "url"
-        for _ in range(20):
-            await pilot.pause()
-            if pane.query("#sources-create-ignore-selectors"):
-                break
+        await _wait_until(pilot, lambda: pane.query("#sources-create-ignore-selectors"))
         pane.query_one("#sources-create-name", Input).value = "Draft source"
         pane.query_one("#sources-create-url", Input).value = "https://example.com"
         pane.query_one("#sources-create-active", Switch).value = False
@@ -993,7 +1001,11 @@ async def test_server_payload_omits_local_fields_and_captures_backend():
         pane.query_one("#sources-create-tags", Input).value = "community, updates"
         await pilot.pause()
         pane.query_one("#sources-create-submit", Button).press()
-        await pilot.pause()
+        await _until(
+            pilot,
+            lambda: app.captured_messages and not pane.query("#sources-create-form"),
+            "the submit to close the form",
+        )
 
         assert app.captured_messages == [
             (
@@ -1182,9 +1194,11 @@ async def test_sources_pane_posts_preview_and_check_now_messages(sample_sources)
         pane.select_source_by_id("source-1")
         await pilot.pause()
 
+        # One at a time: two buttons' messages have no order between them.
         pane.query_one("#sources-preview-button", Button).press()
+        await _until(pilot, lambda: len(app.captured_messages) == 2, "the preview")
         pane.query_one("#sources-check-now-button", Button).press()
-        await pilot.pause()
+        await _until(pilot, lambda: len(app.captured_messages) == 3, "the check")
 
         assert app.captured_messages == [
             ("source_selected", sample_sources[0]),
@@ -1199,8 +1213,9 @@ async def test_sources_pane_posts_opml_messages():
     async with app.run_test(size=(120, 40)) as pilot:
         pane = app.query_one(SourcesPane)
         pane.query_one("#sources-import-opml-button", Button).press()
+        await _until(pilot, lambda: len(app.captured_messages) == 1, "the import")
         pane.query_one("#sources-export-opml-button", Button).press()
-        await pilot.pause()
+        await _until(pilot, lambda: len(app.captured_messages) == 2, "the export")
 
         assert app.captured_messages == [
             ("import_opml_requested", None),
@@ -1214,12 +1229,14 @@ async def test_sources_pane_filter_editor_toggles():
     async with app.run_test(size=(120, 40)) as pilot:
         pane = app.query_one(SourcesPane)
         assert not pane.query("#sources-filter-editor")
-        pane.query_one("#sources-filter-toggle", Button).press()
-        await pilot.pause()
+        await _open_filters(pilot, pane)
         assert pane.query_one("#sources-filter-editor")
         pane.query_one("#sources-filter-toggle", Button).press()
-        await pilot.pause()
-        assert not pane.query("#sources-filter-editor")
+        await _until(
+            pilot,
+            lambda: not pane.query("#sources-filter-editor"),
+            "the filter editor to close",
+        )
 
 
 @pytest.mark.asyncio

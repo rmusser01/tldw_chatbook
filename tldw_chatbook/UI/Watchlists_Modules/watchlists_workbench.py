@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from typing import Any
 
 from loguru import logger
@@ -336,20 +336,23 @@ class WatchlistsWorkbench(Vertical):
         read_mode: bool,
         token: int,
         rebuild_regions: tuple[Region, ...] = (),
-        rebuild_header: bool = False,
         content: Mapping[Region, Callable[[], Widget]] | None = None,
-        header: Callable[[], Widget] | None = None,
+        prepare_header: Callable[[], Callable[[], Awaitable[None]]] | None = None,
     ) -> bool:
-        """Incrementally apply a Read/management section view."""
+        """Incrementally apply a Read/management section view.
+
+        ``prepare_header`` runs before any DOM work, so a raise there leaves
+        the old view whole; what it returns updates the mounted header after
+        the body, inside the same batch.
+        """
         async with self._layout_apply_lock:
             return await self._apply_section_view(
                 layout=layout,
                 read_mode=read_mode,
                 token=token,
                 rebuild_regions=rebuild_regions,
-                rebuild_header=rebuild_header,
                 content=content,
-                header=header,
+                prepare_header=prepare_header,
             )
 
     async def _apply_section_view(
@@ -359,9 +362,8 @@ class WatchlistsWorkbench(Vertical):
         read_mode: bool,
         token: int,
         rebuild_regions: tuple[Region, ...] = (),
-        rebuild_header: bool = False,
         content: Mapping[Region, Callable[[], Widget]] | None = None,
-        header: Callable[[], Widget] | None = None,
+        prepare_header: Callable[[], Callable[[], Awaitable[None]]] | None = None,
     ) -> bool:
         """Reconcile one section view while holding the layout lock."""
         next_read_mode = read_mode
@@ -386,12 +388,7 @@ class WatchlistsWorkbench(Vertical):
         try:
             self.read_mode = next_read_mode
             self.set_class(self.read_mode, "watchlists-read-mode")
-            replacement_header = (
-                (self._header if header is None else header)()
-                if rebuild_header
-                and (self._header if header is None else header) is not None
-                else None
-            )
+            commit_header = None if prepare_header is None else prepare_header()
             with self.app.batch_update():
                 await self._reconcile_body(
                     read_mode=next_read_mode,
@@ -399,8 +396,8 @@ class WatchlistsWorkbench(Vertical):
                     rebuild_regions=rebuild_regions,
                     content=content,
                 )
-                if replacement_header is not None:
-                    await self._replace_header(replacement_header)
+                if commit_header is not None:
+                    await commit_header()
                 self._rendered_layout = layout
                 self.set_reactive(
                     WatchlistsWorkbench.effective_layout_request, (token, layout)
@@ -577,14 +574,7 @@ class WatchlistsWorkbench(Vertical):
             await child.remove()
         await container.mount(replacement)
 
-    async def refresh_header_content(self) -> None:
-        """Replace only header factory output, leaving the body untouched."""
-        if self._header is None:
-            return
-        replacement = self._header()
-        await self._replace_header(replacement)
-
-    async def _replace_header(self, replacement: Widget) -> None:
+    async def replace_header(self, replacement: Widget) -> None:
         """Commit one already-built header replacement."""
         try:
             stale = self.query_one("#wl-centre-status")

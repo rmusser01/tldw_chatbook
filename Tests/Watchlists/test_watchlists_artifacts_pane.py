@@ -52,6 +52,7 @@ from Tests.UI.test_destination_visual_parity_correction import (
     _visual_destination_harness,
 )
 from Tests.UI.app_factory import _build_test_app
+from Tests.Watchlists.waits import until as _until, wait_until as _wait_until
 from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
 from tldw_chatbook.Subscriptions import briefing_cast, briefing_service
 from tldw_chatbook.Subscriptions import (
@@ -207,20 +208,6 @@ async def _settle_workers(host) -> None:
     still = sorted(w.name or repr(w) for w in host.workers if not w.is_finished)
     if still:
         raise AssertionError(f"workers kept restarting: {still}")
-
-
-async def _until(pilot, predicate, what: str, *, timeout: float = 20.0) -> None:
-    """Pause until ``predicate()`` holds, or fail naming ``what``.
-
-    A button press reaches the screen a message hop or two later, and Play
-    runs on a worker, so one ``pilot.pause()`` is not enough under load
-    (TASK-45545). Same 20 s bound as the ``_press_*`` helpers.
-    """
-    deadline = time.monotonic() + timeout
-    while not predicate():
-        if time.monotonic() >= deadline:
-            raise AssertionError(f"timed out waiting for {what}")
-        await pilot.pause(0.02)
 
 
 @asynccontextmanager
@@ -3578,10 +3565,7 @@ async def test_activating_an_available_citation_opens_it_in_the_reader_and_marks
             "an available citation must switch to the Read tab"
         )
         content_pane = screen.query_one("#watchlists-content-pane", ContentPane)
-        for _ in range(60):
-            await pilot.pause()
-            if content_pane.item is not None:
-                break
+        await _wait_until(pilot, lambda: content_pane.item is not None)
         assert content_pane.item is not None
         # `content_pane.item["id"]` is `normalize_watchlist_item`'s own
         # NAMESPACED id (`"local:watchlist_item:<n>"`), not the bare
@@ -3592,10 +3576,7 @@ async def test_activating_an_available_citation_opens_it_in_the_reader_and_marks
         assert content_pane.item["item_id"] == cited["id"]
         assert content_pane.item["title"] == cited["title"]
 
-        for _ in range(60):
-            await pilot.pause()
-            if db.get_item_status(cited["id"]) == "reviewed":
-                break
+        await _wait_until(pilot, lambda: db.get_item_status(cited["id"]) == "reviewed")
         assert db.get_item_status(cited["id"]) == "reviewed", (
             "opening a cited item through the citations table must mark it "
             "read, exactly like opening it via a click in the Items table"
@@ -3632,7 +3613,7 @@ async def test_keyboard_browsing_the_citations_table_does_not_activate_a_row(
     async with _open_artifacts(app, watchlist_id, visual=True) as (
         screen,
         pilot,
-        _host,
+        host,
     ):
         await _press_generate(screen, pilot, app, watchlist_id)
         # Settle the `BriefingSelected` reload cascade -- see the comment on
@@ -3653,12 +3634,11 @@ async def test_keyboard_browsing_the_citations_table_does_not_activate_a_row(
 
         notes_before = app.notify.call_count
         await pilot.press("down")
-        for _ in range(30):
-            await pilot.pause()
-
-        assert table.cursor_row == 1, (
+        assert await _wait_until(pilot, lambda: table.cursor_row == 1), (
             "the cursor must still move -- browsing itself is not blocked"
         )
+        await _settle_workers(host)
+        await pilot.pause()
         assert screen.active_section == "artifacts", (
             "arrow-key browsing of the citations table must not switch sections"
         )
@@ -3720,17 +3700,11 @@ async def test_pressing_enter_on_a_citation_activates_it_through_the_real_table(
             "Read tab, exactly like a direct call to activate_citation_by_id"
         )
         content_pane = screen.query_one("#watchlists-content-pane", ContentPane)
-        for _ in range(60):
-            await pilot.pause()
-            if content_pane.item is not None:
-                break
+        await _wait_until(pilot, lambda: content_pane.item is not None)
         assert content_pane.item is not None
         assert content_pane.item["item_id"] == cited["id"]
 
-        for _ in range(60):
-            await pilot.pause()
-            if db.get_item_status(cited["id"]) == "reviewed":
-                break
+        await _wait_until(pilot, lambda: db.get_item_status(cited["id"]) == "reviewed")
         assert db.get_item_status(cited["id"]) == "reviewed"
 
 
@@ -5108,7 +5082,9 @@ def test_audio_file_is_playable_never_probes_the_filesystem_for_an_unsafe_path(
     """The safety check must run BEFORE `.exists()`: an unsafe path must
     never even reach a filesystem probe. Wrapping the real `Path.exists`
     (rather than registering a callback) catches a call regardless of which
-    `Path` instance makes it.
+    `Path` instance makes it -- other threads' included, so the assertion
+    names the unsafe path: a worker left by an earlier test may be probing the
+    bootstrap's own markers meanwhile (TASK-46080).
     """
     _patch_audio_dir(monkeypatch, tmp_path)
     calls: list[Path] = []
@@ -5123,7 +5099,10 @@ def test_audio_file_is_playable_never_probes_the_filesystem_for_an_unsafe_path(
     row = {"file_path": "/etc/passwd", "status": "complete"}
 
     assert _audio_file_is_playable(row) is False
-    assert calls == [], "an unsafe path must never be probed with .exists()"
+    unsafe = {Path("/etc/passwd"), Path("/etc/passwd").resolve()}
+    assert not unsafe & set(calls), (
+        "an unsafe path must never be probed with .exists()"
+    )
 
 
 def test_audio_file_is_playable_true_for_a_real_in_dir_file(

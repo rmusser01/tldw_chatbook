@@ -256,7 +256,8 @@ from ..Watchlists_Modules.watchlists_backend_controller import (
 from ..Watchlists_Modules.watchlists_console_handoff import WatchlistsConsoleHandoff
 from ..Watchlists_Modules.watchlists_tab_strip import (
     SectionSelected,
-    WatchlistsTabStrip,
+    WatchlistsCentreStatus,
+    snapshot_markers,
 )
 from ..Watchlists_Modules.watchlists_workbench import (
     RegionLayoutApplied,
@@ -451,7 +452,6 @@ class SectionViewIntent:
     read_mode: bool
     layout: RegionLayout
     items_factory: Callable[[], Widget]
-    header_factory: Callable[[], Widget]
 
 
 @dataclass(frozen=True)
@@ -755,10 +755,6 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         self._wc_lookup_error: str | None = None
         self._wc_lookup_recovery_state: DestinationRecoveryState | None = None
         self._wc_loaded = False
-        # Whether focus currently sits in the centre header/tab strip
-        # (`#wl-centre-status`), outside every region/grip wrapper. See
-        # `on_descendant_focus` and `action_toggle_region`.
-        self._focus_in_centre_header = False
         self._pending_open_create_form = False
         self._pending_open_import_opml = False
         self._pending_delete_entity: dict[str, Any] | None = None
@@ -1045,6 +1041,9 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         self._tree_expanded_watchlist_ids: frozenset[int] = frozenset()
         self._tree_active_tag: str | None = None
         self._tree_load_generation = 0
+        # Which source-row branches a tree load has read: until then the cached
+        # rows above are empty, not a count of zero (TASK-46050).
+        self._tree_branches_read: set[str] = set()
         self._tree_snapshot = TreeDataSnapshot((), (), (), {}, {})
         self._tree_snapshot_failures: frozenset[str] = frozenset()
         self._tree_failure_episode_active = False
@@ -1627,6 +1626,10 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
             for source_id, values in snapshot.source_counts.items()
         }
         self._tree_snapshot_failures = snapshot.failures
+        self._tree_branches_read |= {
+            "all_sources",
+            "unassigned_sources",
+        } - snapshot.failures
         notify = getattr(self.app_instance, "notify", None)
         if snapshot.failures and not self._tree_failure_episode_active:
             self._tree_failure_episode_active = True
@@ -1852,16 +1855,15 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         replaces was the destroyer behind TASK-1960.
 
         The snapshot's loading/error/empty/summary marker
-        (`_watchlists_status_marker_widgets`) is rendered in exactly one
+        (`snapshot_markers`) is rendered in exactly one
         place -- the centre header, mounted on every tab since task-2513 --
         and this rebuilds it. (The Read tab used to have a second, inline
         copy inside the FEEDS region; that region is gone.)
 
         The Inspector's two snapshot-derived widgets are patched rather than
         rebuilt, following `_repaint_item_status_cell`'s discipline: the
-        `State:` line is one `Static.update`, and the Console attach control
-        is one `disabled`/`tooltip` pair straight off `_wc_attach_state()` —
-        the same tuple `compose_content` hands `_build_inspector_pane`.
+        `State:` line here, and the Console attach control with the header
+        (`_show_centre_status`).
         """
         if not self._dom_is_live:
             return
@@ -1872,14 +1874,11 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
             pass
         else:
             summary.update(self._watchlists_state_summary_text())
-        attach_disabled, attach_tooltip = self._wc_attach_state()
-        try:
-            attach = self.query_one("#wc-attach-to-console", Button)
-        except NoMatches:
-            pass
-        else:
-            attach.disabled = attach_disabled
-            attach.tooltip = attach_tooltip
+
+    def _push_attach_state(self) -> None:
+        """Bring the mounted Console attach control up to date."""
+        for attach in self.query("#wc-attach-to-console").results(Button):
+            attach.disabled, attach.tooltip = self._wc_attach_state()
 
     @staticmethod
     def _safe_text(value: Any, fallback: str = "", *, max_length: int = 500) -> str:
@@ -1992,7 +1991,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
 
         The snapshot stays the *health* probe (`_wc_loaded` /
         `_wc_lookup_error` in `_wc_attach_state` and
-        `_watchlists_status_marker_widgets` are untouched): it is the only
+        `snapshot_markers` are untouched): it is the only
         caller that can distinguish "the service is unavailable" or "policy
         denied" from "there are no rows", which a synchronous local query
         cannot report.
@@ -2000,6 +1999,21 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         if self._local_watchlist_count > 0:
             return True
         return bool(self.scoped_source_rows())
+
+    def _scope_rows_known(self) -> bool:
+        """Whether `scoped_source_rows()` is an answer, not an unloaded cache.
+
+        A watchlist scope queries its rows; every other scope reads the tree's
+        (TASK-46050). Server-backed Read has no local rows to answer with.
+        """
+        if self.active_section == "items" and self._read_recovery_active:
+            return False
+        scope = self.tree_scope
+        if scope.watchlist_id is not None:
+            return True
+        unassigned = "unassigned" in (scope.kind, scope.parent_context)
+        branch = "unassigned_sources" if unassigned else "all_sources"
+        return branch in self._tree_branches_read
 
     def _staging_summary_line(self, rows: Sequence[Mapping[str, Any]]) -> Text:
         """The one line the Console-staging block collapses to.
@@ -2018,9 +2032,13 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
 
         Returns:
             A single-line ``Text``, escaped -- the scope label can be a
-            remote feed's own title.
+            remote feed's own title. Without a count while the scope's rows
+            come from a tree that has not loaded: the snapshot can land first,
+            and the empty cache then read "0 sources" (TASK-46050).
         """
         label = escape_markup(self._tree_scope_label(rows))
+        if not self._scope_rows_known():
+            return Text.from_markup(f"Local Watchlists snapshot: {label}")
         noun = "source" if len(rows) == 1 else "sources"
         return Text.from_markup(
             f"Local Watchlists snapshot: {label} ({len(rows)} {noun})"
@@ -2080,10 +2098,16 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
     def _wc_attach_state(self) -> tuple[bool, str]:
         """Whether "Stage Watchlists Context in Console" should be enabled,
         and its tooltip — the same loading/error/empty/populated branching
-        `_watchlists_status_marker_widgets` uses, split out so
+        `snapshot_markers` uses, split out so
         `compose_content` can get it without constructing (and discarding) a
         pane widget just to read it.
         """
+        if self.active_section == "items" and self._read_recovery_active:
+            return (
+                True,
+                "Server-backed Read has no local sources to stage. "
+                "Switch to Local in Reader.",
+            )
         if not self._wc_loaded:
             return (
                 True,
@@ -2097,6 +2121,9 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
                 else "Watchlists services are unavailable; retry Watchlists before staging Console context."
             )
             return True, tooltip
+        if not self._scope_rows_known():
+            # Staging would send "Sources: 0" to Console.
+            return True, "Stage local Watchlists context after the sources load."
         if not self._has_local_wc_context():
             return True, "Stage local Watchlists context once local sources exist."
         return False, "Stage local Watchlists context in Console."
@@ -2484,156 +2511,16 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
                 return f"Source {scope.source_id}"
         return "All sources"
 
-    def _watchlists_status_marker_widgets(
-        self,
-        scoped_rows: Sequence[Mapping[str, Any]],
-        *,
-        section: str | None = None,
-    ) -> list[Widget]:
-        """The snapshot's own loading/error/empty/summary marker.
-
-        Rendered in exactly one place: `_build_centre_status_header`, the
-        centre header mounted on every tab. (TASK-1344 extracted this so the
-        readout could also live inline in the FEEDS region's Read-tab body --
-        avoiding a real regression, Sources/Runs/... silently losing all
-        visibility into "snapshot still loading" / "service unavailable" /
-        "no sources yet"; task-2513 removed that region, leaving the header
-        as the only home.)
-
-        Keyed on the async snapshot, NOT on `scoped_source_rows()`: the
-        snapshot is the only service-health probe on this screen -- it is
-        what distinguishes "the Watchlists service is unavailable" and
-        "policy denied" (whose recovery state supplies `#wc-service-error`'s
-        copy) from "there are no rows". `scoped_source_rows()` is a
-        synchronous local query that returns `[]` for every one of those
-        cases, and `#wc-loading-state` has no meaning for it at all. In
-        production the two agree anyway: both read `subscriptions`.
-
-        Called fresh on every header rebuild, so it must stay
-        side-effect-free (same discipline as every other content factory
-        here -- see `WatchlistsWorkbench.__init__`'s docstring on why
-        `content` holds factories, not instances).
-
-        Args:
-            scoped_rows: The current tree scope's source rows
-                (`scoped_source_rows()`), used only by the summary-line
-                branch. Passed in rather than re-resolved so the caller
-                does not query twice.
-
-        Returns:
-            One widget (the loading/error/empty-state text, or the
-            one-line staging summary) in every case except the empty-state,
-            which also appends the Create-source/Import-OPML action row.
-        """
-        if not self._wc_loaded:
-            return [
-                Static(
-                    "Loading local Watchlists snapshot...",
-                    id="wc-loading-state",
-                )
-            ]
-        if self._wc_lookup_error:
-            recovery_state = self._wc_lookup_recovery_state
-            return [
-                Static(
-                    self._wc_lookup_error,
-                    id=(
-                        recovery_state.stable_selector
-                        if recovery_state is not None
-                        else "wc-service-error"
-                    ),
-                )
-            ]
-        if not self._has_local_wc_context():
-            # TASK-2312, AC#3: this marker renders in the shared header on
-            # EVERY section (it is genuinely global -- "is there any local
-            # Watchlists data at all" -- not a Sources-tab fact), so its
-            # copy must read that way rather than as borrowed Sources-tab
-            # content. "No Watchlists sources yet." names the app-level
-            # noun instead of a bare "No sources", which on, say, the
-            # Overview or Runs tab previously read like Sources-tab copy
-            # had leaked in (UAT finding).
-            widgets: list[Widget] = [
-                Static(
-                    "No Watchlists sources yet.",
-                    id="wc-empty-state",
-                ),
-            ]
-            # TASK-2313, AC#3 (duplicate affordances): the New source/
-            # Import OPML pair here is the only bootstrap path from a
-            # section that has no create form of its own -- genuinely
-            # needed everywhere else. On Sources itself, its own toolbar
-            # (`sources_pane.py`) already offers the identical pair one
-            # row below this header, so repeating them here was the "Import
-            # OPML twice on one screen" UAT finding. Omitted on Sources
-            # only; every other section still gets the one bootstrap path.
-            if (self.active_section if section is None else section) != "sources":
-                widgets.append(
-                    Horizontal(
-                        # TASK-2303 AC#1: the same create verb the Sources
-                        # pane uses. This button and that one open the same
-                        # form, so they carry the same label; "Create
-                        # source" beside the rail's old "Add source" was
-                        # two verbs for two operations that read as one.
-                        Button(
-                            "New source",
-                            id="wc-empty-create-source",
-                            variant="primary",
-                            tooltip="Create a Watchlists source that does not exist yet.",
-                        ),
-                        Button(
-                            "Import OPML",
-                            id="wc-empty-import-opml",
-                            tooltip="Import sources from an OPML file.",
-                        ),
-                        id="wc-empty-actions",
-                        classes="destination-filter-strip",
-                    )
-                )
-            return widgets
-        # One line, not a second source list (fix round 1, Finding 1).
-        # `#wc-watchlists-summary` keeps its id -- it is the "snapshot
-        # finished loading" terminal selector the guard suites wait on --
-        # and says what pressing Stage would send, which is the scope
-        # `_build_centre_status_header` names just above it.
-        # `#wc-snapshot-title` is folded into this same line rather than
-        # kept as a separate heading; no test referenced it, and a one-line
-        # block does not need a title row.
-        return [
-            Static(
-                self._staging_summary_line(scoped_rows),
-                id="wc-watchlists-summary",
-                classes="destination-section",
-            )
-        ]
-
-    def _build_centre_status_header(self, section: str | None = None) -> Vertical:
-        """Build the ALWAYS-rendered centre header: the section tab strip
-        plus the snapshot's own loading/error/empty/summary marker.
-
-        The tab strip and the snapshot markers are cross-cutting chrome,
-        not region content, so they live here rather than inside any
-        region: `WatchlistsWorkbench`'s `header=` factory, wired
-        unconditionally (`compose_content`) since task-2513 removed the
-        FEEDS region, whose Read-tab body used to carry an identical-
-        looking inline copy of both — mounting both would duplicate
-        `#wl-tabs`.
+    def _build_centre_status_header(
+        self, section: str | None = None
+    ) -> WatchlistsCentreStatus:
+        """Build the always-rendered centre header, the workbench's `header=`.
 
         Called fresh on every workbench rebuild, so it must stay
         side-effect-free, like every other factory here.
-
-        Returns:
-            A `Vertical` holding the tab strip and whichever status marker
-            `_watchlists_status_marker_widgets` returns for the current
-            snapshot state.
         """
         section = self.active_section if section is None else section
-        return Vertical(
-            WatchlistsTabStrip(active_section=section, id="wl-tabs"),
-            *self._centre_status_markers(section),
-            id="wl-centre-status",
-            classes="watchlists-centre-status",
-        )
+        return WatchlistsCentreStatus(section, self._centre_status_markers(section))
 
     def _centre_status_markers(self, section: str) -> list[Widget]:
         """The centre header's status widgets, everything below the tab strip."""
@@ -2644,44 +2531,42 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
                     id="watchlists-read-recovery-status",
                 )
             ]
-        return list(
-            self._watchlists_status_marker_widgets(
-                self.scoped_source_rows(), section=section
-            )
+        recovery = self._wc_lookup_recovery_state
+        return snapshot_markers(
+            loaded=self._wc_loaded,
+            lookup_error=self._wc_lookup_error,
+            error_selector=(
+                "wc-service-error" if recovery is None else recovery.stable_selector
+            ),
+            has_context=self._has_local_wc_context(),
+            summary=lambda: self._staging_summary_line(self.scoped_source_rows()),
+            section=section,
         )
 
     async def _refresh_centre_status(self, workbench: WatchlistsWorkbench) -> None:
-        """Header-only refresh that keeps a tab strip already showing this section.
-
-        TASK-45540: only the status markers follow data; the strip depends on
-        the active section alone. Rebuilding it dropped a tab press queued on
-        the old button (`Button.press` posts `Pressed` to the button itself),
-        so a click landing as data arrived never switched the section. Swap
-        the markers only, and rebuild the whole header otherwise.
-
-        Args:
-            workbench: The mounted workbench, resolved once by the drainer.
-        """
-        try:
-            header = workbench.query_one("#wl-centre-status")
-            strip = header.query_one("#wl-tabs", WatchlistsTabStrip)
-        except NoMatches:
-            await workbench.refresh_header_content()
-            return
-        section = strip.active_section
-        if section != self.active_section:
-            await workbench.refresh_header_content()
-            return
-        # Built before anything is removed, for the strip's own section: a
-        # raise leaves the old markers, and a press landing during the await
-        # cannot pair the new section's markers with the old strip (its
-        # queued section swap rebuilds the header).
+        """Header-only refresh: the active section's markers, same tab strip."""
+        section = self.active_section
+        # Built before anything is removed: a raise leaves the old markers.
         markers = self._centre_status_markers(section)
-        await header.remove_children(
-            [child for child in header.children if child is not strip]
-        )
-        if markers:
-            await header.mount_all(markers)
+        await self._show_centre_status(workbench, section, markers)
+
+    async def _show_centre_status(
+        self, workbench: WatchlistsWorkbench, section: str, markers: list[Widget]
+    ) -> None:
+        """Show ``markers`` in the mounted header, or rebuild a missing one.
+
+        The Console attach control follows here too: everything that changes
+        what staging would send also updates this header -- a snapshot, a tree
+        load, a scope move, a section switch, server-backed Read -- so the line
+        and the button cannot disagree (TASK-46050).
+        """
+        self._push_attach_state()
+        try:
+            header = workbench.query_one(WatchlistsCentreStatus)
+        except NoMatches:
+            await workbench.replace_header(WatchlistsCentreStatus(section, markers))
+        else:
+            await header.show(section, markers)
 
     def _build_detail_pane(self, section: str | None = None) -> Vertical:
         """Build the ITEMS-region content: the active-section-routed pane.
@@ -3875,15 +3760,11 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
     def action_toggle_region(self) -> None:
         """Collapse or expand whichever region currently has focus.
 
-        Silently refused while focus sits in the centre header/tab strip
-        (`_focus_in_centre_header`, task-1344 fix wave, Qodo correctness):
-        `focused_region` there names wherever the user last actually
-        visited, not where they are now, and a rail (LEFT_RAIL/RIGHT_RAIL)
-        is never gated by `_refuse_region_gesture_off_read_tab` below, so
-        without this check a stale
-        `focused_region` pointing at a rail would still collapse -- and
-        persist -- it from a keypress that has no visible relationship to
-        either the rail or the tab strip the user is actually looking at.
+        Read off the focused widget itself, not `focused_region`: in the centre
+        header or the tab strip that still names the last region visited, and
+        a rail is never gated by `_refuse_region_gesture_off_read_tab` below.
+        `z` there would collapse -- and persist -- a rail from a keypress with
+        no visible relationship to it (task-1344). No region, no effect.
         """
         node = self.focused
         region: Region | None = None
@@ -4014,6 +3895,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
             self._restore_items_view_state()
         if Region.RIGHT_RAIL in reopened:
             self._reseed_inspector_rail()
+            self._push_attach_state()
         if Region.LEFT_RAIL in reopened:
             inputs = self._rail_inputs()
             view = self._rail_view(inputs[0])
@@ -4870,7 +4752,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         Record intent, drain serially, never cancel (TASK-1541's lesson,
         applied here to DOM swaps rather than durable writes). Both
         `WatchlistsWorkbench.refresh_region_content` and
-        `refresh_header_content` are remove-then-mount pairs with an `await`
+        `WatchlistsCentreStatus.show` are remove-then-mount pairs with an `await`
         between the two halves -- Textual's `NodeList._ensure_unique_id`
         refuses to mount the replacement while the old widget still holds the
         same id, so there is no atomic single-await swap available. A worker
@@ -5030,15 +4912,18 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
             )
             token = self._next_layout_request_token()
             detail_builder = self._build_detail_pane
-            header_builder = self._build_centre_status_header
             intent = SectionViewIntent(
                 token=token,
                 section=section,
                 read_mode=section == "items",
                 layout=self._effective_region_layout,
                 items_factory=lambda: detail_builder(section),
-                header_factory=lambda: header_builder(section),
             )
+
+        def prepare_header() -> Callable[[], Coroutine[Any, Any, None]]:
+            markers = self._centre_status_markers(intent.section)
+            return lambda: self._show_centre_status(workbench, intent.section, markers)
+
         # Asked BEFORE the swap: afterwards the widget is already gone and
         # Textual has already re-homed focus (see `_restore_focus_after_swap`).
         rehome_focus = self._swap_will_destroy_focus()
@@ -5047,9 +4932,8 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
             layout=intent.layout,
             token=intent.token,
             rebuild_regions=(Region.ITEMS,),
-            rebuild_header=True,
             content={**workbench._content, Region.ITEMS: intent.items_factory},
-            header=intent.header_factory,
+            prepare_header=prepare_header,
         )
         if not applied:
             if intent.token != self._current_layout_request_token:
@@ -5062,6 +4946,9 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
             self._effective_region_layout = workbench.region_layout
             self._responsive_region_layout = workbench.region_layout
             self._sync_backend_header_bar()
+            # The drain dropped any header update queued with this swap,
+            # counting on the swap to do it.
+            self._request_surface_refresh(self._SURFACE_HEADER)
             return
         self._rendered_section = intent.section
         if intent.token != self._current_layout_request_token:
@@ -5070,16 +4957,17 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
             self._restore_focus_after_swap()
         self._reseed_active_section_pane()
 
-    #: The two surfaces `_swap_active_section` tears down: the centre header
-    #: (which carries the tab strip) and the ITEMS region (the section's own
-    #: pane). Focus living inside either one does not survive the swap.
+    #: Where focus must follow a section switch to the new tab: the centre
+    #: header (its markers are rebuilt; a tab survives, but the one focused may
+    #: not be the one switched to) and the ITEMS region (the section's own
+    #: pane, which is torn down).
     _SWAP_OWNED_CONTAINER_IDS = frozenset({"wl-centre-status", "wl-region-items"})
 
     def _swap_will_destroy_focus(self) -> bool:
-        """Whether the section swap is about to unmount the focused widget.
+        """Whether focus must move to the active tab after the section swap.
 
-        Asked before the swap, because Textual answers it for us afterwards --
-        badly. See `_restore_focus_after_swap`.
+        Asked before the swap: for a widget the swap unmounts, Textual answers
+        it for us afterwards -- badly. See `_restore_focus_after_swap`.
 
         Returns:
             `True` when something is focused and it sits inside the centre
@@ -5095,11 +4983,12 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
     def _restore_focus_after_swap(self) -> None:
         """Put focus back on the tab the user just switched to.
 
-        A tab click focuses the tab `Button`, which lives in the centre header
-        -- and the swap rebuilds that header, so the focused widget is removed
-        from under the user. Textual's `Screen._reset_focus` then walks for a
-        replacement and lands on the first focusable thing it finds, which on
-        this screen is a node in the LEFT RAIL. That is not cosmetic:
+        The swap rebuilds the section's pane and the header's markers, so a
+        widget focused there is removed from under the user. (A clicked tab
+        was too, until TASK-46020 kept the strip.) Textual's
+        `Screen._reset_focus` then walks for a replacement and lands on the
+        first focusable thing it finds, which on this screen is a node in the
+        LEFT RAIL. That is not cosmetic:
         `on_descendant_focus` reads the new focus and sets
         `focused_region = LEFT_RAIL`, so the very next `z` collapses the rail
         AND persists that collapse to config -- from a keypress the user aimed
@@ -5107,12 +4996,11 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         pre-task code, where the whole-screen recompose left focus at `None`
         and `z` was refused by `_refuse_region_gesture_off_read_tab`.
 
-        Re-focusing the freshly built tab restores that refusal by the honest
-        route rather than by accident: focus lands in `#wl-centre-status`, so
-        `on_descendant_focus` sets `_focus_in_centre_header`, which is exactly
-        what `action_toggle_region` already consults.
+        Focusing the active tab restores that refusal by the honest route
+        rather than by accident: the tab strip is in no region, and
+        `action_toggle_region` acts only on the focused widget's own region.
 
-        Only called when the swap really did unmount the focused widget
+        Only called when focus was in one of those surfaces
         (`_swap_will_destroy_focus`): a section change driven from elsewhere
         -- a deep link, `EditRuleRequested` -- must not steal focus from
         wherever the user actually is.
@@ -5314,27 +5202,11 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
     def on_descendant_focus(self, event: events.DescendantFocus) -> None:
         """Keep `focused_region` in step with whatever actually holds focus.
 
-        Without this, `z` always collapses whichever region `focused_region`
-        happened to default to, regardless of where the user actually is.
-        Both id prefixes are checked so that focusing a *collapsed* region's
-        header targets that region rather than expanding some other one.
-
-        Also tracks `_focus_in_centre_header` (task-1344 fix wave, Qodo
-        correctness): the centre header/tab strip (`#wl-centre-status`,
-        mounted directly under `#wl-centre` by `_build_centre_status_header`
-        -- see `compose_content`) sits outside every region/grip wrapper on
-        every section including Read (TASK-2312;
-        Read used to mount its own copy of the tab strip INSIDE FEEDS's own
-        `wl-region-feeds` wrapper, so this branch never fired there and
-        focusing the tab strip on Read instead matched the `wl-region-`
-        prefix and set `focused_region = FEEDS`), so neither prefix above
-        ever matches while focus is in it. Without this branch `focused_region` would keep
-        naming whatever region the user last actually visited, silently
-        indistinguishable here from a live selection: a user who tabs into
-        the tab strip and presses `z`/`Z` would act on that stale reference
-        with no visible relationship to where they are.
-        `action_toggle_region` consults `_focus_in_centre_header` to refuse
-        exactly that.
+        Without this, it keeps naming whatever it defaulted to, regardless of
+        where the user actually is. Both id prefixes are checked so that
+        focusing a *collapsed* region's grip names that region. Focus outside
+        every region (the centre header, the backend picker) leaves the last
+        real region in place.
         """
         node = event.widget
         while node is not None:
@@ -5345,33 +5217,11 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
                         self.focused_region = Region(node_id[len(prefix) :])
                     except ValueError:
                         pass
-                    self._focus_in_centre_header = False
                     return
-            if node_id == "wl-centre-status":
-                self._focus_in_centre_header = True
-                return
             node = node.parent
-        # Focus landed in neither zone -- a widget outside both the centre
-        # regions and the status header (e.g. `#watchlists-backend-select`, a
-        # sibling of the workbench). The flag tracks ONLY "focus is in the
-        # status header", so anything else must clear it; leaving a stale
-        # `True` from a prior header focus would wrongly refuse a later
-        # `z`/`Z` (task-1344 fix wave re-review, Qodo-follow-up). `focused_
-        # region` keeps its last real value, as it already did for this case.
-        self._focus_in_centre_header = False
 
     def watch_active_section(self) -> None:
         self._item_detail_generation += 1
-        # A tab switch always rebuilds the centre header and the section's own
-        # pane (below): whatever `_focus_in_centre_header` was tracking about
-        # the OLD DOM is moot the instant that DOM is torn down. Reset
-        # to "not in the header" rather than leave a stale `True` standing
-        # -- `on_descendant_focus` will set it again the moment a fresh
-        # focus event actually lands there, but nothing guarantees one
-        # fires if the new tab happens to auto-focus nothing trackable, and
-        # a stale `True` would wrongly refuse a legitimate `z`/`Z` on the
-        # new tab (task-1344 fix wave, Qodo correctness).
-        self._focus_in_centre_header = False
         leaving_read_recovery = (
             self.active_section != "items" and self._read_recovery_active
         )
@@ -5406,14 +5256,12 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
             token = self._next_layout_request_token()
             section = self.active_section
             detail_builder = self._build_detail_pane
-            header_builder = self._build_centre_status_header
             self._pending_section_intent = SectionViewIntent(
                 token=token,
                 section=section,
                 read_mode=section == "items",
                 layout=self._effective_region_layout,
                 items_factory=lambda: detail_builder(section),
-                header_factory=lambda: header_builder(section),
             )
             # task-15461: one region-scoped swap, not a whole-screen
             # `refresh(recompose=True)`. Queued on the surface drain rather
@@ -12478,7 +12326,6 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
                 gate=True,
             ),
         )
-        self._request_tree_counts_refresh()
 
     #: How long the rail's unread counts may lag behind a run of silent
     #: mark-read-on-open writes. Long enough that a fast `j`/`j`/`j` walk pays
@@ -12811,6 +12658,9 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
                 if intent.gate:
                     allowed = await self._item_status_write_allowed(item_id, intent)
                     if not allowed:
+                        # The backend holds another status than this row
+                        # showed, so the rail's counts may be behind it too.
+                        self._request_tree_counts_refresh()
                         continue
                 await self._update_item_status(
                     item_id,
@@ -13474,29 +13324,18 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
             if notify_toast and callable(notify):
                 notify(f"Failed to mark item {status}.", severity="error")
             return
+        # TASK-2304 AC#1. Every status this path writes moves the item into or
+        # out of the `new` bucket the rail counts, so the rail is stale the
+        # instant this returns -- and not before: a count requested when the
+        # write was dispatched could run first and never be repeated
+        # (TASK-46220). `refresh=False` is mark-read-on-open, which fires on
+        # every `j`/`k`, and the `m` verb; they pay one debounced reload per
+        # pause, not two queries and a rail rebuild per keystroke.
         if refresh:
             self._refresh_overview_data()
-            # TASK-2304 AC#1. Every status this path writes moves the item
-            # into or out of the `new` bucket the rail counts, so the rail is
-            # stale the instant this returns.
-            #
-            # Deliberately inside `if refresh`, which is a real trade-off and
-            # not an oversight. The `refresh=False` callers are the silent
-            # mark-read-on-open (`_mark_item_read_on_open`), which fires on
-            # EVERY item selection including each `j`/`k` keystroke, and
-            # `action_toggle_read_selected` (task-2513's `m` verb) -- neither
-            # carries a reload of any kind, which is the whole reason the
-            # flag exists (a full refresh per selection was proven live to
-            # detach the mounted `ItemsPane` and drop keyboard focus). So the
-            # rail's unread count does lag by however many items were opened
-            # since the last deliberate action, and is corrected by the next
-            # one, by a tab switch, or by any other `_load_tree_data` caller.
-            # (`m` compensates directly: `action_toggle_read_selected` calls
-            # `_request_tree_counts_refresh()` right after dispatching, so
-            # only the open-on-selection path leaves the rail one out.)
-            # Two SQLite queries and a rail rebuild per arrow key is the
-            # wrong price for a number that is one out.
             self._load_tree_data()
+        else:
+            self._request_tree_counts_refresh()
 
     async def _update_item_status_off_loop(
         self, *, item_id: Any, status: str
@@ -14026,7 +13865,6 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
             item_id,
             _ItemStatusIntent(status=target, gate=True, refresh=False, patch_item=item),
         )
-        self._request_tree_counts_refresh()
 
     def action_toggle_star_selected(self) -> None:
         """`s`: star or unstar the open item (TASK-3072 plan task 7).

@@ -6,7 +6,7 @@ import threading
 from types import SimpleNamespace
 
 import pytest
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, Mock, call
 
 from rich.text import Text
 from textual.app import App, ComposeResult
@@ -16,6 +16,7 @@ from textual.widgets import Button, Input, ListView, Static, TextArea
 from Tests.UI.app_factory import _build_test_app
 from Tests.UI.consolidated_css import APP_STYLESHEETS, ConsolidatedCSSApp
 from Tests.UI.test_destination_shells import DestinationHarness, _static_text
+from Tests.Watchlists.waits import wait_until as _wait_until
 from tldw_chatbook.Subscriptions.watchlist_item_page import WatchlistItemPage
 from tldw_chatbook.UI.Screens import watchlists_collections_screen as collections_module
 from tldw_chatbook.UI.Screens.watchlists_collections_screen import (
@@ -513,8 +514,6 @@ async def test_read_snapshot_count_and_arrivals_fit_the_feed_items_pane(size):
         await _wait_until(
             pilot,
             lambda: composited_text(pill).strip() == "3 new items",
-            ticks=250,
-            delay=0.02,
         )
         assert composited_text(count).strip() == "50 items in snapshot"
         assert composited_text(pill).strip() == "3 new items"
@@ -765,15 +764,11 @@ async def test_failed_switch_to_local_retries_the_normal_load_path() -> None:
         assert await _wait_until(
             pilot,
             lambda: controller.list_reader_items_page.await_count == 2,
-            ticks=250,
-            delay=0.02,
         )
         await host.workers.wait_for_complete()
         assert await _wait_until(
             pilot,
             lambda: not screen.query("#watchlists-read-local-only"),
-            ticks=250,
-            delay=0.02,
         )
 
         assert controller.list_reader_items_page.await_count == 2
@@ -1036,8 +1031,20 @@ async def test_entering_server_read_hides_local_reader_navigation_without_querie
         assert screen._local_watchlist_records == parked_snapshot
         assert screen._local_watchlist_count == parked_snapshot_count
         assert screen._wc_loaded is True
-        assert not screen.query(f"#wl-tree-node-watchlist-{watchlist['id']}")
+        # One surface drain swaps the section, which mounts the marker waited
+        # on above, and only then rebuilds the rail (TASK-46080).
+        assert await _wait_until(
+            pilot,
+            lambda: screen.query("#wl-tree-node-all")
+            and not screen.query(f"#wl-tree-node-watchlist-{watchlist['id']}"),
+        )
         assert not screen.query(f"#wl-tree-node-source-{watchlist['id']}-{source_id}")
+        # Read shows no local rows here, so staging them would say "0 sources".
+        app.open_chat_with_handoff = Mock()
+        assert screen._wc_attach_state()[0] is True
+        assert all(b.disabled for b in screen.query("#wc-attach-to-console"))
+        screen._console_handoff.attach_to_console(screen)
+        app.open_chat_with_handoff.assert_not_called()
         rendered = host.export_screenshot()
         assert "Cross-tab local watchlist" not in rendered
         assert "Local counted feed" not in rendered
@@ -1565,12 +1572,9 @@ def _seed_item(
         return cursor.lastrowid
 
 
-async def _wait_for_items(pilot, pane, attempts: int = 60) -> None:
+async def _wait_for_items(pilot, pane) -> None:
     """Pause until the items pane holds rows (or give up and let assert fail)."""
-    for _ in range(attempts):
-        await pilot.pause()
-        if pane.items:
-            return
+    await _wait_until(pilot, lambda: pane.items)
 
 
 @pytest.mark.asyncio
@@ -1862,31 +1866,171 @@ async def test_m_toggles_read_state_on_open_item():
         assert pane.items, "precondition: the seeded item reaches the pane"
 
         pane.select_item_by_id(str(pane.items[0]["id"]))
-        for _ in range(60):
-            await pilot.pause()
-            if db.get_new_items(status="reviewed", limit=10):
-                break
+        await _wait_until(pilot, lambda: db.get_new_items(status="reviewed", limit=10))
         assert [r["id"] for r in db.get_new_items(status="reviewed", limit=10)] == [
             item_id
         ], "precondition: opening marked the item read"
 
+        # `m` flips what the screen holds, which follows the write.
+        async def holds(status: str) -> bool:
+            return await _wait_until(
+                pilot, lambda: screen._selected_content_item["status"] == status
+            )
+
+        assert await holds("reviewed")
         await pilot.press("m")
-        for _ in range(60):
-            await pilot.pause()
-            if db.get_new_items(status="new", limit=10):
-                break
+        await _wait_until(pilot, lambda: db.get_new_items(status="new", limit=10))
         assert [r["id"] for r in db.get_new_items(status="new", limit=10)] == [
             item_id
         ], "`m` on a read item must restore it to unread"
 
+        assert await holds("new")
         await pilot.press("m")
-        for _ in range(60):
-            await pilot.pause()
-            if db.get_new_items(status="reviewed", limit=10):
-                break
+        await _wait_until(pilot, lambda: db.get_new_items(status="reviewed", limit=10))
         assert [r["id"] for r in db.get_new_items(status="reviewed", limit=10)] == [
             item_id
         ], "`m` on an unread item must mark it read"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("verb", ["open", "m"])
+async def test_unread_counts_follow_a_status_write_slower_than_their_debounce(
+    monkeypatch, verb
+):
+    """TASK-46220: the rail's counts reload after the write, not beside it.
+
+    The reload timer started when the write was dispatched, so a write slower
+    than the 0.6 s debounce was counted before it landed, and nothing counted
+    again: the rail kept showing an item the user had read as unread.
+    """
+    from tldw_chatbook.DB.Subscriptions_DB import SubscriptionsDB
+
+    app = _build_test_app()
+    db = app.watchlist_bundle_service._db
+    source_id = db.add_subscription(
+        name="Slow disk", type="rss", source="https://slow.example/f"
+    )
+    _seed_item(db, source_id, "Read me")
+    host = DestinationHarness(app, "watchlists_collections")
+    async with host.run_test(size=(180, 50)) as pilot:
+        screen = host.screen_stack[-1]
+        await _initial_snapshot_after_mount(screen, pilot)
+        pane = screen.query_one("#watchlists-items-pane", ArticleListPane)
+        await _wait_for_items(pilot, pane)
+
+        def unread() -> int | None:
+            return screen._tree_source_counts.get(source_id, {}).get("unread")
+
+        async def selected(status: str) -> None:
+            assert await _wait_until(
+                pilot,
+                lambda: (screen._selected_content_item or {}).get("status") == status,
+            )
+
+        assert await _wait_until(pilot, lambda: unread() == 1)
+        expected = 0
+        if verb == "m":
+            pane.select_item_by_id(str(pane.items[0]["id"]))
+            await selected("reviewed")
+            assert await _wait_until(pilot, lambda: unread() == 0)
+            expected = 1
+
+        release = threading.Event()
+        write = SubscriptionsDB.mark_item_status
+
+        def _write_once_released(self, *args, **kwargs):
+            assert release.wait(30), "the test never released the write"
+            return write(self, *args, **kwargs)
+
+        monkeypatch.setattr(SubscriptionsDB, "mark_item_status", _write_once_released)
+        try:
+            if verb == "m":
+                await pilot.press("m")
+            else:
+                pane.select_item_by_id(str(pane.items[0]["id"]))
+            await asyncio.sleep(2 * screen._TREE_COUNTS_REFRESH_DEBOUNCE_SECONDS)
+            assert await _wait_until(
+                pilot,
+                lambda: all(
+                    worker.is_finished
+                    for worker in host.workers
+                    if worker.group == "wc_tree"
+                ),
+            )
+        finally:
+            release.set()
+        assert await _wait_until(pilot, lambda: unread() == expected), (
+            "the rail never counted the write"
+        )
+
+
+@pytest.mark.asyncio
+async def test_a_refused_read_mark_still_brings_the_unread_count_up_to_date():
+    """TASK-46220: a write is refused when the backend already holds another
+    status than the row shows, and then the rail's count is behind as well."""
+    app = _build_test_app()
+    db = app.watchlist_bundle_service._db
+    source_id = db.add_subscription(
+        name="Two windows", type="rss", source="https://two.example/f"
+    )
+    item_id = _seed_item(db, source_id, "Ignored elsewhere")
+    host = DestinationHarness(app, "watchlists_collections")
+    async with host.run_test(size=(180, 50)) as pilot:
+        screen = host.screen_stack[-1]
+        await _initial_snapshot_after_mount(screen, pilot)
+        pane = screen.query_one("#watchlists-items-pane", ArticleListPane)
+        await _wait_for_items(pilot, pane)
+
+        def unread() -> int | None:
+            return screen._tree_source_counts.get(source_id, {}).get("unread", 0)
+
+        assert await _wait_until(pilot, lambda: unread() == 1)
+        # Another window ignores the article; this one still lists it as new.
+        db.mark_item_status(item_id, "ignored")
+        pane.select_item_by_id(str(pane.items[0]["id"]))
+
+        assert await _wait_until(pilot, lambda: unread() == 0)
+        assert db.get_item_status(item_id) == "ignored", "the open must not write"
+
+
+@pytest.mark.asyncio
+async def test_a_run_of_opened_items_costs_one_count_reload():
+    """TASK-46220 AC #2: each write re-arms one timer, so a `j` `j` `j` walk
+    still reloads the rail's counts once, after the last write."""
+    app = _build_test_app()
+    db = app.watchlist_bundle_service._db
+    source_id = db.add_subscription(
+        name="Walk", type="rss", source="https://walk.example/f"
+    )
+    for minute in range(3):
+        _seed_item(
+            db, source_id, f"item {minute}", created_at=f"2026-08-06 09:0{minute}:00"
+        )
+    host = DestinationHarness(app, "watchlists_collections")
+    async with host.run_test(size=(180, 50)) as pilot:
+        screen = host.screen_stack[-1]
+        await _initial_snapshot_after_mount(screen, pilot)
+        pane = screen.query_one("#watchlists-items-pane", ArticleListPane)
+        await _wait_for_items(pilot, pane)
+
+        def unread() -> int | None:
+            return screen._tree_source_counts.get(source_id, {}).get("unread")
+
+        assert await _wait_until(pilot, lambda: unread() == 3)
+        # Long enough that a slow machine's gap between two writes is no pause.
+        screen._TREE_COUNTS_REFRESH_DEBOUNCE_SECONDS = 3.0
+        reloads: list[int] = []
+        load = screen._load_tree_data
+
+        def _counted_load():
+            reloads.append(len(db.get_new_items(status="reviewed", limit=10)))
+            return load()
+
+        screen._load_tree_data = _counted_load
+        for item in list(pane.items):
+            await _open_item(pilot, screen, pane, str(item["id"]))
+        assert await _wait_until(pilot, lambda: unread() == 0)
+        assert reloads == [3], "one reload, with every write already in it"
 
 
 @pytest.mark.asyncio
@@ -1940,7 +2084,6 @@ async def test_last_unread_item_keeps_contextual_feed_and_reader_pinned():
         assert await _wait_until(
             pilot,
             lambda: screen._tree_source_counts.get(source_id, {}).get("unread") == 0,
-            ticks=140,
         )
 
         assert screen.query(f"#wl-tree-node-source-unread-{source_id}")
@@ -1989,10 +2132,7 @@ async def test_m_refuses_on_ingested_item():
         await _open_item(pilot, screen, pane, str(pane.items[0]["id"]))
         app.notify = Mock()
         await pilot.press("m")
-        for _ in range(20):
-            await pilot.pause()
-            if app.notify.called:
-                break
+        await _wait_until(pilot, lambda: app.notify.called)
 
         assert app.notify.called, "refusing to toggle must say so"
         _args, kwargs = app.notify.call_args
@@ -2038,22 +2178,21 @@ async def test_s_toggles_star_on_the_open_item():
         assert screen._selected_content_item is not None, "precondition: item open"
 
         await pilot.press("s")
-        for _ in range(60):
-            await pilot.pause()
-            if _flagged_value(db, item_id) == 1:
-                break
+        await _wait_until(pilot, lambda: _flagged_value(db, item_id) == 1)
         assert _flagged_value(db, item_id) == 1, "`s` must star the open item"
 
+        # The row and the button repaint once the write has landed.
         row_widget = pane._find_row(str(pane.items[0]["id"]))
-        assert pane._STAR_GLYPH in str(row_widget.render()), (
-            "the row's star repaints in place -- no recompose"
+        assert await _wait_until(
+            pilot, lambda: pane._STAR_GLYPH in str(row_widget.render())
+        ), "the row's star repaints in place -- no recompose"
+
+        def star_label() -> str:
+            return str(screen.query_one("#content-star-button", Button).label)
+
+        assert await _wait_until(pilot, lambda: star_label() == "★ Starred"), (
+            "the reader's button flips on the success path, never optimistically"
         )
-
-        from textual.widgets import Button
-
-        assert str(screen.query_one("#content-star-button", Button).label) == (
-            "★ Starred"
-        ), "the reader's button flips on the success path, never optimistically"
 
         for _ in range(80):
             await pilot.pause(0.05)
@@ -2066,12 +2205,9 @@ async def test_s_toggles_star_on_the_open_item():
         # The open dict was patched, so the second press unstars rather than
         # re-deriving from a stale flag.
         await pilot.press("s")
-        for _ in range(60):
-            await pilot.pause()
-            if _flagged_value(db, item_id) == 0:
-                break
+        await _wait_until(pilot, lambda: _flagged_value(db, item_id) == 0)
         assert _flagged_value(db, item_id) == 0, "a second `s` must unstar"
-        assert str(screen.query_one("#content-star-button", Button).label) == "☆ Star"
+        assert await _wait_until(pilot, lambda: star_label() == "☆ Star")
 
 
 @pytest.mark.asyncio
@@ -2118,10 +2254,7 @@ async def test_star_toggle_requested_toggles_the_same_path():
         assert screen._selected_content_item is not None, "precondition: item open"
 
         screen.post_message(StarToggleRequested(dict(screen._selected_content_item)))
-        for _ in range(60):
-            await pilot.pause()
-            if _flagged_value(db, item_id) == 1:
-                break
+        await _wait_until(pilot, lambda: _flagged_value(db, item_id) == 1)
         assert _flagged_value(db, item_id) == 1, (
             "the button's message must reach the same write the `s` key does"
         )
@@ -2201,10 +2334,7 @@ async def test_o_refuses_a_non_http_url(monkeypatch):
         )
 
         await pilot.press("o")
-        for _ in range(20):
-            await pilot.pause()
-            if app.notify.called:
-                break
+        await _wait_until(pilot, lambda: app.notify.called)
 
         assert opened == [], "a non-http(s) scheme must never reach webbrowser"
         assert app.notify.called, "a refusal must say so"
@@ -2368,18 +2498,12 @@ async def test_the_reader_footer_numbers_the_open_item():
         assert len(pane.displayed_items()) == 3, "precondition: all three listed"
 
         pane.select_item_by_id(str(pane.displayed_items()[1]["id"]))
-        for _ in range(40):
-            await pilot.pause()
-            if screen._selected_content_item is not None:
-                break
+        await _wait_until(pilot, lambda: screen._selected_content_item is not None)
         assert screen._selected_content_item["title"] == "b", "precondition"
         assert str(screen.query_one("#content-position", Static).renderable) == "2 of 3"
 
         await pilot.press("j")
-        for _ in range(40):
-            await pilot.pause()
-            if screen._selected_content_item.get("title") == "a":
-                break
+        await _wait_until(pilot, lambda: screen._selected_content_item.get("title") == "a")
         assert screen._selected_content_item["title"] == "a", "precondition: j moved"
         assert (
             str(screen.query_one("#content-position", Static).renderable) == "3 of 3"
@@ -2419,19 +2543,13 @@ async def test_the_next_unread_footer_button_opens_the_next_unread():
         pane = screen.query_one("#watchlists-items-pane", ArticleListPane)
         await _wait_for_items(pilot, pane)
         pane.select_item_by_id(str(pane.displayed_items()[1]["id"]))
-        for _ in range(40):
-            await pilot.pause()
-            if screen._selected_content_item is not None:
-                break
+        await _wait_until(pilot, lambda: screen._selected_content_item is not None)
         assert screen._selected_content_item["title"] == "b", "precondition"
 
         from textual.widgets import Button
 
         screen.query_one("#content-next-unread-button", Button).press()
-        for _ in range(40):
-            await pilot.pause()
-            if screen._selected_content_item.get("title") == "a":
-                break
+        await _wait_until(pilot, lambda: screen._selected_content_item.get("title") == "a")
         assert screen._selected_content_item["title"] == "a", (
             "from b, next unread walks the displayed sequence forward, "
             "past nothing, to a -- the only unread item after it"
@@ -2487,10 +2605,7 @@ async def test_a_hostile_item_stars_queues_and_still_renders_inert():
 
         # The verbs work on the hostile item exactly as on any other.
         await pilot.press("s")
-        for _ in range(60):
-            await pilot.pause()
-            if _flagged_value(db, item_id) == 1:
-                break
+        await _wait_until(pilot, lambda: _flagged_value(db, item_id) == 1)
         assert _flagged_value(db, item_id) == 1, "the star write must land"
         db.set_item_briefing_queued(item_id, True)
 
@@ -2572,11 +2687,9 @@ async def test_space_opens_next_unread():
         assert screen._selected_content_item is not None
         pane.query_one("#items-table").focus()
         await pilot.press("space")
-        for _ in range(60):
-            await pilot.pause()
-            current = screen._selected_content_item
-            if current is not None and current.get("title") == "a":
-                break
+        await _wait_until(
+            pilot, lambda: (screen._selected_content_item or {}).get("title") == "a"
+        )
 
         assert screen._selected_content_item.get("title") == "a", (
             "`space` must skip the reviewed row and open the next unread one"
@@ -2603,10 +2716,7 @@ async def test_space_at_end_notifies_all_caught_up():
         app.notify = Mock()
         pane.query_one("#items-table").focus()
         await pilot.press("space")
-        for _ in range(20):
-            await pilot.pause()
-            if app.notify.called:
-                break
+        await _wait_until(pilot, lambda: app.notify.called)
 
         assert app.notify.called, "running out of unread items must say so"
         message = str(app.notify.call_args[0][0]).lower()
@@ -2784,20 +2894,16 @@ async def test_mark_all_read_then_undo_roundtrip():
 
         app.notify = Mock()
         await pilot.press("a")
-        for _ in range(60):
-            await pilot.pause()
-            if len(db.get_new_items(status="reviewed", limit=10)) == 3:
-                break
+        await _wait_until(pilot, lambda: len(db.get_new_items(status="reviewed", limit=10)) == 3)
         assert len(db.get_new_items(status="reviewed", limit=10)) == 3, (
             "`a` must mark every unread item in scope read"
         )
         assert db.get_new_items(status="new", limit=10) == []
 
+        # `u` restores the batch the screen stores after the write.
+        assert await _wait_until(pilot, lambda: screen._last_mark_all_read_batch)
         await pilot.press("u")
-        for _ in range(60):
-            await pilot.pause()
-            if len(db.get_new_items(status="new", limit=10)) == 3:
-                break
+        await _wait_until(pilot, lambda: len(db.get_new_items(status="new", limit=10)) == 3)
         assert len(db.get_new_items(status="new", limit=10)) == 3, (
             "`u` must restore the whole mark-all-read batch to unread"
         )
@@ -2824,10 +2930,7 @@ async def test_undo_failure_keeps_the_batch_for_retry(monkeypatch):
         await _wait_for_items(pilot, pane)
 
         await pilot.press("a")
-        for _ in range(60):
-            await pilot.pause()
-            if screen._last_mark_all_read_batch:
-                break
+        await _wait_until(pilot, lambda: screen._last_mark_all_read_batch)
         batch = list(screen._last_mark_all_read_batch)
         assert batch, "precondition: `a` stored an undo batch"
 
@@ -2844,15 +2947,13 @@ async def test_undo_failure_keeps_the_batch_for_retry(monkeypatch):
         monkeypatch.setattr(SubscriptionsDB, "restore_items_new", fail_once)
 
         await pilot.press("u")
-        for _ in range(60):
-            await pilot.pause()
-            if state["calls"] >= 1:
-                break
+        await _wait_until(pilot, lambda: state["calls"] >= 1)
         assert state["calls"] == 1, "precondition: the failing restore ran"
         assert screen._last_mark_all_read_batch == batch, (
             "a failed restore must leave the undo batch intact for retry"
         )
-        app.notify.assert_any_call("Undo failed — press u to retry.", severity="error")
+        failed = call("Undo failed — press u to retry.", severity="error")
+        assert await _wait_until(pilot, lambda: failed in app.notify.call_args_list)
 
         await pilot.press("u")
         # The batch clears only after the restore write returns, so it is
@@ -2860,8 +2961,6 @@ async def test_undo_failure_keeps_the_batch_for_retry(monkeypatch):
         await _wait_until(
             pilot,
             lambda: screen._last_mark_all_read_batch == [],
-            ticks=250,
-            delay=0.02,
         )
         assert len(db.get_new_items(status="new", limit=10)) == 1, (
             "the retry must restore the batch to unread"
@@ -2901,19 +3000,13 @@ async def test_mark_all_read_scoped_to_watchlist():
             clear_reader_on_commit=True,
         )
         pane = screen.query_one("#watchlists-items-pane", ArticleListPane)
-        for _ in range(60):
-            await pilot.pause()
-            if len(pane.displayed_items()) == 2:
-                break
+        await _wait_until(pilot, lambda: len(pane.displayed_items()) == 2)
         assert len(pane.displayed_items()) == 2, (
             "precondition: the scope shows only the member's items (task-2513 Task 7)"
         )
 
         await pilot.press("a")
-        for _ in range(60):
-            await pilot.pause()
-            if len(db.get_new_items(status="reviewed", limit=10)) == 2:
-                break
+        await _wait_until(pilot, lambda: len(db.get_new_items(status="reviewed", limit=10)) == 2)
 
         reviewed = db.get_new_items(status="reviewed", limit=10)
         assert {r["subscription_id"] for r in reviewed} == {member}
@@ -3038,7 +3131,7 @@ async def test_pane_row_selection_still_claims_no_inspector_ancestry():
         # On Read the tree move commits with its snapshot load
         # (`_request_tree_scope`); select the row once it has (TASK-45545).
         assert await _wait_until(
-            pilot, lambda: screen.tree_scope == source_scope, ticks=250, delay=0.02
+            pilot, lambda: screen.tree_scope == source_scope
         )
         screen.post_message(ItemSelected({"item_id": "item-1", "title": "RAG Eval"}))
         await pilot.pause()
@@ -3126,7 +3219,7 @@ async def test_the_all_scope_summary_is_a_single_line_in_the_header():
         # before the tree load lands reads "0 sources" until a later refresh
         # (TASK-46050); wait, bounded, for the loaded count.
         await _wait_until(
-            pilot, lambda: _summary_text(screen) == expected, ticks=250, delay=0.02
+            pilot, lambda: _summary_text(screen) == expected
         )
 
         summaries = list(screen.query("#wc-watchlists-summary"))
@@ -3197,7 +3290,7 @@ async def test_centre_header_summary_follows_the_tree_scope_off_the_read_tab():
 
         screen.active_section = "sources"
         assert await _wait_until(
-            pilot, lambda: bool(_summary_text(screen)), ticks=250, delay=0.02
+            pilot, lambda: bool(_summary_text(screen))
         )
         assert screen.query("#wl-centre-status"), (
             "precondition: the centre header is mounted off the Read tab"
@@ -3214,8 +3307,6 @@ async def test_centre_header_summary_follows_the_tree_scope_off_the_read_tab():
         await _wait_until(
             pilot,
             lambda: "Morning AI Brief" in _summary_text(screen),
-            ticks=250,
-            delay=0.02,
         )
         summary_after = _summary_text(screen)
 
@@ -3267,7 +3358,7 @@ async def test_centre_header_summary_follows_the_tree_scope_on_the_read_tab_too(
         # A header refresh the tree load queued can be mid-swap here, with
         # the markers removed and not yet remounted (TASK-45545).
         assert await _wait_until(
-            pilot, lambda: bool(_summary_text(screen)), ticks=250, delay=0.02
+            pilot, lambda: bool(_summary_text(screen))
         )
         assert screen.query_one("#wl-centre-status"), (
             "precondition: the header exists on the Read tab too (TASK-2312)"
@@ -3284,8 +3375,6 @@ async def test_centre_header_summary_follows_the_tree_scope_on_the_read_tab_too(
         await _wait_until(
             pilot,
             lambda: "Morning AI Brief" in _summary_text(screen),
-            ticks=250,
-            delay=0.02,
         )
         summary_after = _summary_text(screen)
 
@@ -3321,10 +3410,7 @@ async def test_breadcrumb_promotion_moves_the_tree_highlight_same_as_a_click():
     morning = app.watchlist_bundle_service.create("Morning AI Brief")
     host = DestinationHarness(app, "watchlists_collections")
     async with host.run_test(size=(180, 50)) as pilot:
-        for _ in range(20):
-            await pilot.pause()
-            if host.screen_stack[-1].query(f"#wl-tree-node-watchlist-{morning['id']}"):
-                break
+        await _wait_until(pilot, lambda: host.screen_stack[-1].query(f"#wl-tree-node-watchlist-{morning['id']}"))
         screen = host.screen_stack[-1]
 
         screen.post_message(
@@ -3335,8 +3421,6 @@ async def test_breadcrumb_promotion_moves_the_tree_highlight_same_as_a_click():
         assert await _wait_until(
             pilot,
             lambda: screen.tree_scope.watchlist_id == morning["id"],
-            ticks=250,
-            delay=0.02,
         )
         assert screen.query_one(
             f"#wl-tree-node-watchlist-{morning['id']}", Button
@@ -3348,7 +3432,7 @@ async def test_breadcrumb_promotion_moves_the_tree_highlight_same_as_a_click():
         # click would.
         screen.post_message(BreadcrumbScopeSelected(TreeScope(kind="all")))
         assert await _wait_until(
-            pilot, lambda: screen.tree_scope == TreeScope(kind="all"), ticks=250, delay=0.02
+            pilot, lambda: screen.tree_scope == TreeScope(kind="all")
         )
         assert screen.query_one("#wl-tree-node-all", Button).has_class("is-active")
         assert not screen.query_one(
@@ -3376,10 +3460,7 @@ async def test_tree_highlight_survives_a_section_switch_and_a_rail_toggle(
     morning = app.watchlist_bundle_service.create("Morning AI Brief")
     host = DestinationHarness(app, "watchlists_collections")
     async with host.run_test(size=(180, 50)) as pilot:
-        for _ in range(20):
-            await pilot.pause()
-            if host.screen_stack[-1].query(f"#wl-tree-node-watchlist-{morning['id']}"):
-                break
+        await _wait_until(pilot, lambda: host.screen_stack[-1].query(f"#wl-tree-node-watchlist-{morning['id']}"))
         screen = host.screen_stack[-1]
 
         screen.post_message(
@@ -3390,8 +3471,6 @@ async def test_tree_highlight_survives_a_section_switch_and_a_rail_toggle(
         assert await _wait_until(
             pilot,
             lambda: screen.tree_scope.watchlist_id == morning["id"],
-            ticks=250,
-            delay=0.02,
         )
         assert screen.query_one(
             f"#wl-tree-node-watchlist-{morning['id']}", Button
@@ -3428,10 +3507,7 @@ async def test_load_tree_data_failure_notifies_the_user():
     app.notify = Mock()
     host = DestinationHarness(app, "watchlists_collections")
     async with host.run_test(size=(180, 50)) as pilot:
-        for _ in range(20):
-            await pilot.pause()
-            if app.notify.called:
-                break
+        await _wait_until(pilot, lambda: app.notify.called)
 
         assert app.notify.called, "a tree-load failure must notify the user"
         _args, kwargs = app.notify.call_args
@@ -3628,27 +3704,37 @@ async def test_tree_branch_failure_retains_last_snapshot_and_notifies_once_per_e
 # database), so they measure the wiring rather than a mock of it.
 
 
-async def _wait_for_dialog(host, dialog_type, pilot, *, ticks: int = 60):
+async def _wait_for_dialog(host, dialog_type, pilot):
     """Return the modal `dialog_type` once the flow's worker has pushed it.
 
     The write flows `await push_screen_wait(...)`, so the dialog appears a
     few ticks after the button press rather than synchronously.
     """
-    for _ in range(ticks):
-        await pilot.pause()
-        if isinstance(host.screen, dialog_type):
-            return host.screen
-    raise AssertionError(f"{dialog_type.__name__} never opened")
+    assert await _wait_until(
+        pilot,
+        lambda: isinstance(host.screen, dialog_type) and host.screen.is_mounted,
+    ), f"{dialog_type.__name__} never opened"
+    return host.screen
 
 
-async def _wait_until(
-    pilot, predicate, *, ticks: int = 80, delay: float | None = None
-) -> bool:
-    for _ in range(ticks):
-        await pilot.pause(delay)
-        if predicate():
-            return True
-    return False
+async def _press_rail(screen, pilot, selector: str) -> None:
+    """Press a rail button once it is enabled and no rail rebuild is pending.
+
+    Tree loads and scope moves rebuild the rail, so a button read in between
+    was missing, or was pressed just before it was replaced (TASK-46080).
+    """
+
+    def ready() -> bool:
+        found = screen.query(selector)
+        return (
+            bool(found)
+            and found.first().is_mounted
+            and not found.first().disabled
+            and not screen._surface_refresh_draining
+        )
+
+    assert await _wait_until(pilot, ready), f"{selector} never became pressable"
+    screen.query_one(selector, Button).press()
 
 
 def _summary_text(screen) -> str:
@@ -3668,8 +3754,6 @@ async def _open_item(pilot, screen, pane, item_id) -> None:
     assert await _wait_until(
         pilot,
         lambda: str((screen._selected_content_item or {}).get("id")) == str(item_id),
-        ticks=1000,
-        delay=0.02,
     ), "precondition: item open"
 
 
@@ -3683,14 +3767,14 @@ async def _move_tree_scope(screen, pilot, scope) -> None:
     """
     screen.post_message(TreeScopeChanged(scope))
     assert await _wait_until(
-        pilot, lambda: screen.tree_scope == scope, ticks=1000, delay=0.02
+        pilot, lambda: screen.tree_scope == scope
     ), f"the tree move to {scope} never committed"
 
 
 async def _summary_once(pilot, screen, needle: str) -> str:
     """The header summary once it contains ``needle``, or as last read."""
     await _wait_until(
-        pilot, lambda: needle in _summary_text(screen), ticks=1000, delay=0.02
+        pilot, lambda: needle in _summary_text(screen)
     )
     return _summary_text(screen)
 
@@ -3746,10 +3830,7 @@ async def test_creating_a_watchlist_from_the_tree_shows_it_without_a_refresh():
         service = app.watchlist_bundle_service
         assert service.list_watchlists() == []
 
-        assert await _wait_until(
-            pilot, lambda: bool(screen.query("#wl-tree-new")), ticks=250, delay=0.02
-        )
-        screen.query_one("#wl-tree-new", Button).press()
+        await _press_rail(screen, pilot, "#wl-tree-new")
         dialog = await _wait_for_dialog(host, WatchlistNameDialog, pilot)
         dialog.query_one("#watchlist-name-input", Input).value = "Morning AI Brief"
         dialog.query_one("#watchlist-name-submit", Button).press()
@@ -3773,10 +3854,7 @@ async def test_an_empty_name_is_rejected_with_a_visible_reason():
         await pilot.pause(0.1)
         screen = host.screen_stack[-1]
 
-        assert await _wait_until(
-            pilot, lambda: bool(screen.query("#wl-tree-new")), ticks=250, delay=0.02
-        )
-        screen.query_one("#wl-tree-new", Button).press()
+        await _press_rail(screen, pilot, "#wl-tree-new")
         dialog = await _wait_for_dialog(host, WatchlistNameDialog, pilot)
         dialog.query_one("#watchlist-name-input", Input).value = "   "
         dialog.query_one("#watchlist-name-submit", Button).press()
@@ -3809,7 +3887,7 @@ async def test_a_duplicate_name_is_rejected_and_the_reason_escapes_the_name():
         screen = host.screen_stack[-1]
         assert await _wait_until(pilot, lambda: bool(screen._tree_watchlists))
 
-        screen.query_one("#wl-tree-new", Button).press()
+        await _press_rail(screen, pilot, "#wl-tree-new")
         dialog = await _wait_for_dialog(host, WatchlistNameDialog, pilot)
         dialog.query_one(
             "#watchlist-name-input", Input
@@ -3858,13 +3936,9 @@ async def test_renaming_a_watchlist_updates_the_rail():
         assert await _wait_until(
             pilot,
             lambda: screen.tree_scope.watchlist_id == watchlist["id"],
-            ticks=250,
-            delay=0.02,
         )
 
-        rename_button = screen.query_one("#wl-tree-rename", Button)
-        assert not rename_button.disabled
-        rename_button.press()
+        await _press_rail(screen, pilot, "#wl-tree-rename")
 
         dialog = await _wait_for_dialog(host, WatchlistNameDialog, pilot)
         assert dialog.query_one("#watchlist-name-input", Input).value == (
@@ -3940,7 +4014,7 @@ async def test_deleting_a_watchlist_says_what_happens_to_its_sources_first():
         target_scope = TreeScope(kind="watchlist", watchlist_id=watchlist["id"])
         screen.post_message(TreeScopeChanged(target_scope))
         assert await _wait_until(pilot, lambda: screen.tree_scope == target_scope)
-        screen.query_one("#wl-tree-delete", Button).press()
+        await _press_rail(screen, pilot, "#wl-tree-delete")
 
         dialog = await _wait_for_dialog(host, ConfirmationDialog, pilot)
         message = dialog.query_one(".dialog-message").render().plain
@@ -3983,7 +4057,7 @@ async def test_deleting_a_watchlist_never_orphans_its_sources_into_invisibility(
         assert await _wait_until(pilot, lambda: bool(screen._tree_watchlists))
 
         await _move_tree_scope(screen, pilot, TreeScope(kind="watchlist", watchlist_id=watchlist["id"]))
-        screen.query_one("#wl-tree-delete", Button).press()
+        await _press_rail(screen, pilot, "#wl-tree-delete")
 
         dialog = await _wait_for_dialog(host, ConfirmationDialog, pilot)
         dialog.query_one("#confirm-button", Button).press()
@@ -3997,9 +4071,18 @@ async def test_deleting_a_watchlist_never_orphans_its_sources_into_invisibility(
         assert await _wait_until(
             pilot, lambda: screen.tree_scope == TreeScope(kind="unassigned")
         )
-        assert {row["id"] for row in screen.scoped_source_rows()} == set(source_ids)
-        assert screen.query("#wl-tree-node-unassigned")
-        assert not screen.query(f"#wl-tree-node-watchlist-{watchlist['id']}")
+        # The scope moves first; the rows and the rail follow with the tree
+        # reload the delete starts (TASK-46080).
+        assert await _wait_until(
+            pilot,
+            lambda: {row["id"] for row in screen.scoped_source_rows()}
+            == set(source_ids),
+        )
+        assert await _wait_until(
+            pilot,
+            lambda: screen.query("#wl-tree-node-unassigned")
+            and not screen.query(f"#wl-tree-node-watchlist-{watchlist['id']}"),
+        )
 
 
 @pytest.mark.asyncio
@@ -4026,7 +4109,7 @@ async def test_adding_a_source_to_a_watchlist_from_the_tree():
         assert await _wait_until(pilot, lambda: bool(screen._tree_watchlists))
 
         await _move_tree_scope(screen, pilot, TreeScope(kind="watchlist", watchlist_id=watchlist["id"]))
-        screen.query_one("#wl-tree-add-source", Button).press()
+        await _press_rail(screen, pilot, "#wl-tree-add-source")
 
         dialog = await _wait_for_dialog(host, WatchlistSourcePickerDialog, pilot)
         assert dialog.query(f"#wl-add-source-option-{candidate}")
@@ -4318,10 +4401,7 @@ async def test_a_failed_tree_write_start_does_not_wedge_later_writes():
             ran.append(True)
 
         screen._start_tree_write(working_flow)
-        for _ in range(20):
-            await pilot.pause()
-            if ran:
-                break
+        await _wait_until(pilot, lambda: ran)
         assert ran, "the next write must still be able to start"
 
 
@@ -4537,10 +4617,7 @@ async def _screen_with_sources(pilot, host):
     """The mounted screen with sources and tree data both loaded."""
     await pilot.pause(0.1)
     screen = host.screen_stack[-1]
-    for _ in range(40):
-        await pilot.pause()
-        if screen._tree_counts:
-            break
+    await _wait_until(pilot, lambda: screen._tree_counts)
     await screen._load_sources()
     await pilot.pause()
     return screen
@@ -4602,8 +4679,9 @@ async def test_r_checks_every_active_source_once_and_aggregates():
         assert len(toasts) == 1, "one aggregated toast, never one per source"
         assert "2" in toasts[0] and "new items" in toasts[0]
 
+        # The pill follows the tree reload, which the toast does not wait for.
         pane = screen.query_one("#watchlists-items-pane", ArticleListPane)
-        assert pane.new_items_note == "2 new items"
+        assert await _wait_until(pilot, lambda: pane.new_items_note == "2 new items")
 
 
 @pytest.mark.asyncio
@@ -4652,9 +4730,9 @@ async def test_refresh_all_pill_uses_arrivals_not_the_unread_delta():
 
         # Live unread moved 1 -> 2, a delta of one, but two ids crossed the
         # committed creation watermark. The pill reports the latter.
-        assert screen._items_pending_arrivals == 2
+        assert await _wait_until(pilot, lambda: screen._items_pending_arrivals == 2)
         pane = screen.query_one("#watchlists-items-pane", ArticleListPane)
-        assert pane.new_items_note == "2 new items"
+        assert await _wait_until(pilot, lambda: pane.new_items_note == "2 new items")
         assert len(screen._loaded_items) == 1
         assert screen._items_snapshot_count == 1
 
@@ -4689,8 +4767,10 @@ async def test_arrivals_respect_scope_and_stay_outside_the_cached_snapshot():
         await pilot.pause(0.1)
         assert screen._items_pending_arrivals == 0
         assert screen._items_snapshot_count == 1
-        assert str(screen.query_one("#wl-tree-node-all", Button).label) == (
-            "All sources  0"
+        assert await _wait_until(
+            pilot,
+            lambda: [str(b.label) for b in screen.query("#wl-tree-node-all")]
+            == ["All sources  0"],
         )
 
         _seed_item(db, outside, "Out of scope")
@@ -4709,8 +4789,10 @@ async def test_arrivals_respect_scope_and_stay_outside_the_cached_snapshot():
             **snapshot.query.as_kwargs(),
         )
         assert screen._items_pending_arrivals == 1
-        assert str(screen.query_one("#wl-tree-node-all", Button).label) == (
-            "All sources  2"
+        assert await _wait_until(
+            pilot,
+            lambda: [str(b.label) for b in screen.query("#wl-tree-node-all")]
+            == ["All sources  2"],
         )
         assert screen._items_snapshot is snapshot
         assert screen._loaded_items is rows

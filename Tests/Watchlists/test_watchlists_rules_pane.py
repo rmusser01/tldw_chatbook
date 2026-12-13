@@ -1,11 +1,11 @@
 """Tests for the Watchlists alert rules pane."""
 
-import time
 
 import pytest
 from textual.app import App, ComposeResult
 from textual.widgets import Button, DataTable, Input, Select, Static, Switch
 
+from Tests.Watchlists.waits import until as _until
 from tldw_chatbook.UI.Watchlists_Modules.rules_pane import (
     RefreshRulesRequested,
     RuleFormVisibilityChanged,
@@ -15,17 +15,20 @@ from tldw_chatbook.UI.Watchlists_Modules.rules_pane import (
 )
 
 
-async def _until(pilot, predicate, what: str, *, timeout: float = 20.0) -> None:
-    """Pause until ``predicate()`` holds, or fail naming ``what``.
+async def _until_form(pilot, pane) -> None:
+    """Wait for the rule form New opens, with both Selects mounted.
 
-    A press reaches the pane a message hop later and the form mounts on a
-    recompose after that, so one pause is not enough under load (TASK-45545).
+    A Select is in the DOM before its own children are, and setting its value
+    then raised `NoMatches` on its label (TASK-46080).
     """
-    deadline = time.monotonic() + timeout
-    while not predicate():
-        if time.monotonic() >= deadline:
-            raise AssertionError(f"timed out waiting for {what}")
-        await pilot.pause(0.02)
+
+    def selects_mounted() -> bool:
+        return all(
+            (found := pane.query(selector)) and found.first().is_mounted
+            for selector in ("#rules-create-condition", "#rules-create-severity")
+        )
+
+    await _until(pilot, selects_mounted, "the rule form")
 
 
 class RulesPaneHarness(App):
@@ -150,7 +153,7 @@ async def test_rules_pane_new_rule_form_posts_request():
     async with app.run_test(size=(120, 40)) as pilot:
         pane = app.query_one(RulesPane)
         pane.query_one("#rules-new-button", Button).press()
-        await _until(pilot, lambda: pane.query("#rules-create-form"), "the rule form")
+        await _until_form(pilot, pane)
 
         assert pane.query_one("#rules-create-form")
         pane.query_one("#rules-create-name", Input).value = "High error rate"
@@ -195,7 +198,7 @@ async def test_condition_and_severity_selects_each_carry_a_visible_label():
     async with app.run_test(size=(120, 40)) as pilot:
         pane = app.query_one(RulesPane)
         pane.query_one("#rules-new-button", Button).press()
-        await _until(pilot, lambda: pane.query("#rules-create-form"), "the rule form")
+        await _until_form(pilot, pane)
 
         form = pane.query_one("#rules-create-form")
         children = list(form.children)
@@ -227,7 +230,7 @@ async def test_threshold_field_explains_its_unit_and_updates_with_condition():
     async with app.run_test(size=(120, 40)) as pilot:
         pane = app.query_one(RulesPane)
         pane.query_one("#rules-new-button", Button).press()
-        await _until(pilot, lambda: pane.query("#rules-create-form"), "the rule form")
+        await _until_form(pilot, pane)
 
         name_input = pane.query_one("#rules-create-name", Input)
         name_input.value = "In-progress edit"

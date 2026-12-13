@@ -15,6 +15,7 @@ from Tests.UI.test_destination_shells import DestinationHarness, _static_text
 from Tests.Watchlists.test_watchlists_collections_screen import (
     _settle_mount_items_load,
 )
+from Tests.Watchlists.waits import wait_until
 from tldw_chatbook.Subscriptions.watchlist_item_page import (
     WatchlistItemCursor,
     WatchlistItemPage,
@@ -122,11 +123,7 @@ async def _open_screen(controller: AsyncMock):
 
 
 async def _wait_until(pilot, predicate: Callable[[], bool]) -> None:
-    for _ in range(80):
-        if predicate():
-            return
-        await pilot.pause(0.025)
-    assert predicate(), "condition did not become true"
+    assert await wait_until(pilot, predicate), "condition did not become true"
 
 
 @pytest.mark.asyncio

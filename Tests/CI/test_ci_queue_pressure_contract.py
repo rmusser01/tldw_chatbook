@@ -2598,8 +2598,9 @@ def test_backup_binding_suites_run_on_dev_pushes_only_and_are_never_required() -
     )
     assert not job.get("continue-on-error", False)
     assert job["runs-on"] == owner["runs-on"] == "ubuntu-latest"
+    assert all(not step.get("continue-on-error", False) for step in job["steps"])
     assert "strategy" not in job
-    assert len(job["steps"]) == 5
+    assert len(job["steps"]) == 6
     assert job["steps"][:2] == owner["steps"][:2]
     assert shlex.split(_named_step(job, "Install fast-lane dependencies")["run"]) == [
         *shlex.split(_named_step(owner, "Install fast-lane dependencies")["run"]),
@@ -2621,6 +2622,16 @@ def test_backup_binding_suites_run_on_dev_pushes_only_and_are_never_required() -
         "--timeout=300",
         "--tb=short",
     )
+    # TASK-46110: the helper's installed-wheel audit, serial (one wheel build).
+    audit = _named_step(job, "Run the private SQLite helper distribution audit")
+    assert audit["if"] == "${{ !cancelled() }}"
+    assert 0 < audit["timeout-minutes"] < job["timeout-minutes"]
+    assert shlex.split(audit["run"].replace("\\\n", " "), comments=True) == [
+        "pytest",
+        "Tests/Packaging/test_private_sqlite_helper_distribution.py",
+        "--timeout=300",
+        "--tb=short",
+    ]
     # TASK-33621.173: the slow 1000-send test, alone, last.
     slow = _named_step(job, "Run the slow Console durable-turn cleanup test")
     assert job["steps"][-1] is slow

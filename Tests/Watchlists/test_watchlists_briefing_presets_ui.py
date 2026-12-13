@@ -36,6 +36,7 @@ from Tests.UI.test_destination_visual_parity_correction import (
     ProductionCSSDestinationHarness,
 )
 from Tests.UI.app_factory import _build_test_app
+from Tests.Watchlists.waits import wait_until as _wait_until
 from tldw_chatbook.DB.Subscriptions_DB import SubscriptionsDB
 from tldw_chatbook.Subscriptions.briefing_cast import (
     dump_roster,
@@ -69,21 +70,13 @@ def _db(tmp_path) -> SubscriptionsDB:
     return SubscriptionsDB(tmp_path / "subs.db", "test")
 
 
-async def _wait_until(pilot, predicate, *, ticks: int = 80) -> bool:
-    for _ in range(ticks):
-        await pilot.pause()
-        if predicate():
-            return True
-    return False
-
-
-async def _wait_for_screen_type(host, screen_type, pilot, *, ticks: int = 80):
-    for _ in range(ticks):
-        await pilot.pause()
-        if isinstance(host.screen, screen_type) and host.screen.is_mounted:
-            await pilot.pause()
-            return host.screen
-    raise AssertionError(f"{screen_type.__name__} never opened")
+async def _wait_for_screen_type(host, screen_type, pilot):
+    assert await _wait_until(
+        pilot,
+        lambda: isinstance(host.screen, screen_type) and host.screen.is_mounted,
+    ), f"{screen_type.__name__} never opened"
+    await pilot.pause()
+    return host.screen
 
 
 class _ModalHost(App[None]):

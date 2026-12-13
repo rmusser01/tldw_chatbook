@@ -1119,6 +1119,17 @@ async def _wait_for_selector(
     )
 
 
+async def _wait_for_stage_enabled(screen, pilot, *, timeout: float = 5.0) -> None:
+    """Wait until Stage in Console is on: it waits for the source rows, which
+    can land after the snapshot (TASK-46050)."""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if [b.disabled for b in screen.query("#wc-attach-to-console")] == [False]:
+            return
+        await pilot.pause(0.02)
+    raise AssertionError("Stage in Console never became available")
+
+
 async def _wait_for_visible_text(
     screen, pilot, expected_text: str, *, timeout: float = 4.0
 ) -> None:
@@ -1321,6 +1332,7 @@ async def test_watchlists_collections_lists_local_snapshot_from_services():
         screen = _active_destination_screen(host)
         await _wait_for_wc_snapshot(screen, pilot)
         text = _visible_text(screen)
+        await _wait_for_stage_enabled(screen, pilot)
         button = screen.query_one("#wc-attach-to-console", Button)
 
         assert "Local Watchlists snapshot" in text
@@ -1490,6 +1502,7 @@ async def test_watchlists_collections_attach_to_console_uses_listed_context():
     async with host.run_test(size=(180, 50)) as pilot:
         screen = _active_destination_screen(host)
         await _wait_for_wc_snapshot(screen, pilot)
+        await _wait_for_stage_enabled(screen, pilot)
         await pilot.click("#wc-attach-to-console")
         await _wait_for_mock_call(app.open_chat_with_handoff, pilot)
 
@@ -1531,6 +1544,7 @@ async def test_watchlists_collections_preserves_safe_comparison_titles_and_rejec
         assert "javascript:alert(1)" not in text
         assert "alert(1)" not in text
 
+        await _wait_for_stage_enabled(screen, pilot)
         await pilot.click("#wc-attach-to-console")
         await _wait_for_mock_call(app.open_chat_with_handoff, pilot)
 
