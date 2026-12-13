@@ -715,7 +715,7 @@ ALLOWLIST: dict[tuple[str, str, str], tuple[str, str]] = {
     ("RAG_Search/recovery.py", "rebuild_projection", "service.vector_store.recovery_snapshot"): (
         NO_STORE_HANDLE, "vector store snapshot (RAG_Search/recovery.py rebuild_projection)"),
     ("RAG_Search/simplified/rag_service.py", "RAGService._media_keyword_subleg", "self._perform_fts5_search"): (
-        NO_STORE_HANDLE, "searches through the RAG connection pool on the pool's own one-thread executor, not the app's MediaDatabase (RAG_Search/simplified/db_connection_pool.py pool_executor)"),
+        NO_STORE_HANDLE, "not the app's MediaDatabase and not the default executor: the RAG FTS pool's own one-thread executor owns its private MediaDatabase connection by design and closes it in release_pools (TASK-38714); wrapping it would close that connection after every search (RAG_Search/simplified/db_connection_pool.py pool_executor, _retire_pool)"),
     ("UI/Console_Modules/character.py", "ConsoleCharacterController._refresh_avatar_request", "cache.prepare"): (
         NO_STORE_HANDLE, "image render cache over bytes already read (UI/Console_Modules/character.py _refresh_avatar_request)"),
     ("UI/Console_Modules/character.py", "ConsoleCharacterController._refresh_avatar_request", "expression_image_size"): (
