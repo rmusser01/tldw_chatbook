@@ -356,6 +356,8 @@ async def test_legacy_artifact_history_remains_frozen_and_has_explicit_recovery(
             _one_time_capture(app, False)
             off = await app.controller.submit_draft(text, session_id=app.session.id)
             assert off.accepted and len(app.http_payloads) == 3
+            off_id = app.store.get_message(off.user_message_id).persisted_message_id
+            assert not reader.read_calls(off_id)  # Capture Off records no call
             text = "Next"
         before = len(app.http_payloads)
         if action == "capture":
@@ -396,8 +398,9 @@ async def test_legacy_artifact_history_remains_frozen_and_has_explicit_recovery(
                 refused.user_message_id
             ).persisted_message_id
             assert refused.accepted and len(app.http_payloads) == before
-            # The pre-decision-17 refusal: the rewritten tail cannot prove it.
-            assert "unsupported_surface_change" in app.reservation_errors
+            # unskippable: the pre-decision-17 refusal; skip_inside: a skip
+            # inside the history, which decision 17 still refuses.
+            assert app.reservation_errors == ["unsupported_surface_change"]
             preparation = app.controller.trace_call_recovery_preparation()
             assert preparation is not None, (refused, app.reservation_errors)
             # Retrying an unchanged legacy ledger refuses again, but keeps the
