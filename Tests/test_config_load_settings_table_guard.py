@@ -742,7 +742,12 @@ def test_propagation_follows_imports_not_names():
 # [providers] OpenRouter and Moonshot seeds refreshed to ids their model lists
 # returned that day, each with a dated comment, and [api_settings.openrouter]
 # model shipped in the casing OpenRouter lists; re-pinned on purpose.
-_TEMPLATE_SHA256 = "1e544a9e0e9873d1493148a18e2009226d52219d92522a649a4eadc0e9166399"
+# TASK-46540 (2026-12-13, on dev abf3c256bf): #4079 (7119659e0d, Console
+# external folder access) added `[tools] external_folder_access_enabled = true`
+# and its comment line, matching the code's default and its plan; it merged
+# without re-pinning. The only template change since the last pin; re-pinned
+# on purpose.
+_TEMPLATE_SHA256 = "a2a8eac08dc70b2116f167229aae7b83fe3e1f71b1bd5e1d5dc1f2f813236240"
 _TEMPLATE_RELATIVE = "tldw_chatbook/Config_Files/default_config.toml"
 
 
