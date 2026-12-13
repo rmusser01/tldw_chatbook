@@ -9,7 +9,6 @@ from functools import partial
 from typing import Literal
 
 from rich.cells import cell_len, split_graphemes
-from tldw_chatbook.Utils.input_validation import escape_markup
 from textual import on
 from textual.app import ComposeResult
 from textual.await_complete import AwaitComplete
@@ -265,8 +264,8 @@ class PushPanelResultProjection:
             raise ValueError("push result action state is incomplete")
 
 
-def _repository_path_for_display(path: str, *, markup: bool = False) -> str:
-    """Make path controls visible and optionally escape Rich markup."""
+def _repository_path_for_display(path: str) -> str:
+    """Make path controls visible."""
     parts: list[str] = []
     replacements = {"\n": r"\n", "\r": r"\r", "\t": r"\t"}
     for character in path:
@@ -288,8 +287,7 @@ def _repository_path_for_display(path: str, *, markup: bool = False) -> str:
             )
         else:
             parts.append(character)
-    display = "".join(parts)
-    return escape_markup(display) if markup else display
+    return "".join(parts)
 
 
 #: Cells one Session Git row occupies (`.file-notes-git-row { height: 2 }`).
@@ -4138,7 +4136,9 @@ class SessionGitTrustDialog(ConfirmationDialog):
         # turns a real newline into a literal "\n", so folding first would
         # have its own breaks escaped back out.
         display_path = fold_path_lines(
-            _repository_path_for_display(repository_path, markup=True),
+            # ConfirmationDialog renders its message literally: escaping
+            # here painted a stray backslash before every "[".
+            _repository_path_for_display(repository_path),
             _TRUST_DIALOG_MESSAGE_WIDTH,
         )
         super().__init__(
