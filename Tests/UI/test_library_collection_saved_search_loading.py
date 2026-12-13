@@ -15,6 +15,8 @@ from tldw_chatbook.UI.Library_Modules.library_collections_state import (
     LibraryCollectionsState,
 )
 
+pytestmark = pytest.mark.bootstrap_profile
+
 
 @pytest.mark.asyncio
 async def test_failed_saved_search_continuation_keeps_window_for_retry(monkeypatch):
@@ -38,7 +40,7 @@ async def test_failed_saved_search_continuation_keeps_window_for_retry(monkeypat
     assert state.saved_searches_total == 21
     assert "Retry" in state.saved_searches_error
     assert not state.saved_searches_loading
-    monkeypatch.setattr(scope, "list_saved_searches", list_searches)
+    monkeypatch.undo()
     assert await load_saved_search_page(state, scope, 2)
     assert len(state.saved_searches) == 1
     assert {s.search_id for s in (*first, *state.saved_searches)} == {

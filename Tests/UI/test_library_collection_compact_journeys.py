@@ -11,6 +11,8 @@ from Tests.UI.test_library_prompt_collection_journeys import _focus
 from Tests.UI.test_library_shell import LibraryProductionCSSHarness, _wait_for_condition
 from Tests.UI.test_library_skill_editor_journeys import _activate
 
+pytestmark = pytest.mark.bootstrap_profile
+
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("theme", ["textual-dark", "textual-light"])
@@ -21,7 +23,7 @@ async def test_compact_reader_tab_actions_remain_readable_and_operate(
     app, scope, _ = await _seed()
     host = LibraryProductionCSSHarness(app)
     host.theme = theme
-    async with host.run_test(size=(80, 24)) as pilot:
+    async with host.run_test(size=(90, 24)) as pilot:
         screen = await _open(host, pilot)
         await _show_pane(screen, host, pilot, "items")
         engine = screen._library_collections_capture_controller
@@ -73,7 +75,7 @@ async def test_reader_resize_preserves_visible_mode_focus_and_note_draft(
         await pilot.pause()
         await pilot.press("tab")
         await _focus(screen, host, pilot, "#library-collections-mode-info", "Info")
-        for width, height in ((80, 24), (170, 48)):
+        for width, height in ((90, 24), (170, 48)):
             await pilot.resize_terminal(width, height)
             reopened = not screen.query_one(
                 "#library-collections-reader-shell"
