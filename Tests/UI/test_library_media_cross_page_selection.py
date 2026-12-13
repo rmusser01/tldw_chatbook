@@ -10,6 +10,7 @@ Production-shaped static Media service (23 rows, page size 20), real keys.
 
 from __future__ import annotations
 
+from functools import partial
 from types import SimpleNamespace
 
 import pytest
@@ -1603,8 +1604,17 @@ def _keyword_run_fake(basket, *, resolve, refuse=(), unchanged=()):
         # review I-1); focus is still parked (nothing focused) at the end.
         _refresh_open_library_media_detail=refresh_detail,
         focused=None,
+        # No form is mounted: the read-only gate's re-enable finds nothing.
+        query=lambda _selector: SimpleNamespace(results=lambda _cls: iter(())),
         _complete_library_media_mutation=lambda **kwargs: released.append(kwargs),
         refresh=lambda **_kwargs: None,
+    )
+    from tldw_chatbook.UI.Library_Modules.library_media_controller import (
+        LibraryMediaController,
+    )
+
+    fake._set_library_media_edit_fields_disabled = partial(
+        LibraryMediaController._set_library_media_edit_fields_disabled, fake
     )
     return fake, state, updates, notified, released, refreshed
 
@@ -1850,7 +1860,11 @@ def test_one_keyword_is_validated_before_anything_is_claimed(typed, claimed, toa
         app_instance=SimpleNamespace(
             notify=lambda message, **kwargs: notified.append((message, kwargs))
         ),
-        _media_state=SimpleNamespace(bulk_delete_in_flight=False),
+        _media_state=SimpleNamespace(
+            bulk_delete_in_flight=False,
+            editing=False,
+            reader_session=SimpleNamespace(loaded_id=""),
+        ),
         _sanitize_media_field=LibraryMediaController._sanitize_media_field,
         _claim_library_media_mutation=claim,
         _run_library_media_bulk_keyword=make_run,
@@ -1997,6 +2011,24 @@ async def test_keywords_carries_an_open_untouched_metadata_form_along(tmp_path):
             picked = await _select_real_rows(screen, pilot, 2)
             assert first in picked and screen._media_state.editing is True
 
+            def edit_fields() -> list[Input]:
+                return [
+                    screen.query_one(f"#library-media-edit-{key}", Input)
+                    for key in ("title", "author", "url", "keywords")
+                ]
+
+            # A write that changes nothing re-reads nothing and rebuilds no
+            # form: the fields it made read-only must come back on their own
+            # (final re-review 2).
+            await _apply_keyword(host, screen, pilot, "bulk", remove=False)
+            await _wait_for_condition(
+                pilot,
+                lambda: _receipt('Added "bulk" to 0 items; 2 already had it.') in notified
+                and not screen._media_state.bulk_delete_in_flight,
+                message=lambda: f"no no-op receipt: {notified!r}",
+            )
+            assert [f.disabled for f in edit_fields()] == [False] * 4
+
             await _apply_keyword(host, screen, pilot, "x", remove=False)
             await _wait_for_condition(
                 pilot,
@@ -2005,6 +2037,12 @@ async def test_keywords_carries_an_open_untouched_metadata_form_along(tmp_path):
                 message=lambda: f"no receipt: {notified!r}",
             )
             await form_follows(["bulk", "x"])
+            # Read-only only while the write ran (final re-review 2).
+            fields = [
+                screen.query_one(f"#library-media-edit-{key}", Input)
+                for key in ("title", "author", "url", "keywords")
+            ]
+            assert [f.disabled for f in fields] == [False] * 4
             save = screen.query_one("#library-media-edit-save", Button)
             await _terminal_click(host, pilot, save)
             await _wait_for_condition(
@@ -2167,6 +2205,68 @@ async def test_a_focus_moved_during_the_write_stays_where_the_user_put_it(
         db.close_connection()
 
 
+async def _press_done(host, screen, pilot) -> None:
+    """Done, by a terminal-shaped click, once the write's own page refresh
+    has settled: the toggle is gated until then and the canvas rebuilds it,
+    so the click goes to a live, laid-out, enabled one."""
+
+    def live_toggle():
+        for toggle in screen.query("#library-media-select-toggle").results(Button):
+            if toggle.is_attached and not toggle.disabled and toggle.region.area:
+                return toggle
+        return None
+
+    await _wait_for_condition(
+        pilot, lambda: live_toggle() is not None, message="Done never became pressable"
+    )
+    await _terminal_click(host, pilot, live_toggle())
+    await _wait_for_condition(
+        pilot,
+        lambda: not screen._media_state.select_mode,
+        message="Done never ended select mode",
+    )
+
+
+async def _open_form_if_closed(screen, pilot, form: str):
+    """The Reader's metadata or analysis form, opened again if it is closed."""
+    from textual.widgets import TextArea
+
+    state = screen._media_state
+    if form == "metadata":
+        if not state.editing:
+            await _wait_for_selector(
+                screen, pilot, "#library-media-edit, #library-media-reader-more"
+            )
+            if not screen.query("#library-media-edit"):
+                screen.query_one("#library-media-reader-more", Button).press()
+            (await _wait_for_selector(screen, pilot, "#library-media-edit")).press()
+        return await _wait_for_selector(screen, pilot, "#library-media-edit-keywords")
+    if not state.editing_analysis:
+        (await _wait_for_selector(screen, pilot, "#library-media-reader-select-analysis")).press()
+        (await _wait_for_selector(screen, pilot, "#library-media-analysis-edit")).press()
+    area = await _wait_for_selector(screen, pilot, "#library-media-analysis-edit-text")
+    assert isinstance(area, TextArea)
+    return area
+
+
+async def _save_open_form(host, screen, pilot, form: str) -> None:
+    """Press the form's own Save (a terminal-shaped click) and wait it out."""
+    state = screen._media_state
+    selector = "#library-media-edit-save" if form == "metadata" else "#library-media-analysis-save"
+    await _wait_for_condition(
+        pilot,
+        lambda: not screen.query_one(selector, Button).disabled,
+        message=f"{selector} stayed disabled",
+    )
+    await _terminal_click(host, pilot, screen.query_one(selector, Button))
+    await _wait_for_condition(
+        pilot,
+        lambda: not (state.editing if form == "metadata" else state.editing_analysis)
+        and not state.bulk_delete_in_flight,
+        message=f"the {form} Save never completed",
+    )
+
+
 @pytest.mark.parametrize("form", ["metadata", "analysis"])
 async def test_a_failed_reread_after_a_bulk_write_never_blanks_the_open_form(
     tmp_path, monkeypatch, form
@@ -2176,9 +2276,12 @@ async def test_a_failed_reread_after_a_bulk_write_never_blanks_the_open_form(
     carrying it blanked every untouched field, and a Save then wiped the
     item. Now nothing is carried: the wholly untouched form is closed (Retry
     would otherwise repaint it stale and dirty), no field is ever written
-    blank, and after Retry the item keeps everything it had plus the write.
+    blank, and after Retry the form -- reopened if it closed -- shows the
+    seeded values, and its Save keeps everything the item had plus the write.
 
-    RED on 0a7ebb1bcb: the form stayed open with every field blank.
+    RED on 0a7ebb1bcb: the form stayed open with every field blank, and its
+    Save wiped the seeded author and url (final re-review 2: the outcome is
+    the assertion, not only the closed form).
     """
     from collections.abc import Mapping
 
@@ -2219,6 +2322,10 @@ async def test_a_failed_reread_after_a_bulk_write_never_blanks_the_open_form(
             from Tests.UI.test_library_media_bulk_delete_real_db import screen_media_ids
 
             first = screen_media_ids(screen)[0]
+            # Seeded so a blanked field can show: the seed leaves both empty.
+            LocalMediaReadingService(db).update_media_metadata(
+                _backing(first), author="Ada Lovelace", url="https://example.test/paper"
+            )
             if form == "analysis":
                 LocalMediaReadingService(db).save_analysis_version(
                     _backing(first), content="seed body", analysis_content="Old analysis."
@@ -2276,25 +2383,14 @@ async def test_a_failed_reread_after_a_bulk_write_never_blanks_the_open_form(
                 lambda: state.detail is None and bool(screen.query("#library-media-reader-retry")),
                 message="the failed re-read never showed Retry",
             )
-            if form == "metadata":
-                assert (state.editing, state.edit_draft) == (False, None)
-            else:
-                assert (state.editing_analysis, state.analysis_draft) == (False, None)
-            blank = [
-                widget.id
-                for widget in screen.query("Input, TextArea")
-                if (widget.id or "").startswith(("library-media-edit-", "library-media-analysis-edit"))
-                and not getattr(widget, "value", getattr(widget, "text", "x"))
-            ]
-            assert blank == [], blank
+            closed_after_failure = (
+                (state.editing, state.edit_draft)
+                if form == "metadata"
+                else (state.editing_analysis, state.analysis_draft)
+            )
 
             if state.select_mode:
-                await _terminal_click(
-                    host, pilot, screen.query_one("#library-media-select-toggle", Button)
-                )
-                await _wait_for_condition(
-                    pilot, lambda: not state.select_mode, message="Done never ended select mode"
-                )
+                await _press_done(host, screen, pilot)
             retry = await _wait_for_selector(screen, pilot, "#library-media-reader-retry")
             await _terminal_click(host, pilot, retry)
             await _wait_for_condition(
@@ -2302,13 +2398,27 @@ async def test_a_failed_reread_after_a_bulk_write_never_blanks_the_open_form(
                 lambda: isinstance(state.detail, Mapping) and not state.reader_session.error,
                 message="Retry never re-read the item",
             )
-            assert not state.editing and not state.editing_analysis
+            # The outcome: the form the user would Save now (reopened if it
+            # closed) shows the saved values, and its Save keeps them.
+            field = await _open_form_if_closed(screen, pilot, form)
+            if form == "metadata":
+                shown = {
+                    key: screen.query_one(f"#library-media-edit-{key}", Input).value
+                    for key in ("title", "author", "url")
+                }
+                assert shown == before, shown
+                assert _keyword_set(field.value) == ["bulk", "x"], field.value
+            else:
+                assert field.text == "Generated analysis.", field.text
+            await _save_open_form(host, screen, pilot, form)
             again = db.get_media_by_id(_backing(first))
             assert {key: again[key] for key in ("title", "author", "url")} == before
             if form == "metadata":
                 assert _keywords_of(db, first) == ["bulk", "x"]
             else:
                 assert _analysis_of(db, first) == "Generated analysis."
+            # ...and how: the untouched form was closed, never carried blank.
+            assert closed_after_failure == (False, None), closed_after_failure
     finally:
         db.close_connection()
 
@@ -2378,3 +2488,148 @@ def test_the_carry_never_overwrites_what_the_user_typed(case):
         assert state.edit_draft == dict(before, author="Me")
         assert [w.value for w in widgets.values()] == ["Q3", "bulk"]
         assert synced == []
+
+
+async def test_text_typed_during_a_keyword_write_cannot_revert_it(tmp_path, monkeypatch):
+    """Final re-review 2 (ruling: remove the race, option A). The Reader's open
+    metadata form on a basket item is read-only while a Keywords… write runs:
+    the user's click into Title and the keys after it land nowhere, and Cancel
+    stays available. So when the re-read after the write fails, the form is
+    untouched and closes, and after Retry its Save keeps ``['bulk', 'x']`` --
+    nothing reverts the change the receipt reported.
+
+    RED on a10a7f3082: the typed "!" dirtied the form, its keywords field
+    kept ``bulk`` through the failed re-read, and Save silently wrote
+    ``['bulk']`` back.
+    """
+    import threading
+
+    host, screen, db, notified = _real_host(tmp_path, items=3)
+    service = screen.app_instance.media_reading_scope_service
+    real_update = service.update_media_keywords
+    real_get = service.get_media_item
+    seen = {"written": False, "failed": 0}
+    release = threading.Event()
+
+    async def held(**kwargs):
+        release.wait(30)  # off the loop (isolate_in_worker)
+        result = await real_update(**kwargs)
+        seen["written"] = True
+        return result
+
+    async def get_once_failing(**kwargs):
+        if seen["written"] and not seen["failed"]:
+            seen["failed"] += 1
+            raise RuntimeError("database is locked")  # one transient failure
+        return await real_get(**kwargs)
+
+    monkeypatch.setattr(service, "update_media_keywords", held)
+    monkeypatch.setattr(service, "get_media_item", get_once_failing)
+    try:
+        async with host.run_test(size=SIZE) as pilot:
+            await _browse_real(screen, pilot)
+            first = await _open_reader_row_0(screen, pilot)
+            state = screen._media_state
+            await _open_form_if_closed(screen, pilot, "metadata")
+            title = screen.query_one("#library-media-edit-title", Input)
+            original = title.value
+            await _select_real_rows(screen, pilot, 2)
+            await _apply_keyword(host, screen, pilot, "x", remove=False)
+            await _wait_for_condition(
+                pilot, lambda: state.bulk_delete_in_flight, message="the write never started"
+            )
+            # The user's move during the write: click Title, type at its end.
+            await _terminal_click(host, pilot, title)
+            await pilot.press("end")
+            await pilot.press("exclamation_mark")
+            read_only_during = (
+                title.disabled,
+                screen.focused is title,
+                screen.query_one("#library-media-edit-cancel", Button).disabled,
+            )
+            release.set()
+            await _wait_for_condition(
+                pilot,
+                lambda: _receipt('Added "x" to 2 items.') in notified
+                and not state.bulk_delete_in_flight
+                and seen["failed"] == 1,
+                message=lambda: f"no failed re-read after the write: {notified!r}",
+            )
+            await _wait_for_condition(
+                pilot,
+                lambda: state.detail is None and bool(screen.query("#library-media-reader-retry")),
+                message="the failed re-read never showed Retry",
+            )
+            if state.select_mode:
+                await _press_done(host, screen, pilot)
+            retry = await _wait_for_selector(screen, pilot, "#library-media-reader-retry")
+            await _terminal_click(host, pilot, retry)
+            from collections.abc import Mapping
+
+            await _wait_for_condition(
+                pilot,
+                lambda: isinstance(state.detail, Mapping) and not state.reader_session.error,
+                message="Retry never re-read the item",
+            )
+            # The outcome: the form the user would Save now, and its Save.
+            await _open_form_if_closed(screen, pilot, "metadata")
+            await _save_open_form(host, screen, pilot, "metadata")
+            assert _keywords_of(db, first) == ["bulk", "x"]
+            assert db.get_media_by_id(_backing(first))["title"] == original
+            # ...and how: read-only (and not focusable) during the write, with
+            # Cancel still pressable.
+            assert read_only_during == (True, False, False), read_only_during
+    finally:
+        release.set()
+        db.close_connection()
+
+
+@pytest.mark.parametrize("reread", ["ok", "failed"])
+def test_the_analysis_carry_never_overwrites_a_keystroke_in_flight(reread):
+    """Final re-review 2 (N-1's TextArea leg): the analysis form is carried
+    only while its draft AND its mounted TextArea still hold the old saved
+    text, so a keystroke whose ``Changed`` has not reached the draft yet is
+    never overwritten -- after a good re-read or a failed one.
+
+    RED on 0a7ebb1bcb: the in-flight text was replaced ("Generated") or the
+    form was blanked ("").
+    """
+    import asyncio
+
+    from tldw_chatbook.UI.Library_Modules.library_media_controller import (
+        LibraryMediaController,
+    )
+
+    area = SimpleNamespace(text="Old!")  # typed; the draft has not caught up
+    baselines = iter([({}, "Old"), ({}, "Generated" if reread == "ok" else "")])
+    state = SimpleNamespace(
+        reader_session=SimpleNamespace(loaded_id="local:media:1"),
+        detail={"id": 1},
+        editing=False,
+        edit_draft=None,
+        editing_analysis=True,
+        analysis_draft="Old",
+    )
+    synced: list = []
+
+    async def reread_detail(_media_id):
+        if reread == "failed":
+            state.detail = None
+
+    fake = SimpleNamespace(
+        _media_state=state,
+        _library_media_editor_baseline=lambda: next(baselines),
+        _refresh_library_media_detail=reread_detail,
+        query=lambda selector: SimpleNamespace(
+            results=lambda _cls: iter(
+                [area] if selector == "#library-media-analysis-edit-text" else []
+            )
+        ),
+        _sync_library_media_viewer_or_recompose=lambda: synced.append(True),
+    )
+    asyncio.run(
+        LibraryMediaController._refresh_open_library_media_detail(fake, "local:media:1")
+    )
+
+    assert area.text == "Old!"
+    assert (state.editing_analysis, state.analysis_draft, synced) == (True, "Old", [])

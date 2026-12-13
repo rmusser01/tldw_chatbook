@@ -10018,10 +10018,25 @@ class LibraryMediaController:
         # binding; Escape and Tab/F6 only move focus. The completion lands
         # focus back on Keywords….
         self.set_focus(None)
+        if (
+            self._media_state.editing
+            and self._media_state.reader_session.loaded_id in media_ids
+        ):
+            # Final re-review 2 (ruling, option A): the Reader's open metadata
+            # form on a basket item is read-only while the write runs. Text
+            # typed into it then could keep a stale keywords field through a
+            # failed re-read, for its Save to write back over the change.
+            self._set_library_media_edit_fields_disabled(True)
         self._claim_library_media_mutation(
             self._run_library_media_bulk_keyword(media_ids, parts[0], remove=remove)
         )
         return True
+
+    def _set_library_media_edit_fields_disabled(self, disabled: bool) -> None:
+        """Make the mounted metadata form's four fields read-only, or not."""
+        for field in MEDIA_EDIT_FORM_FIELDS:
+            for widget in self.query(f"#library-media-edit-{field}").results(Input):
+                widget.disabled = disabled
 
     async def _run_library_media_bulk_keyword(
         self, media_ids: tuple[str, ...], keyword: str, *, remove: bool
@@ -10148,6 +10163,9 @@ class LibraryMediaController:
             ):
                 await self._refresh_open_library_media_detail(loaded_id)
         finally:
+            # The write is over (its re-read and carry included): the form is
+            # editable again.
+            self._set_library_media_edit_fields_disabled(False)
             # The completion refresh recomposes the canvas and would strand
             # focus on the pane grip; it lands back on Keywords… while the
             # basket still holds items (the bulk delete's Undo precedent) --

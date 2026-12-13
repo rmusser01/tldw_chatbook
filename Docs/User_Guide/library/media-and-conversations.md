@@ -273,9 +273,9 @@ overflow menu):
   While it runs nothing is focused, so a stray key cannot collapse a pane;
   focus returns to Keywords… when it finishes, unless you moved it
   meanwhile. If the Reader's item is one of them and its Edit metadata form
-  is open, fields you have not changed follow the new keywords, so saving
-  the form keeps them (bulk **Analyze** does the same for an open analysis
-  form). A notice names the result
+  is open, the form is read-only while the change runs and then shows the
+  new keywords, so saving it keeps them (bulk **Analyze** likewise updates
+  an open analysis form you have not changed). A notice names the result
   and counts only the items it changed — "Added "reading" to 3 items; 2
   already had it." (or "…; 2 did not have it." for Remove); an item that
   already had the keyword, or lacked it, is left untouched. Any item that

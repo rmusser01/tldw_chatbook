@@ -727,7 +727,11 @@ _BUDGETS: dict[str, int] = {
     # untouched form (NI-1), a field is untouched only while its mounted
     # widget is too (N-1), and the reveal thread's notice is guarded (NI-2)
     # (+57/-18): 12395 -> 12434 (measured).
-    "tldw_chatbook/UI/Library_Modules/library_media_controller.py": 12434,
+    # 2026-12-13, same task, final re-review 2 fix round 3 (same owner
+    # decision; coordinator ruling, option A): the Reader's open metadata
+    # form on a basket item is read-only while a Keywords… write runs
+    # (+18): 12434 -> 12452 (measured).
+    "tldw_chatbook/UI/Library_Modules/library_media_controller.py": 12452,
     # 2026-09-08, wave-8 task 2 (notes controller PR, notes series 2/N):
     # born governed. 185 moved methods carrying 3,934 source lines of body,
     # plus the module docstring, imports, the constructor's 93 keyword-only
