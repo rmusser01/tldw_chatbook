@@ -1613,7 +1613,7 @@ def test_a_rung_run_joins_no_existing_fleet_and_leaves_its_children_alone(
     not spawn into or read from that fleet -- while the fleet and its live
     child stay where they were for the turns that can see them.
 
-    Code review (2026-12-12, item 1): the live sub-agent view keeps showing
+    Code review (2026-12-13, item 1): the live sub-agent view keeps showing
     that fleet DURING the rung reply. The rung's run is the published one
     but has no fleet of its own, and ``fleet_snapshot`` answered from it
     alone, so the Inspector's fleet rows, their Cancel buttons, the cost

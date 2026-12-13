@@ -1528,7 +1528,7 @@ _BUDGETS: dict[str, int] = {
     # owner decision 2026-10-04 (expand limits), 2026-12-11: TASK-34100.5.3.1 +15
     # (full mode's light rung: its planner inputs, the rung's own workspace
     # note, its run config, no fleet), 10,503 -> 10,518, exact measurement.
-    # owner decision 2026-10-04 (expand limits), 2026-12-12: TASK-34100.5.3.1
+    # owner decision 2026-10-04 (expand limits), 2026-12-13: TASK-34100.5.3.1
     # code review item 1 +5 (the fleet view keeps the conversation's fleet
     # during a rung reply), 10,518 -> 10,523, exact measurement.
     # owner decision 2026-10-04 (expand limits), 2026-12-13: TASK-34100.5.3.1
