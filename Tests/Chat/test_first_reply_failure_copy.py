@@ -1330,3 +1330,22 @@ def test_only_a_field_shaped_error_param_is_kept(body, param) -> None:
     with sensitive_llm_request():
         quiet = attach_provider_reason(ChatBadRequestError(status_code=400), response)
     assert getattr(quiet, "provider_param", None) is None
+
+    # Code review (Minor 2): the bespoke handlers' path (chat_api_call's
+    # raise_for_http_error) keeps it too, and also nothing when sensitive.
+    from tldw_chatbook.Chat.Chat_Functions import raise_for_http_error
+
+    def bespoke() -> ChatBadRequestError:
+        try:
+            try:
+                raise requests.HTTPError(response=response)
+            except requests.HTTPError as http_error:
+                raise_for_http_error("openai", http_error, None)
+        except ChatBadRequestError as exc:
+            return exc
+        raise AssertionError("no ChatBadRequestError")
+
+    assert bespoke().provider_param == param
+    with sensitive_llm_request():
+        quiet_bespoke = bespoke()
+    assert getattr(quiet_bespoke, "provider_param", None) is None

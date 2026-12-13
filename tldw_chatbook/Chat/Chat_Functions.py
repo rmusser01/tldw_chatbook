@@ -1124,9 +1124,14 @@ def raise_for_http_error(
         )
         # TASK-34100.28 review r2 (V2-1): the field a 400 blames, which its
         # message may not name, survives Console's content-free projection.
+        # Nothing is kept for a sensitive request (code review, Minor 2).
         from tldw_chatbook.Chat.provider_error_reason import param_from_error_body
 
-        bad_request.provider_param = param_from_error_body(raw_error_text)
+        bad_request.provider_param = (
+            None
+            if is_sensitive_llm_request()
+            else param_from_error_body(raw_error_text)
+        )
         raise bad_request
     elif 500 <= status_code < 600:
         raise ChatProviderError(
