@@ -809,7 +809,7 @@ PROPOSE_NEW_SKILL_TOOL_SCHEMA = ToolSchema(
             },
             "argument_hint": {
                 "type": "string",
-                "maxLength": 500,
+                "maxLength": 100,
                 "description": (
                     "Optional short hint describing expected slash-command arguments."
                 ),

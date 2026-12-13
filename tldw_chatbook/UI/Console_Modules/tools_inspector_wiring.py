@@ -710,6 +710,7 @@ def _resolve_runtime_flags(
     skills_svc: Any | None,
     library_allowed: bool,
     direct_lib: bool,
+    ephemeral: bool | None = None,
     chat_ctrl: Any | None = None,
     bridge: Any | None = None,
     worktree_surface_ok: bool = False,
@@ -728,6 +729,7 @@ def _resolve_runtime_flags(
         MERGE_AGENT_WORKTREE_TOOL_NAME,
         NEW_CHAT_TOOL_NAME,
         PREPARE_MANAGED_SKILL_PROMOTION_TOOL_NAME,
+        PROPOSE_NEW_SKILL_TOOL_NAME,
         READ_AGENT_MESSAGES_TOOL_NAME,
         REPORT_TO_SUPERVISOR_TOOL_NAME,
         RUN_LOG_SLICE_TOOL_NAME,
@@ -742,6 +744,7 @@ def _resolve_runtime_flags(
     )
     from ...Agents import agent_service as agent_service_module
     from ...Chat import console_agent_bridge
+    from ...Chat.console_agent_preparation import resolve_local_skills_service
     from ...Skills_Interop.skill_script_runner import sandbox_supported
 
     budget = console_agent_bridge.console_run_budget()
@@ -788,7 +791,11 @@ def _resolve_runtime_flags(
     worktree_ok = bool(fleet_active and worktree_surface_ok)
 
     skills_present = skills_svc is not None
-    ephemeral = bool(getattr(session_copy, "ephemeral", False))
+    is_ephemeral = (
+        bool(getattr(session_copy, "ephemeral", False))
+        if ephemeral is None
+        else bool(ephemeral)
+    )
     try:
         script_sandbox_ok = bool(sandbox_supported())
     except Exception:  # noqa: BLE001
@@ -802,10 +809,14 @@ def _resolve_runtime_flags(
 
     managed_skill_promo_ok = bool(
         skills_present
-        and not ephemeral
+        and not is_ephemeral
         and library_allowed
         and direct_lib
         and library_factory_ok
+    )
+    propose_new_skill_ok = bool(
+        resolve_local_skills_service(skills_svc) is not None
+        and not is_ephemeral
     )
 
     return {
@@ -822,6 +833,7 @@ def _resolve_runtime_flags(
         SKILL_FILE_TOOL_NAME: skills_present,
         INSTALL_SKILL_TOOL_NAME: bool(skills_present and skill_install_surface_ok),
         PREPARE_MANAGED_SKILL_PROMOTION_TOOL_NAME: managed_skill_promo_ok,
+        PROPOSE_NEW_SKILL_TOOL_NAME: propose_new_skill_ok,
         RUN_SKILL_SCRIPT_TOOL_NAME: bool(
             skills_present and script_sandbox_ok and skill_script_surface_ok
         ),
@@ -912,6 +924,7 @@ def _resolve_service_inputs(
         skills_svc=skills_svc,
         library_allowed=library_allowed,
         direct_lib=direct_lib,
+        ephemeral=effective_ephemeral,
         chat_ctrl=chat_ctrl,
         bridge=bridge,
         worktree_surface_ok=worktree_surface_ok,

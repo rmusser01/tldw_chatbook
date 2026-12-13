@@ -202,6 +202,7 @@ def _run_bridge_turn(
     run_budget: RunBudget | None = None,
     with_script_confirm: bool = False,
     persona_policy_rules: tuple[dict[str, Any], ...] | None = None,
+    session_disabled_tools: frozenset[str] = frozenset(),
 ) -> tuple[
     Any,
     _ScriptedGateway,
@@ -214,6 +215,20 @@ def _run_bridge_turn(
     session = store.ensure_session()
     if workspace_ephemeral:
         session.ephemeral = True
+    if session_disabled_tools:
+        from tldw_chatbook.Chat.console_tool_overrides import (
+            ConsoleSessionToolOverrides,
+            ToolOverrideReadStatus,
+        )
+
+        store.set_tool_overrides(
+            session.id,
+            ConsoleSessionToolOverrides(
+                disabled_tools=session_disabled_tools,
+                revision=1,
+                read_status=ToolOverrideReadStatus.VALID,
+            ),
+        )
     store.append_message(session.id, role=ConsoleMessageRole.USER, content="Make a skill.")
     assistant = store.append_message(
         session.id, role=ConsoleMessageRole.ASSISTANT, content=""
@@ -262,6 +277,7 @@ def _run_bridge_turn(
             scratch_root=scratch_root,
             scratch_lease=lambda: contextlib.nullcontext(scratch_root),
             persona_policy_rules=persona_policy_rules,
+            session_disabled_tools=session_disabled_tools,
         )
     finally:
         db.close()
@@ -1046,3 +1062,146 @@ async def test_console_command_palette_triggers_library_skill_handoff() -> None:
         "destination": "skills",
         "skill_name": "palette-handoff-skill",
     }
+
+
+@pytest.mark.asyncio
+async def test_console_command_palette_falls_back_to_controller_handoff_when_detached_or_remounted() -> None:
+    from tldw_chatbook.UI.console_command_provider import ConsoleCommandProvider
+
+    screen = ChatScreen.__new__(ChatScreen)
+    posted: list[Any] = []
+    screen.post_message = posted.append
+    screen._last_created_skill_handoff = None
+    fake_controller = SimpleNamespace(
+        last_created_skill_handoff={
+            "destination": "skills",
+            "skill_name": "detached-handoff-skill",
+        }
+    )
+    screen._console_runtime_ref = SimpleNamespace(chat_controller=fake_controller)
+
+    provider = ConsoleCommandProvider(screen=screen, match_style=None)
+    discovered = [hit async for hit in provider.discover()]
+    handoff_hits = [
+        hit
+        for hit in discovered
+        if "Console: Review last proposed skill in Library" in str(hit.text)
+    ]
+    assert len(handoff_hits) == 1
+    assert "detached-handoff-skill" in str(handoff_hits[0].help)
+
+    handoff_hits[0].command()
+    assert len(posted) == 1
+    nav = posted[0]
+    assert isinstance(nav, NavigateToScreen)
+    assert nav.screen_name == TAB_LIBRARY
+    assert nav.screen_context == {
+        "destination": "skills",
+        "skill_name": "detached-handoff-skill",
+    }
+
+
+@pytest.mark.unit
+def test_session_disabled_propose_new_skill_does_not_bind_gate_or_prompt(
+    tmp_path: Path,
+) -> None:
+    store_root = tmp_path / "skills_store"
+    _trust, _local, scope_service = _build_local_skills_stack(store_root)
+    scripts = [
+        [
+            _native_call(
+                PROPOSE_NEW_SKILL_TOOL_NAME,
+                _proposal_args("session-disabled-skill", with_script=False),
+                "call-session-disabled",
+            )
+        ],
+        ["Acknowledged session override refusal."],
+    ]
+
+    outcome, gateway, gate, approval_batches, created_handoffs = _run_bridge_turn(
+        tmp_path,
+        skills_service=scope_service,
+        scripts=scripts,
+        decide=lambda pending: {row.call_id: "approve_once" for row in pending},
+        session_disabled_tools=frozenset({"runtime:propose_new_skill"}),
+    )
+
+    assert outcome.status == RUN_DONE
+    assert PROPOSE_NEW_SKILL_TOOL_NAME not in _advertised_tool_names(
+        gateway.tools_seen[0]
+    )
+    assert approval_batches == []
+    assert created_handoffs == []
+    assert gate.available is False
+    assert not (store_root / "skills" / "session-disabled-skill").exists()
+    tool_steps = [
+        s
+        for s in outcome.steps
+        if s.kind == STEP_TOOL_RESULT and s.tool_name == PROPOSE_NEW_SKILL_TOOL_NAME
+    ]
+    assert tool_steps
+    assert tool_steps[0].tool_outcome == "blocked"
+
+
+@pytest.mark.unit
+def test_preview_builders_thread_propose_new_skill_consistently_with_local_non_ephemeral(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import inspect
+
+    from Tests.Chat.test_console_agent_project_instructions import _candidate
+
+    monkeypatch.setenv("TLDW_AGENTS_RUN_LOG_ENABLED", "false")
+
+    for method in (
+        ConsoleAgentBridge.build_project_instruction_preview_request,
+        ConsoleAgentBridge.build_personal_context_preview_snapshot,
+    ):
+        assert "propose_new_skill_enabled" in inspect.signature(method).parameters
+
+    store_root = tmp_path / "skills_store"
+    _trust, _local, scope_service = _build_local_skills_stack(store_root)
+    db = AgentRunsDB(tmp_path / "runs.db", client_id="t")
+    store = ConsoleChatStore()
+    persistent_session = store.ensure_session()
+    ephemeral_session = store.create_session(ephemeral=True)
+    gateway = _ScriptedGateway([])
+    bridge = ConsoleAgentBridge(
+        agent_runs_db=db,
+        store=store,
+        provider_gateway=gateway,
+        skills_service=scope_service,
+        light_tool_surface=lambda *_a, **_kw: False,
+    )
+    candidate = _candidate(tmp_path)
+    try:
+        persistent_preview = bridge.build_project_instruction_preview_request(
+            candidate=candidate,
+            session_id=persistent_session.id,
+            resolution=_native_resolution(),
+            fallback_model="gpt-4o",
+            session_system_prompt="",
+            agent_messages=[{"role": "user", "content": "hi"}],
+        )
+        assert persistent_preview is not None
+        persistent_payload, _ = persistent_preview
+        assert PROPOSE_NEW_SKILL_TOOL_NAME in _advertised_tool_names(
+            persistent_payload.get("tools")
+        )
+
+        ephemeral_preview = bridge.build_project_instruction_preview_request(
+            candidate=candidate,
+            session_id=ephemeral_session.id,
+            resolution=_native_resolution(),
+            fallback_model="gpt-4o",
+            session_system_prompt="",
+            agent_messages=[{"role": "user", "content": "hi"}],
+        )
+        assert ephemeral_preview is not None
+        ephemeral_payload, _ = ephemeral_preview
+        assert PROPOSE_NEW_SKILL_TOOL_NAME not in _advertised_tool_names(
+            ephemeral_payload.get("tools")
+        )
+    finally:
+        db.close()

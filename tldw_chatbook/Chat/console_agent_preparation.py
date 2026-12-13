@@ -764,8 +764,12 @@ def _prepare_native_reply(
         request_worktree_merge_confirm = managed_skill_promotion_gate = None
         script_tool_enabled = False
     registry = first_request_plan.registry
-    if local_skills_for_proposal is not None and not registry.allows_runtime_tool_disclosure(
-        native_host.PROPOSE_NEW_SKILL_TOOL_NAME
+    if local_skills_for_proposal is not None and (
+        not registry.allows_runtime_tool_disclosure(
+            native_host.PROPOSE_NEW_SKILL_TOOL_NAME
+        )
+        or native_host.PROPOSE_NEW_SKILL_TOOL_NAME
+        in first_request_plan.config.disabled_runtime_tools
     ):
         local_skills_for_proposal = None
     config = first_request_plan.config

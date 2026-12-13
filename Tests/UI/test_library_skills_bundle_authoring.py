@@ -833,3 +833,138 @@ async def test_concurrent_supporting_file_sync_serializes_without_duplicate_ids_
         await pilot.pause()
         assert screen._skills_state.file_editor_suppress is False
         assert screen._skills_state.dirty is False
+
+
+@pytest.mark.asyncio
+async def test_ctrl_s_target_and_footer_chip_gate_on_edit_mode_and_mutation_in_flight_blocks_tab_switch(
+    tmp_path: Path,
+) -> None:
+    trust_service = _real_trust_service(tmp_path)
+    trust_service.bootstrap_trust()
+    app, local_service, _scope = _build_skills_app(
+        tmp_path, trust_service=trust_service, allow_untrusted=False
+    )
+    await local_service.create_skill(
+        name="tab-guard-skill",
+        content="---\nname: tab-guard-skill\ndescription: Guard test\n---\nBody.",
+        trust_approved=False,
+    )
+    host = LibraryHarness(app)
+    app.notify = host.notify
+
+    async with host.run_test(size=LIBRARY_TEST_SIZE) as pilot:
+        from tldw_chatbook.Widgets.AppFooterStatus import AppFooterStatus
+
+        screen = _active_library_screen(host)
+        await _wait_for_library_shell(screen, pilot)
+        await _open_skill_in_edit_mode(screen, pilot, "tab-guard-skill")
+
+        desc_input = screen.query_one("#library-skill-description", Input)
+        desc_input.focus()
+        desc_input.value = "Edited description"
+        await pilot.pause()
+
+        footer = screen.query_one(AppFooterStatus)
+        assert screen._skills_state.dirty is True
+        assert screen._skills_state.reader_mode == "edit"
+        assert screen._library_editor_save_target() == "skill"
+        assert screen._library_ctrl_s_chip("skill") == (("ctrl+s", "save skill"),)
+        assert "ctrl+s" in footer.shortcut_text
+
+        # While mutation_in_flight is True, switching reader mode is ignored.
+        screen._skills_state.mutation_in_flight = True
+        try:
+            screen.query_one("#library-skill-mode-trust", Button).press()
+            await pilot.pause()
+            assert screen._skills_state.reader_mode == "edit"
+        finally:
+            screen._skills_state.mutation_in_flight = False
+
+        # Switching a dirty untrusted skill from Edit to Trust hides Ctrl+S target/chip.
+        open_trust_btn = screen.query_one("#library-skill-open-trust", Button)
+        assert open_trust_btn.display is True
+        open_trust_btn.press()
+        await _wait_for_selector(screen, pilot, "#library-skill-trust-region")
+        await pilot.pause()
+
+        assert screen._skills_state.reader_mode == "trust"
+        assert screen._library_editor_save_target() is None
+        assert screen._library_ctrl_s_chip("skill") == ()
+        assert not any(
+            key == "ctrl+s"
+            for key, _ in screen._library_footer_shortcuts_for_current_state()
+        )
+        assert "ctrl+s" not in footer.shortcut_text
+
+        # Switching back to Edit restores Ctrl+S target and footer chip.
+        edit_tab_btn = screen.query_one("#library-skill-mode-edit", Button)
+        edit_tab_btn.focus()
+        edit_tab_btn.press()
+        await _wait_for_selector(screen, pilot, "#library-skill-body")
+        await pilot.pause()
+
+        assert screen._skills_state.reader_mode == "edit"
+        assert screen._library_editor_save_target() == "skill"
+        assert screen._library_ctrl_s_chip("skill") == (("ctrl+s", "save skill"),)
+        assert any(
+            key == "ctrl+s"
+            for key, _ in screen._library_footer_shortcuts_for_current_state()
+        )
+        assert "ctrl+s" in footer.shortcut_text
+
+
+@pytest.mark.asyncio
+async def test_skill_name_deep_link_missing_shows_retry_and_recovers(
+    tmp_path: Path,
+) -> None:
+    app, local_service, _scope = _build_skills_app(tmp_path)
+    await local_service.create_skill(
+        name="existing-skill",
+        content="---\nname: existing-skill\ndescription: Existing\n---\nBody.",
+    )
+    host = LibraryHarness(app)
+    app.notify = host.notify
+
+    async with host.run_test(size=LIBRARY_TEST_SIZE) as pilot:
+        screen = _active_library_screen(host)
+        await _wait_for_library_shell(screen, pilot)
+
+        # Deep-linking to a missing skill surfaces the scoped retry error state.
+        screen.apply_navigation_context(
+            {"destination": "skills", "skill_name": "missing-skill"}
+        )
+        retry_btn = await _wait_for_selector(screen, pilot, "#library-skill-detail-retry")
+        assert screen._skills_state.selected_skill_name == "missing-skill"
+        assert screen._skills_state.detail_retryable is True
+        assert bool(screen._skills_state.detail_error)
+
+        # Creating the skill and pressing Retry recovers into the loaded editor.
+        await local_service.create_skill(
+            name="missing-skill",
+            content="---\nname: missing-skill\ndescription: Recovered\n---\nRecovered body.",
+        )
+        retry_btn.press()
+        await _wait_for_condition(
+            pilot,
+            lambda: (
+                screen._skills_state.selected_skill_name == "missing-skill"
+                and screen._skills_state.editor_state is not None
+                and screen._skills_state.editor_state.name == "missing-skill"
+                and not screen._skills_state.detail_retryable
+                and screen._skills_state.editor_armed
+            ),
+            message="Retry did not recover missing deep-linked skill",
+        )
+
+        # Dirty-editor deep-link veto keeps the edited skill open.
+        screen.query_one("#library-skill-description", Input).value = "Unsaved edit"
+        await pilot.pause()
+        assert screen._skills_state.dirty is True
+
+        screen.apply_navigation_context(
+            {"destination": "skills", "skill_name": "existing-skill"}
+        )
+        await pilot.pause()
+        await pilot.pause()
+        assert screen._skills_state.selected_skill_name == "missing-skill"
+        assert screen._skills_state.editor_state.name == "missing-skill"

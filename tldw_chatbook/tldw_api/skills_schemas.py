@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from datetime import datetime
 from typing import Any, Literal
 
@@ -54,6 +54,54 @@ def validate_supporting_file_path(path: str) -> str:
     return path
 
 
+def has_supporting_file_prefix_collision(path_a: str, path_b: str) -> bool:
+    """Return ``True`` when one POSIX path is a case-folded ancestor directory of the other.
+
+    Args:
+        path_a: First relative POSIX supporting-file path.
+        path_b: Second relative POSIX supporting-file path.
+
+    Returns:
+        ``True`` if one path's lowercased segments are a strict prefix of the
+        other's lowercased segments (e.g. ``"scripts"`` vs ``"scripts/tool.py"``
+        or ``"Scripts"`` vs ``"scripts/tool.py"``). Exact matches return ``False``.
+    """
+    parts_a = path_a.lower().split("/")
+    parts_b = path_b.lower().split("/")
+    if len(parts_a) == len(parts_b):
+        return False
+    shorter, longer = (
+        (parts_a, parts_b) if len(parts_a) < len(parts_b) else (parts_b, parts_a)
+    )
+    return longer[: len(shorter)] == shorter
+
+
+def validate_supporting_file_path_set(paths: Iterable[str]) -> None:
+    """Reject any case-folded file/directory prefix collision across ``paths``.
+
+    Args:
+        paths: Relative POSIX supporting-file paths expected to coexist.
+
+    Raises:
+        ValueError: If any path is a case-folded path-segment ancestor of
+            another path in ``paths``.
+    """
+    path_list = list(paths)
+    lower_to_orig: dict[str, str] = {}
+    for path in path_list:
+        lower_to_orig.setdefault(path.lower(), path)
+    for path in path_list:
+        parts = path.lower().split("/")
+        for depth in range(1, len(parts)):
+            ancestor = "/".join(parts[:depth])
+            colliding = lower_to_orig.get(ancestor)
+            if colliding is not None:
+                raise ValueError(
+                    f"Supporting file paths have file/directory prefix collision: "
+                    f"{colliding!r} vs {path!r}"
+                )
+
+
 def _normalize_skill_name(value: str) -> str:
     normalized = value.strip().lower()
     if not SKILL_NAME_PATTERN.match(normalized) or "--" in normalized:
@@ -74,6 +122,7 @@ def _validate_supporting_files(
     non_null_count = 0
     total_bytes = 0
     seen_lower: dict[str, str] = {}
+    non_null_paths: list[str] = []
     for filename, content in value.items():
         validate_supporting_file_path(filename)  # replaces pattern + skill.md checks
         lower_key = filename.lower()
@@ -89,6 +138,7 @@ def _validate_supporting_files(
             raise ValueError(f"Supporting file {filename} cannot be null")
         if "\x00" in content:
             raise ValueError(f"Supporting file {filename} cannot contain NUL bytes")
+        non_null_paths.append(filename)
         non_null_count += 1
         if non_null_count > MAX_SUPPORTING_FILES_COUNT:
             raise ValueError(
@@ -98,6 +148,7 @@ def _validate_supporting_files(
         if file_bytes > MAX_SUPPORTING_FILE_BYTES:
             raise ValueError(f"Supporting file {filename} exceeds file size limit")
         total_bytes += file_bytes
+    validate_supporting_file_path_set(non_null_paths)
     if total_bytes > MAX_SUPPORTING_FILES_TOTAL_BYTES:
         raise ValueError("Total supporting files size exceeds bundle limit")
     return value

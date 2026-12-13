@@ -890,3 +890,106 @@ def test_compose_skill_markdown_matches_render_skill_markdown():
         body="B",
     )
 
+
+def test_stage_add_rejects_prefix_collisions_and_delta_emits_deletes_before_adds():
+    import pytest
+
+    from tldw_chatbook.Library.library_skills_state import (
+        build_supporting_file_draft,
+        stage_add_supporting_file,
+        stage_remove_supporting_file,
+        supporting_file_delta,
+    )
+
+    state = build_skill_editor_state(
+        {
+            "name": "demo",
+            "content": "body",
+            "supporting_files": {
+                "scripts/tool.py": "print(1)\n",
+                "notes": "flat-file\n",
+            },
+            "bundle_files": [
+                {"path": "scripts/tool.py", "size": 9, "is_text": True},
+                {"path": "notes", "size": 10, "is_text": True},
+                {"path": "assets/logo.png", "size": 16, "is_text": False},
+            ],
+        }
+    )
+    draft = build_supporting_file_draft(state)
+
+    # Prefix collisions against active text files (exact & case-folded, both directions)
+    with pytest.raises(ValueError, match="prefix collision"):
+        stage_add_supporting_file(draft, "scripts", "clash")
+    with pytest.raises(ValueError, match="prefix collision"):
+        stage_add_supporting_file(draft, "Scripts", "clash")
+    with pytest.raises(ValueError, match="prefix collision"):
+        stage_add_supporting_file(draft, "notes/sub.md", "clash")
+    with pytest.raises(ValueError, match="prefix collision"):
+        stage_add_supporting_file(draft, "NOTES/sub.md", "clash")
+
+    # Prefix collisions against binary files (both directions)
+    with pytest.raises(ValueError, match="prefix collision"):
+        stage_add_supporting_file(draft, "assets", "clash")
+    with pytest.raises(ValueError, match="prefix collision"):
+        stage_add_supporting_file(draft, "ASSETS", "clash")
+    with pytest.raises(ValueError, match="prefix collision"):
+        stage_add_supporting_file(draft, "assets/logo.png/extra.txt", "clash")
+
+    # Deleting scripts/tool.py allows adding "scripts", and delta emits deletes FIRST
+    draft = stage_remove_supporting_file(draft, "scripts/tool.py")
+    draft = stage_add_supporting_file(draft, "scripts", "now-a-file\n")
+    draft = stage_add_supporting_file(draft, "a-first.md", "alpha\n")
+
+    delta = supporting_file_delta(draft)
+    assert delta == {
+        "scripts/tool.py": None,
+        "a-first.md": "alpha\n",
+        "scripts": "now-a-file\n",
+    }
+    keys = list(delta.keys())
+    assert keys[0] == "scripts/tool.py"
+    assert delta[keys[0]] is None
+    assert all(delta[k] is not None for k in keys[1:])
+
+
+def test_library_skills_state_limits_match_schemas_and_import_is_lazy():
+    import os
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    from tldw_chatbook.Library import library_skills_state as state_mod
+    from tldw_chatbook.tldw_api import skills_schemas
+
+    assert state_mod.MAX_SUPPORTING_FILE_BYTES == skills_schemas.MAX_SUPPORTING_FILE_BYTES
+    assert state_mod.MAX_SUPPORTING_FILES_COUNT == skills_schemas.MAX_SUPPORTING_FILES_COUNT
+    assert (
+        state_mod.MAX_SUPPORTING_FILES_TOTAL_BYTES
+        == skills_schemas.MAX_SUPPORTING_FILES_TOTAL_BYTES
+    )
+
+    repo_root = str(Path(state_mod.__file__).resolve().parents[2])
+    env = dict(os.environ)
+    env["PYTHONPATH"] = (
+        f"{repo_root}{os.pathsep}{env['PYTHONPATH']}"
+        if env.get("PYTHONPATH")
+        else repo_root
+    )
+    probe = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            (
+                "import sys, tldw_chatbook.Library.library_skills_state; "
+                "assert 'tldw_chatbook.tldw_api.skills_schemas' not in sys.modules, "
+                "'library_skills_state eagerly imported tldw_api.skills_schemas'"
+            ),
+        ],
+        capture_output=True,
+        text=True,
+        env=env,
+        check=False,
+    )
+    assert probe.returncode == 0, probe.stderr or probe.stdout
+

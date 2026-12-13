@@ -1191,3 +1191,61 @@ def test_narrow_catalog_and_skills_by_disabled_tools_forwards_preview_canvas():
     assert builtins == ("calculator",)
     assert locals_out == ()
     assert skills == frozenset()
+
+
+def test_session_disabled_propose_new_skill_omitted_from_first_request_plan():
+    from tldw_chatbook.Agents.agent_models import PROPOSE_NEW_SKILL_TOOL_NAME
+
+    base_registry = ToolCatalogRegistry()
+    resolution = provider_resolution(provider="openai", model="gpt-4o")
+    common = dict(
+        shared_registry=base_registry,
+        shared_allowed_tools=("calculator",),
+        context={"backend": "local", "available_skills": []},
+        skills_present=True,
+        mcp_provider=None,
+        builtin_gate=None,
+        local_provider=None,
+        library_provider=None,
+        library_authority=None,
+        workspace_id=None,
+        ephemeral=False,
+        diff_sink=None,
+        scratch_root=None,
+        scratch_lease=None,
+        resolution=resolution,
+        fallback_model="gpt-4o",
+        session_system_prompt="",
+        native_tools=True,
+        turn_skill_bindings=(),
+        turn_bundle_block="",
+        install_skill_enabled=False,
+        propose_new_skill_enabled=True,
+        run_skill_script_enabled=False,
+        fork_chat_enabled=False,
+        new_chat_enabled=False,
+        worktree_merge_enabled=False,
+        agent_messages=[{"role": "user", "content": "hi"}],
+        agent_definitions=(),
+        fleet_max_live=1,
+        run_budget=RunBudget(),
+        light_surface=False,
+    )
+
+    enabled_plan = build_console_first_request_plan(
+        **common,
+        session_disabled_tools=frozenset(),
+    )
+    assert PROPOSE_NEW_SKILL_TOOL_NAME in {
+        s.name for s in enabled_plan.schemas.runtime_schemas
+    }
+    assert PROPOSE_NEW_SKILL_TOOL_NAME not in enabled_plan.config.disabled_runtime_tools
+
+    disabled_plan = build_console_first_request_plan(
+        **common,
+        session_disabled_tools=frozenset({"runtime:propose_new_skill"}),
+    )
+    assert PROPOSE_NEW_SKILL_TOOL_NAME not in {
+        s.name for s in disabled_plan.schemas.runtime_schemas
+    }
+    assert PROPOSE_NEW_SKILL_TOOL_NAME in disabled_plan.config.disabled_runtime_tools

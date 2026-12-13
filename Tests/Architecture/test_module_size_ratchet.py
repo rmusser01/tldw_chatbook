@@ -89,7 +89,8 @@ _BUDGETS: dict[str, int] = {
     # recovery Retry that fails before provider entry keeps its card.
     # 2026-12-10, ADR-376 (exact measurement, rebased onto origin/dev): 1197 -> 1238 (+41) --
     # foreground NewSkillProposalGate wiring, review-hook composition, and handoff callback.
-    "tldw_chatbook/Chat/console_agent_reply.py": 1238,
+    # 2026-12-13, ADR-376 review fix (#1): 1238 -> 1239 (+1) -- pass kill_switch to new-skill review hook.
+    "tldw_chatbook/Chat/console_agent_reply.py": 1239,
     # 2026-12-03, TASK-43744 review (owner rule: raise by the change's own
     # lines; dev 6b4da075a2 measures exactly its row): the generation and
     # context writes run through run_owned_db_call, 788 + 4 = 792.
@@ -537,7 +538,8 @@ _BUDGETS: dict[str, int] = {
     # Grew on #4079 (a merge on the light tier, which skips this file).
     # 2026-12-10, ADR-376 (exact measurement, rebased onto origin/dev): 29247 -> 29292 (+45) --
     # controller on_new_skill_created handoff marshaling and review-hook re-export.
-    "tldw_chatbook/Chat/console_chat_controller.py": 29292,
+    # 2026-12-13, ADR-376 review fix (#1): 29292 -> 29297 (+5) -- forward kill_switch/refusal/logger.
+    "tldw_chatbook/Chat/console_chat_controller.py": 29297,
     # ADR-220: existing interrupt and compaction owners gain explicit coordination.
     # TASK-41637, 2026-11-18: +9, a round armed with no running app and no
     # answerable view fails closed instead of waiting forever (dev's row +
@@ -554,7 +556,8 @@ _BUDGETS: dict[str, int] = {
     # exact measurement.
     # 2026-12-10, ADR-376 (exact measurement, rebased onto origin/dev): 6623 -> 6681 (+58) --
     # batch-capped build_new_skill_proposal_review_hook (1 proposal per turn, approve_once/deny only).
-    "tldw_chatbook/Chat/console_interrupt_rounds.py": 6681,
+    # 2026-12-13, ADR-376 review fix (#1): 6681 -> 6709 (+28) -- fail-closed kill_switch enforcement.
+    "tldw_chatbook/Chat/console_interrupt_rounds.py": 6709,
     # PR3295, 2026-10-31: explicit user size waiver; measured integrated owner.
     # 2026-10-31 PR3295 R1: user-waived cap; exact remembered-prompt-delta measurement.
     "tldw_chatbook/Chat/console_context_compaction.py": 4217,
@@ -1560,7 +1563,8 @@ _BUDGETS: dict[str, int] = {
     # finished children), 10,523 -> 10,530, exact measurement.
     # 2026-12-13, ADR-376 (exact measurement, rebased onto origin/dev): 10530 -> 10552 (+22) --
     # NewSkillProposalGate binding, persona policy evaluation, and handoff callback wiring.
-    "tldw_chatbook/Chat/console_agent_bridge.py": 10552,
+    # 2026-12-13, ADR-376 review fix (#2): 10552 -> 10586 (+34) -- thread propose_new_skill_enabled into Next Send previews.
+    "tldw_chatbook/Chat/console_agent_bridge.py": 10586,
     # 2026-12-05, TASK-43260 (owner rule 2026-10-04: raise by the change's own
     # lines; dev 1337f4e2fb measures exactly its row): +4, exact measurement.
     # The service finds git with Utils.path_programs, never in the current
@@ -2142,7 +2146,8 @@ _BUDGETS: dict[str, int] = {
     # Grew on #4079 (a merge on the light tier, which skips this file).
     # 2026-12-13, ADR-376 (exact measurement, rebased onto origin/dev): 4210 -> 4232 (+22) --
     # LoopDeps.propose_new_skill dispatch handler and fail-closed review_hook_failed boundary.
-    "tldw_chatbook/Agents/agent_runtime.py": 4232,
+    # 2026-12-13, ADR-376 review fix (#6): 4232 -> 4318 (+86) -- redacted metadata-only non-model projection for propose_new_skill.
+    "tldw_chatbook/Agents/agent_runtime.py": 4318,
     # 2026-11-20, TASK-42014 (owner rule: raise by the change's own lines):
     # 6108 -> 6110 (+2) -- the credential buttons carry the class their
     # press handler selects, so a press a recompose forwards still runs it.

@@ -11,12 +11,14 @@ like ``LocalSkillsService.get_skill``'s response (a ``SkillResponse`` dump --
 adds ``content``, ``supporting_files``, ``bundle_files``, ``version`` -- plus
 the same trust fields).
 
-No Textual/DB/IO imports. The only non-stdlib imports are the pure
-frontmatter/path helpers from ``tldw_api.skills_schemas``, the static
+No Textual/DB/IO imports. The only eager non-stdlib imports are the static
 ``LocalSkillsService._parse_front_matter`` frontmatter-splitting grammar (a
 pure string function, reused rather than re-implemented so this module can
-never drift from the service's actual parsing behavior), and the
+never drift from the service's actual parsing behavior) and the
 ``SkillTrustBlockedError`` exception type used to classify save outcomes.
+Frontmatter/path helpers from ``tldw_api.skills_schemas`` are imported lazily
+inside the functions that need them so importing this module stays off the
+pydantic schema import path.
 """
 
 from __future__ import annotations
@@ -30,14 +32,13 @@ from typing import Any, Literal, Mapping, Sequence, cast
 
 from ..Skills_Interop.local_skills_service import LocalSkillsService
 from ..Skills_Interop.skill_trust_models import SkillTrustBlockedError
-from ..tldw_api.skills_schemas import (
-    MAX_SUPPORTING_FILE_BYTES,
-    MAX_SUPPORTING_FILES_COUNT,
-    MAX_SUPPORTING_FILES_TOTAL_BYTES,
-    render_skill_markdown,
-    validate_supporting_file_path,
-)
 from .library_pager_state import LibraryPagerDisplay
+
+# Kept in lockstep with ``tldw_api.skills_schemas`` (verified by unit test) so
+# importing this module does not eagerly pull in pydantic/tldw_api schemas.
+MAX_SUPPORTING_FILES_COUNT = 500
+MAX_SUPPORTING_FILE_BYTES = 5 * 1024 * 1024
+MAX_SUPPORTING_FILES_TOTAL_BYTES = 25 * 1024 * 1024
 
 # Task 2 spec (skills-200): names a fresh local skill would shadow if it were
 # invoked by name -- the built-in agent tools (``spawn_subagent``,
@@ -1271,6 +1272,11 @@ def stage_add_supporting_file(
     content: str,
 ) -> SkillSupportingFileDraft:
     """Validate and stage adding a new (or restoring a deleted) text supporting file."""
+    from ..tldw_api.skills_schemas import (
+        has_supporting_file_prefix_collision,
+        validate_supporting_file_path,
+    )
+
     if not isinstance(raw_path, str):
         raise ValueError(f"Invalid supporting file path: {raw_path!r}")
     path = validate_supporting_file_path(raw_path.strip())
@@ -1282,10 +1288,20 @@ def stage_add_supporting_file(
             raise ValueError(
                 f"Supporting file path collides with existing file: {active_path!r} vs {path!r}"
             )
+        if has_supporting_file_prefix_collision(active_path, path):
+            raise ValueError(
+                f"Supporting file path has file/directory prefix collision with existing file: "
+                f"{active_path!r} vs {path!r}"
+            )
     for binary_file in draft.binary_files:
         if binary_file.name.lower() == lower_path:
             raise ValueError(
                 f"Supporting file path collides with binary file: {binary_file.name!r} vs {path!r}"
+            )
+        if has_supporting_file_prefix_collision(binary_file.name, path):
+            raise ValueError(
+                f"Supporting file path has file/directory prefix collision with binary file: "
+                f"{binary_file.name!r} vs {path!r}"
             )
     for deleted_path in draft.deleted_paths:
         if deleted_path != path and deleted_path.lower() == lower_path:
@@ -1408,12 +1424,12 @@ def supporting_file_delta(
 ) -> dict[str, str | None]:
     """Return the minimal supporting-file delta against ``draft.baseline``."""
     delta: dict[str, str | None] = {}
+    for path in sorted(draft.deleted_paths):
+        delta[path] = None
     for path in sorted(draft.staged_contents):
         content = draft.staged_contents[path]
         if path not in draft.baseline or draft.baseline[path] != content:
             delta[path] = content
-    for path in sorted(draft.deleted_paths):
-        delta[path] = None
     return delta
 
 
@@ -1441,6 +1457,8 @@ def compose_skill_markdown(editor_state: SkillEditorState, *, body: str) -> str:
     Returns:
         A full SKILL.md string: ``---\\n<yaml frontmatter>\\n---\\n<body>``.
     """
+    from ..tldw_api.skills_schemas import render_skill_markdown
+
     return render_skill_markdown(
         name=editor_state.name,
         description=editor_state.description,

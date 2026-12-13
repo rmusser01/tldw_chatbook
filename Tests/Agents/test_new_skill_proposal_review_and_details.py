@@ -354,3 +354,64 @@ def test_iter_redacted_details_preserves_non_proposal_json_byte_identical() -> N
         + "]"
     )
     assert rendered == expected
+
+
+@pytest.mark.parametrize(
+    "kill_switch_fn",
+    [
+        lambda: True,
+        lambda: (_ for _ in ()).throw(RuntimeError("kill switch unreadable")),
+    ],
+    ids=["active_true", "raising_fails_closed"],
+)
+def test_combined_review_hook_honors_kill_switch_and_never_prompts_propose_new_skill(
+    kill_switch_fn,
+) -> None:
+    from tldw_chatbook.Agents.builtin_tool_gate import build_builtin_gate
+    from tldw_chatbook.Agents.tool_catalog import BuiltinToolProvider
+    from tldw_chatbook.Chat.console_chat_controller import (
+        KILL_SWITCH_REFUSAL,
+        build_combined_review_hook,
+        build_new_skill_proposal_review_hook as controller_build_new_skill_hook,
+        build_tool_review_hook,
+    )
+
+    gate = _make_gate()
+    prompted: list[Any] = []
+
+    def request_approvals(rows):
+        prompted.extend(rows)
+        return {row.call_id: "approve_once" for row in rows}
+
+    builtin_gate = build_builtin_gate(None)
+    builtin_provider = BuiltinToolProvider(gate=builtin_gate)
+    base_hook = build_tool_review_hook(
+        builtin_gate,
+        builtin_provider,
+        None,
+        request_approvals,
+        kill_switch=kill_switch_fn,
+    )
+    proposal_hook = controller_build_new_skill_hook(
+        gate,
+        request_approvals,
+        kill_switch=kill_switch_fn,
+    )
+    combined = build_combined_review_hook([base_hook, proposal_hook])
+
+    args = _sample_args("blocked-by-kill-switch")
+    calls = [
+        ToolCall("calculator", {"expression": "1+1"}, "calc-1"),
+        ToolCall(PROPOSE_NEW_SKILL_TOOL_NAME, args, "prop-kill"),
+    ]
+
+    with use_run_actor(CurrentRunActor("primary", "run-kill", None)):
+        verdicts = combined(calls, "run-kill")
+        with use_tool_call_id("prop-kill"):
+            invoke_res = gate.invoke(args)
+
+    assert prompted == []
+    assert verdicts["calc-1"] == KILL_SWITCH_REFUSAL
+    assert verdicts["prop-kill"] == KILL_SWITCH_REFUSAL
+    assert not invoke_res.ok
+    assert "new_skill_proposal_approval_required" in (invoke_res.error or "")

@@ -2709,6 +2709,8 @@ def build_managed_skill_promotion_review_hook(
 def build_new_skill_proposal_review_hook(
     gate: "NewSkillProposalGate",
     request_approvals: Callable[[list["MCPPendingCall"]], dict[str, str]],
+    *,
+    kill_switch: Callable[[], bool] | None = None,
 ) -> Callable[[list["ToolCall"], str], dict[str, ToolReviewValue]]:
     """Forward to the documented console_interrupt_rounds implementation."""
     from tldw_chatbook.Chat.console_interrupt_rounds import (
@@ -2718,9 +2720,12 @@ def build_new_skill_proposal_review_hook(
     return _owned_build_new_skill_proposal_review_hook(
         gate,
         request_approvals,
+        kill_switch=kill_switch,
         read_global_ToolReviewValue=lambda: ToolReviewValue,
         read_global_USER_DENIED_REFUSAL=lambda: USER_DENIED_REFUSAL,
         read_global__review_decision=lambda: _review_decision,
+        read_global_KILL_SWITCH_REFUSAL=lambda: KILL_SWITCH_REFUSAL,
+        read_global_logger=lambda: logger,
     )
 
 
@@ -27187,7 +27192,7 @@ class ConsoleChatController:
             logger.debug(
                 "Ignoring UI handoff callback failure after creating skill {}: {}",
                 name,
-                exc,
+                type(exc).__name__,
             )
 
     @checked_generation

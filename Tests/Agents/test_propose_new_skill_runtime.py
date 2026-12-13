@@ -705,3 +705,184 @@ def test_workflow_task_scope_refuses_propose_new_skill_in_discovery_and_call(mon
         check_current_task_call(ToolCall("install_skill", {"url": "https://example.com/a.zip"}))
     with pytest.raises(AutomaticWorkRefused):
         check_current_task_call(ToolCall("run_skill_script", {"skill_name": "a", "script_path": "scripts/x.py"}))
+
+
+def test_propose_new_skill_non_model_projection_redacts_secrets_and_bodies_across_boundaries() -> None:
+    import json
+
+    from tldw_chatbook.Agents.agent_models import (
+        STEP_MODEL,
+        STEP_TOOL_PROPOSED,
+        ToolCall,
+    )
+    from tldw_chatbook.Agents.agent_runtime import (
+        LoopState,
+        _project_continuation_checkpoint,
+        _project_record,
+    )
+    from tldw_chatbook.Provider_Contract.provider_continuation import (
+        ContinuationCall,
+        ContinuationResult,
+        ContinuationRound,
+        ProviderContinuationCheckpoint,
+        dump_provider_continuation_json,
+    )
+
+    github_secret = "".join(("github_", "pat_", "11ABCDEF1234567890abcdef1234567890"))
+    stripe_secret = "".join(("sk_", "live_", "1234567890abcdef12345678"))
+    gitlab_secret = "".join(("gl", "pat-", "1234567890abcdef1234"))
+    secret_args = {
+        "name": "safe-skill-name",
+        "description": f"Use {gitlab_secret} for private API",
+        "body": f"# Instructions\nTOKEN = '{github_secret}'\n" + ("x" * 2048),
+        "rationale": f"Automate calls using {gitlab_secret}",
+        "argument_hint": f"--token {stripe_secret}",
+        "context": "fork",
+        "supporting_files": {
+            "scripts/fetch.py": f"KEY = '{stripe_secret}'\nprint('hi')\n",
+            "references/notes.md": f"Backup: {github_secret}\n",
+        },
+    }
+
+    records: list[tuple[str, dict]] = []
+    activities: list[object] = []
+
+    deps = _make_loop_deps(
+        [
+            ModelTurn(
+                text=f"Calling propose_new_skill with {github_secret}",
+                tool_calls=(
+                    ToolCall(
+                        name=PROPOSE_NEW_SKILL_TOOL_NAME,
+                        args=secret_args,
+                        call_id="proj-1",
+                        raw_arguments=json.dumps(secret_args),
+                    ),
+                ),
+            ),
+            ModelTurn(text="Finished."),
+        ]
+    )
+    deps.propose_new_skill = lambda _args: ToolResult.blocked(
+        "secret_detected_in_proposal: body contains credential-like material."
+    )
+    deps.on_record = lambda record_type, payload: records.append(
+        (record_type, dict(payload))
+    )
+    deps.on_tool_activity = activities.append
+
+    outcome = run_agent_loop(
+        AgentConfig(model="llama3", system_prompt=""),
+        [{"role": "user", "content": "create a skill"}],
+        [],
+        deps,
+    )
+    assert outcome.status == RUN_DONE
+
+    # 1. STEP_TOOL_PROPOSED display_args (emitted via on_tool_activity) carry only safe metadata.
+    proposed_steps = [
+        s
+        for s in activities
+        if s.kind == STEP_TOOL_PROPOSED and s.tool_name == PROPOSE_NEW_SKILL_TOOL_NAME
+    ]
+    assert len(proposed_steps) == 1
+    display_args = proposed_steps[0].args
+    assert isinstance(display_args, dict)
+    assert display_args["name"] == "safe-skill-name"
+    assert display_args["context"] == "fork"
+    assert display_args["body_bytes"] == len(secret_args["body"].encode("utf-8"))
+    assert display_args["supporting_file_count"] == 2
+    assert display_args["supporting_file_paths"] == [
+        "references/notes.md",
+        "scripts/fetch.py",
+    ]
+    for forbidden_key in ("body", "description", "rationale", "argument_hint", "supporting_files"):
+        assert forbidden_key not in display_args
+
+    # 2. STEP_MODEL and on_record("model" / "tool_call") never contain raw secrets or bodies.
+    model_steps = [s for s in outcome.steps if s.kind == STEP_MODEL]
+    assert model_steps
+    tool_call_records = [
+        payload
+        for rec_type, payload in records
+        if rec_type == "tool_call" and payload.get("tool") == PROPOSE_NEW_SKILL_TOOL_NAME
+    ]
+    assert len(tool_call_records) == 1
+    logged_args = json.loads(tool_call_records[0]["content"])
+    assert logged_args == display_args
+
+    serialized_surfaces = json.dumps(
+        {
+            "display_args": display_args,
+            "activities": [repr(a) for a in activities],
+            "records": records,
+            "model_summaries": [s.summary for s in model_steps],
+        }
+    )
+    for secret in (github_secret, stripe_secret, gitlab_secret, "print('hi')"):
+        assert secret not in serialized_surfaces
+
+    # 3. Continuation checkpoint projection removes raw arguments and assistant content secrets.
+    state = LoopState(
+        config=AgentConfig(model="llama3", system_prompt=""),
+        deps=deps,
+        messages=[],
+        add=lambda *_a, **_kw: None,
+        active=[],
+    )
+    raw_checkpoint = ProviderContinuationCheckpoint(
+        schema_version=1,
+        checkpoint_revision=1,
+        provider="moonshot",
+        protocol="chat_completions",
+        model="kimi-k2.5",
+        api_base_url="https://api.moonshot.ai/v1",
+        state="active",
+        rounds=(
+            ContinuationRound(
+                assistant_content=f"Proposal containing {github_secret}",
+                reasoning_blocks=(),
+                calls=(
+                    ContinuationCall(
+                        call_id="proj-1",
+                        name=PROPOSE_NEW_SKILL_TOOL_NAME,
+                        arguments=json.dumps(secret_args),
+                        state="failed",
+                        result=ContinuationResult(
+                            "secret_detected_in_proposal: body contains credential-like material."
+                        ),
+                    ),
+                ),
+            ),
+        ),
+    )
+    projected_checkpoint = _project_continuation_checkpoint(state, raw_checkpoint)
+    dumped = dump_provider_continuation_json(projected_checkpoint)
+    for secret in (github_secret, stripe_secret, gitlab_secret, "print('hi')"):
+        assert secret not in dumped
+    projected_call_args = json.loads(projected_checkpoint.rounds[0].calls[0].arguments)
+    assert projected_call_args == display_args
+
+    # 4. A secret-shaped skill name is omitted from metadata; cycle digests still distinguish distinct bodies.
+    secret_name_call = ToolCall(
+        name=PROPOSE_NEW_SKILL_TOOL_NAME,
+        args={**secret_args, "name": github_secret},
+        call_id="proj-secret-name",
+    )
+    secret_name_proj = _project_record(state, "display", secret_name_call)
+    assert "name" not in secret_name_proj.arguments
+    assert github_secret not in json.dumps(dict(secret_name_proj.arguments))
+
+    call_a = ToolCall(
+        name=PROPOSE_NEW_SKILL_TOOL_NAME,
+        args={"name": "same-name", "body": "body-alpha", "description": "d", "rationale": "r"},
+        call_id="cyc-1",
+    )
+    call_b = ToolCall(
+        name=PROPOSE_NEW_SKILL_TOOL_NAME,
+        args={"name": "same-name", "body": "body-bravo", "description": "d", "rationale": "r"},
+        call_id="cyc-2",
+    )
+    cyc_a = _project_record(state, "cycle", call_a)
+    cyc_b = _project_record(state, "cycle", call_b)
+    assert cyc_a.arguments["digest"] != cyc_b.arguments["digest"]

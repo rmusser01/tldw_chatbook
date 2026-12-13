@@ -226,7 +226,7 @@ def _parse_new_skill_request(args: object) -> _ParsedNewSkillProposal:
         argument_hint: str | None = None
     else:
         hint_text = _require_bounded_text(
-            raw_hint, "argument_hint", max_chars=500, allow_empty=True
+            raw_hint, "argument_hint", max_chars=100, allow_empty=True
         )
         argument_hint = hint_text or None
 

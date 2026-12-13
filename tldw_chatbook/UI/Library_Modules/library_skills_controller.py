@@ -2150,6 +2150,8 @@ class LibrarySkillsController:
     def handle_library_skill_reader_mode(self, event: Button.Pressed) -> None:
         """Switch the selected Skill's explicit work-pane projection."""
         event.stop()
+        if self._library_skill_mutation_in_flight:
+            return
         requested = coerce_skill_reader_mode(event.button.id.rsplit("-", 1)[-1])
         if not self._selected_skill_name and requested != "edit":
             return
@@ -2159,6 +2161,8 @@ class LibrarySkillsController:
             return
         self._library_skill_reader_mode = requested
         _sync_library_canvas(self, "skills")
+        if callable(apply_footer := getattr(self._screen, "_apply_library_notes_footer_context", None)):
+            apply_footer()
 
     @on(Button.Pressed, "#library-skill-detail-retry")
     def handle_library_skill_detail_retry(self, event: Button.Pressed) -> None:

@@ -1980,12 +1980,96 @@ def _message_metadata(result: ToolResult | None = None) -> str:
 
 def _projection_opt_in(state: LoopState, call: ToolCall) -> bool | None:
     """Return the catalog-authoritative projection mode, or None on error."""
-    if call.name in SCOPED_FOLDER_TOOL_NAMES:
+    if (
+        call.name in SCOPED_FOLDER_TOOL_NAMES
+        or call.name == PROPOSE_NEW_SKILL_TOOL_NAME
+    ):
         return True
     try:
         return bool(state.deps.has_tool_record_projection(call))
     except Exception:  # noqa: BLE001 -- an unknown mode must fail closed
         return None
+
+
+def _project_propose_new_skill_record(
+    audience: ToolProjectionAudience,
+    call: ToolCall,
+    result: ToolResult | None = None,
+) -> ToolRecordProjection:
+    """Build a redacted, metadata-only non-model projection for propose_new_skill."""
+    if audience == "cycle":
+        try:
+            encoded = json.dumps(
+                call.args,
+                sort_keys=True,
+                ensure_ascii=False,
+                allow_nan=False,
+            ).encode("utf-8")
+        except (TypeError, ValueError):
+            encoded = (call.raw_arguments or "").encode("utf-8", "replace")
+        return ToolRecordProjection(
+            arguments={"digest": hashlib.sha256(encoded).hexdigest()}
+        )
+
+    import re
+
+    from ..MCP.redaction import looks_like_secret_value
+
+    args = call.args if isinstance(call.args, Mapping) else {}
+    metadata: dict[str, object] = {}
+
+    raw_name = args.get("name")
+    if isinstance(raw_name, str):
+        cleaned_name = raw_name.strip()
+        if (
+            cleaned_name
+            and len(cleaned_name) <= 100
+            and not looks_like_secret_value(cleaned_name)
+            and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9-]{0,99}", cleaned_name)
+        ):
+            metadata["name"] = cleaned_name
+
+    raw_context = args.get("context")
+    if isinstance(raw_context, str) and raw_context in ("inline", "fork"):
+        metadata["context"] = raw_context
+
+    raw_body = args.get("body")
+    metadata["body_bytes"] = (
+        len(raw_body.encode("utf-8", "replace"))
+        if isinstance(raw_body, str)
+        else 0
+    )
+
+    raw_files = args.get("supporting_files")
+    if isinstance(raw_files, Mapping):
+        safe_paths: list[str] = []
+        for key in sorted(str(k) for k in raw_files.keys())[:10]:
+            if (
+                key
+                and len(key) <= 128
+                and not looks_like_secret_value(key)
+                and not any(ch in key for ch in ("\r", "\n", "\x00"))
+            ):
+                safe_paths.append(key)
+        metadata["supporting_file_count"] = len(raw_files)
+        metadata["supporting_file_paths"] = safe_paths
+    else:
+        metadata["supporting_file_count"] = 0
+        metadata["supporting_file_paths"] = []
+
+    content = result.content if result is not None else ""
+    error = result.error if result is not None else ""
+    if content and looks_like_secret_value(content):
+        content = "New skill proposal completed."
+    if error and looks_like_secret_value(error):
+        error = "New skill proposal refused."
+
+    return ToolRecordProjection(
+        arguments=metadata,
+        content=content,
+        error=error,
+        ok=result.ok if result is not None else None,
+    )
 
 
 def _project_record(
@@ -1995,6 +2079,8 @@ def _project_record(
     result: ToolResult | None = None,
 ) -> ToolRecordProjection:
     """Project one non-model tool consumer without ever formatting raw data."""
+    if call.name == PROPOSE_NEW_SKILL_TOOL_NAME:
+        return _project_propose_new_skill_record(audience, call, result)
     if call.name in SCOPED_FOLDER_TOOL_NAMES:
         if audience == "display":
             return default_tool_record_projection(call, result)

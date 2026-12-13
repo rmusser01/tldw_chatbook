@@ -611,6 +611,7 @@ async def _run_agent_reply(
                 host.functools.partial(
                     self.request_mcp_approvals, session_id=session_id
                 ),
+                kill_switch=self._console_tool_kill_switch_reader(),
             )
             review_hook = host.build_combined_review_hook(
                 [review_hook, new_skill_review_hook]

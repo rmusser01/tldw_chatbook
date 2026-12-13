@@ -8499,9 +8499,9 @@ class LibraryScreen(BaseAppScreen):
             "library-media-edit-form"
         ):
             return "media_edit"
-        if self._library_skill_editor_active() and self._library_focus_within(
-            "library-skill-work-pane"
-        ):
+        if (self._library_skill_editor_active()
+                and getattr(self._skills_state, "reader_mode", "edit") == "edit"
+                and self._library_focus_within("library-skill-work-pane")):
             return "skill"
         if (
             self._library_prompt_editor_active()

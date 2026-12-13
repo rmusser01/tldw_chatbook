@@ -309,3 +309,207 @@ async def test_update_skill_prevalidates_supporting_files_before_mutating_skill_
     assert after["version"] == created["version"]
     assert after["content"] == original_content
     assert after["supporting_files"] == {"Refs/Guide.md": "original guide\n"}
+
+
+@pytest.mark.asyncio
+async def test_prefix_collisions_directory_delete_refusal_and_atomic_file_dir_swap(
+    tmp_path,
+):
+    # Schema-level prefix collision rejections
+    with pytest.raises(ValueError, match="prefix collision"):
+        SkillCreate(
+            name="demo",
+            content="---\nname: demo\ndescription: d\n---\nbody\n",
+            supporting_files={"scripts": "a", "scripts/tool.py": "b"},
+        )
+    with pytest.raises(ValueError, match="prefix collision"):
+        SkillCreate(
+            name="demo",
+            content="---\nname: demo\ndescription: d\n---\nbody\n",
+            supporting_files={"Scripts": "a", "scripts/tool.py": "b"},
+        )
+    with pytest.raises(ValueError, match="prefix collision"):
+        SkillUpdate(supporting_files={"a/b": "file", "a/b/c.txt": "nested"})
+    # Non-colliding sibling prefix is permitted
+    SkillCreate(
+        name="demo",
+        content="---\nname: demo\ndescription: d\n---\nbody\n",
+        supporting_files={"scripts": "a", "scripts-extra/tool.py": "b"},
+    )
+
+    svc = LocalSkillsService(store_dir=tmp_path)
+    await svc.create_skill(
+        name="swap-skill",
+        content="---\nname: swap-skill\ndescription: d\n---\nbody\n",
+        supporting_files={"scripts/tool.py": "print(1)\n"},
+    )
+    skill_dir = svc._skill_dir("swap-skill")
+    (skill_dir / "assets").mkdir(parents=True, exist_ok=True)
+    (skill_dir / "assets" / "logo.png").write_bytes(b"\x89PNG\x00bin")
+
+    # Prefix collision against existing text file (exact and case-folded)
+    with pytest.raises(ValueError, match="prefix collision"):
+        await svc.update_skill("swap-skill", supporting_files={"scripts": "file"})
+    with pytest.raises(ValueError, match="prefix collision"):
+        await svc.update_skill("swap-skill", supporting_files={"Scripts": "file"})
+    with pytest.raises(ValueError, match="prefix collision"):
+        await svc.update_skill(
+            "swap-skill", supporting_files={"scripts/tool.py/sub.txt": "nested"}
+        )
+
+    # Prefix collision against existing binary file
+    with pytest.raises(ValueError, match="prefix collision"):
+        await svc.update_skill("swap-skill", supporting_files={"assets": "file"})
+    with pytest.raises(ValueError, match="prefix collision"):
+        await svc.update_skill("swap-skill", supporting_files={"ASSETS": "file"})
+
+    # Refusing directory deletion via None
+    with pytest.raises(ValueError, match="Cannot delete directory"):
+        await svc.update_skill("swap-skill", supporting_files={"scripts": None})
+    assert (skill_dir / "scripts" / "tool.py").is_file()
+
+    # Replacing scripts/tool.py with a file named scripts in ONE update_skill call
+    # works even when the write key precedes the delete key in dict iteration order.
+    swapped = await svc.update_skill(
+        "swap-skill",
+        supporting_files={"scripts": "now-a-file\n", "scripts/tool.py": None},
+    )
+    assert swapped["supporting_files"] == {"scripts": "now-a-file\n"}
+    assert (skill_dir / "scripts").is_file()
+
+    # And replacing the file back with a nested path in ONE update_skill call works too.
+    swapped_back = await svc.update_skill(
+        "swap-skill",
+        supporting_files={"scripts/tool.py": "print(2)\n", "scripts": None},
+    )
+    assert swapped_back["supporting_files"] == {"scripts/tool.py": "print(2)\n"}
+    assert (skill_dir / "scripts" / "tool.py").is_file()
+
+
+@pytest.mark.asyncio
+async def test_update_skill_rolls_back_on_midway_supporting_file_write_failure(
+    tmp_path, monkeypatch
+):
+    svc = LocalSkillsService(store_dir=tmp_path)
+    original_content = "---\nname: rollback-demo\ndescription: v1\n---\nOriginal.\n"
+    created = await svc.create_skill(
+        name="rollback-demo",
+        content=original_content,
+        supporting_files={
+            "references/keep.md": "keep-v1\n",
+            "scripts/drop.py": "drop-v1\n",
+        },
+    )
+    skill_dir = svc._skill_dir("rollback-demo")
+    original_skill_md = (skill_dir / "SKILL.md").read_bytes()
+
+    real_write_text = LocalSkillsService._write_text_atomic
+
+    def flaky_write(path, text):
+        if path.name == "fail.md":
+            raise OSError("simulated disk error")
+        return real_write_text(path, text)
+
+    monkeypatch.setattr(LocalSkillsService, "_write_text_atomic", staticmethod(flaky_write))
+
+    with pytest.raises(OSError, match="simulated disk error"):
+        await svc.update_skill(
+            "rollback-demo",
+            content="---\nname: rollback-demo\ndescription: v2\n---\nUpdated.\n",
+            supporting_files={
+                "scripts/drop.py": None,
+                "references/keep.md": "keep-v2\n",
+                "added/first.md": "should-be-removed\n",
+                "added/fail.md": "boom\n",
+            },
+        )
+
+    assert (skill_dir / "SKILL.md").read_bytes() == original_skill_md
+    assert (skill_dir / "references" / "keep.md").read_text(encoding="utf-8") == "keep-v1\n"
+    assert (skill_dir / "scripts" / "drop.py").read_text(encoding="utf-8") == "drop-v1\n"
+    assert not (skill_dir / "added").exists()
+    after = await svc.get_skill("rollback-demo")
+    assert after["version"] == created["version"]
+    assert after["content"] == original_content
+    assert after["supporting_files"] == {
+        "references/keep.md": "keep-v1\n",
+        "scripts/drop.py": "drop-v1\n",
+    }
+
+
+@pytest.mark.asyncio
+async def test_update_skill_enforces_cumulative_count_and_total_bytes_with_untouched_files(
+    tmp_path, monkeypatch
+):
+    import tldw_chatbook.tldw_api.skills_schemas as skills_schemas
+
+    svc = LocalSkillsService(store_dir=tmp_path)
+    await svc.create_skill(
+        name="quota-skill",
+        content="---\nname: quota-skill\ndescription: q\n---\nbody\n",
+        supporting_files={"references/a.md": "12345"},
+    )
+    skill_dir = svc._skill_dir("quota-skill")
+    (skill_dir / "assets").mkdir(parents=True, exist_ok=True)
+    (skill_dir / "assets" / "blob.bin").write_bytes(b"\x00" * 20)
+
+    # Currently 2 files on disk (1 text + 1 binary). Cap count at 3.
+    monkeypatch.setattr(skills_schemas, "MAX_SUPPORTING_FILES_COUNT", 3)
+    with pytest.raises(ValueError, match="Too many supporting files"):
+        await svc.update_skill(
+            "quota-skill",
+            supporting_files={"references/b.md": "x", "references/c.md": "y"},
+        )
+    # Adding 1 file reaches exactly 3 and succeeds.
+    await svc.update_skill("quota-skill", supporting_files={"references/b.md": "x"})
+
+    # Currently 26 bytes on disk (5 + 20 + 1). Cap total bytes at 30.
+    monkeypatch.setattr(skills_schemas, "MAX_SUPPORTING_FILES_COUNT", 10)
+    monkeypatch.setattr(skills_schemas, "MAX_SUPPORTING_FILES_TOTAL_BYTES", 30)
+    with pytest.raises(ValueError, match="Total supporting files size exceeds bundle limit"):
+        await svc.update_skill(
+            "quota-skill", supporting_files={"references/c.md": "12345"}
+        )
+    # Deleting references/a.md (5 bytes) frees room for 9 bytes (20 + 1 + 9 == 30).
+    updated = await svc.update_skill(
+        "quota-skill",
+        supporting_files={"references/a.md": None, "references/c.md": "123456789"},
+    )
+    assert "references/a.md" not in updated["supporting_files"]
+    assert updated["supporting_files"]["references/c.md"] == "123456789"
+
+
+def test_local_skills_service_concurrent_multi_loop_threads_do_not_deadlock(tmp_path):
+    import asyncio
+    import concurrent.futures
+    import threading
+
+    svc = LocalSkillsService(store_dir=tmp_path)
+    barrier = threading.Barrier(2)
+
+    def worker(idx: int) -> dict:
+        async def _run():
+            barrier.wait(timeout=5)
+            created = await svc.create_skill(
+                name=f"threaded-skill-{idx}",
+                content=f"---\nname: threaded-skill-{idx}\ndescription: t{idx}\n---\nbody {idx}\n",
+                supporting_files={f"references/f{idx}.md": f"v1-{idx}\n"},
+            )
+            return await svc.update_skill(
+                f"threaded-skill-{idx}",
+                supporting_files={f"references/f{idx}.md": f"v2-{idx}\n"},
+                expected_version=created["version"],
+            )
+
+        return asyncio.run(_run())
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+        f0 = pool.submit(worker, 0)
+        f1 = pool.submit(worker, 1)
+        r0 = f0.result(timeout=15)
+        r1 = f1.result(timeout=15)
+
+    assert r0["version"] == 2
+    assert r1["version"] == 2
+    assert r0["supporting_files"] == {"references/f0.md": "v2-0\n"}
+    assert r1["supporting_files"] == {"references/f1.md": "v2-1\n"}

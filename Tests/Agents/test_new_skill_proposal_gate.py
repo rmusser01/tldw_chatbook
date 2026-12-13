@@ -234,7 +234,7 @@ def test_pre_review_refuses_preflight_shadowed_and_secret() -> None:
         _sample_args(body="b" * (MAX_PROPOSED_BODY_BYTES + 1), supporting_files=None),
         _sample_args(rationale=""),
         _sample_args(rationale="r" * 1001),
-        _sample_args(argument_hint="h" * 501),
+        _sample_args(argument_hint="h" * 101),
         _sample_args(allowed_tools="not-a-list"),
         _sample_args(allowed_tools=[f"t{i}" for i in range(51)]),
         _sample_args(allowed_tools=[""]),
@@ -624,3 +624,34 @@ def test_failed_creator_rolls_back_reserved_turn_slot() -> None:
         assert second.ok
 
     assert attempts == ["skill-one", "skill-two"]
+
+
+def test_argument_hint_max_length_is_100_in_schema_and_gate() -> None:
+    from tldw_chatbook.Agents.tool_catalog import PROPOSE_NEW_SKILL_TOOL_SCHEMA
+
+    assert (
+        PROPOSE_NEW_SKILL_TOOL_SCHEMA.parameters["properties"]["argument_hint"][
+            "maxLength"
+        ]
+        == 100
+    )
+    gate = _make_gate()
+    with use_run_actor(CurrentRunActor("primary", "r-hint", None)):
+        accepted = gate.pending_gate_for(
+            "propose_new_skill",
+            _sample_args(argument_hint="h" * 100),
+            run_id="r-hint",
+            call_id="c-100",
+        )
+        assert accepted is not None
+
+        rejected = gate.pending_gate_for(
+            "propose_new_skill",
+            _sample_args(argument_hint="h" * 101),
+            run_id="r-hint",
+            call_id="c-101",
+        )
+        assert rejected is None
+        assert "argument_hint exceeds 100 characters" in (
+            gate.refusal_for("r-hint", "c-101") or ""
+        )

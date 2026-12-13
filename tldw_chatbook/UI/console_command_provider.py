@@ -228,6 +228,18 @@ class ConsoleCommandProvider(Provider):
             if isinstance(handoff, dict)
             else ""
         )
+        if not handoff_skill:
+            try:
+                controller = getattr(screen, "_console_chat_controller", None)
+            except Exception:  # noqa: BLE001 - detached/stub screen fallback
+                controller = None
+            controller_handoff = getattr(
+                controller, "last_created_skill_handoff", None
+            )
+            if isinstance(controller_handoff, dict):
+                handoff_skill = str(
+                    controller_handoff.get("skill_name") or ""
+                ).strip()
         if handoff_skill and callable(getattr(screen, "open_library_skill_handoff", None)):
             commands.append(
                 (
