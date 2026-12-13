@@ -94,6 +94,27 @@ def _path_text(path: object) -> str:
         return ""
 
 
+_WRITE_OPEN_FLAGS = (
+    os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_TRUNC | os.O_APPEND
+)
+
+
+def _patch_os_func(monkeypatch: pytest.MonkeyPatch, name: str, wrapper) -> None:
+    """Monkeypatch ``os.<name>`` while preserving POSIX ``supports_*`` sets.
+
+    ``private_paths._posix_guards_available()`` checks membership of ``os.open``
+    and ``os.stat`` in ``os.supports_dir_fd`` and ``os.supports_follow_symlinks``;
+    replacing those callables without carrying their capability membership breaks
+    POSIX private-path guards during the test.
+    """
+    real = getattr(os, name)
+    monkeypatch.setattr(os, name, wrapper)
+    for attr in ("supports_dir_fd", "supports_follow_symlinks"):
+        supported = getattr(os, attr, None)
+        if supported is not None and real in supported:
+            monkeypatch.setattr(os, attr, set(supported) | {wrapper})
+
+
 def _guard_writes(monkeypatch: pytest.MonkeyPatch, root: Path) -> list[str]:
     """Guard the extraction's write seams; return the refused targets.
 
@@ -115,9 +136,31 @@ def _guard_writes(monkeypatch: pytest.MonkeyPatch, root: Path) -> list[str]:
         )
 
     def guarded_open(path, flags, mode=0o777, *args, **kwargs):
-        if refused(path):
-            attempts.append(_path_text(path))
-            raise _GuardRefused(f"os.open {_path_text(path)!r}")
+        # On POSIX, private_paths/storage_admission use read-only ``os.open``
+        # (``O_RDONLY | O_DIRECTORY``) and ``dir_fd`` component walks outside
+        # the extraction temp root; only guard writes and unsafe components.
+        if kwargs.get("dir_fd") is not None:
+            text = _path_text(path)
+            if text and any(
+                ":" in part or _device_like(part) for part in Path(text).parts
+            ):
+                attempts.append(text)
+                raise _GuardRefused(f"os.open {text!r}")
+            return real_open(path, flags, mode, *args, **kwargs)
+        text = _path_text(path)
+        if text == os.devnull:
+            return real_open(path, flags, mode, *args, **kwargs)
+        is_write = bool(flags & _WRITE_OPEN_FLAGS)
+        parts = Path(text).parts
+        inside_root = parts[: len(root_parts)] == root_parts
+        if (is_write and not inside_root) or (
+            inside_root
+            and any(
+                ":" in part or _device_like(part) for part in parts[len(root_parts) :]
+            )
+        ):
+            attempts.append(text)
+            raise _GuardRefused(f"os.open {text!r}")
         return real_open(path, flags, mode, *args, **kwargs)
 
     def guarded_secure(path, *args, **kwargs):
@@ -126,7 +169,7 @@ def _guard_writes(monkeypatch: pytest.MonkeyPatch, root: Path) -> list[str]:
             raise _GuardRefused(f"secure_private_directory {_path_text(path)!r}")
         return real_secure(path, *args, **kwargs)
 
-    monkeypatch.setattr(os, "open", guarded_open)
+    _patch_os_func(monkeypatch, "open", guarded_open)
     monkeypatch.setattr(importer_module, "secure_private_directory", guarded_secure)
     return attempts
 
@@ -166,8 +209,8 @@ def _record_path_calls(monkeypatch: pytest.MonkeyPatch, flagged) -> list[str]:
         return real_lstat(path, *args, **kwargs)
 
     monkeypatch.setattr(pathlib.Path, "resolve", resolve)
-    monkeypatch.setattr(os, "stat", stat_)
-    monkeypatch.setattr(os, "lstat", lstat_)
+    _patch_os_func(monkeypatch, "stat", stat_)
+    _patch_os_func(monkeypatch, "lstat", lstat_)
     return calls
 
 
@@ -214,8 +257,8 @@ def _record_device_calls(monkeypatch: pytest.MonkeyPatch) -> list[str]:
         return guarded
 
     monkeypatch.setattr(pathlib.Path, "resolve", guard("resolve", pathlib.Path.resolve))
-    monkeypatch.setattr(os, "stat", guard("stat", os.stat))
-    monkeypatch.setattr(os, "lstat", guard("lstat", os.lstat))
+    _patch_os_func(monkeypatch, "stat", guard("stat", os.stat))
+    _patch_os_func(monkeypatch, "lstat", guard("lstat", os.lstat))
     if os.name == "nt":
         import ntpath
 
