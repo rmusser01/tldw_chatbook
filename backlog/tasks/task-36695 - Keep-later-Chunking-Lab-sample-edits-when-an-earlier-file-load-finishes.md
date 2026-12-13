@@ -31,7 +31,7 @@ Affected owners: [chunking_lab_screen.py](../../tldw_chatbook/UI/Screens/chunkin
 
 TASK-31645 is Done and implements ordinary file/clipboard imports and recovery, without a pending-read/newer-edit outcome. TASK-31640 owns recovery and TASK-31642 run lifecycle. TASK-31428 is an older planning task, not a second implementation owner. TASK-36363 protects audiobook authorship under a different owner.
 
-Related tasks: [TASK-31645](../tasks/task-31645%20-%20Chunking-Lab-Library-screen-and-recoverable-authoring-flow.md), [TASK-31640](../tasks/task-31640%20-%20Chunking-Lab-durable-profile-local-session-checkpoints.md), [TASK-31642](../tasks/task-31642%20-%20Chunking-Lab-bounded-local-A-B-execution-lifecycle.md), [TASK-31428](../tasks/task-31428%20-%20Chunking-Lab-Library-screen-and-recoverable-authoring-flow.md), [TASK-36363](../tasks/task-36363%20-%20Keep-newer-audiobook-source-edits-when-a-pending-file-import-completes.md).
+Related tasks: [TASK-31645](../tasks/task-31645%20-%20Chunking-Lab-Library-screen-and-recoverable-authoring-flow.md), [TASK-31640](../tasks/task-31640%20-%20Chunking-Lab-durable-profile-local-session-checkpoints.md), [TASK-31642](../tasks/task-31642%20-%20Chunking-Lab-bounded-local-A-B-execution-lifecycle.md), [TASK-36363](../tasks/task-36363%20-%20Keep-newer-audiobook-source-edits-when-a-pending-file-import-completes.md).
 
 ADR required: no.
 ADR paths: [118-chunking-lab-local-execution-and-recovery](../decisions/118-chunking-lab-local-execution-and-recovery.md), [033-application-session-state-ownership](../decisions/033-application-session-state-ownership.md).

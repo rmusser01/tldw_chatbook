@@ -30,7 +30,7 @@ Book basis: Chapter 8 printed pp.154-158 / PDF pp.163-167 and printed pp.161-162
 
 TASK-31645 is the completed Lab authoring owner, including truthful keyboard/footer AC4. TASK-31428 is its stale pre-renumber counterpart, not an unimplemented second Lab: Docs/Chunking_Lab_Verification.md:216-226 records 31428 -> 31645. This task is only the newly verified state/help gap. TASK-35678 supplies a Settings-specific precedent, not a dependency for a global framework.
 
-Related tasks: [TASK-31645](./task-31645%20-%20Chunking-Lab-Library-screen-and-recoverable-authoring-flow.md); [TASK-31428](./task-31428%20-%20Chunking-Lab-Library-screen-and-recoverable-authoring-flow.md); [TASK-35678](./task-35678%20-%20Share-Settings-action-availability-across-shortcuts-buttons-and-help.md).
+Related tasks: [TASK-31645](./task-31645%20-%20Chunking-Lab-Library-screen-and-recoverable-authoring-flow.md); [TASK-35678](./task-35678%20-%20Share-Settings-action-availability-across-shortcuts-buttons-and-help.md).
 
 ADR required: no new ADR expected.
 ADR paths: [031-tui-keybinding-and-footer-hint-conventions](../decisions/031-tui-keybinding-and-footer-hint-conventions.md); [118-chunking-lab-local-execution-and-recovery](../decisions/118-chunking-lab-local-execution-and-recovery.md); [152-roleplay-mode-keys-single-letters-nav-layer-reserved](../decisions/152-roleplay-mode-keys-single-letters-nav-layer-reserved.md).
