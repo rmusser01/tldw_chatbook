@@ -2259,6 +2259,7 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
             int, Callable[[tuple[str, str]], None]
         ] = {}
         self._next_message_completed_subscriber_id = 1
+        self._stream_chunk_observers: dict[str, Callable[[str, str], None]] = {}  # TASK-34100.28
         self._speech_preference_epochs: dict[str, int] = {}
         # Final-review fix wave (Finding 2): conversation ids whose persisted
         # ``console_agent_handoff`` metadata key is still owed a clear. The
@@ -14543,6 +14544,9 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
         )
         if chunk:
             buffer.append(chunk)
+            if observers := self._stream_chunk_observers:  # TASK-34100.28 viewless probe
+                if observe := observers.get(self._message_session_index.get(message.id)):
+                    observe(message.id, chunk)  # console_setup_probe_observer isolates it
         message.status = "streaming"
         if chunk:
             self._bump_message_speech_revision(message.id)
