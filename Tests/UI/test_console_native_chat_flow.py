@@ -13077,6 +13077,19 @@ async def test_console_collapsed_layout_follows_cross_workspace_tab_state():
         await _wait_for_focus(host, pilot, expand)
 
         status = composer.query_one("#console-composer-collapsed-status", Static)
+
+        async def wait_for_attachment_status(shown: bool) -> None:
+            # TASK-42242: the draft loads with the switch, but the attachment
+            # label reaches the composer on the deferred control-bar sync
+            # (3e618d7119), and focus was already on Expand, so the waits
+            # above can return first. A `-n 4` whole-file run read the
+            # status a pass early (1 of 10).
+            for _ in range(_POLL_ATTEMPTS):
+                if ("Attachment retained" in str(status.renderable)) == shown:
+                    return
+                await pilot.pause(_POLL_INTERVAL_SECONDS)
+
+        await wait_for_attachment_status(True)
         assert composer.collapsed is True
         assert composer.draft_text() == "workspace B draft"
         assert "Draft retained" in str(status.renderable)
@@ -13086,6 +13099,7 @@ async def test_console_collapsed_layout_follows_cross_workspace_tab_state():
         await pilot.click(f"#console-session-tab-{first.id}")
         await _wait_for_active_session(store, pilot, first.id)
         await _wait_for_focus(host, pilot, expand)
+        await wait_for_attachment_status(False)
 
         assert composer.collapsed is True
         assert composer.draft_text() == "workspace A draft"
