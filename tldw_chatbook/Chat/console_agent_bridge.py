@@ -8037,6 +8037,13 @@ class ConsoleAgentBridge:
             )
         )
         if max_live <= 1:
+            # TASK-34100.5.3.1 re-review: prune here too. This turn has no
+            # fleet, so its fleet view reads the kept coordinator: live
+            # earlier children only, not the last fleet turn's finished ones.
+            with self._fleet_admission_lock:
+                existing = self._fleet_coordinators.get(conversation_id)
+            if existing is not None:
+                existing.prune_terminal()
             return None
         # PR3b Task 4: the retention caps, read beside max_live every turn
         # (same module-read/monkeypatch reasoning as above) and applied the

@@ -1690,3 +1690,176 @@ def test_a_rung_run_joins_no_existing_fleet_and_leaves_its_children_alone(
     assert fleet.live_count() == 1
     assert during["listed"] == {working.handle_id, finishing.handle_id}, during
     assert during["fleet_tokens"] == 1_234, during
+
+
+# Re-review (2026-12-13): the fleet view of a turn with no fleet of its own
+# reads the conversation's coordinator. With the fleet switched off
+# (``[agents] max_live_subagents <= 1``) that coordinator must still be pruned
+# at the turn's start, and a live earlier child stays listed and stoppable.
+
+
+def _turn_two_watcher(callback):
+    """A turn-two gateway that calls ``callback`` inside its one model call,
+    while that turn's run is the published one."""
+    import threading
+
+    from Tests.Chat.test_console_agent_bridge import _CancelDuringParentTurnGateway
+
+    return _CancelDuringParentTurnGateway(
+        parent_script=[["turn 2 final"]],
+        child_result=[],
+        gate=threading.Event(),
+        needed=1,
+        on_parent_turn=1,
+        callback=callback,
+    )
+
+
+def _switch_the_fleet_off(monkeypatch) -> None:
+    from tldw_chatbook.Agents import agent_service
+
+    monkeypatch.setattr(
+        agent_service,
+        "_setting",
+        lambda key, default: (
+            1 if key == agent_service.MAX_LIVE_SUBAGENTS_KEY else default
+        ),
+    )
+
+
+@pytest.mark.parametrize("fleet_on", [True, False], ids=["fleet-on", "kill-switch"])
+def test_a_turn_shows_no_finished_child_of_the_last_fleet_turn(
+    tmp_path, monkeypatch, fleet_on
+):
+    """Re-review (2026-12-13, Important 1). Turn 1 has the fleet on: a real
+    child finishes in it, and a second finished handle carries 777 tokens.
+    Inside turn 2's model call, the fleet view and the cost ticker's fleet
+    tokens show none of them.
+
+    A fleet-on turn prunes the conversation's finished handles at its start
+    (``_conversation_fleet_coordinator``). With the fleet switched off the
+    turn has no fleet of its own, so ``fleet_snapshot`` reads the
+    conversation's coordinator. That coordinator used to be returned before
+    the prune, which brought back turn 1's finished children and their
+    tokens for the whole turn, on top of a settled total that already
+    included them."""
+    import threading
+    import time
+
+    from tldw_chatbook.Agents.agent_models import RUN_DONE
+    from tldw_chatbook.UI.Console_Modules.agent import ConsoleAgentController
+    from Tests.Chat.test_console_agent_bridge import (
+        _FleetTwoChildGateway,
+        _bridge_with_gateway,
+        _release_gates_and_assert_fleet_stopped,
+        _run,
+        _second_turn_message,
+    )
+
+    gate = threading.Event()
+    gate.set()  # turn 1's child finishes inside turn 1
+    gateway = _FleetTwoChildGateway(
+        parent_script=[
+            [_fence("spawn_subagent", {"task": "first job"})],
+            ["turn 1 final"],
+        ],
+        child_result=["first child answer"],
+        gate=gate,
+        needed=1,
+    )
+    bridge, _db, store, session, assistant_id = _bridge_with_gateway(tmp_path, gateway)
+    seen: dict[str, object] = {}
+    cost_view = SimpleNamespace(
+        _ensure_console_agent_bridge=lambda: bridge,
+        _current_console_rail_conversation_id=lambda: session.id,
+    )
+    try:
+        _run(bridge, store, session, assistant_id, conversation_id=session.id)
+        fleet = bridge._fleet_coordinators.get(session.id)
+        assert fleet is not None, "turn 1 opened no fleet"
+        deadline = time.monotonic() + 5
+        while fleet.live_count() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        finished = fleet.reserve(task="finished in turn 1", agent=None)
+        fleet.finish(finished.handle_id, RUN_DONE, total_tokens=777)
+        assert {h.task for h in fleet.snapshot()} == {"first job", "finished in turn 1"}
+        assert all(h.status == RUN_DONE for h in fleet.snapshot()), [
+            (h.task, h.status) for h in fleet.snapshot()
+        ]
+        if not fleet_on:
+            _switch_the_fleet_off(monkeypatch)
+
+        def look():
+            seen["tasks"] = sorted(h.task for h in bridge.fleet_snapshot(session.id))
+            seen["tokens"] = ConsoleAgentController._console_agent_fleet_token_total(
+                cost_view
+            )
+
+        bridge._gateway = _turn_two_watcher(look)
+        second = _second_turn_message(store, session)
+        outcome = _run(bridge, store, session, second, conversation_id=session.id)
+
+        assert outcome.status == "done"
+        assert seen == {"tasks": [], "tokens": 0}, seen
+    finally:
+        _release_gates_and_assert_fleet_stopped(gate)
+
+
+def test_a_kill_switch_turn_lists_a_live_earlier_child_and_can_stop_it(
+    tmp_path, monkeypatch
+):
+    """Re-review (2026-12-13, items 1 and 4). With the fleet switched off, a
+    turn has no fleet of its own, yet a child an earlier fleet turn left
+    running is still the conversation's. Inside the kill-switch turn's model
+    call the fleet view lists that child, and Cancel reaches the service
+    that spawned it -- not the published run, which owns no child -- so the
+    child's cancel event is set. This is the side effect of the code
+    review's fallback (the conversation's coordinator for a run without a
+    fleet); the rung test above reserves children with no owning service,
+    so it cannot cover Cancel."""
+    import threading
+
+    from Tests.Chat.test_console_agent_bridge import (
+        _FleetTwoChildGateway,
+        _bridge_with_gateway,
+        _release_gates_and_assert_fleet_stopped,
+        _run,
+        _second_turn_message,
+    )
+
+    live_gate = threading.Event()
+    gateway = _FleetTwoChildGateway(
+        parent_script=[
+            [_fence("spawn_subagent", {"task": "live job"})],
+            ["turn 1 final"],
+        ],
+        child_result=["live child answer"],
+        gate=live_gate,
+        needed=1,
+    )
+    bridge, _db, store, session, assistant_id = _bridge_with_gateway(tmp_path, gateway)
+    seen: dict[str, object] = {}
+    try:
+        _run(bridge, store, session, assistant_id, conversation_id=session.id)
+        assert gateway.entered_event.wait(5), "the child never started"
+        handle_id = bridge.fleet_snapshot(session.id)[0].handle_id
+        owners = bridge._retained_fleet_owners(session.id)
+        assert len(owners) == 1, owners
+        _switch_the_fleet_off(monkeypatch)
+
+        def look_and_cancel():
+            seen["listed"] = [
+                (h.handle_id, h.status) for h in bridge.fleet_snapshot(session.id)
+            ]
+            seen["cancelled"] = bridge.cancel_subagent(session.id, handle_id)
+
+        bridge._gateway = _turn_two_watcher(look_and_cancel)
+        second = _second_turn_message(store, session)
+        outcome = _run(bridge, store, session, second, conversation_id=session.id)
+
+        assert outcome.status == "done"
+        assert seen["listed"] == [(handle_id, "running")], seen
+        assert seen["cancelled"] is True, seen
+        assert owners[0]._fleet_cancels[handle_id].is_set()
+    finally:
+        _release_gates_and_assert_fleet_stopped(live_gate)

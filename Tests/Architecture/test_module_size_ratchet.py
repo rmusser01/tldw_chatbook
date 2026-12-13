@@ -1531,7 +1531,10 @@ _BUDGETS: dict[str, int] = {
     # owner decision 2026-10-04 (expand limits), 2026-12-12: TASK-34100.5.3.1
     # code review item 1 +5 (the fleet view keeps the conversation's fleet
     # during a rung reply), 10,518 -> 10,523, exact measurement.
-    "tldw_chatbook/Chat/console_agent_bridge.py": 10523,
+    # owner decision 2026-10-04 (expand limits), 2026-12-13: TASK-34100.5.3.1
+    # re-review item 1 +7 (a kill-switch turn prunes the kept coordinator's
+    # finished children), 10,523 -> 10,530, exact measurement.
+    "tldw_chatbook/Chat/console_agent_bridge.py": 10530,
     # 2026-12-05, TASK-43260 (owner rule 2026-10-04: raise by the change's own
     # lines; dev 1337f4e2fb measures exactly its row): +4, exact measurement.
     # The service finds git with Utils.path_programs, never in the current
