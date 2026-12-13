@@ -237,6 +237,13 @@ class LibrarySearchRagPanel(PostRecomposeCallback, VerticalScroll):
             released_on = None
         self._last_pointer_release = released_on
 
+    def on_key(self, event: events.Key) -> None:
+        """Keyboard input closes the stray-press window (fix round 2).
+
+        Only reads the key: it is never stopped or consumed here.
+        """
+        self._pointer_landing = None
+
     @on(Button.Pressed)
     def _absorb_stray_press_after_pointer_landing(
         self, event: Button.Pressed
@@ -260,12 +267,13 @@ class LibrarySearchRagPanel(PostRecomposeCallback, VerticalScroll):
         scrolls the panel by a fixed amount, so whatever the pointer was on
         is replaced by content at a fixed offset -- at common sizes that is
         Run itself, and a double-click's second click then asked a paid
-        model; elsewhere it was a Sources toggle. The next POINTER press on
-        any panel button within `App.CLICK_CHAIN_TIME_THRESHOLD` of the
-        landing is ignored and focus goes back to the landing target. The
-        stamp is cleared once used or expired. Pointer vs keyboard comes from
-        the press's own release (`on_mouse_up`), never timing: Enter on Run
-        right after a landing is the user's own ask.
+        model; elsewhere it was a Sources toggle. Every POINTER press on any
+        panel button within `App.CLICK_CHAIN_TIME_THRESHOLD` of the landing
+        is ignored -- a triple-click's third click too -- and focus goes back
+        to the landing target. The window closes only when it expires or on
+        keyboard input (a keyboard press here, or any key, `on_key`). Pointer
+        vs keyboard comes from the press's own release (`on_mouse_up`), never
+        timing: Enter on Run right after a landing is the user's own ask.
 
         One verdict per press, so the panel's own handlers can ask again.
 
@@ -285,9 +293,12 @@ class LibrarySearchRagPanel(PostRecomposeCallback, VerticalScroll):
         if stamp is not None:
             landed_at, target_id = stamp
             expired = _landing_clock() - landed_at > self.app.CLICK_CHAIN_TIME_THRESHOLD
-            if expired or pointer:
+            if expired or not pointer:
+                # The window closes on its expiry, or on keyboard input.
                 self._pointer_landing = None
-            if pointer and not expired:
+            else:
+                # Every pointer press inside it, not only the first: a
+                # triple-click's third click is just as stray (fix round 2).
                 absorbed = True
                 self._hand_focus_back(target_id, event.button)
         self._press_verdict = (event, absorbed)
@@ -314,6 +325,53 @@ class LibrarySearchRagPanel(PostRecomposeCallback, VerticalScroll):
     def on_resize(self) -> None:
         """Keep the current keyboard control visible after text reflows."""
         self.call_after_refresh(self._reveal_focused_control)
+
+    def reveal_heading_and_first_line(
+        self, heading: Widget, body: Widget, *, passes: int = 3
+    ) -> None:
+        """Bring `heading` and `body`'s first line into view, focus first.
+
+        TASK-34000.34 (AC#5; final-review fix round 2). A landed Answer was
+        only ever in view by layout: with focus in the query box at 80x24
+        the heading sat on the panel's last row and the answer's first line
+        one row below the fold, though both fit beside the box. This scrolls
+        the least distance that paints the heading through the body's first
+        content line, and only when a focused panel control stays painted
+        too; when both cannot fit, focus wins (TASK-32751).
+
+        It reads painted regions, and the first pass can see a layout that is
+        not final yet: under load (1 run in about 80) it scrolled +2 off a
+        stale frame and clipped the focused query box. So it re-decides on
+        the next painted layouts, `passes` times in all, each after a
+        refresh; a pass that finds everything in place changes nothing.
+
+        Args:
+            heading: The region's heading.
+            body: The widget whose first content line must show.
+            passes: How many painted layouts to decide on (this one included).
+        """
+        if not (self.is_attached and heading.is_attached and body.is_attached):
+            return
+        if passes > 1:
+            self.call_after_refresh(
+                self.reveal_heading_and_first_line, heading, body, passes=passes - 1
+            )
+        viewport = self.scrollable_content_region
+        top = heading.region.y
+        bottom = body.content_region.y + 1
+        focused = self.screen.focused
+        if focused is not None and self in focused.ancestors:
+            top = min(top, focused.region.y)
+            bottom = max(bottom, focused.region.bottom)
+        if bottom - top > viewport.height:
+            return
+        if top < viewport.y:
+            delta = top - viewport.y
+        elif bottom > viewport.bottom:
+            delta = bottom - viewport.bottom
+        else:
+            return
+        self.scroll_to(y=self.scroll_y + delta, animate=False, immediate=True)
 
     def _reveal_focused_control(self) -> None:
         """Reveal live panel focus without restoring an older focus choice."""

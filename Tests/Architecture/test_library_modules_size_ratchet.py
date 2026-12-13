@@ -1280,7 +1280,11 @@ _BUDGETS: dict[str, int] = {
     # line off screen shows it and asks for a second Enter (two-step, I1);
     # the stray-press guard moved onto the panel, so the controller only
     # stamps the landing (C1).
-    "tldw_chatbook/UI/Library_Modules/library_rag_search_controller.py": 2506,
+    # 2026-12-12, TASK-34000.34 L-13 final-review fix round 2 (owner decision
+    # 2026-10-04, same rule): 2506 -> 2519 (+13). A landed Answer brings its
+    # heading and first line into view beside the focused query box
+    # (_reveal_library_rag_answer; the 80x24 results-in-view flake).
+    "tldw_chatbook/UI/Library_Modules/library_rag_search_controller.py": 2519,
     "tldw_chatbook/UI/Library_Modules/library_skill_import_controller.py": 805,
     # 2026-09-25, TASK-32954 (built-in skills): +3 lines threading the
     # Library-only `include_disabled_builtins` flag through the browse read so

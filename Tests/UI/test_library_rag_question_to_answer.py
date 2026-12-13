@@ -423,7 +423,7 @@ async def test_double_click_on_ask_never_flips_a_source(monkeypatch, provider):
     )
     from tldw_chatbook.UI.Screens import library_screen as library_screen_module
 
-    _freeze_landing_clock(monkeypatch)
+    clock = _freeze_landing_clock(monkeypatch)
     host, service, answers = _host(every_source=True)
     if provider == "none":
         monkeypatch.setattr(
@@ -466,10 +466,13 @@ async def test_double_click_on_ask_never_flips_a_source(monkeypatch, provider):
             toggle_id,
             landing,
         ], writes
-        assert _rag_panel(screen).pointer_landing is None  # used: cleared
+        # The window stays open: only its expiry or a key closes it (fix
+        # round 2).
+        assert _rag_panel(screen).pointer_landing is not None
 
-        # The stamp is used: a deliberate single click flips the source, and
-        # a second flips it back.
+        # Once the interval has passed, a deliberate single click flips the
+        # source, and a second flips it back.
+        clock[0] += host.CLICK_CHAIN_TIME_THRESHOLD + 1.0
         source = toggle_id.removeprefix("library-rag-scope-toggle-")
         for expected in (scope_before | {source}, scope_before):
             toggle = screen.query_one(f"#{toggle_id}", Button)

@@ -488,15 +488,16 @@ def test_absorbed_press_hands_focus_back_only_when_guarded(
     monkeypatch, pressed, focused, targets, writes
 ):
     """A pointer press on ANY panel button inside the interval after a
-    pointer landing is absorbed and the stamp cleared (final review C1). Focus
-    is written back only while the stray press's button (or nothing) holds
-    it, only onto a target that is still there and focusable, and not at all
-    when that target is the pressed button itself (a stray click on Run)."""
+    pointer landing is absorbed (final review C1), and the window stays open
+    for the next one (fix round 2). Focus is written back only while the
+    stray press's button (or nothing) holds it, only onto a target that is
+    still there and focusable, and not at all when that target is the
+    pressed button itself (a stray click on Run)."""
     panel_type, panel, event, screen = _guarded_panel(
         monkeypatch, focused=focused, targets=targets, pressed=pressed
     )
     assert panel_type._stray_press_absorbed(panel, event) is True
-    assert panel._pointer_landing is None
+    assert panel._pointer_landing == (1000.0, _RUN)
     assert screen.writes == writes
     # One verdict per press: asking again for the same press says the same.
     assert panel_type._stray_press_absorbed(panel, event) is True
@@ -505,15 +506,40 @@ def test_absorbed_press_hands_focus_back_only_when_guarded(
 def test_a_keyboard_press_after_a_pointer_landing_is_never_absorbed(monkeypatch):
     """Final review C1: the guard reads the pointer from the press's own
     release, never from timing. Enter on Run right after a pointer landing is
-    the user's own ask: not absorbed, and the stamp is left for a stray
-    click."""
+    the user's own ask: not absorbed, and -- keyboard input -- it closes the
+    window (fix round 2)."""
     panel_type, panel, event, screen = _guarded_panel(
         monkeypatch, focused="pressed", targets=((_RUN, True),), pressed="run",
         pointer=False,
     )
     assert panel_type._stray_press_absorbed(panel, event) is False
-    assert panel._pointer_landing == (1000.0, _RUN)
+    assert panel._pointer_landing is None
     assert screen.writes == []
+
+
+def test_every_pointer_press_inside_the_window_is_absorbed(monkeypatch):
+    """Final-review fix round 2 (ruling revised): not only the first. A
+    triple-click's second and third clicks are both absorbed; the window
+    stays open until it expires, and then the next press goes through and
+    closes it."""
+    from types import SimpleNamespace
+
+    from tldw_chatbook.Widgets.Library import library_search_rag_panel as module
+
+    panel_type, panel, event, screen = _guarded_panel(
+        monkeypatch, focused="pressed", targets=((_RUN, True),), pressed="run"
+    )
+    assert panel_type._stray_press_absorbed(panel, event) is True
+    third = SimpleNamespace(button=event.button)
+    panel._last_pointer_release = event.button
+    assert panel_type._stray_press_absorbed(panel, third) is True
+    assert panel._pointer_landing == (1000.0, _RUN)
+    # Past the interval: the next pointer press is a deliberate one.
+    monkeypatch.setattr(module, "_landing_clock", lambda: 1000.6)
+    late = SimpleNamespace(button=event.button)
+    panel._last_pointer_release = event.button
+    assert panel_type._stray_press_absorbed(panel, late) is False
+    assert panel._pointer_landing is None
 
 
 def test_answer_target_follows_every_run_gate_blocker(monkeypatch):

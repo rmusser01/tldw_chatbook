@@ -2079,6 +2079,19 @@ class LibraryRagSearchController:
         # live focus after layout without restoring a superseded focus choice.
         for panel in self.query(LibrarySearchRagPanel):
             self.call_after_refresh(panel._reveal_focused_control)
+        # TASK-34000.34 (AC#5): then the Answer heading and its first line,
+        # never at the cost of that focus (`reveal_heading_and_first_line`).
+        self.call_after_refresh(self._reveal_library_rag_answer)
+
+    def _reveal_library_rag_answer(self) -> None:
+        """Paint the landed Answer heading and its first line (AC#5)."""
+        try:
+            panel = self.query_one("#library-search-rag-panel", LibrarySearchRagPanel)
+            heading = panel.query_one("#library-rag-answer-heading", Static)
+            text = panel.query_one("#library-rag-answer-text", Static)
+        except (NoMatches, QueryError):
+            return
+        panel.reveal_heading_and_first_line(heading, text)
 
     def _sync_library_rag_scope_toggle_and_run_gate_widgets(self) -> None:
         """Refresh the scope-toggle counts and the Run gate in place, with

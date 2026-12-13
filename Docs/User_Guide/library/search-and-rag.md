@@ -463,14 +463,15 @@ your question and the model Run will ask all in view; nothing is sent until
 you press Run. When RAG Answer cannot ask yet, focus goes to the query box
 instead and the reason shows above **Run**. The button's tooltip checks the
 provider only: with no ready provider it says RAG Answer needs one first.
-A double-click on the button counts once. The landing scrolls the panel, so
-the second click can land on whatever is now under the pointer — **Run**
-itself, the mode toggle or a source button. The first mouse click on any
-panel button within the double-click interval (half a second) after the
-landing is ignored, so it never asks the model, switches the mode back or
-toggles a source; focus stays on (or goes back to) **Run** or the query box.
-A click after the interval works as usual, and Enter is never ignored: Enter
-on **Run** right after the landing asks. A genuine retrieval failure — missing
+A double-click (or triple-click) on the button counts once. The landing
+scrolls the panel, so a further click can land on whatever is now under the
+pointer — **Run** itself, the mode toggle or a source button. Every mouse
+click on a panel button within the double-click interval (half a second)
+after the landing is ignored, so none of them asks the model, switches the
+mode back or toggles a source; focus stays on (or goes back to) **Run** or
+the query box. Pressing any key ends that interval at once. A click after it
+works as usual, and Enter is never ignored: Enter on **Run** right after the
+landing asks. A genuine retrieval failure — missing
 dependencies, an empty index, no provider, a policy block — is louder: the
 one-line reason callout described above.
 
@@ -516,9 +517,10 @@ does depends on the current mode:
   openai · gpt-4.1-mini: question + evidence". Nothing is sent until you
   press Enter on Run. If that question is still being answered, Run stays
   **Answering…** and focus moves to the query box instead. As with **Ask as
-  RAG Answer**, a double-click on an entry counts once: its second click is
-  ignored whatever the landing scrolled under the pointer — **Run**, the mode
-  toggle, a source button or another entry — so it never asks the model.
+  RAG Answer**, a double- or triple-click on an entry counts once: its further
+  clicks are ignored whatever the landing scrolled under the pointer —
+  **Run**, the mode toggle, a source button or another entry — so they never
+  ask the model.
 - **RAG Answer that cannot ask yet** (no provider ready, or no source
   selected): the entry still goes into the query box, focus moves to the
   query box, and a notice says why Run cannot ask.
@@ -640,7 +642,8 @@ Submitting a new question from the rail while an older search or answer is
 still running is accepted rather than refused: it runs as soon as any
 older search finishes retrieving, and only the newer result is shown.
 Resizing the terminal, or results and answers arriving, keeps the control
-you have focused in view.
+you have focused in view. An arriving answer also brings its **Answer**
+heading and first line into view when they fit beside that control.
 
 The footer's **enter** hint names what Enter does on the control you are
 actually on: in the query box and on **Run**, "run search" in Search and
