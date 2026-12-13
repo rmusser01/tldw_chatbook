@@ -2304,8 +2304,6 @@ class LibraryMediaController:
         )
         if controller.loading and controller.inflight_scope is not None:
             state = dataclasses.replace(state, query=controller.inflight_scope.query)
-        if self._library_media_select_mode:
-            self._library_media_row_selection.reconcile(r.media_id for r in state.rows)
         return state
 
     def _library_media_loaded_marker_id(self) -> str:
@@ -4043,7 +4041,7 @@ class LibraryMediaController:
             backing_id
             for backing_id in (
                 library_media_int_backing_id(canonical_id)
-                for canonical_id in selection.ids
+                for canonical_id in selection.ordered_ids
             )
             if backing_id is not None
         ]
@@ -6934,8 +6932,9 @@ class LibraryMediaController:
         # (empty ids == whole source); the button is disabled at 0 selected.
         if not self._media_state.row_selection.count:
             return
+        # TASK-34000.32: the whole basket, in selection order.
         await self._open_library_export_canvas(
-            self._media_state.row_selection.export_scope()
+            ExportScope(kind="media", ids=self._media_state.row_selection.ordered_ids)
         )
 
     @on(Button.Pressed, "#library-media-delete-selected")
@@ -7035,7 +7034,7 @@ class LibraryMediaController:
         event.stop()
         if self._media_state.bulk_delete_in_flight:
             return
-        media_ids = tuple(sorted(self._media_state.row_selection.ids))
+        media_ids = self._media_state.row_selection.ordered_ids
         if not media_ids:
             self._media_state.confirming_bulk_delete = False
             _sync_library_canvas(self, "media")
@@ -7060,10 +7059,10 @@ class LibraryMediaController:
         On any success, the deleted ids are dropped from
         ``_local_source_records["media"]`` (list updates in place) and
         ``_local_source_counts["media"]`` is decremented by the number
-        actually deleted (rail counts update in place, AC3). The
-        selection is reconciled against the surviving records, so a
-        failed id stays checked (visible to retry) while a succeeded id
-        drops out automatically. A full success exits select mode
+        actually deleted (rail counts update in place, AC3). TASK-34000.32
+        (ADR-067 amendment point 4): trashed and refused ids both leave the
+        selection; a missing service refuses nothing, so the selection
+        stays. A full success exits select mode
         entirely -- the action the toolbar was armed for is done; any
         failure keeps select mode active and surfaces a quiet warning
         naming the failure count, mirroring
@@ -7095,6 +7094,7 @@ class LibraryMediaController:
             service = getattr(self.app_instance, "media_reading_scope_service", None)
             delete_media_item = getattr(service, "delete_media_item", None)
             failed: list[str] = []
+            refused: list[str] = []
             if callable(delete_media_item):
                 for media_id in media_ids:
                     try:
@@ -7110,8 +7110,14 @@ class LibraryMediaController:
                             "Failed to delete Library media item in bulk delete."
                         )
                         failed.append(media_id)
+                        refused.append(media_id)
             else:
                 failed = list(media_ids)
+            # TASK-34000.32 (ADR-067 amendment point 4, pre-flight P6): an
+            # id the service refused is reported (the warning below) and
+            # leaves the basket. "Service unavailable" refuses nothing, so
+            # that path keeps the selection.
+            self._media_state.row_selection.discard_all(refused)
 
             if succeeded:
                 # task-31943: ``succeeded`` holds canvas row ids
@@ -7136,10 +7142,11 @@ class LibraryMediaController:
                 self._local_source_counts["media"] = max(
                     0, self._local_source_counts.get("media", 0) - len(succeeded)
                 )
-                self._media_state.row_selection.reconcile(
-                    self._source_record_id(record) or ""
-                    for record in self._local_source_records["media"]
-                )
+                # TASK-34000.32 (ADR-067 amendment): the basket spans pages
+                # and the snapshot sample is not the list, so reconciling
+                # against it dropped selected items that were never deleted.
+                # A completed delete removes exactly what it trashed.
+                self._media_state.row_selection.discard_all(succeeded)
                 # task-32043: if the Reader was painting one of the just-
                 # trashed items, clear it to its no-selection placeholder so
                 # it stops showing an item the Items list beside it has
@@ -7805,6 +7812,9 @@ class LibraryMediaController:
                 self._local_source_counts["media"] = max(
                     0, self._local_source_counts.get("media", 0) - 1
                 )
+                # TASK-34000.32 (pre-flight P6): a trashed item leaves the
+                # basket, so a later bulk Delete cannot re-trash it.
+                self._media_state.row_selection.discard_all((media_id,))
                 # task-14901: the receipt for THIS action -- already
                 # cleared at arm-time (``handle_library_media_delete``),
                 # so it always reflects only what just happened.
@@ -8170,35 +8180,22 @@ class LibraryMediaController:
             self._media_state.filter_timer = None
 
     def _clear_library_media_selection_for_scope_change(self) -> None:
-        """End page-local selection before changing the exact Media scope."""
-        # TASK-34000.18 fix round 2: every user scope change -- a type
-        # choice, a typed query, the filter Clear, a sort or page change --
-        # comes through here, and it is the one place the Reader's hold on
-        # the list highlight is released: from now on the list has moved
-        # on and the selection follows the canvas (TASK-15457).
-        # TASK-34000.22 fix round 1 (I-2): unless an authoring form holds
-        # unsaved text -- then the Reader's item is pinned, the hold stays,
-        # the selection keeps naming that item (so its keys stay live) and
-        # Task 1's rule paints no row when it is off the filtered page.
+        """Retire what a scope change invalidates; the selection stays.
+
+        TASK-34000.32 (ADR-067 amendment 2026-12-11): a Media selection is
+        a cross-page basket -- paging, sort, type and query changes neither
+        clear it nor leave select mode, and "Selection cleared." is retired.
+        (The name predates the amendment; the wiring census pins it.)
+        Still retired here: the Reader's hold on the list highlight unless a
+        form is dirty (TASK-34000.18 / .22), an armed bulk-delete
+        confirmation (its page is gone; re-arming is one press, Review
+        Focus 4) and the armed Skip/Overwrite choice (a pending action over
+        ids the user can no longer see, final review I-1/M-3).
+        """
         if not self._library_media_editor_dirty():
             self._media_state.highlight_held_by_reader = False
-        changed = (
-            self._media_state.select_mode
-            or self._media_state.row_selection.count > 0
-            or self._media_state.confirming_bulk_delete
-        )
-        # (final review, I-1/M-3) Unconditional: with an empty selection
-        # this is a no-op for everything BUT the armed Skip/Overwrite
-        # choice, which is armed precisely when select mode is already off
-        # -- so the old ``changed`` guard skipped the one thing a scope
-        # change has to retire. Only the notice stays behind the guard.
-        self._exit_library_media_select_mode(announce_discard=False)
-        if not changed:
-            return
-        self._media_state.selection_notice = "Selection cleared."
-        notify = getattr(self.app_instance, "notify", None)
-        if callable(notify):
-            notify(self._media_state.selection_notice)
+        self._media_state.confirming_bulk_delete = False
+        self._media_state.analyze_choice = None
 
     def _request_library_media_type(
         self, media_type: str | None, *, focus_identity: str | None
@@ -8462,10 +8459,10 @@ class LibraryMediaController:
         bulk-delete confirmation (task-2853 AC4).
 
         Shared by every path that leaves select mode -- the "Done" toggle
-        and the scope changes (filter/query, page, type) that reset select
-        mode as a side effect -- so neither can strand
+        and a bulk action that runs -- so neither can strand
         ``_library_media_confirming_bulk_delete`` in a stale ``True``
-        state. Announces the discard ("copy states it", AC4) only when
+        state. (TASK-34000.32: a scope change no longer leaves select mode;
+        see ``_clear_library_media_selection_for_scope_change``.) Announces the discard ("copy states it", AC4) only when
         ``announce_discard`` and the selection being cleared is non-empty;
         an already-empty selection has nothing to discard.
 
@@ -8474,11 +8471,8 @@ class LibraryMediaController:
         over a snapshot of ids, armed AFTER select mode already exited, so
         nothing used to retire it: it survived re-entering and leaving
         select mode, a filter change and a page change, still offering
-        "Overwrite" over ids the user could no longer see. Every scope
-        change reaches this method (see
-        ``_clear_library_media_selection_for_scope_change``, which now
-        always calls it), so clearing it here covers all four paths
-        without a fifth call site.
+        "Overwrite" over ids the user could no longer see. A scope change
+        retires it in ``_clear_library_media_selection_for_scope_change``.
 
         Args:
             announce_discard: Whether to surface the "Selection discarded"
@@ -9530,13 +9524,8 @@ class LibraryMediaController:
     def handle_library_media_analyze_selected(self, event: Button.Pressed) -> None:
         """Analyze every selected media item in one run (task-28007 AC#4).
 
-        The selection is snapshotted from the RENDERED rows, not from
-        ``RowSelection.ids``: that is a frozenset and carries no order,
-        while the run has to follow the browse order the user is looking
-        at. ("Review selected" reaches the same order the other way round
-        -- it hands the unordered ids to ``_review_selected_worker`` and
-        re-derives their order in there -- but a run that reports
-        "Analyzing 3 of 40" as it goes needs the order before it starts.)
+        The whole basket, in selection order (ADR-067 amendment 2026-12-11)
+        -- not the rendered rows, which hold only this page's part of it.
 
         Args:
             event: The Select-mode "Analyze" bulk-action button press.
@@ -9544,9 +9533,8 @@ class LibraryMediaController:
         event.stop()
         if self._media_state.bulk_delete_in_flight:
             return
-        rows = self._build_library_media_state().rows
         self._start_library_media_analyze(
-            tuple(row.media_id for row in rows if row.checked), overwrite=False
+            self._media_state.row_selection.ordered_ids, overwrite=False
         )
 
     @on(Button.Pressed, "#library-media-analyze-skip")

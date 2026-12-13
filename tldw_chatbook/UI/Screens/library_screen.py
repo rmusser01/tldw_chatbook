@@ -30832,7 +30832,7 @@ class LibraryScreen(BaseAppScreen):
             self._notify_review_set("Couldn't build the review set.", severity="error")
 
     async def _review_selected_worker(self, backing_ids: tuple[int, ...]) -> None:
-        """Order the selected ids by the browse sort, then create + open."""
+        """Resolve the selected ids in selection order, then create + open."""
         try:
             pairs = await self._order_selected_review_pairs(backing_ids)
             self._create_and_open_review_set(
@@ -30888,11 +30888,9 @@ class LibraryScreen(BaseAppScreen):
     async def _order_selected_review_pairs(
         self, backing_ids: tuple[int, ...]
     ) -> list[tuple[int, str]]:
-        """Order selected backing ids by the browse sort (deterministic).
-
-        Uses ``search_media``'s ``id_allowlist`` so the selection reads in the
-        same order the user saw, regardless of which pages it spanned -- NOT the
-        unordered RowSelection set.
+        """Resolve the selected backing ids to (id, title) pairs, in selection
+        order (ADR-067 amendment 2026-12-11; TASK-34000.32 ruling R4). The
+        allowlist read resolves titles across every page the basket spans.
         """
         search = getattr(
             getattr(self.app_instance, "media_reading_scope_service", None),
@@ -30920,7 +30918,9 @@ class LibraryScreen(BaseAppScreen):
             offset=0,
         )
         items = payload.get("items", []) if isinstance(payload, Mapping) else []
-        return [(int(item["backing_media_id"]), str(item["title"])) for item in items]
+        rank = {backing_id: index for index, backing_id in enumerate(ids)}
+        pairs = [(int(item["backing_media_id"]), str(item["title"])) for item in items]
+        return sorted(pairs, key=lambda pair: rank.get(pair[0], len(rank)))
 
     @staticmethod
     def _review_these_name(scope: Any) -> str:

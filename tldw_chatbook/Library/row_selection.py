@@ -17,11 +17,19 @@ class RowSelection:
         # kind is one of "media" | "conversations" | "notes" — the ExportScope
         # single-source kind these ids belong to.
         self._kind = kind
-        self._ids: set[str] = set()
+        # TASK-34000.32 (ADR-067 amendment 2026-12-11): insertion-ordered, so
+        # a Media basket's bulk actions run in the order the user selected.
+        # ``ids`` stays a frozenset for every existing reader.
+        self._ids: dict[str, None] = {}
 
     @property
     def ids(self) -> frozenset[str]:
         return frozenset(self._ids)
+
+    @property
+    def ordered_ids(self) -> tuple[str, ...]:
+        """The selected ids, in the order they were first selected."""
+        return tuple(self._ids)
 
     @property
     def count(self) -> int:
@@ -34,19 +42,27 @@ class RowSelection:
         if not row_id:
             return
         if row_id in self._ids:
-            self._ids.discard(row_id)
+            del self._ids[row_id]
         else:
-            self._ids.add(row_id)
+            self._ids[row_id] = None
 
     def select_all(self, rendered_ids: Iterable[str]) -> None:
-        self._ids.update(rid for rid in rendered_ids if rid)
+        for row_id in rendered_ids:
+            if row_id:
+                self._ids.setdefault(row_id, None)
 
     def clear(self) -> None:
         self._ids.clear()
 
+    def discard_all(self, row_ids: Iterable[str]) -> None:
+        """Drop ``row_ids`` -- a completed action's trashed or refused ids."""
+        for row_id in row_ids:
+            self._ids.pop(row_id, None)
+
     def reconcile(self, rendered_ids: Iterable[str]) -> None:
         """Drop any selected id no longer present in the rendered rows."""
-        self._ids &= set(rendered_ids)
+        keep = set(rendered_ids)
+        self._ids = {row_id: None for row_id in self._ids if row_id in keep}
 
     def export_scope(self) -> ExportScope:
         return ExportScope(kind=self._kind, ids=tuple(sorted(self._ids)))

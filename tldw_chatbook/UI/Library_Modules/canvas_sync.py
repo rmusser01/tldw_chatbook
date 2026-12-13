@@ -18,6 +18,7 @@ from loguru import logger
 from textual.widget import Widget
 from textual.widgets import Button
 
+from ...Library.library_media_state import library_media_selection_summary
 from ...Library.library_notes_state import LibraryNotesFocusIdentity
 from ...Library.library_shell_state import (
     LIBRARY_ROW_BROWSE_MEDIA,
@@ -438,7 +439,19 @@ def _apply_library_row_toggle(
         # exists -- which is the failure mode being fixed. The mounted-strip
         # existence check the fallback depends on is the `export_button`
         # lookup above; an empty class query would not raise.
-        count_label = f"{selection.count} selected"
+        if kind == "media":
+            # TASK-34000.32: the basket spans pages; a toggle changes both
+            # counts (an on-page row joins or leaves), never the off-page one.
+            # Counted through ``is_selected``, the one question every
+            # selection here (and every fake of one) already answers.
+            rendered = {
+                str(getattr(row, "media_id", "") or "")
+                for row in screen.query(".library-media-row")
+            }
+            on_page = sum(1 for row_id in rendered if selection.is_selected(row_id))
+            count_label = library_media_selection_summary(selection.count, on_page)
+        else:
+            count_label = f"{selection.count} selected"
         for count_static in screen.query(f".library-{kind}-selection-count"):
             count_static.update(count_label)
         export_button.disabled = selection.count == 0

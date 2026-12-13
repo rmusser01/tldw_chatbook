@@ -183,7 +183,11 @@ verbatim).
   away, and clicking anywhere on a row — not just its checkbox — toggles it,
   including a fast second click on the same row. "Done" renders on its own
   row below the other select-mode actions rather than sharing a browse-mode
-  slot such as "sort:".
+  slot such as "sort:". In Media the count reads **"N selected · M on this
+  page"** on a line of its own, with "Select all N shown" on its own row
+  below it: a Media selection can span pages (see [Media list](#media-list)),
+  and while some selected items are on other pages a line under the count
+  says "Actions include K not on this page."
 - **Disabled actions announce themselves.** While nothing is checked,
   Conversations' "Export selected" reads **"○ Export selected"** and Media's
   bulk actions read **"○ Export"**, **"○ Delete"** and so on — the leading
@@ -200,7 +204,7 @@ verbatim).
   same width, but its select-mode row overflows the notes pane at every
   width today, so "Clear" and "Export selected" are off-screen there until
   that row is reworked. Conversations now splits its select toolbar into
-  content-width rows the same way Media does — a summary row ("N selected",
+  content-width rows — a summary row ("N selected",
   "Select all N shown") above a bulk-action row ("Clear", "Export selected")
   — so every label paints in full at every supported width (no more the old
   "Selec"/"Exp" clipping), and the word still holds its column across the
@@ -385,10 +389,23 @@ media" only when the source itself is empty — a filter miss never suggests
 importing, because clearing the filter is the honest way back. Keyboard focus
 lands back in the filter box, which is where you retype.
 
-The pager reports the exact visible range, total, and page. Changing page or
-type clears current-page selection with a visible "Selection cleared."
-notice. A failed request keeps the last applied page visible instead of
-silently replacing it with a partial or broad Library snapshot.
+The pager reports the exact visible range, total, and page. Paging, sorting,
+the type filter and the search keep the selection (and select mode), so you
+can check items across several pages; Done or Clear ends it. The count line
+reads "N selected · M on this page", and while some selected items are on
+other pages a line under it says "Actions include K not on this page."
+Review, Analyze, Export and Delete act on the whole selection, in the order
+you selected the items, and Delete's question names the off-page part:
+"Delete 4 selected items (3 not on this page)? …". A page or scope change
+withdraws an armed bulk-delete confirmation; press Delete again to re-arm
+it over the whole selection. An item leaves the selection once it is in
+Trash, whether a bulk Delete or the Reader's "Move to trash" put it there.
+An item a bulk Delete could not delete leaves it too: the warning counts it
+("Could not delete 1 of 3 selected media items."), and select mode stays
+on. If the media service is unavailable, nothing is deleted and the
+selection stays as it was. A failed request keeps the last applied page
+visible instead of silently replacing it with a partial or broad Library
+snapshot.
 
 ### Media Reader
 
@@ -686,7 +703,10 @@ an archived conversation, with confirmation where required.
 ### Export selected items as a bundle
 1. Click "Select", check the rows you want ("Select all N shown" grabs the
    whole visible list), then "Export" (Media) or "Export selected"
-   (Conversations).
+   (Conversations). In Media the selection can span pages: turn the page,
+   sort, filter or change the type and keep checking. Export, Review,
+   Analyze and Delete act on every selected item, in the order you selected
+   them.
 2. The "Export bundle (.zip)" form opens — name, destination, and options
    are covered in [import & export](import-and-export.md).
 
@@ -699,11 +719,14 @@ an archived conversation, with confirmation where required.
    the list, where the item — and the rail's "Media N" count — are back.
 
 ### Delete selected media items
-1. In **Media**, click "Select", check the rows you want to remove.
+1. In **Media**, click "Select", check the rows you want to remove (on as
+   many pages as you like).
 2. Click "Delete" — the strip becomes "Delete N selected items? You
    can undo right away, or restore later from Trash." with "Delete" /
-   "Cancel". The sentence wraps inside the Items pane at every width,
-   including its narrowest.
+   "Cancel". When some selected items are on other pages, the question
+   names them: "Delete 4 selected items (3 not on this page)? …". The
+   sentence wraps inside the Items pane at every width, including its
+   narrowest.
 3. Click "Delete" to confirm (or "Cancel" to back out without deleting
    anything). The rows disappear and the rail's "Media N" count drops
    immediately; the items are trashed, not permanently destroyed.

@@ -32,3 +32,23 @@ def test_export_scope_sorts_ids():
     s = RowSelection("media")
     s.select_all(["10", "2", "1"])
     assert s.export_scope() == ExportScope(kind="media", ids=("1", "10", "2"))
+
+
+def test_selection_keeps_its_order_and_counts_a_page():
+    """TASK-34000.32 (ADR-067 amendment): a Media basket runs bulk actions
+    in selection order and drops ids it no longer holds.
+
+    RED on d8e6e3b175: ``ordered_ids`` / ``discard_all`` do not exist.
+    """
+    s = RowSelection("media")
+    for row_id in ("c", "a", "b"):
+        s.toggle(row_id)
+    assert s.ordered_ids == ("c", "a", "b")
+    s.select_all(["a", "d", ""])
+    assert s.ordered_ids == ("c", "a", "b", "d")
+    s.discard_all(["a", "zz"])
+    assert s.ordered_ids == ("c", "b", "d")
+    s.toggle("c")
+    assert s.ordered_ids == ("b", "d")
+    assert s.ids == frozenset({"b", "d"})
+    assert s.export_scope().ids == ("b", "d")

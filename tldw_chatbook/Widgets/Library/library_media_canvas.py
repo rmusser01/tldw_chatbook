@@ -38,6 +38,8 @@ from tldw_chatbook.Library.library_pager_state import (
 from tldw_chatbook.Library.library_media_state import (
     LibraryMediaCanvasState,
     MEDIA_SORT_CHOICES,
+    library_media_offpage_note,
+    library_media_selection_summary,
 )
 from tldw_chatbook.Library.library_shell_state import (
     LIBRARY_DELETE_SELECTED_DISABLED_TOOLTIP,
@@ -1369,9 +1371,8 @@ class LibraryMediaCanvas(PostRecomposeCallback, RecomposeCaptureGuard, Vertical)
                 # -- mixing a long sentence Static with the toolbar's fixed-
                 # width Buttons in one Horizontal is the known non-rendering
                 # failure mode (see LibraryMediaViewer.compose's delete-
-                # confirm copy, the same pattern this mirrors). The short
-                # "N selected" Static below is unaffected -- it is already
-                # proven to render alongside Buttons in this exact row.
+                # confirm copy, the same pattern this mirrors). The
+                # selection summary below has its own line (TASK-34000.32).
                 # task-4025 AC3 (ADR-055 Pattern A): the confirm copy names
                 # the durable recovery path -- the Trash view this task
                 # built (the list toolbar's own "Trash" action) -- on top
@@ -1379,8 +1380,12 @@ class LibraryMediaCanvas(PostRecomposeCallback, RecomposeCaptureGuard, Vertical)
                 # AC3's honest "there's no Trash view" copy, which was
                 # true only until this surface existed.
                 item_word = "item" if self.canvas.selected_count == 1 else "items"
+                # TASK-34000.32 (ADR-067 amendment point 3): Delete's ADR-055
+                # confirm names how many targets are not on this page.
+                off_page = self.canvas.selected_count - self.canvas.selected_here
+                where = f" ({off_page} not on this page)" if off_page > 0 else ""
                 confirm_copy = Static(
-                    f"Delete {self.canvas.selected_count} selected {item_word}? "
+                    f"Delete {self.canvas.selected_count} selected {item_word}{where}? "
                     "You can undo right away, or restore later from Trash.",
                     id="library-media-bulk-delete-confirm-copy",
                     markup=False,
@@ -1391,30 +1396,46 @@ class LibraryMediaCanvas(PostRecomposeCallback, RecomposeCaptureGuard, Vertical)
                 confirm_copy.add_class("w-fill")
                 confirm_copy.add_class("h-auto")
                 yield confirm_copy
+            # TASK-34000.32 (ADR-067 amendment): the summary names both
+            # counts. Its own line: beside "Select all N shown" the longer
+            # text would not fit the Items pane's 36-cell floor.
+            #
+            # Bug found via task-2853's OWN live tmux verification
+            # (reproduced against pre-task-8 HEAD too, so it predates
+            # this task, and against the Conversations canvas too, the
+            # identical pattern -- see review round 2): with no
+            # explicit width, this Static resolved as unbounded inside
+            # the ``ds-toolbar`` ``Horizontal`` -- live capture showed
+            # it claiming ~1700 columns on a 170-column terminal,
+            # pushing every sibling Button entirely off-screen
+            # (invisible, though still present in the DOM -- which is
+            # why headless ``query_one`` pilot tests never caught it).
+            # Fixed as the general rule via the shared
+            # ``library-toolbar-count`` class (css/components/
+            # _agentic_terminal.tcss), not a per-widget Python
+            # one-off, so every canvas's counter is covered by one
+            # declaration.
+            yield Static(
+                library_media_selection_summary(
+                    self.canvas.selected_count, self.canvas.selected_here
+                ),
+                id="library-media-selected-count",
+                classes="library-toolbar-count library-media-selection-count",
+                markup=False,
+            )
+            offpage_note = library_media_offpage_note(
+                self.canvas.selected_count, self.canvas.selected_here
+            )
+            if offpage_note:
+                yield Static(
+                    offpage_note,
+                    id="library-media-selection-offpage",
+                    classes="library-media-action-reason",
+                    markup=False,
+                )
             action_row = Horizontal(classes="ds-toolbar")
             action_row.add_class("h-auto")
             with action_row:
-                # Bug found via task-2853's OWN live tmux verification
-                # (reproduced against pre-task-8 HEAD too, so it predates
-                # this task, and against the Conversations canvas too, the
-                # identical pattern -- see review round 2): with no
-                # explicit width, this Static resolved as unbounded inside
-                # the ``ds-toolbar`` ``Horizontal`` -- live capture showed
-                # it claiming ~1700 columns on a 170-column terminal,
-                # pushing every sibling Button entirely off-screen
-                # (invisible, though still present in the DOM -- which is
-                # why headless ``query_one`` pilot tests never caught it).
-                # Fixed as the general rule via the shared
-                # ``library-toolbar-count`` class (css/components/
-                # _agentic_terminal.tcss), not a per-widget Python
-                # one-off, so every canvas's counter is covered by one
-                # declaration.
-                yield Static(
-                    f"{self.canvas.selected_count} selected",
-                    id="library-media-selected-count",
-                    classes="library-toolbar-count library-media-selection-count",
-                    markup=False,
-                )
                 if confirming_bulk_delete:
                     confirm = Button(
                         "Delete",

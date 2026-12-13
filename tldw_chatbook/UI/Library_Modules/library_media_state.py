@@ -347,7 +347,6 @@ class LibraryMediaState:
     )
 
     type_filter: str | None = None
-    selection_notice: str = ""
     selected_media_id: str = ""
     select_mode: bool = False
     row_selection: RowSelection = field(

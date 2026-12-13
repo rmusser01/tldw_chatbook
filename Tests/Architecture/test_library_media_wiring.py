@@ -115,7 +115,10 @@ _LIBRARY_SCREEN_PATH = _REPO_ROOT / "tldw_chatbook/UI/Screens/library_screen.py"
 #: 2026-12-11, TASK-34000.32 L-07: 90 -> 91, ``form_focus_target`` beside
 #: ``saving_analysis`` (where the next focus restore lands after an
 #: authoring form opens or closes; shim ``_library_media_form_focus_target``).
-_EXPECTED_MEDIA_STATE_FIELD_COUNT = 91
+#: 2026-12-12, TASK-34000.32 L-19: 91 -> 90, ``selection_notice`` removed
+#: (ADR-067 amendment: the "Selection cleared." notice was its only writer;
+#: nothing read it).
+_EXPECTED_MEDIA_STATE_FIELD_COUNT = 90
 
 #: The 2 WIRING attributes the state PR deliberately left on
 #: ``LibraryScreen`` (the ``_conversation_reader_controller``/``_library_

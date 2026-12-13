@@ -60,6 +60,10 @@ def _bind_media_mutation_seams(fake):
     """Give direct method fakes the production mutation boundary shape."""
     if not hasattr(fake._media_state, "bulk_delete_in_flight"):
         fake._media_state.bulk_delete_in_flight = True
+    # TASK-34000.32 (pre-flight P6): a single delete now drops its item from
+    # the selection, so every delete fake carries the production field.
+    if not hasattr(fake._media_state, "row_selection"):
+        fake._media_state.row_selection = RowSelection("media")
     events = []
     scope = MediaBrowseScope()
     controller = SimpleNamespace(
@@ -137,7 +141,6 @@ def _media_fake(
             # press, never a double one, and the guard would otherwise reject
             # every scripted confirm press unconditionally.
             bulk_delete_in_flight=bulk_delete_in_flight,
-            selection_notice="",
             # A layout in which the list does not hold the stage (TASK-38981).
             reader_layout=LibraryMediaState().reader_layout,
         ),
@@ -280,7 +283,8 @@ async def test_export_selected_builds_ids_scope():
     fake._open_library_export_canvas = _open
     event = SimpleNamespace(stop=lambda: None)
     await LibraryMediaController.handle_library_media_export_selected(fake, event)
-    assert fake._opened == [ExportScope(kind="media", ids=("1", "2", "3"))]
+    # TASK-34000.32 (ADR-067 amendment): the whole basket, in selection order.
+    assert fake._opened == [ExportScope(kind="media", ids=("3", "1", "2"))]
 
 
 @pytest.mark.asyncio
@@ -1017,7 +1021,8 @@ def test_bulk_delete_confirm_reads_selection_and_kicks_worker():
     LibraryMediaController.handle_library_media_bulk_delete_confirm(fake, event)
     assert len(worker_calls) == 1
     asyncio.run(worker_calls[0])
-    assert delete_calls == [("1", "3")]  # sorted, read synchronously
+    # TASK-34000.32 (ADR-067 amendment): selection order, read synchronously.
+    assert delete_calls == [("3", "1")]
 
 
 async def _noop_delete(ids):
@@ -1199,7 +1204,11 @@ def test_type_filter_change_exits_select_mode_and_notifies_discard():
     bulk-delete confirmation is armed (task-2853 AC3), and the actual
     filter change moved to the strip's pick handler. The pinned outcome
     is unchanged; it is asserted at the pick seam, the one place the
-    filter can change now.)"""
+    filter can change now.)
+
+    ADR-067 amendment 2026-12-11 (TASK-34000.32): the basket now survives a
+    type change; the armed confirm does not. (Name kept: the census lists
+    it.)"""
     fake = _media_fake(select_mode=True, confirming_bulk_delete=True)
     fake.refresh = lambda **k: setattr(fake, "_refreshed", fake._refreshed + 1)
     fake.call_after_refresh = lambda *a, **k: None
@@ -1233,11 +1242,10 @@ def test_type_filter_change_exits_select_mode_and_notifies_discard():
     LibraryMediaController.handle_library_media_type_choice(fake, pick)
     assert fake._media_state.type_filter == "video"
     assert fake._media_state.type_choices_visible is False
-    assert fake._media_state.select_mode is False
+    assert fake._media_state.select_mode is True
     assert fake._media_state.confirming_bulk_delete is False
-    assert fake._media_state.row_selection.count == 0
-    assert len(fake._notified) == 1
-    assert fake._notified[0][0] == "Selection cleared."
+    assert fake._media_state.row_selection.count == 1
+    assert fake._notified == []
 
 
 # ---------------------------------------------------------------------------
@@ -1460,8 +1468,8 @@ async def test_delete_selection_partial_failure_keeps_select_mode_and_warns(
 ):
     """One id in the batch does not exist in the real DB (already gone) --
     the batch must not abort: the real id is still deleted, the missing
-    one is reported, and select mode stays active with only the failed id
-    still selected so the user can see/retry it."""
+    one is reported, and select mode stays active and the refused id leaves
+    the selection (ADR-067 amendment 2026-12-11, point 4; TASK-34000.32)."""
     db = MediaDatabase(
         db_path=str(tmp_path / "media.db"), client_id="task-2853-bulk-delete-partial"
     )
@@ -1490,7 +1498,7 @@ async def test_delete_selection_partial_failure_keeps_select_mode_and_warns(
     assert remaining_ids == {missing_id}
     assert fake._local_source_counts["media"] == 1
 
-    assert fake._media_state.row_selection.ids == frozenset({missing_id})
+    assert fake._media_state.row_selection.ids == frozenset()
     assert fake._media_state.select_mode is True
     assert fake._media_state.confirming_bulk_delete is False
     # task-4022 AC2: even a partial batch leaves a receipt for the subset
@@ -1505,10 +1513,10 @@ async def test_delete_selection_partial_failure_keeps_select_mode_and_warns(
     # get deleted) -- the rail must still repaint, same as full success.
     assert fake._refresh_calls == [{"recompose": True}]
     # task-3020 AC3 (review round 2 superseded): a partial failure keeps
-    # Select mode ACTIVE (the failed id is still checked, waiting for a
-    # retry) -- it is not a "return to a list" transition the way exiting
+    # Select mode ACTIVE (ADR-067 amendment: refused ids leave the basket)
+    # -- it is not a "return to a list" transition the way exiting
     # Select mode entirely is, but entry focus IS now armed here too, so
-    # it lands on that still-checked row instead of leaving nothing
+    # it lands on the list's entry row instead of leaving nothing
     # focused once the confirm row's "Delete" button (which had focus) is
     # gone from the DOM after the recompose above.
     assert fake._entry_focus_arm_calls == [True]

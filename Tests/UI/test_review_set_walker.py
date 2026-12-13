@@ -648,7 +648,7 @@ async def test_review_selected_worker_orders_via_the_id_allowlist(tmp_path):
     await fake._review_selected_worker((20, 30))
 
     review_set = service.get_active_review_set()
-    assert [item.backing_media_id for item in review_set.items] == [30, 20]
+    assert [item.backing_media_id for item in review_set.items] == [20, 30]  # TASK-34000.32 (ADR-067 amendment, ruling R4): selection order
     assert review_set.origin == "selection"
     assert seen_kwargs["id_allowlist"] == [20, 30]  # bounded allowlist passed
 
@@ -1653,9 +1653,11 @@ def test_review_selected_handler_shares_the_one_id_coercion():
         # (wave-7 merge) both fields are `LibraryMediaState` fields now.
         _media_state=SimpleNamespace(
             bulk_delete_in_flight=False,
+            # TASK-34000.32 (ADR-067 amendment): the handler reads the
+            # basket in selection order.
             row_selection=SimpleNamespace(
                 count=4,
-                ids=("local:media:7", "3", "media-9", "local:media:0"),
+                ordered_ids=("local:media:7", "3", "media-9", "local:media:0"),
             ),
         ),
         _review_selected_worker=worker,
@@ -1679,8 +1681,9 @@ def test_review_selected_handler_starts_nothing_when_no_id_coerces():
         # (wave-7 merge) both fields are `LibraryMediaState` fields now.
         _media_state=SimpleNamespace(
             bulk_delete_in_flight=False,
+            # TASK-34000.32: the handler reads ``ordered_ids``.
             row_selection=SimpleNamespace(
-                count=2, ids=("media-9", "local:media:abc")
+                count=2, ordered_ids=("media-9", "local:media:abc")
             ),
         ),
         _review_selected_worker=lambda backing_ids: "unused",

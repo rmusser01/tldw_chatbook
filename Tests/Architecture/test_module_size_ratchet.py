@@ -125,7 +125,11 @@ _BUDGETS: dict[str, int] = {
     # have nothing left to do joins a queued one instead of replacing it.
     # +8 (one parameter, four docstring lines, three comment lines): the
     # file measures 1324 -> 1332 and the row moves 1330 -> 1338.
-    "tldw_chatbook/UI/Library_Modules/canvas_sync.py": 1338,
+    # 2026-12-12, TASK-34000.32 L-19 (ADR-067 amendment 2026-12-11; owner
+    # rule: raise by the change's own lines): a Media row toggle patches the
+    # count line to "N selected · M on this page", counting the rendered
+    # page through ``is_selected`` (+14/-1). The row moves 1338 -> 1345.
+    "tldw_chatbook/UI/Library_Modules/canvas_sync.py": 1345,
     "tldw_chatbook/Notes/notes_sync_startup.py": 34,
     "tldw_chatbook/UI/Console_Modules/session_prompt_seed.py": 109,
     "tldw_chatbook/Widgets/Console/console_selection_geometry.py": 52,

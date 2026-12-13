@@ -13856,6 +13856,9 @@ def test_library_media_restore_normalizes_only_invalid_page(page: object) -> Non
 
 
 def test_library_media_scope_change_clears_page_selection_with_notice() -> None:
+    """ADR-067 amendment 2026-12-11 (TASK-34000.32): the basket survives a
+    scope change; the armed confirm and the notice do not. (Name kept from
+    the retired contract.)"""
     app = _build_test_app()
     screen = LibraryScreen(app)
     screen._media_state.select_mode = True
@@ -13864,14 +13867,17 @@ def test_library_media_scope_change_clears_page_selection_with_notice() -> None:
 
     screen._media_controller._clear_library_media_selection_for_scope_change()
 
-    assert screen._media_state.select_mode is False
+    assert screen._media_state.select_mode is True
     assert screen._media_state.confirming_bulk_delete is False
-    assert screen._media_state.row_selection.count == 0
-    assert screen._media_state.selection_notice == "Selection cleared."
+    assert screen._media_state.row_selection.count == 1
+    assert not hasattr(screen._media_state, "selection_notice")
 
 
 @pytest.mark.asyncio
 async def test_library_media_mounted_type_change_clears_page_selection() -> None:
+    """ADR-067 amendment 2026-12-11 (TASK-34000.32): the basket survives a
+    type change; the armed confirm and the notice do not. (Name kept from
+    the retired contract.)"""
     app = _build_test_app()
     _seed_conversations(app, [], media=_two_media_items())
     notified: list[str] = []
@@ -13900,9 +13906,9 @@ async def test_library_media_mounted_type_change_clears_page_selection() -> None
             message="Media type scope never applied.",
         )
 
-        assert screen._media_state.select_mode is False
-        assert screen._media_state.row_selection.count == 0
-        assert "Selection cleared." in notified
+        assert screen._media_state.select_mode is True
+        assert screen._media_state.row_selection.count == 1
+        assert "Selection cleared." not in notified
 
 
 def test_library_media_canonical_identity_resolves_raw_backing_detail_id() -> None:

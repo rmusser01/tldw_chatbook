@@ -840,6 +840,11 @@ class LibraryMediaCanvasState:
     count: int
     select_mode: bool = False
     selected_count: int = 0
+    # TASK-34000.32 (ADR-067 amendment 2026-12-11): ``selected_count`` is
+    # the whole basket; this is how many of it sit on the rendered page.
+    # Both builders always pass it. ``None`` is a state built without page
+    # facts, read as "all here" (see ``selected_here``), never as "all off".
+    selected_on_page: int | None = None
     # task-2853 AC3: True while the bulk-delete confirmation ("Delete N
     # selected items? ..." + Delete/Cancel) should render in place of the
     # normal select-mode toolbar row.
@@ -886,6 +891,30 @@ class LibraryMediaCanvasState:
     # filter Input's draft. "" / False is a browse state built without it.
     scope_line: str = ""
     scope_clearable: bool = False
+
+    @property
+    def selected_here(self) -> int:
+        """How many selected items are on this page: ``selected_on_page``,
+        or the whole count when the state carries no page facts."""
+        if self.selected_on_page is None:
+            return self.selected_count
+        return self.selected_on_page
+
+
+def library_media_selection_summary(total: int, on_page: int) -> str:
+    """"N selected · M on this page" (ADR-067 amendment 2026-12-11)."""
+    return f"{total} selected · {on_page} on this page"
+
+
+def library_media_offpage_note(total: int, on_page: int) -> str:
+    """The line every bulk action shows first when the basket spans pages.
+
+    Amendment point 3 (planner ruling R3): Review, Analyze and Export act
+    on one press, so the statement stands under the summary. "" when every
+    selected item is on the page.
+    """
+    off_page = total - on_page
+    return f"Actions include {off_page} not on this page." if off_page > 0 else ""
 
 
 @dataclass(frozen=True)
@@ -1316,7 +1345,8 @@ def build_library_media_browse_state(
         preview_lines=preview_lines,
         count=result.total,
         select_mode=select_mode,
-        selected_count=sum(row.checked for row in rows),
+        selected_count=len(selected_ids),
+        selected_on_page=sum(row.checked for row in rows),
         confirming_bulk_delete=confirming_bulk_delete,
         delete_receipt_count=max(0, delete_receipt_count),
         delete_receipt_undo_failure=delete_receipt_undo_failure,
@@ -1628,7 +1658,8 @@ def build_library_media_state(
         preview_lines=preview_lines,
         count=total_count,
         select_mode=select_mode,
-        selected_count=selected_count,
+        selected_count=len(selected_ids),
+        selected_on_page=selected_count,
         confirming_bulk_delete=confirming_bulk_delete,
         delete_receipt_count=max(0, delete_receipt_count),
         delete_receipt_undo_failure=delete_receipt_undo_failure,
