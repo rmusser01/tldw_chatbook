@@ -128,6 +128,7 @@ async def test_master_shell_navigation_order_and_labels():
         ("nav-plugins", "F8 Plugins"),
         ("nav-kanban", "F9 Kanban"),
         ("nav-writing", "F10 Writing"),
+        ("nav-calendar", "F11 Calendar"),
     ]
 
 
@@ -144,6 +145,7 @@ def test_nav_button_label_numbering_scheme():
     assert nav_button_label("plugins", "Plugins") == "F8 Plugins"
     assert nav_button_label("kanban", "Kanban") == "F9 Kanban"
     assert nav_button_label("writing", "Writing") == "F10 Writing"
+    assert nav_button_label("calendar", "Calendar") == "F11 Calendar"
 
 
 @pytest.mark.asyncio
@@ -551,6 +553,7 @@ def test_shell_destination_hotkeys_keep_existing_destination_owners():
         "plugins": "f8",
         "kanban": "f9",
         "writing": "f10",
+        "calendar": "f11",
     }
     assert len(hotkey_bindings) == len(SHELL_DESTINATION_ORDER)
     from Tests.UI.css_destination_tour import DESTINATION_BODIES

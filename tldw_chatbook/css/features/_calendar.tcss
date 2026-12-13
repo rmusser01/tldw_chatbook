@@ -1,0 +1,167 @@
+/* ========================================
+ * FEATURES: Calendar
+ * ========================================
+ * Calendar workbench specific styles. Every selector uses the `calendar-`
+ * prefix so build_css.py splits this entire sheet into
+ * screen_feature_calendar.tcss (parsed lazily on first F10 visit).
+ * ======================================== */
+
+#calendar-root {
+    height: $ds-height-fill;
+    min-height: $ds-size-0;
+}
+
+#calendar-header {
+    height: auto;
+    padding: $ds-space-0 $ds-space-inset;
+    border-bottom: solid $ds-grid-line;
+    background: $ds-surface-panel;
+}
+
+.calendar-toolbar-btn {
+    width: $ds-width-auto;
+    min-width: $ds-control-action-min-width;
+    height: $ds-control-height-compact;
+    margin-right: $ds-space-inline;
+}
+
+#calendar-body {
+    layout: horizontal;
+    height: $ds-height-fill;
+    min-height: $ds-size-0;
+}
+
+#calendar-filter-rail {
+    width: $ds-sidebar-width;
+    min-width: $ds-sidebar-min-width;
+    max-width: $ds-sidebar-max-width;
+    height: $ds-height-fill;
+    background: $ds-surface-panel;
+    border-right: solid $ds-column-line;
+    padding: $ds-space-inset;
+}
+
+#calendar-main-pane {
+    width: $ds-width-fill;
+    height: $ds-height-fill;
+    min-width: $ds-size-0;
+    padding: $ds-space-inset;
+}
+
+#calendar-inspector {
+    width: $ds-sidebar-width;
+    min-width: $ds-sidebar-min-width;
+    max-width: $ds-sidebar-max-width;
+    height: $ds-height-fill;
+    background: $ds-surface-panel;
+    border-left: solid $ds-column-line;
+    padding: $ds-space-inset;
+}
+
+.calendar-pane-hidden {
+    display: none;
+}
+
+.calendar-week-strip {
+    layout: horizontal;
+    height: $ds-height-fill;
+    min-height: $ds-size-0;
+}
+
+.calendar-week-column {
+    width: $ds-width-fill;
+    min-width: $ds-size-22;
+    height: $ds-height-fill;
+    background: $ds-surface-panel;
+    border: solid $ds-grid-line;
+    padding: $ds-space-inset;
+    margin-right: $ds-space-inline;
+}
+
+.calendar-week-column.calendar-selected {
+    border: round $ds-focus-accent;
+}
+
+.calendar-agenda-item.calendar-selected,
+.calendar-agenda-item.calendar-selected:hover {
+    background: $ds-focus-bg;
+    color: $ds-focus-fg;
+    text-style: bold underline;
+}
+
+.calendar-week-card.calendar-selected,
+.calendar-week-card.calendar-selected:hover {
+    background: $ds-focus-bg;
+    border: round $ds-focus-accent;
+    color: $ds-focus-fg;
+    text-style: bold underline;
+}
+
+.calendar-badge-local {
+    color: $ds-authority-local;
+    text-style: $ds-text-strong;
+}
+
+.calendar-badge-provider {
+    color: $ds-authority-server;
+    text-style: $ds-text-strong;
+}
+
+.calendar-badge-scheduled {
+    color: $ds-status-info;
+    text-style: $ds-text-strong;
+}
+
+.calendar-readonly-field {
+    background: $ds-disabled-bg;
+    color: $ds-text-disabled-readable;
+}
+
+.calendar-warning-banner {
+    height: auto;
+    padding: $ds-space-0 $ds-space-inset;
+    margin-bottom: $ds-space-stack;
+    border-left: thick $ds-status-warning;
+    background: $ds-surface-panel;
+    color: $ds-status-warning-readable;
+}
+
+.calendar-modal-screen {
+    align: center middle;
+    background: $background $ds-opacity-dim;
+}
+
+.calendar-modal-dialog {
+    width: $ds-size-80;
+    max-width: $ds-percent-95;
+    height: auto;
+    max-height: $ds-percent-90;
+    border: tall $ds-control-edge;
+    background: $ds-surface-panel;
+    color: $ds-text-primary;
+    padding: $ds-space-1 $ds-space-2;
+}
+
+.calendar-modal-error {
+    height: auto;
+    color: $ds-status-error-readable;
+    margin-top: $ds-space-stack;
+}
+
+.calendar-sync-section {
+    height: auto;
+    margin-bottom: $ds-space-section;
+}
+
+.calendar-sync-row {
+    height: auto;
+    padding: $ds-space-inset;
+    margin-bottom: $ds-space-stack;
+    border: round $ds-grid-line;
+    background: $ds-surface-panel;
+}
+
+.calendar-sync-actions {
+    height: auto;
+    margin-top: $ds-space-stack;
+}

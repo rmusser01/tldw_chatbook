@@ -56,6 +56,7 @@ def install_adapters() -> tuple[OwnerAdapter, ...]:
             (name + ".recovery", "recovery_adapters")
             for name in (
                 "Agents",
+                "Calendar_Interop",
                 "Evals",
                 "Kanban_Interop",
                 "MCP",

@@ -189,6 +189,15 @@ _DOMAIN_EDGE_CONTRACTS: tuple[DomainEdgeContract, ...] = (
         view_model_contract="kanban_source_honest_view_v1",
         uses_event_contract=True,
     ),
+    DomainEdgeContract(
+        domain_id="calendar",
+        label="Calendar",
+        authority="local_and_server",
+        source_selector_states=("local", "server"),
+        view_model_contract="calendar_source_honest_view_v1",
+        uses_event_contract=True,
+        unsupported_local_reason_codes=("not_implemented_locally",),
+    ),
 )
 
 _REMOTE_ONLY_CONTRACTS: tuple[DomainEdgeContract, ...] = tuple(

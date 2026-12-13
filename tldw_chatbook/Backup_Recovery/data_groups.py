@@ -172,6 +172,7 @@ _GROUP_OWNERS = {
         "db.agent_runs",
         "agents.history",
         "workspaces.change_tracking",
+        "calendar.local",
         "kanban.local",
     ),
     "research": ("research.local", "db.subscriptions", "subscriptions.assets"),

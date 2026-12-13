@@ -830,14 +830,16 @@ def test_inventory_has_stable_unique_connection_and_backup_ids() -> None:
         # copy's restore marker when no secure keyring exists (TASK-40136).
         # C104 is the light-surface upgrade's read-only agent-use detection
         # (TASK-34100.5.3.2; it was C100 until dev minted C100-C103 above).
+        # C105 is the project index's existing-only read-only peer preflight.
+        # C106/C107/B43 own local Calendar SQLite storage and backup/recovery (PR #3019).
         # C08/C09 were the legacy settings window's VACUUM and integrity
         # workers; they left with the window (TASK-33244).
-        for number in range(1, 106) if number not in {8, 9, 10, 75, 97}
+        for number in range(1, 108) if number not in {8, 9, 10, 75, 97}
     ]
     assert [row["id"] for row in backup_rows] == [
         # B04-B09 were that window's six-owner bulk backup loop (TASK-33244).
         f"B{number:02d}"
-        for number in range(1, 43)
+        for number in range(1, 44)
         if number not in {4, 5, 6, 7, 8, 9, 10, 11, 12, 16, 34}
     ]
 
@@ -1442,7 +1444,7 @@ def test_backup_and_restore_rows_explicitly_opt_into_centralized_backup() -> Non
             "backup_connection_to_private": 3,
             "backup_open_connections_to_private": 2,
             "backup_profile_migration_boundary": 1,
-            "copy_private_sqlite": 24,
+            "copy_private_sqlite": 25,
             "migrate_profile_store_to_candidate": 1,
         }
     )
@@ -1580,6 +1582,7 @@ def test_backup_inventory_matches_current_sqlite_and_settings_operations() -> No
         ('tldw_chatbook/Sync_Interop/recovery', '_SyncAdapter.capture', "copy_private_sqlite"): 1,
         ('tldw_chatbook/Notes/recovery', '_FileNotesAdapter.capture', "copy_private_sqlite"): 1,
         ('tldw_chatbook/Backup_Recovery/rag_indexing', '_Indexing.capture', "copy_private_sqlite"): 1,
+        ('tldw_chatbook/Calendar_Interop/recovery', '_CalendarAdapter.capture', "copy_private_sqlite"): 1,
         ('tldw_chatbook/Kanban_Interop/recovery', '_KanbanAdapter.capture', "copy_private_sqlite"): 1,
         ('tldw_chatbook/DB/recovery_operations', '_WorkspacesAdapter.capture', "copy_private_sqlite"): 1,
         ('tldw_chatbook/DB/recovery_operations', '_AgentRunsAdapter.capture', "copy_private_sqlite"): 1,
@@ -1837,6 +1840,7 @@ def test_core_recovery_factory_exactly_matches_registered_backup_authority():
         'recovery.operations.sync',
         'recovery.operations.file_notes',
         'recovery.operations.agent_logs',
+        'recovery.operations.calendar',
         'recovery.operations.kanban',
         'recovery.operations.note_bindings',
         'recovery.files.persona',

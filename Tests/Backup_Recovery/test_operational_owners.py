@@ -24,6 +24,7 @@ def test_sync_capture_policy_keeps_runtime_authority_inactive():
         "Notifications",
         "Workspaces",
         "Subscriptions",
+        "Calendar_Interop",
         "Kanban_Interop",
         "Widgets.Tamagotchi",
         "Scheduling",
@@ -65,6 +66,13 @@ from tldw_chatbook.Backup_Recovery.models import (
 
 # Actual installed constructors, not hand-built schema/version labels.
 STORES = {
+    "calendar": (
+        "Calendar_Interop.local_calendar_db",
+        "LocalCalendarDB",
+        "Calendar_Interop.recovery",
+        "calendar.local",
+        None,
+    ),
     "kanban": (
         "Kanban_Interop.local_kanban_service",
         "LocalKanbanService",
@@ -180,13 +188,33 @@ def test_operational_schema_matches_actual_constructor(operational_store):
                     "SELECT value FROM local_kanban_schema_meta WHERE key='schema_version'"
                 ).fetchone()[0]
             )
+    elif name == "calendar":
+        with closing(sqlite3.connect(source)) as conn:
+            version = int(
+                conn.execute(
+                    "SELECT value FROM local_calendar_schema_meta WHERE key='schema_version'"
+                ).fetchone()[0]
+            )
     adapter = operational_adapter(name)
     assert (version, schema) in adapter.schema_policy().schema_sql
     assert adapter.validate(source) == ()
 
 
 def seed_operational(name, source, store):
-    if name == "kanban":
+    if name == "calendar":
+        cal = store.create_calendar(name="Retained calendar", timezone="UTC")
+        item = store.create_item(
+            calendar_id=cal.id,
+            kind="event",
+            title="Retained event",
+            start_at="2026-12-08T10:00:00+00:00",
+            end_at="2026-12-08T11:00:00+00:00",
+        )
+        store.upsert_recurrence(item.id, rrule="FREQ=WEEKLY;BYDAY=TU")
+        store.create_annotation(item.id, author_user_id=1, body="Retained note")
+        store.set_actor_local_tags(item.id, author_user_id=1, tags=["retained"])
+        store.create_link(item.id, target_type="note", target_id="note-1", label="Note")
+    elif name == "kanban":
         import asyncio
 
         asyncio.run(

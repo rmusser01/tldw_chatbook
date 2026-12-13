@@ -62,6 +62,7 @@ UNRESOLVED_OWNERS = (
     "runtime.event_state",
     "runtime.sync_state",
     "notes.sync_state",
+    "calendar.local",
     "kanban.local",
     "chat.dictionary_history",
     "personas",

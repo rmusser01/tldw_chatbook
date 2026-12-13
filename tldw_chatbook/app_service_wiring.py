@@ -5,8 +5,7 @@ Patch defining helpers and service classes here; patch app.py too when it reads
 the same name. TldwCli mixes this class before App and re-exports public helpers.
 Tests/Architecture/test_app_extracted_patch_targets.py guards moved patch targets."""
 
-from . import app_skill_wiring as _skill_wiring
-from . import app_collections_wiring as _collections_wiring
+from . import app_calendar_wiring as _calendar_wiring, app_collections_wiring as _collections_wiring, app_skill_wiring as _skill_wiring
 
 from .app_skill_wiring import (
     _disabled_builtin_skills,  # noqa: F401 - retained original importing/patch slot
@@ -775,6 +774,7 @@ def _collections_setup_sources_current(sources):
 class ServiceWiringMixin(
     _skill_wiring.SkillServiceWiringMixin,
     _collections_wiring.CollectionsServiceWiringMixin,
+    _calendar_wiring.CalendarServiceWiringMixin,
 ):
     """TldwCli's service composition (clusters C, E and O; TASK-33011).
 

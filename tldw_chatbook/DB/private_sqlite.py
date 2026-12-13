@@ -288,6 +288,12 @@ _SQLITE_OWNER_POLICIES = {
         "Read exact workspace and historical change roots for retained run logs.",
         preserve_read_only_source_mode=True, recovery_capture_allowed=True,
     ),
+    "recovery.operations.calendar": SQLiteOwnerPolicy(
+        "tldw_chatbook/Calendar_Interop/recovery", _PRIVATE_AND_READ_ONLY,
+        "Installed Calendar content/history snapshot with explicit schema metadata.",
+        centralized_backup_allowed=True, preserve_read_only_source_mode=True,
+        recovery_capture_allowed=True,
+    ),
     "recovery.operations.kanban": SQLiteOwnerPolicy(
         "tldw_chatbook/Kanban_Interop/recovery", _PRIVATE_AND_READ_ONLY,
         "Installed Kanban content/history snapshot with explicit schema metadata.",
@@ -432,6 +438,11 @@ _SQLITE_OWNER_POLICIES = {
         "tldw_chatbook/Evals/eval_orchestrator",
         _PRIVATE_FILE,
         "The evaluation orchestrator participates in default parent setup.",
+    ),
+    "calendar.local": SQLiteOwnerPolicy(
+        "tldw_chatbook/Calendar_Interop/local_calendar_db",
+        _PRIVATE_OR_MEMORY,
+        "Local Calendar supports private files and exact in-memory targets.",
     ),
     "kanban.local": SQLiteOwnerPolicy(
         "tldw_chatbook/Kanban_Interop/local_kanban_db",

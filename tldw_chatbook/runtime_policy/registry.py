@@ -227,6 +227,8 @@ FULL_AUDITED_CAPABILITY_IDS = frozenset(
         "meetings",
         "prompt_studio",
         "kanban_boards_tasks",
+        "calendar_core",
+        "calendar_external_sync",
         "translation_utility",
         "client_notifications",
         "server_runtime_config_discovery",
@@ -899,6 +901,45 @@ AUDITED_CAPABILITY_SEEDS = (
             _resource("kanban.comments", actions=CRUD_ACTIONS),
             _resource("kanban.search", actions=(LIST, DETAIL)),
             _resource("kanban.card_links", actions=(LIST, DETAIL, CREATE, DELETE)),
+        ),
+    ),
+    _capability(
+        "calendar_core",
+        "Calendar Core",
+        "calendar",
+        sources=SEPARATED_SOURCES,
+        resources=(
+            _resource("calendar.calendars", actions=(LIST, CREATE)),
+            _resource("calendar.memberships", actions=(LIST, CREATE, DELETE)),
+            _resource(
+                "calendar.items",
+                actions=(LIST, DETAIL, CREATE, UPDATE, DELETE, LAUNCH),
+            ),
+            _resource("calendar.views", actions=(LIST, DETAIL)),
+            _resource("calendar.annotations", actions=(LIST, CREATE)),
+            _resource("calendar.local_tags", actions=(UPDATE,)),
+            _resource("calendar.links", actions=(LIST, CREATE, DELETE)),
+            _resource("calendar.reminders", actions=(CREATE,)),
+        ),
+    ),
+    _capability(
+        "calendar_external_sync",
+        "Calendar External Sync",
+        "calendar",
+        sources=REMOTE_ONLY_SOURCES,
+        resources=(
+            _resource(
+                "calendar.external_accounts",
+                actions=(LIST, CREATE, DELETE, LAUNCH),
+            ),
+            _resource(
+                "calendar.external_bindings",
+                actions=(LIST, CREATE, UPDATE, DELETE),
+            ),
+            _resource(
+                "calendar.external_sync",
+                actions=(DETAIL, OBSERVE_LIST, LAUNCH),
+            ),
         ),
     ),
     _capability(

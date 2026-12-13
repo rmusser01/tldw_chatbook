@@ -8,6 +8,7 @@ from importlib import import_module
 from loguru import logger
 
 from tldw_chatbook.Constants import (
+    TAB_CALENDAR,
     TAB_CCP,
     TAB_EVALS,
     TAB_KANBAN,
@@ -85,6 +86,7 @@ _SCREEN_OWNED_ROUTE_CSS: dict[str, tuple[str, ...]] = {
     TAB_WORKFLOWS: ("screen_feature_workflows.tcss",),
     TAB_PERSONAS: ("screen_feature_roleplay.tcss",),
     TAB_WRITING: ("screen_feature_writing.tcss",),
+    TAB_CALENDAR: ("screen_feature_calendar.tcss",),
 }
 
 
@@ -185,6 +187,13 @@ _SCREEN_ROUTES: dict[str, ScreenRoute] = {
         TAB_KANBAN,
         "tldw_chatbook.UI.Kanban.kanban_board_screen",
         "KanbanBoardScreen",
+    ),
+    TAB_CALENDAR: ScreenRoute(
+        "calendar",
+        TAB_CALENDAR,
+        "tldw_chatbook.UI.Calendar.calendar_screen",
+        "CalendarScreen",
+        reusable=False,
     ),
     "acp": ScreenRoute(
         "acp", "acp", "tldw_chatbook.UI.Screens.acp_screen", "ACPScreen"

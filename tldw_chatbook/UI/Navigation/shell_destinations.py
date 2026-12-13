@@ -212,6 +212,15 @@ SHELL_DESTINATION_ORDER: tuple[ShellDestination, ...] = (
         palette_aliases=("manuscript", "chapters", "scenes", "prose"),
         navigation_priority=45,
     ),
+    ShellDestination(
+        "calendar",
+        "Calendar",
+        "calendar",
+        "Agenda and week calendar over local events, tasks, scheduled runs, and CalDAV calendars.",
+        "Open Calendar.",
+        palette_aliases=("agenda", "week", "events", "caldav"),
+        navigation_priority=78,
+    ),
 )
 
 _BY_DESTINATION_ID: Mapping[str, ShellDestination] = {
@@ -250,6 +259,7 @@ SHELL_DESTINATION_SHORTCUTS: Mapping[str, str] = MappingProxyType(
         "plugins": "f8",
         "kanban": "f9",
         "writing": "f10",
+        "calendar": "f11",
     }
 )
 

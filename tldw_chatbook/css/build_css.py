@@ -345,6 +345,7 @@ CSS_MODULES = [
     "features/_logs.tcss",
     "features/_writing.tcss",
     "features/_workflows.tcss",
+    "features/_calendar.tcss",
     # Roleplay frame B1: Roleplay's own vocabulary, split whole into
     # screen_feature_roleplay.tcss (see SCREEN_OWNED_SPLITS).
     "features/_roleplay.tcss",
@@ -755,6 +756,14 @@ SCREEN_OWNED_SPLITS: tuple[ScreenOwnedSplit, ...] = (
                 "-agent-hidden",
             )
         },
+        pinned=frozenset(),
+    ),
+    # Calendar screen-owned rules: parsed lazily on first F11 visit via
+    # TldwCli._SCREEN_OWNED_ROUTE_CSS[TAB_CALENDAR].
+    ScreenOwnedSplit(
+        modules=("features/_calendar.tcss",),
+        sheets={"calendar": "screen_feature_calendar.tcss"},
+        prefixes={"calendar": ("calendar",)},
         pinned=frozenset(),
     ),
 )

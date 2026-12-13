@@ -31,10 +31,12 @@ from __future__ import annotations
 
 import calendar
 from collections import defaultdict
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, Literal
 
+from tldw_chatbook.Constants import SCHEDULES_NAV_CONTEXT_TASK_ID
 from tldw_chatbook.Scheduling.db.scheduled_tasks_db import DORMANT_TRANSFER_STATES
 from tldw_chatbook.Scheduling.models import ReminderTask, ScheduleKind
 from tldw_chatbook.Scheduling.schedule_compute import _parse_time_of_day
@@ -858,3 +860,95 @@ def sort_rows(rows: list[UnifiedRow], chip: Chip) -> list[UnifiedRow]:
         reverse=True,
     )
     return active_rows + paused_rows
+
+
+def _duplicate_definition_payload(definition: dict[str, Any]) -> dict[str, Any]:
+    """Build a `save_definition`-shaped CREATE payload from an existing definition row.
+
+    Hoisted from ``schedules_workbench.py`` (same Textual-free donor pattern as the
+    formatters above) so the workbench stays under its size ratchet while preserving
+    every field contract verbatim.
+    """
+    name = str(definition.get("name") or "Untitled automation")
+    input_fields = definition.get("input")
+    schedule = definition.get("schedule")
+    config = definition.get("config")
+    notification_policy = definition.get("notification_policy")
+    return {
+        "family": str(definition.get("family") or "recurring_question"),
+        "name": f"{name} (copy)",
+        "input": dict(input_fields) if isinstance(input_fields, dict) else {},
+        "schedule": dict(schedule) if isinstance(schedule, dict) else {},
+        "config": dict(config) if isinstance(config, dict) else {},
+        "notification_policy": dict(notification_policy)
+        if isinstance(notification_policy, dict)
+        else {"on_success": False, "on_failure": False},
+    }
+
+
+def extract_navigation_task_id(context: Mapping[str, Any] | None) -> str | None:
+    """Normalize a deep-linked task/definition id from navigation context."""
+    if not isinstance(context, Mapping):
+        return None
+    raw_task_id = context.get(SCHEDULES_NAV_CONTEXT_TASK_ID)
+    if raw_task_id is None:
+        return None
+    task_id = str(raw_task_id).strip()
+    return task_id or None
+
+
+def _row_matches_task_id(row: UnifiedRow, target_id: str) -> bool:
+    """Return whether a queue row corresponds to a deep-linked task/definition id."""
+    if row.row_id == target_id:
+        return True
+    if row.kind == "reminder":
+        task = row.source_row
+        return isinstance(task, ReminderTask) and str(task.id) == target_id
+    if row.kind == "definition" and isinstance(row.source_row, Mapping):
+        local_id = str(row.source_row.get("id") or "")
+        server_id = str(row.source_row.get("server_id") or "")
+        return target_id in ({local_id, server_id} - {""})
+    return False
+
+
+def resolve_deep_link_focus(
+    all_rows: Sequence[UnifiedRow],
+    visible_rows: Sequence[UnifiedRow],
+    pending_id: str | None,
+    *,
+    chip: Chip,
+    filter_text: str,
+) -> tuple[list[UnifiedRow], Chip, str, int | None, bool]:
+    """Locate ``pending_id`` in ``visible_rows``, resetting hidden filters if needed.
+
+    When ``pending_id`` matches a row in ``all_rows`` that is currently hidden by
+    ``filter_text`` or a non-``"all"`` chip (or a completed bucket mismatch), the
+    filter text is cleared and the chip is reset so the target row is visible.
+    """
+    rows_out = list(visible_rows)
+    if pending_id is None:
+        return (rows_out, chip, filter_text, None, False)
+
+    for index, row in enumerate(rows_out):
+        if _row_matches_task_id(row, pending_id):
+            return (rows_out, chip, filter_text, index, False)
+
+    matched_any = next(
+        (row for row in all_rows if _row_matches_task_id(row, pending_id)), None
+    )
+    if matched_any is None:
+        return (rows_out, chip, filter_text, None, False)
+
+    if filter_text or chip != "all" or matched_any.bucket == "completed":
+        next_chip: Chip = "completed" if matched_any.bucket == "completed" else "all"
+        next_filter = ""
+        rows_out = sort_rows(
+            filter_rows(list(all_rows), chip=next_chip, query=next_filter),
+            next_chip,
+        )
+        for index, row in enumerate(rows_out):
+            if _row_matches_task_id(row, pending_id):
+                return (rows_out, next_chip, next_filter, index, True)
+        return (rows_out, next_chip, next_filter, None, True)
+
+    return (rows_out, chip, filter_text, None, False)

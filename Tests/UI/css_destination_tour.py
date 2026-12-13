@@ -21,6 +21,7 @@ DESTINATION_BODIES = {
     "meetings": "#meetings-transcript",
     "kanban": "#kanban-board-root",
     "writing": "#writing-root",
+    "calendar": "#calendar-root",
 }
 
 

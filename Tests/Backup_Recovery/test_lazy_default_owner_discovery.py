@@ -1,4 +1,4 @@
-"""Observable absence of the installed app's six lazily opened SQLite owners."""
+"""Observable absence of the installed app's seven lazily opened SQLite owners."""
 
 import importlib
 from pathlib import Path
@@ -10,6 +10,7 @@ from tldw_chatbook.Backup_Recovery.profile_paths import user_data_dir
 
 
 OWNERS = (
+    ("Calendar_Interop", "calendar.local", None),
     ("Kanban_Interop", "kanban.local", None),
     ("Notifications", "notifications.client", "notifications_db_path"),
     ("Notifications", "runtime.event_state", None),

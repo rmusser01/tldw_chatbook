@@ -43,6 +43,7 @@ TAB_SKILLS = "skills"
 TAB_SETTINGS = "settings"
 TAB_MEETINGS = "meetings"
 TAB_KANBAN = "kanban"
+TAB_CALENDAR = "calendar"
 
 # Library navigation-context contract keys and values.
 LIBRARY_NAV_CONTEXT_MODE = "mode"
@@ -85,6 +86,9 @@ WATCHLISTS_SECTION_RUNS = "runs"
 # (mirroring its saved-view restore pattern).
 MEDIA_NAV_CONTEXT_BROWSE_SUBVIEW = "browse_subview"
 MEDIA_BROWSE_SUBVIEW_READ_IT_LATER = "read-it-later"
+
+# Schedules navigation-context contract keys.
+SCHEDULES_NAV_CONTEXT_TASK_ID = "task_id"
 
 ALL_TABS = [
     TAB_CHAT,
@@ -138,6 +142,7 @@ TAB_DISPLAY_LABELS = {
     TAB_SETTINGS: "Settings",
     TAB_MEETINGS: "Meetings",
     TAB_KANBAN: "Kanban",
+    TAB_CALENDAR: "Calendar",
 }
 
 

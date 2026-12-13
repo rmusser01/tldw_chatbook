@@ -111,6 +111,7 @@ _OWNER_LABELS = {
     "agents.history": "Agent run logs",
     "audio.history": "Audio history",
     "cache.model_catalog": "Model catalog cache",
+    "calendar.local": "Calendar",
     "chat.dictionary_history": "Chat dictionary history",
     "chat.grammars": "Generation grammars",
     "chat.prompt_history": "Prompt history",
