@@ -206,12 +206,57 @@ async def test_a_close_whose_coroutine_is_closed_still_stops_a_late_start(
     service = _held_service(tmp_path, monkeypatch, entered, release)
     try:
         await _cancel_a_startup_waiter(service, entered)
-        thread = service._thread
         closing = service.aclose()
         closing.send(None)  # runs to its wait for the start
         assert service._closed
         closing.close()  # raised "coroutine ignored GeneratorExit" before
     finally:
         release.set()
-    await asyncio.to_thread(thread.join, 10)
-    assert not thread.is_alive()
+        await asyncio.to_thread(service._thread.join, 10)
+        stranded = service._thread.is_alive()
+        if stranded:  # stop it so a regression fails here, not hangs the run
+            service._loop.call_soon_threadsafe(service._loop.stop)
+            await asyncio.to_thread(service._thread.join, 10)
+    assert not stranded
+
+
+@pytest.mark.asyncio
+async def test_a_closed_close_leaves_no_failed_start_unretrieved(tmp_path, monkeypatch):
+    """A start that fails after its close coroutine was closed is still read."""
+    entered, release = threading.Event(), threading.Event()
+    service = _busy_service(tmp_path, monkeypatch, entered, release)
+    loop = asyncio.get_running_loop()
+    seen = []
+    previous = loop.get_exception_handler()
+    loop.set_exception_handler(lambda _loop, context: seen.append(context))
+    try:
+        try:
+            await _cancel_a_startup_waiter(service, entered)
+            closing = service.aclose()
+            closing.send(None)
+            closing.close()
+        finally:
+            release.set()
+        await asyncio.to_thread(service._thread.join, 10)
+        del service, closing
+        for _ in range(3):
+            gc.collect()
+            await asyncio.sleep(0)
+    finally:
+        release.set()
+        loop.set_exception_handler(previous)
+    assert not _unretrieved(seen), seen
+
+
+@pytest.mark.asyncio
+async def test_a_cancelled_start_is_joined_not_raised_by_close(tmp_path, monkeypatch):
+    """Close joins a start whose readiness was cancelled; only its own cancel re-raises."""
+    entered, release = threading.Event(), threading.Event()
+    service = _held_service(tmp_path, monkeypatch, entered, release)
+    try:
+        await _cancel_a_startup_waiter(service, entered)
+        service._ready.cancel()
+    finally:
+        release.set()
+    await asyncio.wait_for(service.aclose(), 10)
+    assert not service._thread.is_alive()

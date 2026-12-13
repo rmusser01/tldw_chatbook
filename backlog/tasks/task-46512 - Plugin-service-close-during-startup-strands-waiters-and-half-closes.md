@@ -13,7 +13,7 @@ dependencies: []
 ## Description
 
 <!-- SECTION:DESCRIPTION:BEGIN -->
-A review of TASK-45977 found three problems in `PluginService` shutdown that are the same on dev:
+A review of TASK-45977 found three problems in `PluginService` shutdown that are the same on dev. A probe showed the first; the second and third come from reading the code and have not been reproduced:
 - A waiter that is not cancelled hangs forever if `aclose` runs while the worker is starting. Close stops the worker loop in the same batch as the waiter's `run_coroutine_threadsafe` callback, so `_invoke` never runs. The probe logged "Task was destroyed but it is pending!", "coroutine '_invoke' was never awaited" and "RuntimeError: Event loop is closed". `_ordinary_calls` is only checked inside `finalize`, and `finalize` is skipped while the start is in progress.
 - An `aclose` cancelled while it awaits `finalize` leaves `_closing=True` and `_closed=False`, and the worker loop keeps running until someone retries `aclose`.
 - `finalize` (`usage.shutdown()`) is skipped for a start that lands after close has begun.
