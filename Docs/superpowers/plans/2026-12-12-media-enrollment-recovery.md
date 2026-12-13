@@ -28,4 +28,4 @@ All 103 targeted Chatbook regressions and 18 server tests passed. Two server Pos
 
 Both authenticated scenarios passed on the patched server. Keeping local edits took 468.54 seconds and choosing the home copies through mounted Settings took 469.16 seconds. Both initial Media captures returned HTTP 200 on each home. Each test verified the conflict winner, subsequent edits from each installation and the Media and Chat bytes. Tests used the actual paired checkout with disposable SQLite homes and invoked production polling callbacks directly.
 
-The verified server change is local commit `7c8e622319` on `codex/sync-history-integration-20261210`.
+The server fix for concurrent Media publication is included in [tldw_server #4766](https://github.com/rmusser01/tldw_server/pull/4766).

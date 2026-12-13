@@ -1,4 +1,4 @@
--- ADR-382. Enrollment and thread receipts belong to the native Chat library.
+-- ADR-400. Enrollment and thread receipts belong to the native Chat library.
 CREATE TABLE research_chat_home (
     singleton INTEGER PRIMARY KEY CHECK(singleton=1), binding TEXT NOT NULL
 );

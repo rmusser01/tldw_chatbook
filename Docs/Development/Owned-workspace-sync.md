@@ -30,7 +30,7 @@ Older servers stored a selected flag on each source. On upgrade, a workspace wit
 
 The exchange supports up to 4,096 sources per workspace. If any target is missing, trashed, private to the device, or outside the enrolled Media library, that workspace's source list is held together. Resolve the target or unlink it in the originating workspace and sync again. **Review source changes…** compares independently edited lists. Source folders and annotations stay on the device. A workspace with a mixed Notes and Media retrieval scope needs that scope resolved before its direct source selection can travel.
 
-Conversation membership and studio artifacts have separate owners. Folder paths, SSH bindings, tools and sharing permissions are configured by the installation or server that grants them. [Workspace ownership decision](../../backlog/decisions/382-owned-workspace-sync.md)
+Conversation membership and studio artifacts have separate owners. Folder paths, SSH bindings, tools and sharing permissions are configured by the installation or server that grants them. [Workspace ownership decision](../../backlog/decisions/400-owned-workspace-sync.md)
 
 ## Research workspace Chat
 

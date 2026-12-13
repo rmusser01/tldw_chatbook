@@ -1,4 +1,4 @@
--- ADR-382. Passive history must never become a Console replay checkpoint.
+-- ADR-400. Passive history must never become a Console replay checkpoint.
 CREATE TABLE research_chat_message_details (
     message_id TEXT PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
     tools_json TEXT, citations_json TEXT,
