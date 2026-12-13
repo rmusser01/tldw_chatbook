@@ -505,11 +505,11 @@ def library_rag_scope_toggle_children(state: LibraryRagPanelState) -> list[Widge
 
     Shared by the panel's own `compose()` and the screen's incremental
     refresh so both build identical toggles from the same state. Only
-    `LIBRARY_RAG_SCOPE_TOGGLE_SOURCE_TYPES` (notes/media/conversations) get
-    a toggle -- workspaces/collections have no retrieval seam of their own.
+    `LIBRARY_RAG_SCOPE_TOGGLE_SOURCE_TYPES` (notes/media/conversations/prompts)
+    get a toggle -- workspaces/collections have no retrieval seam of their own.
 
     TASK-34000.34 L-23: the four sit in ``#library-rag-scope-toggles``, a
-    two-column grid (one row each, no gaps), so Sources takes two rows at
+    two-column grid (one row each, no gaps), so the toggles take two rows at
     every width.
 
     Args:

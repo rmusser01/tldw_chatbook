@@ -389,9 +389,9 @@ async def _click_ask_and_land(host, screen, pilot, landing):
 
 @pytest.mark.parametrize("provider", ["ready", "none"])
 async def test_double_click_on_ask_never_flips_a_source(monkeypatch, provider):
-    """Fix rounds 2-3 (re-review N1). At 100x30 the landing scrolls a Sources
-    toggle under the pointer, so a double-click's second click flipped that
-    source: Prompts with a provider, Media without. A pointer landing now
+    """Fix rounds 2-3 (re-review N1). At the heights named in the comment
+    below, the landing scrolls a Sources toggle under the pointer, so a
+    double-click's second click flipped that source. A pointer landing now
     stamps itself; one Sources press within the click interval is absorbed
     and focus goes back to the landing target. Once the stamp is used, a
     single click toggles and a second toggles back. The clock is driven by

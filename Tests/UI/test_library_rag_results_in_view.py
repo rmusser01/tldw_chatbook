@@ -1,9 +1,10 @@
 """Sources take two rows and results land in view (TASK-34000.34 L-23, AC#5, AC#6).
 
-At 100x30 the four Sources toggles took three rows each, so after a Search
-or RAG Answer run neither heading was on screen. The toggles now share a
-two-column grid; the run lands the Answer or Evidence heading and its first
-line in view while the focused control stays painted (TASK-32751).
+At 100x30 the four Sources toggles took three rows each, so a run left the
+Answer or Evidence heading on the panel's last row with its first line below
+the fold. The toggles now share a two-column grid; the run lands the Answer
+or Evidence heading and its first line in view while the focused control
+stays painted (TASK-32751).
 
 The run test also pins the painted Sources strip at two rows or fewer, so a
 taller strip that still squeezes the heading in fails AC#5's pin too, not
