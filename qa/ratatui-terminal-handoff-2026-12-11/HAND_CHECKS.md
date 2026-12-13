@@ -134,6 +134,8 @@ Start a new run, press `l`, type `abc` into the field, and wait a second.
    is on screen at that moment and no key is read, so the signal is the
    only way out and the shell acts on it: it ends the host, puts the
    terminal back and exits with code 130 (4 of 4 pseudo-terminal runs).
+   It ends this minimal host with a kill; a product shell would have to
+   wait for the application's own exit (README, "Ctrl+C at a switch").
    If the shell's lines appear first, the Ctrl+C was late and must show in
    window B as a key at the shell: try again.
 

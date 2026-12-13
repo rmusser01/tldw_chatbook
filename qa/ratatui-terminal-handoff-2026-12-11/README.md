@@ -1100,6 +1100,13 @@ a run (`results/hand-pty-sig*-ctrlc-*.json` before the fix,
   wins and a signal is counted and ignored. Which the product does under
   the shell is open in ADR-385. The full application was not run with a
   Ctrl+C at a switch.
+- **At boot the spike's shell ends the host with a kill, without warning.**
+  That is harmless for the minimal child. The application can be writing
+  while it starts (the first frame came 28 to 45 s after launch in the
+  full-application runs), and it allows its own exit 120 s so that a write
+  is not cut off. A product shell has to wait for the host's own bounded
+  exit there. The application's `SIGINT` rule starts that exit by itself
+  when the signal reaches it, as it does at boot. Not built and not run.
 - Ctrl+Break and closing the window are left to Windows and were not run.
 - While the session runs, a program the host starts on the same console also
   gets no Ctrl+C signal, because the console's mode is shared. Whether any
