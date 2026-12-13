@@ -4,7 +4,7 @@ title: Tests leak SQLite file handles until xdist workers pass 1024 open files
 status: To Do
 assignee: []
 created_date: '2026-12-12 08:34'
-updated_date: '2026-12-13 00:37'
+updated_date: '2026-12-13 02:20'
 labels:
   - follow-up
   - testing
@@ -23,7 +23,7 @@ references:
 Found during TASK-45911. Many tests open SQLite databases under their own `tmp_path` (ChaChaNotes, the media DB and others) and leave them open. The handles pile up in each xdist worker for the rest of the run. At each 200-file mark, the plugin below listed the 40 paths held most often. They were SQLite files (and their `-wal` files) under the tmp paths of tests that had already finished, plus repeated handles to the shared profile's own databases. In one worker at 1,402 open files, it held 16 handles to the subscriptions DB and 14 to the evals DB. Once a worker passes 1023 open files, `select()` fails with `ValueError: filedescriptor out of range in select()` (seen in `Tools/test_workspace_worker_test_support.py`), and later tests in that worker fail for reasons that have nothing to do with them.
 
 Evidence, from a scratch pytest plugin that counted each worker's open files after every test (macOS, `-n 4`). Both runs below covered the same paths in the same order.
-- The full run of the TASK-45911 enrolled entries on dev 647f3e6484 peaked at 963, 1,324, 1,793 and 2,168 open files across its four workers. On the TASK-45911 branch (3a6aef04c0, same paths) the peaks were 526, 1,251, 1,512 and 1,524. At the top marks, most of the open files were ChaChaNotes and media databases (and their `-wal` files) under other tests' tmp paths.
+- The full run of the TASK-45911 enrolled entries on dev 647f3e6484 peaked at 963, 1,324, 1,793 and 2,168 open files across its four workers. On the TASK-45911 branch (fec154ecdb, same paths) the peaks were 526, 1,251, 1,512 and 1,524. At the top marks, most of the open files were ChaChaNotes and media databases (and their `-wal` files) under other tests' tmp paths.
 - Open files gained per file:
 
   | File | Branch run | Dev run |

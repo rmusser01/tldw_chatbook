@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@claude'
 created_date: '2026-09-07 20:27'
-updated_date: '2026-12-13 00:37'
+updated_date: '2026-12-13 02:20'
 labels:
   - library
   - media
@@ -29,7 +29,7 @@ Found during PR N's final review census. `Tests/Live/test_library_media_trash_pa
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Fixed on branch `arch/unlaned-config-reds-2` (TASK-45911), rebased on dev e3a25ae404.
+Fixed on branch `arch/unlaned-config-reds-2` (TASK-45911), rebased on dev dc428ba9d5.
 
 **The page-2 RuntimeError is the walk's own.** `_LiveTrashProbe.fail_scope` raises it on purpose, once, so the Trash view shows Retry. It is not a product failure.
 
