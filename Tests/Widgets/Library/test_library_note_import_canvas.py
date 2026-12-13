@@ -6,6 +6,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from textual import events
 from textual.app import App, ComposeResult
 from textual.containers import Container, VerticalScroll
 from textual.widgets import Button, Input, Static
@@ -127,6 +128,11 @@ class _CanvasApp(ConsolidatedCSSApp):
 
     def on_library_note_import_canvas_page_requested(
         self, message: LibraryNoteImportCanvas.PageRequested
+    ) -> None:
+        self.messages.append(message)
+
+    def on_library_note_import_canvas_view_imported_notes_requested(
+        self, message: LibraryNoteImportCanvas.ViewImportedNotesRequested
     ) -> None:
         self.messages.append(message)
 
@@ -592,6 +598,61 @@ async def test_receipt_is_truthful_about_partial_cancel_and_retryable_failures()
         await pilot.pause()
 
     assert isinstance(app.messages[-1], LibraryNoteImportCanvas.RetryRequested)
+
+
+async def test_a_click_survives_an_unchanged_receipt_resync() -> None:
+    """A Library refresh between MouseDown and MouseUp keeps the click (TASK-46511).
+
+    Library refreshes (tree pages, trash, entry state) re-sync the canvas with
+    an unchanged snapshot. Textual makes a Click only when MouseUp lands on the
+    very widget MouseDown did, so recomposing in between lost it.
+    """
+    app = _CanvasApp(
+        _snapshot(
+            phase="receipt",
+            status_line="Import complete.",
+            receipt_line="10 imported · 0 updated · 0 skipped · 0 failed",
+            notes_written=10,
+        )
+    )
+
+    async with app.run_test(size=(80, 24)) as pilot:
+        await pilot.pause()
+        canvas = app.query_one("#import-canvas", LibraryNoteImportCanvas)
+        view = app.query_one("#note-import-view-notes", Button)
+        x, y = view.region.offset
+        mouse = dict(
+            widget=None,
+            x=x,
+            y=y,
+            delta_x=0,
+            delta_y=0,
+            button=1,
+            shift=False,
+            meta=False,
+            ctrl=False,
+            screen_x=x,
+            screen_y=y,
+        )
+        # Through App.on_event, as the driver sends them (pilot bypasses it).
+        app.post_message(events.MouseDown(**mouse))
+        await pilot.pause()
+        canvas.sync_state(replace(canvas.snapshot))
+        await pilot.pause()
+        app.post_message(events.MouseUp(**mouse))
+        await pilot.pause()
+        assert [
+            message
+            for message in app.messages
+            if isinstance(message, LibraryNoteImportCanvas.ViewImportedNotesRequested)
+        ], "the click between MouseDown and MouseUp was lost"
+        assert app.query_one("#note-import-view-notes", Button) is view
+
+        # A real change still re-renders the receipt.
+        canvas.sync_state(replace(canvas.snapshot, notes_written=11))
+        await pilot.pause()
+        changed = app.query_one("#note-import-view-notes", Button)
+        assert changed.label.plain == "View 11 imported notes"
 
 
 async def test_dynamic_user_names_are_plain_text_not_markup() -> None:

@@ -586,6 +586,14 @@ class LibraryNoteImportCanvas(PostRecomposeCallback, Vertical):
         if snapshot.phase in {"select", "destination"}:
             self._sync_destination_controls(snapshot)
             return
+        if snapshot == previous:
+            # TASK-46511: Library refreshes (tree pages, trash, entry state)
+            # re-sync this canvas with an unchanged snapshot. Recomposing then
+            # replaced Import, Cancel, Retry or View under the pointer, and
+            # Textual only makes a Click when MouseUp lands on the widget
+            # MouseDown did, so the click was lost. (The parent notes canvas
+            # runs its follow-up at once when this skips its recompose.)
+            return
         collision_only = (
             snapshot.phase == "review"
             and previous.preview_items == snapshot.preview_items
