@@ -30,9 +30,13 @@ from typing import Any
 
 
 class SetupProbeCategory(StrEnum):
-    """How one setup probe ended (spec D5's table, plus the two good ends)."""
+    """How one setup probe ended (spec D5's table, plus the good ends)."""
 
     REPLIED = "replied"
+    #: The model answered but used the whole test allowance thinking: no
+    #: visible text by the length limit (D5: "empty visible text at the
+    #: length limit counts as replied"; code review, IMPORTANT 1).
+    REPLIED_THINKING_ONLY = "replied_thinking_only"
     STOPPED = "stopped"
     KEY_REJECTED = "key_rejected"
     NO_CREDIT = "no_credit"
@@ -155,6 +159,18 @@ def _is_connection_failure(exc: BaseException) -> bool:
         if "connect" in name and "timeout" not in name:
             return True
     return bool(_CONNECTION_WORDS.search(_words(exc)))
+
+
+def is_thinking_capture_failure(exc: BaseException) -> bool:
+    """Whether Console could not close a thinking block the reply opened.
+
+    An inline ``<think>`` block still open when the stream ended (the length
+    limit reached while thinking) is raised as ``ProviderThinkingCaptureError``
+    (code review, IMPORTANT 1). Matched by name: the gateway is not imported.
+    """
+    return any(
+        type(item).__name__ == "ProviderThinkingCaptureError" for item in _chain(exc)
+    )
 
 
 def is_probe_parameter_rejection(

@@ -936,6 +936,73 @@ async def test_first_token_seconds_count_from_dispatch(tmp_path, monkeypatch) ->
         assert result.elapsed_seconds >= 0.6
 
 
+@pytest.mark.parametrize("inline", [False, True], ids=["structured", "inline-think"])
+async def test_a_reply_that_spent_the_whole_cap_thinking_is_a_thinking_only_reply(
+    tmp_path, monkeypatch, inline
+) -> None:
+    """Code review (IMPORTANT 1): a model that thinks through the whole cap
+    and stops at the length limit with no visible text answered -- the key
+    and model work -- but used its whole test allowance thinking (D5: "empty
+    visible text at the length limit counts as replied"). Console fails the
+    turn ("Provider stream ended without content." for structured reasoning;
+    an unclosed ``<think>`` is a thinking-capture failure); the probe names
+    it, and carries Console's copy even though the turn's result has none."""
+    import httpx
+
+    from tldw_chatbook.Provider_Contract.thinking_blocks import (
+        THINKING_ENVELOPE_VERSION,
+    )
+
+    async with _console(
+        tmp_path, monkeypatch, response_mode="stream", structured_thinking=not inline
+    ) as console:
+        app = _app_for(console)
+        if inline:
+            # A template that thinks inline: Console splits a start-anchored
+            # <think> block when the resolution says thinking is displayable.
+            resolve = console.gateway.resolve_for_send
+
+            async def displayable(selection):
+                return replace(
+                    await resolve(selection),
+                    thinking_stream_disposition="displayable",
+                    thinking_round_trip_version=THINKING_ENVELOPE_VERSION,
+                )
+
+            monkeypatch.setattr(console.gateway, "resolve_for_send", displayable)
+        field = "content" if inline else "reasoning_content"
+        opening = "<think>" if inline else ""
+
+        async def think_through_the_cap(_request, _respond):
+            async def body():
+                yield (
+                    'data: {"choices":[{"delta":{"%s":"%sA greeting, five words."}}]}\n\n'
+                    % (field, opening)
+                ).encode()
+                yield (
+                    'data: {"choices":[{"delta":{"%s":" Let me count them..."}}]}\n\n'
+                    % field
+                ).encode()
+                yield b'data: {"choices":[{"delta":{},"finish_reason":"length"}]}\n\n'
+                yield b"data: [DONE]\n\n"
+
+            return httpx.Response(
+                200, content=body(), headers={"content-type": "text/event-stream"}
+            )
+
+        _serve_with(console, think_through_the_cap)
+
+        result = await run_setup_probe(app, "llama_cpp", "qwen3.7-27b")
+
+        # Compared by value, so the pre-fix result reads in the failure.
+        assert (result.category, bool(result.visible_copy)) == (
+            "replied_thinking_only",
+            True,  # Console's own copy is carried
+        ), result
+        assert result.reply == ""
+        assert result.first_token_seconds is not None  # the thinking started it
+
+
 #: A provider's success reply, per wire format, for the hosted wire tests.
 _HOSTED_REPLIES = {
     "openai": {

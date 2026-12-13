@@ -382,11 +382,20 @@ def _outcome(
     replied: bool = False,
 ) -> SetupProbeCategory:
     from .console_chat_models import ConsoleRunStatus
-    from .console_setup_probe_failures import categorize_failure
+    from .console_setup_probe_failures import (
+        categorize_failure,
+        is_thinking_capture_failure,
+    )
 
+    # The provider answered (its first item came) but nothing visible did:
+    # the model used the whole cap thinking (code review, IMPORTANT 1).
+    thought_only = not replied and not stopped and scope.answered_at is not None
     if timed_out:
         return SetupProbeCategory.FIRST_TOKEN_TOO_SLOW
     if scope.failure is not None:
+        if thought_only and is_thinking_capture_failure(scope.failure):
+            # An inline <think> block still open when the reply ended.
+            return SetupProbeCategory.REPLIED_THINKING_ONLY
         return categorize_failure(
             scope.failure, provider=provider, probe_parameters=scope.probe_parameters
         )
@@ -405,7 +414,12 @@ def _outcome(
         # The reply streamed and no provider failure was seen, yet the turn
         # failed: Console caught a failure to save it (a transient "database
         # is locked" on the reply's 'complete' write; review round r2, R2-1).
-        return SetupProbeCategory.REPLY_NOT_SAVED if replied else SetupProbeCategory.OTHER
+        if replied:
+            return SetupProbeCategory.REPLY_NOT_SAVED
+        # Only thinking streamed: "Provider stream ended without content."
+        if thought_only:
+            return SetupProbeCategory.REPLIED_THINKING_ONLY
+        return SetupProbeCategory.OTHER
     return SetupProbeCategory.REPLIED if saved else SetupProbeCategory.REPLY_NOT_SAVED
 
 
@@ -499,6 +513,7 @@ async def run_setup_probe(
     first_at: float | None = None
     escaped: Exception | None = None
     streamed: list[str] = []
+    visible_copy = ""
     started = time.monotonic()
     try:
         session, opened = await open_probe_session(app, controller, provider, model)
@@ -592,6 +607,14 @@ async def run_setup_probe(
                         "setup probe turn raised ({})", type(exc).__name__
                     )
                 scope.conversation_id = session.persisted_conversation_id
+                # A turn Console failed after the stream (an empty reply) has
+                # no copy on its result; its run state does, until the probe's
+                # session closes (code review, IMPORTANT 1).
+                visible_copy = str(getattr(result, "visible_copy", "") or "")
+                if not visible_copy:
+                    visible_copy = str(
+                        controller.run_state_for(session.id).visible_copy or ""
+                    )
                 acknowledge_probe_marks(
                     runtime._console_local_marks_service()
                     if runtime is not None
@@ -652,7 +675,7 @@ async def run_setup_probe(
         conversation_id=scope.conversation_id,
         first_token_seconds=_first_token_seconds(scope, first_at, started, timed_out),
         elapsed_seconds=elapsed,
-        visible_copy=str(getattr(result, "visible_copy", "") or ""),
+        visible_copy=visible_copy,
         readiness_skipped=scope.readiness_skipped,
         dispatched_input_tokens=scope.dispatched_input_tokens,
         dispatched_reply_cap=scope.dispatched_reply_cap,

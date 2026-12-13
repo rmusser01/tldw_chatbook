@@ -302,3 +302,65 @@ def test_resolve_deepseek_effective_model_blank_config_model_is_none(monkeypatch
     _patch_deepseek_config(monkeypatch, "")
     assert resolve_deepseek_effective_model(None) is None
     assert deepseek_model_thinks_by_default(None) is False
+
+
+@pytest.mark.parametrize(
+    ("model", "expected"),
+    [
+        # TASK-34100.28 code review (IMPORTANT 1): families whose chat
+        # template reasons before every answer, with no switch to turn it off.
+        ("deepseek-r1", True),
+        ("deepseek/deepseek-r1", True),
+        ("deepseek/deepseek-r1-0528", True),
+        ("deepseek-r1:7b", True),
+        ("deepseek-ai/DeepSeek-R1-Distill-Qwen-7B", True),
+        ("DeepSeek-R1-Distill-Llama-8B-Q4_K_M.gguf", True),
+        ("/models/DeepSeek-R1-Distill-Qwen-1.5B-Q4_K_M.gguf", True),
+        ("qwq-32b", True),
+        ("qwen/qwq-32b", True),
+        ("qwq:32b", True),
+        ("moonshotai/kimi-k2-thinking", True),
+        ("Kimi-K2-Thinking-Q2_K.gguf", True),
+        ("Qwen/Qwen3-235B-A22B-Thinking-2507", True),
+        # Lookalikes and switchable or plain families.
+        ("deepseek-chat", False),
+        ("deepseek-r10", False),
+        ("qwen2.5-0.5b-instruct-q4_k_m.gguf", False),
+        ("qwen3-8b", False),
+        ("kimi-k2-instruct", False),
+        ("deepseek-v3.1-non-thinking", False),
+        ("thinkingmachine-7b", False),
+        ("", False),
+        (None, False),
+    ],
+)
+def test_always_reasoning_families(model, expected):
+    from tldw_chatbook.model_capabilities import model_always_reasons
+
+    assert model_always_reasons(model) is expected
+
+
+@pytest.mark.parametrize(
+    ("model", "expected"),
+    [
+        ("gemini-2.5-pro", True),
+        ("gemini-2.5-flash", True),
+        ("gemini-2.5-flash-preview-05-20", True),
+        ("google/gemini-2.5-pro", True),
+        ("models/gemini-2.5-flash", True),
+        ("gemini-2.5-flash-lite", False),
+        ("gemini-2.5-flash-image", False),
+        ("gemini-2.0-flash", False),
+        # Live, gemini-3.8-flash replied within a 256 cap (TASK-34100.28,
+        # evidence g21v6-vr2-google): not this family.
+        ("gemini-3.8-flash", False),
+        ("gemini-2.50-pro", False),
+        (None, False),
+    ],
+)
+def test_gemini_families_that_think_inside_the_output_cap(model, expected):
+    from tldw_chatbook.model_capabilities import (
+        google_model_thinks_inside_output_cap,
+    )
+
+    assert google_model_thinks_inside_output_cap(model) is expected

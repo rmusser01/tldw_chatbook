@@ -68,6 +68,14 @@ def test_the_thinking_cap_is_the_minimum_budget_plus_the_ordinary_reply() -> Non
         ("llama_cpp", "gpt-oss-20b", 1280, "low", None),
         ("llama_cpp", "ggml-org/gpt-oss-20b-GGUF", 1280, "low", None),
         ("local_llamacpp", "gpt-oss-120b", 1280, "low", None),
+        # Code review (IMPORTANT 1): families that always reason and have no
+        # off switch get the thinking cap on llama.cpp as everywhere else.
+        ("llama_cpp", "DeepSeek-R1-Distill-Qwen-7B-Q4_K_M.gguf", 1280, None, None),
+        ("llama_cpp", "/models/DeepSeek-R1-Distill-Llama-8B-Q4_K_M.gguf", 1280, None, None),
+        ("llama_cpp", "qwq-32b-q4_k_m.gguf", 1280, None, None),
+        ("llama_cpp", "Kimi-K2-Thinking-Q2_K.gguf", 1280, None, None),
+        # Qwen3's thinking-only release ignores "none": no effort, thinking cap.
+        ("llama_cpp", "Qwen3-30B-A3B-Thinking-2507-Q4_K_M.gguf", 1280, None, None),
         # Review round r1 (F5): a reasoning model behind another provider
         # sends no effort, so its thinking counts against the cap (the
         # TASK-21515 empty completion). The predicates normalize the prefix.
@@ -77,6 +85,17 @@ def test_the_thinking_cap_is_the_minimum_budget_plus_the_ordinary_reply() -> Non
         # Review round r2 (R2-5): Z.ai's predicate too (GLM >= 5.2 reasons
         # unless asked not to, and an aggregator sends no effort).
         ("openrouter", "z-ai/glm-5.2", 1280, None, None),
+        # Code review (IMPORTANT 1): R1, QwQ and thinking-tagged ids on an
+        # aggregator or Ollama, and Gemini 2.5 Pro/Flash, which think by
+        # default inside maxOutputTokens.
+        ("openrouter", "deepseek/deepseek-r1", 1280, None, None),
+        ("ollama", "deepseek-r1:7b", 1280, None, None),
+        ("openrouter", "qwen/qwq-32b", 1280, None, None),
+        ("ollama", "qwq:32b", 1280, None, None),
+        ("google", "gemini-2.5-flash", 1280, None, None),
+        ("google", "gemini-2.5-pro", 1280, None, None),
+        ("openrouter", "google/gemini-2.5-pro", 1280, None, None),
+        ("google", "gemini-2.5-flash-lite", 256, None, None),
         # Ollama's handler takes no effort: Qwen3 and gpt-oss think anyway.
         ("ollama", "qwen3:8b", 1280, None, None),
         ("groq", "openai/gpt-oss-20b", 1280, None, None),
@@ -104,6 +123,11 @@ def test_the_reply_plan_follows_the_model_capability_predicates(
         ("llama_cpp", "qwen2.5-0.5b-instruct", False),
         ("openrouter", "z-ai/glm-5.2", True),
         ("openai", "gpt-5.2-pro", True),
+        ("llama_cpp", "DeepSeek-R1-Distill-Qwen-7B-Q4_K_M.gguf", True),
+        ("llama_cpp", "Kimi-K2-Thinking-Q2_K.gguf", True),
+        ("ollama", "qwq:32b", True),
+        ("google", "gemini-2.5-flash", True),
+        ("google", "gemini-2.5-flash-lite", False),
     ],
 )
 def test_a_model_that_reasons_anyway_is_planned_as_thinking(

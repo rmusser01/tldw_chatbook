@@ -170,38 +170,41 @@ def probe_reply_plan(provider: str | None, model: str | None) -> ProbeReplyPlan:
     from .console_session_settings import reasoning_effort_hint_for_model
 
     hint = reasoning_effort_hint_for_model(model_id)
-    if key in _LLAMA_CPP_FAMILY:
-        if hint is None or "none" in hint:
-            # Thinking off where the template takes "none" (Qwen3).
-            return ProbeReplyPlan(reasoning_effort="none" if hint else None)
-        # Review round r2 (R2-3): a template with no "none" (gpt-oss) always
-        # reasons: send its lowest effort and budget for the thinking.
-        return ProbeReplyPlan(
-            max_tokens=THINKING_REPLY_CAP,
-            reasoning_effort=_lowest_effort(hint),
-            thinks_anyway=True,
-        )
-    if (
+    always = caps.model_always_reasons(model_id)
+    # A reasoning model behind another provider (OpenRouter, Groq), a local
+    # engine whose handler takes no effort (Ollama), or a family whose
+    # template always reasons: its thinking counts against the cap
+    # (TASK-21515's empty completion; review round r1, F5; Z.ai's GLM, round
+    # r2, R2-5; R1, QwQ, "Thinking" releases and Gemini 2.5, code review).
+    # Each predicate normalizes a provider prefix; the hint names the
+    # families whose chat template reasons (Qwen3, gpt-oss).
+    reasons = (
         caps.openai_model_rejects_sampling_params(model_id)
         or caps.anthropic_model_thinks_by_default(model_id)
         or caps.deepseek_model_thinks_by_default(model_id)
         or caps.moonshot_model_returns_reasoning_content(model_id)
         or caps.zai_model_supports_reasoning_effort(model_id)
+        or caps.google_model_thinks_inside_output_cap(model_id)
+        or always
         or hint is not None
-    ):
-        # A reasoning model behind another provider (OpenRouter, Groq) or a
-        # local engine whose handler takes no effort (Ollama): no effort is
-        # sent, but its thinking counts against the cap (TASK-21515's empty
-        # completion; review round r1, F5; Z.ai's GLM, review round r2,
-        # R2-5). Each predicate normalizes a provider prefix; the hint names
-        # the families whose chat template reasons (Qwen3, gpt-oss). Gemini
-        # has no predicate here: model_capabilities names no Gemini thinking
-        # family and chat_with_google sends no thinking config.
-        return ProbeReplyPlan(max_tokens=THINKING_REPLY_CAP, thinks_anyway=True)
-    return ProbeReplyPlan()
+    )
+    if key in _LLAMA_CPP_FAMILY and hint is not None and "none" in hint and not always:
+        # Thinking off where the template takes "none" (Qwen3).
+        return ProbeReplyPlan(reasoning_effort="none")
+    if not reasons:
+        return ProbeReplyPlan()
+    # llama.cpp hands an effort to the chat template: send the lowest one it
+    # consumes, never "none" for a family that reasons anyway (review round
+    # r2, R2-3: gpt-oss). Elsewhere no effort is sent.
+    efforts = (hint or frozenset()) - {"none"} if key in _LLAMA_CPP_FAMILY else ()
+    return ProbeReplyPlan(
+        max_tokens=THINKING_REPLY_CAP,
+        reasoning_effort=_lowest_effort(efforts) if efforts else None,
+        thinks_anyway=True,
+    )
 
 
-def _lowest_effort(values: frozenset[str]) -> str:
+def _lowest_effort(values: frozenset[str] | set[str]) -> str:
     """The least reasoning of ``values`` (an unknown value sorts last)."""
     return min(
         sorted(values),
