@@ -240,7 +240,9 @@ from ...Chat.chat_handoff_models import ChatHandoffPayload
 from ...Library.library_conversation_reader_state import (
     LIBRARY_CONVERSATION_PAGE_SIZE,
     confirm_conversation_deleted,
+    conversation_filter_settle,
     project_conversation_multiselect,
+    project_conversation_outside_results,
 )
 from ...Library.library_conversations_state import (
     validate_library_conversation_page,
@@ -284,7 +286,7 @@ class LibraryConversationsController:
         # (task 7) -- named callables the SCREEN wires, per "controllers
         # never import each other".
         ensure_reader_selection: Callable[[], None],
-        start_reader_selection: Callable[[str], None],
+        start_reader_selection: Callable[..., None],
         sync_reader: Callable[[], None],
         # -- shared, >=2-subsystems shell state this cluster reads AND
         # writes -- getter + setter, unlike the reader cluster's read-only
@@ -1338,6 +1340,7 @@ class LibraryConversationsController:
         self._library_conversation_total_known = True
         self._library_conversation_has_more = validated.has_more
         self._library_conversation_page_loaded = True
+        previous_query = self._library_conversation_query
         self._library_conversation_query = normalized_query
         self._library_conversation_requested_page = requested_page
         self._library_conversation_requested_query = normalized_query
@@ -1354,6 +1357,33 @@ class LibraryConversationsController:
         self._adopt_library_conversation_state_selection(
             self._build_library_conversations_state().selected_id
         )
+        # TASK-34000.35 (L-09, rulings C1/R1/R3): a new filter that drops
+        # the loaded conversation loads its first match behind the list;
+        # with no match the transcript stays, every action fenced.
+        pending = self._pending_library_source_open
+        if pending is None or pending[0] != "conversations":
+            page_ids = tuple(
+                self._conversation_record_id(record, index)
+                for index, record in enumerate(records)
+            )
+            settle = conversation_filter_settle(
+                loaded_id=self._library_conversation_reader_state.loaded_id,
+                previous_query=previous_query,
+                applied_query=normalized_query,
+                page_ids=page_ids,
+            )
+            if settle == "first_match":
+                self._selected_conversation_id = page_ids[0]
+                self._start_library_conversation_reader_selection(
+                    page_ids[0], hand_stage=False
+                )
+            elif settle in ("outside", "clear"):
+                self._library_conversation_reader_state = (
+                    project_conversation_outside_results(
+                        self._library_conversation_reader_state,
+                        outside=settle == "outside",
+                    )
+                )
         self._sync_library_conversation_canvas(
             then=self._finish_library_conversation_page_apply
         )
@@ -1656,7 +1686,7 @@ class LibraryConversationsController:
             return
         archived = "archive" in (event.button.id or "")
         bulk = (event.button.id or "").endswith("-selected")
-        if not bulk and not self._library_conversation_reader_state.loaded_actions_eligible:
+        if not bulk and not self._library_conversation_reader_state.loaded_actions_in_results:
             return
         ids = (tuple(self._library_conversations_row_selection.ids) if bulk
                else (self._library_conversation_reader_state.loaded_id,))
@@ -1736,7 +1766,7 @@ class LibraryConversationsController:
 
     def resume_selected_conversation(self) -> None:
         """Resume the loaded original; the typed request rereads current storage."""
-        if not self._library_conversation_reader_state.loaded_actions_eligible:
+        if not self._library_conversation_reader_state.loaded_actions_in_results:
             return
         selected_id = self._library_conversation_reader_state.loaded_id
         resume = getattr(self.app_instance, "resume_console_conversation", None)

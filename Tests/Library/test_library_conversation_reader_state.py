@@ -1005,3 +1005,63 @@ def test_zero_count_bulk_mode_disables_actions_until_done_without_losing_preview
     assert cleared.messages == loaded.messages
     assert exited.bulk_loaded_preview_selected is None
     assert not exited.bulk_active and exited.loaded_actions_eligible
+
+
+# --- TASK-34000.35 (L-09): the reader acts only on a listed conversation ---
+
+
+@pytest.mark.parametrize(
+    ("loaded", "previous", "applied", "page", "expected"),
+    [
+        (None, "", "kubernetes", ("chat-04",), "keep"),
+        ("chat-00", "", "kubernetes", ("chat-04",), "first_match"),
+        ("chat-00", "", "zzz", (), "outside"),
+        ("chat-00", "", "thesis", ("chat-00",), "clear"),
+        ("chat-00", "zzz", "", ("chat-01", "chat-02"), "clear"),
+        ("chat-00", "kube", "kube", ("chat-21",), "keep"),
+        ("chat-00", "", "", ("chat-21",), "clear"),
+    ],
+    ids=["nothing-loaded", "new-filter-matches", "new-filter-empty",
+         "loaded-is-listed", "filter-cleared", "same-filter-page-turn",
+         "unfiltered-page-turn"],
+)
+def test_conversation_filter_settle_decides_first_match_outside_clear_or_keep(
+    loaded, previous, applied, page, expected
+) -> None:
+    from tldw_chatbook.Library.library_conversation_reader_state import (
+        conversation_filter_settle,
+    )
+
+    assert conversation_filter_settle(
+        loaded_id=loaded, previous_query=previous,
+        applied_query=applied, page_ids=page,
+    ) == expected
+
+
+def test_outside_results_fences_actions_but_not_the_load() -> None:
+    from tldw_chatbook.Library.library_conversation_reader_state import (
+        project_conversation_outside_results,
+    )
+
+    loaded = _loaded_state()  # the file's own settled-load builder (:49)
+    assert loaded.loaded_actions_eligible and loaded.loaded_actions_in_results
+    hidden = project_conversation_outside_results(loaded, outside=True)
+    assert hidden.loaded_actions_eligible, "the load fence is unchanged"
+    assert not hidden.loaded_actions_in_results
+    shown = project_conversation_outside_results(hidden, outside=False)
+    assert shown.loaded_actions_in_results
+    picked, _request = select_conversation(hidden, "chat-b", version=1)
+    assert picked.outside_results is False, "picking another row clears it"
+    # PF5 (pre-flight D7): a freshness reload of the SAME hidden id keeps it.
+    reloaded, _request = select_conversation(hidden, hidden.loaded_id, version=4)
+    assert reloaded.outside_results is True
+    assert not reloaded.loaded_actions_in_results
+
+
+def test_outside_results_without_a_loaded_conversation_is_a_no_op() -> None:
+    from tldw_chatbook.Library.library_conversation_reader_state import (
+        project_conversation_outside_results,
+    )
+
+    empty = ConversationReaderState()
+    assert project_conversation_outside_results(empty, outside=True) is empty

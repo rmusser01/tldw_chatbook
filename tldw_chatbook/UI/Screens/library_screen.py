@@ -14073,7 +14073,7 @@ class LibraryScreen(BaseAppScreen):
 
     def _library_conversation_handoff_ready(self) -> bool:
         """Use the same retained-identity load fence as the Resume button."""
-        return self._conversations_state.reader_state.loaded_actions_eligible
+        return self._conversations_state.reader_state.loaded_actions_in_results
 
     def _library_conversation_link_would_unblock(self) -> bool:
         """Return whether a workspace link is what blocks the hand-off.
@@ -14151,7 +14151,7 @@ class LibraryScreen(BaseAppScreen):
         workspace while the receipt stands would otherwise make Undo remove a
         membership this press never added.
         """
-        if not self._conversations_state.reader_state.loaded_actions_eligible:
+        if not self._conversations_state.reader_state.loaded_actions_in_results:
             return
         if not self._library_conversation_visible_link_receipt():
             return
@@ -14209,7 +14209,7 @@ class LibraryScreen(BaseAppScreen):
         # ``loaded_id``. The same fence that hides the button re-checks here,
         # so no sync window can persist the conversation the user already
         # navigated away from.
-        if not self._conversations_state.reader_state.loaded_actions_eligible:
+        if not self._conversations_state.reader_state.loaded_actions_in_results:
             return ""
         registry = getattr(self.app_instance, "workspace_registry_service", None)
         notify = getattr(self.app_instance, "notify", None)

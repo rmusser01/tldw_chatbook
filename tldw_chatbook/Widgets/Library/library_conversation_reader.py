@@ -13,6 +13,8 @@ from textual.message import Message
 from textual.widgets import Button, Input, Static
 
 from tldw_chatbook.Library.library_conversation_reader_state import (
+    CONVERSATION_OUTSIDE_RESULTS_LABEL,
+    CONVERSATION_OUTSIDE_RESULTS_SENTENCE,
     ConversationMessageView,
     ConversationReaderState,
 )
@@ -27,6 +29,8 @@ from tldw_chatbook.Workspaces.conversation_browser_state import (
 
 def _open_console_disabled_tooltip(state: ConversationReaderState) -> str | None:
     """Describe the current reason the retained transcript cannot be opened."""
+    if state.outside_results and state.loaded_id:
+        return CONVERSATION_OUTSIDE_RESULTS_SENTENCE
     if state.loaded_actions_eligible:
         return None
     if state.bulk_active:
@@ -57,7 +61,7 @@ def library_conversation_link_would_unblock(
     enabled state and the press's behaviour cannot disagree because they ask
     the same question of the same three inputs.
 
-    Fenced by ``loaded_actions_eligible`` (review round 2 of task-32056): the
+    Fenced by ``loaded_actions_in_results`` (review round 2 of task-32056): the
     link writes membership for the RETAINED ``loaded_id``, so while a newly
     selected conversation is still loading, the visible-but-stale transcript
     would otherwise be the one linked.
@@ -71,7 +75,7 @@ def library_conversation_link_would_unblock(
         True when a link into the active workspace resolves the only block.
     """
     return (
-        state.loaded_actions_eligible
+        state.loaded_actions_in_results
         and bool(str(loaded_metadata.get("_workspace_block") or "").strip())
         and bool(loaded_metadata.get("_workspace_block_linkable"))
     )
@@ -175,7 +179,7 @@ class LibraryConversationReader(Vertical):
 
     def _actions_enabled(self) -> bool:
         """Whether the Console hand-off may run with nothing else happening."""
-        return self.state.loaded_actions_eligible and not self._workspace_block()
+        return self.state.loaded_actions_in_results and not self._workspace_block()
 
     def _source_press_enabled(self) -> bool:
         """Whether "Use as source" may be pressed at all.
@@ -294,7 +298,7 @@ class LibraryConversationReader(Vertical):
                 classes="library-canvas-action",
                 compact=True,
             )
-            open_console.disabled = not self.state.loaded_actions_eligible
+            open_console.disabled = not self.state.loaded_actions_in_results
             open_console.tooltip = _open_console_disabled_tooltip(self.state)
             yield open_console
             source = Button(
@@ -338,7 +342,7 @@ class LibraryConversationReader(Vertical):
                 button.display = bool(self.loaded_metadata.get("archived")) == (
                     action == "restore"
                 )
-                button.disabled = not self.state.loaded_actions_eligible
+                button.disabled = not self.state.loaded_actions_in_results
                 yield button
             link = Button(
                 "Link to workspace",
@@ -369,6 +373,7 @@ class LibraryConversationReader(Vertical):
                 compact=True,
             )
             undo.display = bool(receipt_workspace)
+            undo.disabled = not self.state.loaded_actions_in_results
             yield undo
             retry = Button(
                 "Try again",
@@ -585,10 +590,13 @@ class LibraryConversationReader(Vertical):
             name = str(self.loaded_metadata.get("title") or "").strip() or (
                 "this conversation"
             )
-            return with_list_summary(
+            loaded = with_list_summary(
                 f"Loaded {name} · {len(state.messages)} of "
                 f"{state.message_total} messages · {suffix}."
             )
+            if state.outside_results:
+                return f"{CONVERSATION_OUTSIDE_RESULTS_LABEL} · {loaded}"
+            return loaded
         return with_list_summary("Select a conversation to read it here.")
 
     def sync_state(
@@ -693,7 +701,7 @@ class LibraryConversationReader(Vertical):
             )
             else "Resume conversation"
         )
-        open_console.disabled = not state.loaded_actions_eligible
+        open_console.disabled = not state.loaded_actions_in_results
         open_console.tooltip = _open_console_disabled_tooltip(state)
         source.label = self._source_label()
         source.disabled = not self._source_press_enabled()
@@ -702,7 +710,7 @@ class LibraryConversationReader(Vertical):
             button.display = bool(self.loaded_metadata.get("archived")) == (
                 action == "restore"
             )
-            button.disabled = not state.loaded_actions_eligible
+            button.disabled = not state.loaded_actions_in_results
         blocked_reason.update(self._blocked_reason_line())
         blocked_reason.display = bool(self._blocked_reason_line())
         link.display = self._workspace_link_offered()
@@ -714,6 +722,7 @@ class LibraryConversationReader(Vertical):
         receipt.display = bool(receipt_workspace)
         undo.display = bool(receipt_workspace)
         retry.display = bool(state.error or state.unavailable)
+        undo.disabled = not state.loaded_actions_in_results
 
         self._message_sync_generation += 1
         self.call_later(self._sync_messages, self._message_sync_generation)

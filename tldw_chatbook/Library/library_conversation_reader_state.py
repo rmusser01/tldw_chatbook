@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from typing import Any, Literal, Mapping
 from unicodedata import normalize
@@ -9,6 +10,7 @@ from unicodedata import normalize
 
 LIBRARY_CONVERSATION_PAGE_SIZE = 20
 ConversationReaderMode = Literal["read", "info"]
+ConversationFilterSettle = Literal["keep", "first_match", "outside", "clear"]
 
 
 @dataclass(frozen=True)
@@ -51,6 +53,13 @@ class ConversationFindMatch:
     match_length: int
 
 
+CONVERSATION_OUTSIDE_RESULTS_LABEL = "Not in current results"
+CONVERSATION_OUTSIDE_RESULTS_SENTENCE = (
+    "Not in current results. Clear the filter or pick a listed conversation "
+    "to act on it."
+)
+
+
 @dataclass(frozen=True)
 class ConversationReaderState:
     """One read-only Conversations reader projection."""
@@ -75,6 +84,7 @@ class ConversationReaderState:
     bulk_active: bool = False
     bulk_selected_count: int = 0
     bulk_loaded_preview_selected: bool | None = None
+    outside_results: bool = False
 
     @property
     def loaded_actions_eligible(self) -> bool:
@@ -91,6 +101,14 @@ class ConversationReaderState:
             and self.selected_version == self.loaded_version
             and self.loaded_generation == self.generation
         )
+
+    @property
+    def loaded_actions_in_results(self) -> bool:
+        """``loaded_actions_eligible`` and the loaded conversation is in the
+        current results. Every action that acts on the loaded conversation
+        reads this; the load fence and Find keep ``loaded_actions_eligible``
+        (TASK-34000.35 ruling R2)."""
+        return self.loaded_actions_eligible and not self.outside_results
 
 
 def select_conversation(
@@ -120,9 +138,65 @@ def select_conversation(
             bulk_active=False,
             bulk_selected_count=0,
             bulk_loaded_preview_selected=None,
+            outside_results=state.outside_results
+            and conversation_id == state.loaded_id,
         ),
         request,
     )
+
+
+def conversation_filter_settle(
+    *,
+    loaded_id: str | None,
+    previous_query: str,
+    applied_query: str,
+    page_ids: Sequence[str],
+) -> ConversationFilterSettle:
+    """Decide what an applied Conversations page does to the loaded reader.
+
+    TASK-34000.35 (L-09, ruling R1): a new filter that leaves the loaded
+    conversation off its page loads the first match, or, with no match,
+    keeps the transcript outside the results; a page turn inside the same
+    filter, or without one, keeps today's behaviour.
+
+    Args:
+        loaded_id: The reader's loaded conversation, if any.
+        previous_query: The query the list applied before this page.
+        applied_query: The query this page applied.
+        page_ids: The conversation ids on the applied page, in list order.
+
+    Returns:
+        ``"keep"`` (nothing changes), ``"clear"`` (the loaded conversation is
+        listed, or the filter was cleared), ``"first_match"`` (load the
+        page's first id) or ``"outside"`` (no match: fence every action).
+    """
+    if loaded_id is None:
+        return "keep"
+    if loaded_id in page_ids:
+        return "clear"
+    if not applied_query:
+        return "clear"
+    if applied_query != previous_query:
+        return "first_match" if page_ids else "outside"
+    return "keep"
+
+
+def project_conversation_outside_results(
+    state: ConversationReaderState, *, outside: bool
+) -> ConversationReaderState:
+    """Mark the loaded conversation as in or out of the current results.
+
+    Args:
+        state: The reader state.
+        outside: Whether the applied results leave the loaded conversation out.
+
+    Returns:
+        ``state`` itself when nothing is loaded or the flag already has that
+        value, else a copy with ``outside_results`` set.
+    """
+    if state.loaded_id is None or state.outside_results == outside:
+        return state
+    return replace(state, outside_results=outside)
 
 
 def set_conversation_reader_mode(
