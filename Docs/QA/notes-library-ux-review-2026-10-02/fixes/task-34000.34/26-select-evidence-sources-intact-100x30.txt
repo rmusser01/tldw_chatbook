@@ -1,0 +1,30 @@
+                       ╭────────────╮
+ ⌃1 Home  ⌃2 Console   │ ⌃3 Library │ ⌃4 Roleplay  ⌃5 Watchlists  ⌃7 Schedules  ⌃8 Workflo  More ▾
+────────────────────────────────────────────────────────────────────────────────────────────────────
+ Library | Local
+┌───────────────────────────┐Sources
+│ Navigat…    Collapse      │ Scope: all local sources                                             ▃
+│     Import…               │ ☑ Notes (122)                      ☑ Media (24)
+│ ▊▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▎▊▔▎  │ ☐ Conversations (0)                ☐ Prompts (0)
+│ ▊ paragraph         ▎▊x▎  │                                                                      ▁
+│ ▊▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▎▊▁▎  │Evidence · top 15 per source
+│                           │ 15 results for 'paragraph'.
+│ ────────────────────────  │
+│ Browse               ▾    │┌────────────────────────────────────────────────────────────────────┐
+│    Media (24)             ││                                                                    │
+│    Conversations (0)      ││ 1. Workshop handout                                                │
+│    Notes (122)            ││ Media                                                              │
+│    Prompts (0) — reuse    ││ … Paragraph 1 of Workshop handout. Paragraph 2 of Workshop         │
+│    Skills (1)             ││ handout. Paragraph 3 of Workshop handout. Paragraph 4 of Workshop  │
+│    Collections (0)        ││ handout. Paragraph 5 of Workshop handout. Paragraph 6 of Workshop  │
+│  ▸ Search / RAG           ││ handout. Paragraph 7 of Workshop handout. Paragraph …              │
+│ ────────────────────────  ││                                                                    │
+│ Artifacts            ▾    ││   Open      Select evidence                                        │
+│    All artifacts          │└────────────────────────────────────────────────────────────────────┘
+│    Chatbooks              │┌────────────────────────────────────────────────────────────────────┐
+│    Reports                ││                                                                    │
+│    Dreams                 ││ 2. Garden plan 2027                                                │
+│ ────────────────────────  ││ Media                                                              │
+│  ▾ scroll for more        ││ … plan 2027. Paragraph 1 of Garden plan 2027. Paragraph 2 of       │
+└───────────────────────────┘│ Garden plan 2027. Paragraph 3 of Garden plan 2027. Paragraph 4 of  │
+  u use Library context in Console | o open evidence | F1 · F6 · Ctrl+P · Ctrl+Q

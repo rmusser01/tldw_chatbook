@@ -1,0 +1,45 @@
+                       ╭────────────╮
+ ⌃1 Home  ⌃2 Console   │ ⌃3 Library │ ⌃4 Roleplay  ⌃5 Watchlists  ⌃7 Schedules  ⌃8 Workflows  ⌃0 ACP  F2 Lab  F3 Logs  F4 Settings  F5 Research  F7 Me  More ▾
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Library | Local
+┌──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
+│ ┌────────────────────────────────┐┌────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐ │
+│ │ Navigation       Collapse      ││ ┌───────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐  │ │
+│ │     Import…                    ││ │  How much did retrieval practice improve retention?                                                               │  │ │
+│ │ ▊▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▎▊▔▎  ││ └───────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘  │ │
+│ │ ▊ How much did retrieval ▎▊x▎  ││                                                                                                                      ▄ │ │
+│ │ ▊▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▎▊▁▎  ││                                                                                                                        │ │
+│ │                                ││                                                                                                                        │ │
+│ │ ─────────────────────────────  ││        Run                                                                                                             │ │
+│ │ Browse                    ▾    ││                                                                                                                        │ │
+│ │    Media (24) — your files     ││                                                                                                                        │ │
+│ │    Conversations (0)           ││ Sources                                                                                                                │ │
+│ │    Notes (122)                 ││  Scope: all local sources                                                                                              │ │
+│ │    Prompts (0) — reuse         ││  ☑ Notes (122)                                              ☑ Media (24)                                               │ │
+│ │    Skills (1) — AI add-ons     ││  ☐ Conversations (0)                                        ☐ Prompts (0)                                              │ │
+│ │    Collections (0)             ││                                                                                                                        │ │
+│ │  ▸ Search / RAG — find all     ││ Evidence · top 15 per source                                                                                           │ │
+│ │ ─────────────────────────────  ││  No evidence matched 'How much did retrieval practice improve retention?'.                                             │ │
+│ │ Artifacts                 ▾    ││  Search matches every word as typed, so a question rarely matches. Ask it as a RAG Answer instead.                     │ │
+│ │    All artifacts               ││                                                                                                                        │ │
+│ │    Chatbooks                   ││ ┃ Ask as RAG Answer ┃                                                                                                  │ │
+│ │    Reports                     ││                                                                                                                        │ │
+│ │    Dreams                      ││                                                                                                                        │ │
+│ │ ─────────────────────────────  ││                                                                                                                        │ │
+│ │ Create                    ▾    ││                                                                                                                        │ │
+│ │    New note                    ││ ╭───────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮  │ │
+│ │    New prompt                  ││ │  ▼ Recent searches                                                                                                │  │ │
+│ │    New skill                   ││ │                                                                                                                   │  │ │
+│ │ ─────────────────────────────  ││ │   Select an entry to run it again.                                                                                │  │ │
+│ │ Study                     ▾    ││ │                                                                                                                   │  │ │
+│ │    Study decks (0)             ││ │   How much did retrieval practice improve retention?                                                              │  │ │
+│ │    Flashcards due: 0           ││ │                                                                                                                   │  │ │
+│ │    Quizzes (0)                 ││ │                                                                                                                   │  │ │
+│ │ ─────────────────────────────  ││ │    Clear history                                                                                                  │  │ │
+│ │ Import / Export           ▾    ││ │                                                                                                                   │  │ │
+│ │    Import…                     ││ │                                                                                                                   │  │ │
+│ │    Export                    ▇ ││ │                                                                                                                   │  │ │
+│ │  ▾ scroll for more             ││ ╰───────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯  │ │
+│ └────────────────────────────────┘└────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘ │
+└──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+  u use Library context in Console | o open evidence | / focus search | F6 next pane | F1 help · Ctrl+P palette · Ctrl+Q quit

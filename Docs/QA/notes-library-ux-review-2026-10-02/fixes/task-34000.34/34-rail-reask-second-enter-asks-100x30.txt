@@ -1,0 +1,30 @@
+                       ╭────────────╮
+ ⌃1 Home  ⌃2 Console   │ ⌃3 Library │ ⌃4 Roleplay  ⌃5 Watchlists  ⌃7 Schedules  ⌃8 Workflo  More ▾
+────────────────────────────────────────────────────────────────────────────────────────────────────
+ Library | Local
+┌───────────────────────────┐Answer
+│ Navigat…    Collapse      │
+│     Import…               │ Practice improved 7-day retention by 21 percentage points compared
+│ ┌───────────────────┐▊▔▎  │ with rereading. This effect was consistent across multiple studies
+│ │ ractice improve?  │▊x▎  │ and cohorts and did not depend on the length of the initial exposure
+│ └───────────────────┘▊▁▎  │ [S1][S2].
+│                           │                                                                      ▃
+│ ────────────────────────  │
+│ Browse               ▾    │ Citations resolve to staged evidence.
+│    Media (24)             │
+│    Conversations (0)      │──────────────────────────────────────────────────────────────────────
+│    Notes (122)            │
+│    Prompts (0) — reuse    │ openai · gpt-4.1-mini-2025-04-14 · $0.0004 (768 tok)
+│    Skills (1)             │
+│    Collections (0)        │
+│  ▸ Search / RAG           │Evidence · top 15
+│ ────────────────────────  │ 2 results for 'What did practice improve?'.
+│ Artifacts            ▾    │
+│    All artifacts          │ Semantic search found nothing from: Notes.
+│    Chatbooks              │
+│    Reports                │┌────────────────────────────────────────────────────────────────────┐
+│    Dreams                 ││                                                                    │
+│ ────────────────────────  ││ 1. retrieval-practice | match: moderate                            │
+│  ▾ scroll for more        ││ Media · 1 citation                                                 │
+└───────────────────────────┘│ Retrieval practice study Retrieval practice improved 7-day         │
+  typing in field | esc leave field | F1 · F6 · Ctrl+P · Ctrl+Q

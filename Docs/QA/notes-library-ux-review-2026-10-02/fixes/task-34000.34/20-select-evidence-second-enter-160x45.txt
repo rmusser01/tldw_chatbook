@@ -1,0 +1,45 @@
+                       ╭────────────╮
+ ⌃1 Home  ⌃2 Console   │ ⌃3 Library │ ⌃4 Roleplay  ⌃5 Watchlists  ⌃7 Schedules  ⌃8 Workflows  ⌃0 ACP  F2 Lab  F3 Logs  F4 Settings  F5 Research  F7 Me  More ▾
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Library | Local
+┌──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
+│ ┌────────────────────────────────┐┌────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐ │
+│ │ Navigation       Collapse      ││                                                                                                                      ▅ │ │
+│ │     Import…                    ││                                                                                                                        │ │
+│ │ ▊▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▎▊▔▎  ││ ┌───────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐  │ │
+│ │ ▊ paragraph              ▎▊x▎  ││ │  paragraph                                                                                                        │  │ │
+│ │ ▊▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▎▊▁▎  ││ └───────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘  │ │
+│ │                                ││                                                                                                                        │ │
+│ │ ─────────────────────────────  ││                                                                                                                        │ │
+│ │ Browse                    ▾    ││                                                                                                                      ▁ │ │
+│ │    Media (24) — your files     ││        Run                                                                                                             │ │
+│ │    Conversations (0)           ││                                                                                                                        │ │
+│ │    Notes (122)                 ││                                                                                                                        │ │
+│ │    Prompts (0) — reuse         ││ Sources                                                                                                                │ │
+│ │    Skills (1) — AI add-ons     ││  Scope: all local sources                                                                                              │ │
+│ │    Collections (0)             ││  ☑ Notes (122)                                              ☑ Media (24)                                               │ │
+│ │  ▸ Search / RAG — find all     ││  ☐ Conversations (0)                                        ☐ Prompts (0)                                              │ │
+│ │ ─────────────────────────────  ││                                                                                                                        │ │
+│ │ Artifacts                 ▾    ││ Evidence · top 15 per source                                                                                           │ │
+│ │    All artifacts               ││  15 results for 'paragraph'.                                                                                           │ │
+│ │    Chatbooks                   ││                                                                                                                        │ │
+│ │    Reports                     ││ ┌───────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐  │ │
+│ │    Dreams                      ││ │                                                                                                                   │  │ │
+│ │ ─────────────────────────────  ││ │ 1. Workshop handout                                                                                               │  │ │
+│ │ Create                    ▾    ││ │ Media                                                                                                             │  │ │
+│ │    New note                    ││ │ … Paragraph 1 of Workshop handout. Paragraph 2 of Workshop handout. Paragraph 3 of Workshop handout. Paragraph 4  │  │ │
+│ │    New prompt                  ││ │ of Workshop handout. Paragraph 5 of Workshop handout. Paragraph 6 of Workshop handout. Paragraph 7 of Workshop    │  │ │
+│ │    New skill                   ││ │ handout. Paragraph …                                                                                              │  │ │
+│ │ ─────────────────────────────  ││ │                                                                                                                   │  │ │
+│ │ Study                     ▾    ││ │   Open      Select evidence                                                                                       │  │ │
+│ │    Study decks (0)             ││ └───────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘  │ │
+│ │    Flashcards due: 0           ││ ┌───────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐  │ │
+│ │    Quizzes (0)                 ││ │                                                                                                                   │  │ │
+│ │ ─────────────────────────────  ││ │ 2. Garden plan 2027                                                                                               │  │ │
+│ │ Import / Export           ▾    ││ │ Media                                                                                                             │  │ │
+│ │    Import…                     ││ │ … plan 2027. Paragraph 1 of Garden plan 2027. Paragraph 2 of Garden plan 2027. Paragraph 3 of Garden plan 2027.   │  │ │
+│ │    Export                    ▇ ││ │ Paragraph 4 of Garden plan 2027. Paragraph 5 of Garden plan 2027. Paragraph 6 of Garden …                         │  │ │
+│ │  ▾ scroll for more             ││ │                                                                                                                   │  │ │
+│ └────────────────────────────────┘└────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘ │
+└──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+  u use Library context in Console | o open evidence | / focus search | F6 next pane | F1 help · Ctrl+P palette · Ctrl+Q quit

@@ -1,0 +1,45 @@
+                       ╭────────────╮
+ ⌃1 Home  ⌃2 Console   │ ⌃3 Library │ ⌃4 Roleplay  ⌃5 Watchlists  ⌃7 Schedules  ⌃8 Workflows  ⌃0 ACP  F2 Lab  F3 Logs  F4 Settings  F5 Research  F7 Me  More ▾
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Library | Local
+┌──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
+│ ┌────────────────────────────────┐┌────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐ │
+│ │ Navigation       Collapse      ││ Sources                                                                                                                │ │
+│ │     Import…                    ││  Scope: all local sources                                                                                              │ │
+│ │ ┌────────────────────────┐▊▔▎  ││  ☑ Notes (122)                                              ☑ Media (24)                                               │ │
+│ │ │ val practice improve?  │▊x▎  ││  ☐ Conversations (0)                                        ☐ Prompts (0)                                              │ │
+│ │ └────────────────────────┘▊▁▎  ││                                                                                                                        │ │
+│ │                                ││ Answer                                                                                                                 │ │
+│ │ ─────────────────────────────  ││                                                                                                                        │ │
+│ │ Browse                    ▾    ││  Retrieval practice improved 7-day retention by 21 percentage points compared with rereading. This effect was        ▄ │ │
+│ │    Media (24) — your files     ││  consistent across multiple studies and cohorts and did not depend on the length of the initial exposure [S1][S2].     │ │
+│ │    Conversations (0)           ││                                                                                                                        │ │
+│ │    Notes (122)                 ││                                                                                                                        │ │
+│ │    Prompts (0) — reuse         ││  Citations resolve to staged evidence.                                                                                 │ │
+│ │    Skills (1) — AI add-ons     ││                                                                                                                        │ │
+│ │    Collections (0)             ││ ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────  │ │
+│ │  ▸ Search / RAG — find all     ││                                                                                                                        │ │
+│ │ ─────────────────────────────  ││  openai · gpt-4.1-mini-2025-04-14 · $0.0004 (776 tok)                                                                  │ │
+│ │ Artifacts                 ▾    ││                                                                                                                        │ │
+│ │    All artifacts               ││                                                                                                                        │ │
+│ │    Chatbooks                   ││ Evidence · top 15                                                                                                      │ │
+│ │    Reports                     ││  2 results for 'What did retrieval practice improve?'.                                                                 │ │
+│ │    Dreams                      ││                                                                                                                        │ │
+│ │ ─────────────────────────────  ││  Semantic search found nothing from: Notes.                                                                            │ │
+│ │ Create                    ▾    ││                                                                                                                        │ │
+│ │    New note                    ││ ┌───────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐  │ │
+│ │    New prompt                  ││ │                                                                                                                   │  │ │
+│ │    New skill                   ││ │ 1. retrieval-practice | match: strong                                                                             │  │ │
+│ │ ─────────────────────────────  ││ │ Media · 1 citation                                                                                                │  │ │
+│ │ Study                     ▾    ││ │ Retrieval practice study Retrieval practice improved 7-day retention by 21 percentage points compared with        │  │ │
+│ │    Study decks (0)             ││ │ rereading.                                                                                                        │▄ │ │
+│ │    Flashcards due: 0           ││ │Citations: retrieval-practice                                                                                      │  │ │
+│ │    Quizzes (0)                 ││ │                                                                                                                   │  │ │
+│ │ ─────────────────────────────  ││ │   Open      Select evidence                                                                                       │  │ │
+│ │ Import / Export           ▾    ││ └───────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘  │ │
+│ │    Import…                     ││ ┌───────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐  │ │
+│ │    Export                    ▇ ││ │                                                                                                                   │  │ │
+│ │  ▾ scroll for more             ││ │ 2. A field guide to Markdown tables | keyword match                                                               │  │ │
+│ └────────────────────────────────┘└────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘ │
+└──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+  typing in field | esc leave field | after esc: u use Library context in Console · o open evidence · / focus search | F1 · F6 · Ctrl+P · Ctrl+Q
