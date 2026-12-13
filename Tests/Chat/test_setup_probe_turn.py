@@ -725,6 +725,214 @@ async def test_a_reply_that_could_not_be_saved_is_named(tmp_path, monkeypatch) -
         assert again.category is SetupProbeCategory.REPLIED, again
 
 
+async def test_a_reply_whose_complete_write_alone_failed_is_not_saved(
+    tmp_path, monkeypatch
+) -> None:
+    """Review round r2 (R2-1): the most common real save failure is
+    transient -- only the reply's 'complete' write hits "database is
+    locked". Console's direct path then marks the row failed (that write
+    succeeds) and returns FAILED with nothing raised and no provider failure.
+    The reply streamed, so it is D5's "reply not saved", not "anything else"."""
+    import sqlite3
+
+    async with _console(tmp_path, monkeypatch) as console:
+        app = _app_for(console)
+        store = console.store
+        persist = store._persist_existing_terminal
+        calls: list[tuple[str, object]] = []
+
+        def locked_once(message, *args, **kwargs):
+            outcome = kwargs.get("terminal_outcome")
+            calls.append((message.role.value, outcome))
+            if message.role.value == "assistant" and outcome == "complete":
+                raise sqlite3.OperationalError("database is locked")
+            return persist(message, *args, **kwargs)
+
+        monkeypatch.setattr(store, "_persist_existing_terminal", locked_once)
+
+        result = await run_setup_probe(app, "llama_cpp", "qwen3.7-27b")
+
+        # Console's own handling ran: the failed write followed and held.
+        assert ("assistant", "failed") in calls, calls
+        assert result.category is SetupProbeCategory.REPLY_NOT_SAVED, result
+        assert result.reply == "Fixture reply"
+
+
+async def test_a_blank_delta_restarts_the_first_token_window(
+    tmp_path, monkeypatch, _ledger
+) -> None:
+    """Review round r2 (R2-2): inside the first-token window Console's
+    watchdog restarts the wait on a blank delta (a cold server still reading
+    the prompt streams one, A-F5). The probe follows it: the same stream
+    that Console would show as a reply is a reply here, and records no
+    'no reply' in the shared ledger. The control is Console's own watchdog
+    over the same timing."""
+    import httpx
+
+    from tldw_chatbook.Chat import stream_stall_watchdog
+    from tldw_chatbook.Chat.stream_stall_watchdog import watch_content_stalls
+
+    window, grace, blank_at, text_at = 1.0, 0.05, 0.5, 1.3
+    monkeypatch.setattr(stream_stall_watchdog, "FIRST_TOKEN_OUTCOME_GRACE_SECONDS", grace)
+    async with _console(tmp_path, monkeypatch, response_mode="stream") as console:
+        app = _app_for(console)
+
+        async def blank_then_write(_request, _respond):
+            async def body():
+                await asyncio.sleep(blank_at)
+                yield b'data: {"choices":[{"delta":{"content":"\\n"}}]}\n\n'
+                await asyncio.sleep(text_at - blank_at)
+                yield b'data: {"choices":[{"delta":{"content":"Hi there!"}}]}\n\n'
+                yield b"data: [DONE]\n\n"
+
+            return httpx.Response(
+                200, content=body(), headers={"content-type": "text/event-stream"}
+            )
+
+        _serve_with(console, blank_then_write)
+
+        result = await run_setup_probe(
+            app, "llama_cpp", "qwen3.7-27b", first_token_timeout=window
+        )
+
+        assert result.category is SetupProbeCategory.REPLIED, result
+        assert "Hi there!" in result.reply
+        assert _no_reply_for() is None
+
+    async def source():
+        await asyncio.sleep(blank_at)
+        yield "\n"
+        await asyncio.sleep(text_at - blank_at)
+        yield "Hi there!"
+
+    items = [
+        item
+        async for item in watch_content_stalls(
+            source(),
+            window,
+            first_item_timeout_seconds=window,
+            first_item_grace_seconds=grace,
+        )
+    ]
+    assert items == ["\n", "Hi there!"]
+
+
+async def test_skip_test_while_the_probe_opens_its_session_sends_nothing(
+    tmp_path, monkeypatch
+) -> None:
+    """Review round r2 (R2-4): Skip test / Esc pressed while the probe is
+    still opening its session (hydrating a saved conversation, building the
+    cold skill trust) is honoured: nothing is sent and the probe says it
+    stopped."""
+    from tldw_chatbook.Chat import console_setup_probe
+    from tldw_chatbook.Chat import console_setup_probe_conversation as conversation
+    from tldw_chatbook.Chat.console_setup_probe import stop_setup_probe
+
+    async with _console(tmp_path, monkeypatch) as console:
+        app = _app_for(console)
+        real_open = conversation.open_probe_session
+        opening = asyncio.Event()
+
+        async def slow_open(*args, **kwargs):
+            opening.set()
+            await asyncio.sleep(0.3)  # e.g. hydrating a long saved conversation
+            return await real_open(*args, **kwargs)
+
+        monkeypatch.setattr(conversation, "open_probe_session", slow_open)
+        sessions_before = {row.id for row in console.store.sessions()}
+        sent = len(console.http_payloads)
+
+        probe = asyncio.ensure_future(run_setup_probe(app, "llama_cpp", "qwen3.7-27b"))
+        await asyncio.wait_for(opening.wait(), timeout=10)
+        skipped = stop_setup_probe(app)
+        result = await asyncio.wait_for(probe, timeout=10)
+
+        assert skipped is True
+        assert result.category is SetupProbeCategory.STOPPED, result
+        assert len(console.http_payloads) == sent
+        assert result.dispatched_input_tokens is None
+        assert console_setup_probe._RUNNING == {}
+        assert {row.id for row in console.store.sessions()} == sessions_before
+        assert stop_setup_probe(app) is False
+
+
+async def test_a_caller_that_goes_away_leaves_a_settled_turn(
+    tmp_path, monkeypatch
+) -> None:
+    """Review round r2 (R2-9): when the caller cancels the probe after
+    dispatch, the probe stops its turn and waits (bounded) for it to settle
+    before it leaves, then acknowledges its marks and remembers the
+    conversation as on the normal path. Nothing is left running."""
+    from tldw_chatbook.Chat import console_setup_probe
+    from tldw_chatbook.Chat.console_setup_probe_conversation import (
+        find_probe_conversation,
+    )
+
+    async with _console(tmp_path, monkeypatch, response_mode="stream") as console:
+        app = _app_for(console)
+        sessions_before = {row.id for row in console.store.sessions()}
+        dispatched = asyncio.Event()
+        hold = asyncio.Event()
+
+        async def silent(_request, _respond):
+            dispatched.set()
+            await hold.wait()
+            raise AssertionError("the cancelled request was not stopped")
+
+        _serve_with(console, silent)
+        probe = asyncio.ensure_future(
+            run_setup_probe(app, "llama_cpp", "qwen3.7-27b", first_token_timeout=0)
+        )
+        try:
+            await asyncio.wait_for(dispatched.wait(), timeout=10)
+            submits = [
+                task
+                for task in asyncio.all_tasks()
+                if "submit_draft" in repr(task.get_coro())
+            ]
+            assert submits
+            probe.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await probe
+            pending = [task for task in submits if not task.done()]
+        finally:
+            hold.set()
+
+        assert pending == []
+        conversation_id = find_probe_conversation(app, "llama_cpp", "qwen3.7-27b")
+        assert conversation_id
+        assert [
+            pair
+            for pair in app.marks.list_console_unseen_marks()
+            if pair[0] == conversation_id
+        ] == []
+        assert console_setup_probe._RUNNING == {}
+        assert {row.id for row in console.store.sessions()} == sessions_before
+
+
+async def test_first_token_seconds_count_from_dispatch(tmp_path, monkeypatch) -> None:
+    """Review round r2 (V2-4, R2-8): the first-token time TASK-34100.29
+    shows is measured as the window that judges it is: from dispatch, not
+    from submit, so slow work before the request goes out (here readiness
+    resolution) is not counted as a slow provider."""
+    async with _console(tmp_path, monkeypatch) as console:
+        app = _app_for(console)
+        resolve = console.gateway.resolve_for_send
+
+        async def slow_resolve(selection):
+            await asyncio.sleep(0.6)
+            return await resolve(selection)
+
+        monkeypatch.setattr(console.gateway, "resolve_for_send", slow_resolve)
+
+        result = await run_setup_probe(app, "llama_cpp", "qwen3.7-27b")
+
+        assert result.category is SetupProbeCategory.REPLIED, result
+        assert result.first_token_seconds is not None
+        assert 0 <= result.first_token_seconds < 0.5, result.first_token_seconds
+        assert result.elapsed_seconds >= 0.6
+
+
 #: A provider's success reply, per wire format, for the hosted wire tests.
 _HOSTED_REPLIES = {
     "openai": {

@@ -70,6 +70,10 @@ class SetupProbeScope:
             goes out; must be thread-safe.
         on_answer: Called (on the streaming thread) on the first non-blank
             item; must be thread-safe.
+        on_blank: Called (on the streaming thread) for each blank text delta
+            before the answer starts; must be thread-safe. Console's
+            watchdog restarts its first-token wait on one (review round r2,
+            R2-2).
     """
 
     session_id: str
@@ -84,6 +88,7 @@ class SetupProbeScope:
     answered_at: float | None = None
     on_dispatch: Callable[[], None] | None = field(default=None, repr=False)
     on_answer: Callable[[], None] | None = field(default=None, repr=False)
+    on_blank: Callable[[], None] | None = field(default=None, repr=False)
 
 
 _ACTIVE: contextvars.ContextVar[SetupProbeScope | None] = contextvars.ContextVar(
@@ -154,7 +159,8 @@ def observe_answer(item: Any) -> bool:
 
     Console's first-token watchdog counts any item but a blank text delta as
     the answer starting (``stream_stall_watchdog._starts_the_answer``), a
-    reasoning delta included; the probe's window follows the same rule.
+    reasoning delta included, and restarts its wait on a blank delta inside
+    the window; the probe's window follows the same rule (``on_blank``).
 
     Args:
         item: One item the gateway is about to yield.
@@ -167,6 +173,7 @@ def observe_answer(item: Any) -> bool:
     if scope is None or scope.answered_at is not None:
         return True
     if isinstance(item, str) and not item.strip():
+        _notify(scope.on_blank)
         return False
     scope.answered_at = time.monotonic()
     _notify(scope.on_answer)
