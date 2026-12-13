@@ -76,6 +76,10 @@ CONTEXT_CHANGED_REVIEW_NOTICE = (
 )
 
 
+#: The setup probe scope's module name (TASK-34100.28): looked up, never imported.
+_SETUP_PROBE_SCOPE = "tldw_chatbook.Chat.console_setup_probe_scope"
+
+
 def _setup_probe_in_flight(session_id: str) -> bool:
     """Whether a setup probe runs in ``session_id`` (TASK-34100.28 AC#2).
 
@@ -84,7 +88,7 @@ def _setup_probe_in_flight(session_id: str) -> bool:
     notification and the tab's finished marker) would all fire for it. The
     probe module is looked up, never imported: it stays off boot (ADR-097).
     """
-    probe = sys.modules.get("tldw_chatbook.Chat.console_setup_probe_scope")
+    probe = sys.modules.get(_SETUP_PROBE_SCOPE)
     return bool(probe is not None and probe.session_in_flight(session_id))
 
 

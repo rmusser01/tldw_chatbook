@@ -161,3 +161,21 @@ def test_the_public_wrappers_delegate() -> None:
 
     no_config = SimpleNamespace(provider_config=lambda: {})
     assert probe_session_settings(no_config, "llama_cpp", "m").model == "m"
+
+
+def test_every_lookup_of_the_scope_module_uses_its_real_name() -> None:
+    """Code review (Minor 5): the gateway, the runtime and the queue
+    coordinator find the probe scope in ``sys.modules`` by name -- never by
+    import, so it stays off boot and ``_ui_ready`` (ADR-097). Each literal
+    must equal ``MODULE_NAME``, or the lookup silently finds nothing."""
+    import importlib
+
+    from tldw_chatbook.Chat.console_setup_probe_scope import MODULE_NAME
+
+    assert MODULE_NAME == "tldw_chatbook.Chat.console_setup_probe_scope"
+    for module in (
+        "tldw_chatbook.Chat.console_provider_gateway",
+        "tldw_chatbook.Chat.console_runtime",
+        "tldw_chatbook.Chat.console_prompt_queue_coordinator",
+    ):
+        assert importlib.import_module(module)._SETUP_PROBE_SCOPE == MODULE_NAME, module
