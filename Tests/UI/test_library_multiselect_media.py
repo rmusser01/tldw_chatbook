@@ -100,6 +100,15 @@ def _bind_media_mutation_seams(fake):
     fake._claim_library_media_mutation = types.MethodType(
         LibraryMediaController._claim_library_media_mutation, fake
     )
+    # TASK-34000.32 (ADR-067 amendment point 4): the bulk-delete confirm
+    # claims a worker that resolves the basket before it deletes; the REAL
+    # seams run, so a fake without a scope service reports and deletes nothing.
+    for seam in (
+        "_delete_library_media_basket",
+        "_resolve_library_media_basket",
+        "_drop_unresolved_library_media_selection",
+    ):
+        setattr(fake, seam, types.MethodType(getattr(LibraryMediaController, seam), fake))
     fake._required_library_media_backing_id = types.MethodType(
         LibraryMediaController._required_library_media_backing_id, fake
     )
@@ -280,7 +289,12 @@ async def test_export_selected_builds_ids_scope():
     async def _open(scope):
         fake._opened.append(scope)
 
+    async def _resolve_all(ids):
+        return tuple(ids), ()
+
     fake._open_library_export_canvas = _open
+    fake._resolve_library_media_basket = _resolve_all
+    fake._drop_unresolved_library_media_selection = lambda *_a, **_k: None
     event = SimpleNamespace(stop=lambda: None)
     await LibraryMediaController.handle_library_media_export_selected(fake, event)
     # TASK-34000.32 (ADR-067 amendment): the whole basket, in selection order.
@@ -977,8 +991,24 @@ def test_delete_selected_arms_confirmation():
     fake = _media_fake(select_mode=True)
     fake.refresh = lambda **k: setattr(fake, "_refreshed", fake._refreshed + 1)
     fake._media_state.row_selection.select_all(["1", "2"])
+    # TASK-34000.32 (ADR-067 amendment point 4): the press resolves the
+    # basket in a worker, then arms; here every id still resolves.
+    workers = []
+    fake.run_worker = lambda coro, **kwargs: workers.append((coro, kwargs))
+    fake._arm_library_media_bulk_delete = types.MethodType(
+        LibraryMediaController._arm_library_media_bulk_delete, fake
+    )
+
+    async def _resolve_all(ids):
+        return tuple(ids), ()
+
+    fake._resolve_library_media_basket = _resolve_all
     event = SimpleNamespace(stop=lambda: None)
     LibraryMediaController.handle_library_media_delete_selected(fake, event)
+    assert fake._media_state.confirming_bulk_delete is False  # not before the read
+    [(arm, kwargs)] = workers
+    assert kwargs.get("group") == "library_media_bulk_delete_arm"
+    asyncio.run(arm)
     assert fake._media_state.confirming_bulk_delete is True
     assert fake._refreshed == 1  # canvas sync fallback (fake has no widgets)
     # task-3020 AC2: the footer must be explicitly re-registered here --
@@ -1014,7 +1044,12 @@ def test_bulk_delete_confirm_reads_selection_and_kicks_worker():
     async def _delete(ids):
         delete_calls.append(ids)
 
+    async def _resolve_all(ids):
+        return tuple(ids), ()
+
     fake._delete_library_media_selection = _delete
+    # TASK-34000.32: the claimed worker resolves the basket first.
+    fake._resolve_library_media_basket = _resolve_all
     worker_calls = []
     fake.run_worker = lambda coro, **k: worker_calls.append(coro)
     event = SimpleNamespace(stop=lambda: None)

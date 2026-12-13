@@ -698,10 +698,11 @@ from ...Library.library_media_state import (
     build_library_media_state,
     build_library_media_trash_state,
     library_media_delete_failed_notice,
-    # (wave-7 round-2 merge) `handle_library_media_review_selected`'s ported
-    # body reads this as a BARE module global, so it resolves against THIS
-    # module's `__globals__` -- recipe SS3's module-globals-coupling shape. It
-    # must be imported here, not reached through the screen.
+    library_media_unresolved_notice,
+    # (wave-7 round-2 merge) the review-selected path (since TASK-34000.32,
+    # the basket resolve) reads this as a BARE module global, so it resolves
+    # against THIS module's `__globals__` -- recipe SS3's module-globals-
+    # coupling shape. It must be imported here, not reached through the screen.
     library_media_int_backing_id,
 )
 from ...Library.library_media_viewer_state import (
@@ -825,6 +826,9 @@ _MEDIA_FORM_CONTAINER: dict[str, str] = {
     "analysis": "library-media-analysis-edit-form",
     "edit": "library-media-edit-form",
 }
+#: TASK-34000.32 (ADR-067 amendment point 4): a bulk Delete whose basket
+#: read failed -- nothing left the selection, and nothing was deleted.
+_BASKET_UNREADABLE_DELETE = "Couldn't check the selected items; nothing was deleted."
 #: TASK-34000.32 L-22 fix round 1 (I-2): how long a Reader detail load waits
 #: for the local-original probe (one ``stat``) before it shows the item
 #: without a reveal action. A dead network mount can hang that ``stat``.
@@ -4038,18 +4042,10 @@ class LibraryMediaController:
         selection = self._library_media_row_selection
         if not selection.count:
             return
-        backing_ids = [
-            backing_id
-            for backing_id in (
-                library_media_int_backing_id(canonical_id)
-                for canonical_id in selection.ordered_ids
-            )
-            if backing_id is not None
-        ]
-        if not backing_ids:
-            return
+        # TASK-34000.32 (amendment point 4): resolve the basket first, so
+        # what is gone is named and dropped instead of silently missing.
         self.run_worker(
-            self._review_selected_worker(tuple(backing_ids)),
+            self._review_library_media_basket(selection.ordered_ids),
             group="library_review_set",
             exclusive=True,
             exit_on_error=False,
@@ -6933,10 +6929,121 @@ class LibraryMediaController:
         # (empty ids == whole source); the button is disabled at 0 selected.
         if not self._media_state.row_selection.count:
             return
-        # TASK-34000.32: the whole basket, in selection order.
-        await self._open_library_export_canvas(
-            ExportScope(kind="media", ids=self._media_state.row_selection.ordered_ids)
+        # TASK-34000.32 (amendment point 4): Export resolves ids without a
+        # read, so the basket is checked here; what is gone is named,
+        # dropped, and not exported. The rest export in selection order.
+        try:
+            resolved, unresolved = await self._resolve_library_media_basket(
+                self._media_state.row_selection.ordered_ids
+            )
+        except Exception:
+            logger.opt(exception=True).warning(
+                "Resolving the Media selection for Export failed."
+            )
+            notify = getattr(self.app_instance, "notify", None)
+            if callable(notify):
+                notify(
+                    "Couldn't check the selected items; nothing was exported.",
+                    severity="warning",
+                )
+            return
+        self._drop_unresolved_library_media_selection(unresolved, action="Export")
+        if not resolved:
+            return
+        await self._open_library_export_canvas(ExportScope(kind="media", ids=resolved))
+
+    async def _resolve_library_media_basket(
+        self, canonical_ids: Sequence[str]
+    ) -> tuple[tuple[str, ...], tuple[str, ...]]:
+        """Split basket ids into those the Library still has and those it lost.
+
+        TASK-34000.32 (ADR-067 amendment point 4). One allowlist read per 200
+        ids (``search_media(id_allowlist=…)``, trash excluded), off the event
+        loop. An id with no backing id, or one the read does not return, is
+        unresolved. Every bulk action that acts on the basket asks this
+        first (Review, Export, Delete's arm and its confirm).
+
+        Args:
+            canonical_ids: The basket, in selection order.
+
+        Returns:
+            ``(resolved, unresolved)``, each in selection order.
+
+        Raises:
+            RuntimeError: The scope service has no ``search_media``.
+            Exception: Whatever the read raised. The caller reports it and
+                drops nothing: an unreadable Library is not a refusal.
+        """
+        service = getattr(self.app_instance, "media_reading_scope_service", None)
+        search = getattr(service, "search_media", None)
+        if not callable(search):
+            raise RuntimeError("Media search is unavailable.")
+        backing = {
+            canonical: library_media_int_backing_id(canonical)
+            for canonical in canonical_ids
+        }
+        wanted = [b for b in dict.fromkeys(backing.values()) if b is not None]
+        found: set[int] = set()
+        for start in range(0, len(wanted), 200):
+            chunk = wanted[start : start + 200]
+            payload = await self._run_library_service_call(
+                search,
+                mode="local",
+                query="",
+                library_summary=True,
+                isolate_in_worker=True,
+                id_allowlist=chunk,
+                limit=len(chunk),
+                offset=0,
+            )
+            items = payload.get("items", []) if isinstance(payload, Mapping) else []
+            found.update(int(item["backing_media_id"]) for item in items)
+        resolved = tuple(c for c in canonical_ids if backing[c] in found)
+        unresolved = tuple(c for c in canonical_ids if backing[c] not in found)
+        return resolved, unresolved
+
+    def _drop_unresolved_library_media_selection(
+        self, canonical_ids: Sequence[str], *, action: str
+    ) -> None:
+        """Report ``canonical_ids`` and drop them from the basket (point 4)."""
+        if not canonical_ids:
+            return
+        self._media_state.row_selection.discard_all(canonical_ids)
+        notify = getattr(self.app_instance, "notify", None)
+        if callable(notify):
+            notify(
+                library_media_unresolved_notice(action, len(canonical_ids)),
+                severity="warning",
+            )
+        _sync_library_canvas(self, "media")
+
+    async def _review_library_media_basket(self, canonical_ids: tuple[str, ...]) -> None:
+        """Worker: resolve the basket, report and drop what is gone, review the rest.
+
+        The screen's ``_review_selected_worker`` keeps building the set (its
+        own allowlist read orders it in selection order, Task 6). A failed
+        resolve reports and drops nothing.
+        """
+        try:
+            resolved, unresolved = await self._resolve_library_media_basket(
+                canonical_ids
+            )
+        except Exception:
+            logger.opt(exception=True).warning(
+                "Resolving the Media selection for Review failed."
+            )
+            notify = getattr(self.app_instance, "notify", None)
+            if callable(notify):
+                notify("Couldn't build the review set.", severity="error")
+            return
+        self._drop_unresolved_library_media_selection(unresolved, action="Review")
+        backing_ids = tuple(
+            backing_id
+            for backing_id in (library_media_int_backing_id(c) for c in resolved)
+            if backing_id is not None
         )
+        if backing_ids:
+            await self._review_selected_worker(backing_ids)
 
     @on(Button.Pressed, "#library-media-delete-selected")
     def handle_library_media_delete_selected(self, event: Button.Pressed) -> None:
@@ -6945,7 +7052,10 @@ class LibraryMediaController:
         Mirrors the single-item viewer delete's own two-step armed-button
         pattern (``handle_library_media_delete``): the first press never
         deletes, it only swaps the normal select-mode toolbar for the
-        confirm copy + Delete/Cancel row.
+        confirm copy + Delete/Cancel row. TASK-34000.32 (ADR-067 amendment
+        point 4): the basket is resolved first, off the event loop
+        (``_arm_library_media_bulk_delete``), so the question counts only
+        items the Library still has.
 
         Args:
             event: Button press event emitted by "Delete selected".
@@ -6956,6 +7066,44 @@ class LibraryMediaController:
         # Defensive: the button is disabled at 0 selected (mirrors "Export
         # selected"'s own guard).
         if not self._media_state.row_selection.count:
+            return
+        self.run_worker(
+            self._arm_library_media_bulk_delete(
+                self._media_state.row_selection.ordered_ids
+            ),
+            group="library_media_bulk_delete_arm",
+            exclusive=True,
+            exit_on_error=False,
+        )
+
+    async def _arm_library_media_bulk_delete(self, canonical_ids: tuple[str, ...]) -> None:
+        """Worker: resolve the basket, report and drop what is gone, then arm.
+
+        TASK-34000.32 (ADR-067 amendment point 4; Task 6 review I-1):
+        ``delete_media_item`` answers ``ok`` for an id already in Trash, so
+        an item trashed elsewhere was counted in the question, on the
+        receipt and off the rail, and came back on Undo. A failed read
+        drops nothing and arms nothing.
+
+        Args:
+            canonical_ids: The basket at the press, in selection order.
+        """
+        try:
+            resolved, unresolved = await self._resolve_library_media_basket(
+                canonical_ids
+            )
+        except Exception:
+            logger.opt(exception=True).warning(
+                "Resolving the Media selection for Delete failed."
+            )
+            self._notify_library_media_delete_warning(_BASKET_UNREADABLE_DELETE)
+            return
+        # The read took a moment: a Done, or a write that claimed the
+        # interlock meanwhile, retires this press as the guards above would.
+        if not self._media_state.select_mode or self._media_state.bulk_delete_in_flight:
+            return
+        self._drop_unresolved_library_media_selection(unresolved, action="Delete")
+        if not resolved or not self._media_state.row_selection.count:
             return
         self._media_state.confirming_bulk_delete = True
         # task-4022: a new confirmation supersedes any receipt still
@@ -6986,8 +7134,8 @@ class LibraryMediaController:
         """
         self._media_state.confirming_bulk_delete = False
         _sync_library_canvas(self, "media")
-        # See the matching comment in ``handle_library_media_delete_
-        # selected`` -- the footer must be explicitly refreshed here too.
+        # See the matching comment in ``_arm_library_media_bulk_delete``
+        # -- the footer must be explicitly refreshed here too.
         self._register_footer_shortcuts()
 
     @on(Button.Pressed, "#library-media-bulk-delete-cancel")
@@ -7008,7 +7156,8 @@ class LibraryMediaController:
 
         Reads the selection synchronously (before any recompose could
         change it) and hands the frozen id tuple to
-        ``_delete_library_media_selection`` -- mirroring how
+        ``_delete_library_media_basket`` (it resolves the tuple, then
+        deletes through ``_delete_library_media_selection``) -- mirroring how
         ``handle_library_media_delete_confirm`` reads ``_selected_media_id``
         synchronously for the single-item case.
 
@@ -7040,9 +7189,49 @@ class LibraryMediaController:
             self._media_state.confirming_bulk_delete = False
             _sync_library_canvas(self, "media")
             return
-        self._claim_library_media_mutation(
-            self._delete_library_media_selection(media_ids)
-        )
+        self._claim_library_media_mutation(self._delete_library_media_basket(media_ids))
+
+    async def _delete_library_media_basket(self, media_ids: tuple[str, ...]) -> None:
+        """Mutation worker: resolve the confirmed basket again, then delete it.
+
+        TASK-34000.32 (ADR-067 amendment point 4; Task 6 review I-1). The
+        arm counted the basket, but an item trashed elsewhere while the
+        question stood would still read as deleted (``delete_media_item``
+        answers ``ok`` for an id already in Trash). So the basket is
+        resolved right before the calls: what is gone is named and dropped,
+        and only the rest reach ``_delete_library_media_selection``, whose
+        receipt, rail count and Undo then cover only what it trashed. A
+        failed read deletes nothing and drops nothing. Every path that does
+        not hand off releases the interlock the confirm claimed.
+
+        Args:
+            media_ids: The confirmed basket, in selection order.
+        """
+        handed_off = False
+        try:
+            try:
+                resolved, unresolved = await self._resolve_library_media_basket(
+                    media_ids
+                )
+            except Exception:
+                logger.opt(exception=True).warning(
+                    "Resolving the Media selection for Delete failed."
+                )
+                self._notify_library_media_delete_warning(_BASKET_UNREADABLE_DELETE)
+                resolved = ()
+            else:
+                self._drop_unresolved_library_media_selection(unresolved, action="Delete")
+            if resolved:
+                handed_off = True
+                await self._delete_library_media_selection(resolved)
+                return
+            # Nothing to delete: withdraw the question; select mode stays.
+            self._media_state.confirming_bulk_delete = False
+            _sync_library_canvas(self, "media")
+            self._register_footer_shortcuts()
+        finally:
+            if not handed_off:
+                self._complete_library_media_mutation()
 
     async def _delete_library_media_selection(self, media_ids: tuple[str, ...]) -> None:
         """Soft-delete every selected Library media item (task-2853 AC3).

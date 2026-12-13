@@ -917,6 +917,23 @@ def library_media_offpage_note(total: int, on_page: int) -> str:
     return f"Actions include {off_page} not on this page." if off_page > 0 else ""
 
 
+def library_media_unresolved_notice(action: str, count: int) -> str:
+    """The one sentence a bulk action uses for ids it could not resolve.
+
+    ADR-067 amendment 2026-12-11, point 4 (TASK-34000.32): an id trashed or
+    deleted elsewhere, or refused, is reported and leaves the selection.
+
+    Args:
+        action: The action's name as its button says it ("Review", "Export").
+        count: How many selected ids no longer resolve (> 0).
+    """
+    noun, verb, pronoun = ("item", "is", "it") if count == 1 else ("items", "are", "they")
+    return (
+        f"{action} skipped {count} selected {noun} that {verb} no longer in "
+        f"the Library; {pronoun} left the selection."
+    )
+
+
 def library_media_delete_failed_notice(failed: int, total: int, *, left: int) -> str:
     """Bulk Delete's warning when some selected items were not deleted.
 

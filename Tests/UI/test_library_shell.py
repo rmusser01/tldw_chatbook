@@ -544,6 +544,18 @@ class StaticLibraryMediaScopeService(_LegacyStaticLibraryMediaScopeService):
     async def search_media(self, **kwargs):
         self.search_calls.append(dict(kwargs))
         rows = list(self.media_items)
+        # TASK-34000.32 (ADR-067 amendment point 4): honour ``id_allowlist`` as
+        # the real service does (``media_ids_filter``), so a basket read sees
+        # exactly the rows it named.
+        allowlist = kwargs.get("id_allowlist")
+        if allowlist is not None:
+            wanted = {int(value) for value in allowlist}
+            named = {
+                id(row)
+                for index, row in enumerate(self.media_items)
+                if self._backing_id(row, index) in wanted
+            }
+            rows = [row for row in rows if id(row) in named]
         query = str(kwargs.get("query") or "").casefold()
         if query:
             # Mirrors LIBRARY_BROWSE_SEARCH_FIELDS in
@@ -13490,7 +13502,13 @@ async def test_library_media_durable_mutation_gates_and_refreshes_applied_scope(
                 ),
                 message="Media page 2 never applied.",
             )
-            initial_searches = len(service.search_calls)
+            # TASK-34000.32 (ADR-067 amendment point 4): arming and confirming
+            # Delete each read the basket (an ``id_allowlist`` read) before
+            # the write; the refresh this test pins is the PAGE read after it.
+            def page_reads():
+                return [c for c in service.search_calls if c.get("id_allowlist") is None]
+
+            initial_searches = len(page_reads())
             initial_facets = len(service.type_calls)
 
             screen.query_one("#library-media-select-toggle", Button).press()
@@ -13554,7 +13572,7 @@ async def test_library_media_durable_mutation_gates_and_refreshes_applied_scope(
                 lambda: (
                     not screen._media_state.bulk_delete_in_flight
                     and controller.freshness == ("stale" if refresh_fails else "fresh")
-                    and len(service.search_calls) == initial_searches + 1
+                    and len(page_reads()) == initial_searches + 1
                     and len(service.type_calls) == initial_facets + 1
                     # type_calls is recorded when the facet call STARTS; the
                     # controller applies its result and clears loading later.
@@ -13568,6 +13586,10 @@ async def test_library_media_durable_mutation_gates_and_refreshes_applied_scope(
 
             assert service.delete_calls[-1]["media_id"] == 5
             assert service.search_calls[-1]["offset"] == 20
+            basket_reads = [
+                c["id_allowlist"] for c in service.search_calls if c.get("id_allowlist")
+            ]
+            assert basket_reads == [[5], [5]], basket_reads  # the arm, the confirm
             assert controller.type_options == ("video",)
             if refresh_fails:
                 # task-31220: the post-mutation refresh failed, and the copy

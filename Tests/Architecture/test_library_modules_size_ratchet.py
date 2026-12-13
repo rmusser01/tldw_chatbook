@@ -677,7 +677,14 @@ _BUDGETS: dict[str, int] = {
     # change's own lines): Delete's warning says refused items left the
     # selection, through a formatter, and three stale docstrings are fixed
     # (+12/-11): 11671 -> 11672 (measured).
-    "tldw_chatbook/UI/Library_Modules/library_media_controller.py": 11672,
+    # 2026-12-12, TASK-34000.32 L-19 (owner decision: expand limits, don't
+    # contort code): Review, Export and Delete resolve the basket before
+    # they act (ADR-067 amendment point 4). One allowlist read, a report-
+    # and-drop helper and Review's worker are shared; Delete resolves when
+    # it arms and again under the confirm's interlock, so an item trashed
+    # elsewhere is never counted, restored by Undo, or taken off the rail
+    # twice (+214/-25, most of it docstrings): 11672 -> 11861 (measured).
+    "tldw_chatbook/UI/Library_Modules/library_media_controller.py": 11861,
     # 2026-09-08, wave-8 task 2 (notes controller PR, notes series 2/N):
     # born governed. 185 moved methods carrying 3,934 source lines of body,
     # plus the module docstring, imports, the constructor's 93 keyword-only

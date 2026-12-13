@@ -16,6 +16,7 @@ import pytest
 from textual.widgets import Button, Input
 
 from Tests.UI.library_quit_guard_support import _record_toasts
+from Tests.UI.test_library_media_bulk_delete_real_db import _seed
 from Tests.UI.test_library_media_side_by_side import _many_media_items
 from Tests.UI.test_library_shell import (
     LibraryProductionCSSHarness,
@@ -27,6 +28,7 @@ from Tests.UI.test_library_shell import (
     _wait_for_selector,
 )
 from tldw_chatbook.Library.library_media_state import MediaBrowseScope
+from tldw_chatbook.Media import LocalMediaReadingService, MediaReadingScopeService
 
 pytestmark = pytest.mark.bootstrap_profile
 
@@ -221,17 +223,25 @@ def test_analyze_and_export_take_the_whole_basket_in_selection_order():
     async def open_export(scope):
         exported.append(scope)
 
+    dropped: list = []
+
+    async def resolve_all(ids):
+        return tuple(ids), ()
+
     fake = SimpleNamespace(
         _media_state=SimpleNamespace(row_selection=selection, bulk_delete_in_flight=False),
         _build_library_media_state=lambda: SimpleNamespace(rows=()),
         _start_library_media_analyze=lambda ids, **kwargs: started.append((ids, kwargs)),
         _open_library_export_canvas=open_export,
+        _resolve_library_media_basket=resolve_all,
+        _drop_unresolved_library_media_selection=lambda ids, **kwargs: dropped.append((ids, kwargs)),
     )
     press = SimpleNamespace(stop=lambda: None)
     LibraryMediaController.handle_library_media_analyze_selected(fake, press)
     assert started == [(("local:media:9", "local:media:2", "local:media:30"), {"overwrite": False})]
     asyncio.run(LibraryMediaController.handle_library_media_export_selected(fake, press))
     assert exported[0].ids == ("local:media:9", "local:media:2", "local:media:30")
+    assert dropped == [((), {"action": "Export"})]
 
 
 def test_both_real_builders_say_how_much_of_the_basket_is_on_the_page():
@@ -395,3 +405,254 @@ def test_the_retired_selection_notice_is_gone_from_media_state():
     from tldw_chatbook.UI.Library_Modules.library_media_state import LibraryMediaState
 
     assert "selection_notice" not in {f.name for f in dataclasses.fields(LibraryMediaState)}
+
+
+# --- TASK-34000.32 (L-19, amendment point 4): Review and Export -------------
+
+
+def _real_host(tmp_path, *, items: int):
+    """``_real_media_host``'s shape (``test_library_media_bulk_delete_real_db``)
+    on the production stylesheet: a REAL file-backed ``MediaDatabase`` behind
+    the real local service (its ``search_media`` honours ``id_allowlist`` and
+    excludes trash), toasts recorded."""
+    from tldw_chatbook.DB.Client_Media_DB_v2 import MediaDatabase
+    from tldw_chatbook.UI.Screens.library_screen import LibraryScreen
+
+    db = MediaDatabase(db_path=str(tmp_path / "media.db"), client_id="task-34000-32")
+    _seed(db, items)
+    app = _build_test_app()
+    app.library_new_profile_admission = False
+    _seed_conversations(app, [], media=[])
+    app.media_reading_scope_service = MediaReadingScopeService(
+        LocalMediaReadingService(db), None
+    )
+    notified: list[tuple[str, dict]] = []
+    app.notify = lambda message, **kwargs: notified.append((str(message), kwargs))
+    screen = LibraryScreen(app)
+    return LibraryProductionCSSHarness(app, screen=screen), screen, db, notified
+
+
+async def _browse_real(screen, pilot) -> None:
+    await _wait_for_library_shell(screen, pilot)
+    screen.query_one("#library-row-browse-media", Button).press()
+    browse = screen._library_media_browse_controller
+    await _wait_for_condition(
+        pilot, lambda: browse.applied_result is not None, message="no Media page"
+    )
+    await _wait_for_selector(screen, pilot, "#library-media-row-0")
+    await pilot.pause()
+
+
+async def _select_real_rows(screen, pilot, count: int) -> tuple[str, ...]:
+    screen.query_one("#library-media-select-toggle", Button).press()
+    await _wait_for_selector(screen, pilot, "#library-media-select-all")
+    for index in range(count):
+        screen.query_one(f"#library-media-row-{index}", Button).press()
+    await _wait_for_condition(
+        pilot,
+        lambda: screen._media_state.row_selection.count == count,
+        message="the basket never filled",
+    )
+    return screen._media_state.row_selection.ordered_ids
+
+
+def _backing(canonical: str) -> int:
+    return int(canonical.rsplit(":", 1)[-1])
+
+
+async def test_export_reports_and_drops_an_item_trashed_elsewhere(tmp_path):
+    """Amendment point 4 (ruling P9): an item trashed outside this screen is
+    named in a notice, leaves the selection, and is not exported; the rest
+    export in selection order.
+
+    RED on ffc5ada61a: Export opened over all three ids and said nothing.
+    """
+    host, screen, db, notified = _real_host(tmp_path, items=3)
+    try:
+        async with host.run_test(size=SIZE) as pilot:
+            await _browse_real(screen, pilot)
+            gone, *kept = await _select_real_rows(screen, pilot, 3)
+            db.mark_as_trash(_backing(gone))  # trashed elsewhere: the screen was not told
+
+            screen.query_one("#library-media-export-selected", Button).press()
+            await _wait_for_condition(
+                pilot,
+                lambda: any("Export skipped 1 selected item" in m for m, _k in notified),
+                message=lambda: f"no Export notice: {notified!r}",
+            )
+            assert gone not in screen._media_state.row_selection.ids
+            await _wait_for_condition(
+                pilot,
+                lambda: bool(screen.query("#library-export-name")),
+                message="Export never opened",
+            )
+            assert screen._export_state.scope.ids == tuple(kept)
+    finally:
+        db.close_connection()
+
+
+async def test_review_reports_and_drops_an_item_trashed_elsewhere(tmp_path, monkeypatch):
+    """Amendment point 4 (ruling P9): Review names the missing item, drops it
+    from the selection, and builds its set over the rest only.
+
+    RED on ffc5ada61a: the set was silently one item short.
+    """
+    host, screen, db, notified = _real_host(tmp_path, items=3)
+    service = screen.app_instance.media_reading_scope_service
+    real_search = service.search_media
+    allowlists: list[list[int]] = []
+
+    async def recording_search(**kwargs):
+        if kwargs.get("id_allowlist") is not None:
+            allowlists.append(list(kwargs["id_allowlist"]))
+        return await real_search(**kwargs)
+
+    # The service instance's read is recorded, not replaced: the code under
+    # test (the controller's resolve, the screen's set build) runs as is.
+    monkeypatch.setattr(service, "search_media", recording_search)
+    try:
+        async with host.run_test(size=SIZE) as pilot:
+            await _browse_real(screen, pilot)
+            gone, *kept = await _select_real_rows(screen, pilot, 3)
+            db.mark_as_trash(_backing(gone))
+
+            screen.query_one("#library-media-review-selected", Button).press()
+            await _wait_for_condition(
+                pilot,
+                lambda: any("Review skipped 1 selected item" in m for m, _k in notified),
+                message=lambda: f"no Review notice: {notified!r}",
+            )
+            assert gone not in screen._media_state.row_selection.ids
+            survivors = [_backing(c) for c in kept]
+            await _wait_for_condition(
+                pilot,
+                lambda: survivors in allowlists,
+                message=lambda: f"the set was never built over the survivors: {allowlists!r}",
+            )
+    finally:
+        db.close_connection()
+
+
+def test_the_unresolved_notice_names_the_action_and_agrees_in_number():
+    from tldw_chatbook.Library.library_media_state import library_media_unresolved_notice
+
+    assert library_media_unresolved_notice("Review", 1) == (
+        "Review skipped 1 selected item that is no longer in the Library; "
+        "it left the selection."
+    )
+    assert library_media_unresolved_notice("Export", 3) == (
+        "Export skipped 3 selected items that are no longer in the Library; "
+        "they left the selection."
+    )
+
+
+def test_a_basket_read_that_fails_acts_on_nothing_and_drops_nothing():
+    """Amendment point 4's limit: an unreadable Library is not a refusal.
+    Export, Delete's arm and Delete's confirm each say the read failed, keep
+    the whole basket and act on nothing; the arm raises no question, and the
+    confirm withdraws its own and releases the write interlock it claimed."""
+    import asyncio
+    import types
+
+    from tldw_chatbook.Library.row_selection import RowSelection
+    from tldw_chatbook.UI.Library_Modules.library_media_controller import (
+        LibraryMediaController,
+    )
+
+    selection = RowSelection("media")
+    for canonical in ("local:media:4", "local:media:1"):
+        selection.toggle(canonical)
+    notified: list = []
+    released: list = []
+
+    async def unreadable(ids):
+        raise OSError("database is locked")
+
+    async def never(*_args, **_kwargs):
+        raise AssertionError("acted on a basket nobody could read")
+
+    fake = SimpleNamespace(
+        app_instance=SimpleNamespace(
+            notify=lambda message, **kwargs: notified.append((message, kwargs))
+        ),
+        _media_state=SimpleNamespace(
+            row_selection=selection,
+            bulk_delete_in_flight=False,
+            confirming_bulk_delete=False,
+            select_mode=True,
+        ),
+        _resolve_library_media_basket=unreadable,
+        _open_library_export_canvas=never,
+        _delete_library_media_selection=never,
+        _complete_library_media_mutation=lambda **kwargs: released.append(kwargs),
+        _register_footer_shortcuts=lambda: None,
+        refresh=lambda **_kwargs: None,
+    )
+    for seam in (
+        "_notify_library_media_delete_warning",
+        "_drop_unresolved_library_media_selection",
+    ):
+        setattr(fake, seam, types.MethodType(getattr(LibraryMediaController, seam), fake))
+
+    press = SimpleNamespace(stop=lambda: None)
+    asyncio.run(LibraryMediaController.handle_library_media_export_selected(fake, press))
+    asyncio.run(LibraryMediaController._arm_library_media_bulk_delete(fake, selection.ordered_ids))
+    assert fake._media_state.confirming_bulk_delete is False
+    fake._media_state.confirming_bulk_delete = True  # armed before the read began failing
+    fake._media_state.bulk_delete_in_flight = True  # the confirm's claim
+    asyncio.run(LibraryMediaController._delete_library_media_basket(fake, selection.ordered_ids))
+
+    assert notified == [
+        ("Couldn't check the selected items; nothing was exported.", {"severity": "warning"}),
+        ("Couldn't check the selected items; nothing was deleted.", {"severity": "warning"}),
+        ("Couldn't check the selected items; nothing was deleted.", {"severity": "warning"}),
+    ]
+    assert selection.ordered_ids == ("local:media:4", "local:media:1")
+    assert fake._media_state.confirming_bulk_delete is False
+    assert released == [{}]
+
+
+def test_a_delete_press_retired_while_its_read_runs_arms_nothing():
+    """The arm's read takes a moment. A Done in that moment, or another write
+    claiming the interlock, retires the press as the handler's own guards
+    would have: no question is raised and nothing is dropped."""
+    import asyncio
+
+    from tldw_chatbook.Library.row_selection import RowSelection
+    from tldw_chatbook.UI.Library_Modules.library_media_controller import (
+        LibraryMediaController,
+    )
+
+    selection = RowSelection("media")
+    for canonical in ("local:media:4", "local:media:1"):
+        selection.toggle(canonical)
+    state = SimpleNamespace(
+        row_selection=selection,
+        bulk_delete_in_flight=False,
+        confirming_bulk_delete=False,
+        select_mode=True,
+    )
+    dropped: list = []
+
+    def resolving_after(change):
+        async def resolve(ids):
+            change()
+            return ids[:1], ids[1:]
+
+        return resolve
+
+    fake = SimpleNamespace(
+        _media_state=state,
+        _drop_unresolved_library_media_selection=lambda ids, **kwargs: dropped.append(ids),
+        _register_footer_shortcuts=lambda: None,
+        refresh=lambda **_kwargs: None,
+    )
+    for change in (
+        lambda: setattr(state, "select_mode", False),  # Done
+        lambda: setattr(state, "bulk_delete_in_flight", True),  # an Undo claimed
+    ):
+        state.select_mode, state.bulk_delete_in_flight = True, False
+        fake._resolve_library_media_basket = resolving_after(change)
+        asyncio.run(LibraryMediaController._arm_library_media_bulk_delete(fake, selection.ordered_ids))
+        assert state.confirming_bulk_delete is False
+    assert dropped == []
