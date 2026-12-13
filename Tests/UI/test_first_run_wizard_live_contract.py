@@ -1849,6 +1849,16 @@ async def test_full_track_skip_everything_leaves_app_usable(
             else:
                 raise AssertionError("never reached the summary step")
 
+            # The read-back resolves its Search model on an executor thread;
+            # leaving before it ends orphans that job past teardown's join.
+            summary = container.steps[container.current_step]
+            await _wait_until(
+                pilot,
+                lambda: summary._render_worker is not None
+                and summary._render_worker.is_finished
+                and not summary._render_owed,
+            )
+
             # Voice follows Model in both tracks; Speech transcription joins
             # the FULL track right after RAG. Every step remains skip-safe.
             assert seen_step_ids == [
@@ -1895,6 +1905,14 @@ async def test_full_track_skip_everything_leaves_app_usable(
             _press(refreshed_home, "#nav-console")
             await _wait_until(pilot, lambda: app.current_tab == TAB_CHAT)
             assert app.current_tab == TAB_CHAT
+            # Leave once the Console's arrival work has ended: under load its
+            # executor jobs outlived teardown's 3 s join, and the run errored
+            # with "Native app workers remain uncertain" (TASK-34100.71 r1).
+            await _wait_until(
+                pilot,
+                lambda: isinstance(app.screen, ChatScreen)
+                and not any(w.is_running and w.node is not app for w in app.workers),
+            )
 
 
 # ---------------------------------------------------------------------------
@@ -2450,14 +2468,15 @@ async def test_voice_step_controls_are_stable_and_scroll_reachable(
 async def test_provider_key_input_visible_at_120x40_without_scrolling(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """TASK-1495 AC #1: the Provider step's API-key field must be visible
-    at 120x40 with NO scrolling -- not merely reachable by scrolling (that
-    weaker guarantee is covered by the ".setup-step" scroll region itself,
-    exercised by the 80x24/100x30 tests below). Capping the provider
-    RadioSet ("setup-choice-list", max-height: 5) and trimming this step's
-    own padding/margins (see _wizards.tcss's "First-run setup wizard"
-    section) reclaims just enough of the step's fixed ~15-row viewport for
-    the Input to fit un-scrolled alongside it.
+    """After an explicit pick at 120x40, the API-key field is focused and
+    painted with no scrolling by the user.
+
+    TASK-1495 AC #1 once required the field on screen on arrival, with the
+    provider RadioSet capped at 5 rows. c7417cc518 (TASK-34100.6) let the
+    list grow to 40vh, so on arrival the field may sit below the fold; an
+    explicit pick (Enter, Space, click) now focuses it and scrolls it into
+    view (that task's note L-F5). This pins that contract: painted by the
+    compositor, not just inside the step's region.
     """
     app = _build_fresh_wizard_app(monkeypatch, tmp_path)
 
@@ -2689,15 +2708,19 @@ async def test_summary_five_actions_visible_and_focused_on_full_track(
 async def test_speech_step_install_button_visible_at_120x40_without_scrolling(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """TASK-1301 review Important 2: the Speech step's primary action
-    ("Review and install…") must be painted at the wizard's own tested
-    120x40 budget, not merely reachable by scrolling -- same standard as
-    test_provider_key_input_visible_at_120x40_without_scrolling. Before the
-    fix, a live probe found the rendered frame ending after an empty
-    Precision box with the button at y=35, painted=False; the fix moves the
-    status/action row ahead of the informational language/precision
-    RadioSets so it renders within the step's first few rows regardless of
-    how tall that catalog grows below it.
+    """TASK-1301 review Important 2: once Parakeet is chosen, the Speech
+    step's primary action ("Review and install…") must be painted at the
+    wizard's own tested 120x40 budget, not merely reachable by scrolling.
+    Before the fix, a live probe found the rendered frame ending after an
+    empty Precision box with the button at y=35, painted=False; the fix
+    moves the status/action row ahead of the informational
+    language/precision RadioSets so it renders within the step's first few
+    rows regardless of how tall that catalog grows below it.
+
+    "Use model from disk…" lives in the Advanced section since 7108ab0e7f
+    (TASK-34100.13). Opening Advanced scrolls it on screen by itself
+    (Textual's Collapsible), so it too is painted with no scrolling by the
+    user.
     """
     app = _build_fresh_wizard_app(monkeypatch, tmp_path)
 
@@ -3018,6 +3041,7 @@ async def test_focus_scrolls_offscreen_widget_into_view_when_step_overflows(
         # Dev's frame now gives the step 2 rows at 18, too few to hold the
         # 3-row Input at all (the short-height frame is TASK-34100.12's), so
         # this runs at 100x24, where Provider still overflows (TASK-34100.71).
+        # When TASK-34100.12's short tier lands, restore 100x18 and the bounds.
         async with app.run_test(size=(100, 24)) as pilot:
             await _wait_until(pilot, lambda: _wizard_settled(app))
 
@@ -3050,14 +3074,16 @@ async def test_focus_scrolls_offscreen_widget_into_view_when_step_overflows(
                 )
             )
             await pilot.pause(0.2)
-
-            key_input = app.screen.query_one("#setup-provider-api-key", Input)
             # Textual's Collapsible scrolls itself into view once expanded,
             # which at 100x24 already shows the key Input. Start from the
             # top, as a user arriving on the step does (TASK-34100.71).
+            # TASK-34100.12's short tier also adds a scroll_home here: keep one,
+            # and put this test back at 100x18 when that tier lands.
             await pilot.pause()
             provider_step.scroll_home(animate=False, immediate=True)
             await pilot.pause()
+
+            key_input = app.screen.query_one("#setup-provider-api-key", Input)
             region_before = key_input.region
             fits_before = (
                 region_before.y >= 0
@@ -3159,16 +3185,11 @@ async def test_back_next_mashing_across_provider_model_does_not_double_advance(
             else:
                 raise AssertionError("mashing left the wizard unable to complete")
 
-            summary = container.steps[container.current_step]
-            # Summary ignores a re-show while its first render runs, and that
-            # render now waits for the Search row's model (3e22d5bb8b), so let
-            # it finish before persisting the setup it must re-read.
-            await _wait_until(
-                pilot,
-                lambda: summary._render_worker is None
-                or not summary._render_worker.is_running,
-            )
             _persist_complete_custom_provider_setup()
+            summary = container.steps[container.current_step]
+            # The first render may still be waiting for the Search row's model
+            # (3e22d5bb8b); a re-show then renders again once it ends
+            # (TASK-34100.71 review r1).
             summary.on_show()
             await _wait_until(
                 pilot,
@@ -4080,10 +4101,88 @@ async def test_production_sized_catalog_reaches_the_model_picker(
 
 
 @pytest.mark.asyncio
+@pytest.mark.loopback_network  # the test owns the refusing loopback port
 async def test_provider_discovery_failure_keeps_escape_exit_alive(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """Real Enter/Enter/Escape walk: discovery fails, Escape still exits."""
+    """Real Enter/Enter/Escape walk: discovery fails, Escape still exits.
+
+    task-31741 Bug A: the release UAT's "Esc dead" came after a failed
+    selected-provider discovery. Since c7417cc518 (TASK-34100.6) a keyless
+    OpenAI pick runs no discovery at all, so this walk picks a ready provider
+    whose discovery really fails: llama.cpp configured at a loopback port
+    nothing answers (its server is not running). The port stays bound, never
+    listening, for the whole walk, so no other process can answer on it.
+    """
+    import socket
+
+    closed = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    closed.bind(("127.0.0.1", 0))  # bound, never listening: connect is refused
+    endpoint = f"http://127.0.0.1:{closed.getsockname()[1]}"
+    try:
+        app = _build_fresh_wizard_app(monkeypatch, tmp_path)
+        app.app_config.setdefault("api_settings", {})["llama_cpp"] = {
+            "api_url": endpoint
+        }
+        # A fresh test app's [providers] snapshot is empty, and discovery
+        # refuses that before any request; load it as the real app does.
+        from tldw_chatbook.config import get_cli_providers_and_models
+
+        app.providers_models = get_cli_providers_and_models()
+
+        with patch_app_global("get_cli_setting", side_effect=_test_cli_setting):
+            async with app.run_test(size=(235, 52)) as pilot:
+                await _wait_until(pilot, lambda: _wizard_settled(app))
+                container = app.screen.query_one(SetupWizardContainer)
+                await _wait_until(pilot, lambda: container.can_proceed)
+                await pilot.press("enter")
+                await _wait_until(pilot, lambda: _on_step(container, STEP_PROVIDER))
+                provider_step = container.steps[container.current_step]
+                assert isinstance(provider_step, ProviderStep)
+
+                # Browse to llama.cpp (as the arrow keys do) and pick it with
+                # Enter, which launches the real selected-provider discovery.
+                choices = provider_step.query_one("#setup-provider-choice", OptionList)
+                choices.focus()
+                choices.highlighted = choices.get_option_index("provider-llama_cpp")
+                await pilot.press("enter")
+                status = app.screen.query_one("#setup-provider-probe-status", Static)
+                await _wait_until(
+                    pilot,
+                    lambda: (
+                        provider_step.selected_provider_key == "llama_cpp"
+                        and str(status.renderable).startswith("!")
+                    ),
+                )
+                line = str(status.renderable)
+                assert f"Nothing is answering at {endpoint}" in line, line
+                focused = app.focused
+                assert focused is not None, "focus lost after failed discovery"
+                assert focused.is_attached and focused.display, (
+                    f"focus orphaned on detached widget {focused!r} -- every"
+                    " subsequent key (incl. Escape) would dispatch into a dead"
+                    " message pump (TASK-22281 mechanism)"
+                )
+                await pilot.press("escape")
+                await _wait_until(
+                    pilot,
+                    lambda: isinstance(app.screen, _SettlingGuardedConfirmationDialog),
+                )
+    finally:
+        closed.close()
+
+
+@pytest.mark.asyncio
+async def test_keyless_provider_pick_never_promises_continuing_and_escape_exits(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Real Enter/Enter/Escape walk on the preselected keyless OpenAI row.
+
+    c7417cc518 (TASK-34100.6, task-31820): the pick runs no discovery; the
+    step says what it needs under the key field and sends focus there.
+    task-31741 Bug B: that line must not promise continuing with this
+    provider, which Next will not do without a key (Next skips instead).
+    """
     app = _build_fresh_wizard_app(monkeypatch, tmp_path)
 
     with patch_app_global("get_cli_setting", side_effect=_test_cli_setting):
@@ -4092,35 +4191,26 @@ async def test_provider_discovery_failure_keeps_escape_exit_alive(
             container = app.screen.query_one(SetupWizardContainer)
             await _wait_until(pilot, lambda: container.can_proceed)
             await pilot.press("enter")
-
-            def _on_provider() -> bool:
-                step = container.steps[container.current_step]
-                return step.config is not None and step.config.id == STEP_PROVIDER
-
-            await _wait_until(pilot, _on_provider)
-            # The real Enter-driven flow: Enter picks the preselected provider
-            # row (OpenAI). Since c7417cc518 (TASK-34100.6, task-31820) a
-            # keyless pick runs no doomed discovery: the step says what it
-            # needs under the key field and sends focus there.
-            await pilot.press("enter")
-            status = app.screen.query_one("#setup-provider-probe-status", Static)
+            await _wait_until(pilot, lambda: _on_step(container, STEP_PROVIDER))
+            await pilot.press("enter")  # picks the preselected OpenAI row
             key_status = app.screen.query_one("#setup-provider-key-status", Static)
+            key_input = app.screen.query_one("#setup-provider-api-key", Input)
             await _wait_until(
                 pilot,
-                lambda: "Needs an OpenAI API key" in str(key_status.renderable),
+                lambda: (
+                    "Needs an OpenAI API key" in str(key_status.renderable)
+                    and app.focused is key_input
+                ),
             )
-            # task-31741 Bug B: this exact state hard-blocks Next on the
-            # missing key, so the failure copy must not promise continuing.
-            assert "continue anyway" not in str(status.renderable).lower(), (
-                f"blocked state still promises continuing: {status.renderable!r}"
+            hint = str(key_status.renderable)
+            assert "continue anyway" not in hint.lower(), (
+                f"the keyless state promises continuing: {hint!r}"
             )
-            focused = app.focused
-            assert focused is not None, "focus lost after failed discovery"
-            assert focused.is_attached and focused.display, (
-                f"focus orphaned on detached widget {focused!r} -- every"
-                " subsequent key (incl. Escape) would dispatch into a dead"
-                " message pump (TASK-22281 mechanism)"
+            status = app.screen.query_one("#setup-provider-probe-status", Static)
+            assert str(status.renderable) == "", (
+                f"a keyless pick ran a discovery: {status.renderable!r}"
             )
+            assert key_input.is_attached and key_input.display
             await pilot.press("escape")
             await _wait_until(
                 pilot,
@@ -4177,10 +4267,12 @@ async def test_enter_on_an_empty_provider_key_advances_with_a_visible_skip(
     """task-32555 AC#3: Enter in an empty key field skips the provider.
 
     Live (critique #3, persona Jordan): pick a cloud provider, Tab into the
-    key field, press Enter -- nothing happened, no message, no advance. The
-    key field's own hint now says Enter skips, an empty Enter clears the
-    provider choice and advances, and the Summary reports the provider as
-    not configured (the honest "skipped" -- nothing was staged).
+    key field, press Enter -- nothing happened, no message, no advance. Since
+    c7417cc518 (TASK-34100.6) the key field's hint names the visible Skip
+    button and says Next skips ("No key yet? Choose Skip — connect later or
+    press Next."). An empty Enter still advances: it makes the next commit a
+    one-shot skip that keeps the provider choice. The Summary reports the
+    provider as not configured (the honest "skipped" -- nothing was staged).
     """
     app = _build_fresh_wizard_app(monkeypatch, tmp_path)
 
