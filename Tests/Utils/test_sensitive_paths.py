@@ -887,3 +887,40 @@ def test_the_writer_still_cannot_create_the_raw_cli_directory_itself():
     writer.bind("raw-cli-run")
     assert not writer.is_active
     assert not container.exists()
+
+
+def test_an_app_private_writer_binds_only_the_protected_directory(
+    raw_cli_run_log, tmp_path
+):
+    """The Raw CLI's writer fails closed anywhere the rule does not protect."""
+    import stat
+
+    from tldw_chatbook import config as app_config
+    from tldw_chatbook.Agents.run_log import RunLogWriter
+    from tldw_chatbook.Chat.console_raw_cli import LOCAL_COMMAND_RUN_LOG_DIR
+
+    container, _run_dir = raw_cli_run_log
+    protected = RunLogWriter(
+        root=app_config.get_user_data_dir(),
+        dir_name=LOCAL_COMMAND_RUN_LOG_DIR,
+        app_private=True,
+    )
+    protected.bind("second-run")
+    assert protected.is_active
+    assert stat.S_IMODE((container / "second-run").stat().st_mode) == 0o700
+
+    # Another profile's directory of the same name: no rule protects it.
+    elsewhere = tmp_path / "other-profile" / container.name
+    elsewhere.mkdir(parents=True, mode=0o700)
+    refused = RunLogWriter(
+        root=elsewhere.parent, dir_name=LOCAL_COMMAND_RUN_LOG_DIR, app_private=True
+    )
+    refused.bind("elsewhere-run")
+    assert not refused.is_active
+    assert list(elsewhere.iterdir()) == []
+    # The same bind without the requirement writes there: it is what refuses.
+    unprotected = RunLogWriter(
+        root=elsewhere.parent, dir_name=LOCAL_COMMAND_RUN_LOG_DIR
+    )
+    unprotected.bind("elsewhere-run")
+    assert unprotected.is_active

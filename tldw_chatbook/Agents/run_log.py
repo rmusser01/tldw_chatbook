@@ -484,6 +484,7 @@ class RunLogWriter:
         root: Path | None = None,
         access_scope: Callable[[], ContextManager[Path]] | None = None,
         on_bound: Callable[[str, Path], None] | None = None,
+        app_private: bool = False,
     ) -> None:
         """Build an UNBOUND writer. Explicit args override ``[agents]`` config.
 
@@ -499,6 +500,10 @@ class RunLogWriter:
                 every filesystem access.
             on_bound: Optional callback receiving the primary run id and
                 resolved confinement root after a successful bind.
+            app_private: Bind only into the Raw CLI's app-private run-log
+                directory, which agent tools are refused; any other base
+                leaves the writer inactive before anything is created
+                (TASK-44940).
         """
         # Coerce dir_name defensively using shared helper.
         if dir_name is not None:
@@ -536,6 +541,7 @@ class RunLogWriter:
         # TASK-44940: set by bind() for the Raw CLI's app-private directory,
         # whose run directories and files are created owner-only.
         self._owner_only = False
+        self._require_app_private = app_private
         self._active = False
         self._bind_attempted = (
             False  # Track whether bind() was called, success or failure
@@ -671,6 +677,13 @@ class RunLogWriter:
                 base, context_kwargs.get("context")
             )
             self._owner_only = private_context is not None
+            if self._require_app_private and not self._owner_only:
+                logger.warning(
+                    "run log: base is not the app-private run-log directory; "
+                    "logging disabled"
+                )
+                self._active = False
+                return
 
             def check_kwargs():
                 if private_context is not None:

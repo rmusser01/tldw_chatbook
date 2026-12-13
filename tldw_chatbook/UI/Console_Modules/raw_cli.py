@@ -676,10 +676,14 @@ class ConsoleRawCliController:
                 # empty container would read as retained run-log history.
                 if run_log_setting("run_log_enabled", True):
                     create_local_command_log_container(Path(root))
+                # The log binds only where agents are refused; anywhere else
+                # the bind fails and persistence reports incomplete
+                # (TASK-44940).
                 candidate_writer = RunLogWriter(
                     root=Path(root),
                     dir_name=LOCAL_COMMAND_RUN_LOG_DIR,
                     max_record_bytes=private_record_limit,
+                    app_private=True,
                 )
                 candidate_writer.bind(run_id)
                 if not candidate_writer.is_active:

@@ -656,7 +656,22 @@ _RAW_INPUTS_MEMO: tuple | None = None
 _RAW_INPUTS_LOCK = threading.Lock()
 
 
-def _raw_inputs() -> tuple:
+class _RawInputs(NamedTuple):
+    """The unresolved, config-derived inputs of ``resolve_sensitive_context``.
+
+    Named so a reader such as ``app_private_run_log_context`` picks a field
+    rather than a tuple position (TASK-44940).
+    """
+
+    user_data_dir: Path | None
+    single_files: tuple[Path, ...]
+    skill_trust_dir: Path | None
+    db_paths: tuple[Path, ...]
+    container_dirs: tuple[Path, ...]
+    local_command_run_log_dir: Path | None
+
+
+def _raw_inputs() -> _RawInputs:
     """Return the unresolved sensitive paths, memoized on the config and data dir.
 
     The key is the config cache object (by identity) and its generation, the
@@ -670,8 +685,7 @@ def _raw_inputs() -> tuple:
     any accessor failed is never kept: it would carry a gap in the deny list.
 
     Returns:
-        ``(user_data_dir, single_files, skill_trust_dir, db_paths,
-        container_dirs, local_command_run_log_dir)``, unresolved.
+        The inputs, unresolved.
     """
     global _RAW_INPUTS_MEMO
     user_data_dir, config_path, key = _raw_inputs_key()
@@ -680,13 +694,13 @@ def _raw_inputs() -> tuple:
     if memo is not None and _same_key(memo[0], key):
         return memo[1]
     failures = getattr(_failures, "count", 0)
-    inputs = (
-        user_data_dir,
-        _sensitive_single_file_paths(),
-        _sensitive_skill_trust_dir(),
-        _sensitive_db_paths(),
-        _direct_child_rule_container_dirs(),
-        _sensitive_local_command_run_log_dir(),
+    inputs = _RawInputs(
+        user_data_dir=user_data_dir,
+        single_files=_sensitive_single_file_paths(),
+        skill_trust_dir=_sensitive_skill_trust_dir(),
+        db_paths=_sensitive_db_paths(),
+        container_dirs=_direct_child_rule_container_dirs(),
+        local_command_run_log_dir=_sensitive_local_command_run_log_dir(),
     )
     # The accessors read the live config and environment, so inputs built
     # while either moved describe some other key; keeping them could serve a
@@ -769,17 +783,21 @@ def resolve_sensitive_context() -> SensitivePathContext:
         directory (entries that failed to resolve are dropped; the user
         data directory is ``None`` if it could not be resolved).
     """
-    raw_user_dir, single_files, skill_trust_dir, db_paths, containers, run_logs = (
-        _raw_inputs()
+    raw = _raw_inputs()
+    user_data_dir = (
+        _resolved(str(raw.user_data_dir)) if raw.user_data_dir is not None else None
     )
-    user_data_dir = _resolved(str(raw_user_dir)) if raw_user_dir is not None else None
     dynamic_dirs = tuple(
-        entry for entry in (skill_trust_dir, run_logs) if entry is not None
+        entry
+        for entry in (raw.skill_trust_dir, raw.local_command_run_log_dir)
+        if entry is not None
     )
 
     return SensitivePathContext(
         files=tuple(
-            p for p in (_resolved(str(raw)) for raw in single_files) if p is not None
+            p
+            for p in (_resolved(str(entry)) for entry in raw.single_files)
+            if p is not None
         ),
         dirs=tuple(
             p
@@ -787,11 +805,15 @@ def resolve_sensitive_context() -> SensitivePathContext:
             if p is not None
         ),
         db_paths=tuple(
-            p for p in (_resolved(str(raw)) for raw in db_paths) if p is not None
+            p
+            for p in (_resolved(str(entry)) for entry in raw.db_paths)
+            if p is not None
         ),
         user_data_dir=user_data_dir,
         direct_child_denied_dirs=tuple(
-            p for p in (_resolved(str(raw)) for raw in containers) if p is not None
+            p
+            for p in (_resolved(str(entry)) for entry in raw.container_dirs)
+            if p is not None
         ),
     )
 
@@ -885,8 +907,8 @@ def app_private_run_log_context(
         context is not None and resolved_base.parent != context.user_data_dir
     ):
         return None
-    raw = _raw_inputs()[5]
-    if raw is None or resolved_base != _resolved(str(raw)):
+    container = _raw_inputs().local_command_run_log_dir
+    if container is None or resolved_base != _resolved(str(container)):
         return None
     ctx = context if context is not None else resolve_sensitive_context()
     return ctx._replace(

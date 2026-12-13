@@ -535,8 +535,11 @@ def test_local_command_refuses_when_session_persistence_is_unavailable(
     assert restored == [stash]
 
 
+@pytest.mark.asyncio
+@private_profile_test
 def test_local_command_creates_run_before_execution_and_persists_result(
     tmp_path: Path,
+    request: pytest.FixtureRequest,
 ) -> None:
     db_path = tmp_path / "agent-runs.db"
     db = AgentRunsDB(db_path)
@@ -549,7 +552,7 @@ def test_local_command_creates_run_before_execution_and_persists_result(
         tmp_path,
         runtime,
         agent_runs_db=lambda: db,
-        run_log_access=lambda: tmp_path / "app-data",
+        run_log_access=_production_log_root,
     )
 
     assert controller.start_user_command(_stash())
@@ -582,7 +585,7 @@ def test_local_command_creates_run_before_execution_and_persists_result(
     assert str(tmp_path) not in metadata
     assert "[stdout]" not in metadata
 
-    run_dir = tmp_path / "app-data" / f".{LOCAL_COMMAND_RUN_LOG_DIR}" / run["id"]
+    run_dir = _production_log_root() / f".{LOCAL_COMMAND_RUN_LOG_DIR}" / run["id"]
     records = []
     raw_log_bytes = b""
     for segment in sorted(run_dir.glob("logs.*.txt")):
@@ -601,9 +604,12 @@ def test_local_command_creates_run_before_execution_and_persists_result(
     assert b"[stdout]" not in manifest
 
 
+@pytest.mark.asyncio
+@private_profile_test
 def test_local_command_separates_durable_and_private_output_caps(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    request: pytest.FixtureRequest,
 ) -> None:
     private_limit = DEFAULT_MAX_RECORD_BYTES + 64 * 1024
     escape_heavy_output = "\\" * (DEFAULT_MAX_RECORD_BYTES + 32 * 1024)
@@ -618,7 +624,7 @@ def test_local_command_separates_durable_and_private_output_caps(
         tmp_path,
         runtime,
         agent_runs_db=lambda: db,
-        run_log_access=lambda: tmp_path / "app-data",
+        run_log_access=_production_log_root,
     )
 
     assert controller.start_user_command(_stash())
@@ -632,7 +638,7 @@ def test_local_command_separates_durable_and_private_output_caps(
     assert len(durable_result.encode("utf-8")) == DEFAULT_MAX_RECORD_BYTES
     assert durable_result == escape_heavy_output[:DEFAULT_MAX_RECORD_BYTES]
 
-    run_dir = tmp_path / "app-data" / f".{LOCAL_COMMAND_RUN_LOG_DIR}" / run["id"]
+    run_dir = _production_log_root() / f".{LOCAL_COMMAND_RUN_LOG_DIR}" / run["id"]
     records = [
         record
         for segment in sorted(run_dir.glob("logs.*.txt"))
@@ -651,6 +657,17 @@ def _local_command_records(run_dir: Path) -> list[Any]:
         for segment in sorted(run_dir.glob("logs.*.txt"))
         for record in iter_records(segment.read_bytes())
     ]
+
+
+def _production_log_root() -> Path:
+    """The Raw CLI's production log root, which the agent rule protects.
+
+    TASK-44940: the Raw CLI writer binds only there, so a test that expects a
+    log uses this root on a private profile, never a temporary stand-in.
+    """
+    from tldw_chatbook.UI.Console_Modules.wiring import _raw_cli_run_log_root
+
+    return _raw_cli_run_log_root()
 
 
 def _modes_under(root: Path) -> dict[str, int]:
@@ -783,6 +800,42 @@ def test_local_command_keeps_logging_on_a_profile_that_already_has_run_logs(
     assert old_log.read_bytes() == b"older command and output"
     for path in (container, old_log, container / run["id"] / "logs.0001.txt"):
         assert is_sensitive_path(path), path
+
+
+@pytest.mark.asyncio
+@private_profile_test
+def test_local_command_logs_nowhere_the_agent_rule_does_not_protect(
+    tmp_path: Path,
+    request: pytest.FixtureRequest,
+) -> None:
+    """TASK-44940: a log root other than the protected one fails closed.
+
+    The writer would otherwise bind there with default modes, readable by any
+    agent file tool. The durable row still lands; the private log is refused
+    with the existing persistence error.
+    """
+    from tldw_chatbook.config import get_user_data_dir
+
+    elsewhere = tmp_path / "elsewhere"
+    db = AgentRunsDB(tmp_path / "agent-runs.db")
+    errors: list[str] = []
+    controller, workers = _controller(
+        tmp_path,
+        _Runtime(tmp_path),
+        agent_runs_db=lambda: db,
+        run_log_access=lambda: elsewhere,
+        errors=errors,
+    )
+
+    assert controller.start_user_command(_stash())
+    workers.pop()()
+
+    assert errors == ["Raw CLI persistence was incomplete."]
+    (run,) = db.list_runs("durable-conversation-1", agent_kind="local_command")
+    assert run["status"] == "done"
+    # The owner made its directory there; the writer put nothing in it.
+    assert list((elsewhere / f".{LOCAL_COMMAND_RUN_LOG_DIR}").iterdir()) == []
+    assert not os.path.lexists(get_user_data_dir() / f".{LOCAL_COMMAND_RUN_LOG_DIR}")
 
 
 @pytest.mark.asyncio
@@ -1294,7 +1347,7 @@ def _store_controller(
         append_store_marker=store.append_message,
         update_store_marker=lambda *_args, **_fields: None,
         agent_runs_db=lambda: runs_db,
-        run_log_access=lambda: (tmp_path / "app-data") if run_log else None,
+        run_log_access=lambda: _production_log_root() if run_log else None,
         start_worker=lambda work, **_kwargs: workers.append(work),
         marshal_to_ui=lambda callback, *args: callback(*args),
     )
@@ -1320,9 +1373,11 @@ def _saved_rows(store: ConsoleChatStore, session_id: str) -> list[ConsoleChatMes
     ]
 
 
+@pytest.mark.asyncio
 @pytest.mark.parametrize("run_log", ["available", "unavailable"])
+@private_profile_test
 def test_two_raw_commands_in_a_row_both_run_and_persist(
-    tmp_path: Path, run_log: str
+    tmp_path: Path, run_log: str, request: pytest.FixtureRequest
 ) -> None:
     """TASK-33620.1.10: two in a row.
 
@@ -1353,8 +1408,11 @@ def test_two_raw_commands_in_a_row_both_run_and_persist(
     assert _resumed(runs_db, conversation, rows) == ["q1", "a1", "raw", "raw"]
 
 
+@pytest.mark.asyncio
+@private_profile_test
 def test_a_raw_command_refused_by_the_stop_runs_and_persists_after_clear(
     tmp_path: Path,
+    request: pytest.FixtureRequest,
 ) -> None:
     """TASK-33620.1 decision C: refused during the stop, run after Clear."""
     store, session, conversation, answer = _saved_chat(tmp_path)
@@ -1379,8 +1437,11 @@ def test_a_raw_command_refused_by_the_stop_runs_and_persists_after_clear(
     assert _resumed(runs_db, conversation, rows) == ["q1", "a1", "raw"]
 
 
+@pytest.mark.asyncio
+@private_profile_test
 def test_a_raw_command_anchors_to_the_newest_saved_turn_on_its_path(
     tmp_path: Path,
+    request: pytest.FixtureRequest,
 ) -> None:
     """Negative controls: never an older turn, never a turn still being saved.
 

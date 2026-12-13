@@ -12,6 +12,7 @@ import pytest
 from Tests.Chat.test_console_agent_bridge import (  # noqa: F401 - owned fixture
     _retire_original_run_databases,
 )
+from Tests.private_profile import private_profile_test
 
 from tldw_chatbook.Chat.console_command_grammar import CommandParse, KIND_NOT_COMMAND
 from tldw_chatbook.Chat.console_chat_models import ConsoleMessageRole
@@ -102,6 +103,7 @@ def _controller(
     marshal_to_ui: Any | None = None,
     refusal_stash_bank: dict[str, list[ConsoleDraftStash]] | None = None,
     accepts_raw_cli_refusal_callbacks: Any = lambda: True,
+    run_log_access: Any = None,
 ):
     restored: list[tuple[str | None, ConsoleDraftStash]] = []
     errors: list[tuple[str | None, str]] = []
@@ -163,11 +165,21 @@ def _controller(
         append_store_marker=lambda *args, **kwargs: None,
         update_store_marker=lambda *args, **kwargs: None,
         agent_runs_db=lambda: runs_db,
-        run_log_access=lambda: tmp_path / "app-data",
+        # TASK-44940: the Raw CLI log binds only at the production root, so a
+        # test whose command must persist passes `_production_log_root` on a
+        # private profile; this stand-in leaves persistence incomplete.
+        run_log_access=run_log_access or (lambda: tmp_path / "app-data"),
         start_worker=start_worker,
         marshal_to_ui=marshal_to_ui,
     )
     return controller, restored, errors, workers, selected_reads, scratch_reads
+
+
+def _production_log_root() -> Path:
+    """The Raw CLI's production log root, which the agent rule protects."""
+    from tldw_chatbook.UI.Console_Modules.wiring import _raw_cli_run_log_root
+
+    return _raw_cli_run_log_root()
 
 
 @pytest.mark.bootstrap_profile
@@ -328,8 +340,11 @@ def test_raw_cli_controller_falls_back_to_private_scratch_once(tmp_path: Path) -
     assert runtime.requests[0].initial_directory == tmp_path.resolve()
 
 
-@pytest.mark.bootstrap_profile
-def test_runtime_admission_refusal_marshals_restore_to_ui(tmp_path: Path) -> None:
+@pytest.mark.asyncio
+@private_profile_test
+def test_runtime_admission_refusal_marshals_restore_to_ui(
+    tmp_path: Path, request: pytest.FixtureRequest
+) -> None:
     class RefusingRuntime(_Runtime):
         def execute(
             self,
@@ -362,6 +377,7 @@ def test_runtime_admission_refusal_marshals_restore_to_ui(tmp_path: Path) -> Non
         tmp_path,
         runtime,
         marshal_to_ui=lambda callback, *args: marshalled.append((callback, args)),
+        run_log_access=_production_log_root,
     )
     stash = _stash("! pwd")
 
@@ -432,9 +448,11 @@ def test_prelaunch_containment_unavailable_restores_draft_on_ui_thread(
     assert "restored" in errors[0][1].lower()
 
 
-@pytest.mark.bootstrap_profile
+@pytest.mark.asyncio
+@private_profile_test
 def test_postlaunch_terminal_failure_does_not_restore_the_sent_draft(
     tmp_path: Path,
+    request: pytest.FixtureRequest,
 ) -> None:
     class TimedOutRuntime(_Runtime):
         def execute(
@@ -465,7 +483,7 @@ def test_postlaunch_terminal_failure_does_not_restore_the_sent_draft(
 
     runtime = TimedOutRuntime()
     controller, restored, errors, workers, _selected, _scratch = _controller(
-        tmp_path, runtime
+        tmp_path, runtime, run_log_access=_production_log_root
     )
 
     assert controller.start_user_command(_stash("! sleep 10")) is True
@@ -794,12 +812,13 @@ def test_hidden_session_refusal_bank_restores_multiple_stashes_in_order(
     assert controller.restore_banked_stashes("session-a", reconciled) == 0
 
 
-@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 @pytest.mark.parametrize("completion", ["refused", "exception"])
+@private_profile_test
 async def test_marshaled_raw_completion_after_runtime_dispose_is_fenced(
     tmp_path: Path,
     completion: str,
+    request: pytest.FixtureRequest,
 ) -> None:
     class CompletingRuntime(_Runtime):
         def execute(
@@ -846,6 +865,7 @@ async def test_marshaled_raw_completion_after_runtime_dispose_is_fenced(
             lambda: owner.accepts_raw_cli_refusal_callbacks
         ),
         marshal_to_ui=lambda callback, *args: marshalled.append((callback, args)),
+        run_log_access=_production_log_root,
     )
     stash = _physical_raw_stash("pwd")
 

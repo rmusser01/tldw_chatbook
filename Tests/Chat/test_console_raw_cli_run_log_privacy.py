@@ -19,6 +19,7 @@ the rule's and not a broken setup's.
 from __future__ import annotations
 
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -155,19 +156,29 @@ def test_a_workspace_root_cannot_reach_a_raw_cli_log(
     """The ``fs_*`` family, whose roots allow dotted names (ADR-300).
 
     Before TASK-44940 a workspace root at or above the user data directory
-    read the log through ``fs_read``. The calls below are the operations the
-    pinned worker runs; the Console's executor is checked for what it decides
-    before starting that worker: it refuses a path target outright and hands
-    every enumeration the directory as an excluded subtree.
+    read the log through ``fs_read``. The Console runs these tools in a pinned
+    worker: its executor refuses a path target before starting one and
+    serializes the deny list for enumerations, which the worker's own
+    ``_glob_relative_files``/``_grep_relative_files``/``_list_relative_directory``
+    apply. Both halves run here, the worker's fed the executor's exclusions.
+    The worker process itself is not started: a ``python -I`` child imports
+    the package from the shared venv's editable install, not this checkout.
     """
     from tldw_chatbook.Tools.local_tool_impls import (
+        MAX_GLOB_RESULTS,
+        MAX_GREP_RESULTS,
+        MAX_LIST_ENTRIES,
         LocalToolError,
+        _glob_relative_files,
+        _grep_relative_files,
+        _list_relative_directory,
         glob_files,
         grep_files,
         list_directory,
         read_file,
         write_file,
     )
+    from tldw_chatbook.Utils.sensitive_paths import SensitiveExclusion
     from tldw_chatbook.Tools.workspace_tool_executor import (
         WorkspaceToolExecutionError,
         WorkspaceToolExecutor,
@@ -213,23 +224,175 @@ def test_a_workspace_root_cannot_reach_a_raw_cli_log(
                 executor._build_request(operation, arguments, intent=intent)
 
         if data_path is None:
-            # The root itself is in the refused directory.
+            # The root itself is in the refused directory: no worker starts.
             assert "protected path" in str(globbed), (label, globbed)
+            with pytest.raises(WorkspaceToolExecutionError, match="invalid_request"):
+                executor._build_request("fs_glob", {"pattern": "**/*"}, intent="read")
             continue
         listing = list_directory(data_path.as_posix(), workspace_root=root)
         assert LOCAL_COMMAND_RUN_LOG_CONTAINER not in listing, (label, listing)
-        excluded = executor._build_request(
-            "fs_glob", {"pattern": "**/*"}, intent="read"
+
+        # The pinned worker's own enumerators, fed exactly the exclusions the
+        # executor serializes into its request (`workspace_tool_dispatch`).
+        def worker_exclusions(
+            operation: str, arguments: dict, field: str, executor=executor
+        ) -> tuple:
+            built = executor._build_request(operation, arguments, intent="read")
+            return tuple(
+                SensitiveExclusion(item["kind"], item["value"])
+                for item in built.arguments[field]
+            )
+
+        subtree = SensitiveExclusion("subtree", container.relative_to(root).as_posix())
+        glob_exclusions = worker_exclusions(
+            "fs_glob", {"pattern": "**/*"}, "sensitive_exclusions"
         )
-        assert {
-            "kind": "subtree",
-            "value": container.relative_to(root).as_posix(),
-        } in excluded.arguments["sensitive_exclusions"], (label, excluded.arguments)
+        assert subtree in glob_exclusions, (label, glob_exclusions)
+        worker_glob = _glob_relative_files(
+            "**/*",
+            workspace=root,
+            max_results=MAX_GLOB_RESULTS,
+            sensitive_exclusions=glob_exclusions,
+            validate_targets=True,
+        )
+        worker_grep = _grep_relative_files(
+            OUTPUT_PATTERN,
+            workspace=root,
+            mode="content",
+            max_results=MAX_GREP_RESULTS,
+            sensitive_exclusions=worker_exclusions(
+                "fs_grep", {"pattern": OUTPUT_PATTERN}, "content_exclusions"
+            ),
+        )
+        worker_list = _list_relative_directory(
+            data_path,
+            workspace=root,
+            max_entries=MAX_LIST_ENTRIES,
+            sensitive_exclusions=worker_exclusions(
+                "fs_list", {"path": data_path.as_posix()}, "sensitive_exclusions"
+            ),
+        )
+        for result in (worker_glob, worker_grep, worker_list):
+            assert not _leaks(result) and run_id not in result, (label, result)
+        assert LOCAL_COMMAND_RUN_LOG_CONTAINER not in worker_list, (label, worker_list)
+
         # The control: the same root lists, reads and searches an ordinary file,
-        # and the executor admits reading it.
+        # in-process and in the worker's enumerators, and the executor admits
+        # reading it.
         assert "tool_sandbox/" in listing, (label, listing)
+        assert "tool_sandbox/" in worker_list, (label, worker_list)
+        assert "notes.txt" in worker_glob, (label, worker_glob)
         control_path = (data_path / "tool_sandbox/control/notes.txt").as_posix()
         control = read_file(control_path, workspace_root=root)
         assert CONTROL_MARKER in control, (label, control)
         executor._build_request("fs_read", {"path": control_path}, intent="read")
         assert CONTROL_MARKER in grep_files(CONTROL_PATTERN, workspace_root=root), label
+        control_grep = _grep_relative_files(
+            CONTROL_PATTERN,
+            workspace=root,
+            mode="content",
+            max_results=MAX_GREP_RESULTS,
+            sensitive_exclusions=worker_exclusions(
+                "fs_grep", {"pattern": CONTROL_PATTERN}, "content_exclusions"
+            ),
+        )
+        assert CONTROL_MARKER in control_grep, (label, control_grep)
+
+
+@pytest.mark.asyncio
+@private_profile_test
+async def test_the_native_custody_logs_where_the_rule_protects(
+    tmp_path: Path,
+    request: pytest.FixtureRequest,
+) -> None:
+    """Production roots the log at the Raw CLI custody's ``log_root``.
+
+    The custody read it lexically from the config cache, and from ``{}`` when
+    that cache was cold, as a config write leaves it until it is republished.
+    With a custom profile name that chose the default profile's directory,
+    which no rule protects. Here the cache reloads during the call, so the
+    custody's selection check refused the command instead. The custody now
+    reads the accessor the rule protects, and the command logs there.
+    """
+    import asyncio
+    import stat
+
+    from Tests.console_provider_doubles import persisted_console_store
+    from tldw_chatbook import config
+    from tldw_chatbook.Backup_Recovery import profile_paths
+    from tldw_chatbook.Chat.console_raw_cli import RawCliRuntime
+    from tldw_chatbook.Chat.console_runtime import ConsoleRuntime
+    from tldw_chatbook.UI.Console_Modules.raw_cli import ConsoleRawCliController
+    from tldw_chatbook.Utils.sensitive_paths import is_sensitive_path
+    from tldw_chatbook.Widgets.Console.console_composer_bar import (
+        ConsoleDraftStash,
+    )
+
+    assert config.save_setting_to_cli_config("general", "users_name", "custody_44940")
+    data = config.get_user_data_dir()
+    default = profile_paths.user_data_dir({})
+    assert data.name == "custody_44940" and default != data
+
+    store = persisted_console_store(db_path=tmp_path / "chat.db")
+    session = store.create_session()
+    raw = RawCliRuntime(read_permitted=lambda: True)
+    assert raw.arm().armed
+    app = SimpleNamespace(
+        app_config={},
+        chachanotes_db=store.persistence.db,
+        raw_cli_runtime=raw,
+        workspace_registry_service=None,
+    )
+    runtime = app.console_runtime = ConsoleRuntime(app)
+    runtime.set_chat_store(store)
+    runtime.ensure_activity_receipt_service()
+    workers: list[Any] = []
+    errors: list[Any] = []
+    controller = ConsoleRawCliController(
+        raw_cli_runtime=lambda: raw,
+        native_source=runtime.raw_cli_source,
+        active_session_id=lambda: session.id,
+        persist_session_if_needed=store.persist_session_if_needed,
+        active_leaf_anchor=store.active_leaf,
+        persisted_leaf_anchor=store.persisted_message_id_for_session_node,
+        selected_local_root=lambda _sid: None,
+        private_scratch_root=lambda sid: runtime.scratch_spaces.snapshot(sid).root,
+        refusal_stash_bank=runtime.raw_cli_refusal_stash_bank,
+        accepts_raw_cli_refusal_callbacks=lambda: (
+            runtime.accepts_raw_cli_refusal_callbacks
+        ),
+        restore_stash=lambda sid, stash: True,
+        append_local_error=lambda sid, text: errors.append(text),
+        append_store_marker=store.append_message,
+        update_store_marker=store.update_tool_marker,
+        agent_runs_db=lambda: runtime._agent_runs_db,
+        # Unused while the native custody owns the call.
+        run_log_access=lambda: tmp_path / "unused",
+        start_worker=lambda work, **kwargs: workers.append(work),
+        marshal_to_ui=lambda callback, *args: callback(*args),
+    )
+    try:
+        config._invalidate_config_caches()
+        assert controller.start_user_command(
+            ConsoleDraftStash(
+                segments=[],
+                text=f"! printf {OUTPUT_MARKER}",
+                has_paste=False,
+                raw_cli_prefix_typed=True,
+            )
+        )
+        await asyncio.to_thread(workers.pop())
+    finally:
+        raw.shutdown()
+        await runtime.dispose()
+        store.persistence.db.close_connection()
+
+    assert errors == []
+    (run,) = runtime._agent_runs_db.list_runs(session.persisted_conversation_id)
+    assert run["status"] == "done"
+    log = data / LOCAL_COMMAND_RUN_LOG_CONTAINER / run["id"] / "logs.0001.txt"
+    assert OUTPUT_MARKER in log.read_text("utf-8")
+    assert stat.S_IMODE(log.stat().st_mode) == 0o600
+    assert is_sensitive_path(log)
+    elsewhere = default / LOCAL_COMMAND_RUN_LOG_CONTAINER
+    assert not (elsewhere.exists() or elsewhere.is_symlink())

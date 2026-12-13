@@ -2141,7 +2141,10 @@ _BUDGETS: dict[str, int] = {
     # whole-subtree refusal of the Raw CLI run-log directory and the run-log
     # writer's app-private context add 60: 5,935, the exact measurement of a
     # fresh build.
-    "tldw_chatbook/Tools/remote_worker_bundle.py": 5935,
+    # 2026-12-13, TASK-44940 review: the raw inputs become a named tuple, so
+    # the writer's context reads a field, not a position: +12, 5,947, the
+    # exact measurement of a fresh build.
+    "tldw_chatbook/Tools/remote_worker_bundle.py": 5947,
     # TASK-41501, 2026-11-18 (owner rule 2026-10-04): 5530 -> 5544 (+14), measured;
     # liveness checks before late worker and mount queries on a removed screen.
     # 2026-11-19 rebase onto dev 8be7babc14: measured 5544.
