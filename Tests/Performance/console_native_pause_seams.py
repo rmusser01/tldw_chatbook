@@ -1,4 +1,3 @@
-# ruff: noqa: E721 -- exact defining function/descriptor types are evidence anchors.
 """Fixed original-code pause-probe seams; never replace a production callable.
 
 Construct after the original probe's project imports. It fills the existing
@@ -14,6 +13,12 @@ import sys
 import threading
 import time
 from types import CodeType, FunctionType, ModuleType
+
+#: Row labels the probe's helper budgets read; defined only here.
+SHARED_HELPER_START = "SharedPrepareHelper._start"
+HELPER_PREPARATION = "HelperLease.prepared"
+#: Bounded sample of exceptional timing gaps kept in the receipt.
+GAP_SAMPLE_LIMIT = 32
 
 
 class PassivePauseProbeSeams:
@@ -159,11 +164,14 @@ class PassivePauseProbeSeams:
         helpers = module("tldw_chatbook.DB.private_sqlite_process")
         helper_cls = inspect.getattr_static(helpers, "HelperLease")
         self.bindings.append((helpers, "HelperLease", helper_cls))
-        select(helper_cls, "start", helpers, "HelperLease.start")
+        # Every ordinary preparation, answered by the shared helper or by a
+        # one-shot helper of its own. Launches are counted by the probe's
+        # audit hook; this START counts preparations.
+        select(helper_cls, "prepared", helpers, HELPER_PREPARATION)
         # Ordinary POSIX connects ask one process-shared helper (TASK-43480).
         shared_cls = inspect.getattr_static(helpers, "SharedPrepareHelper")
         self.bindings.append((helpers, "SharedPrepareHelper", shared_cls))
-        select(shared_cls, "_start", helpers, "SharedPrepareHelper._start")
+        select(shared_cls, "_start", helpers, SHARED_HELPER_START)
         if os.name == "nt":
             windows = module("tldw_chatbook.Utils.windows_files")
             native_cls = inspect.getattr_static(windows, "_Native")
@@ -175,7 +183,7 @@ class PassivePauseProbeSeams:
         """Keep bounded scalar evidence; never retain an exceptional body/frame."""
         with self.lock:
             self.gap_counts[(state["label"], state["phase"], reason)] += 1
-            if len(self.gaps) < 32:
+            if len(self.gaps) < GAP_SAMPLE_LIMIT:
                 self.gaps.append(
                     dict(label=state["label"], phase=state["phase"], reason=reason)
                 )
@@ -458,24 +466,14 @@ class PassivePauseProbeSeams:
 
     def receipt(self):
         return dict(
-            diagnostic_only=True,
             selected_code_count=len(self.codes),
-            global_events=0,
             overflow=self.overflow,
             restoration=self.restoration,
             original_bindings_and_bodies_unchanged=self.bindings_current(),
-            all_attempt_counts_from_original_START=True,
-            elapsed_only_from_supported_return_or_first_context_yield=True,
-            exceptional_timing_gaps_not_invented_as_returns=list(self.gaps),
+            exceptional_timing_gaps=list(self.gaps),
             exceptional_timing_gap_counts=[
                 dict(label=label, phase=phase, reason=reason, count=count)
                 for (label, phase, reason), count in self.gap_counts.items()
             ],
-            gap_sample_limit=32,
-            all_selected_states_keep_no_frame_receiver_argument_or_return_objects=True,
-            all_returns_match_exact_thread_code_and_frame_id=True,
-            frame_reuse_records_unknown_exit_never_healthy_return=True,
-            no_production_callable_or_alias_replacement=True,
-            no_global_monitoring_or_new_task_thread_frame_enumeration=True,
-            native_source_and_whole_probe_qualification_pending=True,
+            gap_sample_limit=GAP_SAMPLE_LIMIT,
         )

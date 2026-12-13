@@ -18,6 +18,7 @@ import json
 import os
 import platform
 import sqlite3
+import subprocess
 import sys
 import threading
 import time
@@ -26,6 +27,10 @@ from pathlib import Path
 
 import pytest
 
+from Tests.Performance.console_native_pause_seams import (
+    HELPER_PREPARATION,
+    SHARED_HELPER_START,
+)
 from Tests.private_profile import private_profile_test
 
 
@@ -36,10 +41,43 @@ MAX_CAPTURED_SEND_SECONDS = 15
 MAX_SEND_UI_STALL_SECONDS = 1
 MAX_MAIN_SEND_ADMISSIONS = 200
 MAX_WINDOWS_SEND_NATIVE_OPENS = 40_000
+#: Real private SQLite helper process launches per Send, by any route: the
+#: shared helper, a one-shot helper (prepare fallback, source pin, TTS proof)
+#: and each retry of a launch whose script could not be opened. Counted from
+#: ``subprocess.Popen`` audit events for the helper entry script.
 MAX_POSIX_SEND_HELPERS = 16
-#: Both launch routes of a private SQLite helper: one-shot per connect, and
-#: the process-shared one ordinary POSIX connects use (TASK-43480, ADR-125).
-HELPER_START_SEAMS = ("HelperLease.start", "SharedPrepareHelper._start")
+#: Private SQLite preparations per Send (``HelperLease.prepared``, shared or
+#: one-shot). With the shared helper the launch budget above sees ~0, so this
+#: bounds the work itself. Measured 2026-12-12, macOS, dev 7a796aa887, three
+#: runs: 36/35/26, 41/39/32, 44/35/27 for send_1/2/3 (one helper launch per
+#: run, at startup). The budget is about twice the largest.
+MAX_POSIX_SEND_PREPARATIONS = 90
+#: Audit-hook row label for one real helper launch; defined only here.
+HELPER_LAUNCH = "private_sqlite_helper_entry.launch"
+_HELPER_ENTRY = "private_sqlite_helper_entry.py"
+
+
+def _pin_app_prepare_helper(monkeypatch):
+    """Run ordinary POSIX connects through the app's one shared helper.
+
+    The app shares one prepare helper (TASK-43480, ADR-125 2026-11-29); pytest
+    keeps the one-shot route unless a test pins it on. Set up as the ``shared``
+    fixture in ``Tests/DB/test_private_sqlite_shared_helper.py`` does.
+    """
+    from tldw_chatbook.DB import private_sqlite_process as process
+
+    monkeypatch.setattr(process, "_SHARE_PREPARE_HELPER", True)
+    owner = process.SHARED_PREPARE_HELPER
+    assert owner.retire()
+    owner._not_before = 0.0
+    return owner
+
+
+def _retire_app_prepare_helper(owner):
+    """Retire the pinned helper; none may outlive the test (as that fixture)."""
+    retired = owner.retire()
+    owner._not_before = 0.0
+    assert retired and owner.pid is None, "shared prepare helper outlived the test"
 
 
 class Observation:
@@ -170,9 +208,14 @@ class Observation:
 
         # Audit events count real POSIX os.open without changing its identity
         # (raw participants test membership of os.supports_dir_fd).
+        # They also count every real helper launch, whatever route starts it.
         def audit(event, args):
-            if not self.stop.is_set() and event == "open" and args[1] is None:
+            if self.stop.is_set():
+                return
+            if event == "open" and args[1] is None:
                 self.record("os.open.audit", self.phase, 0.0)
+            elif event == "subprocess.Popen" and _HELPER_ENTRY in str(args[1]):
+                self.record(HELPER_LAUNCH, self.phase, 0.0)
 
         sys.addaudithook(audit)
 
@@ -217,6 +260,14 @@ class Observation:
             if resumed >= started and expected <= ended
         ]
 
+    def count(self, phase, label):
+        """Calls of ``label`` in ``phase``, on any thread."""
+        return sum(
+            row[0]
+            for (p, _, seam, _), row in self.rows.items()
+            if p == phase and seam == label
+        )
+
     def assert_send_budgets(self):
         for phase in ("send_1", "send_2", "send_3"):
             assert self.phases[phase] <= MAX_CAPTURED_SEND_SECONDS, (
@@ -250,16 +301,23 @@ class Observation:
                     native_opens,
                 )
             else:
-                helpers = sum(
-                    row[0]
-                    for (p, _, seam, _), row in self.rows.items()
-                    if p == phase and seam in HELPER_START_SEAMS
-                )
-                assert helpers <= MAX_POSIX_SEND_HELPERS, (
+                launches = self.count(phase, HELPER_LAUNCH)
+                assert launches <= MAX_POSIX_SEND_HELPERS, (
                     phase,
-                    "private SQLite helper starts",
-                    helpers,
+                    "private SQLite helper launches",
+                    launches,
                 )
+                preparations = self.count(phase, HELPER_PREPARATION)
+                assert preparations <= MAX_POSIX_SEND_PREPARATIONS, (
+                    phase,
+                    "private SQLite preparations",
+                    preparations,
+                )
+        if os.name != "nt":
+            # A label that stopped matching would sum to 0 and pass every
+            # budget above: startup must have recorded each one.
+            for label in (HELPER_LAUNCH, SHARED_HELPER_START, HELPER_PREPARATION):
+                assert self.count("startup", label) >= 1, ("never recorded", label)
 
     def write(self, result):
         requested = os.environ.get("TLDW_PAUSE_PROBE_RESULT")
@@ -360,14 +418,10 @@ async def test_native_console_pause_probe(monkeypatch, tmp_path, request):
         ConsoleMessageRole,
         ConsoleRunStatus,
     )
-    from tldw_chatbook.DB import private_sqlite_process
     from textual.pilot import Pilot
 
     _scratch_env(monkeypatch, tmp_path)
-    # Ordinary POSIX connects share one helper in the app (TASK-43480,
-    # ADR-125); pytest keeps the one-shot route unless a test pins it on.
-    # Pin the app's route so the helper budget measures what a Send starts.
-    monkeypatch.setattr(private_sqlite_process, "_SHARE_PREPARE_HELPER", True)
+    shared_helper = _pin_app_prepare_helper(monkeypatch)
     original_wait = Pilot._wait_for_screen
 
     async def wait(self, timeout=180):
@@ -649,7 +703,7 @@ async def test_native_console_pause_probe(monkeypatch, tmp_path, request):
                 try:
                     observed.write(result)
                 finally:
-                    private_sqlite_process.SHARED_PREPARE_HELPER.retire()
+                    _retire_app_prepare_helper(shared_helper)
 
 
 @pytest.mark.asyncio
@@ -806,9 +860,22 @@ async def test_passive_probe_preserves_actual_sensitive_path_inputs(
     observed = Observation()
     try:
         observed.install(monkeypatch)
+        observed.phase = "sensitive_memo"
         assert sensitive._raw_inputs() is control, "observed call left the memo"
         monkeypatch.setattr(sensitive, "_RAW_INPUTS_MEMO", None)
+        observed.phase = "sensitive_rebuild"
         rebuilt = sensitive._raw_inputs()
+        observed.phase = "after"
+        # The observer saw both calls, and the rebuild's own config and
+        # storage work beyond the memo hit's (measured on macOS: 1 vs 20
+        # config operations, 1 vs 40 storage admissions).
+        for label in (
+            life.__name__ + ".operation.enter",
+            storage.__name__ + "._acquire_storage",
+        ):
+            memo = observed.count("sensitive_memo", label)
+            rebuild = observed.count("sensitive_rebuild", label)
+            assert 1 <= memo < rebuild, ("rebuild not observed", label, memo, rebuild)
         assert rebuilt == control, "observed rebuild changed the inputs"
         assert sensitive._raw_inputs() is rebuilt, "observed rebuild not memoized"
         assert life.operation is originals[0]
@@ -927,3 +994,78 @@ async def test_passive_probe_counts_original_finite_storage_acquisition(
     record_property(
         "independent_original_call_counts", json.dumps(independent, sort_keys=True)
     )
+
+
+@pytest.mark.skipif(os.name != "posix", reason="the SQLite helper is POSIX only")
+@pytest.mark.asyncio
+@private_profile_test
+async def test_passive_probe_counts_actual_helper_launches(
+    monkeypatch, tmp_path, request, record_property
+):
+    """One one-shot preparation is one launch, counted apart from START calls.
+
+    ``HelperLease.start`` may launch more than once (a script that could not
+    be opened is retried), so launches are counted at the real spawn: the
+    audit hook, checked here against an independent profile of
+    ``Popen._execute_child``.
+    """
+    from tldw_chatbook.DB import private_sqlite_process as process
+    from tldw_chatbook.DB.private_sqlite_protocol import PrepareRequest
+
+    assert "tldw_chatbook.app" not in sys.modules
+    monkeypatch.setattr(process, "_SHARE_PREPARE_HELPER", False)  # one-shot route
+    spawn_code = subprocess.Popen._execute_child.__code__
+    independent = collections.Counter()
+    previous_profile = sys.getprofile()
+    assert previous_profile is None, "this finite control owns its passive counter"
+
+    def calls(frame, event, value):
+        if (
+            event == "call"
+            and frame.f_code is spawn_code
+            and _HELPER_ENTRY in str(frame.f_locals.get("args"))
+        ):
+            independent["launch"] += 1
+
+    def deadline():
+        return process.OperationDeadline(time.monotonic() + 5.0)
+
+    observed, lease = Observation(), None
+    try:
+        observed.install(monkeypatch)
+        observed.phase = "launch_control"
+        sys.setprofile(calls)
+        try:
+            with process.HELPER_ADMISSION.reserve(
+                transient=1, retained=0, deadline=deadline()
+            ) as owner:
+                lease = process.HelperLease.prepared(
+                    PrepareRequest(str(tmp_path / "launch.db"), True, True, False),
+                    reservation=owner,
+                    deadline=deadline(),
+                )
+                assert type(lease) is process.HelperLease
+                assert lease.initial_response["status"] == "ok"
+        finally:
+            sys.setprofile(previous_profile)
+        observed.phase = "after"
+        assert lease.cleanup_state == "reaped"
+        launches = observed.count("launch_control", HELPER_LAUNCH)
+        assert launches == independent["launch"] == 1, (launches, dict(independent))
+        assert observed.count("launch_control", HELPER_PREPARATION) == 1
+        assert observed.passive_seams.bindings_current()
+    finally:
+        try:
+            sys.setprofile(previous_profile)
+        finally:
+            observed.stop.set()
+            sampler = getattr(observed, "sampler", None)
+            try:
+                if sampler is not None:
+                    sampler.join(timeout=2)
+                    assert not sampler.is_alive()
+            finally:
+                observed.stop_seams()
+    assert sys.getprofile() is previous_profile
+    assert "tldw_chatbook.app" not in sys.modules
+    record_property("independent_launches", json.dumps(independent, sort_keys=True))
