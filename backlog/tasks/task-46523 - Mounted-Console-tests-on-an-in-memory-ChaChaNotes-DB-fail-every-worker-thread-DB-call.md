@@ -18,7 +18,7 @@ TASK-46192 traced a CI teardown flake. `Tests/UI/test_console_prompt_queue.py::t
 
 The test used `CharactersRAGDB(":memory:")`, and every thread's connection to `:memory:` is its own empty database. Legacy trace maintenance runs on worker threads, so every pass failed. Disposal then raised the error of any pass still in flight: `_dispose_owned` calls `maintenance_task.result()`, and `maintenance_error_must_propagate` is true once disposed. Teardown therefore failed only when a slow pass straddled it.
 
-TASK-46192 fixed that one test by moving it to a file-backed DB. `attach_chachanotes_db(app)` still defaults to `:memory:` at about 125 call sites in Tests/UI. Any mounted-Console test that outlives maintenance start (5 s after ui-ready) carries the same teardown race under load, and with it a red that blocks unrelated PRs.
+TASK-46192 fixed that one test by moving it to a file-backed DB. `attach_chachanotes_db(app)` still defaults to `:memory:` at 120 of the 126 calls in Tests/UI (AST count, 2026-12-13). Any mounted-Console test that outlives maintenance start (5 s after ui-ready) carries the same teardown race under load, and with it a red that blocks unrelated PRs.
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria

@@ -54,31 +54,62 @@ AC2 to AC4 are done in this branch. AC1 stays open: the fix needs the hybrid mat
 - One machine's speed decides a runner's four streams far more than the deal does. Runner 3's streams took 24.8 to 26.0 min on 12-07, and all four were stopped at 37.2 min on 12-11. Stream times range from 23.7 min to 37.4 min and more.
 - The green runners' measured contention c is 1.19 to 1.36 (the planning figure is 1.3), so contention is not the cause. The slow nights' runners are red, and red runners are never recorded, so the pin never sees them.
 - I replayed a recording of those nights' green runner logs (`ui_lane_durations.record`) on today's census. With a re-deal, the heaviest stream holds 31.9 recorded stream-minutes at 6 runners (98% of the pin's 32.3; 33.5 in the stored layout, which is over it), 27.3 at 7 and 23.9 at 8. The recording passes `coverage_refusal` and `durations_problems`.
-- Stopped streams, extrapolated from the share of their tests that had run, would have taken 41.7 to 45.2 min. That is 1.21 to 1.46 times their recorded load. At 8 runners, 23.9 × 1.46 = 34.9 min, plus 0.9 min to start, is under the 38.2-min stop. At 7 runners it is 39.9 min, which is over.
-- So at 6 runners the streams cannot finish inside the 45-min cap. The fix is ADR-103's headroom procedure: add runner legs, as the serial lane adds shards. `HYBRID_RUNNERS` and the matrix must change in the same PR. Tests/CI pins them equal, and either change alone leaves census entries unrun or a leg red.
+- How slow the slow nights are, measured on the 25 stopped streams: the files each had completed took 1.00 to 1.36 times their recorded stream-seconds (`file_seconds` of the stream's log against the replayed recording, for completed files only). Their whole streams would have taken an estimated 35.8 to 42.6 min. Review: my first estimate (1.21 to 1.46) extrapolated by the share of the stream's tests that had run, which counts a 0.1-s test the same as a 20-s one.
+- So at 6 runners the streams cannot finish inside the 45-min cap: the heaviest (31.9 recorded minutes) needs 31.9 × 1.36 + 0.9 = 44.3 min against a 38.2-min stop. The fix is ADR-103's headroom procedure (runner legs in place of shards), a longer cap, or both. `HYBRID_RUNNERS` and the matrix must change in the same PR: Tests/CI pins them equal, and either change alone leaves census entries unrun or a leg red.
 
-The lanes PR needs these four changes:
+Options for the owner (review of 2026-12-13). Tolerance is how much slower than its recorded load the heaviest stream may run and still finish by the stop. The worst slowdown seen on these 8 nights is 1.36×.
+
+| Runners | Cap needed | Tolerance |
+|---|---|---|
+| 8 | 45 min (today's) | ≈1.56× |
+| 7 | ≈48–50 min | ≈1.55× (at 45 min it is ≈1.37×, no margin) |
+| 6 | ≈55 min | ≈1.48× (no room for census growth) |
+
+A cap change also moves `JOB_CAP_MINUTES`, `STREAM_DEADLINE_MINUTES` and `RUNNER_DEADLINE_MINUTES` (Tests/CI pins them to the cap). It also moves the ADR's "about 32 recorded stream-minutes" (`ADR_STREAM_MINUTES` is computed from the cap).
+
+The lanes PR, for the 8-runner option:
 1. In `.github/workflows/derived-artifacts.yml`, job `ui-fast-lane-hybrid`, `strategy.matrix.include`, after `          - {leg: runner, slot: 5}`, add:
    `          - {leg: runner, slot: 6}`
    `          - {leg: runner, slot: 7}`
 2. In `scripts/check_ui_pr_gate_census.py`: `HYBRID_RUNNERS = 8`.
 3. Run `python scripts/ui_lane_durations.py 49092466675 48959954247 48754133631 48514724422 48270950218 48028881853 47790030458 47632646877`. The runner-count change re-deals the hybrid places. The first measured c is 1.24.
-4. Add a dated note with these figures to the job's sizing comment ("6 runners x 4 streams ...") and to ADR-103's hybrid amendment (N = 6).
+4. Add dated notes; do not rewrap the existing text. `test_the_hybrid_pin_breaks_at_the_contention_the_adr_names` pins `"Until stream\n    # times are recorded, the pin (15% margin) holds up to c of about 1.56"` in the workflow, and "about 1.56" and "about 32 recorded stream-minutes" in both the workflow and the ADR. Put each note below the text it amends. The notes cover:
+   - The workflow's sizing comment above `ui-fast-lane-hybrid`: "6 runners x 4 streams ..." and "About 160 runner-minutes a run, 7 jobs, 7 runners at peak" (now 9 jobs, 9 runners at peak).
+   - ADR-103, line 804: "hybrid mode holds 7" (now 9 at peak).
+   - Lines 813-814: N = 6 runner legs, 24 streams (6 × 4); now 8 and 32.
+   - Line 841: "a first measured c above it means a 7th runner leg". The first measured c is 1.24, but the recorded stream times, not c, now set the count.
+   - Line 852: "22 eligible test jobs per PR ..., 22 concurrent test runners, 23 with perf-guard. A UI-source dev PR runs 7 UI jobs" (now 24, 24, 25 and 9).
+   - Line 871: "N = 6 is the fewest runners whose worst case fits the 25-30 min wall target".
+   - The line 880 table row "Hybrid, 6 × 4 + 1 | 7 | ...".
+   - Line 900: "A first measured c above about 1.56 calls for a 7th runner leg".
 
 **AC2: a stopped stream reports what it had seen.** Changes:
 - `scripts/ui_lane_hybrid_runner.py` is now also a pytest plugin, loaded into every stream and re-run with `REPORT_FLAGS` (`-p scripts.ui_lane_hybrid_runner`). It imports from the repository root, as the tests already import `scripts.*`.
 - Its `pytest_runtest_logreport` prints each failure as it happens: the short summary's `FAILED|ERROR <node> - <message>` line, which `failed_tests` reads, and then the traceback. It looks the terminal reporter up at report time, because that reporter registers after a `-p` plugin's `pytest_configure` runs. The first version, which looked it up in `pytest_configure`, printed nothing, and the tests caught it.
 - `run_tagged` prints `stream N passed its deadline; stopping it.` before the stop. It judges a stopped stream only on the lines printed before that, annotates `::error::stream N reported these failures before its deadline: ...`, and the serial re-runs read those lines. A SIGINT can fail the test it interrupts (AC3), so lines after the stop are not results.
 - The runner's own lines now go through the pump lock. Before, an `::error::` line could interleave with a stream's line.
+- Review fix: before taking a stopped stream's lines, the runner lets the pumps read for `SETTLE_SECONDS` (0.5 s, taken out of their join time, and clamped so the stop keeps its two graces before the deadline). A `FAILED` line the stream printed just before the cutoff, still in the pipe because the pump was behind, therefore counts. The reviewer dropped one by delaying the pump 30 ms a line.
+- Review fix: the plugin writes with `TerminalReporter.write`, not `write_line`, so the reporter keeps its current file. The file's later results continue below the report, with no repeated header, and its `[NN%]` survives.
+- Known cost, not changed: in a red stream that finishes, each traceback prints twice, once as it happens and once in pytest's FAILURES section. The second copy also carries the captured output, which the immediate copy omits, and printing the immediate copy is what a stopped stream needs.
 
-Tests: `test_a_stream_killed_at_its_deadline_still_reports_its_failure` (SIGINT and SIGTERM ignored, the stream killed, no summary and no junit, yet its failure and message are reported), `test_a_failure_the_stop_itself_causes_is_not_a_stream_result`, `test_a_serial_rerun_loads_the_report_plugin_too` and `test_the_report_plugin_loads_from_the_repository_root`. The existing stopped-stream and isolation tests were adapted.
+Tests:
+- `test_a_stream_killed_at_its_deadline_still_reports_its_failure` (SIGINT and SIGTERM ignored, the stream killed, no summary and no junit, yet its failure and message are reported);
+- `test_a_failure_the_stop_itself_causes_is_not_a_stream_result`;
+- `test_a_failure_still_in_the_pipe_at_the_stop_counts` (deterministic: the pump reads the `FAILED` line only 0.1 s after the cutoff);
+- `test_a_reported_failure_keeps_its_files_progress_line`;
+- `test_a_serial_rerun_loads_the_report_plugin_too`;
+- `test_the_report_plugin_loads_from_the_repository_root`.
 
-Controls (each mutated, red, then restored and sha-checked):
+The existing stopped-stream and isolation tests were adapted; the two stopped-stream tests now sleep before their hung test starts.
+
+Controls (each mutated, red, then restored and sha-checked; all re-run after the review fixes):
 - plugin silenced: 3 tests red;
 - truncation removed: the stop-itself test red;
 - flags dropped from the streams: the isolation test red;
 - flags dropped from the re-runs: the re-run test red;
-- wrong module name: the repository-root test red.
+- wrong module name: the repository-root test red;
+- `SETTLE_SECONDS = 0`: the still-in-the-pipe test red;
+- back to `write_line`: the progress-line test red (file header printed twice).
 
 **AC3: the `F` was the stop itself.** Runner 6's stamp was 1797072409 (10:46:49). The SIGINT went out at 11:24:59 and the SIGTERM at 11:25:09. The file had started at 11:24:56.69, when the previous file's line was printed. So the SIGINT came 2.3 s in, while node 2 was running (node 2 alone takes 2.4 s here). pytest then ran on until the SIGTERM. A SIGINT only does that when the test it interrupts fails instead of ending cancelled.
 
@@ -104,16 +135,18 @@ Evidence, using a temporary perturbation (maintenance starts at once, retries at
   - with the final file-DB setup, 2 passes ran and none failed.
 - With the perturbation removed, the diff holds only the fix. The test passes 5/5 (call 15 to 20 s; 13 s on the memory DB).
 
-The same exposure applies to other mounted Console tests that use the memory default of `attach_chachanotes_db` (125 call sites). That is a follow-up task.
+The same exposure applies to other mounted Console tests that use the `:memory:` default of `attach_chachanotes_db`: 120 of the 126 calls in Tests/UI (AST count at this head; the 2 calls in Tests/Library are file-backed). TASK-46523 tracks it.
 
 Files changed: `scripts/ui_lane_hybrid_runner.py`, `Tests/CI/test_ui_lane_hybrid.py`, `Tests/UI/test_console_prompt_queue.py`, `backlog/docs/lessons-testing-evidence.md` (two entries).
 
-Checks (base 1d6794e3f4, macOS, all through run.sh):
+Checks after the review fixes (on 4621ae040b plus the review commits, macOS, all through run.sh):
 - `ruff check --select F` on the changed files: clean.
 - `Tests/lint/ruff_gate.py`: exit 0.
 - preflight: all derived-artifact checks passed.
-- `Tests/CI` at `-n 4`: 2463 passed, 2 skipped.
-- `Tests/CI/test_ui_lane_hybrid.py`: 55 passed.
+- `Tests/CI` at `-n 4`: 2465 passed, 2 skipped.
+- `Tests/CI/test_ui_lane_hybrid.py`: 57 passed.
 - `Tests/UI/test_console_prompt_queue.py`: 83 passed.
-- None of these logs has an "Operation not permitted" line.
+- None of these logs has a refusal line ("Operation not permitted", "can't open input file", "Unable to read current working directory").
+
+Before the review: `Tests/CI` 2463 passed, 2 skipped; the hybrid file 55 passed; the prompt-queue file 83 passed.
 <!-- SECTION:NOTES:END -->
