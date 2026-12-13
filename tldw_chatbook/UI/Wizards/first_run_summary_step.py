@@ -30,6 +30,7 @@ from textual.widgets import (
     Checkbox,
     Static,
 )
+from textual.worker import Worker
 
 from tldw_chatbook.Local_Ingestion.parakeet_v2_artifact import (
     active_managed_parakeet_dir,
@@ -96,6 +97,7 @@ class SummaryStep(SetupStep):
         self.provider_model_complete = False
         self.review_lands_on_model = False  # TASK-34100.7 AC#1
         self._render_worker = None
+        self._render_owed = False  # a re-show while the rows load
 
     def compose_step(self) -> ComposeResult:
         """Build the read-back matrix and the Summary's exit actions.
@@ -194,13 +196,30 @@ class SummaryStep(SetupStep):
     def on_show(self) -> None:
         super().on_show()
         if self._render_worker is not None and self._render_worker.is_running:
+            # The running render read the config before this re-show (Back, a
+            # change, Next), so render again once it ends (TASK-34100.71 r1).
+            self._render_owed = True
             return
+        self._start_render()
+
+    def _start_render(self) -> None:
+        self._render_owed = False
         self._render_worker = run_wizard_worker(
             self,
             self._render_rows(),
             exclusive=True,
             group="setup-summary-load",
         )
+
+    def on_worker_state_changed(self, event: Worker.StateChanged) -> None:
+        """Run the render a re-show asked for once the one it found ends."""
+        if (
+            event.worker is self._render_worker
+            and event.worker.is_finished
+            and self._render_owed
+            and self.is_attached
+        ):
+            self._start_render()
 
     async def _render_rows(self) -> None:
         import asyncio
