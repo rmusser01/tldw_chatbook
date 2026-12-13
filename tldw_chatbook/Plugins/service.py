@@ -2727,18 +2727,18 @@ class PluginService:
             self._catalog = {}
         if thread is not None:
             # TASK-45977: wait without touching the shared start. A close
-            # cancelled meanwhile re-raises; the service is already closed, so
-            # the loop of a start that lands later is stopped when it does.
+            # cancelled (or closed) meanwhile re-raises; the service is already
+            # closed, so the loop of a start that lands later is stopped when
+            # it does.
             waiting = asyncio.wrap_future(ready)
             waiting.add_done_callback(_retrieve_outcome)
             try:
                 await asyncio.shield(waiting)
-            except asyncio.CancelledError:
-                if asyncio.current_task().cancelling():
-                    ready.add_done_callback(_stop_started_loop)
-                    raise
-            except BaseException:  # noqa: BLE001 -- a failed start still needs joining.
+            except Exception:  # noqa: BLE001 -- a failed start still needs joining.
                 pass
+            except BaseException:
+                ready.add_done_callback(_stop_started_loop)
+                raise
             loop = (
                 waiting.result()
                 if waiting.done()

@@ -31,6 +31,38 @@ def _held_service(tmp_path, monkeypatch, entered, release):
     )
 
 
+def _busy_service(tmp_path, monkeypatch, entered, release):
+    """A service whose worker start waits, then fails with plugin_owner_busy."""
+    from tldw_chatbook.Plugins import runtime_owner
+    from tldw_chatbook.Plugins.authority_store import FilePluginMarkerStore
+    from tldw_chatbook.Plugins.service import PluginService
+
+    def busy(self):
+        entered.set()
+        assert release.wait(5)
+        return False
+
+    monkeypatch.setattr(runtime_owner.PluginRuntimeOwner, "try_acquire", busy)
+    return PluginService(
+        tmp_path / "profile",
+        workspace_lookup=lambda _: None,
+        marker_store_factory=lambda _: FilePluginMarkerStore(tmp_path / "marker"),
+        accept_reduced_protection=True,
+    )
+
+
+def _unretrieved(seen):
+    return [c for c in seen if "never retrieved" in str(c.get("message", ""))]
+
+
+async def _wait_closed(service):
+    for _ in range(500):  # set just before close waits for the start
+        if service._closed:
+            return
+        await asyncio.sleep(0.01)
+    raise AssertionError("close never reached its wait for the start")
+
+
 async def _cancel_a_startup_waiter(service, entered):
     waiter = asyncio.create_task(service._call(lambda: None))
     assert await asyncio.to_thread(entered.wait, 5), "the worker never started"
@@ -76,24 +108,8 @@ async def test_a_failed_start_after_a_cancelled_waiter_still_closes(
     tmp_path, monkeypatch
 ):
     """Close settles a failed start without raising or leaving its failure unretrieved."""
-    from tldw_chatbook.Plugins import runtime_owner
-    from tldw_chatbook.Plugins.authority_store import FilePluginMarkerStore
-    from tldw_chatbook.Plugins.service import PluginService
-
     entered, release = threading.Event(), threading.Event()
-
-    def busy(self):
-        entered.set()
-        assert release.wait(5)
-        return False  # the worker then fails with plugin_owner_busy
-
-    monkeypatch.setattr(runtime_owner.PluginRuntimeOwner, "try_acquire", busy)
-    service = PluginService(
-        tmp_path / "profile",
-        workspace_lookup=lambda _: None,
-        marker_store_factory=lambda _: FilePluginMarkerStore(tmp_path / "marker"),
-        accept_reduced_protection=True,
-    )
+    service = _busy_service(tmp_path, monkeypatch, entered, release)
     loop = asyncio.get_running_loop()
     seen = []
     previous = loop.get_exception_handler()
@@ -120,11 +136,7 @@ async def test_a_failed_start_after_a_cancelled_waiter_still_closes(
     finally:
         release.set()
         loop.set_exception_handler(previous)
-    assert not [
-        context
-        for context in seen
-        if "never retrieved" in str(context.get("message", ""))
-    ], seen
+    assert not _unretrieved(seen), seen
 
 
 @pytest.mark.asyncio
@@ -138,9 +150,7 @@ async def test_a_cancelled_close_leaves_the_start_alone_and_stops_it_later(
         await _cancel_a_startup_waiter(service, entered)
         thread = service._thread
         closing = asyncio.create_task(service.aclose())
-        async with asyncio.timeout(5):
-            while not service._closed:  # set just before close waits for the start
-                await asyncio.sleep(0.01)
+        await _wait_closed(service)
         closing.cancel()
         with pytest.raises(asyncio.CancelledError):
             await closing
@@ -149,5 +159,59 @@ async def test_a_cancelled_close_leaves_the_start_alone_and_stops_it_later(
         release.set()
     # Whether the start then succeeds (its loop is stopped) or is refused, the
     # worker thread must end rather than run on behind a closed service.
+    await asyncio.to_thread(thread.join, 10)
+    assert not thread.is_alive()
+
+
+@pytest.mark.asyncio
+async def test_a_cancelled_close_leaves_no_failed_start_unretrieved(
+    tmp_path, monkeypatch
+):
+    """A start that fails after its close was cancelled is still read (review M2)."""
+    entered, release = threading.Event(), threading.Event()
+    service = _busy_service(tmp_path, monkeypatch, entered, release)
+    loop = asyncio.get_running_loop()
+    seen = []
+    previous = loop.get_exception_handler()
+    loop.set_exception_handler(lambda _loop, context: seen.append(context))
+    try:
+        try:
+            await _cancel_a_startup_waiter(service, entered)
+            closing = asyncio.create_task(service.aclose())
+            await _wait_closed(service)
+            closing.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await closing
+        finally:
+            release.set()
+        thread = service._thread
+        await asyncio.to_thread(thread.join, 10)
+        del service, closing
+        for _ in range(3):
+            gc.collect()
+            await asyncio.sleep(0)
+    finally:
+        release.set()
+        loop.set_exception_handler(previous)
+    assert not thread.is_alive()
+    assert not _unretrieved(seen), seen
+
+
+@pytest.mark.asyncio
+async def test_a_close_whose_coroutine_is_closed_still_stops_a_late_start(
+    tmp_path, monkeypatch
+):
+    """GeneratorExit is not swallowed, and a start that lands later is stopped (review M1)."""
+    entered, release = threading.Event(), threading.Event()
+    service = _held_service(tmp_path, monkeypatch, entered, release)
+    try:
+        await _cancel_a_startup_waiter(service, entered)
+        thread = service._thread
+        closing = service.aclose()
+        closing.send(None)  # runs to its wait for the start
+        assert service._closed
+        closing.close()  # raised "coroutine ignored GeneratorExit" before
+    finally:
+        release.set()
     await asyncio.to_thread(thread.join, 10)
     assert not thread.is_alive()
