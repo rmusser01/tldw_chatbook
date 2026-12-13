@@ -557,3 +557,67 @@ async def test_a_fenced_archive_and_undo_say_why():
             f"tooltip={undo().tooltip!r}) archive.tooltip="
             f"{screen.query_one('#library-conversation-archive', Button).tooltip!r}",
         )
+
+        # Re-review: clearing the filter unfences both and clears the reason.
+        await _submit_filter(screen, pilot, "")
+
+        def unfenced() -> bool:
+            archive = screen.query_one("#library-conversation-archive", Button)
+            return (
+                screen._conversations_state.reader_state.loaded_actions_in_results
+                and not _status(screen).startswith("Not in current results")
+                and not archive.disabled and not undo().disabled
+            )
+
+        await _wait_for_condition(
+            pilot, unfenced,
+            message=lambda: f"never unfenced: {_status(screen)!r}",
+        )
+        archive = screen.query_one("#library-conversation-archive", Button)
+        assert (undo().tooltip, archive.tooltip) == (None, None), (
+            undo().tooltip, archive.tooltip,
+        )
+
+
+async def test_a_row_press_handled_after_the_settle_ignores_an_unlisted_row():
+    """Re-review R-1. The canvas recomposes at its next idle after a page
+    apply, so a row press handled between the settle and that recompose
+    names a conversation the page no longer lists; it must not select it.
+    Driven at the handler seam with a real ``Button.Pressed``: the window is
+    a few event-loop turns, which a Pilot click cannot hit deterministically.
+    RED on 775b031e89: the stale press selects chat-03 (unlisted)."""
+    _app, host = _host()
+    async with host.run_test(size=(160, 45)) as pilot:
+        screen = _active_library_screen(host)
+        await _wait_loaded(screen, pilot)
+        await _open_filter(screen, pilot)
+        await _submit_filter(screen, pilot, "ing")
+        await _wait_for_condition(
+            pilot,
+            lambda: _reader_settled(screen)
+            and screen._conversations_state.reader_state.loaded_id == "chat-02",
+            timeout=30.0,
+            message=lambda: f"first match never loaded: {screen._conversations_state.reader_state}",
+        )
+        assert "chat-03" not in _rows(screen) and "chat-06" in _rows(screen)
+
+        def press(conversation_id: str) -> None:
+            row = Button(conversation_id, classes="library-conversation-row")
+            row.conversation_id = conversation_id
+            screen.handle_library_conversation_row(Button.Pressed(row))
+
+        press("chat-03")  # an old row, handled before the recompose
+        rs = screen._conversations_state.reader_state
+        assert (rs.selected_id, screen._selected_conversation_id) == (
+            "chat-02", "chat-02",
+        ), f"an unlisted row was selected: {rs.selected_id} / {screen._selected_conversation_id}"
+
+        press("chat-06")  # control: a listed row still selects
+        await _wait_for_condition(
+            pilot,
+            lambda: _reader_settled(screen)
+            and screen._conversations_state.reader_state.loaded_id == "chat-06"
+            and screen._conversations_state.reader_state.loaded_actions_in_results,
+            timeout=30.0,
+            message=lambda: f"the listed row never loaded: {screen._conversations_state.reader_state}",
+        )

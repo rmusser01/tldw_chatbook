@@ -22324,9 +22324,9 @@ class LibraryScreen(BaseAppScreen):
             event: Button press event emitted by a conversation row button.
         """
         event.stop()
-        if self._conversations_state.freshness != "fresh":
-            return
         conversation_id = str(getattr(event.button, "conversation_id", "") or "")
+        if not self._conversations_controller._row_press_is_current(conversation_id):
+            return
         if self._conversations_state.select_mode:
             self._conversations_state.row_selection.toggle(conversation_id)
             _apply_library_row_toggle(

@@ -98,6 +98,7 @@ from textual.widgets import Button, Input
 from ...Library.library_conversation_reader_state import (
     LIBRARY_CONVERSATION_PAGE_SIZE,
     ConversationReaderRequest,
+    outside_results_after_select,
     retry_conversation,
     select_conversation,
     set_conversation_find_query,
@@ -502,8 +503,9 @@ class LibraryConversationReaderController:
                 bulk_active=False,
                 bulk_selected_count=0,
                 bulk_loaded_preview_selected=None,
-                outside_results=state.outside_results
-                and conversation_id in (state.loaded_id, state.selected_id),
+                outside_results=outside_results_after_select(
+                    state, conversation_id
+                ),
             )
             if hand_stage:
                 self._hand_the_list_stage_to_the_reader()

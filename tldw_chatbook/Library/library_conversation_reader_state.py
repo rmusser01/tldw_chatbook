@@ -111,6 +111,29 @@ class ConversationReaderState:
         return self.loaded_actions_eligible and not self.outside_results
 
 
+def outside_results_after_select(
+    state: ConversationReaderState, conversation_id: str
+) -> bool:
+    """Whether ``outside_results`` survives selecting ``conversation_id``.
+
+    PF5 (TASK-34000.35): only a DIFFERENT conversation clears the flag. The
+    reader's own target, loaded or still loading (a freshness reload, the
+    version bootstrap's second select, a retry), keeps it (review I-1). The
+    one rule every selection path reads.
+
+    Args:
+        state: The reader state before the selection.
+        conversation_id: The conversation being selected.
+
+    Returns:
+        The flag the selected state carries.
+    """
+    return state.outside_results and conversation_id in (
+        state.loaded_id,
+        state.selected_id,
+    )
+
+
 def select_conversation(
     state: ConversationReaderState,
     conversation_id: str,
@@ -138,10 +161,7 @@ def select_conversation(
             bulk_active=False,
             bulk_selected_count=0,
             bulk_loaded_preview_selected=None,
-            # PF5: only a different conversation clears the flag; the target
-            # still loading (bootstrap, retry) is not a different one (I-1).
-            outside_results=state.outside_results
-            and conversation_id in (state.loaded_id, state.selected_id),
+            outside_results=outside_results_after_select(state, conversation_id),
         ),
         request,
     )
