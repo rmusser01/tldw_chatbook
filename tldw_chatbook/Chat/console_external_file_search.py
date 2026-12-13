@@ -31,6 +31,9 @@ from tldw_chatbook.Chat.console_external_file_access import (
 from tldw_chatbook.Tools.external_file_scan import (
     DEFAULT_EXTERNAL_READ_BUDGET,
     EXTERNAL_WORK_LIMITS,
+    PROPOSE_WORKSPACE_FOLDER,
+    READ_EXTERNAL_MATCH,
+    SEARCH_EXTERNAL_FILES,
     ExternalReadBudget,
     read_external_file,
     scan_external_files,
@@ -42,10 +45,6 @@ from tldw_chatbook.Utils.sensitive_paths import SensitiveExclusion
 from tldw_chatbook.Workspaces.models import DEFAULT_WORKSPACE_ID, RuntimeBindingKind
 from tldw_chatbook.Workspaces.registry_service import WorkspaceRegistryServiceError
 from tldw_chatbook.Workspaces.worktree_activity import WorktreeScope
-
-SEARCH_EXTERNAL_FILES = "search_external_files"
-READ_EXTERNAL_MATCH = "read_external_match"
-PROPOSE_WORKSPACE_FOLDER = "propose_workspace_folder"
 
 
 class ExternalDeliveryRefused(RuntimeError):
