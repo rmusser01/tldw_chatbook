@@ -23,7 +23,7 @@ from types import SimpleNamespace
 import pytest
 from textual.app import App, ComposeResult
 from textual.containers import Horizontal
-from textual.widgets import Button, Input, Static
+from textual.widgets import Button, Checkbox, Input, RadioButton, Static
 
 from Tests.UI.test_library_media_editor_dirty_escape import _terminal_click
 from Tests.UI.test_library_shell import (
@@ -506,9 +506,17 @@ LIBRARY_ROOTS = ("screen-content",)
 #: Subset semantics (coordinator ruling, 2026-12-12): a route fails on any cut
 #: its owned set does not name, but an owned cut that no longer appears passes
 #: -- its owner merged first. An exact match would fail this PR whenever the
-#: merge queue rebases it over #4085 or #4028. We prune a merged
-#: owner's entries at our own rebase; ``test_every_owned_cut_names_its_open_pr``
-#: keeps the sets from becoming an unattributed allowlist.
+#: merge queue rebases it over #4085 or #4028.
+#: ``test_every_owned_cut_names_its_open_pr`` keeps the sets from becoming an
+#: unattributed allowlist.
+#:
+#: Nothing prunes an entry automatically, and if this PR merges first, no
+#: rebase of ours ever will. Each entry leaves by hand, under a follow-up task
+#: that names it (review minor 3):
+#: - IMPORT_CUTS_OWNED_BY_PR_4085, "Input#library-ingest-title: 'Defaults to
+#:   source name' painted 'Defaults to source'": remove when #4085 merges.
+#: - LANDING_CUTS_OWNED_BY_PR_4028, "Button#library-hub-step-use: 'Use it in
+#:   Console' painted 'Use it in Consol'": remove when #4028 merges.
 #:
 #: Pre-flight ruling P8: open PR #4085 owns the Import view.
 IMPORT_CUTS_OWNED_BY_PR_4085: dict[str, str] = {
@@ -528,37 +536,65 @@ LANDING_CUTS_OWNED_BY_PR_4028: dict[str, str] = {
     ),
 }
 
-_OWNER = re.compile(r"#\d{4,} \S")
+#: The owned set each route reads. Every route test and the self-check read
+#: this one mapping (review minor 2), so no set can excuse a cut unchecked.
+OWNED_CUTS_BY_ROUTE: dict[str, dict[str, str]] = {
+    "landing": LANDING_CUTS_OWNED_BY_PR_4028,
+    "import": IMPORT_CUTS_OWNED_BY_PR_4085,
+    "import, title in view": IMPORT_CUTS_OWNED_BY_PR_4085,
+}
+
+_OWNER = re.compile(r"#(\d{4,}) \S")
 
 
-def _unowned_cuts(found: dict[str, list[str]], owned_by_route) -> str:
+def _unowned_cuts(found: dict[str, list[str]]) -> str:
     """Each route's cuts that its owned set does not name (subset semantics),
     one ``route: cut`` line each; empty when every cut is owned."""
     return "\n".join(
         f"{route}: {cut}"
         for route, cuts in found.items()
         for cut in cuts
-        if cut not in owned_by_route.get(route, {})
+        if cut not in OWNED_CUTS_BY_ROUTE.get(route, {})
     )
 
 
 def test_every_owned_cut_names_its_open_pr():
-    """An owned cut names the open PR (``#NNNN``) and the finding that owns
-    it, and is a census line -- never a bare string a route may show."""
-    for owned in (IMPORT_CUTS_OWNED_BY_PR_4085, LANDING_CUTS_OWNED_BY_PR_4028):
+    """Every set a route reads is a module set named for its PRs
+    (``*_OWNED_BY_PR_<n>``), and each entry is a census line whose owner opens
+    with one of those PR numbers (``#NNNN``) and then names its finding --
+    never a bare string a route may show."""
+    names = {id(value): name for name, value in globals().items() if name.isupper()}
+    for route, owned in OWNED_CUTS_BY_ROUTE.items():
+        name = names.get(id(owned), "")
+        named = re.fullmatch(r"\w+_OWNED_BY_PR_(\d+(?:_\d+)*)", name)
+        assert named, (route, name)
         for cut, owner in owned.items():
-            assert _OWNER.match(owner), (cut, owner)
+            owner_pr = _OWNER.match(owner)
+            assert owner_pr, (cut, owner)
+            assert owner_pr.group(1) in named.group(1).split("_"), (name, owner)
             assert re.fullmatch(r"\w+#[\w-]+: '.+' painted '.*'", cut), cut
     assert not _OWNER.match("TASK-34000.33 owns the Import view")
     assert not _OWNER.match("#4085")  # a number with no finding
 
 
-def _full_text(widget) -> str:
+def _full_text(widget) -> tuple[str, str]:
+    """``(whole, label)``: the text ``widget`` paints when nothing is cut, and
+    the label text a tooltip must name.
+
+    They differ only for a Checkbox or RadioButton (review minor 1): a toggle
+    is a ``Static`` composed with no content -- its label lives on
+    ``.label`` and it paints its glyph first -- so its content read as "" and
+    the census skipped it.
+    """
+    if isinstance(widget, (Checkbox, RadioButton)):
+        return widget.render().plain, str(widget.label)
     if isinstance(widget, Input):
-        return "" if widget.value else str(widget.placeholder or "")
+        text = "" if widget.value else str(widget.placeholder or "")
+        return text, text
     if isinstance(widget, Button):
-        return str(widget.label)
-    return str(getattr(getattr(widget, "visual", None), "plain", "") or "")
+        return str(widget.label), str(widget.label)
+    text = str(getattr(getattr(widget, "visual", None), "plain", "") or "")
+    return text, text
 
 
 def _norm(text: str) -> str:
@@ -597,17 +633,17 @@ def census(screen, *, roots=LIBRARY_ROOTS) -> tuple[list[str], set[str]]:
         content = widget.content_region
         if content.height != 1:
             continue  # a wrapping block, not a single-line label
-        full = _norm(_full_text(widget))
+        full, label = (_norm(text) for text in _full_text(widget))
         box = content.intersection(clip)
         if not full or box.height != 1 or box.width <= 0:
             continue
-        seen.add(full)
+        seen.add(label)
         if widget.id:
             seen.add(f"#{widget.id}")
         painted = _norm(strips[box.y].crop(box.x, box.right).text)
         if painted == full:
             continue
-        if painted.endswith("…") and _norm(str(widget.tooltip or "")) == full:
+        if painted.endswith("…") and _norm(str(widget.tooltip or "")) == label:
             continue
         stem = painted.rstrip("…").rstrip()
         if stem and full.startswith(stem):
@@ -635,25 +671,57 @@ def offpane_buttons(screen, *, roots=LIBRARY_ROOTS) -> list[str]:
     return off
 
 
-async def _route(screen, pilot, found: dict, name: str, *, must_see: str = "", roots=LIBRARY_ROOTS) -> None:
-    """Census one settled route; prove it examined ``must_see`` (or five labels)."""
+async def _wait_for_painted(screen, pilot, selector: str) -> None:
+    """Wait until ``selector`` is laid out on screen, not merely mounted
+    (``_wait_for_selector`` waits for the DOM only)."""
+    await _wait_for_condition(
+        pilot,
+        lambda: any(
+            widget in screen._compositor.visible_widgets and widget.region.width > 0
+            for widget in screen.query(selector)
+        ),
+        message=lambda: f"{selector} never painted: {[w.region for w in screen.query(selector)]}",
+    )
+
+
+async def _route(
+    screen,
+    pilot,
+    found: dict,
+    name: str,
+    *,
+    pane: str,
+    must_see: tuple[str, ...],
+    roots=LIBRARY_ROOTS,
+) -> None:
+    """Census one settled route, and prove it examined the route's own pane.
+
+    Review I1: the rail, the header line and the Notes source strip paint on
+    every Library route, so labels there prove nothing about this one -- a
+    route with a blank pane passed on them alone. Every ``must_see`` id must
+    have been examined, and must sit under ``#pane``, the route's own pane.
+    """
+    assert must_see, f"{name}: a route must name what it examined"
     await _settle_paint(screen, pilot)
     cuts, seen = census(screen, roots=roots)
-    if must_see:
-        assert must_see in seen, f"{name}: the census never examined {must_see} ({sorted(seen)[:12]})"
-    else:
-        assert len(seen) >= 5, f"{name}: the census examined only {sorted(seen)}"
+    for selector in must_see:
+        assert selector in seen, (
+            f"{name}: the census never examined {selector} ({sorted(seen)[:12]})"
+        )
+        owners = [node.id for node in screen.query_one(selector).ancestors_with_self]
+        assert pane in owners, f"{name}: {selector} is not in #{pane} ({owners})"
     found[name] = cuts + offpane_buttons(screen, roots=roots)
 
 
 class _CutProbe(App[None]):
-    """A census that cannot fail proves nothing: these four must read
-    cut / ok / cut / cut."""
+    """A census that cannot fail proves nothing: these six must read
+    cut / ok / cut / cut / cut / ok."""
 
     CSS = """
     #probe-row { width: 12; height: 1; }
     #probe-row Button { width: auto; min-width: 0; }
     .probe-ellipsis { width: 12; text-wrap: nowrap; text-overflow: ellipsis; }
+    #probe-check-cut { width: 16; }
     """
 
     def compose(self) -> ComposeResult:
@@ -666,19 +734,25 @@ class _CutProbe(App[None]):
         described = Static("Navigation of the Library", id="probe-described", classes="probe-ellipsis")
         described.tooltip = "Browse, create and import"  # a description, not the text
         yield described
+        # Review minor 1: a toggle's label is on ``.label``, its glyph first.
+        yield Checkbox("Obsidian vault", id="probe-check-cut")
+        yield Checkbox("On", id="probe-check-ok")
 
 
 async def test_the_census_sees_a_cut_and_accepts_an_honest_ellipsis():
     app = _CutProbe()
-    async with app.run_test(size=(40, 8)) as pilot:
+    async with app.run_test(size=(40, 14)) as pilot:
         await _settle_paint(app.screen, pilot)
         cuts, seen = census(app.screen, roots=())
         found = "\n".join(cuts + offpane_buttons(app.screen, roots=()))
-    assert {"#probe-ok", "#probe-bare", "#probe-described"} <= seen, seen
+    probes = {"#probe-ok", "#probe-bare", "#probe-described", "#probe-check-cut", "#probe-check-ok"}
+    assert probes | {"Obsidian vault", "On"} <= seen, seen
     assert "probe-cut" in found, found
     assert "probe-bare" in found, found  # an ellipsis with no tooltip is a cut
     assert "probe-described" in found, found  # the tooltip must be the full text
+    assert "probe-check-cut" in found, found  # a toggle is read by its label
     assert "probe-ok" not in found, found
+    assert "probe-check-ok" not in found, found  # its glyph is not a cut
 
 
 def _census_host(*, media=None):
@@ -696,7 +770,11 @@ async def test_media_list_reader_and_select_have_no_cut_label():
         await _wait_for_library_shell(screen, pilot)
         screen.query_one("#library-row-browse-media", Button).press()
         await _wait_for_selector(screen, pilot, "#library-media-row-1")
-        await _route(screen, pilot, found, "media list", must_see="#library-media-select-toggle")
+        await _route(
+            screen, pilot, found, "media list", pane="library-media-canvas",
+            # Review minor 4: the filter and sort the review quoted cut.
+            must_see=("#library-media-select-toggle", "#library-media-filter", "#library-media-sort"),
+        )
         await _open_reader(screen, pilot)
         for mode, _label in MODES:
             screen.query_one(f"#library-media-reader-select-{mode}", Button).press()
@@ -705,10 +783,16 @@ async def test_media_list_reader_and_select_have_no_cut_label():
                 lambda mode=mode: screen._media_state.reader_session.mode == mode,
                 message=f"{mode} never selected",
             )
-            await _route(screen, pilot, found, f"reader {mode}", must_see="#library-media-reader-find")
+            await _route(
+                screen, pilot, found, f"reader {mode}", pane="library-media-viewer",
+                must_see=("#library-media-reader-find", f"#library-media-reader-select-{mode}"),
+            )
         screen.query_one("#library-media-reader-more", Button).press()
         await _wait_for_selector(screen, pilot, "#library-media-reader-more-actions")
-        await _route(screen, pilot, found, "reader More", must_see="#library-media-edit")
+        await _route(
+            screen, pilot, found, "reader More", pane="library-media-viewer",
+            must_see=("#library-media-edit",),
+        )
         screen.query_one("#library-media-back", Button).press()
         await _wait_for_selector(screen, pilot, "#library-media-select-toggle")
         screen.query_one("#library-media-select-toggle", Button).press()
@@ -719,8 +803,11 @@ async def test_media_list_reader_and_select_have_no_cut_label():
             lambda: screen._media_state.row_selection.count == 1,
             message="the row never joined the selection",
         )
-        await _route(screen, pilot, found, "media select", must_see="#library-media-select-all")
-    unowned = _unowned_cuts(found, {})
+        await _route(
+            screen, pilot, found, "media select", pane="library-media-canvas",
+            must_see=("#library-media-select-all",),
+        )
+    unowned = _unowned_cuts(found)
     assert not unowned, unowned
 
 
@@ -744,7 +831,10 @@ async def test_landing_notes_folder_files_and_import_have_no_cut_label():
                 message="six empty evidence owners did not settle Starter",
             )
             await _wait_for_selector(screen, pilot, "#library-hub-step-use")
-            await _route(screen, pilot, found, "landing", must_see="#library-hub-step-use")
+            await _route(
+                screen, pilot, found, "landing", pane="library-landing-canvas",
+                must_see=("#library-hub-step-import", "#library-hub-step-use"),
+            )
     finally:
         gates.release_all()
 
@@ -754,27 +844,38 @@ async def test_landing_notes_folder_files_and_import_have_no_cut_label():
         await _wait_for_library_shell(screen, pilot)
         await screen._select_library_rail_row(LIBRARY_ROW_BROWSE_NOTES)
         await _wait_for_selector(screen, pilot, "#library-notes-source-files")
-        await _route(screen, pilot, found, "notes list", must_see="#library-notes-source-files")
-        screen.query_one("#library-notes-source-files", Button).press()
-        await _wait_for_condition(
-            pilot, lambda: screen._file_notes_active(), message="Folder files never opened"
+        # The source strip (#library-notes-source-files) paints on Folder files
+        # too, so it proves nothing about the list (review I1).
+        await _route(
+            screen, pilot, found, "notes list", pane="library-notes-canvas",
+            must_see=("#library-notes-header", "#library-notes-add-from-files"),
         )
-        await _route(screen, pilot, found, "folder files")
+        screen.query_one("#library-notes-source-files", Button).press()
+        # Review I1: ``_file_notes_active()`` is state, not paint, and this
+        # route had no ``must_see`` -- a blank workspace passed on the rail.
+        # With no folder linked, 80x24 paints the unlinked empty state; the
+        # navigator (#file-notes-new, #file-notes-search) is mounted unpainted.
+        await _wait_for_painted(screen, pilot, "#file-notes-empty-choose")
+        await _route(
+            screen, pilot, found, "folder files", pane="library-file-notes-workspace",
+            must_see=("#file-notes-unlinked-title", "#file-notes-empty-choose"),
+        )
         await screen._select_library_rail_row(LIBRARY_ROW_INGEST_MEDIA)
         title = await _wait_for_selector(screen, pilot, "#library-ingest-title")
-        await _route(screen, pilot, found, "import", must_see="#library-ingest-path")
+        await _route(
+            screen, pilot, found, "import", pane="library-ingest-canvas",
+            must_see=("#library-ingest-path",),
+        )
         # The metadata row sits below the fold at 80x24; the census reads
         # only what is painted, so bring the title into view (setup).
         title.scroll_visible(animate=False, immediate=True)
-        await _route(screen, pilot, found, "import, title in view", must_see="#library-ingest-title")
+        await _route(
+            screen, pilot, found, "import, title in view", pane="library-ingest-canvas",
+            must_see=("#library-ingest-title",),
+        )
     # One assert over every route, so a failure names each route's unowned
     # cuts at once. Owned cuts pass whether or not they still appear.
-    owned_by_route = {
-        "landing": LANDING_CUTS_OWNED_BY_PR_4028,
-        "import": IMPORT_CUTS_OWNED_BY_PR_4085,
-        "import, title in view": IMPORT_CUTS_OWNED_BY_PR_4085,
-    }
-    unowned = _unowned_cuts(found, owned_by_route)
+    unowned = _unowned_cuts(found)
     assert not unowned, unowned
 
 
@@ -818,7 +919,7 @@ async def test_sync_setup_configure_has_no_cut_label_at_the_80x24_canvas_width()
         CSS_PATH = [*TldwCli.CSS_PATH, *LibraryScreen.CSS_PATH]
 
         def compose(self) -> ComposeResult:
-            yield LibraryNotesAddFromFilesCanvas(snapshot)
+            yield LibraryNotesAddFromFilesCanvas(snapshot, id="library-notes-lasting-add-canvas")
 
     app = _Host()
     found: dict[str, list[str]] = {}
@@ -828,8 +929,14 @@ async def test_sync_setup_configure_has_no_cut_label_at_the_80x24_canvas_width()
             lambda: bool(app.screen.query("#notes-sync-destination-server")),
             message="the configure phase never composed",
         )
-        await _route(app.screen, pilot, found, "sync setup", must_see="#notes-sync-destination-server", roots=())
-    assert found == {"sync setup": []}, found
+        await _route(
+            app.screen, pilot, found, "sync setup", pane="library-notes-lasting-add-canvas",
+            # Review minor 4: the direction row the review quoted cut.
+            must_see=("#notes-sync-destination-server", "#notes-sync-direction-notes-to-folder"),
+            roots=(),
+        )
+    unowned = _unowned_cuts(found)
+    assert not unowned, unowned
 
 
 async def test_the_recovery_dialog_has_no_cut_label_at_60x24():
@@ -859,7 +966,8 @@ async def test_the_recovery_dialog_has_no_cut_label_at_60x24():
             message="the recovery dialog never opened",
         )
         await _route(
-            app.screen, pilot, found, "recovery dialog",
-            must_see="#notes-recovery-close", roots=("notes-recovery-dialog",),
+            app.screen, pilot, found, "recovery dialog", pane="notes-recovery-dialog",
+            must_see=("#notes-recovery-close",), roots=("notes-recovery-dialog",),
         )
-    assert found == {"recovery dialog": []}, found
+    unowned = _unowned_cuts(found)
+    assert not unowned, unowned
