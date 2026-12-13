@@ -469,9 +469,12 @@ pointer — **Run** itself, the mode toggle or a source button. Every mouse
 click on a panel button within the double-click interval (half a second)
 after the landing is ignored, so none of them asks the model, switches the
 mode back or toggles a source; focus stays on (or goes back to) **Run** or
-the query box. Pressing any key ends that interval at once. A click after it
-works as usual, and Enter is never ignored: Enter on **Run** right after the
-landing asks. A genuine retrieval failure — missing
+the query box. A key pressed on **Run** or another panel control ends that
+interval at once. Two kinds of key do not: a character typed into the query
+box (Backspace, the arrows and the other editing keys there do end it), and
+any key pressed outside the panel; the interval then simply runs out. A click
+after it works as usual, and Enter is never ignored: Enter on **Run** right
+after the landing asks. A genuine retrieval failure — missing
 dependencies, an empty index, no provider, a policy block — is louder: the
 one-line reason callout described above.
 
@@ -637,13 +640,17 @@ Enter in RAG Answer asks only while that line is on screen. If it is not —
 you scrolled away, or an answer's evidence pushed it up — that Enter asks
 nothing: it brings the line and **Run** back into view (focus stays in the
 rail) and says "Press Enter again to ask \<model>" under it; the next Enter
-asks. The prompt goes away when you edit the question or switch mode.
+asks. The prompt goes away when you edit the question or switch mode. If
+the provider or model changes while it shows, it names the new model, or goes
+away when no provider is ready.
 Submitting a new question from the rail while an older search or answer is
 still running is accepted rather than refused: it runs as soon as any
 older search finishes retrieving, and only the newer result is shown.
 Resizing the terminal, or results and answers arriving, keeps the control
 you have focused in view. An arriving answer also brings its **Answer**
-heading and first line into view when they fit beside that control.
+heading and first line into view when they fit beside that control; in Search
+mode, arriving results do the same for the **Evidence** heading and its count
+line.
 
 The footer's **enter** hint names what Enter does on the control you are
 actually on: in the query box and on **Run**, "run search" in Search and

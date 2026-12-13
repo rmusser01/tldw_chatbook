@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 import time
 from decimal import Decimal
 
@@ -159,10 +160,13 @@ def library_rag_query_placeholder(state: LibraryRagPanelState) -> str:
     )
 
 
-#: TASK-34000.34 L-13: the clock a pointer landing's stamp and the press that
-#: reads it share. A module attribute, so tests drive it by hand instead of
-#: sleeping across `App.CLICK_CHAIN_TIME_THRESHOLD`.
-_landing_clock = time.monotonic
+#: TASK-34000.34 L-13: the clock a pointer landing's stamp is taken on. It is
+#: the clock Textual stamps every event's `time` with (perf_counter on
+#: Windows, monotonic elsewhere), mirrored with public `time` functions, so a
+#: stamp and a release's `MouseUp.time` compare directly; a test pins the two
+#: together. A module attribute, so tests drive it by hand instead of sleeping
+#: across `App.CLICK_CHAIN_TIME_THRESHOLD`.
+_landing_clock = time.perf_counter if sys.platform == "win32" else time.monotonic
 
 
 class LibrarySearchRagPanel(PostRecomposeCallback, VerticalScroll):
@@ -187,10 +191,11 @@ class LibrarySearchRagPanel(PostRecomposeCallback, VerticalScroll):
         self._legacy_chunk_report: str = ""
         # TASK-34000.34 L-13 (final review C1): the stray-press guard's state.
         # The last pointer landing on Run or the query box as `(landed_at,
-        # target_id)`; the widget the last pointer release landed on; and the
-        # verdict already given for the press being dispatched.
+        # target_id)`; the last pointer release as `(widget it landed on,
+        # its MouseUp.time)`; and the verdict already given for the press
+        # being dispatched.
         self._pointer_landing: tuple[float, str] | None = None
-        self._last_pointer_release: Widget | None = None
+        self._last_pointer_release: tuple[Widget | None, float] | None = None
         self._press_verdict: tuple[Button.Pressed, bool] | None = None
 
     def sync_state(self, state: LibraryRagPanelState) -> None:
@@ -222,7 +227,7 @@ class LibrarySearchRagPanel(PostRecomposeCallback, VerticalScroll):
         )
 
     def on_mouse_up(self, event: events.MouseUp) -> None:
-        """Remember what the pointer was released on.
+        """Remember what the pointer was released on, and when.
 
         A MouseUp bubbles here from the button under the pointer before that
         button's Click becomes a `Button.Pressed`, so the guard can tell a
@@ -230,12 +235,15 @@ class LibrarySearchRagPanel(PostRecomposeCallback, VerticalScroll):
         widget is hit-tested at the release's screen offset -- the same test
         the App makes to turn a release into a Click -- because the event's
         own `widget` is whatever its creator put there (None from a driver).
+        The release's `time` is when the App forwarded it, before its Click
+        was made, so the guard can time the window from the release instead
+        of from when the press is handled (final re-review N1).
         """
         try:
             released_on, _ = self.screen.get_widget_at(*event.screen_offset)
         except NoWidget:
             released_on = None
-        self._last_pointer_release = released_on
+        self._last_pointer_release = (released_on, event.time)
 
     def on_key(self, event: events.Key) -> None:
         """Keyboard input closes the stray-press window (fix round 2).
@@ -270,10 +278,13 @@ class LibrarySearchRagPanel(PostRecomposeCallback, VerticalScroll):
         model; elsewhere it was a Sources toggle. Every POINTER press on any
         panel button within `App.CLICK_CHAIN_TIME_THRESHOLD` of the landing
         is ignored -- a triple-click's third click too -- and focus goes back
-        to the landing target. The window closes only when it expires or on
-        keyboard input (a keyboard press here, or any key, `on_key`). Pointer
-        vs keyboard comes from the press's own release (`on_mouse_up`), never
-        timing: Enter on Run right after a landing is the user's own ask.
+        to the landing target. The interval is timed from the press's own
+        release (`MouseUp.time`), not from when the press is handled, so a
+        loop that stalls in between cannot let a stray press through. The
+        window closes only when it expires or on keyboard input (a keyboard
+        press here, or a key `on_key` sees). Pointer vs keyboard comes from
+        the press's own release (`on_mouse_up`), never timing: Enter on Run
+        right after a landing is the user's own ask.
 
         One verdict per press, so the panel's own handlers can ask again.
 
@@ -286,21 +297,24 @@ class LibrarySearchRagPanel(PostRecomposeCallback, VerticalScroll):
         verdict = self._press_verdict
         if verdict is not None and verdict[0] is event:
             return verdict[1]
-        pointer = self._last_pointer_release is event.button
+        release = self._last_pointer_release
         self._last_pointer_release = None
+        pointer = release is not None and release[0] is event.button
         absorbed = False
         stamp = self._pointer_landing
         if stamp is not None:
             landed_at, target_id = stamp
-            expired = _landing_clock() - landed_at > self.app.CLICK_CHAIN_TIME_THRESHOLD
-            if expired or not pointer:
-                # The window closes on its expiry, or on keyboard input.
-                self._pointer_landing = None
-            else:
+            if (
+                pointer
+                and release[1] - landed_at <= self.app.CLICK_CHAIN_TIME_THRESHOLD
+            ):
                 # Every pointer press inside it, not only the first: a
                 # triple-click's third click is just as stray (fix round 2).
                 absorbed = True
                 self._hand_focus_back(target_id, event.button)
+            else:
+                # The window closes on its expiry, or on keyboard input.
+                self._pointer_landing = None
         self._press_verdict = (event, absorbed)
         return absorbed
 

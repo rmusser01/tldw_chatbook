@@ -437,7 +437,8 @@ _QUERY_BOX = "library-rag-query-input"
 def _guarded_panel(monkeypatch, *, focused, targets, pressed, pointer=True):
     """A stand-in `LibrarySearchRagPanel` for its stray-press guard: a pointer
     landing on Run stamped at 1000.0, the clock at 1000.1 (inside the 0.5 s
-    interval), and the last pointer release on `pressed` when `pointer`."""
+    interval), and the last pointer release -- on `pressed`, at 1000.1 --
+    when `pointer`."""
     from types import SimpleNamespace
 
     from tldw_chatbook.Widgets.Library import library_search_rag_panel as module
@@ -451,7 +452,7 @@ def _guarded_panel(monkeypatch, *, focused, targets, pressed, pointer=True):
     screen = _RecordingScreen(focused=holder)
     panel = SimpleNamespace(
         _pointer_landing=(1000.0, _RUN),
-        _last_pointer_release=button if pointer else None,
+        _last_pointer_release=(button, 1000.1) if pointer else None,
         _press_verdict=None,
         app=SimpleNamespace(CLICK_CHAIN_TIME_THRESHOLD=0.5),
         screen=screen,
@@ -531,15 +532,43 @@ def test_every_pointer_press_inside_the_window_is_absorbed(monkeypatch):
     )
     assert panel_type._stray_press_absorbed(panel, event) is True
     third = SimpleNamespace(button=event.button)
-    panel._last_pointer_release = event.button
+    panel._last_pointer_release = (event.button, 1000.2)
     assert panel_type._stray_press_absorbed(panel, third) is True
     assert panel._pointer_landing == (1000.0, _RUN)
     # Past the interval: the next pointer press is a deliberate one.
     monkeypatch.setattr(module, "_landing_clock", lambda: 1000.6)
     late = SimpleNamespace(button=event.button)
-    panel._last_pointer_release = event.button
+    panel._last_pointer_release = (event.button, 1000.6)
     assert panel_type._stray_press_absorbed(panel, late) is False
     assert panel._pointer_landing is None
+
+
+def test_a_stalled_loop_still_absorbs_the_stray_press(monkeypatch):
+    """Final re-review N1: the window is timed from the click's own release
+    (`MouseUp.time`), not from when its press is handled. Here the loop
+    stalls 0.8 s between the release (1000.1, inside the window) and the
+    handling (clock 1000.9): the stray press is still absorbed."""
+    from tldw_chatbook.Widgets.Library import library_search_rag_panel as module
+
+    panel_type, panel, event, screen = _guarded_panel(
+        monkeypatch, focused="pressed", targets=((_RUN, True),), pressed="run"
+    )
+    monkeypatch.setattr(module, "_landing_clock", lambda: 1000.9)
+    assert panel_type._stray_press_absorbed(panel, event) is True
+    assert panel._pointer_landing == (1000.0, _RUN)
+
+
+def test_the_landing_clock_is_the_clock_textual_stamps_events_with():
+    """Final re-review N1: a landing's stamp and a release's `event.time`
+    compare directly only on one clock. Textual stamps events with
+    `textual._time.get_time` (perf_counter on Windows, monotonic elsewhere);
+    the panel mirrors that rule with public `time` functions, and this pins
+    the two together so a Textual change fails here, not silently."""
+    from textual import _time
+
+    from tldw_chatbook.Widgets.Library import library_search_rag_panel as module
+
+    assert module._landing_clock is _time.get_time
 
 
 def test_answer_target_follows_every_run_gate_blocker(monkeypatch):

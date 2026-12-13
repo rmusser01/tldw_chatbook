@@ -25,7 +25,7 @@ import asyncio
 import pytest
 from textual import events
 from textual.pilot import _get_mouse_message_arguments
-from textual.widgets import Button, Input
+from textual.widgets import Button, Input, Static
 
 from Tests.UI.app_factory import _build_test_app
 from Tests.UI.test_library_rag_result_focus import _assert_painted
@@ -202,3 +202,50 @@ async def test_sources_toggles_share_rows_without_gaps(size):
         for toggle in toggles:
             assert toggle.region.height == 1, toggle.region
             assert str(toggle.label) in _painted_region(host, toggle.region), toggle.id
+
+
+async def test_search_count_line_lands_in_view_with_one_more_row_above(monkeypatch):
+    """Final re-review Minor A. At 80x24, with focus in the query box, the
+    Evidence count line landed on the panel's last row by layout alone: the
+    results-arrival `scroll_visible` of the heading computes its scroll from
+    the layout before the results refresh, and the line it uncovers under
+    the heading was the in-flight line's row. A row above the results that
+    appears in that same refresh -- #4026's longer scope summary wrapping is
+    a likely source -- pushed the count line one row below the fold. (A row
+    present before the run is laid out in time, so it never did.) The run now
+    reveals the Evidence heading and its count line beside the focused query
+    box on the painted layout. The extra row is a 1-row Static mounted above
+    Sources as the results land."""
+    host, service, _answers = _host()
+    async with host.run_test(size=(80, 24)) as pilot:
+        screen = await _open_search(host, pilot)
+        panel = screen.query_one("#library-search-rag-panel")
+        refresh_results = screen._refresh_library_rag_results_widgets
+
+        async def refresh_then_grow_a_row(panel_state):
+            await refresh_results(panel_state)
+            if panel_state.results and not screen.query("#test-extra-row"):
+                await panel.mount(
+                    Static("one more row", id="test-extra-row"),
+                    before="#library-rag-source-scope",
+                )
+
+        monkeypatch.setattr(
+            screen, "_refresh_library_rag_results_widgets", refresh_then_grow_a_row
+        )
+        field = screen.query_one("#library-rag-query-input", Input)
+        field.value = "Why did the incident happen?"
+        await _wait_for_library_rag_query_ready(screen, pilot, field.value)
+        writes = _record_focus_writes(monkeypatch, screen)
+        field.focus()
+        await pilot.pause()
+        await pilot.press("enter")
+        await _wait_for_selector(screen, pilot, "#library-rag-results-count-line")
+        await _settle(screen, pilot)
+        assert len(service.calls) == 1
+        extra = screen.query_one("#test-extra-row")
+        assert extra.region.height == 1, extra.region  # the one more row is laid out
+        assert screen.focused is field, writes
+        _assert_painted(screen, field)
+        _assert_painted(screen, screen.query_one("#library-rag-results-heading"))
+        _assert_painted(screen, screen.query_one("#library-rag-results-count-line"))

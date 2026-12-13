@@ -156,18 +156,27 @@ def _terminal_click(host, screen, point) -> None:
 
 def _freeze_landing_clock(monkeypatch) -> list[float]:
     """Drive the landing clock by hand (TASK-34000.34 L-13 fix round 3):
-    ``clock[0]`` is "now" for a pointer landing's stamp and for every press
-    the panel's stray-press guard reads it for, so no test sleeps to cross
-    the interval. The guard lives on the panel since the final-review round
-    (C1); the controller held it before. Both are patched, with
-    ``raising=False``, so a RED run on either build reaches its behavioural
-    assertion."""
+    ``clock[0]`` is "now" for a pointer landing's stamp and for every message
+    Textual stamps -- a release's ``MouseUp.time`` among them, which the
+    stray-press guard times its window from (final hardening, N1) -- so no
+    test sleeps to cross the interval. Only message stamps are frozen: timers
+    and animations read Textual's clock themselves. The guard lives on the
+    panel since the final-review round (C1); the controller held it before.
+    Both are patched, with ``raising=False``, so a RED run on either build
+    reaches its behavioural assertion."""
+    from types import SimpleNamespace
+
+    from textual import message as textual_message
+
     from tldw_chatbook.UI.Library_Modules import library_rag_search_controller
     from tldw_chatbook.Widgets.Library import library_search_rag_panel
 
     clock = [1000.0]
     for module in (library_rag_search_controller, library_search_rag_panel):
         monkeypatch.setattr(module, "_landing_clock", lambda: clock[0], raising=False)
+    monkeypatch.setattr(
+        textual_message, "_time", SimpleNamespace(get_time=lambda: clock[0])
+    )
     return clock
 
 
@@ -900,6 +909,57 @@ async def test_double_click_on_a_history_row_never_presses_run(monkeypatch, size
         assert screen.focused is run
         # The first click's MouseDown, the landing, the second click's
         # MouseDown on Run; the guard writes nothing more (Run is the target).
+        assert [w for w in writes if w] == [
+            row_id,
+            "library-rag-run-query",
+            "library-rag-run-query",
+        ], writes
+
+
+@pytest.mark.asyncio
+async def test_a_stalled_loop_still_absorbs_the_stray_click(monkeypatch):
+    """Final hardening (re-review N1). The click interval is timed from the
+    stray click's own release (``MouseUp.time``), not from when its press is
+    handled. Here the loop "stalls" past the interval between the two: the
+    clock jumps 0.8 s inside the panel's release handler, after the release
+    is recorded and before the press reaches the guard. The press is still
+    absorbed. 100x30, a Recent searches row's double-click."""
+    from tldw_chatbook.Widgets.Library.library_search_rag_panel import (
+        LibrarySearchRagPanel,
+    )
+
+    clock = _freeze_landing_clock(monkeypatch)
+    stall = [0.0]
+    record_release = LibrarySearchRagPanel.on_mouse_up
+
+    def release_then_stall(panel, event):
+        record_release(panel, event)
+        clock[0] += stall[0]
+
+    monkeypatch.setattr(LibrarySearchRagPanel, "on_mouse_up", release_then_stall)
+    host, _app, service, answers = _host("textual-dark")
+    async with host.run_test(size=(100, 30)) as pilot:
+        screen = _active_library_screen(host)
+        hit, row_id = await _aim_a_row_at_runs_landing(
+            host, screen, pilot, clock, (100, 30)
+        )
+        run = screen.query_one("#library-rag-run-query", Button)
+        counts = (len(service.calls), len(answers))
+        writes = _record_focus_writes(monkeypatch, screen)
+        _terminal_click(host, screen, hit)  # the first click: fills, lands on Run
+        await _wait_until(
+            pilot,
+            lambda: "library-rag-run-query" in writes,
+            f"the fill never landed on Run: {writes}",
+        )
+        await _settle(screen, pilot)
+        landed_at, _target = _rag_panel(screen).pointer_landing
+        stall[0] = host.CLICK_CHAIN_TIME_THRESHOLD + 0.3
+        await _second_click_on_run_is_absorbed(host, screen, pilot, hit)
+        # The press was handled past the interval; its release was inside it.
+        assert clock[0] - landed_at > host.CLICK_CHAIN_TIME_THRESHOLD
+        assert (len(service.calls), len(answers)) == counts  # zero retrieval, zero paid
+        assert screen.focused is run
         assert [w for w in writes if w] == [
             row_id,
             "library-rag-run-query",

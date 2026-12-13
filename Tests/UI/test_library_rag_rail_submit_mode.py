@@ -960,3 +960,61 @@ async def test_the_rail_ask_prompt_clears_on_an_edit_and_on_a_mode_change():
         await _settle(screen, pilot)
         assert not _prompt_shown(screen)
         assert counts() == (1, 1)
+
+
+async def test_the_rail_ask_prompt_follows_a_provider_change_while_it_shows(
+    monkeypatch,
+):
+    """Final hardening (re-review section 3). The "Press Enter again to ask
+    <model>" prompt names what the next Enter asks. A provider or model change
+    while it shows reaches the panel through the in-place snapshot refresh
+    (the one a revisit's snapshot takes), which keeps the prompt row: the
+    prompt now names the new model, and clears when no provider is ready.
+    Nothing is asked after the first answer. 80x24."""
+    from tldw_chatbook.Library.library_rag_answer_service import LibraryRagProviderGate
+    from tldw_chatbook.UI.Library_Modules import library_rag_search_controller
+    from tldw_chatbook.UI.Screens import library_screen
+
+    host, service, answers = _host()
+    async with host.run_test(size=(80, 24)) as pilot:
+        screen = await _open_search_in_rag(host, pilot)
+
+        def counts() -> tuple[int, int]:
+            return (len(service.calls), len(answers))
+
+        def provider_becomes(gate: LibraryRagProviderGate) -> None:
+            for module in (library_screen, library_rag_search_controller):
+                monkeypatch.setattr(module, "library_rag_answer_provider_gate", lambda: gate)
+            screen._sync_library_rag_scope_toggle_and_run_gate_widgets()
+
+        rail = screen.query_one("#library-search-input", Input)
+        rail.focus()
+        await pilot.pause()
+        rail.value = QUESTION
+        await _until(pilot, lambda: _quiet(screen) == PAID_LINE, "no paid line")
+        await pilot.press("enter")  # the line is painted: this one asks
+        await _until(pilot, lambda: len(answers) == 1, "the first rail Enter never asked")
+        await _settle(screen, pilot)
+        panel = screen.query_one("#library-search-rag-panel")
+        panel.scroll_end(animate=False, immediate=True)
+        await pilot.wait_for_scheduled_animations()
+        await pilot.pause()
+        await _rail_focused(screen, pilot)
+        await pilot.press("enter")  # the line is off screen: a prompt, no ask
+        await _until(pilot, lambda: _prompt_shown(screen), "no prompt")
+        assert counts() == (1, 1)
+
+        provider_becomes(LibraryRagProviderGate(provider="openai", model="gpt-5-mini"))
+        await pilot.pause()
+        prompt = _rail_prompt(screen)
+        assert prompt.display
+        assert str(prompt.render()) == "Press Enter again to ask gpt-5-mini"
+        assert "gpt-5-mini" in _quiet(screen)  # the line above Run agrees
+
+        provider_becomes(
+            LibraryRagProviderGate(provider=None, credential_recovery="Add an API key.")
+        )
+        await pilot.pause()
+        assert not _rail_prompt(screen).display
+        assert str(_rail_prompt(screen).render()) == ""
+        assert counts() == (1, 1)

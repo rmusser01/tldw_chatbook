@@ -1926,6 +1926,11 @@ class LibraryRagSearchController:
         the user may still be editing the query or have moved to another
         control while retrieval was in flight. Read focus here, after refresh,
         rather than restoring a stale submit-time target (TASK-32751).
+
+        In Search mode the Evidence heading and its count line are revealed
+        beside that focused control too (final re-review Minor A): the count
+        line was in view at 80x24 only by layout, and one more row above the
+        results put it below the fold. Focus still wins when both cannot fit.
         """
         try:
             panel = self.query_one("#library-search-rag-panel", LibrarySearchRagPanel)
@@ -1935,6 +1940,9 @@ class LibraryRagSearchController:
         focused = self.focused
         if focused is not None and panel in focused.ancestors:
             panel.scroll_to_widget(focused, animate=False)
+            if self._library_rag_mode == "search":
+                for count_line in panel.query("#library-rag-results-count-line"):
+                    panel.reveal_heading_and_first_line(heading, count_line)
             return
         panel.scroll_to_widget(heading, animate=False, top=True)
 
@@ -2246,6 +2254,15 @@ class LibraryRagSearchController:
             run_button.disabled = True
             return
         run_button.disabled = not run_action.enabled
+        if self._library_rag_rail_ask_prompt_shown:
+            # The rail's "Press Enter again to ask <model>" follows a provider
+            # or model change while it shows; with none ready it clears.
+            if not panel_state.query_state.ready_answer_provider:
+                self._hide_library_rag_rail_ask_prompt()
+            else:
+                prompt_text = library_rag_rail_ask_prompt_text(panel_state.query_state)
+                for prompt in owner.query(f"#{LIBRARY_RAG_RAIL_ASK_PROMPT_ID}"):
+                    prompt.update(prompt_text)
         try:
             notice = owner.query_one("#library-rag-retrieval-notice", Static)
         except (NoMatches, QueryError):
