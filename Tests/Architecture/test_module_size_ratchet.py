@@ -543,7 +543,12 @@ _BUDGETS: dict[str, int] = {
     # the measurement, 6,307 -> 6,301.
     # 2026-12-12, dev red at eea35844d4 (measured): +321 -> 6,622.
     # Grew on #4079 (a merge on the light tier, which skips this file).
-    "tldw_chatbook/Chat/console_interrupt_rounds.py": 6622,
+    # 2026-12-13, owner decision 2026-10-04 (expand limits, never contort
+    # code): TASK-46540 reads the served relay publisher through
+    # app_services.read_served_relay_publisher instead of a by-name getattr
+    # (the app-lookup census); its lazy import adds one line: 6,622 -> 6,623,
+    # exact measurement.
+    "tldw_chatbook/Chat/console_interrupt_rounds.py": 6623,
     # PR3295, 2026-10-31: explicit user size waiver; measured integrated owner.
     # 2026-10-31 PR3295 R1: user-waived cap; exact remembered-prompt-delta measurement.
     "tldw_chatbook/Chat/console_context_compaction.py": 4217,
