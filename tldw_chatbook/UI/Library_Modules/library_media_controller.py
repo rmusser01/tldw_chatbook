@@ -5187,7 +5187,14 @@ class LibraryMediaController:
                 message = "Couldn't open your file manager."
         notify = getattr(self.app_instance, "notify", None)
         if message and callable(notify):
-            self.app.call_from_thread(notify, message, severity=severity)
+            # Final re-review NI-2: this runs on the reveal's own daemon
+            # thread, and an app that stopped meanwhile raises here -- into
+            # ``threading.excepthook``, a traceback over the terminal. The type
+            # name only, as ``meetings_screen``'s dismiss thread does.
+            try:
+                self.app.call_from_thread(notify, message, severity=severity)
+            except Exception as exc:  # noqa: BLE001 - nothing to tell after quit
+                logger.debug("Library original reveal notice: {}", type(exc).__name__)
 
     def _capture_library_media_focus_identity(self) -> str | None:
         """Record what holds focus just before a media-path recompose.
@@ -10175,6 +10182,14 @@ class LibraryMediaController:
         the user has not touched follows the new saved values, in the draft
         and in the mounted field; a typed field keeps the typed text.
 
+        A field is untouched only while its draft AND its mounted widget both
+        still hold the old saved value (final re-review N-1: a keystroke whose
+        ``Changed`` has not reached the draft yet is never overwritten). A
+        failed re-read carries nothing -- its baseline is empty, and carrying
+        it blanked the form for a Save to write (final re-review NI-1); a
+        wholly untouched form is closed instead, since Retry would repaint it
+        stale and dirty, and a form holding typed text is left as it is.
+
         Args:
             media_id: The Reader's item a bulk write just changed.
         """
@@ -10183,32 +10198,56 @@ class LibraryMediaController:
         state = self._media_state
         if state.reader_session.loaded_id != media_id:
             return
+        reread = isinstance(state.detail, Mapping)
         edit_after, analysis_after = self._library_media_editor_baseline()
-        carried = False
+        changed = False
         draft = state.edit_draft
         if state.editing and draft is not None:
-            rebased = {
-                field: edit_after.get(field, "") if value == edit_before.get(field) else value
-                for field, value in draft.items()
+            fields = {
+                field: list(self.query(f"#library-media-edit-{field}").results(Input))
+                for field in draft
             }
-            if rebased != draft:
-                state.edit_draft = rebased
-                carried = True
-                for field, value in rebased.items():
-                    if value != draft.get(field):
-                        for widget in self.query(f"#library-media-edit-{field}").results(Input):
-                            widget.value = value
+            untouched = {
+                field
+                for field, value in draft.items()
+                if value == edit_before.get(field)
+                and all(widget.value == value for widget in fields[field])
+            }
+            if not reread:
+                if untouched == set(draft):
+                    state.editing = False
+                    state.edit_draft = None
+                    changed = True
+            else:
+                rebased = {
+                    field: edit_after.get(field, "") if field in untouched else value
+                    for field, value in draft.items()
+                }
+                if rebased != draft:
+                    state.edit_draft = rebased
+                    changed = True
+                    for field, value in rebased.items():
+                        if value != draft.get(field):
+                            for widget in fields[field]:
+                                widget.value = value
+        areas = list(self.query("#library-media-analysis-edit-text").results(TextArea))
         if (
             state.editing_analysis
             and state.analysis_draft == analysis_before
-            and analysis_after != analysis_before
+            and all(area.text == analysis_before for area in areas)
         ):
-            state.analysis_draft = analysis_after
-            carried = True
-            for area in self.query("#library-media-analysis-edit-text").results(TextArea):
-                area.text = analysis_after
-        if carried:
-            # Relabels "Discard changes" back to "Cancel" and the footer chip.
+            if not reread:
+                state.editing_analysis = False
+                state.analysis_draft = None
+                changed = True
+            elif analysis_after != analysis_before:
+                state.analysis_draft = analysis_after
+                changed = True
+                for area in areas:
+                    area.text = analysis_after
+        if changed:
+            # Relabels "Discard changes" back to "Cancel" and the footer chip,
+            # or closes a form the failed re-read dropped.
             self._sync_library_media_viewer_or_recompose()
 
     @on(Button.Pressed, "#library-media-analyze-skip")

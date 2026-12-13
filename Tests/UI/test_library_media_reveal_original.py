@@ -1196,3 +1196,61 @@ def test_the_reveal_press_runs_on_its_own_daemon_thread(monkeypatch, tmp_path, s
     else:
         assert ran_on == []
         assert toasts == [("Couldn't open your file manager.", {"severity": "warning"})]
+
+
+async def test_a_reveal_that_finishes_after_the_app_stopped_raises_nothing(
+    monkeypatch, tmp_path
+):
+    """Final re-review NI-2: the reveal runs on its own daemon thread, and an
+    app that stops before it finishes (``App.run``'s teardown drops its loop)
+    makes the marshal back raise. That must not reach ``threading.excepthook``
+    -- a traceback over the terminal; the meetings dismiss thread's rule.
+
+    RED on 0a7ebb1bcb: the hook received ``RuntimeError: App is not running``.
+    """
+    import asyncio
+
+    from textual.app import App
+
+    from tldw_chatbook.Library.library_media_viewer_state import (
+        MEDIA_ORIGINAL_REVEAL_LABEL_KEY,
+        MEDIA_ORIGINAL_REVEAL_PATH_KEY,
+    )
+    from tldw_chatbook.UI.Library_Modules import library_media_controller as module
+    from tldw_chatbook.Utils import file_manager_reveal
+
+    app = App()
+    async with app.run_test():
+        pass
+    # ``App.run``'s own teardown, which ``run_test`` leaves undone.
+    app._loop = None
+    app._thread_id = 0
+    release = threading.Event()
+    hooked: list[str] = []
+    monkeypatch.setattr(
+        threading,
+        "excepthook",
+        lambda args: hooked.append(f"{args.exc_type.__name__}: {args.exc_value}"),
+    )
+
+    def checked(_candidates):
+        release.wait(10)  # the press's re-check, still running when the app stops
+        return ""  # -> "The original file is no longer there."
+
+    monkeypatch.setattr(file_manager_reveal, "existing_regular_file", checked)
+    original = tmp_path / "paper.pdf"
+    detail = {
+        "url": f"file://{original}",
+        MEDIA_ORIGINAL_REVEAL_PATH_KEY: str(original),
+        MEDIA_ORIGINAL_REVEAL_LABEL_KEY: "Show in folder",
+    }
+    fake, _toasts, _workers = _stand_in(detail)
+    fake.app = app
+    module.LibraryMediaController.handle_library_media_open_original(
+        fake, SimpleNamespace(stop=lambda: None)
+    )
+    [reveal] = [t for t in threading.enumerate() if t.name == "library-original-reveal"]
+    release.set()
+    await asyncio.to_thread(reveal.join, 10)
+    assert not reveal.is_alive()
+    assert hooked == []

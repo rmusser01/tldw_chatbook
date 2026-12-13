@@ -722,7 +722,12 @@ _BUDGETS: dict[str, int] = {
     # moved (M-4), the reveal runs on its own daemon thread (M-1), and the
     # analysis Save reprojects its row after returning the form's focus
     # (+81/-10): 12324 -> 12395 (measured).
-    "tldw_chatbook/UI/Library_Modules/library_media_controller.py": 12395,
+    # 2026-12-13, same task, final re-review fix round 2 (same owner
+    # decision): a failed re-read carries nothing and closes a wholly
+    # untouched form (NI-1), a field is untouched only while its mounted
+    # widget is too (N-1), and the reveal thread's notice is guarded (NI-2)
+    # (+57/-18): 12395 -> 12434 (measured).
+    "tldw_chatbook/UI/Library_Modules/library_media_controller.py": 12434,
     # 2026-09-08, wave-8 task 2 (notes controller PR, notes series 2/N):
     # born governed. 185 moved methods carrying 3,934 source lines of body,
     # plus the module docstring, imports, the constructor's 93 keyword-only
