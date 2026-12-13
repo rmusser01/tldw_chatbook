@@ -142,7 +142,10 @@ compacted: run `/compact` (or **Compact now** in Chat settings ▸ Context and
 memory) before your next message, and that message is sent with the summary
 and captured. To keep sending without a trace instead, turn Capture off for
 the chat. A chat you compact, with **Compact and send** at the hold or with
-Automatic compaction, stays under the window and is captured as usual. A
+Automatic compaction, stays under the window and is captured as usual. Not
+yet when the summary has images, or the request starts with more than one
+system row or a saved system message: such a chat can still stop here after
+compacting (TASK-46521). A
 model with no listed context window is budgeted at an estimate: 32,000 tokens
 for most providers, 30,720 for an unlisted Google model and 200,000 for an
 unlisted Anthropic model. With long messages (about 2,400 tokens each), a chat

@@ -43,7 +43,7 @@ Found by TASK-45920 (2026-12-11), not yet verified. Since 0077b872f1 (2026-09-16
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-**Verdict: reachable.** A long chat with Capture on (the default), on the plain provider path, stops at "Trace capture blocked" once it outgrows the model's context window. It needs compaction Off (Chat settings ▸ Context and memory), or the default Ask policy answered **Send without compacting** at the hold. On dev the plain path's captured request also ignored the compaction memory (TASK-46519), so a compacted chat reached the card too. In this branch it carries the memory: Automatic and Ask's Compact and send were measured keeping the chat under the window (`Tests/Chat/test_console_trace_plain_path_memory.py`). So only Off and Send without compacting still reach the card. The plain path is every character chat (`force_plain`, `assistant_kind == "character"`, even with the agent runtime on), a one-time `/prefill` send, and any chat with `[console] agent_runtime = false`. Per the review, a chat with a pinned prefill stops earlier, at its second message on `surface_prefix_mismatch` (TASK-42583), so it never reaches this card. With ~2,400-token messages and a 32,000-token window, the 13th message stops (its request dropped the 2 oldest messages). Every later message stops at the same card until the chat is compacted or Capture is turned off for it.
+**Verdict: reachable.** A long chat with Capture on (the default), on the plain provider path, stops at "Trace capture blocked" once it outgrows the model's context window. It needs compaction Off (Chat settings ▸ Context and memory), or the default Ask policy answered **Send without compacting** at the hold. On dev the plain path's captured request also ignored the compaction memory (TASK-46519), so a compacted chat reached the card too. In this branch it carries the memory: Automatic and Ask's Compact and send were measured keeping the chat under the window (`Tests/Chat/test_console_trace_plain_path_memory.py`). So only Off and Send without compacting still reach the card. The plain path is every character chat (`force_plain`, `assistant_kind == "character"`, even with the agent runtime on), a one-time `/prefill` send, and any chat with `[console] agent_runtime = false`. Per the review, a chat with a pinned prefill stops earlier, at its second message on `surface_prefix_mismatch` (TASK-42583), so it never reaches this card. With ~2,400-token messages and a 32,000-token window, the 13th message stops (its request dropped the 2 oldest messages). Every later message stops at the same card until the chat is compacted or Capture is turned off for it. Known gaps (TASK-46521): compaction does not yet reach a captured plain-path request whose memory has images (a visual memory), or that starts with several system rows or a saved-revision system row. Such a chat can still reach the card after compacting.
 
 **The path, end to end (dev 4473443786).**
 - Capture: `[console] exchange_capture = true` (default_config.toml), so saved chats capture by default.
@@ -89,7 +89,9 @@ Found by TASK-45920 (2026-12-11), not yet verified. Since 0077b872f1 (2026-09-16
 - Not run: the whole of `Tests/UI` (1,813 files). The covering set above is every UI file that names the card, its controls, its copy or the recovery module.
 - Not done: `/verify` live. It launches the app on the real `~/.config/tldw_cli` profile, and reaching this card means sending chat messages; both are outside this task's rules. The mounted-card test pins the rendered copy instead.
 
-**Review round 1 (2026-12-13; commits fcf0952672 and 13068f99cc).** An independent review of 83cb4ad7c1 found two Important issues, three Minor ones and some nits. All are fixed in this branch.
+**Labelling (owner-visible, unchanged).** The trace shows a captured plain-path chat's memory as part of the leading system row, a `RENDERED_SYSTEM` value, not as a `CONVERSATION_MEMORY` row. The agent path already does this for every captured compacted request. A separate memory row is what the planner refuses on a `distinct_roles` wire (TASK-46519). Showing the memory under its own label would need a planner or reader change; that is the owner's call.
+
+**Review round 1 (2026-12-13; commits fcf0952672 and 13068f99cc). An independent review of 83cb4ad7c1 found two Important issues, three Minor ones and some nits. All are fixed in this branch.
 - **Important 1 → TASK-46519**: a compacted captured plain-path chat now carries its memory, including a range memory.
 - **Important 2 → TASK-46520**: Send without capture after "Send without compacting" now sends.
 - **Minor 3**: run line reworded, above.
@@ -100,7 +102,7 @@ Found by TASK-45920 (2026-12-11), not yet verified. Since 0077b872f1 (2026-09-16
 Tests this round:
 - `test_console_trace_history_trim.py` journeys:
   - plain path, Off: Retry stops; Send without capture sends; the next message stops; `/compact`, then the next message is captured.
-  - character, Off: the same, then Capture off for the chat, and the next message is sent with no call.
+  - character, Off: Retry stops; Send without capture sends; the next message stops; then Capture off for the chat (through `controller.replace_conversation_trace_privacy`), and the next message is sent with no call. Only this case turns Capture off; the plain-path case uses `/compact`.
   - character, Ask: Send without capture sends; the next message is held at compaction; Compact and send is captured.
 - `test_only_a_front_drop_refusal_of_a_trimmed_request_names_the_trim` (5 cases): front drop, deeper change, `sequence_gap`, no kind, another refusal.
 - The card test's expected Impact is updated.
@@ -124,5 +126,22 @@ Verification this round:
 - `ruff check --select F` passes on all 12 Python files changed on the branch, and `ruff_gate` exits 0. `scripts/preflight.sh`: all derived-artifact checks pass (a clean run).
 - Size: the controller is at 29,247 and the trace service at 7,191, both exactly at budget. The gateway row is set to its exact count, 8,473.
 
-Files: `tldw_chatbook/Chat/console_trace_errors.py`, `tldw_chatbook/Chat/console_provider_gateway.py`, `tldw_chatbook/Chat/console_trace_call_recovery.py`, `tldw_chatbook/Chat/console_chat_controller.py`, `tldw_chatbook/UI/Console_Modules/provider_continuation_recovery.py`, `Tests/Chat/test_console_trace_history_trim.py` (new), `Tests/UI/test_trace_call_card_provider_contact.py`, `Tests/Architecture/test_module_size_ratchet.py`, `Docs/User_Guide/console/semantic-trace-capture.md`, `backlog/docs/lessons-testing-evidence.md`.
+
+**Review round 2 (2026-12-13; commit 89a660f085).** The review found nothing Important; its minors and nits are fixed.
+- **Minor 1:** the memory's units were picked by content: the oldest units equal to the kept rows were kept, then the removed run was searched for. In a chat that repeats an exchange word for word, the review measured message 12 removing units 1–10 instead of the replaced ones; the planner refused it, and every later message stopped at the generic card. The cut now runs right after the memory preflight, where rows still carry their saved message ids. It removes exactly the units whose messages the preflight left out, and checks that the remaining frozen rows equal the kept rows. Only the plain path's dispatch gets the result; the agent path is untouched. The controller stays at 29,247 lines.
+  - Test: `test_repeated_identical_exchanges_lose_the_copies_the_memory_replaced` (Automatic, the same ~2,400-token text and the fixture's fixed reply on all 24 messages).
+  - Red on 1fa178646b (the content selection, which is also its negative control): message 12 stops at "Trace capture could not start", `unsupported_surface_change`. It passes after the change.
+- **Minor 2:** the image-memory and several-or-saved-system-row shapes are named as known gaps (TASK-46521) here, in TASK-46519 and in the User Guide.
+- **Nits:**
+  - `trimmed_history` checks the error type before reading the request.
+  - The hosted case asserts that the rebuilt system message equals the wire's.
+  - The Files line lists every changed file; the round-1 Tests wording is fixed.
+  - The `RENDERED_SYSTEM` labelling is recorded above.
+  - TASK-46520 records the restart limit and that the ephemeral pause site is unreachable with capture on.
+- **Verification (commit 89a660f085).** No run counted here had "Operation not permitted".
+  - The trim file, the memory file and the size ratchet: 228 passed.
+  - `ruff check --select F` passes on all 12 changed Python files, and `ruff_gate` exits 0. Preflight passes on the committed tree.
+  - The controller is at 29,247 and the trace service at 7,191, both exactly at budget.
+
+Files: `tldw_chatbook/Chat/console_trace_errors.py`, `tldw_chatbook/Chat/console_provider_gateway.py`, `tldw_chatbook/Chat/console_trace_call_recovery.py`, `tldw_chatbook/Chat/console_chat_controller.py`, `tldw_chatbook/Chat/console_trace_row_sources.py`, `tldw_chatbook/Chat/console_trace_runtime.py`, `tldw_chatbook/Chat/console_trace_service.py`, `tldw_chatbook/UI/Console_Modules/provider_continuation_recovery.py`, `Tests/Chat/test_console_trace_history_trim.py` (new), `Tests/Chat/test_console_trace_plain_path_memory.py` (new), `Tests/UI/test_trace_call_card_provider_contact.py`, `Tests/Architecture/test_module_size_ratchet.py`, `Docs/User_Guide/console/semantic-trace-capture.md`, `backlog/docs/lessons-testing-evidence.md`.
 <!-- SECTION:NOTES:END -->
