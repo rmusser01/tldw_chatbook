@@ -2625,6 +2625,13 @@ def _analyze_fake(
 
     fake._generate_library_media_analysis = _generate
     fake._generated = generated
+
+    async def _resolve_all(ids):
+        return tuple(ids), ()
+
+    # TASK-34000.32 (ADR-067 amendment point 4): the gesture's run resolves
+    # the basket first; here every selected item is still in the Library.
+    fake._resolve_library_media_basket = _resolve_all
     fake._worker_calls = []
     fake.run_worker = lambda coro, **k: fake._worker_calls.append((coro, k))
     return fake

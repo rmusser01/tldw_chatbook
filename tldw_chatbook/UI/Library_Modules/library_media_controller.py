@@ -6961,7 +6961,7 @@ class LibraryMediaController:
         ids (``search_media(id_allowlist=…)``, trash excluded), off the event
         loop. An id with no backing id, or one the read does not return, is
         unresolved. Every bulk action that acts on the basket asks this
-        first (Review, Export, Delete's arm and its confirm).
+        first (Review, Export, Analyze's run, Delete's arm and its confirm).
 
         Args:
             canonical_ids: The basket, in selection order.
@@ -9715,6 +9715,8 @@ class LibraryMediaController:
 
         The whole basket, in selection order (ADR-067 amendment 2026-12-11)
         -- not the rendered rows, which hold only this page's part of it.
+        The run resolves the basket before its first item (amendment point
+        4), so an item trashed elsewhere is named, not counted as failed.
 
         Args:
             event: The Select-mode "Analyze" bulk-action button press.
@@ -9723,7 +9725,9 @@ class LibraryMediaController:
         if self._media_state.bulk_delete_in_flight:
             return
         self._start_library_media_analyze(
-            self._media_state.row_selection.ordered_ids, overwrite=False
+            self._media_state.row_selection.ordered_ids,
+            overwrite=False,
+            resolve_basket=True,
         )
 
     @on(Button.Pressed, "#library-media-analyze-skip")
@@ -9801,6 +9805,7 @@ class LibraryMediaController:
         *,
         overwrite: bool,
         on_item_done: Callable[[str, bool, str], None] | None = None,
+        resolve_basket: bool = False,
     ) -> None:
         """Refuse, or claim the run and hand it to the one worker group.
 
@@ -9828,6 +9833,10 @@ class LibraryMediaController:
                 presence also selects which surface ``on_unmount``'s
                 interrupted-run notice points back at (``self.
                 _library_media_analyze_origin``, fix round 1 I-3).
+            resolve_basket: Whether the run first resolves ``media_ids``
+                against the Library (TASK-34000.32, ADR-067 amendment point
+                4). Only the Select-mode gesture asks: its ids are a basket
+                that may hold items trashed or deleted elsewhere.
         """
         if self._media_state.analyze_running:
             notify = getattr(self.app_instance, "notify", None)
@@ -9872,6 +9881,7 @@ class LibraryMediaController:
                 resolution=resolution,
                 overwrite=overwrite,
                 on_item_done=on_item_done,
+                resolve_basket=resolve_basket,
             ),
             group=_ANALYZE_SELECTED_WORKER_GROUP,
             exclusive=True,
@@ -9885,6 +9895,7 @@ class LibraryMediaController:
         resolution: Any,
         overwrite: bool,
         on_item_done: Callable[[str, bool, str], None] | None = None,
+        resolve_basket: bool = False,
     ) -> None:
         """Analyze each id in turn, updating the receipt after every item.
 
@@ -9904,8 +9915,33 @@ class LibraryMediaController:
             overwrite: Whether analyzed items are included.
             on_item_done: See ``_start_library_media_analyze``. Its mere
                 presence also selects the C-1 auto-skip behavior above.
+            resolve_basket: See ``_start_library_media_analyze``. What is
+                gone is named and dropped with the shared sentence and never
+                enters the receipt, whose "Retry failed" could not fix it; a
+                read that fails analyzes nothing.
         """
         try:
+            if resolve_basket:
+                try:
+                    media_ids, unresolved = await self._resolve_library_media_basket(
+                        media_ids
+                    )
+                except Exception:
+                    logger.opt(exception=True).warning(
+                        "Resolving the Media selection for Analyze failed."
+                    )
+                    notify = getattr(self.app_instance, "notify", None)
+                    if callable(notify):
+                        notify(
+                            "Couldn't check the selected items; nothing was analyzed.",
+                            severity="warning",
+                        )
+                    return
+                self._drop_unresolved_library_media_selection(
+                    unresolved, action="Analyze"
+                )
+                if not media_ids:
+                    return
             if not overwrite:
                 unanalyzed = await self._library_media_unanalyzed_ids(media_ids)
                 if len(unanalyzed) != len(media_ids):

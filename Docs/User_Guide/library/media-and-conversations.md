@@ -404,11 +404,12 @@ An item a bulk Delete could not delete leaves it too: the warning counts it
 ("Could not delete 1 of 3 selected media items; it left the selection."),
 and select mode stays on. If the media service is unavailable, nothing is
 deleted and the selection stays as it was. An item trashed or deleted
-somewhere else leaves the selection as well: Review, Export and Delete
-check the selection before they act, say how many items they skipped
+somewhere else leaves the selection as well: Review, Analyze, Export and
+Delete check the selection before they act, say how many items they skipped
 ("Delete skipped 1 selected item that is no longer in the Library; it left
-the selection."), and act on the rest: Delete's question counts only items
-still in the Library, and its receipt and Undo cover only what it trashed.
+the selection."), and act on the rest: Analyze's receipt never counts it
+as failed, Delete's question counts only items still in the Library, and
+Delete's receipt and Undo cover only what it trashed.
 If that check cannot read the Library, nothing leaves the selection and the
 action does not run. A failed request keeps the last applied page
 visible instead of silently replacing it with a partial or broad Library
@@ -713,8 +714,9 @@ an archived conversation, with confirmation where required.
    (Conversations). In Media the selection can span pages: turn the page,
    sort, filter or change the type and keep checking. Export, Review,
    Analyze and Delete act on every selected item, in the order you selected
-   them. If a selected item was trashed or deleted elsewhere, Review, Export
-   and Delete say how many they skipped, and those items leave the selection.
+   them. If a selected item was trashed or deleted elsewhere, Review,
+   Analyze, Export and Delete say how many they skipped, and those items
+   leave the selection.
 2. The "Export bundle (.zip)" form opens — name, destination, and options
    are covered in [import & export](import-and-export.md).
 

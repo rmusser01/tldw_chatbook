@@ -684,7 +684,12 @@ _BUDGETS: dict[str, int] = {
     # it arms and again under the confirm's interlock, so an item trashed
     # elsewhere is never counted, restored by Undo, or taken off the rail
     # twice (+214/-25, most of it docstrings): 11672 -> 11861 (measured).
-    "tldw_chatbook/UI/Library_Modules/library_media_controller.py": 11861,
+    # 2026-12-12, same task and owner decision (coordinator ruling: point 4
+    # covers every bulk action): the Select-mode Analyze run resolves the
+    # basket before its first item, so an item trashed elsewhere is named,
+    # not counted as a failure "Retry failed" can never fix (+38/-2):
+    # 11861 -> 11897 (measured).
+    "tldw_chatbook/UI/Library_Modules/library_media_controller.py": 11897,
     # 2026-09-08, wave-8 task 2 (notes controller PR, notes series 2/N):
     # born governed. 185 moved methods carrying 3,934 source lines of body,
     # plus the module docstring, imports, the constructor's 93 keyword-only

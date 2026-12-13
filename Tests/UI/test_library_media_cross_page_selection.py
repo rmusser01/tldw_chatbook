@@ -238,7 +238,14 @@ def test_analyze_and_export_take_the_whole_basket_in_selection_order():
     )
     press = SimpleNamespace(stop=lambda: None)
     LibraryMediaController.handle_library_media_analyze_selected(fake, press)
-    assert started == [(("local:media:9", "local:media:2", "local:media:30"), {"overwrite": False})]
+    # TASK-34000.32 (amendment point 4): the bulk gesture's run resolves the
+    # basket before its first item; Skip/Overwrite/Retry and Import runs do not.
+    assert started == [
+        (
+            ("local:media:9", "local:media:2", "local:media:30"),
+            {"overwrite": False, "resolve_basket": True},
+        )
+    ]
     asyncio.run(LibraryMediaController.handle_library_media_export_selected(fake, press))
     assert exported[0].ids == ("local:media:9", "local:media:2", "local:media:30")
     assert dropped == [((), {"action": "Export"})]
@@ -656,3 +663,57 @@ def test_a_delete_press_retired_while_its_read_runs_arms_nothing():
         asyncio.run(LibraryMediaController._arm_library_media_bulk_delete(fake, selection.ordered_ids))
         assert state.confirming_bulk_delete is False
     assert dropped == []
+
+
+async def test_analyze_reports_and_drops_an_item_trashed_elsewhere(tmp_path, monkeypatch):
+    """Amendment point 4 (coordinator, 2026-12-12): Analyze names an item
+    trashed elsewhere and runs over the rest, instead of counting it as a
+    failure whose "Retry failed" could never succeed. Only the provider call
+    is replaced; every Library read is the real one.
+
+    RED on d44ee30a68: the receipt counted the trashed item as "1 failed".
+    """
+    from tldw_chatbook.UI.Library_Modules import library_media_controller
+
+    host, screen, db, notified = _real_host(tmp_path, items=3)
+    monkeypatch.setattr(
+        library_media_controller, "analysis_unavailable_reason", lambda *_a, **_k: ""
+    )
+    generated: list[str] = []
+
+    async def generate(media_id, *, content, resolution, viewer_owned=True):
+        generated.append(media_id)
+        return True
+
+    try:
+        async with host.run_test(size=SIZE) as pilot:
+            await _browse_real(screen, pilot)
+            screen._media_controller._generate_library_media_analysis = generate
+            gone, *kept = await _select_real_rows(screen, pilot, 3)
+            db.mark_as_trash(_backing(gone))  # trashed elsewhere: the screen was not told
+            analyze = screen.query_one("#library-media-analyze-selected", Button)
+            assert analyze.disabled is False
+
+            analyze.press()
+            await _wait_for_condition(
+                pilot,
+                lambda: screen._media_state.analyze_total > 0
+                and not screen._media_state.analyze_running,
+                message=lambda: f"the run never finished: {notified!r}",
+            )
+            state = screen._media_state
+            assert state.analyze_failed_ids == ()
+            assert (state.analyze_total, state.analyze_done) == (2, 2)
+            assert generated == list(kept)
+            assert notified == [
+                (
+                    "Analyze skipped 1 selected item that is no longer in the Library; "
+                    "it left the selection.",
+                    {"severity": "warning"},
+                )
+            ]
+            copy = await _wait_for_selector(screen, pilot, "#library-media-analyze-receipt-copy")
+            painted = " ".join(_painted(host, copy.region).split())
+            assert "analyzed · 2 of 2" in painted and "failed" not in painted, painted
+    finally:
+        db.close_connection()
