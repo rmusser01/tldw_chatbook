@@ -1393,3 +1393,488 @@ async def test_a_goal_iteration_whose_plan_offers_find_and_load_runs_them(
     )
     assert "builtin:calculator" in found, found
     assert "calculator" in offered(requests[2])
+
+
+# ----------------------------------------------------------------------------
+# TASK-34100.5.3.1 (ADR-104, 2026-12-11 amendment): full mode's light rung.
+#
+# With Full agent tools on, a send that fits neither the full surface nor
+# compact discovery carries plain chat's light set when that fits. The rung is
+# runtime-free: its request names only the tools it carries (the light prompt,
+# no agent operating prompt, a workspace note built for its own tools), and no
+# sub-agent, skill install or chat fork it does not disclose can run -- with
+# the Console's review hook (every Console send has one) and without it
+# (workflow runs have none: TASK-34100.5.3.3.1).
+#
+# The sends use a verified 8,192-token llama.cpp window (fenced tools) and
+# compose the local tools with ask_user off, so the light set is the real
+# calculator and date/time, not the harness's one-word ask_user. The message
+# length is the planner's own boundary, found through the meter on a separate
+# bridge: the shortest message at which compact discovery stops fitting.
+# ----------------------------------------------------------------------------
+
+#: The scratch-file built-ins. Switched on, the full surface's workspace note
+#: names them ("Relative paths in list_directory, read_file, write_file ..."),
+#: which the rung, carrying none of them, must not.
+_SCRATCH_GATES = ("read_file_enabled", "list_directory_enabled", "write_file_enabled")
+_SCRATCH_TOOLS = ("read_file", "list_directory", "write_file")
+_RUNG = {"calculator", "get_current_datetime"}
+
+
+def _llama_8k():
+    from tldw_chatbook.Utils.token_counter import ContextWindowResolution
+
+    return _test_resolution(
+        provider="llama_cpp",
+        execution_key="llama_cpp",
+        model="qwen2.5-0.5b-instruct-q4_k_m.gguf",
+        max_tokens=4096,
+        context_window=ContextWindowResolution(8_192, "server metadata", True),
+    )
+
+
+def _message(words: int) -> list[dict]:
+    return [{"role": "user", "content": " ".join(["word"] * words)}]
+
+
+def _rung_length(tmp_path) -> tuple[int, str]:
+    """The rung's message length, and the system row one word shorter (compact
+    discovery's), measured on a bridge of its own."""
+    from Tests.Chat.test_console_light_surface_context_meter import (
+        _capacity_request,
+        _no_ask_user,
+        _past_compact,
+    )
+
+    probe_dir = tmp_path / "probe"
+    probe_dir.mkdir()
+    bridge, _gateway, session, assistant_id = _production_bridge(probe_dir, [["hi"]])
+    _send(bridge, session, assistant_id, _llama_8k(), **_no_ask_user())
+
+    def system_row(words: int) -> str:
+        rows, _tools = _capacity_request(bridge, _llama_8k(), session.id, _message(words))
+        return str(rows[0]["content"])
+
+    def fenced(words: int) -> list[dict]:
+        names = re.findall(r'^  "name": "([^"]+)"', system_row(words), re.MULTILINE)
+        return [{"function": {"name": name}} for name in names]
+
+    words = _past_compact(fenced)
+    return words, system_row(words - 1)
+
+
+def _rung_send(tmp_path, script, **over):
+    """A Full-agent-tools send at the rung's length on a fresh bridge, whose
+    model answers ``script`` first."""
+    from Tests.Chat.test_console_light_surface_context_meter import _no_ask_user
+
+    assert save_setting_to_cli_config("tools", "full_agent_tools_enabled", True)
+    for key in _SCRATCH_GATES:
+        assert save_setting_to_cli_config("tools", key, True)
+    words, compact_system = _rung_length(tmp_path)
+    send_dir = tmp_path / "send"
+    send_dir.mkdir()
+    bridge, gateway, session, assistant_id = _production_bridge(
+        send_dir, [script, ["done"]]
+    )
+    outcome = _send(
+        bridge,
+        session,
+        assistant_id,
+        _llama_8k(),
+        agent_messages=_message(words),
+        **{**_no_ask_user(), **over},
+    )
+    return bridge, gateway, outcome, compact_system
+
+
+def test_a_rung_request_names_only_the_tools_it_carries(tmp_path):
+    """AC#1/AC#2: the rung's request carries the light set and the light
+    prompt, and its system row names no tool it does not carry: no runtime
+    tool, no agent-only tool, and no scratch-file tool from the full
+    surface's workspace note (which the compact request one word shorter
+    does name)."""
+    from tldw_chatbook.Agents.agent_models import RUNTIME_TOOL_NAMES
+
+    bridge, gateway, outcome, compact_system = _rung_send(tmp_path, ["hi"])
+
+    assert outcome.status == "done"
+    assert set(_fenced_names(gateway, 0)) == _RUNG, _fenced_names(gateway, 0)
+    system = str(gateway.messages_seen[0][0]["content"])
+    assert system.startswith(
+        "You are a helpful assistant.\n\nAnswer directly; call a tool only "
+        "when the request needs one."
+    ), system[:200]
+    # Control: the full surface's note names the scratch-file tools.
+    assert "find_tools" in compact_system
+    assert all(name in compact_system for name in _SCRATCH_TOOLS), compact_system[-600:]
+    for name in sorted(set(RUNTIME_TOOL_NAMES) | AGENT_ONLY | set(_SCRATCH_TOOLS)):
+        assert name not in system, (name, system[-800:])
+    assert "delegate" not in system.lower()
+    # A runtime-free run: no fleet coordinator, no sub-agent.
+    assert "conv-light" not in bridge._fleet_coordinators
+    assert bridge._db.list_runs("conv-light", agent_kind="subagent") == []
+
+
+@pytest.mark.parametrize("hooked", [True, False], ids=["review-hook", "no-hook"])
+@pytest.mark.parametrize(
+    ("tool", "args"),
+    [
+        ("spawn_subagent", {"task": "say hi"}),
+        ("install_skill", {"url": "https://example.com/skills/hello.zip"}),
+        ("fork_chat", {"title": "a fork"}),
+    ],
+    ids=["spawn-subagent", "install-skill", "fork-chat"],
+)
+def test_a_rung_send_runs_no_runtime_tool_it_did_not_disclose(
+    tmp_path, tool, args, hooked
+):
+    """AC#2: a model naming a sub-agent, skill install or chat fork on a rung
+    send runs nothing -- no child run, no install or fork prompt, no fork.
+    With the review hook the call is refused before review; without it the
+    run has no closure for it, no sub-agent budget, and an allow-list of the
+    rung's own tools."""
+    # Each prompt records and declines, so a call that did get this far would
+    # show here without installing (no fetch) or forking anything.
+    asked: list[tuple[str, object]] = []
+    over = dict(
+        request_skill_install_confirm=lambda url: asked.append(("install", url)) or False,
+        request_chat_create_confirm=lambda payload: (
+            asked.append(("chat", payload)) or {"approved": False}
+        ),
+        execute_agent_chat_create=lambda payload: asked.append(("fork", payload)) or {},
+    )
+    if hooked:
+        over["review_tool_calls"] = _review_nothing
+
+    bridge, gateway, outcome, _compact = _rung_send(tmp_path, [_fence(tool, args)], **over)
+
+    assert set(_fenced_names(gateway, 0)) == _RUNG  # the rung, without the tool
+    assert tool not in str(gateway.messages_seen[0][0]["content"])
+    assert asked == []
+    assert outcome.subagents_spawned == 0
+    assert [step for step in outcome.steps if step.kind == "spawn"] == []
+    assert bridge._db.list_runs("conv-light", agent_kind="subagent") == []
+    assert "conv-light" not in bridge._fleet_coordinators
+    trace = _tool_trace(outcome, tool)
+    assert trace and trace[-1][0] == "tool_result", trace
+    assert f"Tool not permitted: {tool}" in str(trace[-1][2]), trace
+    assert outcome.status == "done"
+
+
+def test_the_rung_request_preview_never_gains_the_progress_reader(
+    tmp_path, monkeypatch
+):
+    """AC#3: the project-instruction request preview builds the request the
+    send would make. On a rung plan, which is frozen like a compact plan and
+    opens no fleet, it never appends ``read_agent_messages`` or its
+    instructions, even for a session whose earlier full send opened a
+    progress inbox."""
+    from Tests.Agents.conftest import pin_agent_settings
+    from Tests.Chat.test_console_agent_project_instructions import _candidate
+    from Tests.Chat.test_console_light_surface_context_meter import _no_ask_user
+
+    pin_agent_settings(monkeypatch, run_log_enabled=False)  # a preview needs it off
+    assert save_setting_to_cli_config("tools", "full_agent_tools_enabled", True)
+    for key in _SCRATCH_GATES:
+        assert save_setting_to_cli_config("tools", key, True)
+    words, _compact = _rung_length(tmp_path)
+    bridge, _gateway, session, assistant_id = _production_bridge(tmp_path, [["hi"]])
+    # A full send first, so the session has agent work's progress inbox.
+    _send(bridge, session, assistant_id, _llama_8k(), **_no_ask_user())
+
+    preview = bridge.build_project_instruction_preview_request(
+        candidate=_candidate(tmp_path),
+        session_id=session.id,
+        resolution=_llama_8k(),
+        fallback_model="test-model",
+        session_system_prompt="",
+        agent_messages=_message(words),
+        mcp_provider=_SourcedMCPProvider(),
+        builtin_gate=object(),
+        **_no_ask_user(),
+    )
+
+    assert preview is not None
+    payload, _snapshot = preview
+    system = str(payload["messages"][0]["content"])
+    names = set(re.findall(r'^  "name": "([^"]+)"', system, re.MULTILINE))
+    assert names == _RUNG, (sorted(names), system[:400])
+    assert "read_agent_messages" not in str(payload)
+    assert "tools" not in payload  # fenced: the tools are in the system row
+
+
+def test_a_rung_run_joins_no_existing_fleet_and_leaves_its_children_alone(
+    tmp_path, monkeypatch
+):
+    """AC#2 (review round r1, G22-TE-3): on a session whose earlier full send
+    opened a fleet, a rung send's run gets no fleet coordinator and no
+    progress inbox -- it offers no sub-agent or progress tool, so it must
+    not spawn into or read from that fleet -- while the fleet and its live
+    child stay where they were for the turns that can see them.
+
+    Code review (2026-12-13, item 1): the live sub-agent view keeps showing
+    that fleet DURING the rung reply. The rung's run is the published one
+    but has no fleet of its own, and ``fleet_snapshot`` answered from it
+    alone, so the Inspector's fleet rows, their Cancel buttons, the cost
+    ticker's fleet tokens and the "children still running" checks all went
+    blank for the whole reply. Past the rung (a tool-less full send, which
+    joins the fleet) the child showed. Here one child keeps running and a
+    second finishes mid-reply with its token count, which the fleet total
+    then includes. That matches what a fleet-on turn shows today; it is not
+    a claim that this is the right figure for the cost chip, which may also
+    count a real survivor's spend as unattributed (TASK-34100.5.3.1.4). These
+    children have no owning service and stream nothing, so they cannot show
+    that."""
+    from tldw_chatbook.Agents.agent_models import RUN_DONE
+    from tldw_chatbook.Agents.agent_service import AgentService
+    from tldw_chatbook.UI.Console_Modules.agent import ConsoleAgentController
+    from Tests.Chat.test_console_light_surface_context_meter import _no_ask_user
+
+    assert save_setting_to_cli_config("tools", "full_agent_tools_enabled", True)
+    words, _compact = _rung_length(tmp_path)
+    send_dir = tmp_path / "send"
+    send_dir.mkdir()
+    bridge, gateway, session, assistant_id = _production_bridge(
+        send_dir, [["hi"], ["done"]]
+    )
+    handed: list[tuple[object, object]] = []
+    original = AgentService.__init__
+
+    def recording(self, *args, **kwargs):
+        handed.append((kwargs.get("fleet_coordinator"), kwargs.get("message_inbox")))
+        original(self, *args, **kwargs)
+
+    monkeypatch.setattr(AgentService, "__init__", recording)
+
+    # A short full send opens the conversation's fleet and progress inbox.
+    first = _send(bridge, session, assistant_id, _llama_8k(), **_no_ask_user())
+    assert first.status == "done"
+    assert "find_tools" in _fenced_names(gateway, 0), _fenced_names(gateway, 0)
+    fleet = bridge._fleet_coordinators.get("conv-light")
+    assert fleet is not None, "the full send opened no fleet"
+    assert handed[-1][0] is fleet and handed[-1][1] is not None
+    # The fleet has a live child (a sub-agent still working), and a second
+    # that finishes while the rung reply is streaming.
+    working = fleet.reserve(task="research", agent=None)
+    finishing = fleet.reserve(task="summarise", agent=None)
+    assert working is not None and finishing is not None
+    assert fleet.live_count() == 2
+    during: dict[str, object] = {}
+    cost_view = SimpleNamespace(
+        _ensure_console_agent_bridge=lambda: bridge,
+        _current_console_rail_conversation_id=lambda: "conv-light",
+    )
+    streamed = gateway.stream_chat
+
+    async def stream_and_look(resolution, messages, tools=None, **kwargs):
+        during["listed"] = {h.handle_id for h in bridge.fleet_snapshot("conv-light")}
+        fleet.finish(finishing.handle_id, RUN_DONE, total_tokens=1_234)
+        during["fleet_tokens"] = ConsoleAgentController._console_agent_fleet_token_total(
+            cost_view
+        )
+        async for chunk in streamed(resolution, messages, tools=tools, **kwargs):
+            yield chunk
+
+    gateway.stream_chat = stream_and_look
+
+    second = _send(
+        bridge,
+        session,
+        assistant_id,
+        _llama_8k(),
+        agent_messages=_message(words),
+        **_no_ask_user(),
+    )
+
+    assert second.status == "done"
+    assert set(_fenced_names(gateway, 1)) == _RUNG, _fenced_names(gateway, 1)
+    assert handed[-1] == (None, None), handed[-1]
+    assert bridge._fleet_coordinators.get("conv-light") is fleet
+    assert fleet.live_count() == 1
+    assert during["listed"] == {working.handle_id, finishing.handle_id}, during
+    assert during["fleet_tokens"] == 1_234, during
+
+
+# Re-review (2026-12-13): the fleet view of a turn with no fleet of its own
+# reads the conversation's coordinator. With the fleet switched off
+# (``[agents] max_live_subagents <= 1``) that coordinator must still be pruned
+# at the turn's start, and a live earlier child stays listed and stoppable.
+
+
+def _turn_two_watcher(callback):
+    """A turn-two gateway that calls ``callback`` inside its one model call,
+    while that turn's run is the published one."""
+    import threading
+
+    from Tests.Chat.test_console_agent_bridge import _CancelDuringParentTurnGateway
+
+    return _CancelDuringParentTurnGateway(
+        parent_script=[["turn 2 final"]],
+        child_result=[],
+        gate=threading.Event(),
+        needed=1,
+        on_parent_turn=1,
+        callback=callback,
+    )
+
+
+def _switch_the_fleet_off(monkeypatch) -> None:
+    from tldw_chatbook.Agents import agent_service
+
+    monkeypatch.setattr(
+        agent_service,
+        "_setting",
+        lambda key, default: (
+            1 if key == agent_service.MAX_LIVE_SUBAGENTS_KEY else default
+        ),
+    )
+
+
+@pytest.mark.parametrize("fleet_on", [True, False], ids=["fleet-on", "kill-switch"])
+def test_a_turn_shows_no_finished_child_of_the_last_fleet_turn(
+    tmp_path, monkeypatch, fleet_on
+):
+    """Re-review (2026-12-13, Important 1). Turn 1 has the fleet on: a real
+    child finishes in it, and a second finished handle carries 777 tokens.
+    Inside turn 2's model call, the fleet view and the cost ticker's fleet
+    tokens show none of them.
+
+    A fleet-on turn prunes the conversation's finished handles at its start
+    (``_conversation_fleet_coordinator``). With the fleet switched off the
+    turn has no fleet of its own, so ``fleet_snapshot`` reads the
+    conversation's coordinator. That coordinator used to be returned before
+    the prune, which brought back turn 1's finished children and their
+    tokens for the whole turn, on top of a settled total that already
+    included them."""
+    import threading
+    import time
+
+    from tldw_chatbook.Agents.agent_models import RUN_DONE
+    from tldw_chatbook.UI.Console_Modules.agent import ConsoleAgentController
+    from Tests.Chat.test_console_agent_bridge import (
+        _FleetTwoChildGateway,
+        _bridge_with_gateway,
+        _release_gates_and_assert_fleet_stopped,
+        _run,
+        _second_turn_message,
+    )
+
+    gate = threading.Event()
+    gate.set()  # turn 1's child finishes inside turn 1
+    gateway = _FleetTwoChildGateway(
+        parent_script=[
+            [_fence("spawn_subagent", {"task": "first job"})],
+            ["turn 1 final"],
+        ],
+        child_result=["first child answer"],
+        gate=gate,
+        needed=1,
+    )
+    bridge, _db, store, session, assistant_id = _bridge_with_gateway(tmp_path, gateway)
+    seen: dict[str, object] = {}
+    cost_view = SimpleNamespace(
+        _ensure_console_agent_bridge=lambda: bridge,
+        _current_console_rail_conversation_id=lambda: session.id,
+    )
+    try:
+        _run(bridge, store, session, assistant_id, conversation_id=session.id)
+        fleet = bridge._fleet_coordinators.get(session.id)
+        assert fleet is not None, "turn 1 opened no fleet"
+        deadline = time.monotonic() + 5
+        while fleet.live_count() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        finished = fleet.reserve(task="finished in turn 1", agent=None)
+        fleet.finish(finished.handle_id, RUN_DONE, total_tokens=777)
+        assert {h.task for h in fleet.snapshot()} == {"first job", "finished in turn 1"}
+        assert all(h.status == RUN_DONE for h in fleet.snapshot()), [
+            (h.task, h.status) for h in fleet.snapshot()
+        ]
+        if not fleet_on:
+            _switch_the_fleet_off(monkeypatch)
+
+        def look():
+            seen["tasks"] = sorted(h.task for h in bridge.fleet_snapshot(session.id))
+            seen["tokens"] = ConsoleAgentController._console_agent_fleet_token_total(
+                cost_view
+            )
+
+        bridge._gateway = _turn_two_watcher(look)
+        second = _second_turn_message(store, session)
+        outcome = _run(bridge, store, session, second, conversation_id=session.id)
+
+        assert outcome.status == "done"
+        assert seen == {"tasks": [], "tokens": 0}, seen
+    finally:
+        _release_gates_and_assert_fleet_stopped(gate)
+
+
+def test_a_kill_switch_turn_lists_a_live_earlier_child_and_can_stop_it(
+    tmp_path, monkeypatch
+):
+    """Re-review (2026-12-13, items 1 and 4). With the fleet switched off, a
+    turn has no fleet of its own, yet a child an earlier fleet turn left
+    running is still the conversation's. Inside the kill-switch turn's model
+    call the fleet view lists that child, and Cancel reaches the service
+    that spawned it -- not the published run, which owns no child -- so the
+    child's cancel event is set. This is the side effect of the code
+    review's fallback (the conversation's coordinator for a run without a
+    fleet); the rung test above reserves children with no owning service,
+    so it cannot cover Cancel. The Inspector's row for that child, built
+    from the same snapshot, offers Cancel (``cancellable``)."""
+    import threading
+    import time
+
+    from tldw_chatbook.UI.Console_Modules.agent import _fleet_row_from_handle
+    from Tests.Chat.test_console_agent_bridge import (
+        _FleetTwoChildGateway,
+        _bridge_with_gateway,
+        _release_gates_and_assert_fleet_stopped,
+        _run,
+        _second_turn_message,
+    )
+
+    live_gate = threading.Event()
+    gateway = _FleetTwoChildGateway(
+        parent_script=[
+            [_fence("spawn_subagent", {"task": "live job"})],
+            ["turn 1 final"],
+        ],
+        child_result=["live child answer"],
+        gate=live_gate,
+        needed=1,
+    )
+    bridge, _db, store, session, assistant_id = _bridge_with_gateway(tmp_path, gateway)
+    seen: dict[str, object] = {}
+    try:
+        _run(bridge, store, session, assistant_id, conversation_id=session.id)
+        assert gateway.entered_event.wait(5), "the child never started"
+        handle_id = bridge.fleet_snapshot(session.id)[0].handle_id
+        owners = bridge._retained_fleet_owners(session.id)
+        assert len(owners) == 1, owners
+        _switch_the_fleet_off(monkeypatch)
+
+        def look_and_cancel():
+            listed = bridge.fleet_snapshot(session.id)
+            seen["listed"] = [(h.handle_id, h.status) for h in listed]
+            # The Inspector builds its fleet rows, and their Cancel buttons,
+            # from exactly this snapshot.
+            seen["rows"] = [
+                (row.row_id, row.cancellable)
+                for row in (
+                    _fleet_row_from_handle(h, now=time.monotonic()) for h in listed
+                )
+            ]
+            seen["cancelled"] = bridge.cancel_subagent(session.id, handle_id)
+
+        bridge._gateway = _turn_two_watcher(look_and_cancel)
+        second = _second_turn_message(store, session)
+        outcome = _run(bridge, store, session, second, conversation_id=session.id)
+
+        assert outcome.status == "done"
+        assert seen["listed"] == [(handle_id, "running")], seen
+        assert seen["rows"] == [(handle_id, True)], seen
+        assert seen["cancelled"] is True, seen
+        assert owners[0]._fleet_cancels[handle_id].is_set()
+    finally:
+        _release_gates_and_assert_fleet_stopped(live_gate)

@@ -609,6 +609,16 @@ def _prepare_native_reply(
             len(first_request_plan.schemas.runtime_schemas)
             + len(first_request_plan.schemas.active_schemas)
         )
+    # TASK-34100.5.3.1 (ADR-104 2026-12-11): full mode's light rung runs as
+    # light mode does. Its plan carries no runtime tool, so none of their
+    # closures is built either, and a model naming one has nothing to run.
+    # (Its config already has light mode's budget: no sub-agents.)
+    light_rung = bool(getattr(first_request_plan.schemas, "light_fallback", False))
+    if light_rung:
+        fork_chat_tool = new_chat_tool = None
+        request_skill_install_confirm = request_skill_script_confirm = None
+        request_worktree_merge_confirm = managed_skill_promotion_gate = None
+        script_tool_enabled = False
     registry = first_request_plan.registry
     config = first_request_plan.config
     from tldw_chatbook.Agents.automatic_work_runtime import current_automatic_work
@@ -1991,7 +2001,10 @@ def _prepare_native_reply(
             message_inbox=message_inbox,
         )
     # The approved workflow child uses the fleet for custody, with no nested spawn.
-    if light_surface and (_workflow_preparation is None or planning is not None):
+    # A light rung (never a workflow child) leaves an existing fleet's children alone.
+    if (light_surface or light_rung) and (
+        _workflow_preparation is None or planning is not None
+    ):
         fleet_coordinator = message_inbox = None
     plugin_root_id = ""
     plugin_producer_pin = None

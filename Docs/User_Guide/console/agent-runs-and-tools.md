@@ -156,10 +156,21 @@ with about 8,000 tokens (for example a llama.cpp server started with
 `-c 8192`) neither its tools nor its full find-tools fallback fit, so a send
 carries only a compact fallback: `find_tools` and `load_tools`, which must
 look a tool up and load it before the model can call it, and the reader for
-sub-agent reports. When even those do not fit, it carries no tools. With the
-switch off, the same model gets the light set directly. Leave Full agent
-tools off for such a model; the setup Summary says "gets fewer tools, or
-none" when it is on.
+sub-agent reports. When even those do not fit beside a long conversation,
+the send carries the light set instead, if that fits — with plain chat's
+short prompt, and no sub-agents, skills or chat forks, so a model that names
+one anyway runs nothing — and otherwise no tools. With ask-you-a-question
+(`ask_user`) on, the light set is usually larger than that compact fallback.
+For the tool catalogs measured it always was when tools are written into the
+prompt, and with native tool calls in all but a narrow band of about 40
+tokens. The fallback's list of tool names is capped in characters, not
+tokens, so a catalog of many short tool names can make it larger. Either way,
+a send with no room for one rarely has room for the other: in practice the
+light set takes over when `ask_user`
+is off (its own `[tools] ask_user_enabled` switch, or switched off for the
+session). With Full agent tools off, the same model gets the light set
+directly. Leave Full agent tools off for such a model; the setup Summary says
+"gets fewer tools, or none" when it is on.
 
 The tools a send carries count toward the context meter: the status strip's
 **Context N%**, the model tab's **Request estimate**, and **Next request** and
@@ -172,8 +183,9 @@ small window, or a conversation that leaves no room, counts the smaller set
 the send gets, or none. With Full agent tools on, the meter learns the local,
 MCP and skill tools a conversation composes from its full sends. Until one
 has gone out in this conversation, it uses the tools of the most recent full
-send in any conversation, or only the built-in tools if there has been none
-since the app started; the send itself is sized correctly either way. A send
+send in any conversation, or, if there has been none since the app started,
+only the built-in tools (plus ask-you-a-question, when it is on, in sizing the
+light set); the send itself is sized correctly either way. A send
 that compacts older turns first is shown as the request stood before
 compacting, tools included; the next send's reading reflects the compacted
 conversation and the tools that fit beside it.

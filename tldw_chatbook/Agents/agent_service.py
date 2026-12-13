@@ -920,6 +920,9 @@ def build_first_request_schema_plan(
     schema_loader: Callable[[str], ToolSchema] | None = None,
     allow_discovery: bool = True,
     fallback_tools: tuple[str, ...] = (),
+    light_fallback_tools: tuple[str, ...] = (),
+    light_fallback_prompt: str | None = None,
+    light_fallback_note: str | None = None,
 ) -> FirstRequestSchemaPlan:
     """Choose direct disclosure only when schema share and request both fit.
 
@@ -966,12 +969,23 @@ def build_first_request_schema_plan(
             does not fit and discovery is off or does not fit either -- plain
             chat's safe set (TASK-34100.5.3 review round 3, R3-3), so turning
             one more tool on never leaves fewer tools than the default.
+        light_fallback_tools: Full mode's last rung (TASK-34100.5.3.1, ADR-104
+            2026-12-11): when compact discovery does not fit either, these of
+            ``allowed_tools`` are tried all or nothing, runtime-free, before no
+            tools. Ignored for a review-bound run or with discovery off.
+        light_fallback_prompt: The rung's prompt (the light direct prompt).
+        light_fallback_note: The workspace note the rung's run carries,
+            built for its own tools; it sizes the rung's request.
 
     Returns:
         A frozen schema plan whose ``request_fits`` flag proves whether any
         provider request can be dispatched within the current context budget.
     """
-    from .first_request_schemas import build_runtime_schema_plan, build_compact_schema_plan
+    from .first_request_schemas import (
+        build_compact_schema_plan,
+        build_light_fallback_plan,
+        build_runtime_schema_plan,
+    )
 
     if config.review_binding is not None:
         skill_file_enabled = install_skill_enabled = run_skill_script_enabled = False
@@ -1032,9 +1046,13 @@ def build_first_request_schema_plan(
     )
 
     def direct_plan(
-        names: tuple[str, ...], context_limit: int
+        names: tuple[str, ...], context_limit: int, *, light_rung: bool = False
     ) -> FirstRequestSchemaPlan | None:
-        """Every one of ``names`` disclosed directly, or ``None`` if they do not fit."""
+        """Every one of ``names`` disclosed directly, or ``None`` if they do not fit.
+
+        ``light_rung`` builds full mode's runtime-free light rung instead of an
+        ordinary direct plan, sized with the note its run carries.
+        """
         active = probe_initial_catalog(
             registry,
             names,
@@ -1051,10 +1069,23 @@ def build_first_request_schema_plan(
         )
         if active is None:
             return None
-        plan = make_plan(active, False, direct_prompt)
+        fit_config = config
+        if light_rung:
+            plan = build_light_fallback_plan(
+                active,
+                light_fallback_prompt or plain_system_prompt or direct_prompt,
+                context_limit=context_limit,
+                response_reserve_tokens=config.response_reserve_tokens,
+            )
+            if light_fallback_note is not None:
+                fit_config = dataclasses.replace(
+                    config, workspace_context_note=light_fallback_note
+                )
+        else:
+            plan = make_plan(active, False, direct_prompt)
         if not _first_request_plan_fits(
             plan,
-            config=config,
+            config=fit_config,
             api_endpoint=api_endpoint,
             messages=messages,
             context_limit=context_limit,
@@ -1108,6 +1139,14 @@ def build_first_request_schema_plan(
                 context_limit=context_limit,
             ):
                 return compact
+            # TASK-34100.5.3.1 (ADR-104 2026-12-11): the light set is full
+            # mode's last rung -- runtime-free, frozen, all or nothing.
+            wanted_light = frozenset(light_fallback_tools)
+            rung = tuple(name for name in allowed_tools if name in wanted_light)
+            if rung and config.review_binding is None:
+                rung_plan = direct_plan(rung, context_limit, light_rung=True)
+                if rung_plan is not None:
+                    return rung_plan
         return dataclasses.replace(
             no_tools,
             request_fits=_first_request_plan_fits(

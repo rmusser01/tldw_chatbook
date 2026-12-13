@@ -50,6 +50,8 @@ if TYPE_CHECKING:
 from loguru import logger
 from tldw_chatbook.Agents.plain_chat_tool_surface import (
     AppToolKillSwitch as _PreviewAppToolKillSwitch,
+    light_fallback_flags as _light_fallback_flags,
+    light_fallback_run_config as _light_fallback_run_config,
     tool_kill_switch_engaged as _preview_kill_reader,
 )
 
@@ -5008,7 +5010,8 @@ def _compose_first_request_catalog(
 
 def _run_opens_fleet(schemas: Any, light_surface: bool) -> bool:
     """Whether a run on this plan opens a fleet, and with it a progress inbox."""
-    return not light_surface and bool(schemas.runtime_schemas or schemas.active_schemas)
+    light = light_surface or getattr(schemas, "light_fallback", False)  # TASK-34100.5.3.1
+    return not light and bool(schemas.runtime_schemas or schemas.active_schemas)
 
 
 def build_console_first_request_plan(
@@ -5305,11 +5308,13 @@ def build_console_first_request_plan(
     from .console_preparation_reads import current_agent_sources
 
     original_sources = current_agent_sources()
-    workspace_note = workspace_context_note(
-        workspace_id,
-                         registry=original_sources.registry if original_sources is not None else None,
+    note_for = functools.partial(
+        workspace_context_note, workspace_id,
+        registry=original_sources.registry if original_sources is not None else None,
         binding_authority=workspace_binding_authority,
         status_cache=get_remote_binding_status_cache(),
+    )
+    workspace_note = note_for(
         path_tool_aliases=_advertised_path_root_aliases(
             allowed_tools,
             local_provider=local_provider,
@@ -5364,6 +5369,13 @@ def build_console_first_request_plan(
         # The safe set outlasts opt-in extras that no longer fit (R3-3).
         fallback_tools=surface.LIGHT_SURFACE_TOOL_NAMES if light_surface else (),
     )
+    if not light_surface:  # TASK-34100.5.3.1: full mode's last rung, ordinary sends only.
+        goal_turn = automatic is not None and automatic.goal is not None
+        schema_flags.update(_light_fallback_flags(
+            session_system_prompt, note_for(path_tool_aliases=()),
+            # Not a $skill turn, a workflow child (its bound _catalog) or a goal.
+            eligible=not (turn_skill_bindings or _catalog is not None or goal_turn),
+        ))
     schemas = build_first_request_schema_plan(
         registry,
         allowed_tools,
@@ -5404,6 +5416,8 @@ def build_console_first_request_plan(
                 automatic.ledger.pause(automatic.chain_id, reason)
             raise ReviewRefused(reason)
     config = dataclass_replace(config, system_prompt=schemas.system_prompt)
+    if getattr(schemas, "light_fallback", False):  # its run carries the rung's own note
+        workspace_note = schema_flags["light_fallback_note"]
     profile_workspace_id = (
         None if workspace_id == CONSOLE_GLOBAL_WORKSPACE_ID else workspace_id
     )
@@ -5494,7 +5508,8 @@ def build_console_first_request_plan(
 
     return ConsoleFirstRequestPlan(
         registry=registry, allowed_tools=allowed_tools, builtin_names=builtin_names,
-        local_names=local_names, skill_names=skill_names, config=config, schemas=schemas,
+        local_names=local_names, skill_names=skill_names, schemas=schemas,
+        config=_light_fallback_run_config(config, schemas, schema_flags),
         run_log=run_log, messages=messages, api_endpoint=api_endpoint,
         profile_context_snapshot=profile_snapshot, selected_provider=selected_provider,
         tool_surface_inputs=build_surface_capture_callback(
@@ -8022,6 +8037,13 @@ class ConsoleAgentBridge:
             )
         )
         if max_live <= 1:
+            # TASK-34100.5.3.1 re-review: prune here too. This turn has no
+            # fleet, so its fleet view reads the kept coordinator: live
+            # earlier children only, not the last fleet turn's finished ones.
+            with self._fleet_admission_lock:
+                existing = self._fleet_coordinators.get(conversation_id)
+            if existing is not None:
+                existing.prune_terminal()
             return None
         # PR3b Task 4: the retention caps, read beside max_live every turn
         # (same module-read/monkeypatch reasoning as above) and applied the
@@ -8558,7 +8580,7 @@ class ConsoleAgentBridge:
 
         Returns ``[]`` -- never raises -- for a conversation id with no run
         currently published (never run, no run in flight right now, the
-        run's own fleet is off at ``[agents] max_live_subagents <= 1``, or
+        conversation never had a fleet (``max_live_subagents <= 1``), or
         the published run simply hasn't spawned anything yet). Returns
         copies (``FleetCoordinator.snapshot()``'s own contract, via
         ``AgentService.fleet_snapshot()``): the coordinator itself is never
@@ -8580,7 +8602,12 @@ class ConsoleAgentBridge:
         """
         service = self._fleet_services.get(conversation_id)
         if service is not None:
-            return service.fleet_snapshot()
+            # TASK-34100.5.3.1 code review: a run with no fleet of its own (a light
+            # rung, a light-mode send, the fleet off) leaves the conversation's
+            # fleet in place; show it as every turn finds it, pruned at its start.
+            return service.fleet_snapshot() or self._conversation_fleet_handles(
+                conversation_id
+            )
         # PR3a-1 Task 6a -- SECOND TIER: no run is in flight, but a child
         # of a finished one may still be working. Before this tier a
         # survivor was invisible the instant its turn returned

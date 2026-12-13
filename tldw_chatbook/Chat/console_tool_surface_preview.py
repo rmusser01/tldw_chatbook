@@ -191,6 +191,10 @@ def preview_tool_surface(
             user_source_mcp_ids=memory.light_source_mcp_ids(session_id),
         )
     else:
+        # Full mode reads no kill switch. Before the first full send since
+        # the app started (no remembered inputs) the shared registry is
+        # planned; its config-composed ask_user sizes only the light rung
+        # (``rung_only_tools``), never the ordinary estimate.
         inputs = memory.full_inputs(session_id) or shared_registry_plan_inputs(
             bridge._registry, bridge._allowed_tools, owner.console_run_budget()
         )
@@ -720,6 +724,10 @@ class ToolSurfacePlanInputs:
             ``context_window``.
         mcp_tool_ids: Optional ``llm_name -> "mcp:<hub_id>"`` map so dynamic
             preview filtering matches canonical ``mcp:*`` session overrides.
+        rung_only_tools: Names in ``allowed_tools`` that size only full
+            mode's light rung (TASK-34100.5.3.1): the shared registry's
+            config-composed ``ask_user``, which a send composes only while
+            the kill switch is off. The ordinary plan leaves them out.
     """
 
     catalog: SchemaCatalog
@@ -727,6 +735,7 @@ class ToolSurfacePlanInputs:
     config: AgentConfig
     schema_flags: Mapping[str, Any]
     mcp_tool_ids: Mapping[str, str] = dataclasses.field(default_factory=dict)
+    rung_only_tools: tuple[str, ...] = ()
 
     def preview(
         self,
@@ -824,10 +833,16 @@ class ToolSurfacePlanInputs:
                     entry.source == "skill" for entry in effective_catalog.list_catalog()
                 )
 
+        # Review round r1 (G22-CR1-1): rung-only tools stay out of the
+        # ordinary plan; they join only a re-plan that reached the rung.
+        rung_only = frozenset(self.rung_only_tools)
+        ordinary_allowed = tuple(
+            name for name in effective_allowed if name not in rung_only
+        )
         config = dataclasses.replace(
             self.config,
             native_tools=native_tools,
-            allowed_tools=effective_allowed,
+            allowed_tools=ordinary_allowed,
             disabled_runtime_tools=self.config.disabled_runtime_tools | disabled_runtime,
         )
         endpoint = config.provider
@@ -864,7 +879,7 @@ class ToolSurfacePlanInputs:
                     compose_agent_system_prompt(
                         session_system_prompt, offer_find_load=True
                     ),
-                    effective_allowed,
+                    ordinary_allowed,
                 ),
                 plain_system_prompt=session_system_prompt.strip()
                 or PLAIN_CHAT_SYSTEM_PROMPT,
@@ -879,23 +894,62 @@ class ToolSurfacePlanInputs:
             config = dataclasses.replace(
                 config, system_prompt=flags["direct_system_prompt"]
             )
+        if flags.get("allow_discovery", True):
+            # TASK-34100.5.3.1 (ADR-104 2026-12-11): the next interactive
+            # send's last rung, the light set, before no tools -- also before
+            # any full send (shared-registry inputs). A ``$skill`` turn keeps
+            # the plain fallback, as the send does.
+            from tldw_chatbook.Agents.plain_chat_tool_surface import (
+                light_fallback_flags,
+            )
+
+            rung = light_fallback_flags(
+                session_system_prompt,
+                flags.get("light_fallback_note", ""),
+                eligible=not turn_skill_bindings,
+            )
+            if session_system_prompt is None and "light_fallback_prompt" in flags:
+                del rung["light_fallback_prompt"]  # keep the remembered one
+            flags.update(rung)
+        plan_rows = [dict(row) for row in (messages or _PREVIEW_REQUEST)]
         plan = build_first_request_schema_plan(
             effective_catalog,
-            effective_allowed,
+            ordinary_allowed,
             config,
             endpoint,
-            [dict(row) for row in (messages or _PREVIEW_REQUEST)],
+            plan_rows,
             context_window=context_window,
             **flags,
         )
+        if plan.light_fallback and ordinary_allowed != effective_allowed:
+            # The rung is all or nothing: size it with the light tools the
+            # send composes (no larger tier fits with more tools either).
+            config = dataclasses.replace(config, allowed_tools=effective_allowed)
+            plan = build_first_request_schema_plan(
+                effective_catalog,
+                effective_allowed,
+                config,
+                endpoint,
+                plan_rows,
+                context_window=context_window,
+                **flags,
+            )
         runtime = list(plan.runtime_schemas)
         schemas = [*runtime, *plan.active_schemas]
         native = config.native_tools and provider_supports_native_tools(
             config.execution_provider or endpoint,
             reasoning_replay=config.reasoning_replay,
         )
+        from tldw_chatbook.Agents.plain_chat_tool_surface import (
+            light_fallback_run_config,
+        )
+
         prompt, tools = compose_model_request_surface(
-            dataclasses.replace(config, system_prompt=plan.system_prompt),
+            # A light rung's request carries the note built for its own tools.
+            dataclasses.replace(
+                light_fallback_run_config(config, plan, flags),
+                system_prompt=plan.system_prompt,
+            ),
             schemas,
             [dict(row) for row in messages],
             native=native,
@@ -1081,14 +1135,74 @@ def capture_tool_surface_inputs(
     )
 
 
+def _with_config_light_set(
+    catalog: SchemaCatalog, names: tuple[str, ...]
+) -> tuple[SchemaCatalog, tuple[str, ...], tuple[str, ...]]:
+    """Add the light-set tools a send composes but the shared registry lacks.
+
+    TASK-34100.5.3.1: full mode's light rung carries the whole light set or
+    none of it. ``ask_user`` is a local tool a send composes (while its gate
+    is on and the kill switch off) that the shared registry does not list;
+    without it the estimate's rung fit where the send's did not (live,
+    evidence g22v6-live 35: "tool schemas 134" for a tool-less request).
+
+    Returns:
+        ``(catalog, names, rung_only)``: the added names size only the rung
+        (review round r1, G22-CR1-1: the full path reads no kill switch, so
+        the ordinary estimate keeps the shared registry's own tools).
+    """
+    from tldw_chatbook.Agents.plain_chat_tool_surface import (
+        LIGHT_SURFACE_TOOL_NAMES,
+        light_surface_tool_schemas,
+    )
+
+    try:
+        light = light_surface_tool_schemas(local_tools_available=True)
+    except Exception:  # noqa: BLE001 -- an unreadable config adds nothing
+        return catalog, names, ()
+    present = set(catalog.names)
+    extra = [
+        (
+            ToolCatalogEntry(
+                id=schema.id,
+                name=schema.name,
+                one_line_description=(schema.description or "").split("\n")[0],
+                source=str(schema.id).split(":", 1)[0] or "local",
+            ),
+            schema,
+        )
+        for schema in light
+        if schema.name in LIGHT_SURFACE_TOOL_NAMES and schema.name not in present
+    ]
+    if not extra:
+        return catalog, names, ()
+    added = tuple(entry.name for entry, _ in extra)
+    return catalog.merge_entries(extra), (*names, *added), added
+
+
 def shared_registry_plan_inputs(
-    registry: Any, allowed_tools: Sequence[str], budget: RunBudget
+    registry: Any,
+    allowed_tools: Sequence[str],
+    budget: RunBudget,
 ) -> ToolSurfacePlanInputs:
-    """Planner inputs over the bridge's shared registry (no send yet)."""
+    """Planner inputs over the bridge's shared registry (no full send yet).
+
+    The light set is composed from config as a send composes it, so full
+    mode's light rung is sized with the same tools (TASK-34100.5.3.1); the
+    tools only config adds size the rung alone (``rung_only_tools``). The
+    rung is sized with the workspace note a default-workspace send carries
+    for it, the one built for its own tools (review round 2, G22-CR2-1:
+    without it the estimate's rung fit about one note longer than the
+    send's, and counted the light set for a send that carried no tools).
+    """
+    from tldw_chatbook.Tools.workspace_file_roots import workspace_context_note
+
     names = tuple(allowed_tools) or tuple(
         entry.name for entry in registry.list_catalog()
     )
-    catalog = SchemaCatalog.from_registry(registry, names)
+    catalog, names, rung_only = _with_config_light_set(
+        SchemaCatalog.from_registry(registry, names), names
+    )
     mcp_ids: dict[str, str] = {}
     if names and any(
         entry.source in _MCP_CATALOG_SOURCES for entry in catalog.list_catalog()
@@ -1109,8 +1223,11 @@ def shared_registry_plan_inputs(
             "install_skill_enabled": False,
             "run_skill_script_enabled": False,
             "run_log_active": False,
+            # The bridge's ``note_for(path_tool_aliases=())``, default workspace.
+            "light_fallback_note": workspace_context_note(None, path_tool_aliases=()),
         },
         mcp_tool_ids=mcp_ids,
+        rung_only_tools=rung_only,
     )
 
 
