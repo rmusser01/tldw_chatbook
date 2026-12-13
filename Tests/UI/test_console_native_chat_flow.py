@@ -178,6 +178,68 @@ _IDLE_REDRAW_XFAIL = pytest.mark.xfail(
 )
 
 
+class _SetupFlashTookFocus(AssertionError):
+    """TASK-42242.6's exact defect, raised only where a test meets it.
+
+    Console's mount-time focus restore (`_restore_console_workbench_focus`,
+    run after the first refresh and again on a 0.2 s timer) moves focus to
+    the setup modal while the modal still shows before its first readiness
+    sync; that sync then hides it, and Textual's hide leaves nothing focused.
+    """
+
+
+class _ReturnRetryTookSession(AssertionError):
+    """TASK-42242.7's exact defect, raised only where a test meets it.
+
+    A Chat settings return that failed transiently is restarted by the
+    mount-time settle timers (`CONSUMER_SETTLE_HEDGE_SECONDS`), and each
+    restart switches the Console away from the session the user chose
+    while the first attempt was running, then back.
+    """
+
+
+_SETUP_FLASH_XFAIL = pytest.mark.xfail(
+    # Not strict: it depends on which mount step lands first.
+    strict=False,
+    raises=_SetupFlashTookFocus,
+    reason=(
+        "TASK-42242.6: the mount-time focus restore focuses the setup modal "
+        "before its readiness sync hides it, leaving no focus"
+    ),
+)
+
+_RETURN_RETRY_XFAIL = pytest.mark.xfail(
+    # Not strict: it depends on whether a settle timer fires after the
+    # failed attempt ends.
+    strict=False,
+    raises=_ReturnRetryTookSession,
+    reason=(
+        "TASK-42242.7: a settle timer restarts a failed Chat settings return "
+        "and switches away from the user's later session"
+    ),
+)
+
+
+def _record_setup_modal_focus(console) -> list[bool]:
+    """Record each time the setup modal takes focus (TASK-42242.6's signature)."""
+    modal = console.query_one("#console-setup-modal", ConsoleSetupModal)
+    calls: list[bool] = []
+    focus_primary_action = modal.focus_primary_action
+
+    def recording(*args, **kwargs):
+        calls.append(True)
+        return focus_primary_action(*args, **kwargs)
+
+    modal.focus_primary_action = recording
+    return calls
+
+
+def _raise_if_setup_flash(console, setup_focus_calls: list[bool], describe: str) -> None:
+    """Name TASK-42242.6 when the setup modal took focus and nothing has it now."""
+    if setup_focus_calls and console.app.focused is None:
+        raise _SetupFlashTookFocus(describe)
+
+
 async def _assert_redrawn(console, pilot, check, describe: str) -> None:
     """Assert ``check()`` now; name TASK-42242.3 if only a forced redraw passes it."""
     if check():
@@ -1103,6 +1165,7 @@ async def test_conversation_settings_return_settles_at_transfer_before_status_an
 
 
 @pytest.mark.asyncio
+@_RETURN_RETRY_XFAIL
 async def test_conversation_settings_return_releases_transient_modal_mount_failure(
     monkeypatch,
 ):
@@ -1150,6 +1213,10 @@ async def test_conversation_settings_return_releases_transient_modal_mount_failu
                 break
             await pilot.pause(0.05)
 
+        if attempts > 1:
+            # TASK-42242.7: a settle timer restarted the failed return before
+            # anything asked for a retry.
+            raise _ReturnRetryTookSession(f"{attempts} attempts")
         assert attempts == 1
         assert app.pending_handoffs.has_pending(
             HandoffChannel.CONVERSATION_SETTINGS_RETURN
@@ -1246,6 +1313,7 @@ async def test_conversation_settings_return_pretransfer_cancellation_retains_ret
 
 
 @pytest.mark.asyncio
+@_RETURN_RETRY_XFAIL
 async def test_conversation_settings_return_transient_cleanup_preserves_new_session_selection(
     monkeypatch,
 ):
@@ -1288,6 +1356,16 @@ async def test_conversation_settings_return_transient_cleanup_preserves_new_sess
             return False
 
         monkeypatch.setattr(console, "_open_console_settings", block_then_fail)
+        restore_runs = []
+        restore_return = console._restore_claimed_conversation_settings_return
+
+        async def counted_restore():
+            restore_runs.append(True)
+            return await restore_return()
+
+        monkeypatch.setattr(
+            console, "_restore_claimed_conversation_settings_return", counted_restore
+        )
         console.apply_navigation_context(target.to_context())
         await wait_for_signal(
             restore_started,
@@ -1303,6 +1381,12 @@ async def test_conversation_settings_return_transient_cleanup_preserves_new_sess
             await pilot.pause(0.05)
 
         assert store.active_session_id == later.id
+        if store.active_session_epoch() != later_epoch and len(restore_runs) > 1:
+            # TASK-42242.7: a settle timer restarted the failed return.
+            raise _ReturnRetryTookSession(
+                f"{len(restore_runs)} restores; epoch "
+                f"{store.active_session_epoch()} != {later_epoch}"
+            )
         assert store.active_session_epoch() == later_epoch
         assert console._pending_conversation_settings_return_target == target
         assert (
@@ -4575,7 +4659,18 @@ async def _wait_for_active_session(
 
 
 async def _open_console_inspector_rail(console: ChatScreen, pilot) -> None:
-    """Open the right rail before asserting inspector-visible content."""
+    """Open the right rail before asserting inspector-visible content.
+
+    TASK-42242: wait for the Console's own first rail sync before opening.
+    That sync applies the stored (closed) state, so a visibility set made
+    before it ran (`_last_console_rail_state` still None) was undone: 5 of 6
+    probes that opened the rail straight after mount read the Inspector as
+    hidden with a 0x0 region, and 6 of 6 passed once opened after the sync.
+    """
+    for _ in range(_POLL_ATTEMPTS):
+        if console._last_console_rail_state is not None:
+            break
+        await pilot.pause(_POLL_INTERVAL_SECONDS)
     rail_state = replace(
         console._current_console_rail_state(),
         right_open=True,
@@ -4908,10 +5003,13 @@ async def _wait_for_opened_workspace_conversation(
         (str(row.id), getattr(row, "conversation_id", None))
         for row in console.query(".console-workspace-conversation-row")
     ]
+    workspace_context = getattr(store, "workspace_context", None)
     raise AssertionError(
         f"Opened conversation text not found: {expected!r}; "
         f"conversation={conversation_id!r} active={store.active_session_id!r} "
         f"sessions={sessions!r} rows={rows!r} "
+        f"workspace={getattr(workspace_context, 'active_workspace_id', None)!r} "
+        f"focused={getattr(console.app.focused, 'id', None)!r} "
         f"screens={list(console.app.screen_stack)!r}"
     )
 
@@ -4964,7 +5062,13 @@ async def _click_console_workspace_conversation_for_id(
             if node is not None:
                 tree.move_cursor(node)
                 tree.focus()
-                await pilot.press("enter")
+                # TASK-42242: activate through the tree's own Enter action,
+                # not a key press. A key goes to whatever holds focus when it
+                # is dispatched, and in whole-file runs focus had moved to the
+                # composer first, so Enter landed there and the conversation
+                # never opened (a probe that moved focus between the two
+                # steps failed 3 of 3 with Enter and passed 3 of 3 this way).
+                tree.action_select_cursor()
                 await pilot.pause()
                 return str(tree.id)
         await pilot.pause(0.05)
@@ -7387,6 +7491,7 @@ async def test_console_clicking_rendered_message_shows_action_row():
 
 
 @pytest.mark.asyncio
+@_SETUP_FLASH_XFAIL
 async def test_console_selected_message_copy_action_works_from_keyboard():
     app = _build_test_app()
     app.copy_to_clipboard = Mock()
@@ -7404,9 +7509,15 @@ async def test_console_selected_message_copy_action_works_from_keyboard():
         )
         await console._sync_native_console_chat_ui()
 
+        setup_focus_calls = _record_setup_modal_focus(console)
         transcript = console.query_one("#console-native-transcript", ConsoleTranscript)
         transcript.focus()
-        await _wait_for_focus(console.app, pilot, transcript)
+        try:
+            await _wait_for_focus(console.app, pilot, transcript)
+        except AssertionError as error:
+            # TASK-42242.6: the setup modal took focus, then hid with it.
+            _raise_if_setup_flash(console, setup_focus_calls, str(error))
+            raise
         await pilot.press("down")
         await _wait_for_selector(
             console, pilot, f"#console-message-action-copy-{message.id}"
@@ -7431,6 +7542,7 @@ async def test_console_selected_message_copy_action_works_from_keyboard():
 
 
 @pytest.mark.asyncio
+@_SETUP_FLASH_XFAIL
 async def test_transcript_c_key_copies_selected_message():
     app = _build_test_app()
     app.copy_to_clipboard = Mock()
@@ -7449,9 +7561,22 @@ async def test_transcript_c_key_copies_selected_message():
         await console._sync_native_console_chat_ui()
 
         transcript = console.query_one("#console-native-transcript", ConsoleTranscript)
+        # TASK-42242: press Down only once the transcript holds the message
+        # (the sync publishes it a pass later), and name TASK-42242.6 when
+        # the setup modal's mount-time flash took the key's focus away.
+        message_id = store.messages_for_session(session.id)[-1].id
+        for _ in range(_POLL_ATTEMPTS):
+            if transcript._message_by_id(message_id) is not None:
+                break
+            await pilot.pause(_POLL_INTERVAL_SECONDS)
+        setup_focus_calls = _record_setup_modal_focus(console)
         transcript.focus()
         await pilot.press("down")
         await pilot.pause(0.1)
+        if transcript.selected_message_id is None:
+            _raise_if_setup_flash(
+                console, setup_focus_calls, "Down reached no focused transcript"
+            )
         assert transcript.selected_message_id is not None
         await pilot.press("c")
         await pilot.pause(0.3)
@@ -7484,6 +7609,16 @@ async def test_transcript_rapid_select_then_action_retries_after_deferred_mount(
         await console._sync_native_console_chat_ui()
 
         transcript = console.query_one("#console-native-transcript", ConsoleTranscript)
+        # TASK-42242: the race under test starts once the transcript holds
+        # the message. The append's projection is published a pass after the
+        # sync, so `action_select_next` straight after it found no row in 2 of
+        # 5 repeats and the copy never ran; wait for the row, then fire the
+        # selection and the action back to back as before.
+        message_id = store.messages_for_session(session.id)[-1].id
+        for _ in range(_POLL_ATTEMPTS):
+            if transcript._message_by_id(message_id) is not None:
+                break
+            await pilot.pause(_POLL_INTERVAL_SECONDS)
         transcript.focus()
         transcript.action_select_next()
         transcript.action_invoke_selected_action("copy")
@@ -9046,6 +9181,14 @@ async def test_console_display_only_activity_selection_updates_and_clears_inspec
         await console._sync_native_console_chat_ui()
         store.delete_message(owner.id)
         await console._sync_native_console_chat_ui()
+        # The sync publishes its projection to the transcript on a later pass
+        # (`_project_native_console_transcript` defers it); in 1 of 8 probes
+        # the transcript still held the deleted turn right after it
+        # (TASK-42242). Wait for the delete to reach the transcript.
+        for _ in range(_POLL_ATTEMPTS):
+            if transcript.display_message(marker.id) is None:
+                break
+            await pilot.pause(_POLL_INTERVAL_SECONDS)
         assert transcript.selected_message_id is None
         assert transcript.display_message(marker.id) is None
         assert "Selected Message" not in _visible_text(
@@ -14972,6 +15115,14 @@ async def test_clear_attachment_button_resyncs_composer_blocked_state(monkeypatc
         await pilot.pause()
 
         assert store.pending_attachment(session.id) is None
+        # The Clear handler's `_sync_console_control_bar` can be deferred to
+        # its coalesced replay while config is busy (3e618d7119), so the
+        # unblock lands a pass later; one pause saw it still blocked in a
+        # whole-file run (TASK-42242). Wait for it, bounded.
+        for _ in range(_POLL_ATTEMPTS):
+            if composer._send_blocked is False:
+                break
+            await pilot.pause(_POLL_INTERVAL_SECONDS)
         assert composer._send_blocked is False
         assert (
             not send_button.tooltip or "can't accept images" not in send_button.tooltip

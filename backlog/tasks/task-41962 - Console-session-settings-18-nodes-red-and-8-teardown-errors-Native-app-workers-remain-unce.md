@@ -49,3 +49,9 @@ Found during the TASK-41630..41655 follow-up burn-down (2026-11-18/19). Checked 
 - [ ] #1 The teardown errors have a recorded cause and are fixed
 - [ ] #2 Each red node has a recorded cause and passes
 <!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+- 2026-12-11, TASK-42242: both `test_roleplay_writer_startup_failure_releases_fork_transition` params have recorded causes, and their fix is TASK-42242.1. The test patches `chat_screen_module.threading.Thread`, the process-wide stdlib class, so the patch outlives the body into the app-owner teardown; there `asyncio.to_thread` cannot start a worker, `Native app workers remain uncertain; config retirement refused` follows, and private_profile's timer raises INTERNALERROR, which ends the session. Scoped to the call with `monkeypatch.context()`, both params then fail on a product defect: a roleplay writer that raises keeps its fork transition lease. TASK-42242.1's AC #2 carries the patch-scope fix with the product fix.
+<!-- SECTION:NOTES:END -->
