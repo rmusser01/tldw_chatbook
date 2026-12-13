@@ -817,3 +817,43 @@ async def test_use_as_source_outside_the_results_links_nothing_and_says_why():
         screen.use_selected_conversation_as_source(Button.Pressed(source))
         assert notices == [SENTENCE], notices
         assert staged == [] and _memberships(app, "chat-00") == []
+
+
+async def test_a_stage_that_raises_takes_back_the_link_and_says_so():
+    """AC#2 (fix round 0): an opener that raises is a stage that did not
+    happen, so the link this press inserted is taken back and the failure is
+    reported (Media's precedent sentence). Driven at the handler seam so the
+    RED reads as an assertion: on c8ece99d7f the error escapes the press (a
+    real press crashes the app) and the link stays."""
+    app, host = _host()
+    notices: list[str] = []
+
+    def explode(payload, **kwargs):
+        raise RuntimeError("Console exploded")
+
+    app.open_chat_with_handoff = explode
+    async with host.run_test(size=(160, 45)) as pilot:
+        screen = _active_library_screen(host)
+        await _wait_loaded(screen, pilot)
+        app.notify = lambda message, **kwargs: notices.append(str(message))
+        source = screen.query_one("#library-conversation-use-source", Button)
+        assert not source.disabled, "a link-resolvable block keeps it pressable"
+        try:
+            screen.use_selected_conversation_as_source(Button.Pressed(source))
+        except RuntimeError as exc:
+            escaped = exc
+        else:
+            escaped = None
+        assert escaped is None and _memberships(app, "chat-00") == [], (
+            f"escaped={escaped!r} link={_memberships(app, 'chat-00')}"
+        )
+        assert notices == [
+            "Can't use this conversation in Console — Console could not take it. "
+            "Next: try again."
+        ], notices
+        await _wait_for_condition(
+            pilot,
+            lambda: not screen.query_one("#library-conversation-link-receipt", Static).display
+            and not screen.query_one("#library-conversation-link-undo", Button).display,
+            message="the taken-back link kept its receipt",
+        )
