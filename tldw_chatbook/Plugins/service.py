@@ -98,21 +98,23 @@ class _CapturedRequirementCeiling:
         return self
 
 
-def _retrieve_outcome(done):
-    """Read a wrapped start's outcome so a late failure is never "unretrieved".
+def _failed(done):
+    """Whether a settled future failed; reading it also keeps it from "never retrieved"."""
+    return done.cancelled() or done.exception() is not None
 
-    TASK-45977: a waiter cancelled before the worker's start settles leaves its
-    shielded ``wrap_future`` to finish alone; ``asyncio.shield`` stops reading
-    it once the outer await is cancelled.
+
+def _shielded(future):
+    """Wrap a concurrent future so cancelling its awaiter never cancels it.
+
+    TASK-45977: ``asyncio.shield`` stops reading the wrapper once its awaiter
+    is cancelled or closed, so both wrappers read their own outcome; a failure
+    that lands after the awaiter gave up is then never logged as unretrieved.
     """
-    return done.cancelled() or done.exception()
-
-
-def _stop_started_loop(ready):
-    """Stop the worker loop of a start that settled after its close gave up."""
-    if not ready.cancelled() and ready.exception() is None:
-        loop = ready.result()
-        loop.call_soon_threadsafe(loop.stop)
+    waiting = asyncio.wrap_future(future)
+    waiting.add_done_callback(_failed)
+    shielded = asyncio.shield(waiting)
+    shielded.add_done_callback(_failed)
+    return waiting, shielded
 
 
 class PluginService:
@@ -151,6 +153,7 @@ class PluginService:
         self._closing = False
         self._ordinary_calls = set()
         self._ready = Future()
+        self._finalizing = None
         # Set on the storage worker: a restored generation awaits authority recovery.
         self._restore_review = True
         self._catalog = {}
@@ -251,7 +254,12 @@ class PluginService:
                 restore_review=lambda: self._restore_review,
             )
             self._loop = loop
-            ready.set_result(loop)
+            with self._lock:
+                # TASK-46512: a start that lands once close has begun without it
+                # is refused; that close neither finalizes nor stops it.
+                if self._closed:
+                    raise PluginUnavailable("plugin_service_closed")
+                ready.set_result(loop)
             loop.run_forever()
         except BaseException as error:  # noqa: BLE001
             startup_error = error
@@ -292,12 +300,8 @@ class PluginService:
             preparation.check(self)
         # TASK-45977: every caller shares one readiness future; cancelling a
         # plain wrap_future waiter would cancel it, the worker's set_result
-        # would fail, and the worker would exit before it ever ran. A waiter
-        # abandoned at app teardown never sees a later start failure, so the
-        # wrapped future retrieves its own outcome.
-        waiting = asyncio.wrap_future(self._start(terminal=terminal))
-        waiting.add_done_callback(_retrieve_outcome)
-        loop = await asyncio.shield(waiting)
+        # would fail, and the worker would exit before it ever ran.
+        loop = await _shielded(self._start(terminal=terminal))[1]
         if preparation is not None:
             preparation.check(self)
             with self._lock:
@@ -2700,7 +2704,12 @@ class PluginService:
             if self._live_runs:
                 raise PluginUnavailable("plugin_owned_work_not_drained")
             thread, ready = self._thread, self._ready
-        if thread is not None:
+            started = ready.done() and not _failed(ready)
+            if not started:
+                # TASK-46512: _worker refuses a start that lands from now on, so
+                # its waiters get a typed refusal and it never runs unfinalized.
+                self._closed, self._catalog = True, {}
+        if started:
 
             async def finalize():
                 if self._ordinary_calls:
@@ -2718,23 +2727,33 @@ class PluginService:
                     raise PluginUnavailable("plugin_data_cleanup_not_drained")
                 usage.shutdown()
 
+            loop = ready.result()
+
+            def finish(done):
+                # TASK-46512: runs even if the close that queued finalize was
+                # cancelled or closed, so a finalized worker never runs on behind
+                # a closing service; a refused one stays closing, for a retry.
+                if not _failed(done):
+                    with self._lock:
+                        self._closed, self._catalog = True, {}
+                    loop.call_soon_threadsafe(loop.stop)
+
             # Root settlement runs on the owning worker; callers can still submit
             # exact terminal evidence after a refused close, but never new grants.
-            if ready.done() and not ready.cancelled() and ready.exception() is None:
-                await self._call(finalize, terminal=True)
-        with self._lock:
-            self._closed = True
-            self._catalog = {}
-        if thread is not None:
+            # A retry joins a finalize still pending: a second one would queue
+            # behind the first one's stop and never run.
+            finalized = self._finalizing
+            if finalized is None or (finalized.done() and _failed(finalized)):
+                finalized = self._finalizing = asyncio.run_coroutine_threadsafe(
+                    self._invoke(finalize, terminal=True), loop
+                )
+                finalized.add_done_callback(finish)
+            await _shielded(finalized)[1]
+        elif thread is not None:
             # TASK-45977: wait without touching the shared start. A close
-            # cancelled (or closed) meanwhile re-raises; the service is already
-            # closed, so the loop of a start that lands later is stopped when
-            # it does. Both futures are read, so a start that fails after its
-            # close gave up logs nothing.
-            waiting = asyncio.wrap_future(ready)
-            waiting.add_done_callback(_retrieve_outcome)
-            shielded = asyncio.shield(waiting)
-            shielded.add_done_callback(_retrieve_outcome)
+            # cancelled (or closed) meanwhile re-raises; _worker refuses the
+            # start when it lands, so nothing is left to stop.
+            waiting, shielded = _shielded(ready)
             try:
                 await shielded
             except Exception:  # noqa: BLE001 -- a failed start still needs joining.
@@ -2748,15 +2767,6 @@ class PluginService:
                     and task is not None
                     and not task.cancelling()
                 ):
-                    ready.add_done_callback(_stop_started_loop)
                     raise
-            loop = (
-                waiting.result()
-                if waiting.done()
-                and not waiting.cancelled()
-                and waiting.exception() is None
-                else None
-            )
-            if loop is not None:
-                loop.call_soon_threadsafe(loop.stop)
+        if thread is not None:
             await asyncio.to_thread(thread.join)
