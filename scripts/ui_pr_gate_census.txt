@@ -4595,3 +4595,12 @@ Tests/UI/test_console_no_reply_recovery_action.py
 # (and the refusal pinned). Whole file, three tests; serial 166 s on a loaded
 # Windows host.
 Tests/UI/test_console_fallback_pressed_draft.py
+# TASK-34000.34 (PR #4184, merged 2026-12-13): Search/RAG polish Pilots, kept
+# out of that PR so it touched no census file. Select evidence keeps its place
+# (L-17); a question gets a way to an answer and a stray click never asks the
+# model (L-13); the rail box runs in the canvas's mode, two-step when the paid
+# line is off screen (L-13); results land in view with Sources on two rows (L-23).
+Tests/UI/test_library_rag_select_evidence_keeps_place.py
+Tests/UI/test_library_rag_question_to_answer.py
+Tests/UI/test_library_rag_rail_submit_mode.py
+Tests/UI/test_library_rag_results_in_view.py
