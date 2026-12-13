@@ -13622,15 +13622,18 @@ class ConsoleChatController:
                     self._trace_call_boundaries_by_preparation[preparation_id] = (
                         exc.boundary if exc.boundary is not None else exc
                     )
-                    from .console_trace_call_recovery import provider_contact_for_pause
-
-                    self._trace_call_provider_contacts[preparation_id] = (
-                        provider_contact_for_pause(
-                            self.provider_gateway,
-                            continuation.stream_signals,
-                            dispatch_started=any_provider_started,
-                        )
+                    from .console_trace_call_recovery import (
+                        provider_contact_for_pause,
+                        trace_call_pause_copy,
                     )
+
+                    contact = provider_contact_for_pause(
+                        self.provider_gateway,
+                        continuation.stream_signals,
+                        dispatch_started=any_provider_started,
+                        failure=exc,  # TASK-45922: its trimmed history
+                    )
+                    self._trace_call_provider_contacts[preparation_id] = contact
                     current = self._preparation_by_id(preparation_id)
                     if current is not None and current.state in {
                         ConsoleTurnPreparationState.ACCEPTED,
@@ -13648,10 +13651,7 @@ class ConsoleChatController:
                             ),
                         )
                         if paused is not None:
-                            visible_copy = (
-                                "Trace capture could not start. Retry, Send without "
-                                "capture, or Cancel."
-                            )
+                            visible_copy = trace_call_pause_copy(contact)
                             self._set_run_state(
                                 ConsoleRunState.blocked(visible_copy),
                                 session_id=session_id,

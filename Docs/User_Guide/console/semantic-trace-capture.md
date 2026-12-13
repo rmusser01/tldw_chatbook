@@ -126,6 +126,20 @@ contacted". On this callout:
   database cannot be written at that moment, the callout says the
   cancellation could not be saved and the send stays paused.
 
+A long chat can outgrow the model's context window when compaction is Off,
+or when you answer the compaction hold with **Send without compacting**.
+Console then leaves the oldest messages out of the request, and the
+transcript notes "Earlier messages were trimmed to fit the model's context
+window (N dropped)." The trace cannot record a request that leaves out
+history it already recorded, so with Capture on that send stops at **Trace
+capture blocked**. The Problem line names the trim, and **Send without
+capture** is the first action. **Retry capture** stops at the same callout,
+and so does every later message in that chat while Capture is on; turn
+Capture off for the chat to keep sending. Character chats, and chats with the
+agent runtime off, send this way. A model with no listed context window is
+budgeted at 32,000 tokens, so a chat of long messages can reach this after a
+few dozen exchanges.
+
 When Console can prove the provider refused every earlier call of the send,
 none of these opens the "Response delivery status is unknown" panel. That panel is for a request
 that may have reached the provider without a known outcome: if the provider

@@ -3699,7 +3699,12 @@ class ConsoleProviderGateway:
                     if type(exc) in (TraceSurfaceChangeRefused, TraceReservationRefused)
                     and boundary is None
                     else "unknown"
-                )
+                ),
+                history_trimmed=(
+                    getattr(request, "dropped_messages", 0)
+                    if type(exc) is TraceSurfaceChangeRefused
+                    else 0
+                ),
             )
             if first_call and boundary is None:
                 scope.construction_failure = failure

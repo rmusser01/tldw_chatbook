@@ -30,10 +30,15 @@ class TraceCallPersistenceError(RuntimeError):
         *,
         boundary: object | None = None,
         reservation_status: TraceCallReservationStatus | None = None,
+        history_trimmed: int = 0,
     ) -> None:
         super().__init__("Provider call trace persistence failed.")
         self.boundary = boundary
         self.reservation_status = reservation_status
+        #: TASK-45922: how many messages the refused request's safety window
+        #: left out (0 when none). The planner cannot record a request that
+        #: drops history it recorded, so the card names the trim.
+        self.history_trimmed = history_trimmed
 
 
 class TraceSurfaceChangeRefused(ValueError):

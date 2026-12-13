@@ -1778,7 +1778,10 @@ _BUDGETS: dict[str, int] = {
     # 93a831b28e): 8,458 -> 8,459, dev's exact measurement.
     # 2026-12-12, dev red at eea35844d4 (measured): +12 -> 8,471.
     # Grew on #4071 and #4079 (merges on the light tier, which skips this file).
-    "tldw_chatbook/Chat/console_provider_gateway.py": 8471,
+    # 2026-12-13, TASK-45922 (owner rule 2026-10-04: raise by the change's own
+    # lines): 8,471 -> 8,476 (+5), exact. A refused reservation carries how
+    # many messages its request's safety window left out, so the card names it.
+    "tldw_chatbook/Chat/console_provider_gateway.py": 8476,
     # 2026-10-27, TASK-33620.15.22 (owner decision: a fix over a size ratchet
     # raises the row with a dated comment; never squeeze code to fit):
     # 7024 -> 7043 (+19). Send's readiness gets one owner,

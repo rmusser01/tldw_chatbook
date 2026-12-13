@@ -173,6 +173,11 @@ def _trace_call_copy(state: TraceCallRecoveryState) -> tuple[str, str, str] | No
             "automatic retry was not sent because its trace record could not "
             "be saved.",
         )
+    trimmed = getattr(state.provider_contact, "history_trimmed", 0)
+    if trimmed:  # TASK-45922: the request left out earlier messages
+        from ...Chat.console_trace_call_recovery import trimmed_history_copy
+
+        return trimmed_history_copy(trimmed, contacted)
     impact = {
         "yes": "Impact: The provider was contacted earlier in this send; this "
         "request was not sent. Choose how to continue.",
@@ -537,8 +542,13 @@ class TraceCallRecoveryCallout(Vertical):
             and getattr(state.provider_contact, "capture_unconfirmed", False)
         )
         retry.variant = "primary" if provider_error and not unconfirmed else "warning"
+        # TASK-45922: a trimmed history refuses Retry the same way.
+        trimmed = bool(
+            call_copy is not None
+            and getattr(state.provider_contact, "history_trimmed", 0)
+        )
         send_without = self.query_one("#console-trace-send-without", Button)
-        send_without.variant = "primary" if unconfirmed else "warning"
+        send_without.variant = "primary" if unconfirmed or trimmed else "warning"
         send_without.display = (
             state is not None and hold is None and not library and not resend
         )
