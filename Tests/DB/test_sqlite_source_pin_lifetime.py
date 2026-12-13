@@ -1,14 +1,28 @@
-"""Real delegated pin/capture resources and exact retirement outcomes."""
+"""Source pin lifetime on the pin paths that ship (TASK-45924).
+
+Off Windows, `_pin_sqlite_source` pins through a `pin_source` helper process
+(ADR-125). The helper holds the original descriptors. This process holds only
+the helper lease and the pin job's storage exclusion, so a pin's lifetime here
+is the lease's: nothing in this process allocates or closes a descriptor of the
+source. Windows launches no helper and pins in-process, through the descriptor
+branch after `_prepare_source_artifacts`.
+"""
+
+import os
+import subprocess
+import sys
 
 import pytest
 
 from Tests.TTS.test_profile_repository_maintenance import _run_private_child
 
+POSIX_HELPER = pytest.mark.skipif(
+    os.name == "nt", reason="Windows pins in-process; no pin_source helper there"
+)
+
 
 def _probe(control, names):
     import json
-    import subprocess
-    import sys
 
     result = subprocess.run(
         [
@@ -35,15 +49,8 @@ except AdmissionTimeout:
     return result.stdout.strip()
 
 
-def _pin_child(root, mode, after):
-    import os
+def _source(root):
     import sqlite3
-    import time
-    import types
-
-    from tldw_chatbook.DB import private_sqlite as private
-    from tldw_chatbook.Backup_Recovery import storage_admission as storage
-    from Tests.Backup_Recovery.test_core_owners import application_authority
 
     source = root / "source.sqlite"
     db = sqlite3.connect(source)
@@ -52,146 +59,178 @@ def _pin_child(root, mode, after):
     db.commit()
     db.close()
     source.chmod(0o600)
-    native_os = private.os
-    private.os = types.SimpleNamespace(**vars(native_os))
-    actual_prepare = private._prepare_source_artifacts
-    actual_open = private._open_artifact_fd
-    actual_native_close = private.private_paths._native_close
-    prepared = False
-    in_preflight = False
-    descriptors = []
-    calls = []
-    body = ValueError("original body")
+    return source
 
-    def prepare(*args, **kwargs):
-        nonlocal prepared, in_preflight
-        in_preflight = True
-        try:
-            result = actual_prepare(*args, **kwargs)
-        finally:
-            in_preflight = False
-        prepared = True
-        return result
 
-    def open_file(parent, leaf, **kwargs):
-        descriptor = actual_open(parent, leaf, **kwargs)
-        if prepared:
-            descriptors.append((parent, descriptor))
-        return descriptor
+def _pin_jobs():
+    from tldw_chatbook.Backup_Recovery import storage_admission as storage
+    from tldw_chatbook.DB import private_sqlite as private
 
-    def close(descriptor):
-        role = 0 if mode == "parent" else 1
-        if descriptors and descriptor == descriptors[0][role] and mode != "success":
-            calls.append(descriptor)
-            if after:
-                native_os.close(descriptor)
-                with pytest.raises(OSError):
-                    native_os.fstat(descriptor)
-            else:
-                assert native_os.fstat(descriptor)
-            raise OSError("pin close uncertainty")
-        return native_os.close(descriptor)
+    return [
+        j for j in storage._raw_operations if type(j) is private._SQLiteSourcePinJob
+    ]
 
-    def traversal_close(descriptor):
-        if mode == "parent" and descriptors and descriptor == descriptors[0][0]:
-            return close(descriptor)
-        if mode == "traversal" and in_preflight and not calls:
-            calls.append(descriptor)
-            if after:
-                actual_native_close(descriptor)
-            raise OSError("traversal close uncertainty")
-        return actual_native_close(descriptor)
 
-    private._prepare_source_artifacts = prepare
-    private._open_artifact_fd = open_file
-    private.os.close = close
-    private.private_paths._native_close = traversal_close
-    if mode.startswith("capture"):
-        patch = pytest.MonkeyPatch()
-        authority = application_authority(root, source, patch)
-        stage = root / "stage"
-        stage.mkdir(mode=0o700)
-        from tldw_chatbook.Backup_Recovery.admission import AdmissionError
+def _drains():
+    import time
 
-        with pytest.raises(AdmissionError, match="capture_resources_not_retired"):
-            with authority.maintenance(("core", "bootstrap.unbound"), 1) as session:
-                with session.capture_scope((source,), stage):
-                    with pytest.raises(OSError):
-                        with private._pin_sqlite_source(
-                            "recovery.files.tts", source, allow_memory=False
-                        ):
-                            pass
-                    job = next(
-                        j
-                        for j in storage._raw_operations
-                        if type(j) is private._SQLiteSourcePinJob
-                    )
-                    assert job.capture_lease in job.capture_lease.scope.resources
-                    assert job in job.capture_lease.scope.resources
-                    assert not job.leases
-        assert storage._failed_capture_holds
-        assert (
-            _probe(authority.control_root, ("core", "bootstrap.unbound")) == "blocked"
-        )
-        with pytest.raises(Exception):
-            job.retire()
-        assert len(calls) == 1
-        return
+    from tldw_chatbook.Backup_Recovery import storage_admission as storage
 
-    if mode == "success":
-        with private._pin_sqlite_source(
-            "tts.profile_backup", source, allow_memory=False
-        ) as pinned:
-            actual = (pinned.parent_fd, pinned.file_fd)
-            job = next(
-                j
-                for j in storage._raw_operations
-                if type(j) is private._SQLiteSourcePinJob
-            )
-            hold = storage._holds[job.leases[0]._key]
-            assert os.fstat(actual[1]).st_ino == source.stat().st_ino
-        for descriptor in actual:
-            with pytest.raises(OSError):
-                os.fstat(descriptor)
-        assert not any(
-            type(j) is private._SQLiteSourcePinJob for j in storage._raw_operations
-        )
-    else:
-        with pytest.raises((OSError, ValueError)):
-            with private._pin_sqlite_source(
-                "tts.profile_backup", source, allow_memory=False
-            ):
-                if mode == "body":
-                    raise body
-        job = next(
-            j for j in storage._raw_operations if type(j) is private._SQLiteSourcePinJob
-        )
-        assert job.cleanup_errors and len(calls) == 1
-        if mode == "body":
-            assert job.body_error is body
-        if mode == "traversal":
-            assert job.traversal_failures and job.traversal_descriptors
-        hold = storage._holds[job.leases[0]._key]
-        assert _probe(hold.authority.control_root, hold.names) == "blocked"
-        with pytest.raises(Exception):
-            job.retire()
-        assert len(calls) == 1
     pause = storage._begin_local_pause()
     try:
-        assert pause.drain(time.monotonic() + 0.02) is (mode == "success")
-        if mode == "success":
-            assert (
-                not storage._startups
-            )  # This minimal helper child never admits app startup.
-            assert _probe(hold.authority.control_root, hold.names) == "entered"
+        return pause.drain(time.monotonic() + 0.05)
     finally:
         pause.resume()
 
 
-@pytest.mark.parametrize("mode", ["file", "parent", "body", "traversal", "capture"])
-@pytest.mark.parametrize("after", [False, True])
-def test_native_pin_failure_keeps_original_resources_and_excludes_maintenance(
-    tmp_path, mode, after
+def _pin_child(root, mode, cleanup):
+    import contextlib
+    import time
+
+    from tldw_chatbook.Backup_Recovery import storage_admission as storage
+    from tldw_chatbook.Backup_Recovery.bootstrap import RecoveryRequired
+    from tldw_chatbook.DB import private_sqlite as private
+    from tldw_chatbook.DB import private_sqlite_process as process
+
+    source = _source(root)
+    named = source.stat()
+    real_close = process.HelperLease.close
+    leases, faked, seen = [], [], {}
+
+    def close(lease):
+        # The pin's own cleanup is the first close of its lease. When it comes
+        # back uncertain, the helper's exit is unconfirmed: still running, or
+        # reaped behind a failed report. Every later close is the real one.
+        if cleanup != "certain" and leases and lease is leases[0] and not faked:
+            faked.append(lease)
+            if cleanup == "reaped":
+                real_close(lease)
+            raise process.HelperCleanupError()
+        real_close(lease)
+
+    process.HelperLease.close = close
+    body = ValueError("original body")
+    deadline = process.OperationDeadline(time.monotonic() + 30)
+    owner = "recovery.files.tts" if mode == "capture" else "tts.profile_backup"
+
+    def pin(reservation):
+        # Observed here, asserted after the pin: a failing assertion inside it
+        # would become the pin's own error.
+        with private._pin_sqlite_source(
+            owner,
+            source,
+            allow_memory=False,
+            reservation=reservation,
+            deadline=deadline,
+        ) as pinned:
+            leases.append(pinned.lease)
+            seen.update(
+                running=pinned.lease._child.poll() is None,
+                descriptors=(pinned.parent_fd, pinned.file_fd),
+                identity=(pinned.identity.dev, pinned.identity.ino),
+                probe=_probe(*group) if mode != "capture" else "blocked",
+            )
+            if mode == "body":
+                raise body
+
+    def pin_and_settle():
+        with private._helper_operation(2, deadline) as reservation:
+            try:
+                pin(reservation)
+            except BaseException as error:  # noqa: BLE001 - the outcome is asserted below
+                caught = error
+            else:
+                caught = None
+            if not seen:
+                raise AssertionError("the pin never came up") from caught
+            # A live helper held the original inode; this process held none.
+            # Maintenance of the source was excluded while the pin lived (in
+            # capture mode this process holds that maintenance itself).
+            assert seen == {
+                "running": True,
+                "descriptors": (-1, -1),
+                "identity": (named.st_dev, named.st_ino),
+                "probe": "blocked",
+            }, seen
+            if cleanup == "certain":
+                assert caught is (body if mode == "body" else None)
+                assert not _pin_jobs()
+            else:
+                assert type(caught) is process.HelperCleanupError
+                assert caught.__cause__ is (body if mode == "body" else None)
+                [job] = _pin_jobs()
+                assert job.body_error is (body if mode == "body" else None)
+                # The job keeps its original lease; it never drops or replaces it.
+                assert job.source.lease is leases[0]
+                if cleanup == "running":
+                    # That helper still holds the original inode.
+                    result = private._helper_result(
+                        source, leases[0].request("recheck_source", deadline=deadline)
+                    )
+                    assert (result.main_identity.dev, result.main_identity.ino) == (
+                        named.st_dev,
+                        named.st_ino,
+                    )
+                with pytest.raises(
+                    RecoveryRequired, match="sqlite_pin_resources_not_retired"
+                ):
+                    job.retire()
+        # The reservation settled every helper, the uncertain one included ...
+        assert [lease.cleanup_state for lease in leases] == ["reaped"]
+        if cleanup != "certain":
+            # ... and the job still does not retire.
+            assert _pin_jobs() == [job]
+            with pytest.raises(
+                RecoveryRequired, match="sqlite_pin_resources_not_retired"
+            ):
+                job.retire()
+
+    if mode == "capture":
+        from Tests.Backup_Recovery.test_core_owners import application_authority
+        from tldw_chatbook.Backup_Recovery.admission import AdmissionError
+
+        authority = application_authority(root, source, pytest.MonkeyPatch())
+        stage = root / "stage"
+        stage.mkdir(mode=0o700)
+        names = ("core", "bootstrap.unbound")
+        failures = []
+        try:
+            with (
+                contextlib.nullcontext()
+                if cleanup == "certain"
+                else pytest.raises(
+                    AdmissionError, match="capture_resources_not_retired"
+                )
+            ):
+                with authority.maintenance(names, 1) as session:
+                    with session.capture_scope((source,), stage):
+                        try:
+                            pin_and_settle()
+                        except BaseException as error:  # noqa: BLE001 - re-raised below
+                            failures.append(error)
+        finally:
+            if failures:
+                # The root failure, not the scope outcome it changed.
+                raise failures[0]
+        assert bool(storage._failed_capture_holds) is (cleanup != "certain")
+        group = (authority.control_root, names)
+    else:
+        # The admission group that holds the source: free before the pin.
+        lease = storage.acquire_storage(source)
+        hold = storage._holds[lease._key]
+        group = (hold.authority.control_root, hold.names)
+        lease.close()
+        assert _probe(*group) == "entered"
+        pin_and_settle()
+    assert _probe(*group) == ("entered" if cleanup == "certain" else "blocked")
+    assert _drains() is (cleanup == "certain")
+
+
+@POSIX_HELPER
+@pytest.mark.parametrize("cleanup", ["certain", "running", "reaped"])
+@pytest.mark.parametrize("mode", ["plain", "body", "capture"])
+def test_pin_keeps_its_lease_and_maintenance_exclusion_until_its_helper_cleanup_is_certain(
+    tmp_path, mode, cleanup
 ):
     _run_private_child(
         tmp_path,
@@ -199,30 +238,119 @@ def test_native_pin_failure_keeps_original_resources_and_excludes_maintenance(
 import sys
 from pathlib import Path
 from Tests.DB.test_sqlite_source_pin_lifetime import _pin_child
-_pin_child(Path(sys.argv[1]), sys.argv[2], sys.argv[3] == 'True')
+_pin_child(Path(sys.argv[1]), sys.argv[2], sys.argv[3])
 """,
         mode,
-        str(after),
+        cleanup,
     )
 
 
-def test_positive_native_pin_retirement_allows_later_maintenance(tmp_path):
+def _pause_child(root):
+    import time
+
+    from tldw_chatbook.Backup_Recovery import storage_admission as storage
+    from tldw_chatbook.Backup_Recovery.bootstrap import RecoveryRequired
+    from tldw_chatbook.DB import private_sqlite as private
+    from tldw_chatbook.DB import private_sqlite_process as process
+
+    source = _source(root)
+    pauses, starts = [], []
+    real_admit, real_start = (
+        private._SQLiteSourcePinJob.admit,
+        process.HelperLease.start,
+    )
+
+    def admit(job):
+        real_admit(job)
+        pauses.append(storage._begin_local_pause())  # once the pin is admitted
+
+    def start(request, **kwargs):
+        starts.append(request.path)
+        return real_start(request, **kwargs)
+
+    private._SQLiteSourcePinJob.admit = admit
+    process.HelperLease.start = start
+    deadline = process.OperationDeadline(time.monotonic() + 30)
+    with private._helper_operation(2, deadline) as reservation:
+        with pytest.raises(RecoveryRequired, match="storage_locally_paused"):
+            with private._pin_sqlite_source(
+                "tts.profile_backup",
+                source,
+                allow_memory=False,
+                reservation=reservation,
+                deadline=deadline,
+            ):
+                pytest.fail("paused pin admitted")
+    # Refused before its helper started; the job retired, so the pause drains.
+    assert starts == []
+    assert not _pin_jobs()
+    try:
+        assert pauses[0].drain(time.monotonic() + 0.05)
+    finally:
+        pauses[0].resume()
+
+
+@POSIX_HELPER
+def test_local_pause_refuses_a_pin_before_its_helper_starts_and_drains(tmp_path):
     _run_private_child(
         tmp_path,
         """
 import sys
 from pathlib import Path
-from Tests.DB.test_sqlite_source_pin_lifetime import _pin_child
-_pin_child(Path(sys.argv[1]), "success", False)
+from Tests.DB.test_sqlite_source_pin_lifetime import _pause_child
+_pause_child(Path(sys.argv[1]))
 """,
     )
 
 
-def test_capture_mismatched_pin_refuses_before_preflight(tmp_path, monkeypatch):
+@POSIX_HELPER
+def test_missing_source_is_refused_by_the_helper_and_the_pin_job_retires(
+    tmp_path, monkeypatch
+):
+    import time
+
+    from tldw_chatbook.Backup_Recovery import storage_admission as storage
+    from tldw_chatbook.DB import private_sqlite as private
+    from tldw_chatbook.DB import private_sqlite_process as process
+    from tldw_chatbook.Utils.private_paths import PrivatePathError
+
+    leases = []
+    real_start = process.HelperLease.start
+
+    def start(request, **kwargs):
+        leases.append(real_start(request, **kwargs))
+        return leases[-1]
+
+    monkeypatch.setattr(process.HelperLease, "start", start)
+    before = set(storage._raw_operations)
+    deadline = process.OperationDeadline(time.monotonic() + 30)
+    with private._helper_operation(2, deadline) as reservation:
+        with pytest.raises(PrivatePathError):
+            with private._pin_sqlite_source(
+                "tts.profile_backup",
+                tmp_path / "missing.sqlite",
+                allow_memory=False,
+                reservation=reservation,
+                deadline=deadline,
+            ):
+                pytest.fail("missing source admitted")
+        # The helper's own preflight refused it, and its process is gone.
+        assert [lease.initial_response["status"] for lease in leases] == [
+            "private_path_error"
+        ]
+        assert leases[0].cleanup_state == "reaped"
+    assert storage._raw_operations == before
+
+
+@POSIX_HELPER
+def test_capture_mismatched_pin_refuses_before_any_helper_starts(tmp_path, monkeypatch):
     import sqlite3
+    import time
+
     from Tests.Backup_Recovery.test_core_owners import application_authority
     from tldw_chatbook.Backup_Recovery.bootstrap import RecoveryRequired
     from tldw_chatbook.DB import private_sqlite as private
+    from tldw_chatbook.DB import private_sqlite_process as process
 
     source, foreign = tmp_path / "source.sqlite", tmp_path / "foreign.sqlite"
     for name in (source, foreign):
@@ -233,488 +361,101 @@ def test_capture_mismatched_pin_refuses_before_preflight(tmp_path, monkeypatch):
     authority = application_authority(tmp_path, source, monkeypatch)
     stage = tmp_path / "stage"
     stage.mkdir(mode=0o700)
-    effects = []
-    original = private._prepare_source_artifacts
+    starts = []
+    real_start = process.HelperLease.start
 
-    def observe(*args, **kwargs):
-        effects.append(args)
-        return original(*args, **kwargs)
+    def start(request, **kwargs):
+        starts.append(request.path)
+        return real_start(request, **kwargs)
 
-    monkeypatch.setattr(private, "_prepare_source_artifacts", observe)
+    monkeypatch.setattr(process.HelperLease, "start", start)
+    deadline = process.OperationDeadline(time.monotonic() + 30)
     with authority.maintenance(("core", "bootstrap.unbound"), 1) as session:
         with session.capture_scope((source,), stage):
-            with pytest.raises(RecoveryRequired, match="capture_path_outside_scope"):
-                with private._pin_sqlite_source(
-                    "recovery.files.tts", foreign, allow_memory=False
+            with private._helper_operation(2, deadline) as reservation:
+                with pytest.raises(
+                    RecoveryRequired, match="capture_path_outside_scope"
                 ):
-                    pytest.fail("foreign pin was admitted")
-    assert effects == []
+                    with private._pin_sqlite_source(
+                        "recovery.files.tts",
+                        foreign,
+                        allow_memory=False,
+                        reservation=reservation,
+                        deadline=deadline,
+                    ):
+                        pytest.fail("foreign pin was admitted")
+                # No helper started, so no preflight ran and nothing was opened.
+                assert starts == []
+                # Control: the scope's own source is pinned by a helper.
+                with private._pin_sqlite_source(
+                    "recovery.files.tts",
+                    source,
+                    allow_memory=False,
+                    reservation=reservation,
+                    deadline=deadline,
+                ) as pinned:
+                    assert pinned.lease is not None
+                assert len(starts) == 1
 
 
-def test_missing_source_rejection_positively_retires_preflight(tmp_path):
-    from tldw_chatbook.DB import private_sqlite as private
-    from tldw_chatbook.Backup_Recovery import storage_admission as storage
+def test_windows_os_facade_satisfies_the_descriptor_pin_guard():
+    """On Windows the pin takes its in-process descriptor branch (TASK-45924 AC2).
 
-    before = set(storage._raw_operations)
-    with pytest.raises(OSError):
-        with private._pin_sqlite_source(
-            "tts.profile_backup", tmp_path / "missing.sqlite", allow_memory=False
-        ):
-            pytest.fail("missing source admitted")
-    assert storage._raw_operations == before
+    `private_paths` takes `os` and its flags from `platform_files.os`, which on
+    Windows is the `WindowsOS` facade, not the stdlib module (whose `O_NOFOLLOW`
+    is 0 there). Imported under the facade, the guard before that branch holds;
+    `_WINDOWS_PLATFORM` is `os.name == "nt"`, true there.
+    """
+    script = """
+import sys
+import tldw_chatbook.Utils.platform_files as platform_files
+from tldw_chatbook.Utils.windows_files import WindowsOS
+assert "tldw_chatbook.Utils.private_paths" not in sys.modules
+platform_files.os = WindowsOS()
+from tldw_chatbook.Utils import private_paths
+assert private_paths.os is platform_files.os
+print(private_paths._posix_guards_available())
+"""
+    result = subprocess.run(
+        [sys.executable, "-c", script], capture_output=True, text=True, timeout=60
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.splitlines()[-1] == "True"
 
 
-def _partial_child(root, phase):
-    import os
+@pytest.mark.skipif(
+    os.name != "nt", reason="the descriptor branch is Windows' pin path"
+)
+def test_windows_pin_holds_its_descriptors_in_process(tmp_path):
     import sqlite3
-    import types
-    from tldw_chatbook.DB import private_sqlite as private
-    from tldw_chatbook.Backup_Recovery import storage_admission as storage
+    import time
+    import warnings
 
-    source = root / "source.sqlite"
+    from tldw_chatbook.Backup_Recovery import storage_admission as storage
+    from tldw_chatbook.DB import private_sqlite as private
+    from tldw_chatbook.DB.private_sqlite_process import OperationDeadline
+
+    source = tmp_path / "source.sqlite"
     db = sqlite3.connect(source)
     db.execute("CREATE TABLE records(value)")
     db.close()
-    source.chmod(0o600)
-    if phase == "symlink_unreturned":
-        from pathlib import Path
-
-        source = Path("/var") / source.relative_to("/private/var")
-    pause = None
-    actual = private._open_artifact_fd
-    descriptors = []
-    unknown = phase in (
-        "directory_unknown",
-        "unknown_then_success",
-        "capture_unknown",
-        "file_unknown",
-        "final_file_unknown",
-    )
-    failure = (
-        OSError("native allocation return failed")
-        if unknown
-        else ValueError("native allocation return failed")
-    )
-    final_ready = False
-    if phase.startswith("final_file"):
-        actual_prepare_final = private._prepare_source_artifacts
-
-        def prepare_final(*args, **kwargs):
-            nonlocal final_ready
-            result = actual_prepare_final(*args, **kwargs)
-            final_ready = True
-            return result
-
-        private._prepare_source_artifacts = prepare_final
-
-    def open_file(*args, **kwargs):
-        if phase == "file_unknown" or phase == "final_file_unknown" and final_ready:
-            native_os = private.os
-
-            def provider(*args, **kwargs):
-                fd = native_os.open(*args, **kwargs)
-                descriptors.append(fd)
-                raise failure
-
-            private.os = types.SimpleNamespace(**vars(native_os))
-            private.os.open = provider
-            try:
-                return actual(*args, **kwargs)
-            finally:
-                private.os = native_os
-        fd = actual(*args, **kwargs)
-        if not phase.startswith("final_file") or final_ready:
-            descriptors.append(fd)
-        if phase == "unreturned" or phase == "final_file_wrapper" and final_ready:
-            raise failure
-        return fd
-
-    private._open_artifact_fd = open_file
-    if phase in (
-        "directory_unreturned",
-        "directory_unknown",
-        "unknown_then_success",
-        "capture_unknown",
-        "component_unreturned",
-        "symlink_unreturned",
-        "pause",
-    ):
-        root_opens = 0
-        actual_prepare = private._prepare_source_artifacts
-        native_open = private.private_paths._native_open
-        active = False
-
-        def prepare(*args, **kwargs):
-            nonlocal active
-            active = True
-            try:
-                return actual_prepare(*args, **kwargs)
-            finally:
-                active = False
-
-        def open_directory(*args, **kwargs):
-            nonlocal pause, root_opens
-            if active and phase in (
-                "directory_unknown",
-                "unknown_then_success",
-                "capture_unknown",
-            ):
-                native_os = private.private_paths.os
-
-                def provider(*args, **kwargs):
-                    fd = native_os.open(*args, **kwargs)
-                    descriptors.append(fd)
-                    raise failure
-
-                private.private_paths.os = types.SimpleNamespace(**vars(native_os))
-                private.private_paths.os.open = provider
-                try:
-                    return native_open(*args, **kwargs)
-                finally:
-                    private.private_paths.os = native_os
-            fd = native_open(*args, **kwargs)
-            if active:
-                if args[0] == os.sep:
-                    root_opens += 1
-                chosen = (
-                    phase == "directory_unreturned"
-                    or phase == "component_unreturned"
-                    and args[0] != os.sep
-                    or phase == "symlink_unreturned"
-                    and args[0] == os.sep
-                    and root_opens == 2
-                    or phase == "pause"
-                )
-                if chosen:
-                    descriptors.append(fd)
-                    if phase == "pause":
-                        pause = storage._begin_local_pause()
-                    else:
-                        raise failure
-            return fd
-
-        private._prepare_source_artifacts = prepare
-        private.private_paths._native_open = open_directory
-    if phase == "metadata":
-
-        def check(*args, **kwargs):
-            raise failure
-
-        private._artifact_postcondition_holds = check
-    from tldw_chatbook.Backup_Recovery.bootstrap import RecoveryRequired
-
-    def run():
-        with pytest.raises((ValueError, OSError, RecoveryRequired)):
+    before = set(storage._raw_operations)
+    deadline = OperationDeadline(time.monotonic() + 30)
+    with warnings.catch_warnings():
+        # Windows ACL privacy is unclaimed (ADR-029); the warning is once per owner.
+        warnings.simplefilter("ignore", private.SQLitePrivacyUnverifiedWarning)
+        with private._helper_operation(2, deadline) as reservation:
             with private._pin_sqlite_source(
-                "recovery.files.tts"
-                if phase == "capture_unknown"
-                else "tts.profile_backup",
+                "tts.profile_backup",
                 source,
                 allow_memory=False,
-            ):
-                pytest.fail("failed source admitted")
-
-    if phase == "capture_unknown":
-        from Tests.Backup_Recovery.test_core_owners import application_authority
-        from tldw_chatbook.Backup_Recovery.admission import AdmissionError
-
-        authority = application_authority(root, source, pytest.MonkeyPatch())
-        stage = root / "stage"
-        stage.mkdir(mode=0o700)
-        with pytest.raises(AdmissionError, match="capture_resources_not_retired"):
-            with authority.maintenance(("core", "bootstrap.unbound"), 1) as session:
-                with session.capture_scope((source,), stage):
-                    run()
-        assert storage._failed_capture_holds
-        assert (
-            _probe(authority.control_root, ("core", "bootstrap.unbound")) == "blocked"
-        )
-    else:
-        run()
-    jobs = [
-        j for j in storage._raw_operations if type(j) is private._SQLiteSourcePinJob
-    ]
-    if phase in (
-        "file_unknown",
-        "final_file_unknown",
-        "directory_unknown",
-        "unknown_then_success",
-        "capture_unknown",
-    ):
-        assert len(jobs) == 1 and jobs[0].allocation_pending
-        assert os.fstat(descriptors[0])
-        if phase == "unreturned":
-            assert os.fstat(descriptors[0]).st_ino == source.stat().st_ino
-        assert failure is jobs[0].body_error or failure in jobs[0].allocation_failures
-        if phase == "unknown_then_success":
-            job = jobs[0]
-            job.open_traversal(os.sep, private.private_paths._DIRECTORY_OPEN_FLAGS)
-            job.finish(None)
-            assert not job.allocation_pending and job.allocation_failures
-            assert job in storage._raw_operations
-        if phase != "capture_unknown":
-            hold = storage._holds[jobs[0].leases[0]._key]
-            assert _probe(hold.authority.control_root, hold.names) == "blocked"
-    else:
-        assert not jobs
-        with pytest.raises(OSError):
-            os.fstat(descriptors[0])
-        if pause is not None:
-            import time
-
-            assert pause.drain(time.monotonic() + 0.05)
-            pause.resume()
-
-
-@pytest.mark.parametrize(
-    "phase",
-    [
-        "unreturned",
-        "file_unknown",
-        "final_file_unknown",
-        "final_file_wrapper",
-        "metadata",
-        "directory_unreturned",
-        "directory_unknown",
-        "unknown_then_success",
-        "capture_unknown",
-        "component_unreturned",
-        "symlink_unreturned",
-        "pause",
-    ],
-)
-def test_partial_native_allocation_distinguishes_unreturned_from_retired(
-    tmp_path, phase
-):
-    _run_private_child(
-        tmp_path,
-        """
-import sys
-from pathlib import Path
-from Tests.DB.test_sqlite_source_pin_lifetime import _partial_child
-_partial_child(Path(sys.argv[1]), sys.argv[2])
-""",
-        phase,
-    )
-
-
-def _alias_child(root, mode):
-    import sqlite3
-    import time
-    from pathlib import Path
-    from threading import Event
-    from Tests.Backup_Recovery.test_core_owners import application_authority
-    from tldw_chatbook.Backup_Recovery import storage_admission as storage
-    from tldw_chatbook.Backup_Recovery.admission import AdmissionError
-    from tldw_chatbook.Backup_Recovery.models import (
-        DISCOVERY_CONTEXT_KEY,
-        DiscoveryContext,
-    )
-    from tldw_chatbook.Backup_Recovery.profile_paths import database_path
-    from tldw_chatbook.DB import private_sqlite as private
-    from tldw_chatbook.TTS.recovery import recovery_adapters, _SCHEMA
-
-    lexical_root = Path("/var") / root.relative_to("/private/var")
-    config = {
-        "paths": {"data_dir": str(lexical_root / "data")},
-        "general": {"users_name": "Ada"},
-        DISCOVERY_CONTEXT_KEY: DiscoveryContext(root / "profile.toml", "p"),
-    }
-    source = database_path(config, "tts_profiles_db_path")
-    assert str(source).startswith("/var/") and source != source.resolve()
-    canonical = source.resolve()
-    canonical.parent.mkdir(parents=True, mode=0o700)
-    db = sqlite3.connect(canonical)
-    for sql in sorted(
-        _SCHEMA[0][1], key=lambda text: not text.startswith("CREATE TABLE")
-    ):
-        db.execute(sql)
-    db.execute("PRAGMA user_version=4")
-    db.close()
-    canonical.chmod(0o600)
-    custom = dict(config, database={"tts_profiles_db_path": str(source)})
-    assert database_path(custom, "tts_profiles_db_path") == canonical
-    adapter = next(a for a in recovery_adapters() if a.owner_id == "tts.profile_store")
-    item = next(
-        i
-        for i in adapter.discover(config)
-        if i.path == source and i.status == "included"
-    )
-    stage = root / "stage"
-    stage.mkdir(mode=0o700)
-    destination = stage / "tts.db"
-    if mode == "ordinary":
-        private.copy_private_sqlite("recovery.files.tts", source, destination)
-        assert destination.is_file()
-    else:
-        patch = pytest.MonkeyPatch()
-        authority = application_authority(root, source, patch)
-        with authority.maintenance(("core", "bootstrap.unbound"), 1) as session:
-            with session.capture_scope((source,), stage):
-                adapter.capture(item, destination, Event())
-                assert destination.is_file()
-        assert not storage._failed_capture_holds
-        assert (
-            _probe(authority.control_root, ("core", "bootstrap.unbound")) == "entered"
-        )
-    jobs = [
-        job
-        for job in storage._raw_operations
-        if type(job) is private._SQLiteSourcePinJob
-    ]
-    assert not jobs
-    pause = storage._begin_local_pause()
-    try:
-        assert pause.drain(time.monotonic() + 0.02)
-    finally:
-        pause.resume()
-
-
-@pytest.mark.parametrize("mode", ["ordinary", "capture"])
-def test_trusted_alias_copy_positively_retires_native_resources(tmp_path, mode):
-    _run_private_child(
-        tmp_path,
-        """
-import sys
-from pathlib import Path
-from Tests.DB.test_sqlite_source_pin_lifetime import _alias_child
-_alias_child(Path(sys.argv[1]), sys.argv[2])
-""",
-        mode,
-    )
-
-
-def _optional_sidecar_child(root, mode, suffix, race="disappear"):
-    import os
-    import sqlite3
-    import time
-    from tldw_chatbook.DB import private_sqlite as private
-    from tldw_chatbook.Backup_Recovery import storage_admission as storage
-
-    source = root / "source.sqlite"
-    db = sqlite3.connect(source)
-    db.execute("CREATE TABLE records(value)")
-    db.execute("INSERT INTO records VALUES ('preserved')")
-    db.commit()
-    db.close()
-    source.chmod(0o600)
-    sidecar = source.with_name(source.name + suffix)
-    sidecar.write_bytes(b"")
-    sidecar.chmod(0o600)
-    native_open = private._open_artifact_fd
-    removed = []
-    opened = []
-    unknown_descriptors = []
-
-    def disappear(parent, leaf, **kwargs):
-        if leaf == sidecar.name:
-            opened.append(leaf)
-            if not removed:
-                removed.append(leaf)
-                if race == "unknown_retry":
-                    import types
-
-                    native_os = private.os
-
-                    def provider(*args, **kwargs):
-                        fd = native_os.open(*args, **kwargs)
-                        unknown_descriptors.append(fd)
-                        raise FileNotFoundError("unreturned native allocation")
-
-                    private.os = types.SimpleNamespace(**vars(native_os))
-                    private.os.open = provider
-                    try:
-                        return native_open(parent, leaf, **kwargs)
-                    finally:
-                        private.os = native_os
-                if race == "replace":
-                    fd = native_open(parent, leaf, **kwargs)
-                    os.unlink(leaf, dir_fd=parent)
-                    sidecar.write_bytes(b"")
-                    sidecar.chmod(0o600)
-                    return fd
-                os.unlink(leaf, dir_fd=parent)
-        return native_open(parent, leaf, **kwargs)
-
-    private._open_artifact_fd = disappear
-    stage = root / "stage"
-    stage.mkdir(mode=0o700)
-    destination = stage / "copy.sqlite"
-    if mode == "capture":
-        from Tests.Backup_Recovery.test_core_owners import application_authority
-        from tldw_chatbook.Backup_Recovery.admission import AdmissionError
-        from contextlib import nullcontext
-
-        authority = application_authority(root, source, pytest.MonkeyPatch())
-        expected = (
-            pytest.raises(AdmissionError, match="capture_resources_not_retired")
-            if race == "unknown_retry"
-            else nullcontext()
-        )
-        with expected:
-            with authority.maintenance(("core", "bootstrap.unbound"), 1) as session:
-                with session.capture_scope((source,), stage):
-                    private.copy_private_sqlite(
-                        "recovery.files.tts", source, destination
-                    )
-        assert _probe(authority.control_root, ("core", "bootstrap.unbound")) == (
-            "blocked" if race == "unknown_retry" else "entered"
-        )
-    else:
-        private.copy_private_sqlite("recovery.files.tts", source, destination)
-    assert removed
-    if race == "disappear":
-        assert not sidecar.exists()
-    else:
-        assert len(opened) >= 2  # The actual optional generation retry ran.
-    if unknown_descriptors:
-        assert os.fstat(unknown_descriptors[0])
-        assert any(
-            job.allocation_failures
-            for job in storage._raw_operations
-            if type(job) is private._SQLiteSourcePinJob
-        )
-    db = sqlite3.connect(destination)
-    assert db.execute("SELECT value FROM records").fetchall() == [("preserved",)]
-    db.close()
-    pause = storage._begin_local_pause()
-    try:
-        assert pause.drain(time.monotonic() + 0.03) is (race != "unknown_retry")
-    finally:
-        pause.resume()
-
-
-@pytest.mark.parametrize("suffix", ["-wal", "-shm", "-journal"])
-@pytest.mark.parametrize("mode", ["ordinary", "capture"])
-def test_optional_sidecar_disappearing_before_open_preserves_copy_and_retirement(
-    tmp_path, mode, suffix
-):
-    _run_private_child(
-        tmp_path,
-        """
-import sys
-from pathlib import Path
-from Tests.DB.test_sqlite_source_pin_lifetime import _optional_sidecar_child
-_optional_sidecar_child(Path(sys.argv[1]), sys.argv[2], sys.argv[3])
-""",
-        mode,
-        suffix,
-    )
-
-
-@pytest.mark.parametrize("race", ["replace", "unknown_retry"])
-@pytest.mark.parametrize("mode", ["ordinary", "capture"])
-def test_optional_generation_retry_preserves_known_and_unknown_outcomes(
-    tmp_path, race, mode
-):
-    _run_private_child(
-        tmp_path,
-        """
-import sys
-from pathlib import Path
-from Tests.DB.test_sqlite_source_pin_lifetime import _optional_sidecar_child
-_optional_sidecar_child(Path(sys.argv[1]), sys.argv[2], "-journal", sys.argv[3])
-""",
-        mode,
-        race,
-    )
+                reservation=reservation,
+                deadline=deadline,
+            ) as pinned:
+                assert pinned.lease is None
+                assert pinned.parent_fd >= 0 and pinned.file_fd >= 0
+                assert private.private_paths._same_identity(
+                    private.os.fstat(pinned.file_fd),
+                    private.os.stat(source, follow_symlinks=False),
+                )
+    assert storage._raw_operations == before
