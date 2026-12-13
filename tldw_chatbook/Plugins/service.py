@@ -2792,6 +2792,11 @@ class PluginService:
             async def finalize():
                 if self._ordinary_calls:
                     raise PluginUnavailable("plugin_calls_not_drained")
+                with self._lock:
+                    # TASK-46512: a worker step that close's check raced (bind_run,
+                    # a hook or MCP reservation) may have recorded a run since.
+                    if self._live_runs:
+                        raise PluginUnavailable("plugin_owned_work_not_drained")
                 if any(
                     not task.done()
                     for task in self._coordinator.owner.acquisition_tasks

@@ -693,8 +693,6 @@ _PASSPHRASE = "test passphrase"
 
 async def _published_run(service):
     """A live, published, rootless run, the kind ``complete_run`` settles."""
-    from tldw_chatbook.Plugins.service import PluginRunOwnership
-
     await asyncio.wait_for(service.bootstrap(_PASSPHRASE), 30)
 
     def owner():
@@ -707,17 +705,23 @@ async def _published_run(service):
     )
     await service._call(lambda: owner().publish_process(token, {"runtime": "console"}))
     with service._lock:
-        service._live_runs[("inst-1", "run-1")] = PluginRunOwnership(
-            installation_id="inst-1",
-            workspace_id=None,
-            revision_digest="rev-1",
-            pending_id="pending-1",
-            run_id="run-1",
-            handle_id=None,
-            lease_token=token,
-            cancel=lambda: None,
-            completed=threading.Event(),
-        )
+        service._live_runs[("inst-1", "run-1")] = _run_record(token)
+
+
+def _run_record(token):
+    from tldw_chatbook.Plugins.service import PluginRunOwnership
+
+    return PluginRunOwnership(
+        installation_id="inst-1",
+        workspace_id=None,
+        revision_digest="rev-1",
+        pending_id="pending-1",
+        run_id="run-1",
+        handle_id=None,
+        lease_token=token,
+        cancel=lambda: None,
+        completed=threading.Event(),
+    )
 
 
 def _process_states(tmp_path):
@@ -765,6 +769,61 @@ async def test_a_close_during_a_runs_settle_waits_for_the_settle_to_be_recorded(
     # The row stayed "published" before: the settle was refused behind close.
     assert _process_states(tmp_path) == ["settled"], outcome
     assert outcome == [None]
+    assert str(refused) == "plugin_owned_work_not_drained"
+    assert service._closed
+    assert not stranded
+
+
+@managed_runtime
+@pytest.mark.asyncio
+async def test_a_close_during_a_runs_binding_refuses_until_its_settle_lands(tmp_path):
+    """A run recorded by a worker step that close's check raced still blocks close."""
+    from tldw_chatbook.Plugins.admission import PluginUnavailable
+
+    service = _service(tmp_path)
+    await asyncio.wait_for(service.bootstrap(_PASSPHRASE), 30)
+    thread = service._thread
+    # Hook and MCP reservations record their runs in this same dict.
+    assert service._live_runs is service.fences.runs
+    checked, go = threading.Event(), threading.Event()
+
+    def bind():  # bind_run's shape: check closing, reserve and publish, record
+        with service._lock:
+            if service._closing:
+                raise PluginUnavailable("plugin_service_closing")
+        owner = service._coordinator.owner
+        token = owner.reserve_launch(
+            "op-1", "inst-1", None, "rev-1", root_coverage="qualified_none"
+        )
+        owner.publish_process(token, {"runtime": "console"})
+        checked.set()
+        assert go.wait(5)  # close runs its locked checks now, before the record
+        with service._lock:
+            service._live_runs[("inst-1", "run-1")] = _run_record(token)
+
+    binding = asyncio.create_task(service._call(bind))
+    try:
+        assert await asyncio.to_thread(checked.wait, 5), "the binding never ran"
+        closing = asyncio.create_task(service.aclose())
+        for _ in range(5):  # close passes its checks and queues finalize
+            await asyncio.sleep(0)
+    finally:
+        go.set()
+    refused = None
+    try:
+        await asyncio.wait_for(binding, 10)
+        try:
+            await asyncio.wait_for(closing, 10)
+        except PluginUnavailable as error:
+            refused = error
+        agent, outcome = _in_agent_thread(lambda: service.complete_run("run-1"))
+        await asyncio.to_thread(agent.join, 10)
+        if refused is not None:  # retried once the settle has landed
+            await asyncio.wait_for(service.aclose(), 10)
+    finally:
+        stranded = await _end_worker(service, thread)
+    # The row stayed "published" before: close finished and refused the settle.
+    assert _process_states(tmp_path) == ["settled"], outcome
     assert str(refused) == "plugin_owned_work_not_drained"
     assert service._closed
     assert not stranded

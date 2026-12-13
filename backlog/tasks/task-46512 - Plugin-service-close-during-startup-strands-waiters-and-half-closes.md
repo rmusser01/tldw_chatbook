@@ -119,7 +119,7 @@ The reviewer's probes are in `/private/tmp/claude-501/s/100002625798/scratchpad/
 - `complete_run` popped its `_live_runs` record before it queued its terminal settle. Close therefore passed `plugin_owned_work_not_drained` and finalized ahead of the settle, then refused it.
 - The rootless run does not block `usage.shutdown()`, so its process row stayed `published` in `registry.sqlite3`. Backups then report `plugin_writers_active` until a later plugin unlock settles the row. If a checkpoint save fails with no data roots, the next session's `_reserve_launch` refuses the installation.
 - Fix: `complete_run` still adds `_terminal_runs` and sets `completed` first, but keeps the record until the settle returns, then pops it in a `finally`. A close meanwhile refuses `plugin_owned_work_not_drained` (retryable, as for any live run), or comes after the settle is recorded.
-- Hook (`hooks.py`) and MCP (`connection_ownership.py`) settles already pop their records inside the worker settle, so close waits for them the same way. `settle_data_user` has no production caller.
+- Hook (`hooks.py`) and MCP (`connection_ownership.py`) settles already pop their records inside the worker settle, so a close waits for an in-flight settle the same way. That holds only for settles, not for the reservation race (round 3 below). `settle_data_user` has no production caller.
 - **Trade-off:** an app shutdown that races a finishing run now sees a retryable `plugin_owned_work_not_drained`. Dev already produces that for a run that is still live.
 - Test `test_a_close_during_a_runs_settle_waits_for_the_settle_to_be_recorded`:
   1. Builds a published, rootless run with a live record.
@@ -155,4 +155,26 @@ The reviewer's probes are in `/private/tmp/claude-501/s/100002625798/scratchpad/
 - `Tests/Plugins` at -n 4: 1320 passed, 4 skipped, 3 failed. The 3 are the same dev reds, with the same errors.
 - `check_persistent_diagnostic_inventory.py`: verified with no drift. `ruff check`, `ruff --select F` and `ruff format --check`: clean. `Tests/lint/ruff_gate.py`: exit 0. `scripts/preflight.sh`: all checks passed.
 - `service.py` is now 2872 lines; it still has no size-ratchet row.
+
+**Review round 3 (2026-12-13, at 68f00ee1eb).** The round-2 Important and both nits were confirmed fixed. One Minor remained, already present on dev: a close could pass its live-run check while a run was being bound.
+- **The race:**
+  1. `bind_run`'s worker step checks `_closing`, then calls `reserve_launch` and `publish_process` without the lock.
+  2. A close in that gap finds `_live_runs` empty and queues finalize behind the step.
+  3. The step records the run.
+  4. Finalize succeeds, since `_ordinary_calls` is empty by then and the run is rootless.
+  5. The later `complete_run` settle is refused, and the row stays `published`.
+- Hook and MCP reservations (`hooks.py` `reserve`, `connection_ownership.py` `reserve`) have the same gap. They are ordinary worker calls that add their `hook:` or `mcp:` record to `fences.runs`, the same dict as `_live_runs`.
+- **Fix:** `finalize` re-checks `_live_runs` under the lock after its `_ordinary_calls` check, and refuses with `plugin_owned_work_not_drained` (retryable). Finalize runs on the worker only after any binding step ahead of it has finished, so this one check covers `bind_run` and both reservation paths.
+- **Test** `test_a_close_during_a_runs_binding_refuses_until_its_settle_lands`, from the reviewer's `rv_r3_probe_bind_race.py`:
+  1. Holds a `bind_run`-shaped worker step after its closing check and its reserve and publish, before its record.
+  2. Starts a close in that gap.
+  3. Lets the step record its run, then requires the close to refuse with `plugin_owned_work_not_drained`.
+  4. Settles the run with `complete_run`, retries the close, and reads the row from `registry.sqlite3`.
+  - It also asserts that `_live_runs` is `fences.runs`, which the hook and MCP coverage relies on.
+- **Control:** with 68f00ee1eb's `service.py`, which lacks only this re-check, the test fails: the close succeeds, the settle is refused, and the row stays `published`.
+- **Runs** (macOS, scratch-profile runner; no log has an "Operation not permitted" line):
+  - The file passed 25 of 25 in each of 6 runs with `-W error::RuntimeWarning -W error::pytest.PytestUnraisableExceptionWarning`, with none of the four warning lines.
+  - `Tests/Plugins` at -n 4: 1321 passed, 4 skipped, 3 failed. The 3 are the same dev reds, with the same errors.
+  - `ruff check`, `ruff --select F` and `ruff format --check`: clean. `ruff_gate.py`: exit 0. Preflight, including the diagnostic inventory: all checks passed.
+  - `service.py` is now 2877 lines; it still has no size-ratchet row.
 <!-- SECTION:NOTES:END -->
