@@ -233,7 +233,11 @@ class ResearchWindow(Vertical):
                 id="research-providers-input",
             )
             yield Button("Create Run", id="research-create-run", variant="primary")
-        yield Static(self.status_message, id="research-status")
+        # Status copy interpolates run ids, artifact names and errors, and
+        # none of it is intended markup ("Check [SearchSettings]" is literal);
+        # a `[/x]` would raise inside update() and set_status_line swallows it,
+        # leaving the previous status painted (TASK-37330).
+        yield Static(self.status_message, id="research-status", markup=False)
         with Horizontal(id="research-body"):
             yield ListView(id="research-run-list")
             with Vertical(id="research-detail-panel"):
@@ -264,8 +268,15 @@ class ResearchWindow(Vertical):
                     )
                     yield Button("Ask Follow-up", id="research-followup-ask")
                 yield Static("No follow-up yet.", id="research-followup-answer")
-                yield Static("No bundle loaded.", id="research-bundle-detail")
-                yield Static("No artifact loaded.", id="research-artifact-detail")
+                # Run queries, reports and claim lines are runtime text: a
+                # `[word]` would vanish as a style tag and an unmatched `[/x]`
+                # would raise inside update() (TASK-37330, CLAUDE.md markup rule).
+                yield Static(
+                    "No bundle loaded.", id="research-bundle-detail", markup=False
+                )
+                yield Static(
+                    "No artifact loaded.", id="research-artifact-detail", markup=False
+                )
                 yield Static(
                     "No research events captured yet.", id="research-event-log"
                 )
