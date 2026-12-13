@@ -713,7 +713,10 @@ _BUDGETS: dict[str, int] = {
     # decision): the receipt counts only items the keyword changed, the
     # write parks focus on nothing and lands it after, arming Delete closes
     # the chooser (+46/-9): 12285 -> 12322 (measured).
-    "tldw_chatbook/UI/Library_Modules/library_media_controller.py": 12322,
+    # 2026-12-13, same task, re-review nit (same owner decision): the
+    # focus-parking comment names exactly which keys are safe (+2):
+    # 12322 -> 12324 (measured).
+    "tldw_chatbook/UI/Library_Modules/library_media_controller.py": 12324,
     # 2026-09-08, wave-8 task 2 (notes controller PR, notes series 2/N):
     # born governed. 185 moved methods carrying 3,934 source lines of body,
     # plus the module docstring, imports, the constructor's 93 keyword-only

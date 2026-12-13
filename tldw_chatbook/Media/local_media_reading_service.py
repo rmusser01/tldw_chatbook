@@ -909,6 +909,12 @@ class LocalMediaReadingService:
         if set(next_keywords) == set(current):
             # TASK-34000.32 (L-19, review minor 1): nothing to change is not a
             # write -- no new version, no sync row -- and the caller is told.
+            # Re-review N-1: but a missing or deleted item still raises, as
+            # the write it skips would have.
+            if self._require_db().get_media_by_id(
+                normalized_media_id, include_trash=True
+            ) is None:
+                raise KeyError(f"Local media item not found: {media_id}")
             return {
                 "media_id": normalized_media_id,
                 "keywords": current,

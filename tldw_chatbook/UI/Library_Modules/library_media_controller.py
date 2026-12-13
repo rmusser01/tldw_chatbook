@@ -9991,9 +9991,11 @@ class LibraryMediaController:
             return False
         # Review minor 2: the claim's repaint gates every canvas control off
         # and prunes Keywords…, and Textual would park focus on the pane
-        # grip, where Enter collapses the pane, for the whole write. Nothing
-        # focused is the safe spot (the screen's keys all refuse mid-write);
-        # the completion lands focus back on Keywords….
+        # grip -- where Enter collapses the pane -- for the whole write. With
+        # nothing focused, Space and `s` reach their select-mode actions,
+        # which refuse while the write is in flight; Enter reaches no Media
+        # binding; Escape and Tab/F6 only move focus. The completion lands
+        # focus back on Keywords….
         self.set_focus(None)
         self._claim_library_media_mutation(
             self._run_library_media_bulk_keyword(media_ids, parts[0], remove=remove)

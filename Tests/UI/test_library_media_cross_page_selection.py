@@ -1206,7 +1206,6 @@ async def test_the_keyword_chooser_closes_by_escape_a_second_press_or_delete(
         db.close_connection()
 
 
-
 async def test_a_keyword_write_never_parks_focus_on_the_pane_grip(tmp_path, monkeypatch):
     """Review minor 2: while the write runs, every canvas control is gated off,
     and the claim's repaint used to leave focus on the Library pane grip --
@@ -1265,6 +1264,7 @@ async def test_a_keyword_write_never_parks_focus_on_the_pane_grip(tmp_path, monk
     finally:
         release.set()
         db.close_connection()
+
 
 async def test_a_refused_item_is_named_and_leaves_the_basket(tmp_path, monkeypatch):
     """Review Focus 3 / amendment point 4: one item the service refuses is
@@ -1397,9 +1397,12 @@ def test_a_keyword_change_that_changes_nothing_is_not_a_write(tmp_path):
     """Review minor 1, at the service: adding a keyword an item already has, or
     removing one it lacks, writes nothing (no new version, no sync row) and
     answers ``unchanged``; a real change still writes. Keywords are stored in
-    lower case.
+    lower case. An item that no longer exists is never "unchanged": a no-op
+    Remove on a missing or deleted item raises, as every write does
+    (re-review N-1).
 
     RED on f491d07cc4: both no-ops wrote a new version and said nothing.
+    RED on 58be883bfd (N-1): the missing-id Remove answered ``unchanged``.
     """
     from tldw_chatbook.DB.Client_Media_DB_v2 import MediaDatabase
 
@@ -1425,6 +1428,66 @@ def test_a_keyword_change_that_changes_nothing_is_not_a_write(tmp_path):
         assert "unchanged" not in added
         assert sorted(added["keywords"]) == ["bulk", "reading"]
         assert version() > before
+        with pytest.raises(KeyError, match="not found"):
+            service.update_media_keywords(999999, keywords=["nope"], mode="remove")
+        assert db.soft_delete_media(media_id)
+        with pytest.raises(KeyError, match="not found"):
+            service.update_media_keywords(media_id, keywords=["absent"], mode="remove")
+    finally:
+        db.close_connection()
+
+
+def test_an_item_deleted_mid_write_is_named_not_counted_as_lacking_it(tmp_path):
+    """Re-review N-1, through the Keywords worker over the REAL scope service:
+    an item deleted after the basket read (another writer) is refused by the
+    service, so the receipt names it and it leaves the selection -- it is
+    never counted in "did not have it". The live item still changes.
+
+    RED on 58be883bfd: 'Removed "bulk" from 1 item; 1 did not have it.' and
+    the deleted item stayed selected.
+    """
+    import asyncio
+    import types
+
+    from tldw_chatbook.DB.Client_Media_DB_v2 import MediaDatabase
+    from tldw_chatbook.UI.Library_Modules.library_media_controller import (
+        LibraryMediaController,
+    )
+
+    db = MediaDatabase(db_path=str(tmp_path / "media.db"), client_id="task-34000-32")
+    try:
+        live_id, gone_id = _seed(db, 2)
+        db.update_keywords_for_media(gone_id, [])  # it lacks the keyword...
+        basket = (f"local:media:{live_id}", f"local:media:{gone_id}")
+
+        async def resolve(ids):
+            # ...and is deleted after this read, before its own write.
+            assert db.soft_delete_media(gone_id)
+            return tuple(ids), ()
+
+        fake, state, _updates, notified, _released, _refreshed = _keyword_run_fake(
+            basket, resolve=resolve
+        )
+        fake.app_instance.media_reading_scope_service = MediaReadingScopeService(
+            LocalMediaReadingService(db), None
+        )
+        fake._drop_unresolved_library_media_selection = types.MethodType(
+            LibraryMediaController._drop_unresolved_library_media_selection, fake
+        )
+        asyncio.run(
+            LibraryMediaController._run_library_media_bulk_keyword(
+                fake, basket, "bulk", remove=True
+            )
+        )
+        assert notified == [
+            _receipt(
+                f'Removed "bulk" from 1 item. Couldn\'t change 1 item ("Item {gone_id}"); '
+                "it left the selection.",
+                refused=True,
+            )
+        ]
+        assert state.row_selection.ordered_ids == (f"local:media:{live_id}",)
+        assert _keywords_of(db, f"local:media:{live_id}") == []
     finally:
         db.close_connection()
 

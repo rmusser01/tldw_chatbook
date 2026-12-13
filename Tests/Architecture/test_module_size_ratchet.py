@@ -1894,7 +1894,10 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-12, TASK-34000.32 L-19 review fix round 1 (same owner
     # decision): a keyword change that changes nothing is not a write and
     # answers ``unchanged`` (+8): 6851 -> 6859 (measured).
-    "tldw_chatbook/Media/local_media_reading_service.py": 6859,
+    # 2026-12-13, same task, re-review N-1 (same owner decision): the no-op
+    # branch still raises for a missing or deleted item (+6): 6859 -> 6865
+    # (measured).
+    "tldw_chatbook/Media/local_media_reading_service.py": 6865,
     # 2026-10-31: re-measured after rebasing onto dev 198eca8b93 (owner rule: exact, or dev's row + this branch's growth where dev exceeds it): 6686 -> 6701.
     # 2026-10-31: re-measured after rebasing onto dev 4d6764b132 (owner rule: exact, or dev's row + this branch's growth where dev exceeds it): 6751 -> 6766.
     # PR3295, 2026-10-31: user size waiver; exact integrated measurement.
