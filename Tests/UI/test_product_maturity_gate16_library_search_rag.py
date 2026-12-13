@@ -40,6 +40,14 @@ from Tests.UI.test_library_shell import (
     _wait_for_library_shell,
 )
 
+# TASK-34000.34 (ruling 4): this file now changes in the PR, so the light job
+# runs it whole. Its mounted tests boot the real app through
+# `_build_test_app`; under the per-test sandbox the profile read raises
+# RecoveryRequired("raw_source_selection_changed") before any test body runs
+# (37 of 71 at 2026-12-11). The shared bootstrap profile is the route mounted
+# Library suites take, as in Tests/UI/test_library_rag_history_keyboard.py.
+pytestmark = [pytest.mark.bootstrap_profile]
+
 
 @pytest.fixture(autouse=True)
 def _ready_library_rag_provider(monkeypatch):
@@ -416,8 +424,9 @@ def test_empty_status_still_renders_the_routing_disclosure() -> None:
 
 
 def test_history_row_tooltip_names_current_mode_and_tracks_mode_changes() -> None:
-    """(RAG-38) Clicking a search-history row re-runs the query under the
-    CURRENT mode, not the mode it originally ran under -- history entries
+    """(RAG-38) Clicking a search-history row acts under the CURRENT mode
+    (Search re-runs it; RAG Answer fills the query box, TASK-34000.34), not
+    the mode it originally ran under -- history entries
     are bare strings, no mode is recorded per entry (an honest fix here is
     a tooltip, not a persistence/data-model change). Each row's tooltip
     must therefore name whichever mode is presently selected, and change
@@ -446,7 +455,12 @@ def test_history_row_tooltip_names_current_mode_and_tracks_mode_changes() -> Non
     search_row = search_rows["library-rag-history-0"]
     rag_row = rag_rows["library-rag-history-0"]
     assert search_row.tooltip == "Re-runs under the current mode (Search)."
-    assert rag_row.tooltip == "Re-runs under the current mode (RAG Answer)."
+    # TASK-34000.34 AC#7 reverses TASK-32716's re-run copy for RAG Answer: a
+    # row there only fills the query box (a run is a paid call), so its
+    # tooltip says that, still naming the current mode.
+    assert rag_row.tooltip == (
+        "Fills the query box under the current mode (RAG Answer)."
+    )
     # The dynamic pin: same history entry, same index, different mode ->
     # different tooltip text. A hardcoded string could not satisfy this.
     assert search_row.tooltip != rag_row.tooltip

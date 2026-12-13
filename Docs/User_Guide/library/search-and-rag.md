@@ -18,7 +18,13 @@ Two ways, both inside the Library screen (**Ctrl+3** — see
 
 - Click the **"Search / RAG"** row in the rail's **Browse** section.
 - Type into the rail's **"Search Library…"** box and press Enter — you land
-  on this canvas in **Search** mode and the query runs immediately.
+  on this canvas and the query runs immediately — in the canvas's current
+  mode when you are already on Search / RAG (in RAG Answer that is a paid
+  ask, made only while the "To \<provider> · \<model>" line above Run is on
+  screen — otherwise the first Enter shows it and the second asks), or as
+  **Search** from any
+  other canvas; if that overrode RAG Answer, the Evidence note line says
+  "Ran as Search from the rail box".
   (Submitting the box empty just opens the canvas.)
 
 ## Layout tour
@@ -32,7 +38,9 @@ Top to bottom on the main canvas:
   spacing; it used to read "Library Search/RAG").
 - **Query row** — the **"mode: ✓ Search ⇄ RAG Answer"** toggle (both modes
   are on the label with ✓ on the active one; one click flips to the other),
-  the query box ("Ask or search Library sources"), and **Run** (reads
+  the query box (its placeholder says what the mode does: "Words to find in
+  Library sources" in Search, "Ask a question about Library sources" in RAG
+  Answer), and **Run** (reads
   "Searching…" while a search is in flight). A one-line status sits
   underneath.
 - **"Sources"** — the scope block: a "Scope: …" summary line (reads "Scope:
@@ -40,7 +48,8 @@ Top to bottom on the main canvas:
   selected sources followed by what's off, e.g. "Scope: Notes, Conversations
   (Media, Prompts off)") and one toggle per source type — ☐/☑ **Notes**,
   **Media**, **Conversations**, **Prompts**, each with its count, e.g.
-  "☑ Media (1)".
+  "☑ Media (1)" — laid out two to a row, so the block stays short and the
+  Answer or Evidence heading lands in view after a run, even at 100x30.
 - **"Answer"** (RAG Answer mode only) — the generated answer, its
   citations, or an honest abstention; sits between "Sources" and the
   evidence rows. Nothing renders here in Search mode, or before a RAG
@@ -65,7 +74,7 @@ Top to bottom on the main canvas:
 
 ### Running a query
 
-Type into "Ask or search Library sources" and press Enter or **Run**. The
+Type into the query box and press Enter or **Run**. The
 gates are gentle: with no query the status line reads "Enter a question or
 search query."; with every source toggled off it reads "Select at least one
 source." Those are quiet nudges, not errors. Real failures are louder — a
@@ -417,6 +426,8 @@ Each hit is one block:
   media viewer, notes editor, prompt editor, or that conversation) and
   **Select evidence**. On a selected row the button reads **"Selected
   evidence"** and an inline **"Use in Console"** button appears beside it.
+  Selecting keeps keyboard focus on the control you pressed, and the panel
+  does not scroll, so the next Enter acts on the same card.
 
 **Row order in Search mode: sources take turns.** When a query matches more
 than one source, the list interleaves by rank — each source's best hit, then
@@ -439,7 +450,31 @@ Before any search the region shows "No evidence yet. Run Search/RAG to
 populate results." A search that runs cleanly but finds nothing is a quiet
 two-line note, not an error: "No evidence matched '\<your query>'." then
 "Try broader terms." (or "Try broader terms or turn on more sources." when
-a real source is still toggled off). A genuine retrieval failure — missing
+a real source is still toggled off). Search matches every word as typed, so
+when the query reads as a question — it ends with "?", or it has at least
+three words and starts with a word like *how*, *what*, *why* or *does* (or
+a contraction such as *what's* or *isn't*) — the second line says so
+instead: "Search matches every word as typed, so a question rarely matches.
+Ask it as a RAG Answer instead." (or "… Ask it as a RAG Answer, or turn on
+more sources." when a real source is still toggled off). An **Ask as RAG
+Answer** button appears under it. Pressing it switches to RAG Answer, keeps
+your question in the box and moves focus to **Run**, with the mode toggle,
+your question and the model Run will ask all in view; nothing is sent until
+you press Run. When RAG Answer cannot ask yet, focus goes to the query box
+instead and the reason shows above **Run**. The button's tooltip checks the
+provider only: with no ready provider it says RAG Answer needs one first.
+A double-click (or triple-click) on the button counts once. The landing
+scrolls the panel, so a further click can land on whatever is now under the
+pointer — **Run** itself, the mode toggle or a source button. Every mouse
+click on a panel button within the double-click interval (half a second)
+after the landing is ignored, so none of them asks the model, switches the
+mode back or toggles a source; focus stays on (or goes back to) **Run** or
+the query box. A key pressed on **Run** or another panel control ends that
+interval at once. Two kinds of key do not: a character typed into the query
+box (Backspace, the arrows and the other editing keys there do end it), and
+any key pressed outside the panel; the interval then simply runs out. A click
+after it works as usual, and Enter is never ignored: Enter on **Run** right
+after the landing asks. A genuine retrieval failure — missing
 dependencies, an empty index, no provider, a policy block — is louder: the
 one-line reason callout described above.
 
@@ -473,13 +508,31 @@ actually scored also keep their original score band rather than claiming
 ### Recent searches
 
 The "Recent searches" fold keeps your last 10 submitted queries across
-restarts, storing up to 200 characters per entry. Selecting an entry runs
-its stored text immediately using the current mode and Sources selections;
-previous mode/source settings are not saved with it. Re-running a query
-moves it to the top of the list.
+restarts, storing up to 200 characters per entry. An entry keeps only the
+query text, not the mode or Sources it ran with. What selecting an entry
+does depends on the current mode:
+
+- **Search**: the entry runs at once with the current Sources and moves to
+  the top of the list.
+- **RAG Answer**: asking costs a provider call, so the entry only goes back
+  into the query box and focus moves to **Run**. The hint at the top of the
+  list and the line above Run name the model Run will ask, for example "To
+  openai · gpt-4.1-mini: question + evidence". Nothing is sent until you
+  press Enter on Run. If that question is still being answered, Run stays
+  **Answering…** and focus moves to the query box instead. As with **Ask as
+  RAG Answer**, a double- or triple-click on an entry counts once: its further
+  clicks are ignored whatever the landing scrolled under the pointer —
+  **Run**, the mode toggle, a source button or another entry — so they never
+  ask the model.
+- **RAG Answer that cannot ask yet** (no provider ready, or no source
+  selected): the entry still goes into the query box, focus moves to the
+  query box, and a notice says why Run cannot ask.
+
+After you press **Run**, focus moves to the query box, which shows the
+question you just sent. Press Enter there to run it again.
 
 Tab to the heading and press Enter to expand it, then Tab to an entry and
-press Enter to run it. **Clear history** empties the saved list while
+press Enter to select it. **Clear history** empties the saved list while
 keeping the current query, evidence and answer; keyboard focus returns to
 the heading. The fold closes when results land and opens when a search
 comes back empty.
@@ -487,7 +540,8 @@ comes back empty.
 ### Sending evidence to Console
 
 Press **Select evidence** on the best row (it relabels to **"Selected
-evidence"**), then press the row's inline **Use in Console** button — or
+evidence"**, and focus stays on it), then press the row's inline **Use in
+Console** button — or
 the `u` key — and Console opens with the evidence staged as live work
 labeled **"Review evidence in Console"**; the snippet, citations, and
 source identity travel with it. See [Console: Context &
@@ -534,12 +588,14 @@ indexes — if RAG Answer mode reports an empty index, go there to backfill.
 4. **Send evidence to Console** — press **Select evidence** on the best
    row, then the inline **Use in Console** (or press `u`). Console opens
    with "Review evidence in Console" staged.
-5. **Re-run a recent search** — Tab to **Recent searches** and press Enter
-   to expand it, then Tab to an entry and press Enter (or click it).
-   This runs immediately using the **current mode and Sources selections**;
-   history remembers query text, not earlier settings. Both query boxes
-   show the selected text. **Clear history** removes the saved entries and
-   leaves the current query, evidence and answer in place.
+5. **Reuse a recent search** — Tab to **Recent searches** and press Enter
+   to expand it, then Tab to an entry and press Enter (or click it). In
+   Search mode it runs at once with the current Sources. In RAG Answer mode
+   it fills the query box and lands on **Run**; press Enter on Run to ask
+   (the line above Run names the model first). History remembers query
+   text, not earlier settings. Both query boxes show the selected text.
+   **Clear history** removes the saved entries and leaves the current query,
+   evidence and answer in place.
 6. **Ask a question and get an answer** — click **"mode: ✓ Search ⇄ RAG
    Answer"** so it reads "mode: Search ⇄ ✓ RAG Answer", then run; the panel shows a generated,
    cited answer above the evidence rows — or an honest "Nothing in your
@@ -550,10 +606,10 @@ indexes — if RAG Answer mode reports an empty index, go there to backfill.
 
 | Key | Action |
 |---|---|
-| Enter (in the query box) | Run the search |
+| Enter (in the query box) | Run the search (Search), or ask the model (RAG Answer) — a paid provider call |
 | Tab | Move focus through the panel, including each evidence card in turn |
 | Shift+Tab | Move back through the panel controls to the query box |
-| `/` (outside a text field) | Focus the Library rail search; Enter there runs keyword Search |
+| `/` (outside a text field) | Focus the Library rail search; Enter there runs Search from another canvas, or the current mode on Search / RAG |
 | Page Up / Page Down (with an evidence card focused) | Scroll the panel to read the generated answer, citation feedback and evidence |
 | Enter (on a focused evidence card) | Select that evidence — the same as clicking its select action |
 | `o` (on a focused evidence card) | Open that item in its own Library surface |
@@ -575,12 +631,34 @@ source choices and does not run another search or provider call.
 To edit the next RAG question, use **Shift+Tab** from the evidence card or
 its actions, back through the enabled source controls and Run to the query
 box. This keeps RAG Answer mode selected. The rail search shares the query
-text, but submitting there chooses keyword Search mode. Resizing the
-terminal, or results and answers arriving, keeps the control you have
-focused in view.
+text, and submitting there runs in RAG Answer while you are on this canvas.
+A follow-up typed in the rail box after an answer brings the "To \<provider>
+· \<model>: question + evidence" line and **Run** back into view on its
+first real edit, without moving focus; only that first edit can scroll, so
+if you scroll away while typing, the panel stays where you put it. A rail
+Enter in RAG Answer asks only while that line is on screen. If it is not —
+you scrolled away, or an answer's evidence pushed it up — that Enter asks
+nothing: it brings the line and **Run** back into view (focus stays in the
+rail) and says "Press Enter again to ask \<model>" under it; the next Enter
+asks. The prompt goes away when you edit the question or switch mode. If
+the provider or model changes while it shows, it names the new model, or goes
+away when no provider is ready.
+Submitting a new question from the rail while an older search or answer is
+still running is accepted rather than refused: it runs as soon as any
+older search finishes retrieving, and only the newer result is shown.
+Resizing the terminal, or results and answers arriving, keeps the control
+you have focused in view. An arriving answer also brings its **Answer**
+heading and first line into view when they fit beside that control; in Search
+mode, arriving results do the same for the **Evidence** heading and its count
+line.
 
 The footer's **enter** hint names what Enter does on the control you are
-actually on: "run search" in the query box and on **Run**, "toggle
+actually on: in the query box and on **Run**, "run search" in Search and
+"ask \<model>" in RAG Answer (just "ask" when the model's name is too long
+for the hint or no model can be named yet), because there Enter spends a
+model call. The rail's **Search Library…** box says the same while you are
+on this canvas, and "run search" on other canvases (its Enter there always
+runs Search), unless that canvas's own Enter hint is showing; "toggle
 Notes"/"toggle Media"/… on a source button, "switch mode" on the
 Search ⇄ RAG Answer toggle, and "select evidence" on a card. It used to
 read "select evidence" everywhere, including in the query box.

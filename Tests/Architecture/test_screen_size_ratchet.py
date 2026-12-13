@@ -1792,7 +1792,20 @@ _BUDGETS: dict[str, tuple[str, int, int]] = {
     #: limits, don't contort code): real input also withdraws an imported
     #: note's reveal (``_withdraw_library_notes_pending_focus_handoffs``):
     #: 33647 -> 33648 lines, methods unchanged at 1318 (measured).
-    "tldw_chatbook/UI/Screens/library_screen.py": ("LibraryScreen", 33648, 1318),
+    #: 2026-12-11, TASK-34000.34 L-13 (owner decision: expand limits, don't
+    #: contort code): the mode-toggle stub also routes "Ask as RAG Answer" (one
+    #: more @on decorator on cycle_library_rag_mode): 33648 -> 33649 lines,
+    #: methods unchanged at 1318 (measured).
+    #: 2026-12-11, TASK-34000.34 L-13 fix round 1 (owner decision: expand
+    #: limits, don't contort code): the query box and Run's footer Enter chip
+    #: reads the mode-aware label ("ask <model>" in RAG Answer): 33649 ->
+    #: 33650 lines, methods unchanged at 1318 (measured).
+    #: 2026-12-12, TASK-34000.34 L-13 rail fix round 1 (owner decision: expand
+    #: limits, don't contort code): the rail search box's footer Enter chip
+    #: names what its Enter does ("ask <model>" on the Search canvas in RAG
+    #: Answer, "run search" elsewhere): 33650 -> 33658 lines, methods
+    #: unchanged at 1318 (measured).
+    "tldw_chatbook/UI/Screens/library_screen.py": ("LibraryScreen", 33658, 1318),
 }
 
 # Retired 2026-09-19 (core-review TASK-32809.1). This was a one-time guard

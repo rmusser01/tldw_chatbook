@@ -1,0 +1,30 @@
+                       ╭────────────╮
+ ⌃1 Home  ⌃2 Console   │ ⌃3 Library │ ⌃4 Roleplay  ⌃5 Watchlists  ⌃7 Schedules  ⌃8 Workflo  More ▾
+────────────────────────────────────────────────────────────────────────────────────────────────────
+ Library | Local
+┌───────────────────────────┐ Scope: all local sources
+│ Navigat…    Collapse      │ ☑ Notes (122)                      ☑ Media (24)
+│     Import…               │ ☐ Conversations (0)                ☐ Prompts (0)
+│ ▊▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▎▊▔▎  │
+│ ▊ How much did zebr ▎▊x▎  │Evidence · top 15 per source
+│ ▊▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▎▊▁▎  │ No evidence matched 'How much did zebras improve?'.
+│                           │ Search matches every word as typed, so a question rarely matches.
+│ ────────────────────────  │ Ask it as a RAG Answer instead.
+│ Browse               ▾    │
+│    Media (24)             │  Ask as RAG Answer
+│    Conversations (0)      │
+│    Notes (122)            │
+│    Prompts (0) — reuse    │
+│    Skills (1)             │╭────────────────────────────────────────────────────────────────────╮
+│    Collections (0)        ││  ▼ Recent searches                                                 │
+│  ▸ Search / RAG           ││                                                                    │
+│ ────────────────────────  ││   Select an entry to run it again.                                 │▁
+│ Artifacts            ▾    ││                                                                    │
+│    All artifacts          ││   How much did zebras improve?                                     │
+│    Chatbooks              ││                                                                    │
+│    Reports                ││                                                                    │
+│    Dreams                 ││   What did practice improve?                                       │
+│ ────────────────────────  ││                                                                    │
+│  ▾ scroll for more        ││                                                                    │
+└───────────────────────────┘│   How much did retrieval practice improve retention?               │
+  typing in field | esc leave field | F1 · F6 · Ctrl+P · Ctrl+Q

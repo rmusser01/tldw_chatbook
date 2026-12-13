@@ -354,9 +354,14 @@ from ...Library.library_rag_answer_service import (
 from ...Library.library_rag_service import LibraryRagSearchOutcome, LibraryRagSearchRequest
 from ...Library.library_rag_state import (
     LIBRARY_RAG_QUERY_MAX_LENGTH,
+    LIBRARY_RAG_RAIL_RAN_AS_SEARCH_NOTE,
+    LIBRARY_RAG_ROUTE_NOTES_KEY,
+    LIBRARY_RAG_RUN_ACTION_ID,
     LIBRARY_RAG_SCOPE_TOGGLE_SOURCE_TYPES,
     LIBRARY_RAG_USE_IN_CONSOLE_LOCKED_NOTICE,
     LibraryRagPanelState,
+    library_rag_history_row_fills,
+    library_rag_query_changes_run,
     library_rag_scope_summary,
     update_search_history,
 )
@@ -382,6 +387,14 @@ from ...Widgets.Library import (
     results_heading_text,
     scope_toggle_label,
 )
+from ...Widgets.Library.library_search_rag_panel import (
+    LIBRARY_RAG_ASK_AS_ANSWER_ID,
+    LIBRARY_RAG_RAIL_ASK_PROMPT_ID,
+    LibraryRagLandingButton,
+    library_rag_rail_ask_prompt_text,
+    library_rag_select_evidence_label,
+    library_rag_use_in_console_button,
+)
 from ..Views.RAGSearch.search_handoff import build_library_rag_console_live_work_payload
 from .canvas_sync import _sync_library_canvas
 from .library_rag_search_state import SEARCH_PREFIXED_STATE_FIELDS, LibraryRagSearchState
@@ -392,6 +405,11 @@ from .screen_constants import (
 
 if TYPE_CHECKING:
     from ..Screens.library_screen import LibraryScreen
+
+
+def _pressed_by_pointer(button: Any) -> bool:
+    """Whether a landing button's press came from a Click (fix round 3)."""
+    return isinstance(button, LibraryRagLandingButton) and button.take_pointer_press()
 
 
 class LibraryRagSearchController:
@@ -790,6 +808,12 @@ class LibraryRagSearchController:
             # the keystrokes stay in the widget; only a SUBMIT (which selects
             # the Search/RAG row first) commits them.
             return
+        if event.value != self._library_rag_query:
+            # Final review I1: an edit ends the "Press Enter again" prompt.
+            self._hide_library_rag_rail_ask_prompt()
+        # The question Run would send, not the raw text: the rule the query
+        # box and the Recent searches fill share (`library_rag_query_changes_run`).
+        changes_run = library_rag_query_changes_run(self._library_rag_query, event.value)
         self._library_rag_query = event.value
         # task-4023 AC#6 (RC-08): mirror into the Search canvas's query box
         # when it is mounted, so the two visible inputs can never disagree
@@ -797,10 +821,68 @@ class LibraryRagSearchController:
         self._patch_sibling_library_search_input(
             "#library-rag-query-input", event.value
         )
+        # TASK-34000.34 L-13 (Q2 ruling; R5): a rail Enter on this canvas runs
+        # in the current mode, so in RAG Answer it spends -- keep the run gate
+        # and the "To <provider> · <model>" line above Run in step with the
+        # rail text, as typing in the query box itself does
+        # (`update_library_rag_query`): a new question un-sticks a gate an
+        # older in-flight or failed run left behind (B5, task-284; pre-flight
+        # D5), while a whitespace-only edit -- or the mount echo -- leaves a
+        # run in flight alone, so its Enter cannot bill the same question
+        # twice. Residue, same as the snapshot path's documented trade-off: a
+        # LOUD blocked callout is remounted by the next full refresh, not
+        # here; Run stays disabled under any closed gate, so nothing can spend.
+        if changes_run:
+            self._reset_library_rag_in_flight_status()
+        try:
+            run_button = self.query_one("#library-rag-run-query", Button)
+        except (NoMatches, QueryError):
+            return
+        panel_state = self._library_rag_panel_state()
+        self._sync_library_rag_query_gate_widgets(panel_state, run_button)
+        if changes_run:
+            self._reveal_library_rag_paid_line(panel_state, run_button)
+
+    def _reveal_library_rag_paid_line(
+        self, panel_state: LibraryRagPanelState, run_button: Button
+    ) -> None:
+        """Bring the paid line and Run into view, once per rail edit session.
+
+        TASK-34000.34 L-13 fix round 1 (review I1): after an answer, the
+        Evidence reveal scrolls the line above Run off screen and focus is
+        back in the rail, outside the panel, so a follow-up typed there
+        would spend with no destination in sight. The session's first real
+        edit that leaves RAG Answer ready to ask decides it: if
+        "To <provider> · <model>: question + evidence" or Run is off screen,
+        the panel scrolls just enough to paint both, never moving focus.
+        Either way no later keystroke scrolls (an admitted run starts the
+        next session), so a reader who scrolls away while typing is never
+        pulled back (re-review N1).
+        """
+        query_state = panel_state.query_state
+        if self._library_rag_rail_paid_line_revealed:
+            return
+        if query_state.mode != "rag" or not query_state.run_action.enabled:
+            return
+        try:
+            panel = self.query_one("#library-search-rag-panel", LibrarySearchRagPanel)
+            line = panel.query_one("#library-rag-query-quiet-line", Static)
+        except (NoMatches, QueryError):
+            return
+        self._library_rag_rail_paid_line_revealed = True
+        viewport = panel.scrollable_content_region
+        if viewport.contains_region(line.region) and viewport.contains_region(
+            run_button.region
+        ):
+            return
+        # Run first, then the line above it: the two minimal scrolls leave
+        # both painted (they share the query controls, a few rows apart).
+        panel.scroll_to_widget(run_button, animate=False, immediate=True)
+        panel.scroll_to_widget(line, animate=False, immediate=True)
 
     @on(Input.Submitted, "#library-search-input")
     async def handle_library_search_submitted(self, event: Input.Submitted) -> None:
-        """Submit the rail-top query to the Search canvas (fast `search` mode).
+        """Submit the rail-top query to the Search canvas.
 
         The rail search box is the single query truth for Library
         Search/RAG: submitting it seeds ``_library_rag_query``, selects the
@@ -810,13 +892,31 @@ class LibraryRagSearchController:
         Search canvas -- so a bare Enter always goes somewhere sensible --
         but never invokes the search service.
 
+        TASK-34000.34 L-13 (AC#3): on the Search canvas the submit runs in the
+        canvas's current mode (RAG Answer asks, like the in-panel Enter);
+        from any other canvas it runs Search, and when that overrides a
+        remembered RAG Answer the run's Evidence note line says so.
+
         Args:
             event: Input submit event emitted by the rail's search box.
         """
         event.stop()
         query = self._safe_text(event.value, max_length=LIBRARY_RAG_QUERY_MAX_LENGTH)
+        # TASK-34000.34 L-13 (final review I1): whether "To <provider> ·
+        # <model>" is painted at this Enter -- measured now, because the
+        # submit below rebuilds the canvas. Only the Search canvas can ask.
+        destination_painted = (
+            self._library_rag_paid_line_painted()
+            if self._library_selected_row_id == LIBRARY_ROW_BROWSE_SEARCH
+            else None
+        )
+        changes_run = library_rag_query_changes_run(self._library_rag_query, query)
         self._library_rag_query = query
-        self._library_rag_mode = "search"
+        remembered_mode = self._library_rag_mode
+        ran_as_search_from_rail = False
+        if self._library_selected_row_id != LIBRARY_ROW_BROWSE_SEARCH:
+            ran_as_search_from_rail = self._library_rag_mode != "search"
+            self._library_rag_mode = "search"
         await self._select_library_rail_row(LIBRARY_ROW_BROWSE_SEARCH)
         if self._library_selected_row_id != LIBRARY_ROW_BROWSE_SEARCH:
             # A dirty note editor sitting in an unresolved save conflict
@@ -824,10 +924,77 @@ class LibraryRagSearchController:
             # early without moving `_library_selected_row_id`) -- the rail
             # submit must not run a query against a canvas the user never
             # actually reached, and must not record a history entry for it.
+            # TASK-34000.34 L-13 fix round 1 (review Minor 4): nothing ran,
+            # so a remembered RAG Answer was not overridden.
+            self._library_rag_mode = remembered_mode
             return
+        if changes_run or ran_as_search_from_rail:
+            # Fix round 1 (review Minor 3): the shared rule typing uses. A
+            # new question, or the forced Search replacing a RAG run (whose
+            # outcome is discarded), must not be refused by that
+            # older run's "Searching…"/"Answering…" gate and leave it stuck.
+            # After the veto check, so a vetoed switch resets nothing.
+            self._reset_library_rag_in_flight_status()
+            self._sync_library_rag_scope_toggle_and_run_gate_widgets()
         if query.strip():
-            await self._start_library_rag_query()
+            await self._start_library_rag_query(
+                ran_as_search_from_rail=ran_as_search_from_rail,
+                rail_destination_painted=destination_painted,
+            )
         self.call_after_refresh(self._focus_library_search_input)
+
+    def _library_rag_paid_line_painted(self) -> bool:
+        """Whether the line above Run is fully on screen (final review I1)."""
+        try:
+            panel = self.query_one("#library-search-rag-panel", LibrarySearchRagPanel)
+            line = panel.query_one("#library-rag-query-quiet-line", Static)
+        except (NoMatches, QueryError):
+            return False
+        return bool(panel.display) and panel.scrollable_content_region.contains_region(
+            line.region
+        )
+
+    def _show_library_rag_rail_ask_prompt(self, panel_state: LibraryRagPanelState) -> None:
+        """Ask for a second Enter, with the line above Run brought into view.
+
+        TASK-34000.34 L-13 (final review I1, coordinator ruling: two-step). A
+        rail Enter that would ask while "To <provider> · <model>: question +
+        evidence" is off screen asks nothing: this fills the prompt row
+        ("Press Enter again to ask <model>") and, once it is laid out,
+        scrolls Run and the line (the prompt sits between them) into view.
+        Focus stays in the rail; the next Enter asks only while the line is
+        painted.
+
+        Args:
+            panel_state: The state the refused Enter would have run.
+        """
+        text = library_rag_rail_ask_prompt_text(panel_state.query_state)
+        for prompt in self.query(f"#{LIBRARY_RAG_RAIL_ASK_PROMPT_ID}"):
+            prompt.update(text)
+            prompt.display = True
+        self._library_rag_rail_ask_prompt_shown = True
+        self.call_after_refresh(self._reveal_library_rag_rail_ask)
+
+    def _reveal_library_rag_rail_ask(self) -> None:
+        """Scroll Run, the prompt and the line above them into view."""
+        try:
+            panel = self.query_one("#library-search-rag-panel", LibrarySearchRagPanel)
+            line = panel.query_one("#library-rag-query-quiet-line", Static)
+            run_button = panel.query_one("#library-rag-run-query", Button)
+        except (NoMatches, QueryError):
+            return
+        # Run first, then the line above it: two minimal scrolls paint both.
+        panel.scroll_to_widget(run_button, animate=False, immediate=True)
+        panel.scroll_to_widget(line, animate=False, immediate=True)
+
+    def _hide_library_rag_rail_ask_prompt(self) -> None:
+        """Clear the rail's second-Enter prompt: an edit, or a run, ends it."""
+        if not self._library_rag_rail_ask_prompt_shown:
+            return
+        self._library_rag_rail_ask_prompt_shown = False
+        for prompt in self.query(f"#{LIBRARY_RAG_RAIL_ASK_PROMPT_ID}"):
+            prompt.update("")
+            prompt.display = False
 
     def _focus_library_search_input(self) -> None:
         """Re-focus the search box after a submit-triggered recompose.
@@ -895,8 +1062,14 @@ class LibraryRagSearchController:
         self._patch_sibling_library_search_input("#library-search-input", event.value)
         if event.value == self._library_rag_query:
             return
+        # Final review I1: an edit ends the rail's "Press Enter again" prompt.
+        self._hide_library_rag_rail_ask_prompt()
+        changes_run = library_rag_query_changes_run(self._library_rag_query, event.value)
         self._library_rag_query = event.value
-        self._reset_library_rag_in_flight_status()
+        if changes_run:
+            # TASK-34000.34 L-27 fix round 2: a whitespace-only edit leaves
+            # the question Run sends -- and any run of it in flight -- as is.
+            self._reset_library_rag_in_flight_status()
         await self._refresh_search_rag_panel_state_widgets(
             include_results_and_history=False
         )
@@ -977,14 +1150,57 @@ class LibraryRagSearchController:
         await self._select_library_rail_row(LIBRARY_ROW_INGEST_MEDIA)
 
     @on(Button.Pressed, "#library-rag-mode-toggle")
+    @on(Button.Pressed, "#library-rag-ask-as-answer")
     def cycle_library_rag_mode(self, event: Button.Pressed) -> None:
-        """Cycle Library Search/RAG mode between keyword search and RAG answer."""
+        """Cycle Library Search/RAG mode between keyword search and RAG answer.
+
+        Also routes the "Ask as RAG Answer" offer to
+        `_ask_library_rag_query_as_answer` (TASK-34000.34 L-13).
+        """
+        if event.button.id == LIBRARY_RAG_ASK_AS_ANSWER_ID:
+            self._ask_library_rag_query_as_answer(event)
+            return
         event.stop()
         self._library_rag_mode = (
             "rag" if self._library_rag_mode == "search" else "search"
         )
         self._reset_library_rag_retrieval_state()
         _sync_library_canvas(self, "search")
+
+    def _ask_library_rag_query_as_answer(self, event: Button.Pressed) -> None:
+        """Ask as RAG Answer: switch modes, keep the question, call nothing.
+
+        TASK-34000.34 L-13 (AC#1). Offered under a Search that found nothing
+        for a question-shaped query. An Answer is a paid provider call, so
+        this only switches: the query box keeps its text (R4); the empty
+        Search outcome is cleared, because it belongs to Search mode and an
+        Answer needs a retrieval of its own; and Run takes focus with
+        "To <provider> · <model>: question + evidence" on screen. The user's
+        own Run is the only thing that spends. The review ruled out a silent
+        fall-back to semantic retrieval.
+
+        The landing waits one refresh past the recompose: inside the
+        recompose's own callback the new children have no layout, so the
+        query box could not be scrolled to the top, and Run's own reveal left
+        the box and the paid-mode line clipped above it at 100x30. It is told
+        the control focused at the press (the offer). The recompose removes
+        the offer and the panel blurs it, so focus `None` is the expected
+        state; focus anywhere else means the user moved on in between, and
+        the landing leaves it alone (`_focus_library_rag_run_or_query`). A
+        click-pressed offer makes it a pointer landing (fix round 3).
+        """
+        event.stop()
+        origin = self.focused
+        pointer = _pressed_by_pointer(event.button)
+        self._library_rag_mode = "rag"
+        self._reset_library_rag_retrieval_state()
+        _sync_library_canvas(
+            self,
+            "search",
+            then=lambda: self.call_after_refresh(
+                self._focus_library_rag_run_or_query, origin, pointer
+            ),
+        )
 
     @on(Button.Pressed, ".library-rag-scope-toggle")
     def toggle_library_rag_scope_source(self, event: Button.Pressed) -> None:
@@ -999,7 +1215,9 @@ class LibraryRagSearchController:
         exact recompose, not just the next run. Still a transition (like
         the mode toggle), so the canvas recomposes to pick up the new
         toggle labels, run-gate state, the now-filtered evidence list, and
-        (if the scope is now empty) the A1 quiet line.
+        (if the scope is now empty) the A1 quiet line. (A double-click's
+        stray second click never gets here: the panel's guard stops it,
+        `LibrarySearchRagPanel._stray_press_absorbed`.)
         """
         event.stop()
         button_id = event.button.id or ""
@@ -1039,30 +1257,145 @@ class LibraryRagSearchController:
 
     @on(Button.Pressed, ".library-rag-history-row")
     async def rerun_library_search_from_history(self, event: Button.Pressed) -> None:
-        """Re-run a prior Library Search/RAG query selected from history."""
+        """Re-run (Search) or fill the query box with (RAG Answer) a Recent
+        searches entry (TASK-34000.34 L-27)."""
         event.stop()
+        pointer = _pressed_by_pointer(event.button)
         index = self._trailing_index(event.button.id)
         if index is None or index >= len(self._library_search_history):
             return
         query = self._library_search_history[index]
+        # The question Run would send, not the raw box text (fix round 2):
+        # the shared rule typing uses, see `library_rag_query_changes_run`.
+        text_changed = library_rag_query_changes_run(self._library_rag_query, query)
         self._library_rag_query = query
         # Repopulate the visible query input too -- otherwise it keeps
         # whatever text (or blank) it held before the history row was
-        # clicked, even though the run underneath used the history entry.
-        # Set this before starting the run: `update_library_rag_query`'s
-        # `Input.Changed` handler is a no-op once its value already equals
-        # `_library_rag_query` (true here), so it can't clobber the new
-        # run's "searching" status either way, but setting it first keeps
-        # the widget and state in lockstep from the start of the run.
+        # clicked. Set this before the run (Search) or the fill (RAG
+        # Answer): `update_library_rag_query`'s `Input.Changed` handler is a
+        # no-op once its value already equals `_library_rag_query` (true
+        # here), so it can't clobber a new run's "searching" status either
+        # way, but setting it first keeps the widget and state in lockstep.
         try:
             self.query_one("#library-rag-query-input", Input).value = query
         except (NoMatches, QueryError):
             pass
         # The equal-value Changed guard above also skips sibling synchronization.
         self._patch_sibling_library_search_input("#library-search-input", query)
+        if library_rag_history_row_fills(self._library_rag_mode):
+            # TASK-34000.34 L-27 (AC#7): a RAG Answer replay is a paid call,
+            # so the row only fills the query. Reverses TASK-32716's
+            # replay-answers rule on purpose (the spec wins); Search still
+            # re-runs at once (AC#8). The row copy asks the same predicate.
+            await self._fill_library_rag_query_from_history(
+                text_changed=text_changed, pointer=pointer
+            )
+            return
         await self._start_library_rag_query()
 
-    async def _start_library_rag_query(self) -> None:
+    async def _fill_library_rag_query_from_history(
+        self, *, text_changed: bool = True, pointer: bool = False
+    ) -> None:
+        """Put a Recent searches entry back in the query; ask nothing.
+
+        TASK-34000.34 L-27 (AC#7). The run gate and the quiet line above Run
+        refresh in place -- the same no-rebuild path typing takes (B5,
+        task-284) -- and focus moves to Run, so the next Enter is the user's
+        own, made with "To <provider> · <model>: question + evidence" on
+        screen. When the gate is closed (no ready provider, no source in
+        scope) Run cannot take focus, so the query box takes it -- the same
+        landing as "Ask as RAG Answer" (pre-flight PF5) -- and the gate's
+        own reason is shown, as an attempted run said before (R1).
+
+        Args:
+            text_changed: Whether the entry changes the question Run would
+                send (`library_rag_query_changes_run`). Only a change resets
+                an in-flight run's status, as typing does. The likeliest row is
+                the question being answered (Run puts it first), and a reset
+                there re-opened Run while the provider call went on, so one
+                more Enter billed again (fix round 1, I1).
+            pointer: Whether a Click pressed the row, which makes the
+                landing a pointer landing (L-13 fix round 3).
+        """
+        origin = self.focused
+        if text_changed:
+            self._reset_library_rag_in_flight_status()
+        await self._refresh_search_rag_panel_state_widgets(
+            include_results_and_history=False
+        )
+        self.call_after_refresh(self._focus_library_rag_run_or_query, origin, pointer)
+        run_action = self._library_rag_panel_state().query_state.run_action
+        if run_action.enabled:
+            return
+        notify = getattr(self.app_instance, "notify", None)
+        if callable(notify):
+            notify(run_action.disabled_reason, severity="warning")
+
+    def _focus_library_rag_run_or_query(
+        self, origin: Any = None, pointer: bool = False
+    ) -> None:
+        """Land on Run with the mode, the query and its paid-mode line in view.
+
+        TASK-34000.34 L-27/L-13. When the span from the mode toggle to Run
+        fits the viewport, the panel scrolls just enough to show all of it:
+        the mode ("✓ RAG Answer"), the text Run will send, the "To
+        <provider> · <model>: question + evidence" line and Run (L-13 fix
+        round 1, review Minor 1). Otherwise the query box goes to the top.
+        Run is then focused without a scroll of its own. A closed gate
+        disables Run, which cannot take focus, so the query box takes it.
+        Nothing is scrolled or focused when the panel is gone, when neither
+        target can take focus, or when the user has moved focus since the
+        landing was asked for (L-27 fix round 1, Minor 2).
+
+        Args:
+            origin: The control focused when the landing was asked for (the
+                Recent searches row, or the "Ask as RAG Answer" offer).
+                Focus elsewhere now means the user moved on, and their
+                choice wins; `None` focus means `origin` was removed or
+                blurred by the panel's recompose. Pass `None` to skip this
+                check.
+            pointer: Whether a Click asked for the landing. A pointer landing
+                stamps the panel (`LibrarySearchRagPanel.note_pointer_landing`),
+                so whatever panel button its scroll puts under the pointer --
+                Run itself, a Sources toggle -- absorbs a double-click's second
+                click (L-13 fix round 3; final review C1).
+        """
+        try:
+            panel = self.query_one("#library-search-rag-panel", LibrarySearchRagPanel)
+            field = panel.query_one("#library-rag-query-input", Input)
+            run = panel.query_one("#library-rag-run-query", Button)
+            toggle = panel.query_one("#library-rag-mode-toggle", Button)
+        except (NoMatches, QueryError):
+            return
+        focused = self.focused
+        if origin is not None and focused is not None and focused is not origin:
+            return
+        target = run if run.focusable else field
+        if not target.focusable:
+            return
+        # The toggle and Run share one parent (the query controls), so their
+        # regions compare directly. Two minimal scrolls show the whole span:
+        # Run first, then the toggle above it, which keeps Run in view.
+        span = run.virtual_region_with_margin.bottom - toggle.virtual_region_with_margin.y
+        if span <= panel.scrollable_content_region.height:
+            panel.scroll_to_widget(run, animate=False, immediate=True)
+            panel.scroll_to_widget(toggle, animate=False, immediate=True)
+        else:
+            panel.scroll_to_widget(field, animate=False, top=True, immediate=True)
+        # Written at once, so nothing can move focus between the check above
+        # and the write (`Widget.focus` defers through `call_later`).
+        self._screen.set_focus(target, scroll_visible=False)
+        target.call_after_refresh(target.scroll_visible, animate=False)
+        # The newest landing decides: a keyboard one clears an older stamp.
+        # The panel's guard reads it (`_stray_press_absorbed`, final review C1).
+        panel.note_pointer_landing((target.id or None) if pointer else None)
+
+    async def _start_library_rag_query(
+        self,
+        *,
+        ran_as_search_from_rail: bool = False,
+        rail_destination_painted: bool | None = None,
+    ) -> None:
         panel_state = self._library_rag_panel_state()
         run_action = panel_state.query_state.run_action
         if not run_action.enabled:
@@ -1070,6 +1403,32 @@ class LibraryRagSearchController:
             if callable(notify):
                 notify(run_action.disabled_reason, severity="warning")
             return
+        if rail_destination_painted is False and panel_state.query_state.mode == "rag":
+            # TASK-34000.34 L-13 (final review I1): a rail ask spends only
+            # with its destination painted; this Enter shows it instead.
+            self._show_library_rag_rail_ask_prompt(panel_state)
+            return
+        self._hide_library_rag_rail_ask_prompt()
+        # TASK-34000.34 L-13 (AC#3): only the newest ADMITTED start decides
+        # whether the outcome carries the rail's "ran as Search" note -- a
+        # refused one (a second Enter while the forced Search still runs)
+        # leaves the in-flight run's note alone (fix round 1, review I2). It
+        # also begins the next rail edit session (review I1).
+        self._library_rag_rail_forced_search = ran_as_search_from_rail
+        self._library_rag_rail_paid_line_revealed = False
+        # TASK-34000.34 (R2, pre-flight PF3; AC#5, AC#7): Run disables itself
+        # in place while a run is in flight, and Textual blurs a focused
+        # control that disables; `Screen._reset_focus` then fell back to
+        # Run's first focusable sibling, the mode toggle, so a keyboard
+        # user's next Enter flipped the mode. A RAG replay and "Ask as RAG
+        # Answer" now land on Run, so move focus to the query box first --
+        # synchronously, before the disable, so focus never visits the
+        # toggle. The box shows the question just sent; Enter there runs
+        # again.
+        focused = self.focused
+        if focused is not None and focused.id == LIBRARY_RAG_RUN_ACTION_ID:
+            for field in self.query("#library-rag-query-input"):
+                self.app.set_focus(field, scroll_visible=False)
 
         request = LibraryRagSearchRequest(
             query=panel_state.query_state.query,
@@ -1145,7 +1504,84 @@ class LibraryRagSearchController:
         if result_index is None or result_index >= len(rows):
             return
         self._library_rag_selected_result_id = rows[result_index].result_id
+        # TASK-34000.34 L-17 (AC#4): show the selection in place. The full
+        # refresh remounted every card, so focus fell off the pressed control
+        # to the last Sources toggle (scrolling the panel up to it) and the
+        # next Enter flipped that source. It stays only as the fallback for a
+        # mounted card set that no longer matches the results.
+        if await self._apply_library_rag_selection_in_place():
+            return
         await self._refresh_search_rag_panel_state_widgets()
+
+    async def _apply_library_rag_selection_in_place(self) -> bool:
+        """Update the evidence cards for a new selection without remounting them.
+
+        TASK-34000.34 L-17 (AC#4). A selection changes three things on
+        screen: each card title's ``is-selected`` class, each card's select
+        label ("Selected evidence" on the chosen one), and where the single
+        ``#library-rag-use-selected-in-console`` button sits (right after the
+        selected card). This updates exactly those, under the same
+        ``panel_refresh_lock`` the full refresh holds, so the control the
+        user pressed is never removed: focus and the panel's scroll offset
+        stay where they were.
+
+        Returns:
+            ``True`` when the panel now shows the selection, or when no
+            Search panel is mounted (the next compose renders it from
+            state). ``False`` when the mounted cards are not the current
+            results (a newer outcome landed, or a rebuild is under way);
+            the caller then runs the full refresh.
+        """
+        if self._library_selected_row_id != LIBRARY_ROW_BROWSE_SEARCH or not self.query(
+            "#library-search-rag-panel"
+        ):
+            return True
+        async with self._library_rag_panel_refresh_lock:
+            panel_state = self._library_rag_panel_state()
+            try:
+                results = self.query_one("#library-rag-results", Vertical)
+            except (NoMatches, QueryError):
+                return False
+            cards = list(results.query_children(".library-rag-result-card"))
+            if (
+                not results.is_attached
+                or results._pruning
+                or len(cards) != len(panel_state.results)
+                or any(
+                    card.name != row.result_id
+                    for card, row in zip(cards, panel_state.results, strict=True)
+                )
+            ):
+                return False
+            selected_card = None
+            for index, (card, row) in enumerate(zip(cards, panel_state.results, strict=True)):
+                selected = row.result_id == panel_state.selected_result_id
+                try:
+                    title = card.query_one(f"#library-rag-result-{index}", Static)
+                    action = card.query_one(
+                        f"#library-rag-select-result-{index}", Button
+                    )
+                except (NoMatches, QueryError):
+                    return False
+                title.set_class(selected, "is-selected")
+                action.label = library_rag_select_evidence_label(selected)
+                # Button.label repaints but does not re-measure: without a
+                # layout pass the button keeps "Select evidence"'s width and
+                # the terminal shows "Selected" (AC#10 live run, 2026-12-13).
+                action.refresh(layout=True)
+                if selected and selected_card is None:
+                    selected_card = card
+            for stale in list(
+                results.query_children("#library-rag-use-selected-in-console")
+            ):
+                await stale.remove()
+            # TASK-41711: the exit fence.
+            if selected_card is not None and results.is_attached and not results._pruning:
+                await results.mount(
+                    library_rag_use_in_console_button(panel_state),
+                    after=selected_card,
+                )
+            return True
 
     @on(Button.Pressed, ".library-rag-result-open")
     async def open_library_rag_result(self, event: Button.Pressed) -> None:
@@ -1445,6 +1881,16 @@ class LibraryRagSearchController:
         self._library_rag_retrieval_status = outcome.status
         self._library_rag_recovery_state = outcome.recovery_state
         self._library_rag_diagnostics = outcome.diagnostics
+        if self._library_rag_rail_forced_search and request.mode == "search":
+            # TASK-34000.34 L-13 (AC#3): disclose the rail's override on the
+            # run's own note line (rendered at zero rows too).
+            diagnostics = dict(outcome.diagnostics or {})
+            diagnostics[LIBRARY_RAG_ROUTE_NOTES_KEY] = [
+                *(diagnostics.get(LIBRARY_RAG_ROUTE_NOTES_KEY) or ()),
+                LIBRARY_RAG_RAIL_RAN_AS_SEARCH_NOTE,
+            ]
+            self._library_rag_diagnostics = diagnostics
+        self._library_rag_rail_forced_search = False
         # task-15 finding I3: `request.query` is what this outcome was
         # actually retrieved for -- already verified equal to the panel's
         # query at the top of this method (the stale-query guard above), so
@@ -1484,6 +1930,11 @@ class LibraryRagSearchController:
         the user may still be editing the query or have moved to another
         control while retrieval was in flight. Read focus here, after refresh,
         rather than restoring a stale submit-time target (TASK-32751).
+
+        In Search mode the Evidence heading and its count line are revealed
+        beside that focused control too (final re-review Minor A): the count
+        line was in view at 80x24 only by layout, and one more row above the
+        results put it below the fold. Focus still wins when both cannot fit.
         """
         try:
             panel = self.query_one("#library-search-rag-panel", LibrarySearchRagPanel)
@@ -1493,6 +1944,9 @@ class LibraryRagSearchController:
         focused = self.focused
         if focused is not None and panel in focused.ancestors:
             panel.scroll_to_widget(focused, animate=False)
+            if self._library_rag_mode == "search":
+                for count_line in panel.query("#library-rag-results-count-line"):
+                    panel.reveal_heading_and_first_line(heading, count_line)
             return
         panel.scroll_to_widget(heading, animate=False, top=True)
 
@@ -1637,6 +2091,19 @@ class LibraryRagSearchController:
         # live focus after layout without restoring a superseded focus choice.
         for panel in self.query(LibrarySearchRagPanel):
             self.call_after_refresh(panel._reveal_focused_control)
+        # TASK-34000.34 (AC#5): then the Answer heading and its first line,
+        # never at the cost of that focus (`reveal_heading_and_first_line`).
+        self.call_after_refresh(self._reveal_library_rag_answer)
+
+    def _reveal_library_rag_answer(self) -> None:
+        """Paint the landed Answer heading and its first line (AC#5)."""
+        try:
+            panel = self.query_one("#library-search-rag-panel", LibrarySearchRagPanel)
+            heading = panel.query_one("#library-rag-answer-heading", Static)
+            text = panel.query_one("#library-rag-answer-text", Static)
+        except (NoMatches, QueryError):
+            return
+        panel.reveal_heading_and_first_line(heading, text)
 
     def _sync_library_rag_scope_toggle_and_run_gate_widgets(self) -> None:
         """Refresh the scope-toggle counts and the Run gate in place, with
@@ -1669,8 +2136,9 @@ class LibraryRagSearchController:
         path only; other panel refresh callers still run the full
         `_refresh_search_rag_panel_state_widgets` and are unaffected:
         `update_library_rag_query`, `_start_library_rag_query`,
-        `_select_library_rag_result_by_index`, `_apply_library_rag_search_outcome`,
-        and `_apply_library_rag_answer`.
+        `_apply_library_rag_search_outcome` and `_apply_library_rag_answer`.
+        `_select_library_rag_result_by_index` runs it only on its stale-card
+        fallback (TASK-34000.34 L-17), so a selection is not such a trigger.
 
         (task-2075 D5) The *scope* region's own recovery block --
         `#library-rag-source-scope`'s `has-recovery` class plus its
@@ -1790,6 +2258,15 @@ class LibraryRagSearchController:
             run_button.disabled = True
             return
         run_button.disabled = not run_action.enabled
+        if self._library_rag_rail_ask_prompt_shown:
+            # The rail's "Press Enter again to ask <model>" follows a provider
+            # or model change while it shows; with none ready it clears.
+            if not panel_state.query_state.ready_answer_provider:
+                self._hide_library_rag_rail_ask_prompt()
+            else:
+                prompt_text = library_rag_rail_ask_prompt_text(panel_state.query_state)
+                for prompt in owner.query(f"#{LIBRARY_RAG_RAIL_ASK_PROMPT_ID}"):
+                    prompt.update(prompt_text)
         try:
             notice = owner.query_one("#library-rag-retrieval-notice", Static)
         except (NoMatches, QueryError):
@@ -1827,7 +2304,11 @@ class LibraryRagSearchController:
         ):
             for widget in list(query_controls.query(f"#{widget_id}")):
                 await widget.remove()
-        kept = {"library-rag-query-quiet-line", "library-rag-retrieval-notice"}
+        kept = {
+            "library-rag-query-quiet-line",
+            "library-rag-retrieval-notice",
+            LIBRARY_RAG_RAIL_ASK_PROMPT_ID,
+        }
         callouts = [
             child
             for child in library_rag_query_status_children(panel_state)
@@ -1909,8 +2390,9 @@ class LibraryRagSearchController:
         user left it; a `bool` applies the collapse below WITHOUT the
         watcher (task-4023 AC#6 / RC-08 -- see the inline comment). This is
         safe for full recomposes too (scope toggles, the mode toggle) -- not
-        just in-place refreshes (query edits, evidence selection) -- because
-        both writers keep the state field mirrored: a USER'S title click
+        just in-place refreshes (query edits, and the stale-card fallback of
+        `_select_library_rag_result_by_index`, TASK-34000.34 L-17) --
+        because both writers keep the state field mirrored: a USER'S title click
         takes the watcher path and `sync_library_rag_history_collapsed`
         copies it into `_library_rag_history_collapsed`, while the
         force-collapse caller already set that same field at the transition,
@@ -1979,14 +2461,15 @@ class LibraryRagSearchController:
 
         What DOES need explicit handling: this remove/remount cycle
         destroys and recreates the card widget INSTANCES, including
-        whichever one currently holds keyboard focus (e.g. the user just
-        pressed Enter on a card, which calls this via
-        `_select_library_rag_result_by_index`). Textual does not carry
-        focus across a removed widget being replaced by a same-id
-        successor, so without the save/restore below, every keyboard
-        selection would silently drop focus back to nothing -- breaking
-        the "Enter selects, then keep going" keyboard flow this task exists
-        to add.
+        whichever one currently holds keyboard focus (e.g. a refresh that
+        lands while a card has focus, or the stale-card fallback of
+        `_select_library_rag_result_by_index`; since TASK-34000.34 L-17 a
+        normal selection updates the cards in place and never reaches
+        here). Textual does not carry focus across a removed widget being
+        replaced by a same-id successor, so without the save/restore below,
+        a focused card would silently drop focus back to nothing --
+        breaking the "Enter selects, then keep going" keyboard flow Task 12
+        added.
         """
         results_container = self.query_one("#library-rag-results", Vertical)
         self.query_one("#library-rag-results-heading", Static).update(

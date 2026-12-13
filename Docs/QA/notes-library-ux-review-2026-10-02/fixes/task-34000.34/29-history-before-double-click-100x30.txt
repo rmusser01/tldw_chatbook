@@ -1,0 +1,30 @@
+                       ╭────────────╮
+ ⌃1 Home  ⌃2 Console   │ ⌃3 Library │ ⌃4 Roleplay  ⌃5 Watchlists  ⌃7 Schedules  ⌃8 Workflo  More ▾
+────────────────────────────────────────────────────────────────────────────────────────────────────
+ Library | Local
+┌───────────────────────────┐╭────────────────────────────────────────────────────────────────────╮
+│ Navigat…    Collapse      ││  ▼ Recent searches                                                 │
+│     Import…               ││                                                                    │
+│ ▊▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▎▊▔▎  ││   Select an entry to put it back in the query box, then press Run  │
+│ ▊ How much did zebr ▎▊x▎  ││   to ask openai · gpt-4.1-mini.                                    │
+│ ▊▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▎▊▁▎  ││                                                                    │
+│                           ││   How much did zebras improve?                                     │
+│ ────────────────────────  ││                                                                    │
+│ Browse               ▾    ││                                                                    │
+│    Media (24)             ││   What did practice improve?                                       │
+│    Conversations (0)      ││                                                                    │
+│    Notes (122)            ││                                                                    │▅
+│    Prompts (0) — reuse    ││   How much did retrieval practice improve retention?               │
+│    Skills (1)             ││                                                                    │
+│    Collections (0)        ││                                                                    │
+│  ▸ Search / RAG           ││   paragraph                                                        │
+│ ────────────────────────  ││                                                                    │
+│ Artifacts            ▾    ││                                                                    │
+│    All artifacts          ││   thesis                                                           │
+│    Chatbooks              ││                                                                    │
+│    Reports                ││                                                                    │
+│    Dreams                 ││   retrieval practice                                               │
+│ ────────────────────────  ││                                                                    │
+│  ▾ scroll for more        ││                                                                    │
+└───────────────────────────┘│   What did retrieval practice improve?                             │
+  u use Library context in Console | enter ask gpt-4.1-mini | F1 · F6 · Ctrl+P · Ctrl+Q

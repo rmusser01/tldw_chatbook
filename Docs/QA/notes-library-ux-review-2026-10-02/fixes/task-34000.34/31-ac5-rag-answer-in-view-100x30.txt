@@ -1,0 +1,30 @@
+                       ╭────────────╮
+ ⌃1 Home  ⌃2 Console   │ ⌃3 Library │ ⌃4 Roleplay  ⌃5 Watchlists  ⌃7 Schedules  ⌃8 Workflo  More ▾
+────────────────────────────────────────────────────────────────────────────────────────────────────
+ Library | Local
+┌───────────────────────────┐  mode: Search ⇄ ✓ RAG Answer                                         ▆
+│ Navigat…    Collapse      │
+│     Import…               │
+│ ▊▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▎▊▔▎  │┌────────────────────────────────────────────────────────────────────┐
+│ ▊ What did practice ▎▊x▎  ││  What did practice improve?                                        │
+│ ▊▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▎▊▁▎  │└────────────────────────────────────────────────────────────────────┘
+│                           │
+│ ────────────────────────  │ To openai · gpt-4.1-mini: question + evidence
+│ Browse               ▾    │
+│    Media (24)             │       Run                                                            ▃
+│    Conversations (0)      │
+│    Notes (122)            │
+│    Prompts (0) — reuse    │Sources
+│    Skills (1)             │ Scope: all local sources
+│    Collections (0)        │ ☑ Notes (122)                      ☑ Media (24)
+│  ▸ Search / RAG           │ ☐ Conversations (0)                ☐ Prompts (0)
+│ ────────────────────────  │
+│ Artifacts            ▾    │Answer
+│    All artifacts          │
+│    Chatbooks              │ Practice improved 7-day retention by 21 percentage points compared
+│    Reports                │ with rereading. This effect was consistent across multiple studies
+│    Dreams                 │ and cohorts and did not depend on the length of the initial exposure
+│ ────────────────────────  │ [S1][S2].
+│  ▾ scroll for more        │
+└───────────────────────────┘
+  typing in field | esc leave field | F1 · F6 · Ctrl+P · Ctrl+Q

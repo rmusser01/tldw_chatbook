@@ -1,0 +1,45 @@
+                       ╭────────────╮
+ ⌃1 Home  ⌃2 Console   │ ⌃3 Library │ ⌃4 Roleplay  ⌃5 Watchlists  ⌃7 Schedules  ⌃8 Workflows  ⌃0 ACP  F2 Lab  F3 Logs  F4 Settings  F5 Research  F7 Me  More ▾
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Library | Local
+┌──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
+│ ┌────────────────────────────────┐  N  ┌────────────────────────────────────────────────────────────────┐  I  Select a media item to read it here.           │
+│ │ Navigation                     │  a  │ Media (24)      Sets                                           │  t                                                 │
+│ │     Import…                    │  v  │ Media · 24 of 24 · all types · sort: Newest                    │  e                                                 │
+│ │ ┌────────────────────────┐▊▔▎  │     │  ▊▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▎ Clear filter   │  m                                                 │
+│ │ │ retrieval practice     │▊x▎  │     │  ▊  Title/keyword…                            ▎                │  s                                                 │
+│ │ └────────────────────────┘▊▁▎  │     │  ▊▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▎                │                                                    │
+│ │                                │     │    type: All types    sort: Newest                             │                                                    │
+│ │ ─────────────────────────────  │     │                                                                │                                                    │
+│ │ Browse                    ▾    │     │    Export…     Trash     Select                                │                                                    │
+│ │  ▸ Media (24) — your files     │     │    Review these                                                │                                                    │
+│ │    Conversations (0)           │     │  ▸ retrieval-practice                                          │                                                    │
+│ │    Notes (122)                 │     │      plaintext · updated 2m                                    │                                                    │
+│ │    Prompts (0) — reuse         │     │    Workshop handout                                            │                                                    │
+│ │    Skills (1) — AI add-ons     │<--- │      pdf · updated 3m                                          │                                                    │
+│ │    Collections (0)             │     │    Garden plan 2027                                            │                                                    │
+│ │    Search / RAG — find all     │     │      document · updated 3m                                     │                                                    │
+│ │ ─────────────────────────────  │     │    Interview with a librarian                                  │                                                    │
+│ │ Artifacts                 ▾    │     │      audio · updated 3m                                        │                                                    │
+│ │    All artifacts               │     │    Changelog 2026-09                                           │<---                                                │
+│ │    Chatbooks                   │     │      plaintext · updated 3m                                    │                                                    │
+│ │    Reports                     │     │    Conference talk notes                                       │                                                    │
+│ │    Dreams                      │     │      document · updated 3m                                     │                                                    │
+│ │ ─────────────────────────────  │     │    Thesis proposal v3                                          │                                                    │
+│ │ Create                    ▾    │     │      pdf · updated 3m                                          │                                                    │
+│ │    New note                    │<--- │    Birdsong field recording                                  ▄ │                                                    │
+│ │    New prompt                  │     │      audio · updated 3m                                        │                                                    │
+│ │    New skill                   │     │    Onboarding checklist                                        │                                                    │
+│ │ ─────────────────────────────  │     │      document · updated 3m                                     │                                                    │
+│ │ Study                     ▾    │     │    City council minutes 2026-09                                │                                                    │
+│ │    Study decks (0)             │     │      document · updated 3m                                     │                                                    │
+│ │    Flashcards due: 0           │     │    Kitchen timer manual                                        │                                                    │
+│ │    Quizzes (0)                 │     │      document · updated 3m                                     │                                                    │
+│ │ ─────────────────────────────  │     │    paper-retrieval-practice                                    │                                                    │
+│ │ Import / Export           ▾    │     │      pdf · updated 3m                                          │                                                    │
+│ │    Import…                     │     │                    1-20 of 24 · Page 1 of 2                    │                                                    │
+│ │    Export                    ▇ │     │                   Already on the first page.                   │                                                    │
+│ │  ▾ scroll for more             │     │                      ○ Previous     Next                       │                                                    │
+│ └────────────────────────────────┘     └────────────────────────────────────────────────────────────────┘                                                    │
+└──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+  typing in field | esc focus rail | after esc: / focus search · s select | enter run search | F6 next pane | F1 help · Ctrl+P palette · Ctrl+Q quit

@@ -1223,7 +1223,76 @@ _BUDGETS: dict[str, int] = {
     # 2026-11-18, TASK-41500 (owner decision 2026-10-04, same rule): 2056 ->
     # 2061 (+5). The scope recovery block mounts nothing once the app's exit
     # fence has detached its container (the boot-with-search MountError).
-    "tldw_chatbook/UI/Library_Modules/library_rag_search_controller.py": 2061,
+    # 2026-12-11, TASK-34000.34 L-17 (owner decision 2026-10-04, same rule):
+    # 2061 -> 2134 (+73). Select evidence updates the cards in place
+    # (`_apply_library_rag_selection_in_place`) instead of remounting them.
+    # 2026-12-11, TASK-34000.34 L-17 review fix (owner decision 2026-10-04,
+    # same rule): 2134 -> 2137 (+3). Three docstrings now say a selection
+    # reaches the full refresh only on its stale-card fallback.
+    # 2026-12-11, TASK-34000.34 L-27 (owner decision 2026-10-04, same rule):
+    # 2137 -> 2203 (+66). A RAG-mode Recent searches row fills the query and
+    # lands on Run, or on the query box when Run cannot ask
+    # (_fill_library_rag_query_from_history, _focus_library_rag_run_or_query);
+    # Run moves focus to the query box before it disables (it used to fall to
+    # the mode toggle).
+    # 2026-12-11, TASK-34000.34 L-27 ruling 4 (owner decision 2026-10-04, same
+    # rule): 2203 -> 2204 (+1). The row handler asks the shared
+    # library_rag_history_row_fills predicate that the row copy also reads.
+    # 2026-12-11, TASK-34000.34 L-27 fix round 1 (owner decision 2026-10-04,
+    # same rule): 2204 -> 2233 (+29). A same-text history fill leaves an
+    # in-flight run alone (no second bill), and the deferred landing on Run
+    # yields to a newer focus.
+    # 2026-12-11, TASK-34000.34 L-27 fix round 2 (owner decision 2026-10-04,
+    # same rule): 2233 -> 2240 (+7). Typing and the history fill judge a
+    # change by the question Run would send (library_rag_query_changes_run).
+    # 2026-12-11, TASK-34000.34 L-13 (owner decision 2026-10-04, same rule):
+    # 2240 -> 2278 (+38). "Ask as RAG Answer" switches mode and lands on Run
+    # (_ask_library_rag_query_as_answer).
+    # 2026-12-11, TASK-34000.34 L-13 fix round 1 (owner decision 2026-10-04,
+    # same rule): 2278 -> 2294 (+16). The landing on Run keeps the mode toggle
+    # through Run in view when that span fits, and the offer's id comparison
+    # uses the panel's constant.
+    # 2026-12-11, TASK-34000.34 L-13 fix round 2 (owner decision 2026-10-04,
+    # same rule): 2294 -> 2332 (+38). A Sources toggle ignores the second
+    # click of a double-click (press_is_a_chained_click), so a double-click on
+    # "Ask as RAG Answer" can no longer flip the source the landing scrolled
+    # under the pointer.
+    # 2026-12-11, TASK-34000.34 L-13 fix round 3 (owner decision 2026-10-04,
+    # same rule): 2332 -> 2365 (+33). The private click-chain read is gone; a
+    # pointer landing stamps itself and the next Sources press within the
+    # click interval is absorbed, with focus handed back to the landing
+    # target (_absorb_press_after_pointer_landing).
+    # 2026-12-11, TASK-34000.34 L-13 rail (owner decision 2026-10-04, same
+    # rule): 2365 -> 2415 (+50). The rail box keeps the Search canvas's mode,
+    # refreshes the run gate while typing there, and a forced Search carries
+    # its route note.
+    # 2026-12-12, TASK-34000.34 L-13 rail fix round 1 (owner decision
+    # 2026-10-04, same rule): 2415 -> 2469 (+54). A follow-up typed in the
+    # rail brings the paid line and Run into view once per edit session
+    # (_reveal_library_rag_paid_line); only an admitted start sets the forced
+    # Search note; a rail submit from another canvas resets a stale in-flight
+    # gate and a vetoed one keeps the remembered mode.
+    # 2026-12-12, TASK-34000.34 L-13 rail re-review N1 (owner decision
+    # 2026-10-04, same rule): 2469 -> 2470 (+1). The session's first edit
+    # that would ask decides it, so a later edit never pulls a reader back.
+    # 2026-12-12, TASK-34000.34 L-13 final-review fix round (owner decision
+    # 2026-10-04, same rule): 2470 -> 2506 (+36). A rail ask with the paid
+    # line off screen shows it and asks for a second Enter (two-step, I1);
+    # the stray-press guard moved onto the panel, so the controller only
+    # stamps the landing (C1).
+    # 2026-12-12, TASK-34000.34 L-13 final-review fix round 2 (owner decision
+    # 2026-10-04, same rule): 2506 -> 2519 (+13). A landed Answer brings its
+    # heading and first line into view beside the focused query box
+    # (_reveal_library_rag_answer; the 80x24 results-in-view flake).
+    # 2026-12-12, TASK-34000.34 L-13 final hardening (owner decision
+    # 2026-10-04, same rule): 2519 -> 2536 (+17). In Search mode arriving
+    # results reveal the Evidence count line beside the focused control
+    # (re-review Minor A); the rail's second-Enter prompt follows a provider
+    # or model change while it shows.
+    # 2026-12-13, TASK-34000.34 L-17 AC#10 live fix (owner decision
+    # 2026-10-04, same rule): 2536 -> 2540 (+4). The in-place relabel
+    # re-measures the button, so "Selected evidence" is painted whole.
+    "tldw_chatbook/UI/Library_Modules/library_rag_search_controller.py": 2540,
     "tldw_chatbook/UI/Library_Modules/library_skill_import_controller.py": 805,
     # 2026-09-25, TASK-32954 (built-in skills): +3 lines threading the
     # Library-only `include_disabled_builtins` flag through the browse read so

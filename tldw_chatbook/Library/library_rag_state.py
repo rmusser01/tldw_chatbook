@@ -18,6 +18,7 @@ from types import MappingProxyType
 from typing import Any, Mapping, Sequence
 
 from loguru import logger
+from rich.cells import cell_len
 from rich.markup import escape as escape_markup
 
 from tldw_chatbook.Library.ingest_analysis import (
@@ -35,6 +36,7 @@ from tldw_chatbook.Library.library_rag_score_kinds import (
     normalize_library_rag_score_kind as _normalize_score_kind,
 )
 from tldw_chatbook.Utils.input_validation import (
+    escape_markup as escape_every_bracket,
     sanitize_string,
     validate_number_range,
     validate_text_input,
@@ -378,6 +380,92 @@ def searching_status_line(source_types: Sequence[str]) -> str:
     return f"searching · {labels}…" if labels else "searching…"
 
 
+def library_rag_query_changes_run(current: Any, new: Any) -> bool:
+    """Return whether new query box text changes the question Run would send.
+
+    TASK-34000.34 L-27 fix round 2: Run sends the sanitized, whitespace-
+    collapsed query (`LibraryRagQueryState.query`), the same form an
+    outcome's staleness check compares, so "alpha " and "  alpha" are the
+    question "alpha". Typing and the Recent searches fill both ask this
+    before they reset an in-flight run; a raw comparison re-opened Run on
+    the question being answered, and one more Enter billed it again.
+
+    Args:
+        current: The query box text now.
+        new: The text replacing it.
+
+    Returns:
+        `True` when the two send different questions.
+    """
+    return _sanitize_query(new)[0] != _sanitize_query(current)[0]
+
+
+def library_rag_history_row_fills(mode: Any) -> bool:
+    """Return whether a Recent searches row fills the query instead of running.
+
+    TASK-34000.34 L-27 (AC#7, AC#8): in RAG Answer a run is a paid provider
+    call, so a row only fills the query box, ready or not; Search re-runs
+    at once. The row handler and the row copy both ask this, so the copy can
+    never say "Re-runs" for a row that only fills (coordinator ruling 4).
+
+    Args:
+        mode: The current Search/RAG mode (normalized as `from_values` does).
+
+    Returns:
+        `True` in RAG Answer mode, `False` in Search mode.
+    """
+    return _normalize_mode(mode) == "rag"
+
+
+def library_rag_answer_target_label(provider: str, model: str | None = None) -> str:
+    """Return "<provider> · <model>" for the RAG Answer call Run would make.
+
+    TASK-34000.34 L-27: shared by the paid-mode notice above Run and the
+    Recent searches copy that tells a RAG Answer user what Run will ask, so
+    the two can never name different models. A missing model reads "its
+    default model" (TASK-34000.21) rather than a guess.
+
+    Args:
+        provider: The ready provider's raw key, e.g. "openai".
+        model: The model that call would name, or `None`/blank.
+
+    Returns:
+        e.g. "openai · gpt-4.1-mini".
+    """
+    model_text = (model or "").strip() or "its default model"
+    return f"{provider} · {model_text}"
+
+
+#: TASK-34000.34 L-13 fix round 1 (review Minor 2): the widest Enter chip the
+#: query box or Run may paint. It is the width of the widest Enter chip the
+#: Search/RAG footer already paints ("toggle Conversations"), so naming the
+#: model never makes the footer evict a chip it keeps today.
+LIBRARY_RAG_ENTER_CHIP_MAX_CELLS = 20
+
+
+def library_rag_enter_label(mode: str, model: str = "") -> str:
+    """Return the footer's Enter chip for the query box and Run (fix round 1).
+
+    Enter there runs a free keyword Search in Search mode, but asks a paid
+    model in RAG Answer, where "run search" understated the one action that
+    spends. RAG Answer names the model when the chip has room.
+
+    Args:
+        mode: The current Search/RAG mode.
+        model: The model Run would ask, or `""` when none can be named.
+
+    Returns:
+        "run search", "ask <model>" (markup-escaped for the footer's Static)
+        or "ask".
+    """
+    if _normalize_mode(mode) == "search":
+        return "run search"
+    model_text = (model or "").strip()
+    if model_text and cell_len(f"ask {model_text}") <= LIBRARY_RAG_ENTER_CHIP_MAX_CELLS:
+        return f"ask {escape_every_bracket(model_text)}"
+    return "ask"
+
+
 def library_rag_paid_mode_notice(provider: str, model: str | None = None) -> str:
     """Return the quiet line's ready-state paid-mode notice (PR-T2 Task 4).
 
@@ -418,8 +506,7 @@ def library_rag_paid_mode_notice(provider: str, model: str | None = None) -> str
         model name is clipped after the recipient, never before it; the
         mode toggle already explains that Search stays local (task-2530).
     """
-    model_text = (model or "").strip() or "its default model"
-    return f"To {provider} · {model_text}: question + evidence"
+    return f"To {library_rag_answer_target_label(provider, model)}: question + evidence"
 
 
 def _clean_text(value: Any, fallback: str = "") -> str:
@@ -1192,7 +1279,81 @@ def library_rag_source_scope_summary(
     return f"{prefix}: {selected_labels} ({off_labels} off)"
 
 
-def library_rag_empty_state_quiet_copy(query: str, scope: LibraryRagScopeState) -> str:
+#: TASK-34000.34 L-13: words that open a question. Keyword Search needs every
+#: word ("much", "did" ...), so a plain question rarely matches even when the
+#: Library holds the answer (review evidence: "How much did retrieval
+#: practice improve retention?" vs a PDF RAG Answer retrieves at "#1 match:
+#: strong"). A false positive only adds an offer; it never runs anything.
+_QUESTION_LEAD_WORDS: frozenset[str] = frozenset(
+    {
+        "how", "what", "why", "when", "where", "who", "whom", "whose", "which",
+        "is", "are", "was", "were", "do", "does", "did", "can", "could",
+        "should", "would", "will", "has", "have", "had",
+    }
+)
+
+#: TASK-34000.34 L-13 fix round 1 (review Minor 6): the two `n't` openers
+#: whose stem is not their auxiliary. Every other `n't` form drops the suffix
+#: (isn't -> is, doesn't -> does) and every `'s` form drops it (what's ->
+#: what), so "What's the effect of ..." reads as the question it is.
+_QUESTION_LEAD_IRREGULAR: Mapping[str, str] = MappingProxyType(
+    {"can't": "can", "won't": "will"}
+)
+
+#: TASK-34000.34 L-13 (AC#1): the line a question-shaped Search miss gets.
+LIBRARY_RAG_SEARCH_QUESTION_HINT = (
+    "Search matches every word as typed, so a question rarely matches."
+)
+
+
+def _question_lead_word(word: str) -> str:
+    """Reduce a contracted opener to the word it opens with (fix round 1).
+
+    Args:
+        word: The query's first word, lower-cased and stripped of an
+            opening quote or bracket.
+
+    Returns:
+        "what" for "what's", "is" for "isn't", "can" for "can't"; any other
+        word unchanged.
+    """
+    word = word.replace("’", "'")
+    if word in _QUESTION_LEAD_IRREGULAR:
+        return _QUESTION_LEAD_IRREGULAR[word]
+    for suffix in ("n't", "'s"):
+        if word.endswith(suffix):
+            return word[: -len(suffix)]
+    return word
+
+
+def library_rag_query_looks_like_question(query: str) -> bool:
+    """Return whether a submitted query reads as a question (TASK-34000.34 L-13).
+
+    True when the text ends with "?", or when it has at least three words
+    and the first is a question word (`_QUESTION_LEAD_WORDS`, compared
+    case-insensitively after stripping an opening quote or bracket, with a
+    contracted opener such as "what's" or "isn't" reduced to its word).
+    Three words keeps a bare keyword like "which notes" a keyword search.
+
+    Args:
+        query: The submitted query (plain, already sanitized text).
+
+    Returns:
+        Whether the zero-result copy should offer RAG Answer.
+    """
+    text = " ".join(str(query or "").split())
+    if not text:
+        return False
+    if text.rstrip("\"'”’)]").endswith("?"):
+        return True
+    words = text.split(" ")
+    first = _question_lead_word(words[0].lower().lstrip("\"'“‘(["))
+    return len(words) >= 3 and first in _QUESTION_LEAD_WORDS
+
+
+def library_rag_empty_state_quiet_copy(
+    query: str, scope: LibraryRagScopeState, *, mode: str = "rag"
+) -> str:
     """Return the Evidence region's quiet no-match copy (RAG-33/Task 11).
 
     Live UAT (critique RAG-33): a routine "your library has nothing
@@ -1224,6 +1385,9 @@ def library_rag_empty_state_quiet_copy(query: str, scope: LibraryRagScopeState) 
             e.g. a query of `[bold]x` must not inject markup).
         scope: Current source-scope display state, consulted only to
             check whether a real source is still switched off.
+        mode: The mode the search ran in (`"rag"` by default, the panel
+            state's own default). Only a question asked in `"search"` mode
+            changes the second line (TASK-34000.34 L-13, AC#1).
 
     Returns:
         Two-line quiet copy: `"No evidence matched '<query>'."` then the
@@ -1236,12 +1400,117 @@ def library_rag_empty_state_quiet_copy(query: str, scope: LibraryRagScopeState) 
         for source_type in LIBRARY_RAG_SCOPE_TOGGLE_SOURCE_TYPES
         if source_type not in scope.selected_source_types
     )
-    second_line = (
-        "Try broader terms or turn on more sources."
-        if has_more_sources
-        else "Try broader terms."
-    )
+    if mode == "search" and library_rag_query_looks_like_question(query):
+        # TASK-34000.34 L-13 (AC#1): say WHY a question found nothing and
+        # point at the mode that answers questions. No silent fall-back to
+        # semantic retrieval (review ruling): the panel offers the switch.
+        second_line = LIBRARY_RAG_SEARCH_QUESTION_HINT + (
+            " Ask it as a RAG Answer, or turn on more sources."
+            if has_more_sources
+            else " Ask it as a RAG Answer instead."
+        )
+    else:
+        second_line = (
+            "Try broader terms or turn on more sources."
+            if has_more_sources
+            else "Try broader terms."
+        )
     return f"No evidence matched '{escaped_query}'.\n{second_line}"
+
+
+def _library_rag_run_gate(
+    *,
+    mode: str,
+    unsafe_query: bool,
+    has_query: bool,
+    has_source_scope: bool,
+    dependencies_ready: bool,
+    index_ready: bool,
+    provider_ready: bool,
+    credential_recovery: str,
+) -> tuple[str, str, str, str]:
+    """Return the Run gate's verdict: `(reason, owner, next_action, recovery)`.
+
+    An empty reason means Run may run. One ladder, asked twice (TASK-34000.34
+    final review Minor 1): `LibraryRagQueryState.from_values` asks it for the
+    query in the box, and again with a safe, non-empty query for
+    `answer_target` ("would Run ask once a Recent searches row fills the
+    box?"), so a blocker added here closes both, never just Run.
+
+    Args:
+        mode: The normalized Search/RAG mode.
+        unsafe_query: Whether the box holds markup or script content.
+        has_query: Whether the box holds a (sanitized) query.
+        has_source_scope: Whether at least one source is in scope.
+        dependencies_ready: Whether the Search/RAG dependencies are present.
+        index_ready: Whether the selected sources are indexed.
+        provider_ready: Whether RAG Answer has a provider it can bill.
+        credential_recovery: The escaped remedy for a named provider that
+            cannot authenticate, or `""`.
+
+    Returns:
+        The first blocker's reason, owner, next action and recovery action,
+        or four empty strings.
+    """
+    if unsafe_query:
+        return (
+            "Enter a safe question or search query.",
+            "user",
+            "Remove markup or script content before running Search/RAG",
+            "Query input",
+        )
+    if not has_source_scope:
+        return (
+            _NO_SCOPE_DISABLED_REASON,
+            "Library source scope",
+            "Select or import a source before querying",
+            "Library source scope",
+        )
+    if not has_query:
+        return (
+            _EMPTY_QUERY_DISABLED_REASON,
+            "user",
+            "Type a query before running Search/RAG",
+            "Query input",
+        )
+    if not dependencies_ready:
+        return (
+            "Install or enable Search/RAG dependencies.",
+            "optional dependency",
+            "Install Search/RAG dependencies and restart",
+            "Settings or package extras",
+        )
+    if not index_ready:
+        return (
+            "Index selected Library sources before querying.",
+            "Library source index",
+            "Build or refresh the Library index",
+            "Library indexing",
+        )
+    if mode == "rag" and not provider_ready:
+        # Two different blockers wear this one branch (finding I1). A
+        # provider that is NAMED but cannot authenticate gets the readiness
+        # object's own remedy -- naming the env var and the config table --
+        # because telling that user to "select a provider/model" names a step
+        # they already completed. task-32236 (critique #9 row 5): the Media
+        # reader's identical condition already says this sentence; one
+        # missing key must not produce two remedies, one of them TOML. The
+        # structured record (owner, the config-table remedy) still reaches
+        # the log.
+        if credential_recovery:
+            return (
+                LIBRARY_RAG_NO_PROVIDER_BLOCKED_REASON,
+                "LLM provider credential",
+                "Add the provider credential, then run again",
+                credential_recovery,
+            )
+        return (
+            LIBRARY_RAG_NO_PROVIDER_BLOCKED_REASON,
+            "LLM provider",
+            "Select a provider and model before running a RAG answer",
+            "Settings ▸ Providers & Models",
+        )
+    return ("", "", "", "")
 
 
 @dataclass(frozen=True)
@@ -1276,6 +1545,23 @@ class LibraryRagQueryState:
     #: that cannot be billed; `""` when no model is named anywhere (the
     #: quiet line then says `its default model`).
     ready_answer_model: str = ""
+    #: TASK-34000.34 L-27: "<provider> · <model>" whenever RAG Answer mode's
+    #: run gate opens once a Recent searches row replaces the query text --
+    #: a ready provider, a source in scope, dependencies and index ready; only
+    #: the box (empty or unsafe) may hold Run back. The row copy reads it: a
+    #: row then lands on Run, which asks this target. `""` in Search mode and
+    #: whenever a blocker the fill cannot clear keeps Run disabled (pre-flight
+    #: D7; coordinator ruling 3) -- there the row's fill copy names no model.
+    answer_target: str = ""
+    #: TASK-34000.34 L-13 fix round 1 (review Minor 3): whether RAG Answer
+    #: has a ready provider, in EITHER mode. Search mode's "Ask as RAG
+    #: Answer" offer reads it, so its tooltip never promises a send that a
+    #: missing provider would block.
+    answer_provider_ready: bool = False
+    #: TASK-34000.34 L-13 fix round 1 (review Minor 2): the footer's Enter
+    #: chip on the query box and Run (`library_rag_enter_label`). It names the
+    #: model under `answer_target`'s rule, so typing never makes it stale.
+    enter_label: str = "run search"
 
     @property
     def blocked_is_empty_query(self) -> bool:
@@ -1404,55 +1690,17 @@ class LibraryRagQueryState:
         normalized_mode = _normalize_mode(mode)
         mode_label = "Search" if normalized_mode == "search" else "RAG Answer"
         normalized_top_k = _resolve_window_top_k(top_k)
-        disabled_reason = ""
-        owner = ""
-        next_action = ""
-        recovery_action = ""
-        if unsafe_query:
-            disabled_reason = "Enter a safe question or search query."
-            owner = "user"
-            next_action = "Remove markup or script content before running Search/RAG"
-            recovery_action = "Query input"
-        elif not has_source_scope:
-            disabled_reason = _NO_SCOPE_DISABLED_REASON
-            owner = "Library source scope"
-            next_action = "Select or import a source before querying"
-            recovery_action = "Library source scope"
-        elif not normalized_query:
-            disabled_reason = _EMPTY_QUERY_DISABLED_REASON
-            owner = "user"
-            next_action = "Type a query before running Search/RAG"
-            recovery_action = "Query input"
-        elif not dependencies_ready:
-            disabled_reason = "Install or enable Search/RAG dependencies."
-            owner = "optional dependency"
-            next_action = "Install Search/RAG dependencies and restart"
-            recovery_action = "Settings or package extras"
-        elif not index_ready:
-            disabled_reason = "Index selected Library sources before querying."
-            owner = "Library source index"
-            next_action = "Build or refresh the Library index"
-            recovery_action = "Library indexing"
-        elif normalized_mode == "rag" and not provider_ready:
-            # Two different blockers wear this one branch (finding I1). A
-            # provider that is NAMED but cannot authenticate gets the
-            # readiness object's own remedy -- naming the env var and the
-            # config table -- because telling that user to "select a
-            # provider/model" names a step they already completed.
-            if credential_recovery:
-                # task-32236 (critique #9 row 5): the Media reader's identical
-                # condition already says this sentence; one missing key must not
-                # produce two remedies, one of them TOML. The structured record
-                # (owner, the config-table remedy) still reaches the log.
-                disabled_reason = LIBRARY_RAG_NO_PROVIDER_BLOCKED_REASON
-                owner = "LLM provider credential"
-                next_action = "Add the provider credential, then run again"
-                recovery_action = credential_recovery
-            else:
-                disabled_reason = LIBRARY_RAG_NO_PROVIDER_BLOCKED_REASON
-                owner = "LLM provider"
-                next_action = "Select a provider and model before running a RAG answer"
-                recovery_action = "Settings ▸ Providers & Models"
+        gate_inputs = dict(
+            mode=normalized_mode,
+            has_source_scope=has_source_scope,
+            dependencies_ready=dependencies_ready,
+            index_ready=index_ready,
+            provider_ready=provider_ready,
+            credential_recovery=credential_recovery,
+        )
+        disabled_reason, owner, next_action, recovery_action = _library_rag_run_gate(
+            unsafe_query=unsafe_query, has_query=bool(normalized_query), **gate_inputs
+        )
 
         enabled = not disabled_reason
         recovery_copy = ""
@@ -1477,6 +1725,15 @@ class LibraryRagQueryState:
         # Same condition, by construction (TASK-34000.21): the model rides
         # with the provider or not at all.
         ready_answer_model = normalized_provider_model if ready_answer_provider else ""
+        # TASK-34000.34 L-27: only the query text may still hold Run back --
+        # the same gate, asked with a safe, non-empty query in the box (final
+        # review Minor 1: derived, never restated, so a new blocker closes it).
+        answer_target_open = (
+            normalized_mode == "rag"
+            and not _library_rag_run_gate(
+                unsafe_query=False, has_query=True, **gate_inputs
+            )[0]
+        )
         return cls(
             query=normalized_query,
             mode=normalized_mode,
@@ -1493,6 +1750,18 @@ class LibraryRagQueryState:
             recovery_copy=recovery_copy,
             ready_answer_provider=ready_answer_provider,
             ready_answer_model=ready_answer_model,
+            answer_target=(
+                library_rag_answer_target_label(
+                    normalized_provider_name, normalized_provider_model
+                )
+                if answer_target_open
+                else ""
+            ),
+            answer_provider_ready=provider_ready,
+            enter_label=library_rag_enter_label(
+                normalized_mode,
+                normalized_provider_model if answer_target_open else "",
+            ),
         )
 
 
@@ -1982,6 +2251,13 @@ LIBRARY_RAG_ROUTE_NOTES_KEY = "retrieval_route_notes"
 # Structured, beside the prose route note, so the Console can record "keyword
 # search" on the turn without matching disclosure text.
 LIBRARY_RAG_KEYWORD_FALLBACK_KEY = "keyword_fallback"
+#: TASK-34000.34 L-13 (AC#3): the routing disclosure a rail-box submit from
+#: another canvas carries when it overrode a remembered RAG Answer. Rendered
+#: by `library_rag_coverage_note` like every route note (capitalised, full
+#: stop), in every mode and at zero rows.
+LIBRARY_RAG_RAIL_RAN_AS_SEARCH_NOTE = (
+    "ran as Search from the rail box; switch to RAG Answer to ask it as a question"
+)
 
 
 def _route_note_sentence(note: str) -> str:

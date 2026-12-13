@@ -209,6 +209,23 @@ class LibraryRagSearchState:
     # results-arrival transition) is allowed to change this; every
     # other refresh must leave the user's manual expand/collapse alone.
     history_collapsed: bool = False
+    # TASK-34000.34 L-13 (AC#3): True while the newest run is a rail-box
+    # submit from another canvas that overrode a remembered RAG Answer, so
+    # its outcome carries LIBRARY_RAG_RAIL_RAN_AS_SEARCH_NOTE. Set by every
+    # admitted `_start_library_rag_query` (False for any other start; a
+    # refused start leaves the in-flight run's flag alone, fix round 1 I2)
+    # and consumed by `_apply_library_rag_search_outcome`. Never persisted.
+    rail_forced_search: bool = False
+    # TASK-34000.34 L-13 fix round 1 (review I1; re-review N1): True once
+    # this rail edit session's first edit that would ask has brought the
+    # "To <provider> · <model>" line and Run into view (or found them there),
+    # so later keystrokes never scroll; an admitted run starts the next
+    # session. Never persisted.
+    rail_paid_line_revealed: bool = False
+    # TASK-34000.34 L-13 (final review I1): True while the rail's "Press Enter
+    # again to ask <model>" row is showing, so an edit or a run clears it
+    # without looking anything up otherwise. Never persisted.
+    rail_ask_prompt_shown: bool = False
 
     # Placeholder default only -- see module docstring: the original
     # `__init__` line's `self._load_library_search_history()` call still

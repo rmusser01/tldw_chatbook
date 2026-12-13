@@ -1,0 +1,30 @@
+                       ╭────────────╮
+ ⌃1 Home  ⌃2 Console   │ ⌃3 Library │ ⌃4 Roleplay  ⌃5 Watchlists  ⌃7 Schedules  ⌃8 Workflo  More ▾
+────────────────────────────────────────────────────────────────────────────────────────────────────
+ Library | Local
+┌───────────────────────────┐Search / RAG
+│ Navigat…    Collapse      │  mode: ✓ Search ⇄ RAG Answer
+│     Import…               │
+│ ▊▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▎▊▔▎  │
+│ ▊ Search Library…   ▎▊x▎  │┌────────────────────────────────────────────────────────────────────┐
+│ ▊▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▎▊▁▎  ││  Words to find in Library sources                                  │
+│                           │└────────────────────────────────────────────────────────────────────┘
+│ ────────────────────────  │
+│ Browse               ▾    │ Enter a question or search query.
+│    Media (24)             │
+│    Conversations (0)      │       Run
+│    Notes (122)            │
+│    Prompts (0) — reuse    │                                                                      ▇
+│    Skills (1)             │Sources
+│    Collections (0)        │ Scope: all local sources
+│ █▸ Search / RAG           │ ☑ Notes (122)                      ☑ Media (24)
+│ ────────────────────────  │ ☐ Conversations (0)                ☐ Prompts (0)
+│ Artifacts            ▾    │
+│    All artifacts          │Evidence · top 15 per source
+│    Chatbooks              │No evidence yet. Run Search/RAG to populate results.
+│    Reports                │
+│    Dreams                 │┌────────────────────────────────────────────────────────────────────┐
+│ ────────────────────────  ││ Add or import sources, run a query, then select evidence for       │
+│  ▾ scroll for more        ││ Console.                                                           │
+└───────────────────────────┘└────────────────────────────────────────────────────────────────────┘
+  u use Library context in Console | o open evidence | F1 · F6 · Ctrl+P · Ctrl+Q

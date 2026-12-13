@@ -1,0 +1,76 @@
+# TASK-34000.34 AC#10 live run, 2026-12-13 (UTC times). calls = 'library rag answer: asking openai for gpt-4.1-mini' lines in the isolated profile's app log.
+# Launch 1 (160x45) ran at 3fc0c434c7 (product code = 149b79f673); launches 2-4 at 9d150297bc (the Selected-evidence width fix).
+# 08:09:16: driver error, not product: a click meant for the query box hit the results line, so the typed question ran as Library shortcuts (i opened Import). No provider call (calls unchanged); retried at 08:09:56.
+# 08:10:13: a double-click sent as ONE tmux write registers no click in this harness (probed on the Recent searches title); redone at 08:12:27 as four separate writes.
+07:57:25 load=9.30 calls=0 | boot 160x45 relaunch done
+07:57:55 load=8.87 calls=0 | row1 start (Search mode, placeholder shown)
+07:58:00 load=8.72 calls=0 | after Search Enter on question
+07:58:20 load=8.38 calls=0 | row1: Ask as RAG Answer focused (Tab x4), before Enter
+07:58:22 load=8.19 calls=0 | row1: after Enter on Ask as RAG Answer
+07:58:32 load=8.15 calls=0 | row1: placeholder in RAG mode captured (box cleared)
+07:58:38 load=8.06 calls=0 | row2: focus on Run (Tab), before Enter
+07:58:43 load=8.05 calls=1 | row2: after Run Enter on question
+07:58:52 load=8.11 calls=1 | row3: switched to Search
+07:59:02 load=8.09 calls=1 | row3: Search 'retrieval practice' ran
+07:59:07 load=8.09 calls=1 | row3: switched to RAG Answer
+07:59:14 load=8.24 calls=1 | row3: Recent searches opened
+07:59:32 load=8.48 calls=1 | row3: box cleared before history select
+07:59:36 load=8.48 calls=1 | row3 (#7): before single-click on history row 'retrieval practice'
+07:59:37 load=8.36 calls=1 | row3 (#7): after history select
+07:59:41 load=8.25 calls=1 | row4 (#7): before Enter on Run
+07:59:46 load=8.25 calls=2 | row4 (#7): after Run
+07:59:54 load=8.06 calls=2 | row5 (#8): switched to Search
+08:00:02 load=8.13 calls=2 | row5 (#8): before click on 'How much did…' entry in Search mode
+08:00:05 load=8.13 calls=2 | row5 (#8): after Search-mode history select
+08:00:20 load=7.94 calls=2 | row6 (#3): boxes cleared, RAG mode
+08:00:25 load=8.19 calls=2 | row6 (#3): rail typed, line names model, before Enter
+08:00:33 load=8.23 calls=3 | row6 (#3): after rail Enter (RAG mode on Search canvas)
+08:00:39 load=8.29 calls=3 | row7 (#3): on Media canvas
+08:00:44 load=8.27 calls=3 | row7 (#3): rail typed on Media, before Enter
+08:00:47 load=8.25 calls=3 | row7 (#3): after rail Enter from Media
+08:01:11 load=8.17 calls=3 | row8 (#4): Search 'thesis' ran 160x45
+08:01:21 load=8.16 calls=3 | row8 (#4): Search 'paragraph' ran 160x45
+08:01:39 load=8.03 calls=3 | row8 (#4): focus on card 3 Select evidence (row 37), card 3 title row 31
+08:01:40 load=8.03 calls=3 | row8 (#4): after Enter on Select evidence
+08:02:21 load=6.81 calls=3 | row8 (#4): after second Enter; sources checked above
+08:02:27 load=6.51 calls=3 | launch1 160x45 end; quitting
+08:07:51 load=8.92 calls=3 | launch2 100x30 up at 9d150297bc
+08:08:34 load=7.62 calls=3 | row9 (#4): Search 'paragraph' at 100x30
+08:08:46 load=7.61 calls=3 | row9 (#4): focus on card 3 Select evidence row 20; card 3 title row 13; card 4 title row 24
+08:08:48 load=7.64 calls=3 | row9 (#4): after Enter
+08:08:55 load=7.59 calls=3 | row9 (#4): second Enter; sources state above
+08:09:16 load=7.51 calls=3 | row12: Search question miss at 100x30
+08:09:56 load=7.71 calls=3 | row12: Search question miss at 100x30 (retry)
+08:10:13 load=9.83 calls=3 | row12: before double-click on Ask as RAG Answer at (13,40)
+08:10:15 load=9.83 calls=3 | row12: after double-click on Ask
+08:10:18 load=9.60 calls=3 | row12: +3s after double-click (no late spend)
+08:10:45 load=8.73 calls=3 | probe: single click on Ask at (13,40)
+08:10:47 load=8.51 calls=3 | probe: after single click
+08:11:36 load=9.65 calls=3 | row12 redo: back to Search mode
+08:11:43 load=9.16 calls=3 | row12 redo: Search miss rerun
+08:12:07 load=8.79 calls=3 | row12 redo: Search miss with shorter question
+08:12:18 load=8.52 calls=3 | row12 redo: Search miss 'How much did zebras improve?'
+08:12:27 load=10.20 calls=3 | row12: before double-click (4 writes) on Ask at (14,40); Run lands at row 14 per single-click probe
+08:12:29 load=10.20 calls=3 | row12: after double-click on Ask
+08:12:32 load=10.03 calls=3 | row12: +3s (no late spend)
+08:12:56 load=9.35 calls=3 | row11: before double-click (4 writes) on RAG history row 'What did practice improve?' at (14,40)
+08:12:59 load=9.48 calls=3 | row11: after double-click on history row
+08:13:02 load=9.20 calls=3 | row11: +3s (no late spend)
+08:13:08 load=9.10 calls=3 | row10 (#5/#6 RAG 100x30): before Enter on Run
+08:14:10 load=8.19 calls=4 | row10: after RAG Run at 100x30
+08:14:24 load=8.16 calls=4 | row13: rail focused, unchanged text, paid line off screen; before first Enter
+08:14:26 load=8.16 calls=4 | row13: after first Enter
+08:14:28 load=8.07 calls=4 | row13: +2s after first Enter
+08:14:32 load=7.98 calls=4 | row13: before second Enter
+08:14:39 load=8.14 calls=5 | row13: after second Enter
+08:14:44 load=8.37 calls=5 | launch2 100x30 end; quitting
+08:15:01 load=8.33 calls=5 | launch3 120x36 up at 9d150297bc
+08:15:13 load=8.59 calls=5 | row14 (#5/#6 Search 120x36): before Run click
+08:15:16 load=8.59 calls=5 | row14: after Search Run click
+08:15:23 load=8.49 calls=5 | row14 (#5/#6 RAG 120x36): before Run click
+08:15:33 load=8.57 calls=6 | row14: after RAG Run click at 120x36
+08:15:38 load=8.12 calls=6 | launch3 120x36 end; quitting
+08:15:56 load=7.88 calls=6 | launch4 160x45 (post-fix re-check of row #4) up at 9d150297bc
+08:16:19 load=8.39 calls=6 | row8 re-check (#4 post-fix): focus on card 3 Select evidence row 37
+08:16:23 load=8.44 calls=6 | row8 re-check: after Enter x2
+08:16:28 load=8.88 calls=6 | launch4 end; quitting

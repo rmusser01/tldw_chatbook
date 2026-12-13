@@ -1,0 +1,45 @@
+                       ╭────────────╮
+ ⌃1 Home  ⌃2 Console   │ ⌃3 Library │ ⌃4 Roleplay  ⌃5 Watchlists  ⌃7 Schedules  ⌃8 Workflows  ⌃0 ACP  F2 Lab  F3 Logs  F4 Settings  F5 Research  F7 Me  More ▾
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Library | Local
+┌──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
+│ ┌────────────────────────────────┐┌────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐ │
+│ │ Navigation       Collapse      ││ Evidence · top 15 per source                                                                                           │ │
+│ │     Import…                    ││  15 results for 'paragraph'.                                                                                           │ │
+│ │ ▊▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▎▊▔▎  ││                                                                                                                        │ │
+│ │ ▊ paragraph              ▎▊x▎  ││ ┌───────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐▃ │ │
+│ │ ▊▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▎▊▁▎  ││ │                                                                                                                   │  │ │
+│ │                                ││ │ 1. Workshop handout                                                                                               │  │ │
+│ │ ─────────────────────────────  ││ │ Media                                                                                                             │  │ │
+│ │ Browse                    ▾    ││ │ … Paragraph 1 of Workshop handout. Paragraph 2 of Workshop handout. Paragraph 3 of Workshop handout. Paragraph 4  │  │ │
+│ │    Media (24) — your files     ││ │ of Workshop handout. Paragraph 5 of Workshop handout. Paragraph 6 of Workshop handout. Paragraph 7 of Workshop    │  │ │
+│ │    Conversations (0)           ││ │ handout. Paragraph …                                                                                              │  │ │
+│ │    Notes (122)                 ││ │                                                                                                                   │  │ │
+│ │    Prompts (0) — reuse         ││ │   Open      Select evidence                                                                                       │▇ │ │
+│ │    Skills (1) — AI add-ons     ││ └───────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘  │ │
+│ │    Collections (0)             ││ ┌───────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐  │ │
+│ │  ▸ Search / RAG — find all     ││ │                                                                                                                   │  │ │
+│ │ ─────────────────────────────  ││ │ 2. Garden plan 2027                                                                                               │  │ │
+│ │ Artifacts                 ▾    ││ │ Media                                                                                                             │  │ │
+│ │    All artifacts               ││ │ … plan 2027. Paragraph 1 of Garden plan 2027. Paragraph 2 of Garden plan 2027. Paragraph 3 of Garden plan 2027.   │  │ │
+│ │    Chatbooks                   ││ │ Paragraph 4 of Garden plan 2027. Paragraph 5 of Garden plan 2027. Paragraph 6 of Garden …                         │  │ │
+│ │    Reports                     ││ │                                                                                                                   │  │ │
+│ │    Dreams                      ││ │   Open      Select evidence                                                                                       │  │ │
+│ │ ─────────────────────────────  ││ └───────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘  │ │
+│ │ Create                    ▾    ││ ┌───────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐  │ │
+│ │    New note                    ││ │                                                                                                                   │  │ │
+│ │    New prompt                  ││ │┏━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓│  │ │
+│ │    New skill                   ││ │┃ 3. Interview with a librarian                                                                                   ┃│  │ │
+│ │ ─────────────────────────────  ││ │┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛│  │ │
+│ │ Study                     ▾    ││ │ Media                                                                                                             │  │ │
+│ │    Study decks (0)             ││ │ … Paragraph 1 of Interview with a librarian. Paragraph 2 of Interview with a librarian. Paragraph 3 of Interview  │  │ │
+│ │    Flashcards due: 0           ││ │ with a librarian. Paragraph 4 of Interview with a librarian. Paragraph 5 of Interview with a librarian. Paragraph │  │ │
+│ │    Quizzes (0)                 ││ │ …                                                                                                                 │  │ │
+│ │ ─────────────────────────────  ││ │                                                                                                                   │  │ │
+│ │ Import / Export           ▾    ││ │   Open    ┃ Selected evidence ┃                                                                                   │  │ │
+│ │    Import…                     ││ └───────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘  │ │
+│ │    Export                    ▇ ││                                                                                                                        │ │
+│ │  ▾ scroll for more             ││      Use in Console                                                                                                    │ │
+│ └────────────────────────────────┘└────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘ │
+└──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+  u use Library context in Console | o open evidence | / focus search | F6 next pane | F1 help · Ctrl+P palette · Ctrl+Q quit
