@@ -3824,6 +3824,7 @@ class InterruptRoundHost(InitialHookReviewMixin):
             display_value,
         )
         from tldw_chatbook.Workspaces.change_review_consent import ChangeReviewState
+        from tldw_chatbook.app_services import read_served_relay_publisher
 
         access, pin = request.access, request.pin
         app = self.read_controller_app()
@@ -3833,7 +3834,7 @@ class InterruptRoundHost(InitialHookReviewMixin):
         )
         if (
             app is None
-            or getattr(app, "served_relay_publisher", None) is not None
+            or read_served_relay_publisher(app) is not None
             or not run_id
             or not access.workspace_id
             or cancel_event is None
