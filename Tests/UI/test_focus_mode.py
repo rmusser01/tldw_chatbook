@@ -1,5 +1,6 @@
 """Focus mode (task-18812, ADR-071) — config, CLI, and behavior tests."""
 
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -306,6 +307,31 @@ class TestPaletteQuickAction:
             assert called == [True]
 
 
+async def _until(pilot, condition, timeout_seconds: float = 30.0) -> None:
+    """Poll ``condition`` until it holds; fail after ``timeout_seconds``."""
+    deadline = time.monotonic() + timeout_seconds
+    while not condition():
+        assert time.monotonic() < deadline, "condition was not met in time"
+        await pilot.pause(0.05)
+
+
+def _console_app(**kwargs):
+    """A factory app that boots straight to the Console.
+
+    These tests predate ac3777f658 (TASK-30016), which made the splash 7 s by
+    default, and they gave the Console 4 s to appear. The per-test sandbox
+    failed before mounting; the bootstrap profile plays the splash.
+    ``--no-splash`` (TASK-34100.16) is the real seam (TASK-34100.71).
+    """
+    app_instance = _build_test_app(**kwargs)
+    app_instance._cli_no_splash = True
+    return app_instance
+
+
+def _on_console(app_instance) -> bool:
+    return type(app_instance.screen).__name__ == "ChatScreen"
+
+
 class TestDeferredFocusRestore:
     """Qodo finding 3: a first-run launch with --focus must deliver the
     chrome-free Console when the wizard completes and navigates to Chat."""
@@ -315,14 +341,11 @@ class TestDeferredFocusRestore:
         # immediately on a non-first-run launch); then model the state the
         # first-run path leaves behind: request deferred, Console mounted
         # unfocused beneath the wizard.
-        app_instance = _build_test_app(configured_default="chat")
+        app_instance = _console_app(configured_default="chat")
         app_instance._deferred_focus_request = True
 
         async with app_instance.run_test(size=_FOCUS_TERMINAL_SIZE) as pilot:
-            for _ in range(200):
-                await pilot.pause(0.02)
-                if type(app_instance.screen).__name__ == "ChatScreen":
-                    break
+            await _until(pilot, lambda: _on_console(app_instance))
             await pilot.pause(0.3)
             assert app_instance.focus_mode is False  # not yet applied
             assert not app_instance.screen.has_class("-focus")
@@ -331,7 +354,7 @@ class TestDeferredFocusRestore:
             app_instance._handle_first_run_wizard_result(
                 {"completed": True, "exit_route": TAB_CHAT}
             )
-            await pilot.pause(0.3)
+            await _until(pilot, lambda: app_instance.screen.has_class("-focus"))
             assert app_instance._deferred_focus_request is False
             assert app_instance.focus_mode is True
 
@@ -360,13 +383,10 @@ class TestNavigationVetoKeepsFocus:
     -focus class, and the footer untouched and synchronized."""
 
     async def test_flush_veto_keeps_focus_state_synchronized(self):
-        app_instance = _build_test_app(configured_default="chat")
+        app_instance = _console_app(configured_default="chat")
 
         async with app_instance.run_test(size=_FOCUS_TERMINAL_SIZE) as pilot:
-            for _ in range(200):
-                await pilot.pause(0.02)
-                if type(app_instance.screen).__name__ == "ChatScreen":
-                    break
+            await _until(pilot, lambda: _on_console(app_instance))
             await pilot.pause(0.3)
             screen = app_instance.screen
 

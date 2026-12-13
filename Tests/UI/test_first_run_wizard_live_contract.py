@@ -109,6 +109,7 @@ from tldw_chatbook.UI.Wizards.FirstRunSetupWizard import (
     _SettlingGuardedConfirmationDialog,
 )
 from tldw_chatbook.UI.Wizards.first_run_model_step import _PICKER_MODEL_LIMIT
+from tldw_chatbook.UI.Wizards.first_run_provider_skip import SKIP_LABEL
 
 # Every mount here reads the guarded config through ``_build_test_app``. Under
 # the root conftest's per-test ``TLDW_CONFIG_PATH`` redirect, that first read
@@ -148,6 +149,38 @@ async def _wait_until(
     raise AssertionError(f"condition was not met within {timeout_seconds:.1f}s")
 
 
+def _wizard_settled(app) -> bool:
+    """The wizard is up, every step has mounted, and Next accepts a press.
+
+    TASK-34100.71: the screen's class names the wizard before its steps have
+    composed. A query made then raised ``NoMatches`` (``#setup-track-full``,
+    ``SetupWizardContainer``), a Next pressed then was dropped, and a test that
+    ended then tore down a ``ProviderStep`` mid-mount.
+    """
+    if type(app.screen).__name__ != "FirstRunSetupWizard":
+        return False
+    containers = app.screen.query(SetupWizardContainer)
+    if not containers:
+        return False
+    container = containers.first()
+    return (
+        bool(container.steps)
+        and all(step.is_mounted for step in container.steps)
+        and container.can_proceed
+        and not app.screen.query_one("#wizard-next", Button).disabled
+    )
+
+
+def _on_step(container, step_id: str) -> bool:
+    """Whether Next's commit worker has landed on ``step_id`` yet.
+
+    Next commits off the loop (c3c293351f), so a fixed pause after a press is
+    a race the loaded machine loses (TASK-34100.71).
+    """
+    step = container.steps[container.current_step]
+    return step.config is not None and step.config.id == step_id
+
+
 def _press(screen, selector: str) -> None:
     """Press a Button by selector -- posts Button.Pressed exactly like a
     real click, without depending on the widget's cached screen region.
@@ -177,6 +210,28 @@ def _raising_compose_step(self):
 def _select_radio(screen, selector: str) -> None:
     """Select a RadioButton by selector (mirrors what a click toggles)."""
     screen.query_one(selector, RadioButton).value = True
+
+
+async def _choose_speech_parakeet(pilot, step) -> None:
+    """Choose Parakeet on Speech's engine choice once the step has settled.
+
+    7108ab0e7f (TASK-34100.13): Speech opens on an engine choice with "No
+    dictation for now" selected, and Parakeet's actions and from-disk handoff
+    show only once it is chosen. The step recomposes when its installed-state
+    read lands; a pick made before that recompose went to a radio it replaced.
+    """
+    radio = "#setup-speech-engine-parakeet"
+
+    def _settled() -> bool:
+        if step._loading or step._recompose_required:
+            return False
+        found = step.query(radio)
+        return bool(found) and found.first().is_mounted
+
+    await _wait_until(pilot, _settled)
+    await pilot.pause()
+    _select_radio(step, radio)
+    await _wait_until(pilot, lambda: step._engine == "parakeet")
 
 
 def _build_fresh_wizard_app(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
@@ -295,9 +350,10 @@ async def test_fresh_config_splash_disabled_wizard_auto_offers(
 
     with patch_app_global("get_cli_setting", side_effect=_test_cli_setting):
         async with app.run_test(size=(140, 40)) as pilot:
-            await _wait_until(
-                pilot, lambda: type(app.screen).__name__ == "FirstRunSetupWizard"
-            )
+            # Settled, not just named: leaving while ProviderStep (whose
+            # compose grew with c7417cc518) still mounted tore it down
+            # mid-mount, and its on_mount raised NoMatches (TASK-34100.71).
+            await _wait_until(pilot, lambda: _wizard_settled(app))
             assert type(app.screen).__name__ == "FirstRunSetupWizard"
             assert app.current_tab == "home"  # wizard is pushed ON TOP, not swapped in
             # Basic navigation sanity: the chrome the rest of this file relies
@@ -320,19 +376,11 @@ async def test_escape_exit_setup_dismisses_and_next_boot_offers_recovery(
 
     with patch_app_global("get_cli_setting", side_effect=_test_cli_setting):
         async with app.run_test(size=(140, 40)) as pilot:
-            await _wait_until(
-                pilot, lambda: type(app.screen).__name__ == "FirstRunSetupWizard"
-            )
-            await pilot.pause(0.2)
+            await _wait_until(pilot, lambda: _wizard_settled(app))
 
             _press(app.screen, "#wizard-next")
-            await pilot.pause(0.2)
-            assert (
-                app.screen.query_one(SetupWizardContainer)
-                .steps[app.screen.query_one(SetupWizardContainer).current_step]
-                .config.id
-                == STEP_PROVIDER
-            )
+            container = app.screen.query_one(SetupWizardContainer)
+            await _wait_until(pilot, lambda: _on_step(container, STEP_PROVIDER))
             assert str(app.screen.query_one("#wizard-cancel", Button).label) == (
                 "Exit setup"
             )
@@ -1759,20 +1807,15 @@ async def test_full_track_skip_everything_leaves_app_usable(
 
     with patch_app_global("get_cli_setting", side_effect=_test_cli_setting):
         async with app.run_test(size=(140, 40)) as pilot:
-            await _wait_until(
-                pilot, lambda: type(app.screen).__name__ == "FirstRunSetupWizard"
-            )
+            await _wait_until(pilot, lambda: _wizard_settled(app))
             original_home = app.screen_stack[-2]
             assert original_home.__class__.__name__ == "HomeScreen"
-            await _wait_until(
-                pilot,
-                lambda: (
-                    original_home._home_content_snapshot is not None
-                    and not original_home._home_content_snapshot.console_ready
-                ),
-            )
+            # A Home hidden under the wizard issues no content reads
+            # (8e8af97b91), so it holds no snapshot or the not-ready one it
+            # took before the push; it never sees setup become ready.
+            snapshot = original_home._home_content_snapshot
+            assert snapshot is None or not snapshot.console_ready
             container = app.screen.query_one(SetupWizardContainer)
-            await pilot.pause(0.2)
 
             _select_radio(app.screen, "#setup-track-full")
             await pilot.pause(0.1)
@@ -1814,8 +1857,11 @@ async def test_full_track_skip_everything_leaves_app_usable(
 
             # Exit via "Explore Home" (TAB_HOME) to prove the app is
             # usable afterwards, not just that the wizard closed. Change the
-            # readiness seam after Home's original mount so only a freshly
-            # mounted Home can observe the completed setup state.
+            # readiness seam after Home's original mount so only a Home that
+            # refreshed for this visit can observe the completed setup state.
+            # Home is a reusable route since 5eca00a482 (TASK-24452), so the
+            # exit may resume the same instance; its per-visit refresh
+            # (on_screen_resume) is what must see the new state.
             readiness["console"] = True
             _press(app.screen, "#setup-exit-home")
             await _wait_until(
@@ -1823,7 +1869,6 @@ async def test_full_track_skip_everything_leaves_app_usable(
                 lambda: (
                     app.current_tab == TAB_HOME
                     and app.screen.__class__.__name__ == "HomeScreen"
-                    and app.screen is not original_home
                     and bool(app.screen.query("#nav-console"))
                 ),
             )
@@ -2413,21 +2458,31 @@ async def test_provider_key_input_visible_at_120x40_without_scrolling(
 
     with patch_app_global("get_cli_setting", side_effect=_test_cli_setting):
         async with app.run_test(size=(120, 40)) as pilot:
-            await _wait_until(
-                pilot, lambda: type(app.screen).__name__ == "FirstRunSetupWizard"
-            )
-            await pilot.pause(0.2)
+            await _wait_until(pilot, lambda: _wizard_settled(app))
 
             _press(app.screen, "#wizard-next")  # Welcome -> Provider
-            await pilot.pause(0.3)
             container = app.screen.query_one(SetupWizardContainer)
-            assert container.steps[container.current_step].config.id == STEP_PROVIDER
+            await _wait_until(pilot, lambda: _on_step(container, STEP_PROVIDER))
             provider_step = container.steps[container.current_step]
             assert isinstance(provider_step, ProviderStep)
-            provider_step.select_provider("openai")
-            await pilot.pause(0.2)
-
+            # c7417cc518 (TASK-34100.6) let the list grow to 40vh, which puts
+            # the key field below the fold at 120x40. Since then, an explicit
+            # pick (Enter, Space, click) brings the field on screen and
+            # focuses it. A browse-select does neither, so pick as a user does.
+            choices = provider_step.query_one("#setup-provider-choice", OptionList)
+            choices.focus()
+            choices.highlighted = choices.get_option_index("provider-openai")
+            await pilot.press("enter")
             key_input = app.screen.query_one("#setup-provider-api-key", Input)
+            await _wait_until(
+                pilot,
+                lambda: (
+                    provider_step.selected_provider_key == "openai"
+                    and app.focused is key_input
+                    and key_input in app.screen._compositor.visible_widgets
+                ),
+            )
+
             region = key_input.region
             assert region.width > 0 and region.height > 0, (
                 f"key Input has an empty region at 120x40: {region}"
@@ -2647,10 +2702,7 @@ async def test_speech_step_install_button_visible_at_120x40_without_scrolling(
 
     with patch_app_global("get_cli_setting", side_effect=_test_cli_setting):
         async with app.run_test(size=(120, 40)) as pilot:
-            await _wait_until(
-                pilot, lambda: type(app.screen).__name__ == "FirstRunSetupWizard"
-            )
-            await pilot.pause(0.2)
+            await _wait_until(pilot, lambda: _wizard_settled(app))
 
             _select_radio(app.screen, "#setup-track-full")
             await pilot.pause(0.1)
@@ -2675,6 +2727,7 @@ async def test_speech_step_install_button_visible_at_120x40_without_scrolling(
                 )
             else:
                 raise AssertionError("never reached the speech step")
+            await _choose_speech_parakeet(pilot, step)
 
             # The install-state load is a real background worker (real
             # ModelArtifactService over the isolated test data dir) -- wait
@@ -2691,7 +2744,6 @@ async def test_speech_step_install_button_visible_at_120x40_without_scrolling(
                     bool(install)
                     and install[0].region.height > 0
                     and bool(disk)
-                    and disk[0].region.height > 0
                     and not disk[0].disabled
                 )
 
@@ -2699,10 +2751,20 @@ async def test_speech_step_install_button_visible_at_120x40_without_scrolling(
 
             install_button = app.screen.query_one("#setup-speech-install", Button)
             disk_button = app.screen.query_one("#setup-speech-use-from-disk", Button)
+            # 7108ab0e7f (TASK-34100.13) put "Use model from disk…" in the
+            # Advanced section, collapsed by default; the primary action stays
+            # on screen. Check it first, then open Advanced as a user does.
             for button, label in (
-                (disk_button, "Use model from disk"),
                 (install_button, "Review and install"),
+                (disk_button, "Use model from disk"),
             ):
+                if button is disk_button:
+                    advanced = step.query_one("#setup-speech-advanced", Collapsible)
+                    advanced.collapsed = False
+                    await _wait_until(
+                        pilot,
+                        lambda: disk_button in app.screen._compositor.visible_widgets,
+                    )
                 region = button.region
                 assert region.width > 0 and region.height > 0, (
                     f"{label} button has an empty region at 120x40: {region}"
@@ -2719,24 +2781,16 @@ async def test_speech_step_install_button_visible_at_120x40_without_scrolling(
                     "never painted it"
                 )
 
-            # Cross-check against the actual compositor output -- region
-            # alone does not prove the compositor painted it (see this
-            # suite's own docstring / lessons-live-verification.md).
-            assert install_button in app.screen._compositor.visible_widgets, (
-                "install button's region looked on-screen, but the "
-                "compositor never actually painted it -- it is scrolled "
-                "out of view"
-            )
-            strips = app.screen._compositor.render_strips()
-            rendered_text = "\n".join(
-                "".join(segment.text for segment in strip) for strip in strips
-            )
-            assert "Use model from disk" in rendered_text, (
-                "external-directory button's label never reached the rendered frame"
-            )
-            assert "Review and install" in rendered_text, (
-                "install button's label never reached the rendered frame"
-            )
+                # Cross-check against the actual compositor output -- region
+                # alone does not prove the compositor painted it (see this
+                # suite's own docstring / lessons-live-verification.md).
+                strips = app.screen._compositor.render_strips()
+                rendered_text = "\n".join(
+                    "".join(segment.text for segment in strip) for strip in strips
+                )
+                assert label in rendered_text, (
+                    f"{label} button's label never reached the rendered frame"
+                )
 
             # Mounted production flow: the real affordance must push the real
             # directory picker, not a test-only stand-in.
@@ -2754,9 +2808,7 @@ async def test_external_cancel_is_keyboard_reachable_and_in_bounds_at_80_columns
 
     with patch_app_global("get_cli_setting", side_effect=_test_cli_setting):
         async with app.run_test(size=(80, 40)) as pilot:
-            await _wait_until(
-                pilot, lambda: type(app.screen).__name__ == "FirstRunSetupWizard"
-            )
+            await _wait_until(pilot, lambda: _wizard_settled(app))
             _select_radio(app.screen, "#setup-track-full")
             await pilot.pause(0.1)
             container = app.screen.query_one(SetupWizardContainer)
@@ -2776,6 +2828,7 @@ async def test_external_cancel_is_keyboard_reachable_and_in_bounds_at_80_columns
 
             step = container.steps[container.current_step]
             assert isinstance(step, SpeechSetupStep)
+            await _choose_speech_parakeet(pilot, step)
             worker = MagicMock(is_finished=False)
             step._external_selection_worker = worker
             step._external_selection_token = (1, id(step))
@@ -2816,9 +2869,7 @@ async def test_external_commit_fences_back_and_finish_later_until_handoff_settle
 
     with patch_app_global("get_cli_setting", side_effect=_test_cli_setting):
         async with app.run_test(size=(120, 40)) as pilot:
-            await _wait_until(
-                pilot, lambda: type(app.screen).__name__ == "FirstRunSetupWizard"
-            )
+            await _wait_until(pilot, lambda: _wizard_settled(app))
             _select_radio(app.screen, "#setup-track-full")
             _press(app.screen, "#wizard-next")
             await pilot.pause(0.2)
@@ -2829,6 +2880,7 @@ async def test_external_commit_fences_back_and_finish_later_until_handoff_settle
 
             step = container.steps[container.current_step]
             assert isinstance(step, SpeechSetupStep)
+            await _choose_speech_parakeet(pilot, step)  # only it commits the source
             prepared = SimpleNamespace(key=ParakeetSourceKey.V2_INT8)
             source_commit = SimpleNamespace(
                 section_values={"transcription": {"parakeet_external_sources": {}}}
@@ -2916,15 +2968,11 @@ async def test_navigation_and_focus_stay_stable_at_80x24(
 
     with patch_app_global("get_cli_setting", side_effect=_test_cli_setting):
         async with app.run_test(size=(80, 24)) as pilot:
-            await _wait_until(
-                pilot, lambda: type(app.screen).__name__ == "FirstRunSetupWizard"
-            )
-            await pilot.pause(0.2)
+            await _wait_until(pilot, lambda: _wizard_settled(app))
 
             _press(app.screen, "#wizard-next")  # Welcome -> Provider
-            await pilot.pause(0.3)
             container = app.screen.query_one(SetupWizardContainer)
-            assert container.steps[container.current_step].config.id == STEP_PROVIDER
+            await _wait_until(pilot, lambda: _on_step(container, STEP_PROVIDER))
 
             for widget_id in ("#wizard-back", "#wizard-next", "#wizard-cancel"):
                 button = app.screen.query_one(widget_id, Button)
@@ -2965,18 +3013,18 @@ async def test_focus_scrolls_offscreen_widget_into_view_when_step_overflows(
     app = _build_fresh_wizard_app(monkeypatch, tmp_path)
 
     with patch_app_global("get_cli_setting", side_effect=_test_cli_setting):
-        async with app.run_test(size=(100, 18)) as pilot:
-            await _wait_until(
-                pilot, lambda: type(app.screen).__name__ == "FirstRunSetupWizard"
-            )
-            await pilot.pause(0.2)
+        # TASK-21148 (7209a6e6c9) moved this to 100x18 to keep the overflow.
+        # Dev's frame now gives the step 2 rows at 18, too few to hold the
+        # 3-row Input at all (the short-height frame is TASK-34100.12's), so
+        # this runs at 100x24, where Provider still overflows (TASK-34100.71).
+        async with app.run_test(size=(100, 24)) as pilot:
+            await _wait_until(pilot, lambda: _wizard_settled(app))
 
             _select_radio(app.screen, "#setup-track-full")
             await pilot.pause(0.1)
             _press(app.screen, "#wizard-next")  # Welcome -> Provider, track=full
-            await pilot.pause(0.3)
             container = app.screen.query_one(SetupWizardContainer)
-            assert container.steps[container.current_step].config.id == STEP_PROVIDER
+            await _wait_until(pilot, lambda: _on_step(container, STEP_PROVIDER))
             provider_step = container.steps[container.current_step]
             assert isinstance(provider_step, ProviderStep)
 
@@ -2985,7 +3033,7 @@ async def test_focus_scrolls_offscreen_widget_into_view_when_step_overflows(
                 "#setup-provider-auth-toggle", Collapsible
             ).collapsed = False
             # Render the detected-endpoint rows DIRECTLY -- they are what
-            # pushes the key Input past the 18-row viewport. The previous
+            # pushes the key Input past the step's viewport. The previous
             # arrangement pressed the Detect button and paused 0.2s, but the
             # detect worker never delivers the injected servers in this
             # harness, so the "genuine overflow" precondition only held
@@ -3003,14 +3051,20 @@ async def test_focus_scrolls_offscreen_widget_into_view_when_step_overflows(
             await pilot.pause(0.2)
 
             key_input = app.screen.query_one("#setup-provider-api-key", Input)
+            # Textual's Collapsible scrolls itself into view once expanded,
+            # which at 100x24 already shows the key Input. Start from the
+            # top, as a user arriving on the step does (TASK-34100.71).
+            await pilot.pause()
+            provider_step.scroll_home(animate=False, immediate=True)
+            await pilot.pause()
             region_before = key_input.region
             fits_before = (
                 region_before.y >= 0
-                and region_before.bottom <= 18
+                and region_before.bottom <= 24
                 and region_before.right <= 100
             )
             assert not fits_before, (
-                "test assumption broken: key Input already fits at 100x18 "
+                "test assumption broken: key Input already fits at 100x24 "
                 f"without any scroll ({region_before}) -- this test needs "
                 "genuine overflow to prove the scroll-into-view fix"
             )
@@ -3020,7 +3074,7 @@ async def test_focus_scrolls_offscreen_widget_into_view_when_step_overflows(
 
             region_after = key_input.region
             assert region_after.width > 0 and region_after.height > 0
-            assert region_after.y >= 0 and region_after.bottom <= 18, (
+            assert region_after.y >= 0 and region_after.bottom <= 24, (
                 f"key Input still clipped after focusing it: {region_after}"
             )
             assert region_after.right <= 100
@@ -3033,7 +3087,7 @@ async def test_focus_scrolls_offscreen_widget_into_view_when_step_overflows(
                 button = app.screen.query_one(widget_id, Button)
                 region = button.region
                 assert region.width > 0 and region.height > 0
-                assert region.right <= 100 and region.bottom <= 18
+                assert region.right <= 100 and region.bottom <= 24
 
 
 # ---------------------------------------------------------------------------
@@ -3050,21 +3104,16 @@ async def test_back_next_mashing_across_provider_model_does_not_double_advance(
 
     with patch_app_global("get_cli_setting", side_effect=_test_cli_setting):
         async with app.run_test(size=(140, 40)) as pilot:
-            await _wait_until(
-                pilot, lambda: type(app.screen).__name__ == "FirstRunSetupWizard"
-            )
+            await _wait_until(pilot, lambda: _wizard_settled(app))
             container = app.screen.query_one(SetupWizardContainer)
-            await pilot.pause(0.2)
 
             # Quick track is pre-selected on Welcome; advance to Provider,
             # then to Model, each with a real settle so the starting point
             # for the mash is deterministic.
             _press(app.screen, "#wizard-next")  # welcome -> provider
-            await pilot.pause(0.2)
-            assert container.steps[container.current_step].config.id == STEP_PROVIDER
+            await _wait_until(pilot, lambda: _on_step(container, STEP_PROVIDER))
             _press(app.screen, "#wizard-next")  # provider -> model
-            await pilot.pause(0.2)
-            assert container.steps[container.current_step].config.id == STEP_MODEL
+            await _wait_until(pilot, lambda: _on_step(container, STEP_MODEL))
 
             # Rapid, unsettled Back/Next mashing at the provider<->model
             # boundary -- no pilot.pause() between presses in the burst, so
@@ -3106,8 +3155,16 @@ async def test_back_next_mashing_across_provider_model_does_not_double_advance(
             else:
                 raise AssertionError("mashing left the wizard unable to complete")
 
-            _persist_complete_custom_provider_setup()
             summary = container.steps[container.current_step]
+            # Summary ignores a re-show while its first render runs, and that
+            # render now waits for the Search row's model (3e22d5bb8b), so let
+            # it finish before persisting the setup it must re-read.
+            await _wait_until(
+                pilot,
+                lambda: summary._render_worker is None
+                or not summary._render_worker.is_running,
+            )
+            _persist_complete_custom_provider_setup()
             summary.on_show()
             await _wait_until(
                 pilot,
@@ -4049,9 +4106,7 @@ async def test_provider_discovery_failure_keeps_escape_exit_alive(
 
     with patch_app_global("get_cli_setting", side_effect=_test_cli_setting):
         async with app.run_test(size=(235, 52)) as pilot:
-            await _wait_until(
-                pilot, lambda: type(app.screen).__name__ == "FirstRunSetupWizard"
-            )
+            await _wait_until(pilot, lambda: _wizard_settled(app))
             container = app.screen.query_one(SetupWizardContainer)
             await _wait_until(pilot, lambda: container.can_proceed)
             await pilot.press("enter")
@@ -4061,14 +4116,16 @@ async def test_provider_discovery_failure_keeps_escape_exit_alive(
                 return step.config is not None and step.config.id == STEP_PROVIDER
 
             await _wait_until(pilot, _on_provider)
-            # The real Enter-driven flow: Enter selects the preselected
-            # provider row, which launches the (failing -- no key, no
-            # server) selected-provider discovery worker for real.
+            # The real Enter-driven flow: Enter picks the preselected provider
+            # row (OpenAI). Since c7417cc518 (TASK-34100.6, task-31820) a
+            # keyless pick runs no doomed discovery: the step says what it
+            # needs under the key field and sends focus there.
             await pilot.press("enter")
             status = app.screen.query_one("#setup-provider-probe-status", Static)
+            key_status = app.screen.query_one("#setup-provider-key-status", Static)
             await _wait_until(
                 pilot,
-                lambda: "Couldn't discover models" in str(status.renderable),
+                lambda: "Needs an OpenAI API key" in str(key_status.renderable),
             )
             # task-31741 Bug B: this exact state hard-blocks Next on the
             # missing key, so the failure copy must not promise continuing.
@@ -4149,10 +4206,7 @@ async def test_enter_on_an_empty_provider_key_advances_with_a_visible_skip(
 
     with patch_app_global("get_cli_setting", side_effect=_test_cli_setting):
         async with app.run_test(size=(140, 40)) as pilot:
-            await _wait_until(
-                pilot, lambda: type(app.screen).__name__ == "FirstRunSetupWizard"
-            )
-            await pilot.pause(0.2)
+            await _wait_until(pilot, lambda: _wizard_settled(app))
             container = app.screen.query_one(SetupWizardContainer)
             _press(app.screen, "#wizard-next")  # Welcome -> Provider
             await _wait_until(
@@ -4164,12 +4218,13 @@ async def test_enter_on_an_empty_provider_key_advances_with_a_visible_skip(
             provider_step = container.steps[container.current_step]
             assert isinstance(provider_step, ProviderStep)
             provider_step.select_provider("openai")
-            await pilot.pause(0.2)
+            status = app.screen.query_one("#setup-provider-key-status", Static)
+            await _wait_until(pilot, lambda: "No key yet?" in str(status.renderable))
 
-            hint = str(
-                app.screen.query_one("#setup-provider-key-status", Static).renderable
-            )
-            assert "Enter skips this step" in hint, hint
+            # c7417cc518 (TASK-34100.6) replaced "Enter skips this step" with
+            # the visible Skip button's name; Enter and Next still skip.
+            hint = str(status.renderable)
+            assert f"No key yet? Choose {SKIP_LABEL} or press Next." in hint, hint
 
             key_input = app.screen.query_one("#setup-provider-api-key", Input)
             key_input.focus()
