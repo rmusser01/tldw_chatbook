@@ -529,7 +529,9 @@ def test_a_reported_failure_keeps_its_files_progress_line(tmp_path):
         encoding="utf-8",
     )
     env = {k: v for k, v in os.environ.items() if not k.startswith(("PYTEST_ADDOPTS", "PYTEST_XDIST"))}
-    env.update(PYTEST_DISABLE_PLUGIN_AUTOLOAD="1", PYTHONPATH=str(ROOT))
+    # PY_COLORS=0 beats an inherited FORCE_COLOR (test.yml sets it), which
+    # would wrap the progress characters in colour codes.
+    env.update(PYTEST_DISABLE_PLUGIN_AUTOLOAD="1", PYTHONPATH=str(ROOT), PY_COLORS="0")
     argv = [
         sys.executable, "-m", "pytest", "Tests/UI/test_stop.py", "-p", "no:cacheprovider",
         *runner.REPORT_FLAGS, "--noconftest", "--rootdir", str(tmp_path), "-c", os.devnull,
@@ -560,6 +562,35 @@ def test_a_failure_still_in_the_pipe_at_the_stop_counts(tmp_path, monkeypatch, c
         "stream 0 passed its deadline; stopping it."
     )
     assert "reported these failures before its deadline: Tests/UI/test_stop.py::test_fails" in printed
+
+
+def test_a_stream_that_exits_while_settling_keeps_its_own_exit_code(tmp_path, monkeypatch, capsys):
+    """TASK-46192 review: nightly 48959954247's runner 3 stream 3 printed
+    `368 passed, 3 skipped` before its cutoff and was still exiting at it,
+    so it was stopped and reported as timed out (124). A stream that exits
+    during the settle is now judged by its own exit code and output.
+
+    The deadline wait is made to time out at once, so the stream is late
+    whatever the machine's speed. It exits on its own 0.5 s later, inside a
+    3 s settle."""
+    import subprocess
+    import time
+
+    class _Late(subprocess.Popen):
+        def wait(self, timeout=None):
+            if timeout is not None and timeout > 0:
+                raise subprocess.TimeoutExpired(self.args, timeout)  # the cutoff, now
+            return super().wait(timeout)
+
+    monkeypatch.setattr(subprocess, "Popen", _Late)
+    child = "import sys, time; print('collected 1 item', flush=True); time.sleep(0.5); print('1 passed'); sys.exit(0)"
+    codes, outputs = runner.run_tagged(
+        [("[stream 0] ", [sys.executable, "-c", child])], tmp_path,
+        deadline=time.monotonic() + 60, join_timeout=2, grace=1, settle=3,
+    )
+    assert codes == [0], outputs
+    assert outputs == [["collected 1 item", "1 passed"]]
+    assert "timed out" not in capsys.readouterr().out
 
 
 def test_a_stream_killed_at_its_deadline_still_reports_its_failure(tmp_path, monkeypatch, capsys):

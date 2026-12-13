@@ -273,8 +273,10 @@ def run_tagged(
     A stopped command is judged on the lines it printed before its stop
     (its later lines are still printed): a SIGINT can fail the test it
     interrupts. Before the stop the pumps get `settle` seconds (out of their
-    join time) to read lines already in a pipe. The failures it had reported
-    are annotated.
+    join time) to read lines already in a pipe, and a command that exits in
+    that time is not stopped: it keeps its own exit code (a stream that had
+    finished its tests and was still exiting, TASK-46192). The failures a
+    stopped command had reported are annotated.
 
     Returns:
         Each command's exit code (`TIMEOUT_CODE` when killed) and its output
@@ -311,6 +313,9 @@ def run_tagged(
     if late:  # lines still in a pipe were printed before the stop: read them first
         left = settle if deadline is None else min(settle, deadline - 2 * grace - time.monotonic())
         time.sleep(max(0.0, left))
+        for index in late:  # one that exited meanwhile keeps its own exit code
+            codes[index] = procs[index].poll()
+        late = [index for index in late if codes[index] is None]
     seen = {index: len(outputs[index]) for index in late}
     for index in late:
         say(f"{names[index]} passed its deadline; stopping it.")
