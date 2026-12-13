@@ -996,3 +996,33 @@ def test_the_runner_runs_the_stored_layout(monkeypatch, tmp_path):
     assert seen["stream_cost"] == runner._checker.stream_costs(
         runner._checker.read_durations(), runner._checker.read_stream_seconds(), c
     )
+
+
+class _Proc:
+    def __init__(self, returncode):
+        self.pid, self._returncode = 4242, returncode
+
+    def poll(self):
+        return self._returncode
+
+
+@pytest.mark.parametrize("returncode", [0, 1])
+def test_a_refused_signal_to_an_exited_streams_group_is_not_an_error(
+    monkeypatch, returncode
+):
+    """macOS answers killpg on a group holding only the unreaped leader with EPERM."""
+
+    def refuse(pid, sig):
+        raise PermissionError(1, "Operation not permitted")
+
+    monkeypatch.setattr(runner.os, "killpg", refuse)
+    runner._signal_group(_Proc(returncode), 2)
+
+
+def test_a_refused_signal_to_a_running_streams_group_still_raises(monkeypatch):
+    def refuse(pid, sig):
+        raise PermissionError(1, "Operation not permitted")
+
+    monkeypatch.setattr(runner.os, "killpg", refuse)
+    with pytest.raises(PermissionError):
+        runner._signal_group(_Proc(None), 2)

@@ -211,6 +211,11 @@ def _signal_group(proc: subprocess.Popen, sig: int) -> None:
         os.killpg(proc.pid, sig)
     except ProcessLookupError:
         pass  # the group is already empty
+    except PermissionError:
+        # macOS refuses a group whose only member is the unreaped leader
+        # (Linux signals it); a live leader's refusal is real.
+        if proc.poll() is None:
+            raise
 
 
 def _exited_by(proc: subprocess.Popen, until: float) -> bool:
