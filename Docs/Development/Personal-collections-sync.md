@@ -6,7 +6,17 @@ Chatbook and tldw_server can both create and edit named collections of mixed ite
 
 1. Activate the home server and enroll in personal Manual Sync in the Default workspace.
 2. Open **Settings → Overview → Personal collections…** and confirm **Enable personal collections** on that device.
-3. Open the same control and confirm **Sync personal collections**. Repeat after editing in either product or bringing an offline device back. The enrollment and first exchange are separate actions.
+3. Choose **Automatic personal collection sync…** and confirm **Start** for recurring transfers. For a single exchange, open **Personal collections…** again and confirm **Sync personal collections**.
+
+## Automatic personal collection sync
+
+Automatic sync starts off on each installation. Once approved, Chatbook checks both ways after startup and every minute while it is open in Server mode on the enrolled home in the Default workspace. Changes made offline wait for a connected check. A busy library retries on a later check. Reopen **Automatic personal collection sync…** to see the last result in this session or choose **Stop**. A transfer already underway can finish. Stopping keeps the manual selection.
+
+The timer exchanges editable collection names, descriptions, archive state and ordered members with their labels and references. Linked items have separate sync controls. Removing a member keeps the item in its own library. Legacy collections stay private until you explicitly review and import copies. The timer never imports or relinks them.
+
+[Approval and ownership](../../backlog/decisions/395-automatic-personal-collections.md) · [Paired timer verification](../../Tests/Sync_Interop/test_automatic_personal_collections_live.py)
+
+## First exchange and review
 
 Each device selects this family independently of Reading List, Notes and Media. On first link both sides contribute their existing collections. An occupied collection ID or independent edits to the same collection appear under **Review personal collection changes…**. Compare the two complete versions, choose one and sync again. A change made while the comparison is open requires a fresh review. A retry after a lost response preserves any newer local edit.
 
@@ -28,4 +38,4 @@ The authenticated home resource is `/api/v1/personal-collections`. A list return
 
 The home advertises `personal_collections_v1`. Enrollment binds the authenticated account, personal dataset, registered device and current Collections database. Readiness, enable, scan and conditional item writes are under `/api/v1/sync/personal-collections`. Each accepted sync write and receipt commit together. The record preserves ordered members and exact authored text. It accepts up to 10,000 members and 8 MiB of canonical UTF-8 JSON per collection. [Wire format](../../tldw_chatbook/Sync_Interop/personal_collection_contract.py) · [Ownership and import decision](../../backlog/decisions/380-editable-personal-collections-and-reviewed-import.md)
 
-The paired tests start a disposable authenticated server and file-backed Chatbook libraries. Set `TLDW_SYNC_SERVER_ROOT` to the matching server checkout and `TLDW_SYNC_SERVER_PYTHON` to its Python, then run `python -m pytest Tests/Sync_Interop/test_personal_collections_live.py`. [Paired tests](../../Tests/Sync_Interop/test_personal_collections_live.py)
+The paired tests start a disposable authenticated server and file-backed Chatbook libraries. Set `TLDW_SYNC_SERVER_ROOT` to the matching server checkout and `TLDW_SYNC_SERVER_PYTHON` to its Python, then run `python -m pytest Tests/Sync_Interop/test_personal_collections_live.py Tests/Sync_Interop/test_automatic_personal_collections_live.py`. The automatic test waits for the real minute timer with Settings closed and checks native records again after restarting Chatbook. [Paired tests](../../Tests/Sync_Interop/test_personal_collections_live.py)

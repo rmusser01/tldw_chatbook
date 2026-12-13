@@ -1,294 +1,265 @@
-"""Automatic Reading List consent, runtime fencing and retry behavior."""
+"""Reading List timer admission using durable profiles and native Collections."""
 
+import asyncio
+from contextlib import contextmanager
+import threading
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import pytest
 
-from tldw_chatbook.Backup_Recovery import activation
-from tldw_chatbook.Backup_Recovery.runtime_producer_lifetime import ProducerLifetime
+from Tests.Sync_Interop.automatic_library import enrolled_library
 from tldw_chatbook.DB.Library_Collections_DB import LibraryCollectionsDB
 from tldw_chatbook.Library.collections_capture_repository import (
     CollectionsCaptureRepository,
 )
+from tldw_chatbook.Library.collections_offline_store import CollectionsOfflineStore
+from tldw_chatbook.Sync_Interop import reading_control
+from tldw_chatbook.Sync_Interop.reading_content_contract import FEATURE as CONTENT
+from tldw_chatbook.Sync_Interop.reading_contract import FEATURE
 from tldw_chatbook.Sync_Interop.reading_control import (
-    ReadingAction,
-    ReadingContentAction,
     ReadingSyncControl,
     ReadingUnavailable,
     reading_run_lock,
 )
-from tldw_chatbook.Sync_Interop.sync_state_repository import SyncStateRepository
-from tldw_chatbook.runtime_policy.server_event_scope import (
-    event_principal_id_from_active_context,
-)
+
+pytestmark = [pytest.mark.asyncio, pytest.mark.bootstrap_profile]
 
 
 @pytest.fixture
 def library(tmp_path, monkeypatch):
-    context = SimpleNamespace(
-        active_server_id="home",
-        base_url="https://example.org",
-        auth_method="api_key",
-        auth_token="synthetic-only",
-        credential_source="test",
-        target=SimpleNamespace(authority_scope_id=str(uuid4())),
-    )
-    runtime = SimpleNamespace(
-        active_source="server",
-        active_server_id="home",
-        server_reachability="reachable",
-        server_auth_state="authenticated",
-    )
+    lib = enrolled_library(tmp_path, monkeypatch)
+    app = lib.app
+    app.media_db = lib.db("media")
     db = LibraryCollectionsDB(tmp_path / "reading.db")
-    state = SyncStateRepository(tmp_path / "state.db")
-    repo = CollectionsCaptureRepository(db, authority_key="local:desktop")
-    app = SimpleNamespace(
-        sync_state_repository=state,
-        collections_capture_repository=repo,
-        workspace_registry_service=SimpleNamespace(get_active_workspace=lambda: None),
-        runtime_policy=SimpleNamespace(snapshot=lambda: (runtime, 1)),
-        server_context_provider=SimpleNamespace(get_active_context=lambda: context),
-        manual_sync_control_service=SimpleNamespace(
-            _producer_lifetime=ProducerLifetime()
-        ),
-        server_sync_service=SimpleNamespace(_enforce=lambda _: None),
+    repo = app.collections_capture_repository = CollectionsCaptureRepository(
+        db, authority_key="local:desktop"
     )
-    control = app.reading_bookmark_sync = ReadingSyncControl(app)
-    monkeypatch.setattr(activation, "replacement_data_identity", lambda: None)
-    scope = dict(
-        server_profile_id="home",
-        authenticated_principal_id=event_principal_id_from_active_context(context),
-        workspace_scope=None,
+    app.collections_offline_store = CollectionsOfflineStore(
+        repo, data_root=tmp_path, authority_fingerprint="a" * 64
     )
-    state.set_sync_v2_profile_state(
-        **scope,
-        profile_mode="local_first_sync",
-        dataset_id="ds",
-        device_id="device",
-        dry_run_metadata={
-            "enrollment_only": True,
-            "encryption_policy": "server_trusted_v1",
-        },
-        dataset_cursors={"ds": 5},
-    )
-    initial = control.capture()
-    selection = dict(
-        source=initial.source,
-        user="1",
-        dataset="personal",
-        owner_epoch=str(uuid4()),
-        enrollment="ds",
-        device="device",
-        revision=initial.revision,
-    )
-    owner = control._bookmark_owner(initial, selection, lambda: None)
-    owner.bind()
-    assert state.select_reading_bookmarks(
-        **scope,
-        dataset_id="ds",
-        device_id="device",
-        enrollment_revision=initial.revision,
-        selection=selection,
-        authorize=lambda: None,
-    )
-    content = control._content_owner(control.capture(), owner)
+
+    def enroll():
+        c = lib.control
+        parent = c.capture()
+        selected = dict(
+            source=parent.source,
+            user="owner",
+            dataset="library",
+            owner_epoch=str(uuid4()),
+            enrollment=parent.enrollment,
+            device=parent.device,
+            revision=parent.revision,
+        )
+        owner = c._bookmark_owner(parent, selected, lambda: None)
+        owner.bind()
+        assert app.sync_state_repository.select_reading_bookmarks(
+            **parent.scope,
+            device_id=parent.device,
+            dataset_id=parent.enrollment,
+            enrollment_revision=parent.revision,
+            selection=selected,
+            authorize=lambda: None,
+        )
+        return c._content_owner(c.capture(), owner)
+
+    lib.enroll = enroll
     try:
-        yield control, content, runtime, context
+        yield lib
     finally:
         db.close()
-        state.close()
 
 
-@pytest.mark.asyncio
-async def test_confirmation_identifies_the_scope_and_does_not_enable_on_open(library):
-    from tldw_chatbook.Sync_Interop.automatic_reading import capture, configure
-    from tldw_chatbook.UI.Settings_Modules.reading_sync import open_reading_dialog
-
-    control, content, _, _ = library
-    dialogs, runs = [], []
-    screen = SimpleNamespace(
-        app=SimpleNamespace(push_screen=dialogs.append),
-        is_mounted=True,
-        app_instance=control.app,
-        _run_reading_bookmarks=runs.append,
-    )
-    await open_reading_dialog(screen, "automatic")
-    start = dialogs.pop()
-    assert start.title == "Start automatic Reading List sync"
-    assert "bookmarks only" in start.message and "kept files" not in start.message
-    assert not runs and capture(control).grant is None
-    await start.confirm_callback()
-    configure(control, runs.pop())
-    content.enable()
-    await open_reading_dialog(screen, "automatic")
-    stop = dialogs.pop()
-    assert stop.title == "Stop automatic Reading List sync"
-    assert "bookmarks only" in stop.message and "start again" in stop.message
-    assert not runs and capture(control).grant
-    await stop.confirm_callback()
-    configure(control, runs.pop())
-    await open_reading_dialog(screen, "automatic")
-    full = dialogs.pop()
-    for text in ("annotations", "saved searches", "kept files", "Note bodies"):
-        assert text in full.message
-    assert not runs and capture(control).grant is None
+def toggle(control):
+    control.configure_automatic_reading(control.capture_automatic_reading())
 
 
-def test_explicit_approval_restart_and_bookmark_only_upgrade(library, monkeypatch):
-    from tldw_chatbook.Sync_Interop.automatic_reading import capture, configure, poll
-
-    control, content, _, _ = library
-    run = AsyncMock(return_value="Sent 1, received 2.")
-    monkeypatch.setattr(control, "perform", run)
-    assert poll(control) is None
-    before = capture(control)
-    assert before.grant is None and not before.content
-    configure(control, before)
-    run.assert_not_called()
-    with pytest.raises(ReadingUnavailable):
-        configure(control, before)
-    profile = control.app.sync_state_repository.get_sync_v2_profile_state(
-        **before.bookmarks.scope
-    )
-    assert profile["updated_at"] == before.bookmarks.revision
-    assert profile["dataset_cursors"] == {"ds": 5}
-    assert "synthetic-only" not in str(profile)
-    content.enable()
-    restarted = ReadingSyncControl(control.app)
-    control.app.reading_bookmark_sync = restarted
-    monkeypatch.setattr(restarted, "perform", run)
-    assert poll(restarted) == "Sent 1, received 2."
-    assert isinstance(run.await_args.args[0], ReadingAction)
-    configure(restarted, capture(restarted))
-    assert poll(restarted) is None
-    configure(restarted, capture(restarted))
-    poll(restarted)
-    assert isinstance(run.await_args.args[0], ReadingContentAction)
-    assert run.await_args.args[0].selected and not run.await_args.args[0].review
-
-
-@pytest.mark.asyncio
-async def test_bookmark_only_dispatch_cannot_substitute_a_content_run(
-    library, monkeypatch
-):
-    from tldw_chatbook.Sync_Interop.automatic_reading import capture, configure
-    from tldw_chatbook.runtime_policy import bootstrap
-
-    control, content, _, _ = library
-    configure(control, capture(control))
-    content.enable()
-    grant = capture(control).grant
-    assert grant
-    monkeypatch.setattr(
-        bootstrap,
-        "build_runtime_api_client",
-        lambda **kw: pytest.fail("unauthorized content transfer"),
-    )
-    with pytest.raises(ReadingUnavailable):
-        await control.perform(control.capture_content(), automatic_grant=grant)
-
-
-def test_changed_consent_or_session_cannot_expand_a_dialog(library):
-    from tldw_chatbook.Sync_Interop.automatic_reading import capture, configure
-
-    control, content, _, context = library
-    old = capture(control)
-    content.enable()
-    with pytest.raises(ReadingUnavailable):
-        configure(control, old)
-    full = capture(control)
-    context.auth_token = "another-session"
-    with pytest.raises(ReadingUnavailable):
-        configure(control, full)
-
-
-@pytest.mark.parametrize(
-    "change", ["local", "account", "workspace", "store", "restore", "policy"]
-)
-def test_disallowed_owners_never_open_transport(library, change, monkeypatch):
-    from tldw_chatbook.Sync_Interop.automatic_reading import capture, configure, poll
-    from tldw_chatbook.runtime_policy import bootstrap
-
-    control, content, runtime, context = library
-    content.enable()
-    configure(control, capture(control))
-
-    def forbidden(**kw):
-        pytest.fail("transport opened despite changed authority")
-
-    monkeypatch.setattr(bootstrap, "build_runtime_api_client", forbidden)
-    if change == "local":
-        runtime.active_source = "local"
-    elif change == "account":
-        context.active_server_id = "other"
-    elif change == "workspace":
-        control.app.workspace_registry_service.get_active_workspace = lambda: (
-            SimpleNamespace(workspace_id="elsewhere")
-        )
-    elif change == "restore":
-        monkeypatch.setattr(activation, "replacement_data_identity", lambda: "restored")
-    elif change == "policy":
-        control.app.server_sync_service._enforce = lambda _: (_ for _ in ()).throw(
-            PermissionError("private failure")
-        )
-    else:
-        control.app.collections_capture_repository.authority_key = "unrelated"
-    assert poll(control) is None or "private failure" not in str(
-        control.automatic_reading_last
-    )
-
-
-def test_no_grant_avoids_credentials_and_busy_owner_never_contacts_home(
-    library, monkeypatch
-):
-    from tldw_chatbook.Sync_Interop.automatic_reading import capture, configure, poll
-    from tldw_chatbook.runtime_policy import bootstrap
-
-    control, _, _, _ = library
-    app = control.app
+async def test_approval_is_separate_durable_and_revocable_offline(library, monkeypatch):
+    c, app = library.control, library.app
+    with pytest.raises(ReadingUnavailable, match="bookmarks"):
+        c.capture_automatic_reading()
+    library.enroll()
     with monkeypatch.context() as patch:
         patch.setattr(
             app.server_context_provider,
             "get_active_context",
             lambda: pytest.fail("credential lookup"),
         )
-        assert poll(control) is None
-    configure(control, capture(control))
-    monkeypatch.setattr(
-        bootstrap,
-        "build_runtime_api_client",
-        lambda **kw: pytest.fail("another run owns library"),
-    )
+        assert await c.poll_automatic_reading() is None
+    toggle(c)
+    assert len(library.read()["automatic_reading"]) == 64
+    assert not library.attempts
+    restarted = app.reading_bookmark_sync = ReadingSyncControl(app)
+    result = await restarted.poll_automatic_reading()
+    assert "retry" in result and "private" not in result
+    library.runtime.server_reachability = "unreachable"
+    assert await restarted.poll_automatic_reading() is None
+    toggle(restarted)
+    assert "automatic_reading" not in library.read()
+    with pytest.raises(ReadingUnavailable):
+        toggle(restarted)
+    library.runtime.server_reachability = "reachable"
+    assert restarted.capture().selected
+    assert await restarted.poll_automatic_reading() is None
+    assert library.attempts == [FEATURE]
+
+
+async def test_scope_expansion_and_stale_confirmation_do_not_authorize_content(library):
+    c = library.control
+    native = library.enroll()
+    original = c.capture_automatic_reading()
+    assert not original.content
+    toggle(c)
+    native.enable()
+    assert await c.poll_automatic_reading() is None
+    assert not c.capture_automatic_reading().active
+    toggle(c)
+    with pytest.raises(ReadingUnavailable):
+        c.configure_automatic_reading(original)
+    assert c.capture_automatic_reading().content
+    toggle(c)
+    assert not library.attempts
+    await c.poll_automatic_reading()
+    assert library.attempts == [CONTENT]
+
+
+async def test_pauses_on_replacement_or_wrong_source_and_recovers(library, monkeypatch):
+    c, app = library.control, library.app
+    library.enroll().enable()
+    toggle(c)
+    for obj, attr, replacement in (
+        (library.runtime, "active_source", "local"),
+        (library.context, "auth_token", "different"),
+        (app, "media_db", library.db("replacement")),
+        (app, "collections_offline_store", None),
+        (
+            app.collections_offline_store,
+            "authority_root",
+            app.collections_offline_store.authority_root.parent,
+        ),
+        (app, "collections_capture_repository", None),
+        (
+            app.workspace_registry_service,
+            "get_active_workspace",
+            lambda: SimpleNamespace(workspace_id="other"),
+        ),
+    ):
+        with monkeypatch.context() as patch:
+            patch.setattr(obj, attr, replacement)
+            assert await c.poll_automatic_reading() is None
     with reading_run_lock(app.collections_capture_repository.db.db_path):
-        poll(control)
-    run = AsyncMock(side_effect=[OSError("private detail"), "Sent 1, received 1."])
-    monkeypatch.setattr(control, "perform", run)
-    assert "private detail" not in poll(control)
-    assert "Sent 1" in poll(control)
-    configure(control, capture(control))
-    assert poll(control) is None
+        await c.poll_automatic_reading()
+    assert not library.attempts
+    await c.poll_automatic_reading()
+    assert library.attempts == [CONTENT]
 
 
-def test_stop_during_preview_fences_dispatch_before_home_access(library, monkeypatch):
-    from tldw_chatbook.Sync_Interop.automatic_reading import capture, configure, poll
-    from tldw_chatbook.runtime_policy import bootstrap
+async def test_overlapping_tick_and_stop_while_waiting_for_library_lock(
+    library, monkeypatch
+):
+    c = library.control
+    library.enroll()
+    toggle(c)
+    started, resume = threading.Event(), threading.Event()
 
-    control, _, _, _ = library
-    configure(control, capture(control))
-    stop = capture(control)
-    original = control.perform
+    @contextmanager
+    def blocked(*args, **kwargs):
+        started.set()
+        assert resume.wait(15)
+        with reading_run_lock(*args, **kwargs):
+            yield
 
-    async def revoked(*args, **kwargs):
-        configure(control, stop)
-        return await original(*args, **kwargs)
+    monkeypatch.setattr(reading_control, "reading_run_lock", blocked)
+    running = asyncio.create_task(c.poll_automatic_reading())
+    try:
+        assert await asyncio.to_thread(started.wait, 15)
+        assert await asyncio.wait_for(c.poll_automatic_reading(), 2) is None
+        toggle(c)
+    finally:
+        resume.set()
+    await running
+    assert not library.attempts
+    assert c.last_automatic_reading is None
 
-    monkeypatch.setattr(control, "perform", revoked)
-    monkeypatch.setattr(
-        bootstrap,
-        "build_runtime_api_client",
-        lambda **kw: pytest.fail("revoked transfer"),
+
+async def test_settings_explains_the_current_selection_and_requires_confirmation(
+    library,
+):
+    from tldw_chatbook.UI.Settings_Modules.reading_sync import (
+        open_reading_dialog,
+        run_reading_action,
     )
-    poll(control)
-    assert capture(control).grant is None
+
+    owner = library.enroll()
+    dialogs, requests, notices = [], [], []
+    screen = SimpleNamespace(
+        app_instance=library.app,
+        app=SimpleNamespace(
+            push_screen=dialogs.append,
+            notify=lambda text, **kwargs: notices.append(text),
+        ),
+        is_mounted=True,
+        _run_reading_bookmarks=requests.append,
+    )
+    await open_reading_dialog(screen, "automatic-reading")
+    assert dialogs, notices
+    dialog = dialogs.pop()
+    assert "bookmarks only" in dialog.message and dialog.confirm_label == "Start"
+    for field in ("URLs", "summaries", "bookmark notes", "dates"):
+        assert field in dialog.message
+    assert not requests and "automatic_reading" not in library.read()
+    owner.enable()
+    await open_reading_dialog(screen, "automatic-reading")
+    dialog = dialogs.pop()
+    for term in ("annotations", "saved searches", "kept", "Notes", "Media"):
+        assert term in dialog.message
+    await dialog.confirm_callback()
+    await run_reading_action(screen, requests.pop())
+    assert "automatic_reading" in library.read(), notices
+    await open_reading_dialog(screen, "automatic-reading")
+    stop = dialogs.pop()
+    assert stop.confirm_label == "Stop"
+    await stop.confirm_callback()
+    await run_reading_action(screen, requests.pop())
+    assert "automatic_reading" not in library.read()
+    assert not library.attempts
+
+
+async def test_recovery_blocks_new_polls_and_waits_for_cancelled_workers(
+    library, monkeypatch
+):
+    import time
+
+    from tldw_chatbook.Backup_Recovery.bootstrap import RecoveryRequired
+    from tldw_chatbook.Backup_Recovery.runtime_producer_lifetime import ProducerLifetime
+
+    c = library.control
+    library.enroll().enable()
+    toggle(c)
+    lifetime = ProducerLifetime()
+    library.app.manual_sync_control_service._producer_lifetime = lifetime
+    started, resume = threading.Event(), threading.Event()
+
+    async def delayed(*args, **kwargs):
+        started.set()
+        assert resume.wait(15)
+        raise OSError("offline")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(reading_control, "remote_target", delayed)
+        worker = asyncio.create_task(c.poll_automatic_reading())
+        try:
+            assert await asyncio.to_thread(started.wait, 15)
+            lifetime.close()
+            worker.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await worker
+            assert not await lifetime.drain(time.monotonic() + 0.05)
+        finally:
+            resume.set()
+        assert await lifetime.drain(time.monotonic() + 15)
+    with pytest.raises(RecoveryRequired):
+        await c.poll_automatic_reading()
+    lifetime.resume()
+    await c.poll_automatic_reading()
+    assert library.attempts == [CONTENT]

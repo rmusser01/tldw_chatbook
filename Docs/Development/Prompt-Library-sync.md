@@ -6,9 +6,17 @@ Open **Library → Prompts** in Chatbook or **Prompts → Home library** in the 
 
 1. Activate your personal home server in the Default workspace and enroll the device in Manual Sync.
 2. Open **Settings → Overview → Prompts and recipes…** and confirm **Enable prompts and recipes**. This grants the selected home access to saved prompt text and recipe definitions from this library.
-3. Open the same control and choose **Sync prompts and recipes**. The first exchange includes existing records from both libraries. Repeat after editing in either product or reconnecting an offline device.
+3. To keep the libraries up to date, choose **Automatic prompt sync…** and confirm **Start**. For a single exchange, reopen **Prompts and recipes…** and choose **Sync prompts and recipes**. The first exchange includes existing records from both libraries.
 
 Both products must support `prompt_artifacts_v1`. Each installation selects this family separately. Moving a backup to a new installation requires fresh consent before it can exchange records.
+
+## Automatic prompt sync
+
+Each installation starts with automatic sync off. After approval, Chatbook checks both ways after startup and every minute while it is open in Server mode on that home in the Default workspace. Offline edits wait for a connected check. A busy library retries later. Even when nothing changed locally, Chatbook checks for edits and Trash changes on the server.
+
+Reopen **Settings → Overview → Automatic prompt sync…** to see the latest result in this session or choose **Stop**. An exchange in progress may finish. Manual sync stays enabled. Open **Review prompt changes…** to resolve conflicts.
+
+Sync only exchanges saved Prompt Library records. It never executes a recipe. Unsaved drafts and values entered for a run stay private. [Device approval](../../backlog/decisions/396-automatic-prompt-library.md)
 
 ## What travels
 
@@ -26,4 +34,6 @@ When two different UUIDs need the same name, rename one in its library and retry
 
 ## Verification
 
-The paired tests run an authenticated home server with file-backed Prompt Libraries. They exercise both recipe formats, exact definition text, fresh offline reads, first link, concurrent edits, retry after a lost response, Trash and restore. Set `TLDW_SYNC_SERVER_ROOT` and `TLDW_SYNC_SERVER_PYTHON` to the matching server checkout and its Python, then run `python -m pytest Tests/Sync_Interop/test_prompt_artifacts_live.py`. [Paired tests](../../Tests/Sync_Interop/test_prompt_artifacts_live.py) · [Ownership and format decision](../../backlog/decisions/381-prompt-library-artifact-sync.md)
+The paired tests run an authenticated home server with file-backed Prompt Libraries. They exercise both recipe formats, exact definition text, fresh offline reads, first link, concurrent edits, retry after a lost response, Trash and restore. Set `TLDW_SYNC_SERVER_ROOT` and `TLDW_SYNC_SERVER_PYTHON` to the matching server checkout and its Python, then run `python -m pytest Tests/Sync_Interop/test_prompt_artifacts_live.py Tests/Sync_Interop/test_automatic_prompts_live.py`. The [timer test](../../Tests/Sync_Interop/test_automatic_prompts_live.py) runs with Settings closed during transfers. [Paired tests](../../Tests/Sync_Interop/test_prompt_artifacts_live.py) · [Ownership and format decision](../../backlog/decisions/381-prompt-library-artifact-sync.md)
+
+The [sustained editing test](Sync-portable-content.md#sustained-editing-across-multiple-pages) exercises first link, changes from both editors and an idle replay across three pages while all seven families run.

@@ -39,6 +39,10 @@ future inference will run on-device.
 
 An enrolled **Owned workspaces** exchange lets Local Research open and rename the same named workspace you own on the home server. Open Settings to sync its name, description and archive state. [Sync owned workspaces](../Development/Owned-workspace-sync.md)
 
+### Automatic sync
+
+After enabling the workspace categories you want on this device, choose **Settings → Overview → Automatic Research sync… → Start**. This includes shared workspaces you own. Chatbook checks for edits on both sides after startup and every minute in Server mode from Default. Use automatic Database Notes for Quick Note text and automatic Media for library originals. Opening the same Research sync control shows the last check and lets you stop. [Setup, file choices and review](../Development/Owned-workspace-sync.md#automatic-research-sync)
+
 ## Collapse Sources and Studio
 
 Sources and Studio are independently collapsible around the central Grounded

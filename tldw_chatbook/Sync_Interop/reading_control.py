@@ -1,74 +1,27 @@
-"""Settings enrollment and transfers for native personal libraries."""
+"""Settings enrollment for manual sync of native personal libraries."""
 
 from __future__ import annotations
 
+import asyncio
 from contextlib import contextmanager, ExitStack
 from dataclasses import dataclass
 from hashlib import sha256
-import asyncio
 import json
 from pathlib import Path
 import stat
+from threading import Lock
+from typing import TYPE_CHECKING
 
 from .reading_contract import FEATURE, ROUTE, check_scope, portable_id
 from .reading_exchange import ReadingTransport, exchange
 
+if TYPE_CHECKING:
+    from .automatic_reading import LibrarySchedule
+    from .automatic_research import ResearchSchedule
+
 
 class ReadingUnavailable(RuntimeError):
     """Safe, content-free message for the Settings surface."""
-
-
-@contextmanager
-def reading_worker_connections(app, *, content=False, prompts=False):
-    """Release only new thread-local handles used by one manual or scheduled pass."""
-    from ..DB.Workspace_DB import WorkspaceDB
-    from ..DB.Library_Collections_DB import LibraryCollectionsDB
-
-    repo = getattr(app, "collections_capture_repository", None)
-    db = getattr(repo, "db", None)
-    owns_connection = (
-        isinstance(db, LibraryCollectionsDB)
-        and not db.is_memory_db
-        and getattr(db._thread_local, "conn", None) is None
-    )
-    with ExitStack() as stack:
-        workspace = getattr(
-            getattr(app, "workspace_registry_service", None), "db", None
-        )
-        if (
-            type(workspace) is WorkspaceDB
-            and not workspace.is_memory_db
-            and getattr(workspace._thread_local, "conn", None) is None
-        ):
-            stack.callback(WorkspaceDB.close, workspace)
-        if owns_connection:
-            stack.callback(db.close)
-        if prompts:
-            from ..DB.Prompts_DB import PromptsDatabase
-
-            prompt_db = getattr(app, "prompts_db", None)
-            if (
-                isinstance(prompt_db, PromptsDatabase)
-                and not prompt_db.is_memory_db
-                and getattr(prompt_db._local, "conn", None) is None
-            ):
-                stack.callback(prompt_db.close_connection)
-        if content:
-            from ..DB.ChaChaNotes_DB import CharactersRAGDB
-            from ..DB.Client_Media_DB_v2 import MediaDatabase
-
-            for name, cls in (
-                ("chachanotes_db", CharactersRAGDB),
-                ("media_db", MediaDatabase),
-            ):
-                target = getattr(app, name, None)
-                if (
-                    isinstance(target, cls)
-                    and not target.is_memory_db
-                    and getattr(target._local, "conn", None) is None
-                ):
-                    stack.callback(target.close_connection)
-        yield
 
 
 def _digest(*parts):
@@ -194,7 +147,7 @@ def reading_run_lock(database: Path, *, prompts: bool = False, owner_id: str | N
 
 
 def _file_identity(store):
-    if store.is_memory_db:
+    if store is None or store.is_memory_db:
         raise ReadingUnavailable("Sync requires an on-disk library and enrollment.")
     path = Path(store.db_path)
     info = path.lstat()
@@ -254,11 +207,83 @@ class ReadingSyncControl:
 
     def __init__(self, app):
         self.app = app
-        self.automatic_reading_last: tuple[str, str] | None = None
+        self._reading_poll_lock = Lock()
+        self.last_automatic_reading: tuple[str, str] | None = None
+        self.last_automatic_collections: tuple[str, str] | None = None
+        self._prompt_poll_lock = Lock()
+        self.last_automatic_prompts: tuple[str, str] | None = None
+        self._research_poll_lock = Lock()
+        self.last_automatic_research: tuple[str, str] | None = None
+
+    def capture_automatic_reading(self) -> LibrarySchedule:
+        """Preview the precise Reading List selection for this device."""
+        from .automatic_reading import capture
+
+        return capture(self)
+
+    def configure_automatic_reading(self, schedule: LibrarySchedule) -> str:
+        """Apply a confirmed start or stop without exchanging records."""
+        from .automatic_reading import configure
+
+        return configure(self, schedule)
 
     async def poll_automatic_reading(self) -> str | None:
-        """Run the same native exchange as Settings away from the UI event loop."""
+        """Exchange the approved Reading List off the application loop."""
         from .automatic_reading import poll
+
+        return await asyncio.to_thread(poll, self)
+
+    def capture_automatic_collections(self) -> LibrarySchedule:
+        """Preview the separate editable personal collections approval."""
+        from .automatic_reading import capture_library
+
+        return capture_library(self, "personal_collections")
+
+    def configure_automatic_collections(self, schedule: LibrarySchedule) -> str:
+        """Confirm recurring personal collection sync on this installation."""
+        from .automatic_reading import configure
+
+        return configure(self, schedule, product="personal_collections")
+
+    async def poll_automatic_collections(self) -> str | None:
+        """Exchange editable collections independently of the Reading List."""
+        from .automatic_reading import poll
+
+        return await asyncio.to_thread(poll, self, product="personal_collections")
+
+    def capture_automatic_prompts(self) -> LibrarySchedule:
+        """Preview recurring transfers of saved prompts and recipes."""
+        from .automatic_reading import capture_library
+
+        return capture_library(self, "prompts")
+
+    def configure_automatic_prompts(self, schedule: LibrarySchedule) -> str:
+        """Start or stop recurring sync for this Prompt Library."""
+        from .automatic_reading import configure
+
+        return configure(self, schedule, product="prompts")
+
+    async def poll_automatic_prompts(self) -> str | None:
+        """Check the enrolled Prompt Library without blocking the UI."""
+        from .automatic_reading import poll
+
+        return await asyncio.to_thread(poll, self, product="prompts")
+
+    def capture_automatic_research(self) -> ResearchSchedule:
+        """Describe the current owned workspace selection for Settings."""
+        from .automatic_research import capture
+
+        return capture(self)
+
+    def configure_automatic_research(self, schedule: ResearchSchedule) -> str:
+        """Start or stop the confirmed schedule without exchanging content."""
+        from .automatic_research import configure
+
+        return configure(self, schedule)
+
+    async def poll_automatic_research(self) -> str | None:
+        """Check for local and home edits without blocking the application."""
+        from .automatic_research import poll
 
         return await asyncio.to_thread(poll, self)
 
@@ -301,7 +326,9 @@ class ReadingSyncControl:
     def capture(self, *, feature: str = FEATURE):
         return self._capture_profile(feature)[0]
 
-    def _capture_profile(self, feature: str) -> tuple[ReadingAction, dict]:
+    def _capture_profile(
+        self, feature: str, *, local_status: bool = False
+    ) -> tuple[ReadingAction, dict]:
         from ..Backup_Recovery.activation import replacement_data_identity
         from ..runtime_policy.server_event_scope import (
             event_principal_id_from_active_context,
@@ -317,7 +344,7 @@ class ReadingSyncControl:
         if (
             not principal
             or context.active_server_id != runtime.active_server_id
-            or runtime.server_reachability == "unreachable"
+            or (not local_status and runtime.server_reachability == "unreachable")
             or runtime.server_auth_state in {"auth_required", "session_invalid"}
         ):
             raise ReadingUnavailable("Sync needs an authenticated home server.")
@@ -512,9 +539,7 @@ class ReadingSyncControl:
             raise ReadingUnavailable(f"Enable {label} and sync before reviewing changes.")
         return LibraryProductAction(action, review)
 
-    async def perform(
-        self, action, *, decision=None, automatic_grant: str | None = None
-    ):
+    async def perform(self, action, *, decision=None, admit=None):
         from ..Backup_Recovery.activation import execution_scope
         from .reading_content_contract import FEATURE as content_feature
         from .personal_collection_control import (
@@ -561,28 +586,12 @@ class ReadingSyncControl:
                         "Backup recovery has paused sync for this library."
                     )
             stack.enter_context(reading_run_lock(Path(db.db_path), owner_id=owner_id))
+            if admit is not None and not admit():
+                raise ReadingUnavailable("Automatic sync approval changed.")
             context = app.server_context_provider.get_active_context()
 
             def check():
-                if automatic_grant is not None:
-                    from .automatic_reading import ReadingSchedule
-
-                    # Verify the exact authorized action again after waiting for a lock or I/O.
-                    live, metadata = self._capture_profile(FEATURE)
-                    schedule = ReadingSchedule(
-                        live, content is not None, metadata.get("automatic_reading")
-                    )
-                    if (
-                        not live.selected
-                        or personal is not None
-                        or decision is not None
-                        or schedule.grant != automatic_grant
-                        or schedule.approved_action() != (content or action)
-                    ):
-                        raise ReadingUnavailable(
-                            "Automatic Reading List sync is no longer approved."
-                        )
-                elif isinstance(personal, ResearchStudioAction):
+                if isinstance(personal, ResearchStudioAction):
                     personal.require_current(self)
                 else:
                     self._check(action)

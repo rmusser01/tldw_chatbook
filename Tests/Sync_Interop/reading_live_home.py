@@ -67,6 +67,9 @@ def snapshot_runtime(checkout: Path, destination: Path) -> None:
             shutil.copyfile(original, copy)
         else:
             copy.unlink(missing_ok=True)
+
+
+def use_runtime(destination: Path) -> None:
     sys.path[:0] = [
         str(destination),
         str(destination / "packages/tldw_profile_core/src"),
@@ -114,19 +117,37 @@ class ReadingHome(uvicorn.Server):
 
 
 if __name__ == "__main__":
-    snapshot_runtime(Path(sys.argv[1]), Path.cwd() / "source")
     routes = list(sys.argv[2:])
+    port = 0
+    if "--cold-home" in routes:
+        routes.remove("--cold-home")
+        port = int(os.environ["TEST_HOME_PORT"])
+    runtime = Path.cwd() / "source"
+    if not port:
+        snapshot_runtime(Path(sys.argv[1]), runtime)
+    use_runtime(runtime)
     if "--notes-ledger" in routes:
         from binary_companion_home import provision_notes_ledger
 
         routes.remove("--notes-ledger")
-        provision_notes_ledger(Path.cwd())
+        if port:
+            # Preserve the external authority across cold restores at the same URL.
+            binding = Path.cwd().parent / (Path.cwd().name + "-ledger") / "binding"
+            os.environ["SYNC_V2_NOTES_DELETION_BINDINGS"] = binding.read_text()
+        else:
+            provision_notes_ledger(Path.cwd())
+            if "TEST_HOME_PORT" in os.environ:
+                binding = Path.cwd().parent / (Path.cwd().name + "-ledger") / "binding"
+                with open(
+                    os.open(binding, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w"
+                ) as f:
+                    f.write(os.environ["SYNC_V2_NOTES_DELETION_BINDINGS"])
     configure_home(Path(os.environ["TLDW_CONFIG_FILE"]), tuple(routes))
     ReadingHome(
         uvicorn.Config(
             "tldw_Server_API.app.main:app",
             host="127.0.0.1",
-            port=0,
+            port=port,
             log_level="warning",
         )
     ).run()

@@ -1,5 +1,11 @@
 # Lessons: verifying against the real thing
 
+## Test each direction with existing records and their side effects (TASK-1602.27, 2026-12-12)
+
+**Incident.** A Chatbook recipe sent to Trash with keywords hit a duplicate dirty marker on the server. Clearing the keyword links and applying the prompt UPSERT each fired a trigger. SQLite forced the UPSERT update to abort even though the trigger used INSERT OR IGNORE. A separate inbound Media rename failed with HTTP 422 because only that branch passed obsolete arguments to the search index.
+
+**What to do.** Exercise inbound updates to records created through the opposite product. Retry the same mutation, restore the original identity, and check derived state such as keyword links and search results alongside file bytes. Creating new records or testing a rename in only one direction misses these paths.
+
 ## OpenAI's HTTP timeout is the legacy `[API] openai_api_timeout`, and a reasoning model holds even the response headers (TASK-34100.3.2 review r1, 2026-12-10)
 
 **Incident.** Review round r1 needed a real provider whose own read timeout fires a few seconds after Console's first-token window. A first live run set `[openai_api] api_timeout = 8` and the timeout never fired: the stall came at window + grace and the real-provider send was wasted. `chat_with_openai` reads `openai_config["api_timeout"]`, which the loader builds only from `[API] openai_api_timeout` (default 90, `config.py`); `[api_settings.openai] timeout` (the 60 the wizard writes) is not it, and a hand-added `[openai_api]` table is ignored. A read-only `load_settings()` under the profile's HOME showed the value before the second send. Separately, a direct streamed request for a reasoning-heavy question to gpt-5-mini got no response HEADERS for over 60 s (`ReadTimeout` inside `adapter.send`), so a short `openai_api_timeout` gives a real read timeout before the first byte. Copying a scratch profile's HOME to run another tree against it fails at start with `Recovery required: recovery_scope_uncertain`; relaunch the same HOME on the other worktree instead (same schema).
@@ -6238,3 +6244,21 @@ route-and-method guard alongside the component tests.
 ## Research workspace identity with a real API-key profile (TASK-1602.16.2)
 
 The Research adapter tests used a credential source named `test`. On a real enrolled connection, the provider emitted a principal fingerprint containing `credential_store:api_key:`. Research rejected that label before it could open the workspace even though both sync controls worked. The paired Quick Notes test now lists the owned workspace and removes its link through the connected Research adapter using the same enrolled profile. [Paired check](../../Tests/Sync_Interop/test_workspace_quick_notes_live.py)
+
+## Separate companion startup from timer verification (TASK-1602.21)
+
+The full binary companion missed its 100-second startup deadline under load before personal collection enrollment could run. The isolated `reading_home` profile with personal collections, Notes and its ledger took 156 seconds to set up, then passed the two-way test with the real one-minute interval. For paired timer checks, select the required native routes and check server readiness before timing a sync pass. [Paired test](../../Tests/Sync_Interop/test_automatic_personal_collections_live.py)
+
+## Match the app's SQLite helper when profiling sync (TASK-1602.24)
+
+The combined sync test took over 19 minutes. Ten local enrollment checks spent 1.6 seconds opening SQLite connections. Under pytest each ordinary POSIX connection launched its own private validation helper. The app already shares one helper and repeats the checks. With the app helper enabled the initial callbacks took 27 seconds, including 1,014 profile opens. Counting opens also caught a timer harness that exposed the repository only on its service, so the first optimization missed Notes, personal Chat and Media.
+
+Use the [opt-in profiler](../../Tests/Sync_Interop/automatic_sync_profile.py) to time actual callbacks independently of startup, enrollment and idle time. Keep an ordinary paired run to cover one-shot helpers. Compare the native reads and opens per callback before attributing elapsed time to the server.
+
+## Keep timer measurements through pytest output capture (TASK-1602.25)
+
+A five-pass sync run passed in 330 seconds, but the redirected pytest log contained only the test duration. The callback reports written inside the test disappeared into output capture. The [timer profiler](../../Tests/Sync_Interop/automatic_sync_profile.py) now stores just the callback names, elapsed times and counts until the terminal summary. Check for eight measurement rows per completed pass before comparing runs. Total test duration includes the real minute waits.
+
+## Check the sync file limit independently of native import (TASK-1602.26)
+
+The server imported a 4,370,000-byte document and Chatbook imported an 8 MiB WAV. The first paired stress run returned HTTP 413 on both Media capture and upload creation before the transport saw a single chunk. The tested server fell back to a 1 MiB attachment limit. The [large Media fixture](../../Tests/Sync_Interop/test_reading_live_interop.py) now configures a 16 MiB per-file limit for this scenario and keeps 64 KiB chunks. Check both limits before diagnosing a missing resume offset.

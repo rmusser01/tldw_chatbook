@@ -36,6 +36,10 @@ The shell destination id is `research`, but its **primary route is `research_wor
 
 Startup reconciliation fans out three workers: held-job linking/dispatch, association/readiness resume, and a paste-staging sweep. Quick-note reconciliation claims receipts with lease tokens and reconciles against ChaChaNotes rows plus owner proofs (proof mismatches block permanently). Failures are isolated and logged by exception class only.
 
+## Automatic workspace exchange
+
+[ADR-393](../../backlog/decisions/393-automatic-research-workspaces.md) extends the app's existing startup and minute timer. [Automatic Research](../../tldw_chatbook/Sync_Interop/automatic_research.py) checks the approved device, library identities and workspace feature set before dispatch and after preview. Each stage calls the same [native control](../../tldw_chatbook/Sync_Interop/reading_control.py) as Settings under the WorkspaceDB lock. The timer runs the separately selected Notes and Media owners before workspace metadata, source associations, conversations, Quick Note links and Studio. Rich Chat and file-enabled Studio each use one exchange. The next check can retry a missing reference or interrupted transfer. Conflicts still require manual review.
+
 ## Saved Chat messages
 
 The [local history reader](../../tldw_chatbook/Research_Workspace/chat_history.py) pages live messages under the selected native workspace. The screen clears its selection on authority changes. Capture passes the stable message ID to the Quick Note editor. When syncing links, both owners verify the same workspace, message and acknowledged conversation revision. [Chat owner](../../tldw_chatbook/Workspaces/research_chat_sync.py)

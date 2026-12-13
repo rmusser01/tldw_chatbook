@@ -254,6 +254,7 @@ details. **Where changes happen** explains which destination owns each change.
 | Button | What it does |
 |---|---|
 | **Switch Source / Server** | Opens **Switch Runtime Source** with the server URL, masked API token, and connection and activation controls. **Set up manual sync (server can read synced data)** starts unchecked. Check it in the Default workspace to enroll with a compatible server when you choose **Activate Server**. Setup sends no Notes or Chat content. |
+| **Review and recover sync…** | Compare competing changes or retry one enrolled library. Research components and Reading List bookmarks have separate retry controls. |
 | **Preview manual sync** | Shows how many Database Notes are on this device, how many are in Trash and how many changes are waiting. The preview works from local storage. |
 | **Enable Notes sync** | Checks the selected home and links this device’s Database Notes to the account’s personal library. Choose it on each device you want to sync. |
 | **Start automatic Notes sync** | On this device, send and receive Database Notes after startup and every minute while Chatbook is open in Server mode in the Default workspace. Check the last automatic result in sync details. |
@@ -268,9 +269,12 @@ details. **Where changes happen** explains which destination owns each change.
 | **Sync Media files now** | Send and receive verified Media records and files once. |
 | **Start automatic Media sync** | Check for changes after startup and every minute while Chatbook is open in Server mode in the Default workspace. This includes existing files and future imports. |
 | **Stop automatic Media sync** | Stop future Media runs on this device. An active transfer may finish. Chat and manual Media transfers remain available. |
-| **Automatic Reading List sync…** | In **Settings → Overview**, enable **Reading List bookmarks…** and optionally **Reading List content…** first. Choose **Start** to exchange the listed data after startup and every minute in Server mode in the Default workspace. Reopen to check the result or choose **Stop**. |
 | **Prepare Notes organization** | Sets up the separate folder and keyword sync workflow on compatible homes and opens adoption review when needed. |
 | **Run manual sync** | Applies the enrolled changes on other supported profiles after confirmation. |
+| **Automatic Reading List sync…** | Check the selected data and start or stop [automatic Reading List sync](../Development/Reading-List-sync.md#automatic-reading-list-sync) on this device. Reopen for the last result. If you add Reading List content later, stop and start again to approve the change. |
+| **Automatic personal collection sync…** | After enabling **Personal collections…**, start or stop [recurring exchange](../Development/Personal-collections-sync.md#automatic-personal-collection-sync) on this device or check its latest result. Linked items have separate controls. |
+| **Automatic prompt sync…** | After enabling **Prompts and recipes…**, start or stop [automatic exchange](../Development/Prompt-Library-sync.md#automatic-prompt-sync) for saved prompts and recipes, including Trash. Reopen to check the latest result. |
+| **Automatic Research sync…** | Review your [selected Research categories](../Development/Owned-workspace-sync.md#automatic-research-sync), start or stop recurring exchange on this device, or see the last check. Adding a category requires fresh approval. |
 | **Owned workspaces…** | Enable or sync names, descriptions and archive state for workspaces you own on the selected home, including those you share. [Workspace sync](../Development/Owned-workspace-sync.md) |
 | **Review workspace changes…** | Compare independent edits or inspect a workspace held after a name collision or server deletion. |
 
@@ -278,9 +282,23 @@ Open **Switch Source / Server** in the Default workspace and enroll with your pe
 
 For files, first enable blob transfer and managed storage on the home. On each device, choose **Include Chat attachments** and **Start automatic Chat sync** to exchange saved images and attached files. Choose **Enable Media file sync** and **Start automatic Media sync** for Library originals. Chatbook uses managed copies acquired at import. A saved path or URL alone cannot supply the file. Check **Last automatic Media run** for missing originals or items awaiting review.
 
-For [Reading List sync](../Development/Reading-List-sync.md), enable content before starting to include annotations, linked Note and Media references, saved searches and kept copies. If you started with bookmarks only, stop and start again to include content. Enable automatic Notes sync separately for the linked Notes themselves. A link can wait until both libraries have the Note. Review conflicts under **Review Reading List changes…**.
-
 Use **Local → Library → Notes** to create or edit Database Notes on this device. Switch back to the enrolled Server to let automatic sync pick up your changes or run **Sync Notes now**. If Settings reports that the home’s deletion ledger is unavailable, its operator must recover that ledger before sync can resume. [Database Notes on a home server](library/notes.md#sync-database-notes-with-a-home-server)
+
+#### If Start automatic Media sync is missing
+
+Choose **Preview manual sync** on the selected home in the Default workspace. Look for **Media file sync** and its details. If a connection failed or a reply was lost, check that the intended account and library are still selected. Choose **Enable Media file sync** again if offered. If the library or account has changed, verify which one you want before granting access.
+
+Once Media file sync shows **Enabled**, **Automatic Media sync** stays **Off** until you choose **Start automatic Media sync** and confirm. Each device needs its own approvals. Chat attachments have separate controls.
+
+#### Resolve a sync conflict
+
+In **Settings → Overview**, choose **Review and recover sync…** under Sync. Choose Notes, Chat, Media, Reading List, personal collections, prompts and recipes, or Research workspaces. For Research, choose the affected component. Changes to an owned shared workspace can reach its collaborators.
+
+1. Choose **Compare pending changes…**. This can contact your home. Notes checks for confirmed permanent deletions first. Press **Esc** to leave a comparison unresolved.
+2. Read both copies. Keeping the device version can publish it to other devices. Choosing the home version can replace the local record and its managed file. For unrelated Notes with a matching ID, keep both when offered. Identical Notes can be linked.
+3. Reopen the same library and choose **Retry sync…** to confirm an exchange, or wait for its next automatic run. Repeat for remaining conflicts. Retry keeps the existing enrollment and attachment permissions.
+
+If a version changed during review, compare again. If a request may already have reached the home, retry it before deciding. Missing history, unsupported changes to individual Chat messages and some linked or deleted records can keep sync paused. After a server rollback, recover the current home history and the independent Notes deletion ledger before retrying. Do not re-enroll to bypass a hold.
 
 ### Core — Providers & Models
 

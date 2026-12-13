@@ -22,6 +22,7 @@ from tldw_chatbook.Sync_Interop.sync_state import (
 )
 
 if TYPE_CHECKING:
+    from .native_review import Decision, NativeReview
     from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
     from tldw_chatbook.DB.Client_Media_DB_v2 import MediaDatabase
 
@@ -265,6 +266,37 @@ class ManualSyncControlService:
         self._automatic_chat_last: tuple[tuple, str] | None = None
         self._notes_run_lock = asyncio.Lock()
         self._automatic_notes_last: tuple[tuple, str] | None = None
+
+    @producer_call
+    async def review_native(
+        self,
+        family: Literal["notes", "chat", "media"],
+        expected_target: tuple,
+        *,
+        decision: Decision | None = None,
+        **scope,
+    ) -> NativeReview | None:
+        """Inspect or confirm one comparison under the same lock as manual and automatic sync."""
+        from .native_review import review_chat, review_media, review_notes
+
+        lock, getter, review = {
+            "notes": (self._notes_run_lock, self.notes_database_getter, review_notes),
+            "chat": (self._chat_run_lock, self.notes_database_getter, review_chat),
+            "media": (self._media_run_lock, self.media_database_getter, review_media),
+        }[family]
+        async with lock:
+            if not expected_target or not getter:
+                raise ValueError("Select an enrolled library")
+            result = await review(
+                self.local_first_sync_service.server_service,
+                getter(),
+                scope,
+                expected_target,
+                decision,
+            )
+            if decision is not None and result is None:
+                raise ValueError("The pending review changed")
+            return result
 
     @producer_call
     async def list_enrolled_notes_trash(
@@ -719,10 +751,32 @@ class ManualSyncControlService:
             progress = await self._exchange_media(
                 scope, expected_media_target, enabling=True
             )
-        preview = await asyncio.to_thread(self.preview, **scope)
-        if reason := progress.get("reason"):
-            return replace(preview, status="blocked", user_message=manual_media.reason_message(reason), media_reason=reason)
-        return replace(preview, status="ready", user_message="Media file sync is enabled. Use Sync Media files now to exchange originals.")
+            preview = await asyncio.to_thread(self.preview, **scope)
+        # Selection changes the target. Compare with the committed selection,
+        # not the pre-consent target or another account's successful preview.
+        reason = progress.get("reason") or preview.media_reason
+        if not reason:
+            if (
+                progress.get("enabled") is not True
+                or not preview.media_enabled
+                or not preview.media_target
+                or not progress.get("target")
+            ):
+                reason = "source_unavailable"
+            elif progress["target"] != preview.media_target:
+                reason = "storage_changed"
+        if reason:
+            return replace(
+                preview,
+                status="blocked",
+                user_message=manual_media.reason_message(reason),
+                media_reason=reason,
+            )
+        return replace(
+            preview,
+            status="ready",
+            user_message="Media file sync is enabled. Use Sync Media files now to exchange originals.",
+        )
 
     async def _exchange_media(
         self, scope: dict, target: tuple, *, enabling: bool
@@ -851,6 +905,14 @@ class ManualSyncControlService:
         self, product: Literal["database_notes", "chat", "media"]
     ) -> tuple[dict, tuple, ManualSyncPreview | None] | None:
         """Check local approval before resolving credentials or opening either owner."""
+        from .sync_state_repository import automatic_profile_reads
+
+        with automatic_profile_reads(self.state_repository):
+            return self._inspect_automatic_product(product)
+
+    def _inspect_automatic_product(
+        self, product: Literal["database_notes", "chat", "media"]
+    ) -> tuple[dict, tuple, ManualSyncPreview | None] | None:
         if (
             self.notes_scope_getter is None
             or not self.state_repository.has_automatic_product(product)

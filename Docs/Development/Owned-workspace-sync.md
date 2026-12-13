@@ -1,12 +1,24 @@
 # Sync owned workspaces
 
-On each Chatbook installation, activate your personal home server, switch to the Default workspace, and enroll the device in Manual Sync. In **Settings → Overview → Owned workspaces…**, choose **Enable owned workspaces**. Open the control again and choose **Sync owned workspaces**. Repeat the exchange after editing in either product or reconnecting a device.
+On each Chatbook installation, activate your personal home server, switch to the Default workspace, and enroll the device in Manual Sync. In **Settings → Overview → Owned workspaces…**, choose **Enable owned workspaces**. Open the control again and choose **Sync owned workspaces**. Repeat the exchange after editing in either product or reconnecting a device, or [enable automatic sync](#automatic-research-sync).
 
 The exchange carries each named workspace's name, description and archive state. Open a received workspace in **Settings → Workspaces** or **Research → Workspace → Local** in Chatbook, including while offline. Edit its name or description in Settings and choose **Save details**. On the server, open **Workspaces → Edit**, then **Save metadata**. Clearing the description in either editor clears it on the next exchange. When you edit a workspace you own and share, collaborators see changes through their existing server share. A workspace someone else shared with you stays in the server's **Shared with me** view.
 
 Both libraries can already contain workspaces. Each gets its own portable identity even if another installation used the same native ID. If different workspaces need the same active name, rename one in its library and sync again. Open **Review workspace changes…** to compare edits made independently. Archive and restore retain the workspace identity and existing contents. A workspace that disappeared after server deletion is held for review so reconnecting a device cannot silently recreate it.
 
 If a workspace is held because its metadata cannot be represented, edit the affected record in its own library and sync again. Existing records with an empty name, leading or trailing whitespace, embedded nulls, or more than 64 KiB of encoded metadata are held with their original contents intact.
+
+## Automatic Research sync
+
+1. In **Settings → Overview**, enable **Owned workspaces…** and each Research category you want on this device. The separate **Research Chat details…** and **Research Studio files…** selections include original files. Studio sync includes earlier versions.
+2. Open **Automatic Research sync…**, review the categories and the home, and choose **Start**. Everyone with access to a workspace you own and share may see changes through their existing permissions.
+3. For automatic transfer of new Media originals and Quick Note text, also enable automatic Media and Database Notes sync, respectively. Research sync handles the links. If the target is missing, sync its library first. Workspace Chat has its own selection and works independently of personal Chat.
+4. With Chatbook open in Server mode on this home and the Default workspace active, checks run after startup and every minute. Edits made offline or in Local mode wait until you return. Reopen or refresh the workspace to see received changes.
+5. Open **Automatic Research sync…** again to see the latest check from this session. Choose **Cancel** to keep it running or **Stop** to prevent further automatic exchanges. You can stop while the selected home is unreachable. An exchange already underway may finish. Manual sync stays available.
+
+Adding a Research category switches automatic Research sync off. Start it again to approve the new selection. The next check retries interrupted or busy exchanges. Use the corresponding **Review** action for conflicting versions. A Quick Note that references a new message or source may need another check for its dependencies to arrive.
+
+[Scheduling decision](../../backlog/decisions/393-automatic-research-workspaces.md) · [Two-way verification](../../Tests/Sync_Interop/test_automatic_research_live.py)
 
 ## Research sources
 

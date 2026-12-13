@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import sqlite3
 import threading
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager, nullcontext
+from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -97,6 +99,99 @@ class RemotePullCursorRecord:
     remote_collection: str
     cursor: str | None
     source_scope_key: str
+
+
+def _current_task() -> asyncio.Task | None:
+    try:
+        return asyncio.current_task()
+    except RuntimeError:  # Synchronous worker, possibly before asyncio.run().
+        return None
+
+
+class _ProfileReader:
+    """One lazy, statement-only handle for a single automatic callback."""
+
+    def __init__(self, repository: SyncStateRepository) -> None:
+        self.repository = repository
+        self.thread = threading.current_thread()
+        self.task = _current_task()
+        self.conn: sqlite3.Connection | None = None
+        self.identity: tuple[int, ...] | None = None
+        self.closed = False
+
+    def owns(self, repository: SyncStateRepository) -> bool:
+        # asyncio.to_thread copies context variables, never SQLite ownership.
+        return (
+            not self.closed
+            and self.repository is repository
+            and self.thread is threading.current_thread()
+            and (self.task is None or self.task is _current_task())
+        )
+
+    def _check_file(self) -> None:
+        info = self.repository.db_path.lstat()
+        identity = (info.st_dev, info.st_ino, info.st_mode, info.st_uid, info.st_nlink)
+        if self.identity is None:
+            self.identity = identity
+        elif identity != self.identity:
+            raise sqlite3.OperationalError("Sync enrollment file changed")
+
+    @contextmanager
+    def read(self) -> Iterator[sqlite3.Connection]:
+        from tldw_chatbook.Backup_Recovery.participants import core_operation
+
+        # Acquire admission for each statement. Never keep an operation or
+        # a transaction open while awaiting the network.
+        with core_operation(self.repository):
+            self._check_file()
+            if self.conn is None:
+                conn = self.repository._get_connection()
+                try:
+                    conn.isolation_level = None
+                    conn.execute("PRAGMA query_only = ON")
+                except BaseException:
+                    conn.close()
+                    raise
+                self.conn = conn
+            yield self.conn
+            self._check_file()
+
+    def close(self) -> None:
+        self.closed = True
+        if self.conn is not None:
+            self.conn.close()
+            self.conn = None
+
+
+_profile_reader: ContextVar[_ProfileReader | None] = ContextVar(
+    "automatic_sync_profile_reader", default=None
+)
+
+
+@contextmanager
+def automatic_profile_reads(repository: object) -> Iterator[None]:
+    """Reuse only the reader, never enrollment data, for one automatic operation."""
+    if type(repository) is not SyncStateRepository or repository.is_memory_db:
+        yield
+        return
+    reader = _ProfileReader(repository)
+    token = _profile_reader.set(reader)
+    try:
+        yield
+    finally:
+        _profile_reader.reset(token)
+        reader.close()
+
+
+@contextmanager
+def automatic_profile_worker() -> Iterator[None]:
+    """Give one thread offload its own reader only during automatic dispatch."""
+    parent = _profile_reader.get()
+    if parent is None or parent.closed or parent.thread is threading.current_thread():
+        yield
+        return
+    with automatic_profile_reads(parent.repository):
+        yield
 
 
 @declare_store("runtime.sync_state", policy="db.base")
@@ -2387,10 +2482,27 @@ class SyncStateRepository(BaseDB):
             return row[0]
 
     def has_automatic_product(
-        self, product: Literal["database_notes", "chat", "media", "reading"]
+        self,
+        product: Literal[
+            "database_notes",
+            "chat",
+            "media",
+            "research",
+            "reading",
+            "personal_collections",
+            "prompts",
+        ],
     ) -> bool:
         """Avoid credential lookups and creating state on an unselected installation."""
-        if product not in ("database_notes", "chat", "media", "reading"):
+        if product not in (
+            "database_notes",
+            "chat",
+            "media",
+            "research",
+            "reading",
+            "personal_collections",
+            "prompts",
+        ):
             raise ValueError("Unknown automatic sync product")
         if not self.is_durable or not Path(self.db_path).is_file():
             return False
@@ -2410,14 +2522,14 @@ class SyncStateRepository(BaseDB):
         self,
         profile: Mapping[str, Any],
         *,
-        product: Literal["database_notes", "chat", "media", "reading"],
+        product: Literal["database_notes", "chat", "media"],
         target: str,
         enabled: bool,
     ) -> bool:
         """Toggle only the scheduling grant on the selected native enrollment."""
-        if product not in ("database_notes", "chat", "media", "reading"):
+        if product not in ("database_notes", "chat", "media"):
             raise ValueError("Unknown automatic sync product")
-        key = "reading_bookmarks_v1" if product == "reading" else f"manual_{product}"
+        key = f"manual_{product}"
         grant = f"$.automatic_{product}"
         selection = profile["dry_run_metadata"].get(key)
         if not isinstance(selection, dict) or not self.is_durable:
@@ -2570,7 +2682,13 @@ class SyncStateRepository(BaseDB):
         authenticated_principal_id: str | None,
         workspace_scope: str | None,
     ) -> dict[str, Any] | None:
-        with self.transaction() as conn:
+        reader = _profile_reader.get()
+        access = (
+            reader.read()
+            if reader is not None and reader.owns(self)
+            else self.transaction()
+        )
+        with access as conn:
             row = conn.execute(
                 """
                 SELECT *
@@ -2631,6 +2749,60 @@ class SyncStateRepository(BaseDB):
             authorize=authorize,
         )
 
+    def set_automatic_library(
+        self,
+        *,
+        product: Literal["research", "reading", "personal_collections", "prompts"],
+        server_profile_id: str,
+        authenticated_principal_id: str,
+        workspace_scope: str | None,
+        device_id: str,
+        dataset_id: str,
+        enrollment_revision: str,
+        target: str | None,
+        authorize: Callable[[], bool],
+    ) -> bool:
+        """Commit the reviewed grant without rotating the enrollment or its cursors."""
+        selection_path = {
+            "research": "$.owned_workspaces_v1",
+            "reading": "$.reading_bookmarks_v1",
+            "personal_collections": "$.personal_collections_v1",
+            "prompts": "$.prompt_artifacts_v1",
+        }[product]
+        grant_path = f"$.automatic_{product}"
+        if not self.is_durable:
+            return False
+        with self.transaction() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            if not authorize():
+                return False
+            return (
+                conn.execute(
+                    """UPDATE sync_profile_state SET dry_run_metadata =
+                       CASE WHEN ? IS NULL THEN json_remove(dry_run_metadata, ?)
+                       ELSE json_set(dry_run_metadata, ?, ?) END
+                   WHERE source_authority='server' AND server_profile_id=?
+                     AND authenticated_principal_id=? AND workspace_scope=?
+                     AND device_id=? AND dataset_id=? AND updated_at=?
+                     AND profile_mode='local_first_sync'
+                     AND json_type(dry_run_metadata,?)='object'""",
+                    (
+                        target,
+                        grant_path,
+                        grant_path,
+                        target,
+                        _scope_value(server_profile_id),
+                        _scope_value(authenticated_principal_id),
+                        _scope_value(workspace_scope),
+                        device_id,
+                        dataset_id,
+                        enrollment_revision,
+                        selection_path,
+                    ),
+                ).rowcount
+                == 1
+            )
+
     def select_library_product(
         self,
         *,
@@ -2663,7 +2835,8 @@ class SyncStateRepository(BaseDB):
             authorize()
             updated = conn.execute(
                 """UPDATE sync_profile_state SET dry_run_metadata =
-                       json_set(dry_run_metadata, ?, json(?))
+                       json_set(CASE WHEN ? THEN json_remove(dry_run_metadata,'$.automatic_research')
+                                     ELSE dry_run_metadata END, ?, json(?))
                    WHERE source_authority='server' AND server_profile_id=?
                      AND authenticated_principal_id=? AND workspace_scope=?
                      AND device_id=? AND dataset_id=? AND updated_at=?
@@ -2672,6 +2845,7 @@ class SyncStateRepository(BaseDB):
                      AND json_extract(dry_run_metadata,'$.encryption_policy')='server_trusted_v1'
                      AND json_type(dry_run_metadata,?) IS NULL""",
                 (
+                    feature.startswith("research_workspace_"),
                     path,
                     _json_dumps(selection),
                     _scope_value(server_profile_id),

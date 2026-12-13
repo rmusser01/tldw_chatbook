@@ -130,17 +130,23 @@ def _record(conn: sqlite3.Connection, row: sqlite3.Row) -> dict:
     )
 
 
+def portable_source(conn: sqlite3.Connection, row: sqlite3.Row) -> dict | None:
+    """Read the current portable fields, including keywords outside the prompt row."""
+    try:
+        return _record(conn, row)
+    except (TypeError, ValueError, RecursionError):
+        # An unsupported native artifact remains editable and is never put on the wire.
+        return None
+
+
 def capture_source(
     conn: sqlite3.Connection, row: sqlite3.Row | None
 ) -> sqlite3.Row | None:
     """Freeze the committed edit. An ineligible edit has a witness and no portable body."""
     if row is None or row["artifact_type"] not in ("prompt", "recipe"):
         return None
-    try:
-        encoded = encode(_record(conn, row))
-    except (TypeError, ValueError, RecursionError):
-        # An unsupported native artifact remains editable and is never put on the wire.
-        encoded = None
+    record = portable_source(conn, row)
+    encoded = encode(record) if record is not None else None
     uid, native_id, version = row["uuid"], row["id"], row["version"]
     source = conn.execute(
         "SELECT * FROM prompt_sync_sources WHERE prompt_uuid=?", (uid,)

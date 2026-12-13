@@ -43,7 +43,7 @@ def _release_console_tool_cost_loads(app: Any) -> None:
 
 
 def schedule_enrolled_notes_polls(app: Any, initial_delay: float) -> None:
-    """Schedule deletion receipts and approved library transfers together."""
+    """Schedule deletion receipts and the approved library and Research exchanges."""
     poll_notes = getattr(app, "_poll_enrolled_notes_deletions", None)
     if callable(poll_notes):
         app.set_timer(initial_delay, poll_notes)

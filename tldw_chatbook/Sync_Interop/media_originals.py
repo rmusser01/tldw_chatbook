@@ -22,6 +22,7 @@ from tldw_chatbook.DB.media_originals import (
 )
 from tldw_chatbook.tldw_api.exceptions import APIResponseError
 from .media_original_contract import attachment_identity, validate_head, validate_record
+from .native_review import Decision, NativeReview
 from .product_blobs import download_blob, upload_blob
 
 FEATURE = "media_managed_originals_v1"
@@ -53,7 +54,9 @@ async def probe_media_originals(
 
 @contextmanager
 def _write(db, check):
-    with db.transaction(immediate=True) as conn:
+    from .sync_state_repository import automatic_profile_worker
+
+    with automatic_profile_worker(), db.transaction(immediate=True) as conn:
         check()
         yield conn
         check()
@@ -155,12 +158,16 @@ def _admit(conn, scope, entry):
     return "ready"
 
 
-def _install(db, scope, entry, source, check):
+def _install(db, scope, entry, source, check, decision=None):
     record = entry["record"]
     uid, state = record["media_uuid"], record["state"]
     with _write(db, check) as conn:
         admission = _admit(conn, scope, entry)
-        if admission != "ready":
+        if decision is not None:
+            if decision[1] != "home":
+                raise ValueError("Invalid Media decision")
+            review_edit(conn, scope, entry, decision)
+        elif admission != "ready":
             return admission
         row = conn.execute("SELECT * FROM Media WHERE uuid=?", (uid,)).fetchone()
         now = db._get_current_utc_timestamp_str()
@@ -336,13 +343,8 @@ def _admission(db, scope, entry):
         return _admit(conn, scope, entry)
 
 
-async def _receive(client, db, scope, ids, entry, check, chunk_size):
+async def _capture(client, ids, entry, check):
     record = entry["record"]
-    result = await asyncio.to_thread(_admission, db, scope, entry)
-    if result != "ready":
-        return result
-    if record["state"] == "purged":
-        return await asyncio.to_thread(_install, db, scope, entry, None, check)
     captured = await client._request(
         "POST",
         ROUTE + "/capture",
@@ -351,6 +353,16 @@ async def _receive(client, db, scope, ids, entry, check, chunk_size):
     check()
     if captured != entry:
         raise ValueError("Native Library capture changed")
+
+
+async def _receive(client, db, scope, ids, entry, check, chunk_size, decision=None):
+    record = entry["record"]
+    result = await asyncio.to_thread(_admission, db, scope, entry)
+    if result != "ready" and decision is None:
+        return result
+    if record["state"] == "purged":
+        return await asyncio.to_thread(_install, db, scope, entry, None, check)
+    await _capture(client, ids, entry, check)
     original = record["original"]
     with _stage(db, scope, record) as destination:
         await download_blob(
@@ -365,7 +377,148 @@ async def _receive(client, db, scope, ids, entry, check, chunk_size):
             },
         )
         check()
-        return await asyncio.to_thread(_install, db, scope, entry, destination, check)
+        return await asyncio.to_thread(
+            _install, db, scope, entry, destination, check, decision
+        )
+
+
+async def _chunk_limit(client, ids, check):
+    check()
+    readiness = await client._request("GET", ROUTE + "/readiness", params=ids)
+    _scope(readiness, ids["dataset_id"], ids["device_id"])
+    chunk_size = readiness.get("max_chunk_bytes")
+    if type(chunk_size) is not int or chunk_size < 1:
+        raise ValueError("Library original transfer limit is unavailable")
+    chunk_size = min(1024 * 1024, chunk_size)
+    if readiness.get("selected") is not True:
+        raise ValueError("Library originals are not enrolled")
+    check()
+    return chunk_size
+
+
+async def _inventory_page(client, ids, cursor, check):
+    check()
+    page = await client._request(
+        "GET", ROUTE, params={**ids, "after": cursor, "limit": 50}
+    )
+    check()
+    _scope(page, ids["dataset_id"], ids["device_id"])
+    next_cursor, more, items, frontier = (
+        page.get(k) for k in ("next_cursor", "has_more", "items", "frontier")
+    )
+    if (
+        type(next_cursor) is not int
+        or type(frontier) is not int
+        or not cursor <= next_cursor <= frontier
+        or type(more) is not bool
+        or more != (next_cursor < frontier)
+        or (more and next_cursor == cursor)
+        or not isinstance(items, list)
+        or len(items) > 50
+        or type(page.get("incomplete")) is not int
+        or page["incomplete"] < 0
+    ):
+        raise ValueError("Invalid Library original inventory")
+    previous = cursor
+    missing = page.get("incomplete_ids")
+    if (
+        not isinstance(missing, list)
+        or len(missing) != page["incomplete"]
+        or len(missing) + len(items) > 50
+        or any(not isinstance(uid, str) or str(UUID(uid)) != uid for uid in missing)
+    ):
+        raise ValueError("Invalid incomplete Library original inventory")
+    for item in items:
+        validate_head(item)
+        if not previous < item["seq"] <= next_cursor:
+            raise ValueError("Invalid Library original cursor")
+        previous = item["seq"]
+    return next_cursor, more, items, missing
+
+
+def review_edit(
+    conn, scope: str, entry: dict, decision: Decision | None = None
+) -> NativeReview:
+    """Match a pending native original to a different enrolled home revision."""
+    validate_head(entry)
+    uid = entry["record"]["media_uuid"]
+    if _admit(conn, scope, entry) != "held":
+        raise ValueError("The Media comparison changed")
+    row = conn.execute(
+        """SELECT c.*, r.remote_head FROM media_original_changes c
+           JOIN media_original_receipts r USING(media_uuid)
+           WHERE media_uuid=? AND c.seq>r.local_seq ORDER BY c.seq DESC LIMIT 1""",
+        (uid,),
+    ).fetchone()
+    current = conn.execute(
+        "SELECT * FROM media_original_snapshot WHERE media_uuid=?", (uid,)
+    ).fetchone()
+    if (
+        not row
+        or not current
+        or _record(row) != _record(current)
+        or entry["record"]["state"] == "purged"
+        or conn.execute(
+            "SELECT 1 FROM media_original_changes WHERE media_uuid=? AND state='purged'",
+            (uid,),
+        ).fetchone()
+    ):
+        raise ValueError("Media identity or lifecycle needs recovery")
+    review = NativeReview(
+        _record(row),
+        entry["record"],
+        (scope, uid, row["seq"], row["remote_head"], entry["head"]),
+    )
+    if decision is not None and review.confirm(decision) == "local":
+        # A fresh sequence avoids reusing a mutation ID after a lost response.
+        conn.execute(
+            """INSERT INTO media_original_changes(media_uuid,title,media_type,author,state,
+               filename,content_type,size_bytes,payload_hash)
+               SELECT * FROM media_original_snapshot WHERE media_uuid=?""",
+            (uid,),
+        )
+        conn.execute(
+            "UPDATE media_original_receipts SET remote_head=? WHERE media_uuid=?",
+            (entry["head"], uid),
+        )
+    return review
+
+
+def _review_local(db, scope, entry, check, decision):
+    with _write(db, check) as conn:
+        return review_edit(conn, scope, entry, decision)
+
+
+async def review_originals(client, db, scope, ids, check, decision=None):
+    """Find a competing original without advancing the inventory or sending pending files."""
+    cursor = await asyncio.to_thread(_bind, db, scope, check)
+    while True:
+        cursor, more, items, _ = await _inventory_page(client, ids, cursor, check)
+        for entry in items:
+            if await asyncio.to_thread(_admission, db, scope, entry) != "held":
+                continue
+            review = await asyncio.to_thread(
+                _review_local, db, scope, entry, check, None
+            )
+            if decision is None:
+                return review
+            choice = review.confirm(decision)
+            if choice == "local":
+                await _capture(client, ids, entry, check)
+                return await asyncio.to_thread(
+                    _review_local, db, scope, entry, check, decision
+                )
+            chunk_size = await _chunk_limit(client, ids, check)
+            if (
+                await _receive(
+                    client, db, scope, ids, entry, check, chunk_size, decision
+                )
+                != "applied"
+            ):
+                raise ValueError("The Media review changed")
+            return review
+        if not more:
+            return None
 
 
 async def sync_media_originals(
@@ -379,16 +532,7 @@ async def sync_media_originals(
 ) -> dict[str, int]:
     """Run one manual exchange. A failed record keeps its local receipt and applied cursor."""
     ids = dict(dataset_id=dataset_id, device_id=device_id)
-    check()
-    readiness = await client._request("GET", ROUTE + "/readiness", params=ids)
-    _scope(readiness, dataset_id, device_id)
-    chunk_size = readiness.get("max_chunk_bytes")
-    if type(chunk_size) is not int or chunk_size < 1:
-        raise ValueError("Library original transfer limit is unavailable")
-    chunk_size = min(1024 * 1024, chunk_size)
-    if readiness.get("selected") is not True:
-        raise ValueError("Library originals are not enrolled")
-    check()
+    chunk_size = await _chunk_limit(client, ids, check)
     cursor = await asyncio.to_thread(_bind, db, scope, check)
     held = set()
     counts = dict(pushed=0, pulled=0, held=0, incomplete=0)
@@ -408,42 +552,10 @@ async def sync_media_originals(
                 held.add(row["media_uuid"])
     blocked = False
     while True:
-        check()
-        page = await client._request(
-            "GET", ROUTE, params={**ids, "after": cursor, "limit": 50}
+        next_cursor, more, items, missing = await _inventory_page(
+            client, ids, cursor, check
         )
-        check()
-        _scope(page, dataset_id, device_id)
-        next_cursor, more, items, frontier = (
-            page.get(k) for k in ("next_cursor", "has_more", "items", "frontier")
-        )
-        if (
-            type(next_cursor) is not int
-            or type(frontier) is not int
-            or not cursor <= next_cursor <= frontier
-            or type(more) is not bool
-            or more != (next_cursor < frontier)
-            or (more and next_cursor == cursor)
-            or not isinstance(items, list)
-            or len(items) > 50
-            or type(page.get("incomplete")) is not int
-            or page["incomplete"] < 0
-        ):
-            raise ValueError("Invalid Library original inventory")
-        previous = cursor
-        missing = page.get("incomplete_ids")
-        if (
-            not isinstance(missing, list)
-            or len(missing) != page["incomplete"]
-            or len(missing) + len(items) > 50
-            or any(not isinstance(uid, str) or str(UUID(uid)) != uid for uid in missing)
-        ):
-            raise ValueError("Invalid incomplete Library original inventory")
         for item in items:
-            validate_head(item)
-            if not previous < item["seq"] <= next_cursor:
-                raise ValueError("Invalid Library original cursor")
-            previous = item["seq"]
             uid = item["record"]["media_uuid"]
             try:
                 result = await _receive(client, db, scope, ids, item, check, chunk_size)

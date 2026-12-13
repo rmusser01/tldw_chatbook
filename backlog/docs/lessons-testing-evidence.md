@@ -36,6 +36,10 @@
 
 **What to do.** Build a ZIP whose raw names matter (backslash, NUL, case) in one `"w"` session, and assert the stored names (`[i.orig_filename for i in ZipFile(path).infolist()]`) before the behaviour under test. A fixture that the library normalized on the way to disk tests the normalized name, and only on the platform that normalizes.
 
+## Check the selected library after each Settings approval (TASK-1602.29, 2026-12-12)
+
+During two-device conflict qualification, the second Chatbook reached a hidden **Start automatic Media sync** button. The server had received only one Media enrollment across both devices. The setup helper allowed a blocked result because another library can legitimately be paused. A regression test confirmed it also continued when Media itself was unavailable. Check the Media rows immediately after confirming selection, then verify the automatic state separately. A successful HTTP response alone also misses a lost reply, which leaves the client without a saved selection.
+
 ## Retire WorkspaceDB readers in mounted Studio tests (TASK-1602.16.10, 2026-12-11)
 
 A passing 35-test Studio run left 204 extra file descriptors. Nine mounted cases still retained 47 SQLite, WAL and SHM handles after garbage collection. `WorkspaceDB.close()` releases the calling thread’s connection. The Studio workers held other cached connections. After the workers finished, adding `close_idle_connections()` to the fixture teardown let the same module pass with a growth limit of 20.
@@ -27816,3 +27820,7 @@ TASK-1602.16.5 received HTTP 200 from the Studio enable route but the paired tes
 TASK-1602.16.6 exchanged the original files correctly and passed the paired API and WorkspaceDB checks. Hydrating the resulting server rows in the web client still showed a generated infographic as pending. Native image and video jobs use `complete` and can lack both text and a completion timestamp. The web client recognized `completed` and fell back to checking those optional fields. Test the job spelling with empty content, then verify that the visible files retain their types, versions and digests after removal and reload.
 
 The same change reached a detached-recovery limit that a small upload could never exercise. The maximum 128 MiB original exceeds the recovery limit for a single SQLite row. The WorkspaceDB migration stores 512 KiB parts. A full-size disposable WAV reopened with the same digest after restricted detached validation.
+
+### Read the created message ID from the home response
+
+During TASK-1602.16.12 the recurring Research test reported a missing message after downloading its attachments. Both native databases held the same new message and the same PNG. The test looked up the ID it had submitted. The ordinary server Chat create route allocates a server ID even when an ID is supplied, while versioned history requests have separate identity rules. The [timed exchange test](../../Tests/Sync_Interop/test_automatic_research_live.py) now reads the ID from the creation response before checking the Chatbook row and its original bytes.

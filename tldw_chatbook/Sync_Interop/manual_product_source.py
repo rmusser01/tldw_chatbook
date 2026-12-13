@@ -135,6 +135,10 @@ class NativeProductSource:
 
     @property
     def target(self) -> tuple:
+        return self.target_for(self.selection)
+
+    def target_for(self, selection: Mapping[str, object] | None) -> tuple[bytes]:
+        """Bind a current or newly accepted selection to the same captured owner."""
         identity = (
             self.server,
             self.principal,
@@ -146,7 +150,7 @@ class NativeProductSource:
             self.state_id,
             self.storage_generation,
             self.credential_binding,
-            self.selection,
+            selection,
         )
         return (
             hashlib.sha256(

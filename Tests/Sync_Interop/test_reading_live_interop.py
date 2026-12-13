@@ -9,9 +9,10 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import shutil
 import subprocess  # nosec B404
 import time
-from contextlib import closing
+from contextlib import ExitStack, closing, contextmanager
 from pathlib import Path
 from uuid import uuid4
 
@@ -119,6 +120,19 @@ def reading_home(tmp_path, request):
     )
     profile = getattr(request, "param", None)
     routes = []
+    if profile == "large_media":
+        env["SYNC_V2_MAX_BLOB_BYTES"] = str(16 * 1024 * 1024)
+        profile = "personal_files"
+    cold = profile == "seven_recovery"
+    if cold:
+        routes.append("--cold-home")
+        profile = "all_libraries"
+    if profile == "all_libraries":
+        routes.append("personal-collections")
+        # The full Research profile already includes Notes, Chat and Media.
+        profile = "research_chat_details"
+    if profile == "personal_collections":
+        routes.extend(("personal-collections", "notes", "--notes-ledger"))
     if profile in (
         "personal_chat",
         "personal_files",
@@ -126,8 +140,6 @@ def reading_home(tmp_path, request):
         "research_chat_details",
     ):
         routes.extend(("character-chat-sessions", "character-messages"))
-    if profile == "automatic_reading":
-        routes.extend(("reading-highlights", "outputs", "notes", "--notes-ledger"))
     if profile in ("research_quick_notes", "research_chat", "research_chat_details"):
         routes.extend(("workspaces", "notes", "--notes-ledger"))
     if profile in ("owned_workspaces", "shared_workspaces"):
@@ -159,8 +171,12 @@ def reading_home(tmp_path, request):
         )
         routes.extend(("sharing", "orgs"))
     launcher = Path(__file__).with_name("reading_live_home.py").resolve()
-    log = storage / "server.log"
-    with log.open("w") as output:
+
+    @contextmanager
+    def running(output, port=0):
+        if cold:
+            env["TEST_HOME_PORT"] = str(port)
+        (storage / "port").unlink(missing_ok=True)
         process = subprocess.Popen(  # nosec B603
             [str(python), "-B", str(launcher), str(root), *routes],
             cwd=storage,
@@ -173,24 +189,13 @@ def reading_home(tmp_path, request):
             port_file = storage / "port"
             while time.monotonic() < deadline and process.poll() is None:
                 if port_file.exists() and (port := port_file.read_text().strip()):
-                    url = f"http://127.0.0.1:{int(port)}"
                     break
                 time.sleep(0.2)
             else:
                 pytest.fail(
-                    f"Companion startup failed (exit {process.poll()}). See {log}"
+                    f"Companion startup failed (exit {process.poll()}). See {output.name}"
                 )
-            with httpx.Client(
-                base_url=url, headers={"X-API-KEY": key}, trust_env=False, timeout=45
-            ) as home:
-                if profile == "research_studio_files":
-                    from functools import partial
-
-                    from Tests.Sync_Interop.studio_native_writers import write_studio_files
-
-                    yield home, url, key, partial(write_studio_files, storage, python, env)
-                else:
-                    yield home, url, key
+            yield int(port)
         finally:
             process.terminate()
             try:
@@ -198,6 +203,47 @@ def reading_home(tmp_path, request):
             except subprocess.TimeoutExpired:
                 process.kill()
                 process.wait(timeout=10)
+
+    with (
+        (tmp_path / "server-recovery.log" if cold else storage / "server.log").open(
+            "w"
+        ) as output,
+        ExitStack() as stack,
+    ):
+        port = stack.enter_context(running(output))
+
+        def cycle(action):
+            """Stop the disposable server before copying or moving any of its stores."""
+            stack.close()
+            earlier = tmp_path / "earlier"
+            current = tmp_path / "current"
+            if action == "snapshot":
+                shutil.copytree(storage, earlier, symlinks=True)
+            elif action == "rollback":
+                storage.rename(current)
+                earlier.rename(storage)
+            elif action == "recover":
+                storage.rename(tmp_path / "rolled-back")
+                current.rename(storage)
+            else:
+                raise ValueError("Unknown recovery test action")
+            restarted_port = stack.enter_context(running(output, port))
+            assert restarted_port == port
+
+        url = f"http://127.0.0.1:{port}"
+        with httpx.Client(
+            base_url=url, headers={"X-API-KEY": key}, trust_env=False, timeout=45
+        ) as home:
+            if cold:
+                yield home, url, key, cycle
+            elif profile == "research_studio_files":
+                from functools import partial
+
+                from Tests.Sync_Interop.studio_native_writers import write_studio_files
+
+                yield home, url, key, partial(write_studio_files, storage, python, env)
+            else:
+                yield home, url, key
 
 
 @pytest.mark.integration
