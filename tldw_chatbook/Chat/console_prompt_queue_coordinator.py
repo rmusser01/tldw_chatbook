@@ -1650,6 +1650,8 @@ class ConsolePromptQueueCoordinator:
             ConsoleSubmissionOrigin.AGENT_WAKE,
             ConsoleSubmissionOrigin.GOAL_ITERATION,
             ConsoleSubmissionOrigin.AGENT_CHAT_START,
+            # TASK-34100.28: a setup probe neither owns nor advances a queue.
+            ConsoleSubmissionOrigin.SETUP_PROBE,
         }:
             return
         chain = self._chains.get(session_id)

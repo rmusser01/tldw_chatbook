@@ -11533,6 +11533,7 @@ class ConsoleChatController:
             not in (
                 ConsoleSubmissionOrigin.AGENT_WAKE,
                 ConsoleSubmissionOrigin.GOAL_ITERATION,
+                ConsoleSubmissionOrigin.SETUP_PROBE,  # TASK-34100.28
             )
             and machine_input is None
         ):
@@ -25234,6 +25235,9 @@ class ConsoleChatController:
             retained_hook_rows.extend(lifecycle.context.blocks(hook_scope, "model"))
         provider_messages = [*provider_messages, *retained_hook_rows]
         check_host_context(provider_messages, strip=False)
+        if turn_context.tool_configuration.get("setup_probe"):  # TASK-34100.28 AC#3
+            from .console_setup_probe_profile import apply_probe_wire_rows
+            provider_messages = apply_probe_wire_rows(turn_context, provider_messages)
         # TASK-14811.2: the real gateway now owns exact capacity resolution,
         # whole-unit windowing, provider serialization, accounting, and
         # dispatch as one immutable artifact. Do not pre-trim production

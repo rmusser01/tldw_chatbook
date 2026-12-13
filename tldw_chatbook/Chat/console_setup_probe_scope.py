@@ -1,0 +1,220 @@
+"""The setup probe in flight, as the gateway and the runtime see it (TASK-34100.28).
+
+A setup probe (``ConsoleSubmissionOrigin.SETUP_PROBE``) is an ordinary
+Console turn. Two places outside the controller still need to know that one
+is running, and neither may import the probe to find out (ADR-097: the probe
+stays off boot and off ``_ui_ready``). Both look this module up in
+``sys.modules`` and do nothing when it was never loaded:
+
+* ``ConsoleProviderGateway.stream_chat`` hands the prepared request to
+  :func:`observe_dispatched_request` (so the probe can compare its estimate
+  with what was actually sent, AC#5) and a failure to
+  :func:`observe_probe_failure`, which records it for the probe's category
+  (AC#7) and answers whether the readiness ledger must skip it: a 400 that
+  names a parameter only the probe set says nothing about the setup.
+* ``ConsoleRuntime._project_console_attention_marks`` passes its durable
+  terminal marks through :func:`visible_attention_marks`, which drops the
+  marks of a probe still in flight, so a probe raises no "completed while
+  hidden" toast and no nav "!" (AC#2). Before it leaves flight the probe
+  removes its own marks (:func:`acknowledge_probe_marks`); a refresh that
+  read them before that still drops them, because acknowledged pairs stay
+  hidden for the rest of the process.
+
+The scope is a ``ContextVar``: it reaches the gateway's stream generator
+through the submit task (and any task or thread started from it), and never
+a send another task makes at the same time.
+"""
+
+from __future__ import annotations
+
+import contextvars
+import threading
+from collections import deque
+from collections.abc import Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass, field
+from typing import Any
+
+#: The full name the gateway and the runtime look this module up by.
+MODULE_NAME = "tldw_chatbook.Chat.console_setup_probe_scope"
+
+
+@dataclass(eq=False)
+class SetupProbeScope:
+    """What one running probe learns from the layers below the controller.
+
+    Attributes:
+        session_id: The Console session the probe runs in.
+        probe_parameters: Wire parameter names only the probe set (its cap,
+            reasoning effort or thinking). A 400 naming one of them leaves
+            shared readiness unchanged.
+        conversation_id: The saved conversation, once it is known.
+        failure: The provider failure the gateway saw, if any.
+        dispatched_input_tokens: ``accounting.total_input_tokens`` of the
+            request the gateway prepared for dispatch.
+        dispatched_reply_cap: The reply cap that request carried.
+        dispatched_fields: The resolution's cap and reasoning fields at
+            dispatch, for diagnostics.
+        readiness_skipped: True once a probe-only 400 skipped the ledger.
+    """
+
+    session_id: str
+    probe_parameters: frozenset[str] = frozenset()
+    conversation_id: str | None = None
+    failure: BaseException | None = None
+    dispatched_input_tokens: int | None = None
+    dispatched_reply_cap: int | None = None
+    dispatched_fields: dict[str, Any] = field(default_factory=dict)
+    readiness_skipped: bool = False
+
+
+_ACTIVE: contextvars.ContextVar[SetupProbeScope | None] = contextvars.ContextVar(
+    "console_setup_probe_scope", default=None
+)
+_IN_FLIGHT: list[SetupProbeScope] = []
+_IN_FLIGHT_LOCK = threading.Lock()
+#: ``(conversation_id, receipt_id)`` pairs a probe acknowledged; bounded.
+_ACKNOWLEDGED: deque[tuple[str, str]] = deque(maxlen=256)
+
+
+def active_scope() -> SetupProbeScope | None:
+    """Return the probe scope of the current task, if any."""
+    return _ACTIVE.get()
+
+
+@contextmanager
+def probe_scope(scope: SetupProbeScope) -> Iterator[SetupProbeScope]:
+    """Activate ``scope`` for this task and keep its receipts off attention.
+
+    Args:
+        scope: The probe's record.
+
+    Yields:
+        The same scope.
+    """
+    token = _ACTIVE.set(scope)
+    with _IN_FLIGHT_LOCK:
+        _IN_FLIGHT.append(scope)
+    try:
+        yield scope
+    finally:
+        _ACTIVE.reset(token)
+        with _IN_FLIGHT_LOCK:
+            if scope in _IN_FLIGHT:
+                _IN_FLIGHT.remove(scope)
+
+
+def observe_dispatched_request(resolution: Any, prepared: Any) -> None:
+    """Record the request the gateway is about to send for an active probe."""
+    scope = _ACTIVE.get()
+    if scope is None:
+        return
+    accounting = getattr(prepared, "accounting", None)
+    capacity = getattr(prepared, "capacity", None)
+    tokens = getattr(accounting, "total_input_tokens", None)
+    cap = getattr(capacity, "effective_response_tokens", None)
+    scope.dispatched_input_tokens = tokens if type(tokens) is int else None
+    scope.dispatched_reply_cap = cap if type(cap) is int else None
+    scope.dispatched_fields = {
+        name: getattr(resolution, name, None)
+        for name in (
+            "provider",
+            "model",
+            "max_tokens",
+            "reasoning_effort",
+            "thinking_effort",
+            "thinking_budget_tokens",
+        )
+    }
+
+
+def observe_probe_failure(resolution: Any, exc: BaseException) -> bool:
+    """Record a probe's provider failure; say whether readiness must skip it.
+
+    Args:
+        resolution: The resolution the failed call used.
+        exc: The provider failure.
+
+    Returns:
+        True when an active probe's 400 names a parameter only the probe
+        set: the caller then leaves the readiness ledger untouched. False
+        outside a probe, and for every other failure.
+    """
+    del resolution
+    scope = _ACTIVE.get()
+    if scope is None:
+        return False
+    scope.failure = exc
+    from .console_setup_probe_failures import is_probe_parameter_rejection
+
+    skip = is_probe_parameter_rejection(exc, scope.probe_parameters)
+    scope.readiness_skipped = scope.readiness_skipped or skip
+    return skip
+
+
+def _in_flight_conversation_ids(runtime: Any) -> set[str]:
+    with _IN_FLIGHT_LOCK:
+        scopes = tuple(_IN_FLIGHT)
+    if not scopes:
+        return set()
+    ids = {scope.conversation_id for scope in scopes if scope.conversation_id}
+    session_ids = {scope.session_id for scope in scopes}
+    store = getattr(runtime, "chat_store", None)
+    try:
+        sessions = tuple(store.sessions()) if store is not None else ()
+    except Exception:  # noqa: BLE001 -- a closing store hides nothing more
+        sessions = ()
+    ids.update(
+        str(session.persisted_conversation_id)
+        for session in sessions
+        if session.id in session_ids and session.persisted_conversation_id
+    )
+    return ids
+
+
+def visible_attention_marks(
+    runtime: Any, marks: tuple[tuple[str, str], ...]
+) -> tuple[tuple[str, str], ...]:
+    """Drop the terminal marks of a probe in flight or already acknowledged.
+
+    Args:
+        runtime: The Console runtime projecting attention.
+        marks: Durable ``(conversation_id, receipt_id)`` pairs.
+
+    Returns:
+        The marks attention may act on.
+    """
+    hidden = _in_flight_conversation_ids(runtime)
+    with _IN_FLIGHT_LOCK:
+        acknowledged = set(_ACKNOWLEDGED)
+    if not hidden and not acknowledged:
+        return marks
+    return tuple(
+        (conversation_id, receipt_id)
+        for conversation_id, receipt_id in marks
+        if conversation_id not in hidden
+        and (conversation_id, receipt_id) not in acknowledged
+    )
+
+
+def acknowledge_probe_marks(service: Any, conversation_id: str | None) -> int:
+    """Remove the terminal marks a probe left on its own conversation.
+
+    Args:
+        service: The ``ConversationLocalMarksService``.
+        conversation_id: The probe's saved conversation.
+
+    Returns:
+        How many marks were removed.
+    """
+    if service is None or not conversation_id:
+        return 0
+    removed = 0
+    for pair in tuple(service.list_console_unseen_marks()):
+        if pair[0] != conversation_id:
+            continue
+        with _IN_FLIGHT_LOCK:
+            _ACKNOWLEDGED.append(pair)
+        if service.acknowledge_console_unseen(*pair) is True:
+            removed += 1
+    return removed
