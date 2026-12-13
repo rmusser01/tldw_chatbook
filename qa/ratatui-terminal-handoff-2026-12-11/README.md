@@ -1296,13 +1296,18 @@ One Ctrl+C a run, at a chosen moment of the application's start, 13 runs
   shell neither draws nor reads before the host's first report, so neither
   clashed with it. A shell that draws first would have both on its screen
   and in its input. This is read from these runs and from the code; no run
-  showed the clash. It is ADR-385's open question Q8.
+  showed the clash. The owner decided it the same day (ADR-385 Q8, now in
+  rule 2): until its first show the host leaves the terminal alone, and
+  the shell asks the terminal and passes the answer on. Not built here.
 
 ### Limits
 
 - A pseudo-terminal, Windows. In a window:
   [HAND_CHECKS.md](HAND_CHECKS.md), part 7.
 - The full application was run with one signal, not two.
+- The spike's shell does not ask the terminal about images and its host is
+  not silent before its first show (ADR-385 Q8): neither is built, and the
+  shell still takes the terminal only after the host's first report.
 - Before the first screen the full application was interrupted once at
   each moment in the table, 13 runs in all, in a new profile. A pending
   migration of an older database was not interrupted, and a Ctrl+C in the
