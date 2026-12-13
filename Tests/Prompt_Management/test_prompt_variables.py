@@ -266,6 +266,8 @@ def test_prompt_application_contains_only_the_guarded_final_payload() -> None:
         "target_session_id",
         "composer_fingerprint",
         "system_fingerprint",
+        # TASK-34000.35: one more lane flag (ADR-310 lists "lane flags" among an application's contents); never values or source text.
+        "instructions_left_out",
         "created_monotonic",
         "expires_monotonic",
     )
@@ -519,3 +521,82 @@ def test_application_validation_and_expiry_never_log_or_raise_payload(
 
     assert secret not in str(caught.value)
     assert secret not in caplog.text
+
+
+# --- TASK-34000.35 (L-26): say what {{name}} does, and what was left out ---
+
+
+@pytest.mark.parametrize(
+    ("lanes", "expected"),
+    [
+        (("Summarize: {{notes}}",), ("notes",)),
+        (("x {{a}} {{b}} {{a}}",), ("a", "b")),
+        (("{{name}",), ("name",)),
+        (('{{"key": "value"}}',), ()),
+        (("{{{name}}}",), ()),
+        (("{{ name }}",), ()),
+        (("{name} and {{name}}",), ("name",)),
+        (("Sys {{tone}}", None, "User {{notes}} {{tone}}"), ("tone", "notes")),
+        ((None,), ()),
+    ],
+)
+def test_escaped_variable_names_follow_the_adr_310_lexer(lanes, expected) -> None:
+    from tldw_chatbook.Prompt_Management.prompt_variables import escaped_variable_names
+
+    assert escaped_variable_names(*lanes) == expected
+
+
+def test_instructions_left_out_is_a_lane_flag() -> None:
+    no_system = dict(apply_system=False, system_text=None, system_fingerprint=None)
+    assert _application(**no_system).instructions_left_out is False  # default
+    assert _application(**no_system, instructions_left_out=True).instructions_left_out is True
+    with pytest.raises(TypeError):
+        _application(**no_system, instructions_left_out="yes")
+    with pytest.raises(ValueError):
+        _application(instructions_left_out=True)  # the default _application applies System
+
+
+def test_literal_brace_notice_copy() -> None:
+    from tldw_chatbook.Prompt_Management.prompt_variables import literal_brace_notice
+
+    assert literal_brace_notice(("notes",), has_variables=False) == (
+        "No variables — {{notes}} will be inserted as {notes}"
+    )
+    assert literal_brace_notice(("name",), has_variables=True) == (
+        "{{name}} will be inserted as {name}"
+    )
+    assert literal_brace_notice(("a", "b"), has_variables=False) == (
+        "No variables — {{a}}, {{b}} will be inserted as {a}, {b}"
+    )
+    assert literal_brace_notice(("a", "b", "c"), has_variables=True) == (
+        "{{a}} and 2 more will be inserted with single braces"
+    )
+    assert literal_brace_notice((), has_variables=False) == ""
+    assert literal_brace_notice((), has_variables=True) == ""
+
+
+def test_literal_brace_hint_copy() -> None:
+    from tldw_chatbook.Prompt_Management.prompt_variables import literal_brace_hint
+
+    assert literal_brace_hint(("notes", "date")) == (
+        "{{notes}} is inserted as the literal text {notes}; write {notes} "
+        "with single braces to be asked for a value."
+    )
+    assert literal_brace_hint(()) == ""
+
+
+def test_prompt_insert_receipt_copy() -> None:
+    from tldw_chatbook.Prompt_Management.prompt_variables import prompt_insert_receipt
+
+    assert prompt_insert_receipt(placeholder_count=1, instructions_left_out=True) == (
+        "Prompt inserted · 1 placeholder was left unfilled — it's shown in the "
+        "composer · Instructions not applied"
+    )
+    assert prompt_insert_receipt(placeholder_count=2, instructions_left_out=False) == (
+        "Prompt inserted · 2 placeholders were left unfilled — they're shown in "
+        "the composer"
+    )
+    assert prompt_insert_receipt(placeholder_count=0, instructions_left_out=True) == (
+        "Prompt inserted · Instructions not applied"
+    )
+    assert prompt_insert_receipt(placeholder_count=0, instructions_left_out=False) is None

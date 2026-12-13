@@ -932,7 +932,8 @@ it.
 Saved Prompt System and User lanes may contain insertion-time variables such
 as `{customer}`. Names are case-sensitive and must match
 `[A-Za-z_][A-Za-z0-9_]*`: `{customer}` and `{Customer}` are different. The
-shared **Prompt variables** dialog lists each name once, in first-occurrence
+shared dialog (titled **Prompt variables** when the Prompt has variables, **Use
+prompt in Console** when it has none) lists each name once, in first-occurrence
 order across System then User, and reuses the one value everywhere that exact
 name appears. Blank values are valid. A value containing braces is inserted as
 text and is not scanned again.
@@ -940,7 +941,9 @@ text and is not scanned again.
 Use `{{` for a literal `{` and `}}` for a literal `}`. For example,
 `{{customer}}` inserts `{customer}`, while `{{{customer}}}` inserts the value
 inside literal braces. Invalid or unmatched forms such as `{first-name}`,
-`{ name }`, `{name`, and ordinary JSON object braces stay literal. A variable
+`{ name }`, `{name`, and ordinary JSON object braces stay literal. When the
+dialog opens for a Prompt with such an escape, its status line says so before
+**Apply**, for example `{{customer}} will be inserted as {customer}`. A variable
 name may contain at most 64 characters, and one insertion may use at most 64
 unique names. If either limit is exceeded, **Apply** is disabled and the dialog
 says either `A Prompt variable name exceeds 64 characters.` or
@@ -949,7 +952,8 @@ remains available.
 
 When a Prompt has a System lane, the dialog shows
 `Replace the current session System prompt with this System lane`, **Off** by
-default. Turning it on may add System-only variables without losing values
+default; while it is off, the line `Instructions not applied.` sits under it.
+Turning it on may add System-only variables without losing values
 already entered for shared or User-only variables. **Apply** inserts the filled
 active lanes; **Use original placeholders** inserts the selected lanes
 unchanged; **Cancel** changes nothing. A System-only Prompt, including one with

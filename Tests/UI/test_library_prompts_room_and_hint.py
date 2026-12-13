@@ -120,3 +120,124 @@ async def test_the_prompts_pager_is_content_height_and_the_list_reaches_it(
             message=lambda: "(pager rows, content rows, pager y, list bottom, whole rows, "
             f"painted names, row after list) = {geometry()}",
         )
+
+
+async def test_the_prompt_editor_explains_double_braces_as_they_are_typed(tmp_path):
+    """AC#4 (L-26, ruling R8). RED on 5f89b829c1: no #library-prompt-escape-hint."""
+    from collections.abc import Mapping
+
+    from textual.widgets import Static, TextArea
+
+    from Tests.UI.test_library_prompts_canvas import _open_prompt_editor
+    from tldw_chatbook.Library.library_prompts_state import _resolve_editor_prompt_id
+
+    _db, ids, host = _prompts_host(tmp_path, [
+        ("Summarize meeting notes", "", "Be terse.",
+         "Summarize the following notes into Decisions and Action Items: {{notes}}"),
+        ("Plain prompt", "", "", "Say hello."),
+    ])
+    async with host.run_test(size=(120, 36)) as pilot:
+        screen = _active_library_screen(host)
+        await _wait_for_library_shell(screen, pilot)
+        await _open_prompt_editor(screen, pilot, ids[0])
+        hint = await _wait_for_selector(screen, pilot, "#library-prompt-escape-hint")
+        await _wait_for_condition(pilot, lambda: hint.display, message="hint hidden for {{notes}}")
+        assert str(hint.renderable) == (
+            "{{notes}} is inserted as the literal text {notes}; write {notes} "
+            "with single braces to be asked for a value."
+        )
+
+        await _open_prompt_editor(screen, pilot, ids[1])
+        # PF3 (pre-flight D3): _open_prompt_editor returns once ANY detail is
+        # set, which is still prompt 1's here; wait for prompt 2's. The scope
+        # service's detail carries a composite "id" and the raw one under
+        # "local_id"; resolve it the way the editor does.
+        await _wait_for_condition(
+            pilot,
+            lambda: screen._prompts_state.selected_prompt_id == ids[1]
+            and isinstance(screen._prompts_state.detail, Mapping)
+            and _resolve_editor_prompt_id(screen._prompts_state.detail) == ids[1],
+            message=lambda: (
+                f"prompt 2 never opened: {screen._prompts_state.selected_prompt_id!r} "
+                f"{dict(screen._prompts_state.detail or {}).get('local_id')!r}"
+            ),
+        )
+        await _wait_for_condition(
+            pilot,
+            lambda: not screen.query_one("#library-prompt-escape-hint", Static).display,
+            message="the hint stayed for a prompt without {{name}}",
+        )
+        hint = screen.query_one("#library-prompt-escape-hint", Static)
+        area = screen.query_one("#library-prompt-user", TextArea)
+        area.focus()
+        await _wait_for_condition(pilot, lambda: screen.focused is area, message="Message template never focused")
+        area.move_cursor(area.document.end)  # setup: the typed keys below are the user's input
+        await pilot.press("space", "left_curly_bracket", "left_curly_bracket", "x",
+                          "right_curly_bracket", "right_curly_bracket")
+        await _wait_for_condition(
+            pilot, lambda: hint.display and "{{x}}" in str(hint.renderable),
+            message=lambda: f"hint never followed the typing: {hint.display} {hint.renderable!s}",
+        )
+
+
+async def test_the_prompt_editor_hint_follows_an_advanced_edit_back_to_basic(tmp_path):
+    """AC#4 (L-26). An Advanced block edit reaches the Basic lanes with their
+    Changed message suppressed; the hint must still follow it. RED on
+    5f89b829c1: no #library-prompt-escape-hint."""
+    from textual.widgets import Button, Static, TextArea
+
+    from Tests.UI.test_library_prompts_canvas import _open_prompt_editor
+
+    _db, ids, host = _prompts_host(tmp_path, [("Plain prompt", "", "", "Say hello.")])
+    async with host.run_test(size=(120, 36)) as pilot:
+        screen = _active_library_screen(host)
+        await _wait_for_library_shell(screen, pilot)
+        await _open_prompt_editor(screen, pilot, ids[0])
+        await _wait_for_selector(screen, pilot, "#library-prompt-escape-hint")
+
+        def hint() -> Static:
+            return screen.query_one("#library-prompt-escape-hint", Static)
+
+        assert not hint().display, "no {{name}} yet"
+
+        async def press_mode(selector: str) -> None:
+            button = screen.query_one(selector, Button)
+            button.focus()
+            await _wait_for_condition(
+                pilot, lambda: screen.focused is button, message=f"{selector} never focused"
+            )
+            await pilot.press("enter")
+
+        await press_mode("#library-prompt-mode-advanced")
+        await _wait_for_condition(
+            pilot,
+            lambda: any(
+                isinstance(area, TextArea) and area.text == "Say hello." and area.region.height
+                for area in screen.query(".prompt-block-content")
+            ),
+            message="the Advanced User block never showed",
+        )
+        block = next(
+            area for area in screen.query(".prompt-block-content")
+            if isinstance(area, TextArea) and area.text == "Say hello."
+        )
+        block.focus()
+        await _wait_for_condition(pilot, lambda: screen.focused is block, message="block never focused")
+        block.move_cursor(block.document.end)  # setup: the typed keys below are the user's input
+        await pilot.press("space", "left_curly_bracket", "left_curly_bracket", "x",
+                          "right_curly_bracket", "right_curly_bracket")
+        await _wait_for_condition(
+            pilot,
+            lambda: screen.query_one("#library-prompt-user", TextArea).text == "Say hello. {{x}}",
+            message=lambda: (
+                "the Basic lane never received the Advanced edit: "
+                f"{screen.query_one('#library-prompt-user', TextArea).text!r}"
+            ),
+        )
+
+        await press_mode("#library-prompt-mode-basic")
+        await _wait_for_condition(
+            pilot,
+            lambda: hint().display and "{{x}}" in str(hint().renderable),
+            message=lambda: f"hint never followed the Advanced edit: {hint().display} {hint().renderable!s}",
+        )
