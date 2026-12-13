@@ -3956,8 +3956,8 @@
       "reason": "remaining Chatbook production diagnostic owner"
     },
     {
-      "call_count": 68,
-      "diagnostic_digest": "038f34c7c5d0a9b03a25",
+      "call_count": 70,
+      "diagnostic_digest": "7e4d771677cfc63616c6",
       "owner": "TASK-494",
       "path": "tldw_chatbook/UI/Screens/library_screen.py",
       "reason": "remaining Chatbook production diagnostic owner"

@@ -205,8 +205,10 @@ _BUDGETS: dict[str, int] = {
     # round 1 (I-1): the filter settles on the reader's target, a pick still
     # loading, else the loaded one: 1830 -> 1838 (measured). Re-review R-1: a
     # row press the current page no longer lists is refused: 1838 -> 1859
-    # (measured).
-    "tldw_chatbook/UI/Library_Modules/library_conversations_controller.py": 1859,
+    # (measured). AC#2: Use as source runs every refusal that needs no link
+    # first, then links, and takes back the link a refused stage leaves:
+    # 1859 -> 1900 (measured).
+    "tldw_chatbook/UI/Library_Modules/library_conversations_controller.py": 1900,
     # 2026-10-21, TASK-34000.22 fix round 1 (owner decision 2026-10-04: raise
     # the row to the measured value): 1453 -> 1492. Dev itself was already
     # over this row at 1484 (one of dev's own pre-existing ratchet reds);

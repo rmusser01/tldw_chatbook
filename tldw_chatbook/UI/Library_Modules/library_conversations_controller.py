@@ -238,6 +238,7 @@ from textual.widgets import Button, Input
 
 from ...Chat.chat_handoff_models import ChatHandoffPayload
 from ...Library.library_conversation_reader_state import (
+    CONVERSATION_OUTSIDE_RESULTS_SENTENCE,
     LIBRARY_CONVERSATION_PAGE_SIZE,
     confirm_conversation_deleted,
     conversation_filter_settle,
@@ -1737,39 +1738,45 @@ class LibraryConversationsController:
         ))
 
 
-    def _open_selected_conversation_handoff(self) -> None:
+    def _open_selected_conversation_handoff(
+        self, *, link: Callable[[], Callable[[], None] | None] | None = None
+    ) -> None:
+        """Stage the loaded conversation in Console, linking it only if it can go.
+
+        TASK-34000.35 L-09 AC#2 (pre-flight D8): every refusal that needs no
+        link runs first (freshness, the in-results fence, the payload, an
+        opener), so none of them leaves a membership behind. Only then is
+        ``link`` called; the item-eligibility check reads the depth state
+        after it, and a refusal from there on (eligibility, or the opener
+        returning ``False``) takes back exactly what this press inserted --
+        directly, not through the visible-receipt Undo. ``None`` from the
+        opener counts as staged (a caller that does not report).
+
+        Args:
+            link: Writes the workspace link this press needs and returns its
+                take-back, or ``None`` when the link failed (nothing is
+                staged, task-32107). ``None`` when no link is needed.
+        """
         if self._library_conversation_freshness != "fresh":
             return
-        if not self._library_conversation_reader_state.loaded_actions_eligible:
-            notify = getattr(self.app_instance, "notify", None)
+        notify = getattr(self.app_instance, "notify", None)
+        reader = self._library_conversation_reader_state
+        if not reader.loaded_actions_in_results:
             if callable(notify):
                 notify(
-                    "Wait for the selected conversation to finish loading.",
+                    CONVERSATION_OUTSIDE_RESULTS_SENTENCE
+                    if reader.outside_results and reader.loaded_id
+                    else "Wait for the selected conversation to finish loading.",
                     severity="warning",
                 )
             return
-        workspace_state = self._library_workspace_depth_state()
         payload = self._selected_conversation_handoff_payload()
-        notify = getattr(self.app_instance, "notify", None)
         if payload is None:
             if callable(notify):
                 notify(
                     "Select a conversation before using it in Console.",
                     severity="warning",
                 )
-            return
-        # Single-item action: gate on THIS conversation's own workspace
-        # eligibility, not the aggregate blocked-count — one foreign item
-        # elsewhere in the Library must not veto an eligible conversation
-        # (TASK-15423). Bulk staging keeps the aggregate gate.
-        item_eligible, item_reason = library_item_context_handoff(
-            workspace_state,
-            item_type=payload.item_type,
-            item_id=str(payload.source_id or ""),
-        )
-        if not item_eligible:
-            if callable(notify):
-                notify(item_reason, severity="warning")
             return
         open_chat_with_handoff = getattr(
             self.app_instance, "open_chat_with_handoff", None
@@ -1781,7 +1788,30 @@ class LibraryConversationsController:
                     severity="warning",
                 )
             return
-        open_chat_with_handoff(payload, action_label="Use in Console")
+        take_back = None
+        if link is not None:
+            take_back = link()
+            if take_back is None:
+                return
+        # After the link, which invalidated it. Single-item action: gate on
+        # THIS conversation's own workspace eligibility, not the aggregate
+        # blocked-count — one foreign item elsewhere in the Library must not
+        # veto an eligible conversation (TASK-15423). Bulk keeps the aggregate.
+        workspace_state = self._library_workspace_depth_state()
+        item_eligible, item_reason = library_item_context_handoff(
+            workspace_state,
+            item_type=payload.item_type,
+            item_id=str(payload.source_id or ""),
+        )
+        if not item_eligible:
+            if take_back is not None:
+                take_back()
+            if callable(notify):
+                notify(item_reason, severity="warning")
+            return
+        staged = open_chat_with_handoff(payload, action_label="Use in Console")
+        if staged is False and take_back is not None:
+            take_back()
 
     @on(Button.Pressed, "#library-conversation-open-console")
     def open_selected_conversation_in_console(self, event: Button.Pressed) -> None:
@@ -1803,14 +1833,25 @@ class LibraryConversationsController:
             resume(selected_id)
 
     @on(Button.Pressed, "#library-conversation-use-source")
-    def use_selected_conversation_as_source(self, event: Button.Pressed) -> None:
+    def use_selected_conversation_as_source(
+        self,
+        event: Button.Pressed,
+        *,
+        link: Callable[[], Callable[[], None] | None] | None = None,
+    ) -> None:
         """Stage the loaded transcript under the existing workspace source rules.
+
+        The link, when one is needed, is written only after every refusal
+        that does not need it, and taken back if the stage is then refused
+        (TASK-34000.35 L-09 AC#2; ``_open_selected_conversation_handoff``).
 
         Args:
             event: Source action press consumed before the handoff eligibility check.
+            link: The screen's link-and-take-back, or ``None`` when no link
+                is needed.
         """
         event.stop()
-        self._open_selected_conversation_handoff()
+        self._open_selected_conversation_handoff(link=link)
 
 # --- BEGIN generated conversations-state shims ---
 # Permanent, not a cleanup-PR deletion target: the conversations cleanup PR
