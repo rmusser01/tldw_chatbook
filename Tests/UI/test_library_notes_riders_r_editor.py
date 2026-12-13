@@ -31,6 +31,14 @@ from Tests.UI.test_library_notes_wave_editor_keys import (
     _open_notes_list,
 )
 
+# TASK-34000.35 S0: this file boots the real app, which reads the selected
+# profile's config. Under the per-test sandbox that read raises
+# RecoveryRequired("raw_source_selection_changed") before any test body runs,
+# and polish-4a edits this file (or a file it imports), so the light job runs
+# it whole. The shared bootstrap profile is the route mounted Library suites
+# take; the conftest restores that profile's config after every test.
+pytestmark = [pytest.mark.bootstrap_profile]
+
 
 # --- task-32177 AC#1: one back-cue wording rule everywhere ------------------
 
