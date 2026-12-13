@@ -209,8 +209,11 @@ mode keeps its own ladder (the 2026-10-31 amendment and its safe-set rule). The
 request preview, and the context meter after a full send (from that send's
 remembered inputs), re-plan with the same inputs, so they count the rung's tools and
 never add the progress reader to it. Before the app's first full send the meter's
-shared-registry estimate sizes the rung as the send does, but its other shapes, and
-the pre-send Request estimate, stay a qualified estimate (TASK-34100.5.3.1.1).
+shared-registry estimate sizes the rung as a send in the default workspace does,
+with the MCP hub's kill switch off. With the kill switch on it still sizes the rung
+with the config's ask_user, which that send does not compose, and in another
+workspace the rung's note differs. Its other shapes, and the pre-send Request
+estimate, stay a qualified estimate (TASK-34100.5.3.1.1).
 
 **When it fires.** Measured on 2026-12-11 on dev 647f3e6484 with
 `catalog_schema_tokens`, the planner's own measure (fenced: the Qwen2.5-0.5B GGUF id
