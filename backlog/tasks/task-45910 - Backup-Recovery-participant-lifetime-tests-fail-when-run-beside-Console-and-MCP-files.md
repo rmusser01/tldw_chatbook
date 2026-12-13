@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-11 08:14'
-updated_date: '2026-12-13 19:20'
+updated_date: '2026-12-13 20:25'
 labels:
   - follow-up
   - flaky-test
@@ -101,5 +101,18 @@ No other file of the 15 changed the count. The probe was a read-only `-p` plugin
   - Pinned order (serial): base copy 29 failed (19/7/3), review head 129 passed.
   - The three files alone at -n 4 under 36 spinners: 127 passed (load 40-51). The mixed 15-file set: 666 passed (load 37-70).
   - The other 14 files that use `shut_down_console_controllers` or `owned_workspace_registry`, at -n 4: 1226 passed, 2 failed. The 2 are `test_console_trace_surface_identity.py::test_legacy_artifact_history_remains_frozen_and_has_explicit_recovery[cancel|send_without_capture]` (`len(app.http_payloads)` 3, expected 2). They fail the same way serially with base 1d6794e3f4's `Tests/Chat/conftest.py`, so they are a dev red, not this change.
+  - `ruff check --select F` clean; `ruff_gate` rc 0; preflight passed.
+**Review round 2 (2026-12-13).**
+- **An early teardown failure no longer skips the closes.** In the durable-capture and two-turn `finally` blocks, `store.end_app_runtime()` and `gateway.aclose()` now run inside a `try` whose `finally` still shuts the controller down and then closes every store.
+  - Canary: `gateway.aclose()` made to raise in both tests, 5 nodes, serial, under `--storage-lease-guard`.
+  - Round-1 layout: 5 failed on the canary plus 5 guard errors, each leaving 3-4 leases.
+  - New layout: the same 5 fail on the canary only, with no guard error.
+- **A failed shutdown is reported once.** `shut_down_controllers` raises the collected shutdown errors before its "left running" check, and records each controller whose shutdown failed (`_failed_shutdowns`, a WeakSet) so a later call skips it.
+  - A shutdown that fails before `begin_shutdown` leaves `_disposed` False. Before this, `owned_store`'s call hid that error behind "left running", and the conftest's teardown then retried it.
+  - `Tests/Chat/test_shut_down_controllers.py` drives a fake controller whose `shutdown` raises early: one `BaseExceptionGroup` with the error, then a second call that neither retries nor raises.
+  - Negative controls: with round 1's helper the test fails on "1 Console controller(s) left running"; with the reorder but no skip, the second call raises the same error again.
+- **Verification.** No log had a refusal line.
+  - The controller, fleet and helper-test files at -n 4 under `--storage-lease-guard`: 381 passed, 0 errors (52.4 s, load 10-11).
+  - Pinned order: 129 passed.
   - `ruff check --select F` clean; `ruff_gate` rc 0; preflight passed.
 <!-- SECTION:NOTES:END -->
