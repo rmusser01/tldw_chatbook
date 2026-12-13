@@ -544,10 +544,14 @@ else:
  from tldw_chatbook.MCP.recovery_activation import _record_name
  record=activation._generation(witness['generation'])/_record_name('mcp.local',user/'local_mcp_store.json')
  record.write_text('{malformed binding')
-before={p.name:p.lstat() for p in fresh.iterdir()}
+# Every field a write changes. Not st_atime: relatime ext4 bumps it when
+# anything reads the planted link, which is not a write (TASK-46190).
+def entries():
+ return {p.name:(lambda s:(s.st_ino,s.st_mode,s.st_nlink,s.st_uid,s.st_size,s.st_mtime_ns,s.st_ctime_ns))(p.lstat()) for p in fresh.iterdir()}
+before=entries()
 review=preview_capture((bootstrap.effective_config_path(),),options={'allow_partial':True,'staging_parent':base})
 assert not review.complete and 'config_discovery_failure' in review.issues
-assert before=={p.name:p.lstat() for p in fresh.iterdir()}
+after=entries();assert before==after,(before,after)
 assert all((user/name).read_bytes()==value for name,value in history.items())
 assert not blocked_attempts()
 print('retired and reopened')
