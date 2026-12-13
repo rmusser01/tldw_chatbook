@@ -264,7 +264,7 @@ Do not reuse numbers.
 | --- | --- | --- |
 | [ADR-225](225-app-scoped-sqlite-retirement.md) — App-scoped SQLite retirement | Accepted | Retire settled app-owned native connections after their producers, preserving borrowers. |
 | [ADR-226](226-lazy-textual-strip-cache-allocation.md) — Lazy Textual Strip caches | Accepted | Defer each native FIFO allocation until first use. |
-| [ADR-376](360-beautifulsoup4-core-dependency.md) — BeautifulSoup dependency | Accepted | Declare the installed dependency directly. |
+| [ADR-360](360-beautifulsoup4-core-dependency.md) — BeautifulSoup dependency | Accepted | Declare the installed dependency directly. |
 | [ADR-361](361-owner-free-textual-background-color-cache.md) — Textual background colors | Accepted | Use color keys and detached per-owner results. |
 | [ADR-362](362-owner-local-textual-box-model-results.md) — Textual BoxModel results | Accepted | Reuse equal results on each native widget owner. |
 | [ADR-363](363-console-render-pass-backdrop-tints.md) — Console backdrop tint reuse | Accepted | Reuse color pairs within one live render pass. |
