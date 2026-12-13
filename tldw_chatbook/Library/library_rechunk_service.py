@@ -200,21 +200,22 @@ def _restamp_auto_chunking_config(
     decision whose store later changed (the winning template soft-deleted, a
     higher-scoring classifier block added) leaves a STALE ``template`` key
     on the Media row while the new rows carry NULL ``chunking_template`` --
-    and both #2 readers (``get_documents_using_template``'s LIKE,
-    ``get_template_statistics``' ``json_extract``) keep counting the item
-    under a template it no longer uses.
+    and both #2 readers (``get_documents_using_template`` and
+    ``get_template_statistics``, both reading ``$.template``) keep counting
+    the item under a template it no longer uses.
 
     The shape and the dump spelling mirror the ingest writer's
     ``_persist_chunking_template_columns`` exactly: ``mode`` stays
     ``"auto"``, ``auto_tier``/``auto_rationale`` refresh, the ``template``
     key appears ONLY on a template-tier win (both readers' contract), and
     the method/chunk_size/chunk_overlap continuity keys carry what actually
-    governed. DEFAULT json separators + ``ensure_ascii=False`` are
-    load-bearing for the LIKE reader (that writer's docstring); the UPDATE
-    bumps ``last_modified``/``version`` for the Media table's
-    sync-validation triggers, the same shape every other ``Media`` UPDATE
-    here uses. The stored-NAME path never passes through here: it re-runs
-    the same name, so its config stays truthful by construction.
+    governed. Both readers match the top-level ``template`` key through
+    ``json_extract`` (TASK-19645), so only valid JSON with that key at the
+    top level is load-bearing, not the dump's spelling; the UPDATE bumps
+    ``last_modified``/``version`` for the Media table's sync-validation
+    triggers, the same shape every other ``Media`` UPDATE here uses. The
+    stored-NAME path never passes through here: it re-runs the same name,
+    so its config stays truthful by construction.
     """
     config: Dict[str, Any] = {
         "mode": "auto",
