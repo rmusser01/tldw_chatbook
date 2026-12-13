@@ -4590,3 +4590,8 @@ Tests/UI/test_console_no_reply_new_chat_default.py
 Tests/UI/test_home_no_reply_readiness.py
 # TASK-34100.5 code review item 3 (2026-12-10): 'no reply' offers no model switch as its fix.
 Tests/UI/test_console_no_reply_recovery_action.py
+# TASK-42240 (2026-12-11): the pressed-draft file, red, and on no lane, since
+# 11d71e5db5 refused the custom-capture route it held; re-pinned to the stock route
+# (and the refusal pinned). Whole file, three tests; serial 166 s on a loaded
+# Windows host.
+Tests/UI/test_console_fallback_pressed_draft.py
