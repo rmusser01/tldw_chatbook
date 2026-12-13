@@ -164,24 +164,26 @@ def test_a_remembered_directory_still_wins(tmp_path):
     assert browse_start_directory(str(remembered)) == remembered.resolve()
 
 
-def test_the_retired_notes_sync_directory_is_never_a_start_folder(
-    tmp_path, monkeypatch
-):
-    """A legacy key naming a real folder does not move a picker off home."""
+@pytest.mark.bootstrap_profile
+def test_the_retired_notes_sync_directory_is_never_a_start_folder(tmp_path):
+    """A legacy key naming a real folder does not move a picker off home.
+
+    Review r1 (F6): the key is planted in the real profile config, so a
+    legacy read brought back under any spelling (a module or function-local
+    ``get_cli_setting``, a ``load_settings()`` lookup) would see it. The
+    bootstrap profile's ``config.toml`` is restored after the test.
+    """
+    from tldw_chatbook import config
     from tldw_chatbook.Library.library_browse_location import browse_start_directory
 
     legacy = tmp_path / "legacy-notes"
     legacy.mkdir()
-    seen: list[tuple] = []
-
-    def legacy_config(section, key=None, default=None):
-        seen.append((section, key))
-        return str(legacy) if (section, key) == ("notes", "sync_directory") else default
-
-    # raising=False: the module no longer imports a config reader at all.
-    monkeypatch.setattr(module, "get_cli_setting", legacy_config, raising=False)
+    assert config.save_settings_to_cli_config(
+        {"notes": {"sync_directory": str(legacy)}}
+    )
+    # The plant is real: every config reader now names the legacy folder.
+    assert config.get_cli_setting("notes", "sync_directory", None) == str(legacy)
     assert browse_start_directory(None) == Path.home()
-    assert seen == []
 
 
 def test_home_is_still_the_last_resort():
@@ -196,10 +198,16 @@ def test_an_unusable_remembered_folder_falls_back_to_home():
     assert browse_start_directory("~/definitely/not/here/32251") == Path.home()
 
 
-def test_a_sync_root_chosen_through_keep_a_folder_synced_is_where_it_reopens(
+def test_the_keep_a_folder_synced_memory_key_reopens_at_the_folder_it_returned(
     tmp_path, monkeypatch
 ):
-    """A user who has a sync root finds that door open on it next time."""
+    """The sync door's own memory key round-trips to its start folder.
+
+    It is how a user who chose a sync root there finds that door open on it
+    next time; the controller door itself is pinned by
+    ``test_notes_sync_picker_opens_at_the_remembered_directory``
+    (Tests/UI/test_library_notes_wave_import_ux.py).
+    """
     from tldw_chatbook.Library.library_browse_location import browse_start_directory
 
     root = tmp_path / "vault"

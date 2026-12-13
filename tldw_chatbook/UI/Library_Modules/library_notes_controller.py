@@ -6747,8 +6747,8 @@ class LibraryNotesController:
         last-used directory. The stored value is persisted user state, so it
         is validated in ``library_browse_location`` before it is used.
         """
-        # Nothing usable remembered: home (`browse_start_directory`; the
-        # legacy `[notes] sync_directory` is the migrator's, TASK-34000.30.20).
+        # Nothing usable remembered: home. The picker no longer falls back to
+        # the legacy `[notes] sync_directory` (TASK-34000.30.20).
         return str(
             browse_start_directory(
                 get_cli_setting("library.notes_sync", "last_directory", None)
