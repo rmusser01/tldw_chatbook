@@ -706,3 +706,54 @@ def test_personal_chat_never_stages_or_blocks_on_workspace_history(db):
         assert not cursor.execute(
             "SELECT 1 FROM chat_sync_intents WHERE object_id IN ('thread','question','answer')"
         ).fetchone()
+
+
+@pytest.mark.parametrize("explicit", [False, True])
+def test_conversation_uses_shared_time_for_peer_title_edits(db, explicit):
+    replica = owner(db)
+    stamp = "2026-12-12T16:15:20.123456+00:00"
+    accepted_at = "2026-12-12T16:15:21.123456+00:00"
+    payload = {"title": "From home", "root_id": "c"}
+    if explicit:
+        payload["created_at"] = stamp
+    first = incoming("chat.conversation", "c", "upsert", payload, 14)
+    first.server_timestamp = accepted_at
+    replica.apply(first)
+    shared = stamp if explicit else accepted_at
+    update = incoming(
+        "chat.conversation",
+        "c",
+        "upsert",
+        {**payload, "title": "Peer title", "created_at": shared},
+        15,
+        first,
+    )
+    assert replica.apply(update)
+    assert db.get_conversation_by_id("c")["title"] == "Peer title"
+    changed = incoming(
+        "chat.conversation",
+        "c",
+        "upsert",
+        {**update.payload, "created_at": "2026-12-13T00:00:00Z"},
+        16,
+        update,
+    )
+    with pytest.raises(ChatSyncHold, match="chat_creation_time_changed"):
+        replica.apply(changed)
+
+
+def test_invalid_fallback_time_leaves_no_conversation_or_receipt(db):
+    replica = owner(db)
+    first = incoming(
+        "chat.conversation", "c", "upsert", {"title": "From home", "root_id": "c"}, 14
+    )
+    first.server_timestamp = "invalid"
+    with pytest.raises(ChatSyncHold, match="chat_invalid_timestamp"):
+        replica.apply(first)
+    assert db.get_conversation_by_id("c") is None
+    first.server_timestamp = None
+    first.received_at_server = "2026-12-12T16:15:20Z"
+    assert replica.apply(first)
+    assert db.get_conversation_by_id("c")["created_at"] == datetime(
+        2026, 12, 12, 16, 15, 20, tzinfo=UTC
+    )

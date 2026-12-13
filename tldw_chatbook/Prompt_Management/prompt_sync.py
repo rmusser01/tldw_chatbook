@@ -14,6 +14,7 @@ from tldw_chatbook.DB.prompt_replica_rows import (
     install_record,
     materialization_issue,
     native_row,
+    portable_source,
 )
 from tldw_chatbook.Sync_Interop.prompt_contract import fingerprint, validate_record
 from tldw_chatbook.Sync_Interop.reading_contract import (
@@ -172,6 +173,46 @@ class PromptSync:
                     (after, limit),
                 )
             ]
+
+    def unchanged_page(
+        self, items: list[tuple[str, str | None, dict | None]]
+    ) -> set[str]:
+        """Identify accepted snapshots. A missing head denotes the local inventory."""
+        unchanged = set()
+        with self._transaction() as conn:
+            for uid, head, record in items:
+                try:
+                    portable_id(uid)
+                except ValueError:
+                    continue  # outgoing() reports unsupported local identities.
+                row = conn.execute(
+                    "SELECT p.*, s.record_json AS accepted_json, r.head AS accepted_head, "
+                    "r.payload_hash AS accepted_hash FROM Prompts p "
+                    "JOIN prompt_sync_state a ON a.prompt_uuid=p.uuid AND a.native_id=p.id "
+                    "JOIN prompt_sync_sources s ON s.prompt_uuid=p.uuid AND s.native_id=p.id "
+                    "AND s.native_version=p.version AND s.source_id=a.accepted_source_id "
+                    "JOIN prompt_sync_receipts r ON r.prompt_uuid=p.uuid AND r.head=a.head "
+                    "WHERE p.uuid=? AND a.pending_id IS NULL AND s.record_json IS NOT NULL "
+                    "AND NOT EXISTS (SELECT 1 FROM prompt_sync_reviews WHERE prompt_uuid=p.uuid)",
+                    (uid,),
+                ).fetchone()
+                if row is None or (
+                    head is not None
+                    and (
+                        head != row["accepted_head"]
+                        or record is None
+                        or fingerprint(record) != row["accepted_hash"]
+                    )
+                ):
+                    continue
+                current = portable_source(conn, row)
+                if (
+                    current is not None
+                    and encode(current) == row["accepted_json"]
+                    and fingerprint(current) == row["accepted_hash"]
+                ):
+                    unchanged.add(uid)
+        return unchanged
 
     def acknowledged_head(self, uid: str) -> str | None:
         with self._transaction() as conn:

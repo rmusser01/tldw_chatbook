@@ -481,7 +481,9 @@ def _validate_page(page, source, start: int, limit: int) -> int:
 
 
 def _local(source, method, *args):
-    with operation_owned_connection(source.db):
+    from .sync_state_repository import automatic_profile_worker
+
+    with automatic_profile_worker(), operation_owned_connection(source.db):
         source.check()
         return method(*args)
 

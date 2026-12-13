@@ -109,6 +109,7 @@ async def exchange(
     result = ReadingResult()
     held_ids = set()
     untransferred = {}
+    unchanged_page = getattr(owner, "unchanged_page", None)
     after = ""
     while True:
         check()
@@ -121,7 +122,14 @@ async def exchange(
             or local_ids[0] <= after
         ):
             raise ValueError("Invalid local Reading List page")
+        unchanged = (
+            unchanged_page([(uid, None, None) for uid in local_ids])
+            if unchanged_page
+            else set()
+        )
         for local_id in local_ids:
+            if local_id in unchanged:
+                continue
             check()
             try:
                 request = owner.outgoing(local_id)
@@ -217,8 +225,11 @@ async def exchange(
         ):
             raise ValueError("Home repeated a Reading List page")
         result.home_local_only += held
+        unchanged = unchanged_page(items) if unchanged_page and items else set()
         for obj, head, record in items:
             scanned.add(obj)
+            if obj in unchanged:
+                continue
             if (
                 obj in untransferred
                 and record is not None

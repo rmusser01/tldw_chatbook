@@ -34,7 +34,10 @@ _ERRORS = (
 _MESSAGES = {
     "server_upgrade_required": "This home can exchange Media metadata only. File sync requires managed originals and enabled blob storage.",
     "scope_ineligible": "Select the enrolled personal home in the Default workspace.",
-    "storage_changed": "The selected Media database or enrollment was replaced.",
+    "storage_changed": "The selected Media library or enrollment changed. Choose Preview manual sync to check your selection.",
+    "server_unavailable": "The home could not confirm Media sync. Check the connection, then choose Preview manual sync before retrying.",
+    "permission_denied": "Check your account and Media access on the home before retrying.",
+    "quota_exceeded": "The home reached a storage or request limit. Check its limits before retrying.",
     "source_unavailable": "The Media library or its enrolled account is unavailable.",
     "device_revoked": "This device needs to enroll again.",
     "enrollment_required": "Enroll this device and enable Media file sync in Settings.",
@@ -173,7 +176,7 @@ async def exchange(service, db, scope: dict, target: tuple, *, enabling: bool) -
                         )
                     ):
                         raise _Blocked("source_unavailable")
-                    return {"enabled": True}
+                    return {"enabled": True, "target": source.target_for(selected)}
                 owner_scope = media_owner_scope(source.server, source.principal, selected["dataset_id"])
                 progress = await sync_media_originals(
                     client,

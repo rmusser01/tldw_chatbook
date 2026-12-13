@@ -27,6 +27,7 @@ from tldw_chatbook.Sync_Interop.chat_wire import (
     validate_origin,
 )
 from tldw_chatbook.Sync_Interop.hashing import canonical_payload_hash
+from tldw_chatbook.Sync_Interop.native_review import Decision, NativeReview
 from tldw_chatbook.tldw_api import SyncV2Envelope, SyncV2PushRequest, SyncV2PushResponse
 
 if TYPE_CHECKING:
@@ -733,10 +734,22 @@ class ChatReplicaOwner:
             self.db.add_conversation(
                 {**payload, "state": state, "client_id": self.db.client_id, "id": key}
             )
-            if payload.get("created_at") is not None:
+            # Some server-origin creates omit created_at. A local insert time
+            # would make the next title edit look like a change of identity
+            # to every other replica that received the same conversation.
+            created = (
+                payload.get("created_at")
+                or env.server_timestamp
+                or env.received_at_server
+            )
+            if created is not None:
+                try:
+                    datetime.fromisoformat(created)
+                except ValueError as exc:
+                    raise ChatSyncHold("chat_invalid_timestamp") from exc
                 cursor.execute(
                     "UPDATE conversations SET created_at=? WHERE id=?",
-                    (payload["created_at"], key),
+                    (created, key),
                 )
         else:
             if (
@@ -759,6 +772,87 @@ class ChatReplicaOwner:
                     key,
                 ),
             )
+
+    def review_edit(
+        self, event: SyncV2Envelope, decision: Decision | None = None
+    ) -> NativeReview:
+        """Recheck a held conversation and resolve only a known, unfrozen local change."""
+        validate_envelope(event, self.dataset_id, self.server_owner)
+        if event.domain != CONVERSATION or event.device_id == self.device_id:
+            raise ValueError("Only competing conversation changes can be reviewed")
+        key = event.object_id
+        with self._transaction() as cursor:
+            held = cursor.execute(
+                """SELECT fingerprint FROM chat_sync_review_holds WHERE domain=? AND object_id=?
+                   AND server_cursor=? AND reason='chat_local_change'""",
+                (CONVERSATION, key, event.server_cursor),
+            ).fetchone()
+            head = _head(cursor, CONVERSATION, key)
+            row = native_row(cursor, CONVERSATION, key)
+            intents = cursor.execute(
+                "SELECT * FROM chat_sync_intents WHERE domain=? AND object_id=?",
+                (CONVERSATION, key),
+            ).fetchmany(2)
+            if (
+                not held
+                or held[0] != receipt_fingerprint(event)
+                or not head
+                or not row
+                or head["deleted"]
+                or len(intents) != 1
+                or intents[0]["request_json"] is not None
+                or intents[0]["hold_code"]
+                or intents[0]["local_version"] != row["version"]
+                or bool(row["deleted"]) != (intents[0]["operation"] == "tombstone")
+            ):
+                raise ValueError("The conversation requires another review")
+            require_predecessor(event, head)
+            local = snapshot(cursor, CONVERSATION, row)
+            if not row["deleted"] and json.loads(intents[0]["payload_json"]) != local:
+                raise ValueError("The conversation changed after capture")
+            if (
+                event.payload.get("created_at")
+                and datetime.fromisoformat(event.payload["created_at"])
+                != row["created_at"]
+            ):
+                raise ValueError("Conversation identity changed")
+            review = NativeReview(
+                {**local, "deleted": bool(row["deleted"])},
+                {**event.payload, "deleted": event.deleted},
+                (
+                    self.scope,
+                    self.identity,
+                    intents[0]["intent_id"],
+                    row["version"],
+                    held[0],
+                ),
+                ("home",) if event.deleted else ("home", "local"),
+            )
+            if decision is None:
+                return review
+            choice = review.confirm(decision)
+            if choice == "home":
+                cursor.execute(
+                    "DELETE FROM chat_sync_intents WHERE intent_id=?",
+                    (intents[0]["intent_id"],),
+                )
+                cursor.execute("UPDATE chat_sync_binding SET projecting=1")
+                self._project(cursor, event, row, ())
+                cursor.execute("UPDATE chat_sync_binding SET projecting=0")
+                row = native_row(cursor, CONVERSATION, key)
+                self._accept(
+                    cursor,
+                    event,
+                    row["version"],
+                    self._native_hash(cursor, CONVERSATION, row),
+                )
+            else:
+                self._accept(cursor, event, head["local_version"], event.payload_hash)
+            cursor.execute(
+                "DELETE FROM chat_sync_review_holds WHERE server_cursor=?",
+                (event.server_cursor,),
+            )
+            return review
 
     def apply(
         self, envelope: SyncV2Envelope, attachment_bytes: tuple[bytes, ...] = ()

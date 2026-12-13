@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from contextlib import contextmanager, ExitStack
 import json
 
 from rich.markup import escape
@@ -22,26 +23,63 @@ WORKSPACE_SYNC_ACTIONS = (
 )
 
 
+@contextmanager
 def _worker_connections(screen, *, content=False, prompts=False):
-    from ...Sync_Interop.reading_control import reading_worker_connections
+    from ..Screens.settings_screen import _workspace_worker_connection
+    from ...DB.Library_Collections_DB import LibraryCollectionsDB
 
-    return reading_worker_connections(
-        screen.app_instance, content=content, prompts=prompts
+    repo = getattr(screen.app_instance, "collections_capture_repository", None)
+    db = getattr(repo, "db", None)
+    owns_connection = (
+        isinstance(db, LibraryCollectionsDB)
+        and not db.is_memory_db
+        and getattr(db._thread_local, "conn", None) is None
     )
+    with ExitStack() as stack:
+        stack.enter_context(_workspace_worker_connection(screen))
+        if owns_connection:
+            stack.callback(db.close)
+        if prompts:
+            from ...DB.Prompts_DB import PromptsDatabase
+
+            prompt_db = getattr(screen.app_instance, "prompts_db", None)
+            if (isinstance(prompt_db, PromptsDatabase) and not prompt_db.is_memory_db
+                    and getattr(prompt_db._local, "conn", None) is None):
+                stack.callback(prompt_db.close_connection)
+        if content:
+            from ...DB.ChaChaNotes_DB import CharactersRAGDB
+            from ...DB.Client_Media_DB_v2 import MediaDatabase
+
+            for name, cls in (
+                ("chachanotes_db", CharactersRAGDB),
+                ("media_db", MediaDatabase),
+            ):
+                target = getattr(screen.app_instance, name, None)
+                if (
+                    isinstance(target, cls)
+                    and not target.is_memory_db
+                    and getattr(target._local, "conn", None) is None
+                ):
+                    stack.callback(target.close_connection)
+        yield
 
 
 def _capture(screen, purpose="bookmarks"):
-    prompts = purpose in ("prompts", "prompts-review")
+    prompts = purpose in ("prompts", "prompts-review", "automatic-prompts")
     sources = purpose.removesuffix("-review") == "research-workspace-sources"
     details = purpose.removesuffix("-review") == "research-workspace-chat-details"
     chat = details or purpose.removesuffix("-review") == "research-workspace-chat"
     quick_notes = purpose.removesuffix("-review") == "research-quick-notes"
     with _worker_connections(screen, prompts=prompts, content=sources or quick_notes or chat):
         control = screen.app_instance.reading_bookmark_sync
-        if purpose == "automatic":
-            from ...Sync_Interop.automatic_reading import capture
-
-            return capture(control)
+        if purpose == "automatic-prompts":
+            return control.capture_automatic_prompts()
+        if purpose == "automatic-personal-collections":
+            return control.capture_automatic_collections()
+        if purpose == "automatic-reading":
+            return control.capture_automatic_reading()
+        if purpose == "automatic-research":
+            return control.capture_automatic_research()
         if purpose.removesuffix("-review") == "research-studio-files":
             return control.capture_research_studio_files(review=purpose.endswith("-review"))
         if purpose.removesuffix("-review") == "research-studio":
@@ -70,9 +108,12 @@ def _capture(screen, purpose="bookmarks"):
 
 
 def _run(screen, action, decision=None):
-    from ...Sync_Interop.automatic_reading import ReadingSchedule, configure
-    from ...Sync_Interop.prompt_contract import FEATURE as prompts_feature
+    from ...Sync_Interop.automatic_reading import LibrarySchedule
+    from ...Sync_Interop.automatic_research import ResearchSchedule
     from ...Sync_Interop.reading_control import ReadingContentAction
+
+    from ...Sync_Interop.prompt_contract import FEATURE as prompts_feature
+
     from ...Sync_Interop.research_chat_contract import DETAILS_FEATURE, FEATURE as chat_feature
     from ...Sync_Interop.research_quick_note_contract import FEATURE as quick_notes_feature
     from ...Sync_Interop.research_source_contract import FEATURE as sources_feature
@@ -84,8 +125,14 @@ def _run(screen, action, decision=None):
         prompts=feature == prompts_feature,
     ):
         control = screen.app_instance.reading_bookmark_sync
-        if isinstance(action, ReadingSchedule):
-            return configure(control, action)
+        if isinstance(action, LibrarySchedule):
+            if action.product == "prompts":
+                return control.configure_automatic_prompts(action)
+            if action.product == "personal_collections":
+                return control.configure_automatic_collections(action)
+            return control.configure_automatic_reading(action)
+        if isinstance(action, ResearchSchedule):
+            return control.configure_automatic_research(action)
         return asyncio.run(
             control.perform(action)
             if decision is None
@@ -93,65 +140,111 @@ def _run(screen, action, decision=None):
         )
 
 
-def _automatic_dialog(screen, action):
-    from ...Sync_Interop.reading_control import ReadingContentAction
-
-    home = escape(action.server)
-    start = action.grant is None
-    if start:
-        title = "Start automatic Reading List sync"
-        scope = (
-            "bookmarks, highlights, annotations, linked Note and Media references, "
-            "saved searches and explicitly kept files"
-            if action.content
-            else "bookmarks only, including URLs, summaries, tags and bookmark notes"
+def _reading_confirmation(screen, action):
+    subject = action.label
+    if action.grant is not None:
+        status = (
+            "On."
+            if action.active
+            else "Paused. Check the connection and libraries. If you changed the selection, stop and start again."
         )
-        message = (
-            f"Send and receive {scope} with {home} after startup and every minute? "
-            "The server can read this content. Runs while Chatbook is open in Server mode "
-            "in the Default workspace. Stop at any time in Settings."
-        )
-        if action.content:
-            message += (
-                " Note bodies and Media originals require their own sync selections."
-            )
-    else:
-        title = "Stop automatic Reading List sync"
-        approved = action.approved_action()
-        if approved is None:
-            status = "Paused because this selection changed."
-        elif isinstance(approved, ReadingContentAction):
-            status = "On for bookmarks and Reading List content."
+        control = screen.app_instance.reading_bookmark_sync
+        if action.product == "prompts":
+            last = control.last_automatic_prompts
+        elif action.product == "personal_collections":
+            last = control.last_automatic_collections
         else:
-            status = "On for bookmarks only."
-            if action.content:
-                status += " Stop and start again to include Reading List content."
-        last = screen.app_instance.reading_bookmark_sync.automatic_reading_last
-        if last and last[0] == action.grant and approved is not None:
-            status += " " + escape(last[1])
+            last = control.last_automatic_reading
         message = (
-            f"{status}\n\nStop automatic Reading List sync with {home} on this device? "
-            "Manual sync stays available."
+            f"{status} Stop automatic {subject} sync with {action.server} on this device? "
+            "An active exchange may finish."
+        )
+        if action.active and last and last[0] == action.target:
+            message += f"\n\nLast check\n{last[1]}"
+        return "Stop", message
+
+    if action.product == "prompts":
+        return "Start", (
+            f"Sync saved prompts and recipes both ways with {action.server} after startup "
+            "and every minute in Server mode from Default? This shares names, authors, "
+            "details, system and user text, definitions, keywords and Trash state. "
+            "Drafts and values entered for a run stay private. Sync never runs a recipe."
         )
 
-    async def confirm():
-        screen._run_reading_bookmarks(action)
-
-    screen.app.push_screen(
-        ConfirmationDialog(
-            title=title,
-            message=message,
-            confirm_label="Start" if start else "Stop",
-            cancel_label="Cancel",
-            confirm_callback=confirm,
+    if action.product == "personal_collections":
+        return "Start", (
+            f"Sync personal collections both ways with {action.server} after startup "
+            "and every minute in Server mode from Default? This shares names, "
+            "descriptions, archive state, member labels, order and references. "
+            "Removing a member keeps the item in its library. Linked items sync "
+            "separately. The original legacy library stays private."
         )
+
+    scope = (
+        "Includes highlights, annotations, saved searches, links to Notes and Media, "
+        "and explicitly kept offline files. Notes and Media sync separately."
+        if action.content
+        else "Sync bookmarks only. Adding Reading List content pauses automatic sync."
+    )
+    return "Start", (
+        f"Sync Reading List bookmarks both ways with {action.server} after startup "
+        "and every minute in Server mode from Default? This shares URLs, titles, "
+        f"summaries, bookmark notes, tags, favorites, reading status and dates.\n\n{scope}"
     )
 
 
-async def open_reading_dialog(screen, purpose="bookmarks"):
+def _research_confirmation(screen, action):
+    from ...Sync_Interop.automatic_research import (
+        CHAT,
+        DETAILS_FEATURE,
+        FILES,
+        QUICK_NOTES,
+        SOURCES,
+        STUDIO,
+    )
+
+    if action.grant is not None:
+        status = (
+            "On"
+            if action.active
+            else "Paused. Check the connection and selected libraries"
+        )
+        last = screen.app_instance.reading_bookmark_sync.last_automatic_research
+        message = (
+            f"{status}. Stop automatic Research sync with {action.server} on this device? "
+            "An active exchange may finish."
+        )
+        if action.active and last and last[0] == action.target:
+            message += f"\n\nLast check\n{last[1]}"
+        return "Stop", message
+
+    choices = ["names, descriptions and archive state"]
+    if SOURCES in action.features:
+        choices.append("source links, order and selection")
+    if CHAT in action.features:
+        choices.append("workspace conversations and messages")
+    if DETAILS_FEATURE in action.features:
+        choices.append("attachments, tool arguments and results, and citations")
+    if QUICK_NOTES in action.features:
+        choices.append("Quick Note links, tags and references")
+    if STUDIO in action.features:
+        choices.append("Studio outputs and earlier versions")
+    if FILES in action.features:
+        choices.append("Studio files, including replaced originals")
+    return "Start", (
+        f"Sync edits and removals both ways with {action.server} after startup "
+        "and every minute in Server mode from Default? "
+        "This includes shared workspaces you own. Collaborators can see changes.\n\n"
+        + "\n".join(f"• {choice}" for choice in choices)
+        + "\n\nDatabase Notes and Media keep their own schedules."
+    )
+
+
+async def open_reading_dialog(screen, purpose="bookmarks", *, retry_only=False):
     """Take the account and library snapshot before showing the confirmation."""
+    automatic_research = purpose == "automatic-research"
     personal = purpose in ("personal-collections", "personal-collections-review")
-    prompts = purpose in ("prompts", "prompts-review")
+    prompts = purpose in ("prompts", "prompts-review", "automatic-prompts")
     workspaces = purpose in ("owned-workspaces", "owned-workspaces-review")
     sources = purpose.removesuffix("-review") == "research-workspace-sources"
     details = purpose.removesuffix("-review") == "research-workspace-chat-details"
@@ -171,9 +264,8 @@ async def open_reading_dialog(screen, purpose="bookmarks"):
     }.get(purpose.removesuffix("-review"), "Reading List")
     try:
         if (
-            not (prompts or workspaces or sources or quick_notes or chat or studio)
-            and getattr(screen.app_instance, "collections_capture_repository", None)
-            is None
+            not (automatic_research or prompts or workspaces or sources or quick_notes or chat or studio)
+            and getattr(screen.app_instance, "collections_capture_repository", None) is None
         ):
             screen.app_instance.ensure_collections_capture_services()
         action = await asyncio.to_thread(_capture, screen, purpose)
@@ -193,11 +285,38 @@ async def open_reading_dialog(screen, purpose="bookmarks"):
         return
     if not screen.is_mounted:
         return
-    if purpose == "automatic":
-        _automatic_dialog(screen, action)
+
+    async def confirm():
+        screen._run_reading_bookmarks(action)
+
+    if automatic_research or purpose in (
+        "automatic-reading",
+        "automatic-personal-collections",
+        "automatic-prompts",
+    ):
+        if automatic_research:
+            subject = "Research"
+            verb, message = _research_confirmation(screen, action)
+        else:
+            subject = action.label
+            verb, message = _reading_confirmation(screen, action)
+        screen.app.push_screen(
+            ConfirmationDialog(
+                title=f"{verb} automatic {subject} sync",
+                message=message,
+                confirm_label=verb,
+                cancel_label="Cancel",
+                confirm_callback=confirm,
+            )
+        )
         return
     content = purpose == "content"
     enable = not action.selected
+    if retry_only and enable:
+        screen.app.notify(
+            "Enable this library in Sync before retrying.", severity="warning"
+        )
+        return
     what = {
         "research-studio": "Research Studio artifacts",
         "research-studio-files": "Research Studio files",
@@ -269,14 +388,14 @@ async def open_reading_dialog(screen, purpose="bookmarks"):
     elif prompts:
         message = (
             f"Share saved prompts and recipes with {home}, including their system and user text, "
-            "definitions, keywords and trash state? Transfer starts when you next choose Sync prompts and recipes."
+            "definitions, keywords and trash state? Choose Sync prompts and recipes for one exchange or start automatic prompt sync."
             if enable
             else f"Exchange saved prompts and recipes with {home} now? You can compare independent edits in Review prompt changes."
         )
     elif personal:
         message = (
             f"Share collection names, descriptions and ordered member references with {home}? "
-            "Transfer starts when you next choose Sync personal collections."
+            "To transfer them, choose Sync personal collections or start automatic personal collection sync."
             if enable
             else f"Exchange editable personal collections with {home} now? "
             "You can review any collections edited independently in both libraries."
@@ -286,7 +405,8 @@ async def open_reading_dialog(screen, purpose="bookmarks"):
             message = (
                 f"Share highlights and their annotations, linked Notes and Media references, saved searches, "
                 f"and explicitly kept offline files with your personal library on {home}? "
-                "Choose Sync Reading List content for one exchange, or start automatic sync to include this content."
+                "If automatic bookmark sync is on, it will pause. Stop and start it again to "
+                "include content. You can also choose Sync Reading List content for one exchange."
             )
         else:
             message = (
@@ -297,13 +417,13 @@ async def open_reading_dialog(screen, purpose="bookmarks"):
         message = (
             f"Link this local Reading List to your personal library on {home}? "
             "Sync shares URLs, titles, summaries, bookmark notes, status, favorites, tags and dates. "
-            "Choose Sync Reading List bookmarks for one exchange, or start automatic sync."
+            "To transfer them, choose Sync Reading List bookmarks or start automatic Reading List sync."
             if enable
             else f"Exchange bookmarks with {home} now? Both libraries can receive new bookmarks and edits."
         )
 
-    async def confirm():
-        screen._run_reading_bookmarks(action)
+    if enable and (sources or chat or quick_notes or studio):
+        message += " Adding a category stops automatic Research sync. Start it again to include this choice."
 
     screen.app.push_screen(
         ConfirmationDialog(

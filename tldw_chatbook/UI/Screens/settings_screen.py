@@ -19141,6 +19141,12 @@ class SettingsScreen(BaseAppScreen):
                     elif row.key == "sync":
                         with Horizontal(classes="settings-action-row"):
                             yield Button(
+                                "Review and recover sync…",
+                                id="settings-sync-recovery",
+                                tooltip="Compare conflicting changes or retry an enrolled library.",
+                            )
+                        with Horizontal(classes="settings-action-row"):
+                            yield Button(
                                 "Preview manual sync",
                                 id="settings-manual-sync-preview",
                                 tooltip="Show local coverage and pending changes.",
@@ -19159,16 +19165,32 @@ class SettingsScreen(BaseAppScreen):
                             yield Button("Review Reading List changes…", id="settings-reading-review")
                             yield Button(
                                 "Automatic Reading List sync…",
-                                id="settings-reading-automatic",
+                                id="settings-automatic-reading",
                             )
                         with Horizontal(classes="settings-action-row"):
                             yield Button("Personal collections…", id="settings-personal-collections")
                             yield Button("Review personal collection changes…", id="settings-personal-collections-review")
                         with Horizontal(classes="settings-action-row"):
+                            yield Button(
+                                "Automatic personal collection sync…",
+                                id="settings-automatic-personal-collections",
+                            )
+                        with Horizontal(classes="settings-action-row"):
                             yield Button("Prompts and recipes…", id="settings-prompts")
                             yield Button("Review prompt changes…", id="settings-prompts-review")
+                        with Horizontal(classes="settings-action-row"):
+                            yield Button(
+                                "Automatic prompt sync…",
+                                id="settings-automatic-prompts",
+                            )
                         from ..Settings_Modules.reading_sync import WORKSPACE_SYNC_ACTIONS
 
+                        with Horizontal(classes="settings-action-row"):
+                            yield Button(
+                                "Automatic Research sync…",
+                                id="settings-automatic-research",
+                                classes="workspace-sync-action",
+                            )
                         for subject, key, review in WORKSPACE_SYNC_ACTIONS:
                             with Horizontal(classes="settings-action-row"):
                                 yield Button(f"{subject}…", id=f"settings-{key}", classes="workspace-sync-action")
@@ -26887,6 +26909,17 @@ class SettingsScreen(BaseAppScreen):
             self, server_id, approved=result.get("approve_server_trusted_sync") is True
         )
 
+    @on(Button.Pressed, "#settings-sync-recovery")
+    def handle_sync_recovery(self, event: Button.Pressed) -> None:
+        event.stop()
+        self._open_sync_recovery()
+
+    @work(exclusive=True, group="settings-sync-recovery")
+    async def _open_sync_recovery(self) -> None:
+        from ..Settings_Modules.sync_recovery import open_sync_recovery_dialog
+
+        await open_sync_recovery_dialog(self)
+
     @on(Button.Pressed, "#settings-manual-sync-preview")
     def handle_manual_sync_preview(self, event: Button.Pressed) -> None:
         event.stop()
@@ -26897,12 +26930,14 @@ class SettingsScreen(BaseAppScreen):
         )
         self._refresh_manual_sync_rows()
 
+    @on(Button.Pressed, "#settings-automatic-reading")
     @on(Button.Pressed, "#settings-reading-bookmarks")
     @on(Button.Pressed, "#settings-reading-content")
     @on(Button.Pressed, "#settings-reading-review")
-    @on(Button.Pressed, "#settings-reading-automatic")
+    @on(Button.Pressed, "#settings-automatic-personal-collections")
     @on(Button.Pressed, "#settings-personal-collections")
     @on(Button.Pressed, "#settings-personal-collections-review")
+    @on(Button.Pressed, "#settings-automatic-prompts")
     @on(Button.Pressed, "#settings-prompts")
     @on(Button.Pressed, "#settings-prompts-review")
     @on(Button.Pressed, ".workspace-sync-action")

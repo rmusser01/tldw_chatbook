@@ -247,3 +247,76 @@ async def test_automatic_files_in_both_directions(reading_home, tmp_path, monkey
         unsent, _ = local_message(device, local_parts[:1])
         await startup(device)
         assert home.get(f"/api/v1/chats/{unsent}").status_code == 404
+
+
+@pytest.mark.parametrize("reading_home", ["personal_files"], indirect=True)
+async def test_interrupted_media_enrollment_requires_explicit_retry(
+    reading_home, tmp_path, monkeypatch
+):
+    """Exercise a request that never arrives and a committed reply lost in transit."""
+    import httpx
+
+    home, url, key = reading_home
+    selector = "#settings-manual-sync-media"
+    label = "Enable Media file sync"
+    body = b"retained until approved\x00\xff"
+    server_original(home, "Awaiting approval", body)
+    send = httpx.AsyncHTTPTransport.handle_async_request
+    async with pair.chatbook(tmp_path / "desktop", url, key, monkeypatch) as (
+        device,
+        _,
+        _,
+    ):
+        await device.enroll()
+        library = LocalMediaReadingService(device.app.media_db)
+        control = device.app.manual_sync_control_service
+
+        def consent():
+            return device.app.sync_state_repository.get_sync_v2_profile_state(
+                **device.scope
+            )["dry_run_metadata"]
+
+        for delivered in (False, True):
+            attempts = []
+
+            async def interrupt(
+                transport, request, delivered=delivered, attempts=attempts
+            ):
+                if request.url.path != "/api/v1/sync/media/originals/enable":
+                    return await send(transport, request)
+                attempts.append(request.method)
+                if delivered:
+                    response = await send(transport, request)
+                    await response.aread()
+                    assert (
+                        response.status_code == 200
+                        and response.json()["selected"] is True
+                    )
+                    raise httpx.ReadError("lost enrollment reply", request=request)
+                raise httpx.ConnectError("enrollment offline", request=request)
+
+            with monkeypatch.context() as patch:
+                patch.setattr(
+                    httpx.AsyncHTTPTransport, "handle_async_request", interrupt
+                )
+                rows = await settings(device, selector, label, allow_hold=True)
+            assert attempts and set(attempts) == {"POST"}
+            assert rows["Manual sync status"] == "blocked"
+            assert "Automatic Media sync" not in rows
+            assert (
+                "manual_media" not in consent() and "automatic_media" not in consent()
+            )
+            assert await control.poll_automatic_media() is None
+            assert not library_files(library)
+
+        rows = await settings(device, selector, label)
+        assert rows["Automatic Media sync"] == "Off"
+        assert consent().get("manual_media") and "automatic_media" not in consent()
+        assert await control.poll_automatic_media() is None
+        assert not library_files(library)
+        rows = await settings(
+            device, MEDIA, "Start automatic Media sync", allow_hold=True
+        )
+        assert rows["Automatic Media sync"] == "On"
+        await control.poll_automatic_media()
+        assert library_files(library) == {"Awaiting approval": body}

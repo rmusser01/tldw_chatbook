@@ -169,3 +169,100 @@ async def test_stop_during_media_preview_blocks_the_exchange(selected, monkeypat
         resume.set()
     assert await job is None
     run.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "outcome, refreshed, reason",
+    [
+        ({"enabled": True, "target": TARGET}, {}, "source_unavailable"),
+        (
+            {"enabled": True, "target": TARGET},
+            {"media_reason": "storage_changed"},
+            "storage_changed",
+        ),
+        (
+            {"enabled": True, "target": TARGET},
+            {"media_enabled": True, "media_target": (bytes(32),)},
+            "storage_changed",
+        ),
+        (
+            {"enabled": False},
+            {"media_enabled": True, "media_target": TARGET},
+            "source_unavailable",
+        ),
+        ({"reason": "device_revoked"}, {}, "device_revoked"),
+    ],
+)
+async def test_enable_requires_both_home_consent_and_the_same_saved_library(
+    selected, outcome, refreshed, reason
+):
+    control, state, exchange = selected
+    exchange.return_value = outcome
+    state.clear()
+    state.update(refreshed)
+    result = await control.enable_media(**SCOPE, expected_media_target=(b"before",))
+    assert result.status == "blocked"
+    assert result.media_reason == reason
+    assert result.user_message == manual_media.reason_message(reason)
+    assert "Automatic Media sync" not in dict(product_rows(result))
+    assert await control.poll_automatic_media() is None
+    exchange.assert_awaited_once()
+
+
+async def test_confirmed_media_stays_manual_until_second_confirmation(selected):
+    control, _, exchange = selected
+    exchange.return_value = {"enabled": True, "target": TARGET}
+    result = await control.enable_media(**SCOPE, expected_media_target=(b"before",))
+    assert result.status == "ready"
+    rows = dict(product_rows(result))
+    assert rows["Media file sync"] == "Enabled"
+    assert rows["Automatic Media sync"] == "Off"
+    assert await control.poll_automatic_media() is None
+    exchange.assert_awaited_once()
+
+
+async def test_blocked_media_setup_stops_before_background_consent(monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+    from Tests.Sync_Interop import test_automatic_libraries_live as group
+
+    device = SimpleNamespace(enroll=AsyncMock())
+    monkeypatch.setattr(group.notes, "_enable", AsyncMock())
+    visits = []
+
+    async def blocked(_device, selector, label, *, allow_hold):
+        visits.append(selector)
+        if selector == "#settings-manual-sync-media":
+            return {
+                "Manual sync status": "blocked",
+                "Media file sync": "Unavailable",
+                "Media file sync details": "Check the home.",
+            }
+        if selector == "#settings-automatic-media":
+            pytest.fail("Attempted to grant automatic sync after a blocked enrollment")
+        return {}
+
+    monkeypatch.setattr(group, "settings", blocked)
+    with pytest.raises(AssertionError, match="Media enrollment"):
+        await group.enroll(SimpleNamespace(device=device))
+    assert visits[-1] == "#settings-manual-sync-media"
+
+
+@pytest.mark.parametrize(
+    "reason, instruction",
+    [
+        ("server_unavailable", "Preview manual sync"),
+        ("quota_exceeded", "limit"),
+        ("permission_denied", "access"),
+    ],
+)
+async def test_enrollment_explains_a_home_refusal_without_response_details(
+    selected, reason, instruction
+):
+    control, _, exchange = selected
+    exchange.return_value = {"reason": reason, "detail": "private diagnostic"}
+    result = await control.enable_media(**SCOPE, expected_media_target=TARGET)
+    rows = dict(product_rows(result))
+    assert result.status == "blocked"
+    assert instruction in rows["Media file sync details"]
+    assert "private diagnostic" not in result.user_message

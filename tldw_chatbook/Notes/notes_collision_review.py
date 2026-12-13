@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
+import json
 import sqlite3
 from typing import Any, Literal, TYPE_CHECKING
 from uuid import uuid4
@@ -14,6 +15,7 @@ from tldw_chatbook.Notes.notes_first_link_reservation import (
     reassign_create,
 )
 from tldw_chatbook.Sync_Interop.hashing import canonical_payload_hash
+from tldw_chatbook.Sync_Interop.native_review import Decision, NativeReview
 from tldw_chatbook.Sync_Interop.validation import normalize_pulled_notes_payload
 
 if TYPE_CHECKING:
@@ -270,6 +272,83 @@ class NotesCollisionReview:
                 "refused": self.reservation.refused,
             }
         )
+
+    def review_edit(
+        self, tip: SyncV2Envelope, frontier: int, decision: Decision | None = None
+    ) -> NativeReview:
+        """Resolve a verified live successor against one enrolled, unsent Note edit."""
+        owner, writer = self.owner, self.writer
+        if owner._validate(tip) or tip.deleted or tip.server_cursor > frontier:
+            raise ValueError("The current Note requires lifecycle recovery")
+        with self._transaction(tip, frontier) as cursor:
+            head = cursor.execute(
+                """SELECT * FROM note_sync_replica_heads WHERE server_profile_id=?
+                   AND authenticated_principal_id=? AND dataset_id=? AND object_id=?""",
+                (*owner.scope, tip.object_id),
+            ).fetchone()
+            if not head or head["deleted"] or not owner._follows_head(tip, head):
+                raise ValueError("The Note history changed")
+            uid = head["local_note_id"]
+            writer.require_verified_local_source(cursor, uid)
+            note = cursor.execute("SELECT * FROM notes WHERE id=?", (uid,)).fetchone()
+            obj = writer._claimed_object(cursor, uid)
+            pending = cursor.execute(
+                """SELECT * FROM note_sync_publish_intents WHERE binding_id=?
+                   AND local_note_id=? ORDER BY local_version""",
+                (writer.binding_id, uid),
+            ).fetchmany(2)
+            if (
+                note is None
+                or not obj
+                or obj["binding_id"] != writer.binding_id
+                or obj["object_id"] != tip.object_id
+                or obj["purged"]
+                or writer.first_link_purged(cursor, uid)
+                or writer._purge_fence(cursor, tip.object_id)
+                or not writer._witness(cursor, uid)
+                or len(pending) != 1
+                or pending[0]["request_json"] is not None
+                or pending[0]["blocked_reason"]
+                or pending[0]["local_version"] != note["version"]
+                or note["version"] != head["synced_local_version"] + 1
+                or bool(note["deleted"]) != (pending[0]["operation"] == "trash")
+            ):
+                raise ValueError("The Note has other pending changes")
+            fields = self._fields(note)
+            if not note["deleted"] and json.loads(pending[0]["payload_json"]) != fields:
+                raise ValueError("The Note changed after capture")
+            if owner.note_link_mapping_required(
+                cursor, tip.payload["content"], from_server=True
+            ):
+                raise ValueError("The Note needs link review")
+            links = tuple(tip.payload.get(k) for k in ("conversation_id", "message_id"))
+            if any(v is not None for v in links) and (
+                owner.dependencies_present is None
+                or not owner.dependencies_present(cursor, owner.scope, *links)
+            ):
+                raise ValueError("Missing Note links")
+            review = NativeReview(
+                {**fields, "in_trash": bool(note["deleted"])},
+                tip.payload,
+                (
+                    writer.binding_id,
+                    uid,
+                    note["version"],
+                    pending[0]["client_sequence"],
+                    owner._receipt_fingerprint(tip),
+                ),
+            )
+            if decision is not None:
+                version = head["synced_local_version"]
+                if review.confirm(decision) == "home":
+                    cursor.execute(
+                        "DELETE FROM note_sync_publish_intents WHERE binding_id=? AND client_sequence=?",
+                        (writer.binding_id, pending[0]["client_sequence"]),
+                    )
+                    version = owner._project(cursor, uid, note, tip)
+                # Keeping this device leaves its original intent pending against the reviewed base.
+                owner._record_accepted(cursor, tip, uid, version)
+            return review
 
     def open(
         self, incoming: SyncV2Envelope | Sequence[SyncV2Envelope], *, frontier: int

@@ -445,7 +445,9 @@ async def test_media_only_selection_on_older_enrollment_never_requests_notes_or_
         target = manual_media.preview(service, media, SCOPE)["media_target"]
         result = await manual_media.exchange(service, media, SCOPE, target, enabling=True)
         if reservation:
-            assert result == {"enabled": True}
+            refreshed = manual_media.preview(service, media, SCOPE)
+            assert refreshed["media_enabled"] and refreshed["media_target"] != target
+            assert result == {"enabled": True, "target": refreshed["media_target"]}
             assert ("bootstrap", ()) in home.calls
             assert home.bootstrap_features.get(reservation) is True
             probe.assert_awaited_once()

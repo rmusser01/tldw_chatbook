@@ -728,7 +728,9 @@ def _witness_matches(path: Path, server: str, principal: str, scope: dict) -> bo
 
 def for_library_database(service, db, *, check_unlinked=False, recovered=None):
     """Reattach only to the Notes database and account that recorded the original publication."""
-    with publication_attachment_lock:
+    from .sync_state_repository import automatic_profile_worker
+
+    with automatic_profile_worker(), publication_attachment_lock:
         return _selected_library(
             service, db, check_unlinked=check_unlinked, recovered=recovered
         )

@@ -10,6 +10,7 @@ from loguru import logger
 from tldw_chatbook.runtime_policy.server_event_scope import (
     event_principal_id_from_active_context,
 )
+from tldw_chatbook.Sync_Interop.sync_state_repository import automatic_profile_reads
 from tldw_chatbook.Sync_Interop import (
     LocalFirstSyncService,
     ManualSyncControlService,
@@ -28,13 +29,15 @@ def poll_enrolled_notes_deletions(app: Any) -> None:
     db = getattr(app, "chachanotes_db", None)
     if db is None or service is None:
         return
+    state = getattr(service, "state_repository", None)
     app._notes_deletion_poll_active = True
 
     async def receive_deletions() -> None:
         if not callable(receive):
             return
         try:
-            removed = await receive(db)
+            with automatic_profile_reads(state):
+                removed = await receive(db)
             for screen in app.screen_stack:
                 refresh = getattr(screen, "on_enrolled_notes_purged", None)
                 if refresh is None:
@@ -54,15 +57,18 @@ def poll_enrolled_notes_deletions(app: Any) -> None:
             if control is None:
                 return
             changed = False
-            polls = [
+            libraries = getattr(app, "reading_bookmark_sync", None)
+            for poll in (
                 control.poll_automatic_notes,
                 control.poll_automatic_chat,
                 control.poll_automatic_media,
-            ]
-            reading = getattr(app, "reading_bookmark_sync", None)
-            if reading is not None:
-                polls.append(reading.poll_automatic_reading)
-            for poll in polls:
+                getattr(libraries, "poll_automatic_reading", None),
+                getattr(libraries, "poll_automatic_collections", None),
+                getattr(libraries, "poll_automatic_prompts", None),
+                getattr(libraries, "poll_automatic_research", None),
+            ):
+                if poll is None:
+                    continue
                 if (
                     app.chachanotes_db is not db
                     or app.server_sync_service is not service
@@ -70,8 +76,9 @@ def poll_enrolled_notes_deletions(app: Any) -> None:
                 ):
                     return
                 try:
-                    if await poll() is not None:
-                        changed = True
+                    with automatic_profile_reads(state):
+                        if await poll() is not None:
+                            changed = True
                 except Exception:
                     # A failed owner must not suppress the other product or future ticks.
                     logger.warning("Background library sync unavailable. Will retry.")

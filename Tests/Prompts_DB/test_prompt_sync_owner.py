@@ -623,3 +623,139 @@ def test_populated_prompt_collection_survives_native_and_detached_upgrade(
             assert adapter.validate(path) == ()
         finally:
             migrated.close()
+
+
+class PromptPages:
+    """Replay a complete home inventory through the shared exchange."""
+
+    def __init__(self, items):
+        self.items = items
+        self.scans = 0
+
+    async def request(self, method, path, *, json):
+        assert method == "POST" and path.endswith("/scan")
+        self.scans += 1
+        start = int(json["after"] or 0)
+        end = start + json["limit"]
+        return {
+            **json,
+            "items": self.items[start:end],
+            "held": 0,
+            "next": str(end) if end < len(self.items) else None,
+        }
+
+
+async def scan_prompts(sync, home):
+    from tldw_chatbook.Sync_Interop import prompt_contract
+    from tldw_chatbook.Sync_Interop.reading_exchange import exchange
+
+    return await exchange(
+        sync,
+        home,
+        dataset_id="library",
+        device_id="desktop",
+        owner_epoch=str(uuid4()),
+        protocol=prompt_contract,
+        check=sync.check,
+    )
+
+
+@pytest.mark.asyncio
+async def test_quiet_prompt_replay_checks_enrollment_per_page_and_accounts_for_every_id(
+    db,
+):
+    checks = 0
+
+    def check():
+        nonlocal checks
+        checks += 1
+
+    sync = PromptSync(db, "personal", "desktop", check)
+    sync.select()
+    items = [
+        dict(id=str(uuid4()), head="one", record=record(name=f"Prompt {i}"))
+        for i in range(201)
+    ]
+    for item in items:
+        assert sync.apply(**item) == "applied"
+    home = PromptPages(items)
+    checks = 0
+    result = await scan_prompts(sync, home)
+    assert (result.sent, result.received, result.held) == (0, 0, 0)
+    assert home.scans == 3
+    assert home.scans <= checks <= 16 * home.scans
+    assert not sync.reviews()
+
+    # The complete inventory must still detect a lost item and a changed receipt.
+    missing = items.pop()
+    assert (await scan_prompts(sync, home)).held == 1
+    assert sync.reviews()[0]["reason"] == "missing_from_home"
+    items.append(missing)
+    assert (await scan_prompts(sync, home)).held == 0
+    assert not sync.reviews()
+    items[-1]["record"]["details"] = "Different body at the same revision"
+    with pytest.raises(ValueError, match="different prompts"):
+        await scan_prompts(sync, home)
+
+
+@pytest.mark.asyncio
+async def test_prompt_page_rechecks_keywords_changed_while_waiting_for_home(
+    db, monkeypatch
+):
+    sync = owner(db)
+    sync.select()
+    uid = str(uuid4())
+    item = dict(id=uid, head="one", record=record())
+    assert sync.apply(**item) == "applied"
+    home = PromptPages([item])
+    scan = home.request
+    conn = db.get_connection()
+    before = conn.execute(
+        "SELECT version FROM Prompts WHERE uuid=?", (uid,)
+    ).fetchone()[0]
+
+    async def edit_during_scan(*args, **kwargs):
+        assert not conn.in_transaction
+        # Simulate a writer that changes membership without staging a source or
+        # incrementing the prompt version. The outgoing page is already closed.
+        with db.transaction() as writer:
+            writer.execute(
+                "DELETE FROM PromptKeywordLinks WHERE prompt_id=(SELECT id FROM Prompts WHERE uuid=?)",
+                (uid,),
+            )
+        assert not sync.unchanged_page([(uid, None, None)])
+        return await scan(*args, **kwargs)
+
+    monkeypatch.setattr(home, "request", edit_during_scan)
+    assert (await scan_prompts(sync, home)).received == 0
+    source = conn.execute(
+        "SELECT native_version,record_json FROM prompt_sync_sources WHERE prompt_uuid=?",
+        (uid,),
+    ).fetchone()
+    assert source["native_version"] == before
+    assert json.loads(source["record_json"])["keywords"] == []
+    staged = sync.outgoing(uid)
+    assert staged["expected_head"] == "one" and staged["record"]["keywords"] == []
+    assert not sync.unchanged_page([(uid, "one", item["record"])])
+    assert sync.outgoing(uid) == staged
+
+
+def test_prompt_page_rechecks_enrollment_before_returning_clean_ids(db):
+    sync = owner(db)
+    sync.select()
+    uid = str(uuid4())
+    assert sync.apply(uid, "first", record()) == "applied"
+    checks = 0
+
+    def revoke():
+        nonlocal checks
+        checks += 1
+        if checks == 2:
+            raise ValueError("Stopped")
+
+    sync.check = revoke
+    with pytest.raises(ValueError, match="Stopped"):
+        sync.unchanged_page([(uid, None, None)])
+    assert not db.get_connection().in_transaction
+    with pytest.raises(ValueError, match="not enrolled"):
+        owner(db, selection="other").unchanged_page([(uid, None, None)])

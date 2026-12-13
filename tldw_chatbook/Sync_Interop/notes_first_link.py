@@ -323,7 +323,8 @@ class _FirstLink:
         self.check()
         subject = (
             page.object_id
-            if page.status == "held" and page.reason == "note_identity_collision"
+            if page.status == "held"
+            and page.reason in ("note_identity_collision", "note_local_edit")
             else None
         )
         if page.cursor != state.remote_cursor or subject != state.review_object_id:

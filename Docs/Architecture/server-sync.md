@@ -16,6 +16,12 @@ Safety semantics (verified):
 
 Config: `[tldw_api] base_url` / `auth_token` in config.toml (shipped localhost placeholders); `build_runtime_api_client` accepts endpoint/token aliases and an auth mode; TLS trust resolves through the tls-trust helper. An empty endpoint raises.
 
+## Settings recovery
+
+[ADR-399](../../backlog/decisions/399-settings-sync-recovery.md) defines the [shared Settings entry](../../tldw_chatbook/UI/Settings_Modules/sync_recovery.py). Reading List, collections, prompts and Research reuse their own review and confirmation paths. Native Notes, Chat and Media use `ManualSyncControlService.review_native` under the existing per-family lock. The lock is released while a person compares the copies. Confirmation repeats the scope, history and owner checks against the displayed versions. The owner commits the decision with the receipt. A retained edit goes through ordinary conditional publication on the next exchange.
+
+Notes remembers the held object in the existing first-link checkpoint. Chat uses its held cursor and receipt fingerprint. Media rechecks the current inventory head and local journal sequence, stages verified bytes for an incoming copy, or allocates a fresh mutation sequence to publish the local copy. A missing predecessor, frozen request or changed comparison cannot authorize an overwrite.
+
 ## Sync v2 (`Sync_Interop/`)
 
 | File | Role |
@@ -82,19 +88,31 @@ ChaChaNotes stores committed local changes, incoming receipts and pending Undo c
 
 Settings binds bookmark sync to the local Collections store and an authenticated personal dataset. A second, per-device selection includes highlights, annotations, saved searches, scoped Note and Media references and explicitly kept archives. `Sync_Interop/reading_control.py` verifies those selections. `reading_exchange.py` transfers conditional writes and scans the home. The native Reading List owners commit the record and its receipt together. Review decisions check the observed local version and the current home head. [Reading List contract](../Development/Reading-List-sync.md)
 
-[ADR-394](../../backlog/decisions/394-background-reading-list.md) adds a per-device `automatic_reading` approval. The scheduled worker checks the current home, account, enrollment, Collections identity and approved data before each transfer. It follows Notes and Media so newly verified links can resolve in the same pass. `Sync_Interop/automatic_reading.py` uses the same lock and exchange as Settings. A later content selection leaves a bookmark-only schedule unchanged.
+[ADR-394](../../backlog/decisions/394-automatic-reading-list.md) adds the per-device `automatic_reading` approval. The app timer runs `Sync_Interop/automatic_reading.py` after independent Notes and Media checks. It reads content selection from the bound Collections database and verifies the approved scope again under the product lock. A pass runs either bookmarks alone or the content exchange with its own parent scan. Adding content pauses the bookmark grant until the user stops and restarts automatic sync.
 
 ### Editable personal collections
 
 Settings enrolls named personal collections separately on each device. The native readers edit the same ordered documents used by the exchange. Both owners check the observed version before applying changes. A reviewed import in Library copies mixed v1 collections and preserves their original recovery data. [Personal collections guide](../Development/Personal-collections-sync.md)
 
+[ADR-395](../../backlog/decisions/395-automatic-personal-collections.md) adds a separate `automatic_personal_collections` digest for an enrolled installation. The shared Collections worker in `Sync_Interop/automatic_reading.py` checks the native selection and profile again under the Collections lock. It runs the conditional personal collection exchange after Reading List even when Reading List is off. It never invokes legacy import or acquires the referenced items.
+
 ### Saved prompts and recipes
 
 Settings binds `prompt_artifacts_v1` to the active Prompt Library file and personal home. Its native transaction records edits to the prompt or its keywords. The first exchange discovers existing rows on both sides and holds identity or naming conflicts for review. The server's native Prompts API and web Home library read the same SQLite rows. The wire preserves exact stored definition text, including the distinct server and Chatbook recipe formats. [Prompt Library guide](../Development/Prompt-Library-sync.md) · [Native replica](../../tldw_chatbook/Prompt_Management/prompt_sync.py)
 
+[ADR-396](../../backlog/decisions/396-automatic-prompt-library.md) adds an independent `automatic_prompts` approval in the device profile. The worker checks the profile and the Prompt Library's native selection under the existing prompt lock before calling the ordinary exchange. It owns only its own thread's database connection and can run without a Collections store.
+
+For each local or validated home page, [the exchange](../../tldw_chatbook/Sync_Interop/reading_exchange.py) asks `PromptSync.unchanged_page` which entries match the accepted native snapshot. The owner rechecks enrollment and compares the actual authored content, including keyword links and Trash evidence, in a short read transaction. Home replies must also match the receipt and head. The full inventory still detects missing records. Pending changes, reviews and uncertain matches keep their individual transactions. [ADR-398](../../backlog/decisions/398-unchanged-prompt-pages.md)
+
 ### Owned named workspaces
 
 `owned_workspaces_v1` binds a device's selected WorkspaceDB to one authenticated personal home. The local registry and native server workspace store each map portable UUIDs to their own row IDs. Sync applies names, descriptions and archive state on the original row. Existing memberships and server grants keep pointing to it. Local Research reads the same registry as Settings. [Workspace sync](../Development/Owned-workspace-sync.md) · [Workspace ownership](../../backlog/decisions/382-owned-workspace-sync.md)
+
+[ADR-393](../../backlog/decisions/393-automatic-research-workspaces.md) adds recurring exchange of the exact set of enrolled workspace features. The app checks the local grant on its existing timer. Expanding the selection clears the grant in the same transaction. See [dispatch order and native ownership](research-workspace.md#automatic-workspace-exchange).
+
+[ADR-397](../../backlog/decisions/397-scoped-sync-profile-reads.md) bounds enrollment reader reuse to one background callback or worker operation. `SyncStateRepository.get_sync_v2_profile_state` still re-enters storage admission, checks the file identity and executes a fresh SELECT. Only the query-only connection is reused. The next check sees a concurrent commit. There is no open read transaction during network I/O. A different repository, a different thread or an independent application task uses its own connection. Writes always use the regular transaction path.
+
+The [combined timer test](../../Tests/Sync_Interop/test_automatic_libraries_live.py) exercises all seven approvals on the same device and dataset. See [paired verification](../Development/Sync-portable-content.md#verifying-all-seven-automatic-selections-together) for setup, cross-library references and restart coverage.
 
 ### First link for populated Database Notes libraries
 

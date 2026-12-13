@@ -2,19 +2,20 @@
 
 ## Using bookmark sync
 
-With your home server active and personal Manual Sync enrolled in the Default workspace, open **Settings → Overview → Reading List bookmarks…**. Confirm **Enable Reading List bookmarks**. Open the control again and confirm **Sync Reading List bookmarks** to exchange new bookmarks and edits. For manual sync, run it again after making changes or reconnecting an offline device.
+With your home server active and personal Manual Sync enrolled in the Default workspace, open **Settings → Overview → Reading List bookmarks…**. Confirm **Enable Reading List bookmarks**. For a single exchange, open the control again and confirm **Sync Reading List bookmarks**. For recurring transfers, follow the steps below.
 
 The local collection is Chatbook’s **Library → Collections** with the local source selected. On the home, use the ordinary Reading List reader or `/api/v1/reading/items`. Selecting the server source in Library opens the home reader. A successful send or receive is committed to the corresponding product database and is visible on reopening the reader. The result reports sent, received and held bookmarks, plus counts of content that stays with its existing owner.
 
-## Automatic sync
+## Automatic Reading List sync
 
-On each device, enable bookmarks first. To include highlights and annotations, Note and Media links, saved searches and explicitly kept copies, enable **Reading List content…** as well. Open **Settings → Overview → Automatic Reading List sync…**, check the home and the list of data it can read, then choose **Start**. A bookmark-only approval stays limited to bookmarks if you enable content later. Choose **Stop** and start again to approve the larger selection.
+1. Enroll bookmarks on each device. To include highlights, annotations, saved searches, Note and Media links and explicitly kept files, also enable **Reading List content…**.
+2. In **Settings → Overview → Automatic Reading List sync…**, check the home and the listed data, then choose **Start**. Each installation starts with automatic sync off.
+3. Keep Chatbook open in Server mode on that home in the Default workspace. The timer checks after startup and every minute, even if only the home changed. Changes made offline wait for the next connected check. Busy libraries retry on a later check.
+4. Reopen **Automatic Reading List sync…** for the last result in this session or to choose **Stop**. A running exchange can finish. You can still trigger a manual exchange. Adding content to a bookmark-only schedule pauses it. Choose **Stop**, then **Start** to review and approve the broader scope.
 
-Chatbook checks both directions after startup and once a minute while it is open in Server mode in the Default workspace. It checks for server changes even when this device has no edits. If a library is busy or offline, the next check can retry. Reopen the control to see the latest result this session or to stop future checks on this device. A transfer already in progress may finish. Manual sync stays available.
+Content sync exchanges bookmarks first. Database Notes and Media have separate controls. A link can wait for its target to arrive. Use **Review Reading List changes…** for conflicting versions. A timer never chooses which version to keep.
 
-Enable automatic Database Notes sync separately to exchange the Notes themselves. A link waits until its target is verified in the same personal dataset. The same rule applies to Media references. Kept copies use the existing size limits and integrity checks. Receiving a bookmark never fetches the page. Use **Review Reading List changes…** for conflicts.
-
-[Scheduling decision](../../backlog/decisions/394-background-reading-list.md) · [Two-way timer test](../../Tests/Sync_Interop/test_automatic_reading_live.py)
+[Recurring sync decision](../../backlog/decisions/394-automatic-reading-list.md) · [Two-way timer test](../../Tests/Sync_Interop/test_automatic_reading_live.py)
 
 ## Bookmark contract v1
 
@@ -58,7 +59,7 @@ A retired home item has `record: null`. Its identity cannot be recreated by an e
 
 ## Sharing annotations, links, searches and kept copies
 
-After enabling bookmarks, choose **Settings → Overview → Reading List content…** on each device. Confirm **Enable Reading List content**, then open the control again and choose **Sync**. The first sync exchanges bookmarks before their children, so annotations and files can attach to the same article in both libraries. Repeat after making an edit or bringing a device back online. The bookmark control continues to exchange its original fields independently.
+After enabling bookmarks, choose **Settings → Overview → Reading List content…** on each device. Confirm **Enable Reading List content**. For a manual exchange, open the control again and choose **Sync**. The first sync exchanges bookmarks before their children, so annotations and files can attach to the same article in both libraries. With automatic sync off, repeat after making an edit or bringing a device back online. The bookmark control continues to exchange its original fields independently.
 
 The home advertises `reading_content_v1`. A content selection binds to the same authenticated personal library, device and Collections epoch as its bookmark selection. Each annotation, link, search and kept copy has its own UUID, head and retry receipt. A lost response can replay the same mutation after restart. **Review Reading List changes…** displays both versions of independently edited entries and asks which version to keep. A bookmark with a matching canonical URL in two populated libraries needs an explicit choice before its annotations can share a parent. If either version changes during review, sync again to see the new versions.
 
@@ -98,6 +99,8 @@ The qualification fixture includes a soft-deleted collection, absent Media and N
 The paired suite launches a disposable authenticated home over loopback and opens separate, file-backed Chatbook libraries. Set `TLDW_SYNC_SERVER_ROOT` and `TLDW_SYNC_SERVER_PYTHON` to the matching server checkout and interpreter, then run `python -m pytest Tests/Sync_Interop/test_reading_live_interop.py`. Its legacy export check can also run without a server. [Paired test](../../Tests/Sync_Interop/test_reading_live_interop.py)
 
 Run `python -m pytest Tests/Sync_Interop/test_reading_content_live.py Tests/Sync_Interop/test_reading_media_link_live.py` with the same two environment variables for the richer content scenarios. They use the native Reading, Notes and Media endpoints and the Chatbook Settings worker. [Paired content tests](../../Tests/Sync_Interop/test_reading_content_live.py) · [Media reference qualification](../../Tests/Sync_Interop/test_reading_media_link_live.py) · [Delivery checklist](../../backlog/tasks/task-45613%20-%20Sync-Reading-List-annotations-links-and-kept-copies.md)
+
+With the same server settings, run `python -m pytest Tests/Sync_Interop/test_automatic_reading_live.py`. The tests use the app startup and minute timers with Settings closed. They compare the two product readers, reopen saved files offline, check that a conflicting search remains available for review, and verify that a Media link waits for independent Media approval on a second installation.
 
 The integrated branches bring forward the December 2 Notes, Chat and Media checkpoints (Chatbook `d94529278c`, server `91d086fceb`). Chatbook upgrades the installed ChaChaNotes catalog to 98 on native open and detached restore. The home upgrades native SQLite to 92 and PostgreSQL to 98. Both products identify which historical schema is installed before running its missing migrations. Rejected or interrupted upgrades leave the original database available for recovery. [Integration decision](../../backlog/decisions/376-converge-native-sync-schema-histories.md) · [Native upgrade fixtures](../../Tests/DB/test_chachanotes_history_convergence.py) · [Staged restore tests](../../Tests/Backup_Recovery/test_chachanotes_history_restore.py)
 
