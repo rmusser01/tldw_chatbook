@@ -36,7 +36,12 @@ async def test_tool_writes_drain_before_a_later_owner_can_fail(request, monkeypa
     try:
         assert await asyncio.to_thread(entered.wait, 1)
         shutdown = asyncio.create_task(app._shutdown_app_owned_lifecycles())
-        await asyncio.sleep(0)
+        # Earlier owners (project index, actor recovery, workflow session)
+        # each await before admission closes; wait for it, not one yield.
+        for _ in range(500):
+            if getattr(app, "_tool_profile_operations_closed", False):
+                break
+            await asyncio.sleep(0.01)
         assert not shutdown.done() and later == []
         with pytest.raises(ToolProfileWriteUnavailable, match="shutdown"):
             owner.start("import", "another", write)
