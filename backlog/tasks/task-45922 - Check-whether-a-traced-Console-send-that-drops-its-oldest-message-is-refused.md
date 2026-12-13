@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-12-11 13:24'
-updated_date: '2026-12-13 07:30'
+updated_date: '2026-12-13 12:40'
 labels:
   - follow-up
   - architecture-review-2026-10-25
@@ -25,8 +25,8 @@ Found by TASK-45920 (2026-12-11), not yet verified. Since 0077b872f1 (2026-09-16
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 The notes say, with a reproduction, whether a user can reach a refused send this way, and which product setting and conversation length do it
-- [ ] #2 If a user can reach it, the send is no longer refused for an ordinary history trim, or it explains to the user what to do; a test reproduces the old refusal and passes after the change
+- [x] #1 The notes say, with a reproduction, whether a user can reach a refused send this way, and which product setting and conversation length do it
+- [x] #2 If a user can reach it, the send is no longer refused for an ordinary history trim, or it explains to the user what to do; a test reproduces the old refusal and passes after the change
 - [ ] #3 If a user cannot reach it, the notes name the guard that prevents it and a test pins that guard
 <!-- AC:END -->
 
@@ -66,10 +66,10 @@ Found by TASK-45920 (2026-12-11), not yet verified. Since 0077b872f1 (2026-09-16
 **Tests.**
 - `Tests/Chat/test_console_trace_history_trim.py` runs the real controller, agent bridge, gateway, request preparation and trace factory; only provider HTTP is faked. It pins the 32,000 fallback premise. Its params are: plain path with compaction Off; character chat with the agent runtime on and compaction Off; character chat on Ask answered "Send without compacting". Each sends ~2,400-token messages until the refusal. It asserts the planner refusal (`unsupported_surface_change`), exactly one trim note, the `TRACE_CALL` pause, the run line, the recorded count, and the card's Problem and Impact. For Off it also asserts that Retry stops at the same card without contacting the provider, that Send without capture sends with no new trace call, that the next message stops again with the same copy, and that with Capture off for the chat the next message is sent.
 - `Tests/UI/test_trace_call_card_provider_contact.py::test_a_trimmed_history_names_the_trim_and_leads_with_send_without_capture[0|3]` mounts the card. It asserts the title, Problem, Impact and button variants; `[0]` is the untrimmed control.
-- Negative controls: (A) all five new tests on dev's product code fail: the three journeys at the run line ("Trace capture could not start..."), and the card params cannot construct the new field. (B) With only the gateway's `history_trimmed` line reverted, the three journeys fail at the run line and the card tests pass. (C) With only the card's trimmed branch reverted, `[3]` fails on the Problem line and `[0]` passes.
+- Negative controls: (A) all five new tests, in their final form, fail on dev's product code: the three journeys at the run line ("Trace capture could not start..."), and the card params cannot construct the new field. (B) With only the gateway's `history_trimmed` line reverted, the three journeys fail at the run line and the card tests pass. (C) With only the card's trimmed branch reverted, `[3]` fails on the Problem line and `[0]` passes.
 
 **Findings outside this change (pre-existing on dev 4473443786; each needs a task id).**
-- **F1. A captured plain-path request ignores the compaction memory.** `_run_direct_provider_reply` dispatches the durable trace request frozen at commit (`_build_durable_trace_request`, full history), not the memory-projected `provider_messages`. Measured after Compact now on a 4-exchange chat: plain path with Capture On sent 7 -> 9 rows and no memory row; with Capture Off it sent 7 -> 4 rows with the memory row. The agent path sent 8 -> 4 rows either way. So on character chats with Capture On, Compact now, Automatic and Ask's Compact and send do not shorten the request, and the trimmed refusal is reached whatever the compaction policy. This contradicts ADR-052 ("Compaction runs before ordinary safety trimming") and what ADR-337's 2026-10-27 amendment expects of Compact now. Once fixed, the card can offer `/compact`.
+- **F1. A captured plain-path request ignores the compaction memory.** `_run_direct_provider_reply` dispatches the durable trace request frozen at commit (`_build_durable_trace_request`, full history), not the memory-projected `provider_messages`. Measured after Compact now on a 4-exchange chat: plain path with Capture On sent 7 -> 9 rows and no memory row; with Capture Off it sent 7 -> 4 rows with the memory row. The agent path sent 8 -> 4 rows either way. So in character chats with Capture On, Compact now does not shorten the request, and compaction cannot keep a captured plain-path chat under its window. Automatic and Ask's Compact and send use the same memory projection, but were not measured. This contradicts ADR-052 ("Compaction runs before ordinary safety trimming") and what ADR-337's 2026-10-27 amendment expects of Compact now. Once fixed, the card can offer `/compact`.
 - **F2. Ask hold plus trace pause.** When a send answered "Send without compacting" is refused by the trace, Send without capture re-runs the compaction preflight without that answer: the one-shot Capture Off re-admission has a new preparation id, and the answer was already consumed. It stops at "Conversation context reached its compaction threshold. Run /compact ..." and returns "Accepted turn is retained for recovery." (blocker `DISPATCH_SETTLEMENT`). The Ask param of the new test stops before that step for this reason.
 
 **Owner decision: should a captured send record a safety-window trim?**
@@ -80,7 +80,14 @@ Found by TASK-45920 (2026-12-11), not yet verified. Since 0077b872f1 (2026-09-16
 
 **AC #3** does not apply, because the state is reachable. It is left unticked, so the task stays In Progress for the coordinator to close.
 
-**Verification.** Filled in below after the runs.
+**Verification (2026-12-13, base dev 4473443786, fix commit 9f136580f5).** macOS refused `~/Documents` access on and off all session. Every run that hit it was rerun, and failures caused by it (`PermissionError`) are not counted as results.
+- New and changed tests at `-n 4`: `test_console_trace_history_trim.py`, `test_trace_call_card_provider_contact.py` and `Tests/Architecture/test_module_size_ratchet.py`, 230 passed.
+- `ruff check --select F` on every changed file passes. Plain `ruff check` reports the same 11 findings on HEAD and on these files' dev versions, all on untouched lines. `Tests/lint/ruff_gate.py` exits 0; `ruff format --check` is clean on the new and edited test files and on the two small modules.
+- `scripts/preflight.sh`: all derived-artifact checks pass (a clean run after 11 retries that hit access refusals).
+- UI files that render or drive the trace card, at `-n 4`: 32 files, plus the Architecture files that name changed modules (`test_module_size_ratchet.py`, `test_persistent_diagnostic_inventory.py`). Result: 763 passed, 26 failed. The 26 rerun on dev product code and on head gave the same 25 failures and 1 pass on both, and the same again with `RUN_NO_CONFIG_PATH=1` (CI-style). The failures are `RecoveryRequired: raw_source_selection_changed`, "Durable continuation host target is unavailable" and timeouts.
+- `Tests/Chat` at `-n 4` on head: 24,854 passed, 509 failed, 29 errors, 148 skipped (2 h 20 min). Most failures are `raw_source_selection_changed` (the scratch-profile config redirect), access refusals and 600 s timeouts. The 538 failing or erroring nodes, rerun on dev product code, gave 449 failed, 2 errors and 89 passed. The 101 nodes that failed on head but not in that dev rerun, rerun on head, gave 86 passed and 15 failed; those 15 also fail on dev when run as the same set. No failure is attributable to this change.
+- Not run: the whole of `Tests/UI` (1,813 files). The covering set above is every UI file that names the card, its controls, its copy or the recovery module.
+- Not done: `/verify` live. It launches the app on the real `~/.config/tldw_cli` profile, and reaching this card means sending chat messages; both are outside this task's rules. The mounted-card test pins the rendered copy instead.
 
 Files: `tldw_chatbook/Chat/console_trace_errors.py`, `tldw_chatbook/Chat/console_provider_gateway.py`, `tldw_chatbook/Chat/console_trace_call_recovery.py`, `tldw_chatbook/Chat/console_chat_controller.py`, `tldw_chatbook/UI/Console_Modules/provider_continuation_recovery.py`, `Tests/Chat/test_console_trace_history_trim.py` (new), `Tests/UI/test_trace_call_card_provider_contact.py`, `Tests/Architecture/test_module_size_ratchet.py`, `Docs/User_Guide/console/semantic-trace-capture.md`, `backlog/docs/lessons-testing-evidence.md`.
 <!-- SECTION:NOTES:END -->
