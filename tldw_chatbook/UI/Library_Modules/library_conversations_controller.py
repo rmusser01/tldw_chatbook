@@ -870,6 +870,27 @@ class LibraryConversationsController:
     def _conversation_record_id(self, record: Mapping[str, Any], index: int) -> str:
         return self._source_record_id(record) or f"conversation-{index + 1}"
 
+    def _row_press_is_current(self, conversation_id: str) -> bool:
+        """Whether a row press may act on ``conversation_id`` now.
+
+        The list must be fresh and (TASK-34000.35 L-09, re-review R-1) its
+        current page must still list the row: the canvas recomposes at its
+        next idle after a page apply, so a press handled in between names a
+        row the settle already dropped, which would load unlisted and live.
+
+        Args:
+            conversation_id: The pressed row's conversation id.
+
+        Returns:
+            True when the press may select or toggle that row.
+        """
+        if self._library_conversation_freshness != "fresh":
+            return False
+        return not conversation_id or any(
+            self._conversation_record_id(record, index) == conversation_id
+            for index, record in enumerate(self._conversation_records())
+        )
+
     def _ensure_selected_conversation_id(self) -> str:
         records = self._conversation_records()
         record_ids = {
