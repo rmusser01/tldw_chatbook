@@ -15451,6 +15451,14 @@ class ConsoleChatController:
             ),
         )
 
+    def signal_stop(self, *, session_id: str, reason: str = "user") -> None:
+        """Stop ``session_id``'s run (public; the setup probe's Skip test)."""
+        self._signal_stop(session_id=session_id, reason=reason)
+
+    def provider_config(self) -> Mapping[str, Any]:
+        """Return the app config providers resolve from (``{}`` when none)."""
+        return self._provider_config() if self._provider_config else {}
+
     def _signal_stop(self, *, session_id: str, reason: str = "user") -> None:
         """Set the shared UI-facing stop flag AND ``session_id``'s own
         permanent per-run cancel signal.

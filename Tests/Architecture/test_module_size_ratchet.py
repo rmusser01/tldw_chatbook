@@ -547,6 +547,9 @@ _BUDGETS: dict[str, int] = {
     # on dev 3a9adfec6a (29244 measured): the prompt-history exclusion (+1) and the probe's wire-row reducer (+3). 29248, exact.
     # 2026-12-13, owner decision 2026-10-04 (expand limits): TASK-34100.28 +1
     # (review round r1): a setup probe runs no Library retrieval. 29249, exact.
+    # 2026-12-13, owner decision 2026-10-04 (expand limits): TASK-34100.28 +8
+    # (code review, Minor 4): public signal_stop and provider_config wrappers
+    # the setup probe uses instead of private members. 29257, exact.
     "tldw_chatbook/Chat/console_chat_controller.py": 29247,
     # ADR-220: existing interrupt and compaction owners gain explicit coordination.
     # TASK-41637, 2026-11-18: +9, a round armed with no running app and no
@@ -1808,10 +1811,11 @@ _BUDGETS: dict[str, int] = {
     # console_trace_provenance.py and adds prepared/skill observers.
     # 2026-12-13, owner decision 2026-10-04 (expand limits): TASK-34100.28 +9
     # (the scope-module name (+3), the dispatched-request observation (+2) and
-    # the probe-only-400 readiness skip (+4)) and +4 (review round r1: the
+    # the probe-only-400 readiness skip (+4)), +4 (review round r1: the
     # probe's first-answer observation, once per call until its first
-    # non-blank item): 8434 -> 8447, exact.
-    "tldw_chatbook/Chat/console_provider_gateway.py": 8447,
+    # non-blank item), and +4 (code review, Minor 4: a public is_reachable
+    # wrapper for the setup probe): 8434 -> 8451, exact.
+    "tldw_chatbook/Chat/console_provider_gateway.py": 8451,
     # 2026-10-27, TASK-33620.15.22 (owner decision: a fix over a size ratchet
     # raises the row with a dated comment; never squeeze code to fit):
     # 7024 -> 7043 (+19). Send's readiness gets one owner,
@@ -2006,7 +2010,10 @@ _BUDGETS: dict[str, int] = {
     # AgentRuns is not retired while a fleet-wake call is still registered.
     # 2026-12-13, owner decision 2026-10-04 (expand limits): TASK-34100.28 +3
     # on dev 3a9adfec6a (7222 measured): the scope-module name (+1) and the hidden-turn attention filter (+2). 7225, exact.
-    "tldw_chatbook/Chat/console_runtime.py": 7225,
+    # 2026-12-13, owner decision 2026-10-04 (expand limits): TASK-34100.28 +4
+    # (code review, Minor 4): a public console_local_marks_service wrapper
+    # for the setup probe. 7229, exact.
+    "tldw_chatbook/Chat/console_runtime.py": 7229,
     # 2026-10-27 (TASK-33621.29 / TASK-33621.7, owner decision 2026-10-19,
     # "expand limits, never contort code"): +56 for the rewritten-tail
     # transition (ADR-337 amendment 2026-10-27). The proof itself lives in

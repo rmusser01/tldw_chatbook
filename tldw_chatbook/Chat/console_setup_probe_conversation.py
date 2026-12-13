@@ -33,6 +33,7 @@ from typing import Any
 
 from loguru import logger
 
+
 def _key(provider: str, model: str) -> tuple[str, str]:
     from tldw_chatbook.provider_registry import normalize_provider_config_key
 
@@ -87,7 +88,7 @@ def probe_mark_type(provider: str, model: str) -> str:
 def _marks(app: Any) -> Any | None:
     service = app.conversation_local_marks_service
     if service is None and app.console_runtime is not None:
-        service = app.console_runtime._console_local_marks_service()
+        service = app.console_runtime.console_local_marks_service()
     return service
 
 
@@ -142,15 +143,14 @@ def remember_probe_conversation(
     service.set_mark(conversation_id, probe_mark_type(provider, model))
 
 
-def _probe_settings(controller: Any, provider: str, model: str) -> Any:
+def probe_session_settings(controller: Any, provider: str, model: str) -> Any:
     """The settings a new chat with this provider and model starts from."""
     from .console_session_settings import (
         ConsoleSessionSettings,
         default_console_session_settings,
     )
 
-    config_provider = getattr(controller, "_provider_config", None)
-    config = config_provider() if callable(config_provider) else None
+    config = controller.provider_config()
     if not config:
         return ConsoleSessionSettings(provider=provider, model=model)
     settings = default_console_session_settings(config, provider, model)
@@ -232,7 +232,7 @@ async def open_probe_session(
     session = store.create_session(
         title=probe_conversation_title(provider, model),
         workspace_id=CONSOLE_GLOBAL_WORKSPACE_ID,
-        settings=_probe_settings(controller, provider, model),
+        settings=probe_session_settings(controller, provider, model),
         assistant_kind=None,
         activate=False,
     )

@@ -1558,6 +1558,10 @@ class ConsoleRuntime:
         """Return the current content-free Console attention projection."""
         return bool(self._console_needs_attention)
 
+    def console_local_marks_service(self) -> Any | None:
+        """Return the local mark service, never constructing it (public)."""
+        return self._console_local_marks_service()
+
     def _console_local_marks_service(self) -> Any | None:
         """Return the app/store-owned local mark service without constructing it."""
         service = getattr(self._app, "conversation_local_marks_service", None)

@@ -88,3 +88,76 @@ def test_with_no_subscriber_the_chunk_path_only_tests_an_empty_dict() -> None:
         store.append_stream_chunk(reply, "x")
 
     assert _CountingDict.gets == 0
+
+
+#: Private members of Console's controller, gateway and runtime, and the
+#: conversation module's former private helper, that the setup probe used to
+#: reach (code review, Minor 4). Each now has a public wrapper.
+_PRIVATE_REACH = frozenset(
+    {"_signal_stop", "_provider_config", "_is_reachable", "_console_local_marks_service", "_probe_settings"}
+)
+
+
+def test_the_setup_probe_modules_reach_no_private_console_member() -> None:
+    import ast
+    from pathlib import Path
+
+    import tldw_chatbook.Chat as chat_package
+
+    found = []
+    for path in sorted(Path(chat_package.__file__).parent.glob("console_setup_probe*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            name = (
+                node.attr
+                if isinstance(node, ast.Attribute)
+                else node.id
+                if isinstance(node, ast.Name)
+                else node.name
+                if isinstance(node, (ast.FunctionDef, ast.alias))
+                else None
+            )
+            if name in _PRIVATE_REACH:
+                found.append(f"{path.name}:{node.lineno}:{name}")
+    assert found == []
+
+
+def test_the_public_wrappers_delegate() -> None:
+    """The wrappers the probe uses are the private members' behaviour."""
+    from tldw_chatbook.Chat.console_chat_controller import ConsoleChatController
+    from tldw_chatbook.Chat.console_provider_gateway import ConsoleProviderGateway
+    from tldw_chatbook.Chat.console_runtime import ConsoleRuntime
+    from tldw_chatbook.Chat.console_setup_probe_conversation import (
+        probe_session_settings,
+    )
+
+    stops = []
+    controller = object.__new__(ConsoleChatController)
+    controller._signal_stop = lambda *, session_id, reason="user": stops.append((session_id, reason))
+    controller._provider_config = None
+    ConsoleChatController.signal_stop(controller, session_id="s-1")
+    assert stops == [("s-1", "user")]
+    assert ConsoleChatController.provider_config(controller) == {}
+    controller._provider_config = lambda: {"api_settings": {}}
+    assert ConsoleChatController.provider_config(controller) == {"api_settings": {}}
+
+    gateway = object.__new__(ConsoleProviderGateway)
+
+    async def reachable(base_url, *, api_key=None):
+        return (base_url, api_key)
+
+    gateway._is_reachable = reachable
+    import asyncio
+
+    assert asyncio.run(
+        ConsoleProviderGateway.is_reachable(gateway, "http://h", api_key="k")
+    ) == ("http://h", "k")
+
+    runtime = object.__new__(ConsoleRuntime)
+    runtime._console_local_marks_service = lambda: "marks"
+    assert ConsoleRuntime.console_local_marks_service(runtime) == "marks"
+
+    from types import SimpleNamespace
+
+    no_config = SimpleNamespace(provider_config=lambda: {})
+    assert probe_session_settings(no_config, "llama_cpp", "m").model == "m"

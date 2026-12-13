@@ -94,7 +94,7 @@ def _app_for(console, marks=None):
     refreshes: list[int] = []
     runtime = SimpleNamespace(
         chat_controller=console.controller,
-        _console_local_marks_service=lambda: marks,
+        console_local_marks_service=lambda: marks,
         request_console_attention_refresh=lambda: refreshes.append(1),
     )
     return SimpleNamespace(

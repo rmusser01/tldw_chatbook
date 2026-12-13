@@ -8080,6 +8080,10 @@ class ConsoleProviderGateway:
     def _authorization_headers(api_key: str | None) -> dict[str, str] | None:
         return {"Authorization": f"Bearer {api_key}"} if api_key else None
 
+    async def is_reachable(self, base_url: str, *, api_key: str | None = None) -> bool:
+        """Whether ``base_url`` answers its health check (public; the setup probe)."""
+        return await self._is_reachable(base_url, api_key=api_key)
+
     @_provider_recovery.unqualified
     async def _is_reachable(self, base_url: str, *, api_key: str | None = None) -> bool:
         try:

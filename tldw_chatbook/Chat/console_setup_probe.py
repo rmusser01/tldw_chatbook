@@ -170,11 +170,11 @@ def _probe_settings_selection(controller: Any, provider: str, model: str) -> Any
     """The selection a new probe session's settings resolve to."""
     from .console_chat_controller import build_console_provider_selection_from_settings
     from .console_chat_models import ConsoleWorkspaceContext
-    from .console_setup_probe_conversation import _probe_settings
+    from .console_setup_probe_conversation import probe_session_settings
 
     return build_console_provider_selection_from_settings(
-        _probe_settings(controller, provider, model),
-        app_config=controller._provider_config() if controller._provider_config else {},
+        probe_session_settings(controller, provider, model),
+        app_config=controller.provider_config(),
         workspace_context=ConsoleWorkspaceContext(),
     )
 
@@ -255,7 +255,7 @@ def stop_setup_probe(app: Any) -> bool:
     runtime = app.console_runtime
     controller = runtime.chat_controller if runtime is not None else None
     if controller is not None:
-        controller._signal_stop(session_id=running.session_id)
+        controller.signal_stop(session_id=running.session_id)
     running.task.cancel()
     return True
 
@@ -367,7 +367,7 @@ async def _local_server_down(controller: Any, provider: str, model: str) -> bool
     base_url = resolution.base_url
     if resolution.ready or not base_url:
         return False
-    return not await gateway._is_reachable(base_url, api_key=resolution.api_key)
+    return not await gateway.is_reachable(base_url, api_key=resolution.api_key)
 
 
 def _outcome(
@@ -477,7 +477,7 @@ async def run_setup_probe(
 
     from .console_configuration_preparation import publish_cold_skill_trust
     from .console_setup_probe_conversation import (
-        _probe_settings,
+        probe_session_settings,
         close_probe_session,
         open_probe_session,
         remember_probe_conversation,
@@ -523,7 +523,7 @@ async def run_setup_probe(
         # Buddy and fleet-wake senders build it the same way (TASK-41507).
         await publish_cold_skill_trust(app)
         base = controller.resolve_turn_configuration_snapshot(session.id)
-        own = _probe_settings(controller, provider, model)
+        own = probe_session_settings(controller, provider, model)
         configuration = probe_configuration(
             base,
             plan,
@@ -587,13 +587,13 @@ async def run_setup_probe(
                     # cancelling.
                     caller_gone = running.stopped = True
                     stalled = False
-                    controller._signal_stop(session_id=session.id)
+                    controller.signal_stop(session_id=session.id)
                     task.cancel()
                     await asyncio.wait({task}, timeout=_CALLER_GONE_DRAIN_SECONDS)
                 if stalled and not running.stopped:
                     timed_out = True
                     if not task.done():
-                        controller._signal_stop(session_id=session.id)
+                        controller.signal_stop(session_id=session.id)
                         task.cancel()
                 try:
                     if task.done() or not caller_gone:
@@ -616,7 +616,7 @@ async def run_setup_probe(
                         controller.run_state_for(session.id).visible_copy or ""
                     )
                 acknowledge_probe_marks(
-                    runtime._console_local_marks_service()
+                    runtime.console_local_marks_service()
                     if runtime is not None
                     else None,
                     scope.conversation_id,
