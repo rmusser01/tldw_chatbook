@@ -1113,7 +1113,9 @@ def _default_registry_builds():
     source checks (``_RUN_LOG_PROBE_SOURCE``) and change the route under test.
     """
     monitoring = sys.monitoring
-    tool = next(i for i in range(1, 6) if monitoring.get_tool(i) is None)
+    # Unreserved ids first, so a coverage tool or profiler starting later is not blocked.
+    tool = next((i for i in (3, 4, 1, 2, 5) if monitoring.get_tool(i) is None), None)
+    assert tool is not None, "no free sys.monitoring tool id"
     code = roots_api._default_registry_factory.__code__
     threads = []
 
@@ -1164,5 +1166,6 @@ async def test_a_pause_drains_after_a_reference_builds_the_default_registry(
     finally:
         built = roots_api._default_registry_instance
         closed = built is None or built.db.close_idle_connections()
-        retire_held_connections()  # handles held again after the pause resumed
-    assert closed
+        # Handles held again after the pause resumed.
+        retired = retire_held_connections()
+    assert closed and retired
