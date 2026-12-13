@@ -578,7 +578,8 @@ async def test_supporting_file_edits_typed_during_in_flight_save_are_preserved(
 
         # A second save commits the preserved v3 edit cleanly
         monkeypatch.setattr(local_service, "update_skill", orig_update)
-        screen.query_one("#library-skill-save", Button).press()
+        save_btn = await _wait_for_selector(screen, pilot, "#library-skill-save")
+        save_btn.press()
         await _wait_for_condition(
             pilot,
             lambda: (

@@ -1558,7 +1558,9 @@ _BUDGETS: dict[str, int] = {
     # owner decision 2026-10-04 (expand limits), 2026-12-13: TASK-34100.5.3.1
     # re-review item 1 +7 (a kill-switch turn prunes the kept coordinator's
     # finished children), 10,523 -> 10,530, exact measurement.
-    "tldw_chatbook/Chat/console_agent_bridge.py": 10530,
+    # 2026-12-13, ADR-376 (exact measurement, rebased onto origin/dev): 10530 -> 10552 (+22) --
+    # NewSkillProposalGate binding, persona policy evaluation, and handoff callback wiring.
+    "tldw_chatbook/Chat/console_agent_bridge.py": 10552,
     # 2026-12-05, TASK-43260 (owner rule 2026-10-04: raise by the change's own
     # lines; dev 1337f4e2fb measures exactly its row): +4, exact measurement.
     # The service finds git with Utils.path_programs, never in the current
@@ -1753,7 +1755,9 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-07, TASK-33620.1 (PR #3739 rebased onto dev 6c52973283):
     # 4007 -> 4008 (+1), exact measurement.
     # 2026-12-09, PR #4035 (controlled audio ownership console wiring): +41 -> 4,049.
-    "tldw_chatbook/UI/Console_Modules/wiring.py": 4049,
+    # 2026-12-13, ADR-376 (exact measurement, rebased onto origin/dev): 4049 -> 4092 (+43) --
+    # Console new-skill created hook and Library skill handoff navigation wiring.
+    "tldw_chatbook/UI/Console_Modules/wiring.py": 4092,
     # 2026-10-31, PR #3293: explicit user size-limit waiver; final review entry
     # credential/readiness repair, exact integrated measurement (8181 -> 8183).
     # PR3304, 2026-11-01: user size waiver; exact integration measurement.
@@ -2136,7 +2140,9 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-07, PR #3854 / TASK-33620.1.18.1.9 (hook context trace component): 4184 -> 4187.
     # 2026-12-12, dev red at eea35844d4 (measured): +23 -> 4,210.
     # Grew on #4079 (a merge on the light tier, which skips this file).
-    "tldw_chatbook/Agents/agent_runtime.py": 4210,
+    # 2026-12-13, ADR-376 (exact measurement, rebased onto origin/dev): 4210 -> 4232 (+22) --
+    # LoopDeps.propose_new_skill dispatch handler and fail-closed review_hook_failed boundary.
+    "tldw_chatbook/Agents/agent_runtime.py": 4232,
     # 2026-11-20, TASK-42014 (owner rule: raise by the change's own lines):
     # 6108 -> 6110 (+2) -- the credential buttons carry the class their
     # press handler selects, so a press a recompose forwards still runs it.
