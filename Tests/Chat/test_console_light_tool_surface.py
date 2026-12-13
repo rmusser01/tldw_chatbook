@@ -1820,9 +1820,12 @@ def test_a_kill_switch_turn_lists_a_live_earlier_child_and_can_stop_it(
     child's cancel event is set. This is the side effect of the code
     review's fallback (the conversation's coordinator for a run without a
     fleet); the rung test above reserves children with no owning service,
-    so it cannot cover Cancel."""
+    so it cannot cover Cancel. The Inspector's row for that child, built
+    from the same snapshot, offers Cancel (``cancellable``)."""
     import threading
+    import time
 
+    from tldw_chatbook.UI.Console_Modules.agent import _fleet_row_from_handle
     from Tests.Chat.test_console_agent_bridge import (
         _FleetTwoChildGateway,
         _bridge_with_gateway,
@@ -1852,8 +1855,15 @@ def test_a_kill_switch_turn_lists_a_live_earlier_child_and_can_stop_it(
         _switch_the_fleet_off(monkeypatch)
 
         def look_and_cancel():
-            seen["listed"] = [
-                (h.handle_id, h.status) for h in bridge.fleet_snapshot(session.id)
+            listed = bridge.fleet_snapshot(session.id)
+            seen["listed"] = [(h.handle_id, h.status) for h in listed]
+            # The Inspector builds its fleet rows, and their Cancel buttons,
+            # from exactly this snapshot.
+            seen["rows"] = [
+                (row.row_id, row.cancellable)
+                for row in (
+                    _fleet_row_from_handle(h, now=time.monotonic()) for h in listed
+                )
             ]
             seen["cancelled"] = bridge.cancel_subagent(session.id, handle_id)
 
@@ -1863,6 +1873,7 @@ def test_a_kill_switch_turn_lists_a_live_earlier_child_and_can_stop_it(
 
         assert outcome.status == "done"
         assert seen["listed"] == [(handle_id, "running")], seen
+        assert seen["rows"] == [(handle_id, True)], seen
         assert seen["cancelled"] is True, seen
         assert owners[0]._fleet_cancels[handle_id].is_set()
     finally:
