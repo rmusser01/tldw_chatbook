@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Awaitable, Callable, Mapping
 from datetime import date, datetime, time, timedelta
-from typing import Any, ClassVar
+from typing import TYPE_CHECKING, Any, ClassVar
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from loguru import logger
@@ -16,79 +16,49 @@ from textual.css.query import NoMatches, QueryError
 from textual.events import Resize
 from textual.widgets import Button, Input, Static
 
-from tldw_chatbook.Calendar_Interop.errors import (
-    CalendarError,
-    CalendarItemNotFound,
-    CalendarNotFound,
-    CalendarPermissionDenied,
-    CalendarRateLimitError,
-    CalendarReadOnlyError,
-    CalendarRouteDisabledError,
-    CalendarSyncError,
-    CalendarValidationError,
-)
 from tldw_chatbook.Constants import TAB_CALENDAR
-from tldw_chatbook.UI.Calendar.calendar_modals import (
-    CalDavAccountModal,
-    CalDavBindingModal,
-    CalendarAnnotationModal,
-    CalendarCreateModal,
-    CalendarItemModal,
-    CalendarLinksModal,
-    CalendarReminderModal,
-    CalendarTagsModal,
-)
-from tldw_chatbook.UI.Calendar.calendar_models import (
-    CalendarFilterState,
-    CalendarSnapshot,
-    CalendarViewMode,
-    filter_calendar_items,
-    is_item_editable,
-    resolve_internal_link_target,
-)
-from tldw_chatbook.UI.Calendar.calendar_sync_view import (
-    AccountActionRequested,
-    AddAccountRequested,
-    BindRemoteCalendarRequested,
-    BindingActionRequested,
-    CalendarSyncView,
-)
-from tldw_chatbook.UI.Calendar.calendar_widgets import (
-    CalendarAgendaView,
-    CalendarFilterRail,
-    CalendarItemInspector,
-    CalendarWeekView,
-    FilterChanged,
-    ItemActionRequested,
-    ItemSelected,
-    NewCalendarRequested,
-)
 from tldw_chatbook.UI.Navigation.base_app_screen import BaseAppScreen
 from tldw_chatbook.UI.Navigation.main_navigation import MainNavigationBar, NavigateToScreen
 from tldw_chatbook.UI.Navigation.screen_state_store import RuntimeIdentity
 from tldw_chatbook.Widgets.confirmation_dialog import ConfirmationDialog
 from tldw_chatbook.runtime_policy.types import PolicyDeniedError
-from tldw_chatbook.tldw_api.calendar_schemas import (
-    CalendarAnnotationCreateRequest,
-    CalendarAnnotationResponse,
-    CalendarCreateRequest,
-    CalendarItemCopyRequest,
-    CalendarItemCreateRequest,
-    CalendarItemUpdateRequest,
-    CalendarLinkResponse,
-    CalendarLocalTagsUpdateRequest,
-    CalendarReminderCreateRequest,
-    CalendarResponse,
-    CalendarSyncEventResponse,
-    CalendarViewItemResponse,
-    ExternalCalendarAccountCreateRequest,
-    ExternalCalendarAccountResponse,
-    ExternalCalendarBindingCreateRequest,
-    ExternalCalendarBindingResponse,
-    ExternalCalendarDiscoveryItem,
-)
 
-SnapshotLoader = Callable[[], Awaitable[CalendarSnapshot]]
+if TYPE_CHECKING:
+    from tldw_chatbook.UI.Calendar.calendar_models import (
+        CalendarSnapshot,
+        CalendarViewMode,
+    )
+    from tldw_chatbook.UI.Calendar.calendar_sync_view import (
+        AccountActionRequested,
+        AddAccountRequested,
+        BindRemoteCalendarRequested,
+        BindingActionRequested,
+    )
+    from tldw_chatbook.UI.Calendar.calendar_widgets import (
+        FilterChanged,
+        ItemActionRequested,
+        ItemSelected,
+        NewCalendarRequested,
+    )
+    from tldw_chatbook.tldw_api.calendar_schemas import (
+        CalendarAnnotationCreateRequest,
+        CalendarAnnotationResponse,
+        CalendarCreateRequest,
+        CalendarItemCreateRequest,
+        CalendarItemUpdateRequest,
+        CalendarLinkResponse,
+        CalendarReminderCreateRequest,
+        CalendarResponse,
+        CalendarSyncEventResponse,
+        CalendarViewItemResponse,
+        ExternalCalendarAccountCreateRequest,
+        ExternalCalendarAccountResponse,
+        ExternalCalendarBindingCreateRequest,
+        ExternalCalendarBindingResponse,
+        ExternalCalendarDiscoveryItem,
+    )
+
+SnapshotLoader = Callable[[], Awaitable["CalendarSnapshot"]]
 
 _NARROW_FILTER_COLLAPSE_WIDTH = 110
 _AGENDA_WINDOW_DAYS = 14
@@ -174,6 +144,8 @@ class CalendarScreen(BaseAppScreen):
         **kwargs: Any,
     ) -> None:
         super().__init__(app_instance, screen_name, **kwargs)
+        from tldw_chatbook.UI.Calendar.calendar_models import CalendarFilterState
+
         self._injected_scope_service = scope_service
         self.snapshot_loader = snapshot_loader
         self._view_mode: CalendarViewMode = "agenda"
@@ -353,6 +325,14 @@ class CalendarScreen(BaseAppScreen):
             )
 
             with Horizontal(id="calendar-body"):
+                from tldw_chatbook.UI.Calendar.calendar_sync_view import CalendarSyncView
+                from tldw_chatbook.UI.Calendar.calendar_widgets import (
+                    CalendarAgendaView,
+                    CalendarFilterRail,
+                    CalendarItemInspector,
+                    CalendarWeekView,
+                )
+
                 yield CalendarFilterRail(id="calendar-filter-rail")
                 with _CalendarMainPane(id="calendar-main-pane"):
                     yield CalendarAgendaView(
@@ -583,6 +563,8 @@ class CalendarScreen(BaseAppScreen):
 
     def _reset_for_source_change(self, next_source: str) -> None:
         del next_source
+        from tldw_chatbook.UI.Calendar.calendar_models import CalendarFilterState
+
         self._source_mode_override = None
         self._filter_state = CalendarFilterState()
         self._discovered_by_account.clear()
@@ -631,6 +613,11 @@ class CalendarScreen(BaseAppScreen):
 
     @work(exclusive=True, group="calendar-refresh")
     async def _load_snapshot_worker(self) -> None:
+        from tldw_chatbook.Calendar_Interop.errors import (
+            CalendarError,
+            CalendarRouteDisabledError,
+        )
+
         try:
             if self.snapshot_loader is not None:
                 snapshot = await self.snapshot_loader()
@@ -651,7 +638,7 @@ class CalendarScreen(BaseAppScreen):
             self.notify(self._last_error, severity="warning", markup=False)
             return
         except Exception as exc:  # noqa: BLE001 - load errors surface in callout, never crash
-            logger.opt(exception=True).warning("Calendar refresh failed: {}", exc)
+            logger.warning("Calendar refresh failed ({})", type(exc).__name__)
             self._route_disabled = False
             self._last_error = f"Calendar refresh failed: {exc}"
             self._render_error_state(self._last_error)
@@ -673,6 +660,8 @@ class CalendarScreen(BaseAppScreen):
         list[ExternalCalendarBindingResponse],
         list[CalendarSyncEventResponse],
     ]:
+        from tldw_chatbook.UI.Calendar.calendar_models import CalendarSnapshot
+
         scope = self._get_scope_service()
         mode = self._effective_source_mode()
         tz_name = self._timezone or "UTC"
@@ -806,6 +795,8 @@ class CalendarScreen(BaseAppScreen):
         )
 
     def _apply_snapshot(self, snapshot: CalendarSnapshot) -> None:
+        from tldw_chatbook.UI.Calendar.calendar_models import filter_calendar_items
+
         self._snapshot = snapshot
         self._calendars = list(snapshot.calendars)
         self._capabilities = [dict(cap) for cap in snapshot.capabilities]
@@ -974,6 +965,14 @@ class CalendarScreen(BaseAppScreen):
     def _sync_pane_visibility(self) -> None:
         if not self.is_mounted:
             return
+        from tldw_chatbook.UI.Calendar.calendar_sync_view import CalendarSyncView
+        from tldw_chatbook.UI.Calendar.calendar_widgets import (
+            CalendarAgendaView,
+            CalendarFilterRail,
+            CalendarItemInspector,
+            CalendarWeekView,
+        )
+
         is_sync = self._view_mode == "sync"
         show_rail = self._filter_rail_open and not is_sync
         show_inspector = self._inspector_open and not is_sync
@@ -1004,6 +1003,13 @@ class CalendarScreen(BaseAppScreen):
     def _sync_views_and_inspector(self) -> None:
         if not self.is_mounted:
             return
+        from tldw_chatbook.UI.Calendar.calendar_sync_view import CalendarSyncView
+        from tldw_chatbook.UI.Calendar.calendar_widgets import (
+            CalendarAgendaView,
+            CalendarFilterRail,
+            CalendarWeekView,
+        )
+
         try:
             rail = self.query_one("#calendar-filter-rail", CalendarFilterRail)
             rail.update_state(self._calendars, self._filter_state)
@@ -1055,6 +1061,11 @@ class CalendarScreen(BaseAppScreen):
         if item_id != previous_id:
             self._selected_annotations = []
         if self.is_mounted:
+            from tldw_chatbook.UI.Calendar.calendar_widgets import (
+                CalendarAgendaView,
+                CalendarWeekView,
+            )
+
             try:
                 agenda = self.query_one("#calendar-agenda-view", CalendarAgendaView)
                 agenda.select_item(item_id, emit=False)
@@ -1071,6 +1082,8 @@ class CalendarScreen(BaseAppScreen):
         item = self._selected_item()
         if item is None or item.calendar_item_id is None:
             self._selected_annotations = []
+        from tldw_chatbook.UI.Calendar.calendar_widgets import CalendarItemInspector
+
         try:
             inspector = self.query_one("#calendar-inspector", CalendarItemInspector)
             inspector.update_item(
@@ -1097,6 +1110,8 @@ class CalendarScreen(BaseAppScreen):
         if self._selected_item_id != view_item_id or not self.is_mounted:
             return
         self._selected_annotations = annotations
+        from tldw_chatbook.UI.Calendar.calendar_widgets import CalendarItemInspector
+
         try:
             inspector = self.query_one("#calendar-inspector", CalendarItemInspector)
             inspector.update_item(
@@ -1180,6 +1195,8 @@ class CalendarScreen(BaseAppScreen):
         item = self._selected_item()
         in_item_view = self._view_mode in {"agenda", "week"} and not self._route_disabled
         if action in {"edit_item", "delete_item"}:
+            from tldw_chatbook.UI.Calendar.calendar_models import is_item_editable
+
             return (
                 in_item_view
                 and item is not None
@@ -1199,6 +1216,10 @@ class CalendarScreen(BaseAppScreen):
                 and item.calendar_item_id is not None
             )
         if action == "open_linked":
+            from tldw_chatbook.UI.Calendar.calendar_models import (
+                resolve_internal_link_target,
+            )
+
             return (
                 in_item_view
                 and item is not None
@@ -1226,6 +1247,11 @@ class CalendarScreen(BaseAppScreen):
         self._move_item_selection(-1)
 
     def _move_item_selection(self, delta: int) -> None:
+        from tldw_chatbook.UI.Calendar.calendar_widgets import (
+            CalendarAgendaView,
+            CalendarWeekView,
+        )
+
         if self._view_mode == "agenda":
             view = self.query_one("#calendar-agenda-view", CalendarAgendaView)
             view.move_selection(delta, emit=True)
@@ -1236,11 +1262,15 @@ class CalendarScreen(BaseAppScreen):
     def action_prev_day_column(self) -> None:
         if self._view_mode != "week":
             return
+        from tldw_chatbook.UI.Calendar.calendar_widgets import CalendarWeekView
+
         self.query_one("#calendar-week-view", CalendarWeekView).move_day_column(-1, emit=True)
 
     def action_next_day_column(self) -> None:
         if self._view_mode != "week":
             return
+        from tldw_chatbook.UI.Calendar.calendar_widgets import CalendarWeekView
+
         self.query_one("#calendar-week-view", CalendarWeekView).move_day_column(1, emit=True)
 
     def action_prev_window(self) -> None:
@@ -1275,6 +1305,8 @@ class CalendarScreen(BaseAppScreen):
     def action_focus_filter(self) -> None:
         if self._view_mode not in {"agenda", "week"}:
             return
+        from tldw_chatbook.UI.Calendar.calendar_widgets import CalendarFilterRail
+
         if not self._filter_rail_open:
             self.filter_rail_open = True
         self.query_one("#calendar-filter-rail", CalendarFilterRail).focus_search()
@@ -1314,6 +1346,8 @@ class CalendarScreen(BaseAppScreen):
     def action_new_calendar(self) -> None:
         if not self._has_active_backend():
             return
+        from tldw_chatbook.UI.Calendar.calendar_modals import CalendarCreateModal
+
         mode = self._effective_source_mode()
         self.app.push_screen(
             CalendarCreateModal(default_timezone=self._timezone, source_mode=mode),
@@ -1348,6 +1382,10 @@ class CalendarScreen(BaseAppScreen):
 
     @work(exclusive=True, group="calendar-open-modal")
     async def _open_new_item_worker(self) -> None:
+        from tldw_chatbook.Calendar_Interop.errors import CalendarRouteDisabledError
+        from tldw_chatbook.UI.Calendar.calendar_modals import CalendarItemModal
+        from tldw_chatbook.UI.Calendar.calendar_widgets import CalendarWeekView
+
         scope = self._get_scope_service()
         if scope is None:
             return
@@ -1372,8 +1410,11 @@ class CalendarScreen(BaseAppScreen):
 
         default_day = self._anchor_date
         if self._view_mode == "week" and self.is_mounted:
-            week_view = self.query_one("#calendar-week-view", CalendarWeekView)
-            if week_view.buckets:
+            try:
+                week_view = self.query_one("#calendar-week-view", CalendarWeekView)
+            except (NoMatches, QueryError):
+                week_view = None
+            if week_view is not None and week_view.buckets:
                 default_day = week_view.buckets[week_view.active_day_index][0]
 
         self.app.push_screen(
@@ -1389,6 +1430,8 @@ class CalendarScreen(BaseAppScreen):
     def _on_create_item_modal(
         self, request: CalendarItemCreateRequest | CalendarItemUpdateRequest | None, mode: str
     ) -> None:
+        from tldw_chatbook.tldw_api.calendar_schemas import CalendarItemCreateRequest
+
         if not isinstance(request, CalendarItemCreateRequest):
             return
         self._run_mutation(
@@ -1405,6 +1448,9 @@ class CalendarScreen(BaseAppScreen):
             self._reselect_calendar_item_id = created.id
 
     def action_edit_item(self) -> None:
+        from tldw_chatbook.UI.Calendar.calendar_modals import CalendarItemModal
+        from tldw_chatbook.UI.Calendar.calendar_models import is_item_editable
+
         item = self._selected_item()
         if item is None or item.calendar_item_id is None or not is_item_editable(item):
             return
@@ -1424,6 +1470,8 @@ class CalendarScreen(BaseAppScreen):
         patch: CalendarItemCreateRequest | CalendarItemUpdateRequest | None,
         mode: str,
     ) -> None:
+        from tldw_chatbook.tldw_api.calendar_schemas import CalendarItemUpdateRequest
+
         if not isinstance(patch, CalendarItemUpdateRequest) or not patch.model_fields_set:
             return
         item_id = item.calendar_item_id
@@ -1443,6 +1491,8 @@ class CalendarScreen(BaseAppScreen):
             await scope.update_item(item_id, patch, mode=mode)
 
     def action_delete_item(self) -> None:
+        from tldw_chatbook.UI.Calendar.calendar_models import is_item_editable
+
         item = self._selected_item()
         if item is None or item.calendar_item_id is None or not is_item_editable(item):
             return
@@ -1485,12 +1535,16 @@ class CalendarScreen(BaseAppScreen):
         )
 
     async def _copy_item_op(self, item_id: int, mode: str) -> None:
+        from tldw_chatbook.tldw_api.calendar_schemas import CalendarItemCopyRequest
+
         scope = self._get_scope_service()
         if scope is not None:
             copied = await scope.copy_item(item_id, CalendarItemCopyRequest(), mode=mode)
             self._reselect_calendar_item_id = copied.id
 
     def action_edit_tags(self) -> None:
+        from tldw_chatbook.UI.Calendar.calendar_modals import CalendarTagsModal
+
         item = self._selected_item()
         if item is None or item.calendar_item_id is None:
             return
@@ -1515,6 +1569,10 @@ class CalendarScreen(BaseAppScreen):
     async def _update_tags_op(
         self, item_id: int, tags: list[str], mode: str
     ) -> None:
+        from tldw_chatbook.tldw_api.calendar_schemas import (
+            CalendarLocalTagsUpdateRequest,
+        )
+
         scope = self._get_scope_service()
         if scope is not None:
             await scope.update_local_tags(
@@ -1522,6 +1580,8 @@ class CalendarScreen(BaseAppScreen):
             )
 
     def action_add_annotation(self) -> None:
+        from tldw_chatbook.UI.Calendar.calendar_modals import CalendarAnnotationModal
+
         item = self._selected_item()
         if item is None or item.calendar_item_id is None:
             return
@@ -1561,6 +1621,9 @@ class CalendarScreen(BaseAppScreen):
 
     @work(exclusive=True, group="calendar-open-modal")
     async def _open_links_modal_worker(self, item: CalendarViewItemResponse) -> None:
+        from tldw_chatbook.Calendar_Interop.errors import CalendarRouteDisabledError
+        from tldw_chatbook.UI.Calendar.calendar_modals import CalendarLinksModal
+
         if item.calendar_item_id is None:
             return
         scope = self._get_scope_service()
@@ -1618,6 +1681,8 @@ class CalendarScreen(BaseAppScreen):
             await scope.delete_link(item_id, link_id, mode=mode)
 
     def action_create_reminder(self) -> None:
+        from tldw_chatbook.UI.Calendar.calendar_modals import CalendarReminderModal
+
         item = self._selected_item()
         if item is None or item.calendar_item_id is None:
             return
@@ -1657,6 +1722,10 @@ class CalendarScreen(BaseAppScreen):
             await scope.create_reminder(req, mode=mode)
 
     def action_open_linked(self) -> None:
+        from tldw_chatbook.UI.Calendar.calendar_models import (
+            resolve_internal_link_target,
+        )
+
         item = self._selected_item()
         if item is None:
             return
@@ -1673,8 +1742,9 @@ class CalendarScreen(BaseAppScreen):
 
     # -- CalDAV sync message handlers ----------------------------------------
 
-    @on(AddAccountRequested)
-    def _handle_add_account_requested(self, event: AddAccountRequested) -> None:
+    def on_add_account_requested(self, event: AddAccountRequested) -> None:
+        from tldw_chatbook.UI.Calendar.calendar_modals import CalDavAccountModal
+
         event.stop()
         if self._effective_source_mode() != "server":
             self.notify(
@@ -1705,8 +1775,7 @@ class CalendarScreen(BaseAppScreen):
         if scope is not None:
             await scope.create_external_calendar_account(req, mode="server")
 
-    @on(AccountActionRequested)
-    def _handle_account_action_requested(self, event: AccountActionRequested) -> None:
+    def on_account_action_requested(self, event: AccountActionRequested) -> None:
         event.stop()
         if event.action == "delete":
             self.app.push_screen(
@@ -1777,10 +1846,11 @@ class CalendarScreen(BaseAppScreen):
         except Exception as exc:  # noqa: BLE001
             self._handle_operation_error(exc)
 
-    @on(BindRemoteCalendarRequested)
-    def _handle_bind_remote_requested(
+    def on_bind_remote_calendar_requested(
         self, event: BindRemoteCalendarRequested
     ) -> None:
+        from tldw_chatbook.UI.Calendar.calendar_modals import CalDavBindingModal
+
         event.stop()
         self.app.push_screen(
             CalDavBindingModal(
@@ -1810,8 +1880,7 @@ class CalendarScreen(BaseAppScreen):
         if scope is not None:
             await scope.create_external_calendar_binding(req, mode="server")
 
-    @on(BindingActionRequested)
-    def _handle_binding_action_requested(self, event: BindingActionRequested) -> None:
+    def on_binding_action_requested(self, event: BindingActionRequested) -> None:
         event.stop()
         if event.action == "delete":
             self.app.push_screen(
@@ -1894,6 +1963,18 @@ class CalendarScreen(BaseAppScreen):
         self.refresh_calendar()
 
     def _handle_operation_error(self, exc: Exception) -> None:
+        from tldw_chatbook.Calendar_Interop.errors import (
+            CalendarError,
+            CalendarItemNotFound,
+            CalendarNotFound,
+            CalendarPermissionDenied,
+            CalendarRateLimitError,
+            CalendarReadOnlyError,
+            CalendarRouteDisabledError,
+            CalendarSyncError,
+            CalendarValidationError,
+        )
+
         if isinstance(exc, CalendarRouteDisabledError):
             self._handle_route_disabled(str(exc))
             self.notify(_ROUTE_DISABLED_RECOVERY_MESSAGE, severity="warning", markup=False)
@@ -1916,13 +1997,14 @@ class CalendarScreen(BaseAppScreen):
         ):
             self.notify(str(exc), severity="error", markup=False)
             return
-        logger.opt(exception=True).warning("Calendar operation failed: {}", exc)
+        logger.warning("Calendar operation failed ({})", type(exc).__name__)
         self.notify(f"Calendar operation failed: {exc}", severity="error", markup=False)
 
     # -- widget event handlers -----------------------------------------------
 
-    @on(FilterChanged)
-    def _on_filter_changed(self, event: FilterChanged) -> None:
+    def on_filter_changed(self, event: FilterChanged) -> None:
+        from tldw_chatbook.UI.Calendar.calendar_models import filter_calendar_items
+
         event.stop()
         self._filter_state = event.filter_state
         if self._snapshot is not None:
@@ -1933,18 +2015,15 @@ class CalendarScreen(BaseAppScreen):
             self._sync_views_and_inspector()
             self._sync_footer_shortcuts()
 
-    @on(NewCalendarRequested)
-    def _on_new_calendar_requested(self, event: NewCalendarRequested) -> None:
+    def on_new_calendar_requested(self, event: NewCalendarRequested) -> None:
         event.stop()
         self.action_new_calendar()
 
-    @on(ItemSelected)
-    def _on_item_selected(self, event: ItemSelected) -> None:
+    def on_item_selected(self, event: ItemSelected) -> None:
         event.stop()
         self._select_item(event.item_id, load_annotations=True)
 
-    @on(ItemActionRequested)
-    def _on_item_action_requested(self, event: ItemActionRequested) -> None:
+    def on_item_action_requested(self, event: ItemActionRequested) -> None:
         event.stop()
         if event.item_id is not None and event.item_id != self._selected_item_id:
             self._select_item(event.item_id, load_annotations=False)
