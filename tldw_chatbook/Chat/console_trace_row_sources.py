@@ -171,7 +171,9 @@ def saved_message_id(message: object, row: Mapping[str, Any]) -> str | None:
 
 
 def with_conversation_memory(
-    request: PreparedConsoleRequest | None, sent: Sequence[Mapping[str, Any]]
+    request: PreparedConsoleRequest | None,
+    before: Sequence[Mapping[str, Any]],
+    after: Sequence[Mapping[str, Any]],
 ) -> PreparedConsoleRequest | None:
     """Carry a compaction memory into a frozen Capture-On request (TASK-46519).
 
@@ -185,17 +187,26 @@ def with_conversation_memory(
     rest as a rewritten tail that hangs off the memory's boundary (ADR-337,
     2026-10-27 amendment).
 
+    The removed units are the history rows whose saved message the preflight
+    left out, matched by message id, not by content: a chat that repeats an
+    exchange word for word must lose the replaced copies, not the first equal
+    ones. The kept rows must then equal the frozen ones by role and content.
+
     Args:
         request: The request frozen at commit; None for a Capture-Off send.
-        sent: The rows the memory preflight produced for the same turn.
+        before: The rows the memory preflight was given, with message ids.
+        after: The rows it produced: the memory, then the rows it kept.
 
     Returns:
-        The request with the memory, or ``request`` unchanged when ``sent``
+        The request with the memory, or ``request`` unchanged when ``after``
         carries no text memory, the request leads with anything but at most
-        one rendered-system row, or the kept rows are not exactly some units
-        of ``request`` with one contiguous run removed, then its current user.
+        one rendered-system row, or the left-out rows are not one contiguous
+        run of whole units whose removal leaves exactly the kept rows. These
+        shapes are TASK-46521.
     """
-    memory = [row for row in sent if row.get(MEMORY_OWNER_KEY) == MEMORY_OWNER_VALUE]
+    from tldw_chatbook.Chat.console_chat_controller import NATIVE_MESSAGE_ID_KEY
+
+    memory = [row for row in after if row.get(MEMORY_OWNER_KEY) == MEMORY_OWNER_VALUE]
     provenance = None if request is None else request.provenance
     if (
         request is None
@@ -214,53 +225,66 @@ def with_conversation_memory(
     ):
         return request
 
+    def leading(rows: Sequence[Mapping[str, Any]]) -> int:
+        count = 0
+        while count < len(rows) and rows[count].get("role") == "system":
+            count += 1
+        return count
+
     def shape(rows: Sequence[Mapping[str, Any]]) -> list[tuple[Any, Any]]:
         return [(row.get("role"), freeze_json(row.get("content"))) for row in rows]
 
-    leading = 0
-    while leading < len(sent) and sent[leading].get("role") == "system":
-        leading += 1
-    kept = shape(sent[leading:])
     units = request.compactable
-    start = offset = 0  # the units kept before the memory's run
-    while start < len(units) and kept[offset:][: len(units[start].messages)] == shape(
-        units[start].messages
+    history = before[leading(before) : -1]  # the units' rows; the current user last
+    ids = [row.get(NATIVE_MESSAGE_ID_KEY) for row in history]
+    if len(ids) != sum(len(unit.messages) for unit in units) or any(
+        type(item) is not str for item in ids
     ):
-        offset += len(units[start].messages)
-        start += 1
-    for stop in range(start + 1, len(units) + 1):
-        tail = shape(
-            [row for unit in units[stop:] for row in unit.messages]
-            + list(request.active_request[:1])
-        )
-        if kept[offset : offset + len(tail)] != tail:
-            continue
-        parts = [
-            text
-            for row in (*request.system, *memory)
-            if (text := str(row["content"]).strip())
-        ]
-        system = {
-            **(request.system or ({"role": "system"},))[0],
-            "content": "\n\n".join(parts),
+        return request
+    kept_ids = {row.get(NATIVE_MESSAGE_ID_KEY) for row in after}
+    removed, offset = [], 0
+    for unit in units:
+        gone = {
+            item not in kept_ids for item in ids[offset : offset + len(unit.messages)]
         }
-        return replace(
-            request,
-            system=(system,),
-            compactable=units[:start] + units[stop:],
-            provenance=replace(
-                provenance,
-                system=provenance.system
-                or (
-                    ProviderArtifactTraceProvenance(
-                        TraceProvenanceSource.RENDERED_SYSTEM, provenance.capture_policy
-                    ),
+        if len(gone) != 1:  # a unit is removed whole or kept whole
+            return request
+        removed.append(gone.pop())
+        offset += len(unit.messages)
+    run = [index for index, gone in enumerate(removed) if gone]
+    if not run or run != list(range(run[0], run[-1] + 1)):
+        return request
+    start, stop = run[0], run[-1] + 1
+    tail = shape(
+        [row for unit in (*units[:start], *units[stop:]) for row in unit.messages]
+        + list(request.active_request[:1])
+    )
+    if shape(after[leading(after) :])[: len(tail)] != tail:
+        return request
+    parts = [
+        text
+        for row in (*request.system, *memory)
+        if (text := str(row["content"]).strip())
+    ]
+    system = {
+        **(request.system or ({"role": "system"},))[0],
+        "content": "\n\n".join(parts),
+    }
+    return replace(
+        request,
+        system=(system,),
+        compactable=units[:start] + units[stop:],
+        provenance=replace(
+            provenance,
+            system=provenance.system
+            or (
+                ProviderArtifactTraceProvenance(
+                    TraceProvenanceSource.RENDERED_SYSTEM, provenance.capture_policy
                 ),
-                compactable=provenance.compactable[:start]
-                + provenance.compactable[stop:],
             ),
-        )
-    return request
+            compactable=provenance.compactable[:start] + provenance.compactable[stop:],
+        ),
+    )
 
 
 __all__ = [

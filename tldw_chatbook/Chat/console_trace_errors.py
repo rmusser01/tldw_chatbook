@@ -70,19 +70,18 @@ def trimmed_history(error: BaseException, request: Any) -> int:
     Returns:
         The request's dropped message count, or 0.
     """
+    if (
+        type(error) is not TraceSurfaceChangeRefused
+        or error.kind != "count_or_span"
+        or error.prefix is None
+    ):
+        return 0
     leading = (
         len(request.semantic.system) + len(request.semantic.memory)
         if request.wire_style == "distinct_roles"
         else 0
     )
-    if (
-        type(error) is not TraceSurfaceChangeRefused
-        or error.kind != "count_or_span"
-        or error.prefix is None
-        or error.prefix > leading
-    ):
-        return 0
-    return request.dropped_messages
+    return request.dropped_messages if error.prefix <= leading else 0
 
 
 class TraceReservationRefused(ValueError):

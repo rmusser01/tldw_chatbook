@@ -25195,6 +25195,7 @@ class ConsoleChatController:
         provider_messages = [
             row for row in provider_messages if row not in retained_hook_rows
         ]
+        preflight_rows = provider_messages
         if isinstance(resolution, ConsoleProviderResolution):
             (
                 provider_messages,
@@ -25220,6 +25221,8 @@ class ConsoleChatController:
             )
             if context_block is not None:
                 return context_block
+        from .console_trace_row_sources import with_conversation_memory as with_memory
+        plain_request = with_memory(trace_request, preflight_rows, provider_messages)
         hook_owner = getattr(self, "_hooks_v2_submissions", {}).get(
             asyncio.current_task()
         )
@@ -25466,7 +25469,7 @@ class ConsoleChatController:
                 generation_token=generation_token,
                 before_provider_dispatch=before_provider_dispatch,
                 capture_mode_override=capture_mode_override,
-                trace_request=trace_request,
+                trace_request=plain_request,
                 plugin_context=_native_provider_entries(
                     turn_context.skill_context_maximum,
                     provider_messages,
@@ -26190,9 +26193,6 @@ class ConsoleChatController:
             provider_messages,
             prefill,
         )
-        from .console_trace_row_sources import with_conversation_memory  # TASK-46519
-
-        trace_request = with_conversation_memory(trace_request, provider_messages)
         dispatch_request: Any = provider_messages
         capture_mode = capture_mode_override or ConsoleTraceCaptureMode.CAPTURE_OFF
         if capture_mode_override is None and preparation_id is not None:

@@ -86,6 +86,23 @@ def _carries_memory(call) -> bool:
     return MEMORY_OPEN_TAG in str(call)
 
 
+def _traced_system(app):
+    """The latest trace call's rebuilt system message (single preamble)."""
+    from tldw_chatbook.Chat.console_trace_native_reader import (
+        ConsoleTraceNativeReader,
+    )
+
+    with app.db.transaction() as cursor:
+        (turn,) = cursor.execute(
+            "SELECT turn_id FROM console_trace_calls ORDER BY rowid DESC LIMIT 1"
+        ).fetchone()
+    return (
+        ConsoleTraceNativeReader(app.db)
+        .read_calls(turn)[-1]
+        .capture.request.get("system_message")
+    )
+
+
 @pytest.mark.usefixtures("shut_down_console_controllers")
 @pytest.mark.parametrize(
     ("hosted", "compaction"),
@@ -139,6 +156,8 @@ async def test_a_compacted_captured_character_chat_sends_and_records_its_memory(
             # Every request the provider got is one the trace recorded.
             sent = _chat_calls(app)
             assert _rows(_traced(app)) == _rows(sent[-1][1]), turn
+            if hosted:  # the system message, memory included, too
+                assert _traced_system(app) == sent[-1][0], turn
             assert len(_calls(app)) == len(sent), turn
 
         # A summary was paid for, and the provider got it.
@@ -187,5 +206,37 @@ async def test_a_range_memory_reaches_a_captured_character_chat(tmp_path, monkey
             assert str(sent[-1][1]).count("Turn 0: ") == 1, turn
             assert _rows(_traced(app)) == _rows(sent[-1][1]), turn
             assert len(_calls(app)) == len(sent), turn
+        assert _trim_counts(app, session_id) == []
+        assert app.reservation_errors == []
+
+
+@pytest.mark.usefixtures("shut_down_console_controllers")
+async def test_repeated_identical_exchanges_lose_the_copies_the_memory_replaced(
+    tmp_path, monkeypatch
+):
+    """Every message and reply is the same text, so the units are equal by
+    content: the memory's units are picked by message id, not by the first
+    equal rows (TASK-46519 review round 2: message 12 lost the wrong copies
+    and every later message stopped at the trace card)."""
+    async with _console(tmp_path, monkeypatch, project=False) as app:
+        session_id = _character_session(app)
+        app.store.set_session_context_policy_overrides(
+            session_id,
+            ConsoleContextPolicyOverrides(
+                compaction_mode=ContextCompactionMode.AUTOMATIC
+            ),
+        )
+        controller = app.controller
+        for turn in range(24):
+            await controller.submit_draft(_LONG, session_id=session_id)
+            assert _status(app, session_id) == "completed", (
+                turn,
+                controller.run_state_for(session_id).visible_copy,
+                app.reservation_errors,
+            )
+            sent = _chat_calls(app)
+            assert _rows(_traced(app)) == _rows(sent[-1][1]), turn
+            assert len(_calls(app)) == len(sent), turn
+        assert _carries_memory(_chat_calls(app)[-1])
         assert _trim_counts(app, session_id) == []
         assert app.reservation_errors == []
