@@ -10,6 +10,7 @@ import pytest
 
 from Tests.Agents.hook_test_utils import trusted_hook_engine
 
+from Tests.Chat.conftest import shut_down_controllers
 from Tests.Chat.console_close_helpers import close_controller_session
 from Tests.console_provider_doubles import until_provider_starts
 from tldw_chatbook.Agents.agent_models import (
@@ -2736,12 +2737,14 @@ async def test_active_session_failure_toast_not_refired_on_terminal_restamp():
 
 
 @pytest.fixture
-def owned_store():
+async def owned_store(shut_down_console_controllers):
     """Close every handle of each store a test builds, at teardown (TASK-45910).
 
     A dropped store's open handle is never collected: its storage lease's
     participant holds it. The lease then stays live for the rest of the
-    worker, and every later backup pause test there fails its drain.
+    worker, and every later backup pause test there fails its drain. The
+    test's controllers are shut down first, since a shutdown can reopen a
+    store (``shut_down_controllers``).
     """
     stores = []
 
@@ -2750,9 +2753,15 @@ def owned_store():
         return store
 
     yield own
-    for store in stores:
-        store.close()
-        assert store.close_idle_connections(), f"{store!r} still has a handle in use"
+    try:
+        await shut_down_controllers(shut_down_console_controllers)
+    finally:
+        busy = []
+        for store in stores:
+            store.close()
+            if not store.close_idle_connections():
+                busy.append(store)
+    assert not busy, f"stores still have a handle in use: {busy!r}"
 
 
 def test_inactive_direct_terminal_outcome_publishes_and_corrects_receipt(
@@ -8217,11 +8226,16 @@ async def test_durable_capture_on_composes_exact_trace_request_through_real_agen
         )
         assert provenances[1].messages_payload[0] == provenances[0].messages_payload[0]
     finally:
-        runs_db.close()
         await gateway.aclose()
-        chat_db.close_connection()
-        # The agent loop and executor threads opened their own handles (TASK-45910).
-        assert chat_db.close_idle_connections()
+        try:
+            # TASK-45910: before the closes; a shutdown can reopen chat_db.
+            await shut_down_controllers([controller])
+        finally:
+            runs_db.close()
+            chat_db.close_connection()
+            # The agent loop and executor threads opened their own handles.
+            closed = chat_db.close_idle_connections()
+    assert closed
 
 
 @pytest.mark.asyncio
@@ -8351,6 +8365,7 @@ async def test_two_saved_turns_keep_history_references_through_production_trace(
         agent_runtime_enabled=True,
         agent_bridge=bridge,
     )
+    body_failed = False
     try:
         first = await controller.submit_draft("Observe the sky.", session_id=session.id)
         assert first.accepted
@@ -8818,22 +8833,26 @@ async def test_two_saved_turns_keep_history_references_through_production_trace(
         store.end_app_runtime()
         assert chat_db.registered_connection_count() == 2
         assert observer_connection.execute("SELECT 1").fetchone()[0] == 1
+    except BaseException:
+        body_failed = True
+        raise
     finally:
         store.end_app_runtime()
-        runs_db.close()
         await gateway.aclose()
-        # TASK-45910: shut down before the closes below. Left to the conftest's
-        # teardown, a shutdown refused for a pending dispatch reopened chat_db on
-        # this thread after them, and that handle outlived the test.
         try:
-            await asyncio.wait_for(controller.shutdown(), 5)
-        except ValueError as error:
-            if str(error) != "Resolve pending dispatch before changing conversation branches.":
-                raise
-        chat_db.close_connection()
-        trace_observer.close_connection()
-        # Every handle on the file, whichever thread or store opened it.
-        assert chat_db.close_idle_connections()
+            # TASK-45910: before the closes. Left to the conftest's teardown,
+            # the shutdown reopened chat_db after them, and that handle
+            # outlived the test.
+            await shut_down_controllers([controller])
+        finally:
+            runs_db.close()
+            chat_db.close_connection()
+            trace_observer.close_connection()
+            # Every handle on the file, whichever thread or store opened it.
+            closed = chat_db.close_idle_connections()
+        # Some scenarios return early from the body, so assert here.
+        if not body_failed:
+            assert closed
 
 
 @pytest.mark.asyncio
@@ -10813,7 +10832,8 @@ def test_late_settlement_decision_serializes_with_terminal_commit(
             controller_thread.join(timeout=1)
         db.close_connection()
         # Both settle threads opened their own handles (TASK-45910).
-        assert db.close_idle_connections()
+        closed = db.close_idle_connections()
+    assert closed
 
 
 def test_late_settlement_waits_for_terminal_writer_without_conflict(tmp_path) -> None:
@@ -10891,7 +10911,8 @@ def test_late_settlement_waits_for_terminal_writer_without_conflict(tmp_path) ->
         bridge_thread.join(timeout=1)
         db.close_connection()
         # Both writer threads opened their own handles (TASK-45910).
-        assert db.close_idle_connections()
+        closed = db.close_idle_connections()
+    assert closed
 
 
 def test_abandoned_variant_rejects_late_thinking_from_restored_attempt(
@@ -11718,24 +11739,6 @@ class _PayloadCapturingGateway(StreamingGateway):
         self.messages = messages
         for chunk in ("ok",):
             yield chunk
-
-
-@pytest.fixture
-def owned_workspace_registry(monkeypatch):
-    """Own the process-wide workspace registry an expansion builds (TASK-45910).
-
-    The first expansion in a process builds it on the loop's executor thread,
-    and that thread's handle outlived the test. Close every handle of the
-    instance this test built; monkeypatch then restores the previous one.
-    """
-    from tldw_chatbook.Tools import workspace_file_roots
-
-    monkeypatch.setattr(workspace_file_roots, "_default_registry_instance", None)
-    yield
-    registry = workspace_file_roots._default_registry_instance
-    if registry is not None:
-        registry.db.close()
-        assert registry.db.close_idle_connections()
 
 
 @pytest.mark.asyncio

@@ -66,13 +66,7 @@ async def shut_down_console_controllers():
     controller built while the test runs, shuts down the ones still open at
     teardown, and fails the test if one is still open after that.
 
-    One shutdown failure is only a warning: a test that leaves a dispatch
-    checkpoint pending on purpose makes ``_finish_begin_shutdown`` refuse to
-    delete its preparation's row with exactly ``_PENDING_DISPATCH_REFUSAL``,
-    and that refusal is the product's. Any other shutdown error fails the
-    test, raised after every controller has been tried. ``shutdown()``
-    absorbs cancellation, so the 5 s bound is soft: a stuck shutdown runs to
-    pytest-timeout, which fails the test.
+    See ``shut_down_controllers`` for what fails the test.
 
     Yields:
         The controllers built so far, in build order.
@@ -88,8 +82,30 @@ async def shut_down_console_controllers():
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(ConsoleChatController, "__init__", init)
         yield built
+    await shut_down_controllers(built)
+
+
+async def shut_down_controllers(controllers) -> None:
+    """Shut down each controller still open, and fail if one stays open.
+
+    One shutdown failure is only a warning: a test that leaves a dispatch
+    checkpoint pending on purpose makes ``_finish_begin_shutdown`` refuse to
+    delete its preparation's row with exactly ``_PENDING_DISPATCH_REFUSAL``,
+    and that refusal is the product's. Any other shutdown error fails the
+    test, raised after every controller has been tried. ``shutdown()``
+    absorbs cancellation, so the 5 s bound is soft: a stuck shutdown runs to
+    pytest-timeout, which fails the test.
+
+    A test that closes the databases its controllers use calls this before
+    those closes (TASK-45910). A shutdown abandons each open preparation in a
+    write transaction, which reopens a handle on a database already closed,
+    and that handle then outlives the test.
+
+    Args:
+        controllers: The controllers to shut down; disposed ones are skipped.
+    """
     errors = []
-    for controller in reversed(built):
+    for controller in reversed(controllers):
         if controller._disposed:
             continue
         try:
@@ -101,10 +117,29 @@ async def shut_down_console_controllers():
             warnings.warn(f"Console controller shutdown refused: {error}", stacklevel=1)
         except Exception as error:  # noqa: BLE001 - raised after every controller
             errors.append(error)
-    running = [controller for controller in built if not controller._disposed]
+    running = [controller for controller in controllers if not controller._disposed]
     assert not running, f"{len(running)} Console controller(s) left running"
     if errors:
         raise BaseExceptionGroup("Console controller shutdown failed", errors)
+
+
+@pytest.fixture
+def owned_workspace_registry(monkeypatch):
+    """Own the process-wide workspace registry the test builds.
+
+    The real bridge, or a reference expansion, builds it on the first caller's
+    thread, which may be a worker or the loop's executor thread (TASK-45910).
+    Close every handle of the instance this test built; monkeypatch then
+    restores the previous one.
+    """
+    from tldw_chatbook.Tools import workspace_file_roots
+
+    monkeypatch.setattr(workspace_file_roots, "_default_registry_instance", None)
+    yield
+    registry = workspace_file_roots._default_registry_instance
+    if registry is not None:
+        registry.db.close()
+        assert registry.db.close_idle_connections()
 
 
 class StreamingGateway:
