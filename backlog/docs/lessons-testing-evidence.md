@@ -9,11 +9,23 @@
 ## Every node passed alone and in groups; the file's first whole run still failed 15 (TASK-42242, 2026-12-11)
 
 **Incident.** `Tests/UI/test_console_native_chat_flow.py` failed 288 of 370 nodes on dev 647f3e6484 under the light job's per-file command, 214 of them on `raw_source_selection_changed`. A module `pytestmark = pytest.mark.bootstrap_profile` cleared those, and each of the 78 left was then fixed, or filed and xfailed on its defect, and checked alone and in its cluster. The first whole-file run after that failed 15 nodes that had passed every smaller run. Three causes:
-- `ConsoleTranscript.select_message` does nothing for a row the transcript does not hold yet, and the projection of the sync after an append can land a pass later. A probe of the 14 `-k save_as` nodes found the row missing at select time in 3 of 8 selections, each one a failure (TASK-33628.28's race).
+- `ConsoleTranscript.select_message` does nothing for a row the transcript does not hold yet, and the projection of the sync after an append can land a pass later. A probe of the 14 `-k save_as` nodes found the row missing at select time in 3 of 8 selections, each one a failure (the same race as the shared Delete test helper's selection race).
 - `_wait_for_text(console, pilot, "hello")` scanned the whole screen. Bootstrap-profile tests share one data folder, so an earlier test's saved chat titled "hello" on the rail satisfied the wait before the reply existed.
 - `MessagePump.is_attached` reads False once `App._exit` is set. A Console swap checked attachment, awaited, and then mounted; a teardown that began during the await turned the mount into an unhandled `MountError` (TASK-42242.4).
 
 **What to do.** Once a module marker lets trapped tests run, run the file whole with the CI command, at least three times, before calling it green. Wait for text in the widget that owns it, not the screen. Select a transcript row only once the transcript holds it. Check attachment right before a mount that follows an await.
+
+## An xfail raised at a test's first check left a privacy pin unrun and green (TASK-42242 review, 2026-12-12)
+
+**Incident.** Four nodes in `Tests/UI/test_console_native_chat_flow.py` were non-strict xfails on `_IdleRedrawSkipped`, which `_assert_redrawn` raised at the first check that only a forced redraw passed (TASK-42242.3). Each test stopped there, so nothing after it ran. One was `test_save_image_button_reflects_the_real_screen_ephemeral_accessor`, the only mounted guard that Save Image stays disabled in ephemeral chats: with the accessor's name broken, it stayed XFAIL 3 of 3. Running the tests to their end turned up three more red checks: hiding the preview, the prune of a cleared preview, and graphics mode never drawn. The old graphics check had passed against the stale pixels row, which carries the same id.
+
+**What to do.** When a test meets a known defect partway through, record it, get past it (here, force the redraw) and raise the xfail's exception after the body has finished (`_idle_redraw_xfail` keeps the records in a `ContextVar`). A test that pins something other than the defect should force past it and stay unmarked. Prove it with `--runxfail`, which should show the raise at the end with every recorded skip, and with a mutation of a line after the first skip, which must fail as itself.
+
+## A focus trace has to record who asked, and a `call_next` can be a timer (TASK-42242 review, 2026-12-12)
+
+**Incident.** A workspace-resume helper focused a tree and pressed Enter; in whole-file runs Enter sometimes reached the composer. The first fix called `tree.action_select_cursor()` and so skipped the key. A trace of `Screen.set_focus` showed only Textual's callback machinery, because `Widget.focus()` defers through `call_later`. Recording the stack at `Widget.focus()` found `ChatScreen._restore_console_workbench_focus` arriving through `call_next`, which looked like an explicit `call_next` caller. It was the mount-time `set_timer(0.2, ...)`: Textual 8.2.8's `set_timer` wraps its callback as `partial(self.call_next, callback)`. The restore moved focus because the tree sat in a collapsed rail section. The test was driving a control no user can reach, and skipping the key had hidden that.
+
+**What to do.** Wrap `Widget.focus` (the requester), `Screen.set_focus` (what applied) and the schedulers (`call_next`, `call_after_refresh`, `set_timer`) for the callback you suspect. Before working around a key that lands elsewhere, check that the target is displayed (`_is_console_widget_displayed` walks the ancestors).
 
 ## A truncated pytest diff of two thread lists was filed as "a read still made on the main thread"; it was one read too many (TASK-42575, 2026-12-11)
 
