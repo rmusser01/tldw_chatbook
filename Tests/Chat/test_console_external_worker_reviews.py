@@ -38,6 +38,7 @@ from tldw_chatbook.Chat.console_project_instructions import (
 )
 from tldw_chatbook.Tools import workspace_tool_executor
 from tldw_chatbook.Tools.external_file_scan import (
+    READ_EXTERNAL_MATCH,
     ExternalReadBudget,
     external_file_worker_available,
     scan_external_files,
@@ -157,7 +158,7 @@ async def test_match_read_only_conflicts_with_writes_to_its_file(
                 ):
                     return attachment.invoke(
                         provider,
-                        external.READ_EXTERNAL_MATCH,
+                        READ_EXTERNAL_MATCH,
                         {"match_id": "observed-match"},
                     )
             finally:
