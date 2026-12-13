@@ -1461,6 +1461,8 @@ def test_light_runner_fails_on_any_red_file_and_warns_on_an_empty_one(
         "Tests/Architecture/test_backup_owner_inventory.py",
         "Tests/Backup_Recovery/test_home_citation_retirement.py",
         "Tests/Chat/test_workflow_activity_admission.py",
+        # TASK-42242: 371 Console tests, 19-25 min serially.
+        "Tests/UI/test_console_native_chat_flow.py",
         "Tests/UI/test_console_workflow_navigation.py",
     ],
 )

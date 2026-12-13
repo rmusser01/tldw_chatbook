@@ -1,5 +1,7 @@
 import asyncio
+import functools
 import time
+from contextvars import ContextVar
 from copy import deepcopy
 import inspect
 import json
@@ -160,9 +162,10 @@ class _IdleRedrawSkipped(AssertionError):
     only on the screen (the original-attempt preview, the selected row's
     fork eligibility, image readiness and view mode): the TASK-34958 gate
     (c6d91555a4) does not see it, and the 0.2 s tick that forces a redraw
-    every 15th pass stops when no run is active. `_assert_redrawn` raises it
-    only when a forced redraw makes the check pass; its nodes are xfails on
-    this class alone, so any other failure stays red.
+    every 15th pass stops when no run is active. `_assert_redrawn` records
+    it only when a forced redraw makes the check pass, and
+    `_idle_redraw_xfail` raises it once the whole test has run; those nodes
+    are xfails on this class alone, so any other failure stays red.
     """
 
 
@@ -176,6 +179,36 @@ _IDLE_REDRAW_XFAIL = pytest.mark.xfail(
         "screen-only change (c6d91555a4's TASK-34958 gate)"
     ),
 )
+
+#: The redraws `_assert_redrawn` had to force in the running test, or None
+#: outside an `_idle_redraw_xfail` test.
+_IDLE_REDRAW_SKIPS: ContextVar[list[str] | None] = ContextVar(
+    "_IDLE_REDRAW_SKIPS", default=None
+)
+
+
+def _idle_redraw_xfail(test):
+    """Mark ``test`` as TASK-42242.3's xfail without cutting it short.
+
+    `_assert_redrawn` forces each skipped redraw and records it, so every
+    later assertion in the test still runs and still fails as itself; only
+    after the body has finished does a recorded skip raise
+    `_IdleRedrawSkipped`, the one exception the mark accepts (TASK-42242
+    review: raising at the first skip left the rest of each test unrun).
+    """
+
+    @functools.wraps(test)
+    async def run_to_the_end(*args, **kwargs):
+        skips: list[str] = []
+        token = _IDLE_REDRAW_SKIPS.set(skips)
+        try:
+            await test(*args, **kwargs)
+        finally:
+            _IDLE_REDRAW_SKIPS.reset(token)
+        if skips:
+            raise _IdleRedrawSkipped("; ".join(skips))
+
+    return _IDLE_REDRAW_XFAIL(run_to_the_end)
 
 
 class _SetupFlashTookFocus(AssertionError):
@@ -240,15 +273,31 @@ def _raise_if_setup_flash(console, setup_focus_calls: list[bool], describe: str)
         raise _SetupFlashTookFocus(describe)
 
 
-async def _assert_redrawn(console, pilot, check, describe: str) -> None:
-    """Assert ``check()`` now; name TASK-42242.3 if only a forced redraw passes it."""
+async def _assert_redrawn(console, pilot, check, describe: str, *, redraw=None) -> None:
+    """Assert ``check()``, forcing the redraw TASK-42242.3 can skip.
+
+    A check that passes only after a forced redraw is recorded for
+    `_idle_redraw_xfail` to raise at the end of the test, and the test
+    carries on from the redrawn state. A check that fails even then fails
+    here, as itself. Outside such a test the skip raises at once.
+
+    ``redraw`` replaces the single forced transcript pass when the state
+    needs more than one to settle (an awaitable callable).
+    """
     if check():
         return
-    await console._sync_native_console_transcript(force=True)
-    await pilot.pause()
-    if check():
-        raise _IdleRedrawSkipped(f"{describe}, until a forced redraw (TASK-42242.3)")
-    raise AssertionError(describe)
+    if redraw is None:
+        await console._sync_native_console_transcript(force=True)
+        await pilot.pause()
+    else:
+        await redraw()
+    if not check():
+        raise AssertionError(describe)
+    skip = f"{describe}, until a forced redraw (TASK-42242.3)"
+    skips = _IDLE_REDRAW_SKIPS.get()
+    if skips is None:
+        raise _IdleRedrawSkipped(skip)
+    skips.append(skip)
 
 
 DUMMY_OPENAI_API_KEY = "DUMMY_OPENAI_API_KEY"
@@ -3683,7 +3732,6 @@ async def test_saved_recipe_apply_creates_unsaved_prompt_copy_with_zero_recipe_u
         await _press_once_mounted(modal, pilot, "#console-prompts-recipe-saved")
         await _press_once_mounted(modal, pilot, "#console-prompts-result-recipe-1")
         await _wait_for_selector(modal, pilot, "#prompt-editor-apply", timeout=4.0)
-        await _wait_for_selector(modal, pilot, "#prompt-editor-apply", timeout=4.0)
         modal.query_one("#prompt-editor-apply", Button).press()
         for _ in range(8):
             await pilot.pause()
@@ -4579,8 +4627,9 @@ async def _wait_for_top_screen_selector(
 async def _select_when_held(transcript, pilot, message_id: str) -> None:
     """Select ``message_id`` once ``transcript`` holds its row.
 
-    TASK-33628.28's race, met in this file by TASK-42242:
-    `ConsoleTranscript.select_message` returns without doing anything while
+    The shared Delete test helper's selection race, met in this file by
+    TASK-42242: `ConsoleTranscript.select_message` returns without doing
+    anything while
     the transcript does not hold the row, and the projection of the sync
     that follows an append can land a pass later, so a select made straight
     after that sync was sometimes lost and the wait for the row's action
@@ -4657,19 +4706,53 @@ async def _wait_for_active_session(
     )
 
 
-async def _open_console_inspector_rail(console: ChatScreen, pilot) -> None:
-    """Open the right rail before asserting inspector-visible content.
+async def _finish_console_rail_preference_saves(pilot) -> None:
+    """Wait, bounded, for the rail-state config writes a section toggle starts.
 
-    TASK-42242: wait for the Console's own first rail sync before opening.
-    That sync applies the stored (closed) state, so a visibility set made
-    before it ran (`_last_console_rail_state` still None) was undone: 5 of 6
-    probes that opened the rail straight after mount read the Inspector as
-    hidden with a 0x0 region, and 6 of 6 passed once opened after the sync.
+    TASK-42242: a toggle persists the rail state on a thread worker. A `-n 4`
+    whole-file run's teardown found one such write still running 6 s after
+    the app had exited, past the app's 3 s worker grace ("Native app workers
+    remain uncertain"); the product side is TASK-42242.8. `asyncio.wait`
+    returns a straggler instead of hanging on it, as the app's own
+    `_cancel_and_settle_workers` does.
+    """
+    saves = [
+        asyncio.ensure_future(worker.wait())
+        for worker in list(pilot.app.workers)
+        if worker.name == "_save_console_rail_preferences"
+    ]
+    if not saves:
+        return
+    done, unsettled = await asyncio.wait(saves, timeout=20.0)
+    for save in unsettled:
+        save.cancel()
+    assert not unsettled, (
+        f"{len(unsettled)} rail-state save worker(s) still running 20 s after "
+        "a rail section toggle (TASK-42242.8)"
+    )
+    for save in done:
+        save.result()  # a failed save still fails the test
+
+
+async def _wait_for_first_console_rail_sync(console: ChatScreen, pilot) -> None:
+    """Wait until the Console's own first rail sync has applied the stored state.
+
+    TASK-42242: that sync applies the stored (closed) state, so a visibility
+    set made before it ran (`_last_console_rail_state` still None) was undone:
+    5 of 6 probes that opened the right rail straight after mount read the
+    Inspector as hidden with a 0x0 region, and 6 of 6 passed once opened
+    after the sync. Both rail-opening helpers below wait here first.
     """
     for _ in range(_POLL_ATTEMPTS):
         if console._last_console_rail_state is not None:
-            break
+            return
         await pilot.pause(_POLL_INTERVAL_SECONDS)
+    raise AssertionError("the Console's first rail sync never ran")
+
+
+async def _open_console_inspector_rail(console: ChatScreen, pilot) -> None:
+    """Open the right rail before asserting inspector-visible content."""
+    await _wait_for_first_console_rail_sync(console, pilot)
     rail_state = replace(
         console._current_console_rail_state(),
         right_open=True,
@@ -4694,6 +4777,7 @@ async def _open_console_inspector_rail(console: ChatScreen, pilot) -> None:
 
 async def _open_console_context_rail(console: ChatScreen, pilot) -> None:
     """Open the left rail before asserting context-visible content."""
+    await _wait_for_first_console_rail_sync(console, pilot)
     rail_state = replace(
         console._current_console_rail_state(),
         left_open=True,
@@ -5059,15 +5143,26 @@ async def _click_console_workspace_conversation_for_id(
         if tree is not None:
             node = tree.conversation_nodes.get(conversation_id)
             if node is not None:
+                # TASK-42242: the tree lives in the rail's Workspace section,
+                # which is collapsed here (`display: none`), and a user opens
+                # it before using the tree. Focusing the hidden tree directly
+                # let the Console's mount-time focus restore (its 0.2 s
+                # `set_timer`, late under whole-file load) move focus to the
+                # composer, as it does for any hidden control, so Enter
+                # landed there and the conversation never opened. A probe:
+                # with the section hidden, that restore took the focus and
+                # Enter opened nothing (3 of 3); opened as below, the tree
+                # kept focus and Enter opened the conversation (3 of 3).
+                if not console._is_console_widget_displayed(str(tree.id)):
+                    console._toggle_console_rail_section("workspace", next_open=True)
+                    for _ in range(_POLL_ATTEMPTS):
+                        if console._is_console_widget_displayed(str(tree.id)):
+                            break
+                        await pilot.pause(_POLL_INTERVAL_SECONDS)
+                    await _finish_console_rail_preference_saves(pilot)
                 tree.move_cursor(node)
                 tree.focus()
-                # TASK-42242: activate through the tree's own Enter action,
-                # not a key press. A key goes to whatever holds focus when it
-                # is dispatched, and in whole-file runs focus had moved to the
-                # composer first, so Enter landed there and the conversation
-                # never opened (a probe that moved focus between the two
-                # steps failed 3 of 3 with Enter and passed 3 of 3 this way).
-                tree.action_select_cursor()
+                await pilot.press("enter")
                 await pilot.pause()
                 return str(tree.id)
         await pilot.pause(0.05)
@@ -5640,17 +5735,30 @@ async def test_console_native_blocked_send_preserves_composer_text_and_shows_rec
 
         # A composer send keeps its own text as the draft until the turn is
         # accepted, so a refused one leaves it there for the user, and its
-        # recovery holds the same text (TASK-33621.20, e4813d523a; the
-        # composer's `note_draft_sending`). The empty-composer custody
-        # expectation set in 3601b7134f predates that (TASK-42242).
+        # recovery holds the same text. The Send button has sent as Enter
+        # does since 1393efb623 (TASK-33620.15), capturing the draft rather
+        # than taking it out of the composer; 98badbc6df (TASK-33620.15.26)
+        # marks that capture (`note_draft_sending`), and e4813d523a
+        # (TASK-33621.20) has Restore rely on it. The empty-composer custody
+        # expectation set in 3601b7134f predates all three (TASK-42242).
         assert composer.draft_text() == "blocked draft"
         runtime = console._console_runtime()
         session_id = console._ensure_console_chat_store().active_session_id
         recovery = runtime.recoveries_for_session(session_id)
         assert len(recovery) == 1 and recovery[0].draft == "blocked draft"
-        runtime.restore_turn_recovery(recovery[0].turn_id)
-        console._prompt_queue._load_recovered_turn(session_id)
+        # Restore has to put the text back itself: empty the composer first,
+        # as a user who cleared it would, then take the Restore action's own
+        # path and check it consumed the recovery (TASK-42242 review: with
+        # the text still in the composer, this check could not fail).
+        composer.clear_draft()
+        await pilot.pause()
+        assert composer.draft_text() == ""
+        await console._prompt_queue._handle_turn_recovery_intent(
+            session_id, f"turn-recovery:restore:{recovery[0].turn_id}"
+        )
+        await pilot.pause()
         assert composer.draft_text() == "blocked draft"
+        assert runtime.recoveries_for_session(session_id) == ()
 
 
 @pytest.mark.parametrize(
@@ -7284,7 +7392,7 @@ def test_console_original_attempt_action_parser_prefers_full_prefix():
 
 
 @pytest.mark.asyncio
-@_IDLE_REDRAW_XFAIL
+@_idle_redraw_xfail
 async def test_console_original_attempt_preview_toggles_without_changing_selected_content():
     app = _build_test_app()
     app.copy_to_clipboard = Mock()
@@ -7402,13 +7510,33 @@ async def test_console_original_attempt_preview_toggles_without_changing_selecte
         )
         await pilot.pause()
         assert console._console_original_attempt_previews == {}
-        assert len(console.query(f"#console-original-attempt-{message.id}")) == 0
+        # Hiding the preview is the same screen-only change as showing it,
+        # so an idle sync can skip this redraw too (TASK-42242.3; reached
+        # only once the test ran past its first skip).
+        for _ in range(40):
+            if not console.query(preview_selector):
+                break
+            await pilot.pause(0.05)
+        await _assert_redrawn(
+            console,
+            pilot,
+            lambda: not console.query(preview_selector),
+            "the original attempt preview row stayed after it was toggled off",
+        )
         await assert_repaired_consumers()
 
         controller.clear_original_attempt(message.id)
         console._console_original_attempt_previews[message.id] = original
         await console._sync_native_console_chat_ui()
-        assert console._console_original_attempt_previews == {}
+        # The prune runs in the projection pipeline, behind the TASK-34958
+        # gate, and clearing the attempt does not move the store's display
+        # token, so an idle sync can skip it (TASK-42242.3).
+        await _assert_redrawn(
+            console,
+            pilot,
+            lambda: console._console_original_attempt_previews == {},
+            "the sync kept a preview whose original attempt was cleared",
+        )
         assert store.get_message(message.id).content == repaired
 
 
@@ -9825,7 +9953,7 @@ async def test_console_sync_skips_transcript_refresh_when_messages_unchanged(
 
 
 @pytest.mark.asyncio
-@_IDLE_REDRAW_XFAIL
+@_idle_redraw_xfail
 async def test_console_sync_reconciles_hydrated_fork_eligibility(monkeypatch):
     app = _build_test_app()
     host = ConsoleHarness(app)
@@ -9836,9 +9964,11 @@ async def test_console_sync_reconciles_hydrated_fork_eligibility(monkeypatch):
         await _wait_for_selector(console, pilot, "#console-native-transcript")
         store = console._ensure_console_chat_store()
         # Both readers go through the store: selection via the screen's
-        # `_console_fork_eligibility` (bound to the message controller) and,
-        # since 20c36ecc50, the sync via `sync_selected_fork_eligibility`,
-        # which never read the screen attribute (TASK-42242).
+        # `_console_fork_eligibility` (bound to the message controller) and
+        # the sync via `sync_selected_fork_eligibility`, which never read the
+        # screen attribute. That sync was written in the resolution of merge
+        # 20c36ecc50 (neither parent has it), which ported #2152's fork
+        # feature (5d9b4bec5a) onto the split-out message module (TASK-42242).
         monkeypatch.setattr(store, "fork_eligibility", lambda _message_id: eligibility)
         session = store.ensure_session()
         message = store.append_message(
@@ -11517,13 +11647,7 @@ async def test_console_conversation_browser_long_list_keeps_readiness_rows_reach
         visible_text = _visible_text(console)
         assert "Storage" in visible_text
         assert "Server features" in visible_text
-        # TASK-42242: the Details toggle persists the rail state on a thread
-        # worker. A `-n 4` whole-file run's teardown found that config write
-        # still running 6 s after the app had exited, past the app's 3 s
-        # worker grace ("Native app workers remain uncertain"). Finish it here.
-        for worker in list(pilot.app.workers):
-            if worker.name == "_save_console_rail_preferences":
-                await worker.wait()
+        await _finish_console_rail_preference_saves(pilot)
 
 
 @pytest.mark.asyncio
@@ -14754,7 +14878,6 @@ async def test_save_console_message_image_disambiguates_filename_collision(
 
 
 @pytest.mark.asyncio
-@_IDLE_REDRAW_XFAIL
 async def test_save_image_button_reflects_the_real_screen_ephemeral_accessor():
     """F6 (task-9 review): pins the *name* ``ConsoleTranscript.
     _console_ephemeral_active()`` reads off the owning screen.
@@ -14807,11 +14930,15 @@ async def test_save_image_button_reflects_the_real_screen_ephemeral_accessor():
                 if console.query(f"#console-image-{message.id}"):
                     break
                 await pilot.pause(0.05)
-            await _assert_redrawn(
-                console,
-                pilot,
-                lambda: bool(console.query(f"#console-image-{message.id}")),
-                "image row never appeared",
+            if not console.query(f"#console-image-{message.id}"):
+                # An idle sync can skip this redraw (TASK-42242.3). This test
+                # pins the ephemeral accessor, not the redraw, so force it
+                # rather than xfail: an xfail here would also hide a rename
+                # of the accessor (TASK-42242 review).
+                await console._sync_native_console_transcript(force=True)
+                await pilot.pause()
+            assert console.query(f"#console-image-{message.id}"), (
+                "image row never appeared, even after a forced redraw"
             )
             # task-14920: `scroll_visible()` + a fixed 0.2s pause raced a later
             # transcript recompose and this click raised OutOfBounds in roughly
@@ -15153,7 +15280,7 @@ async def test_clear_attachment_button_resyncs_composer_blocked_state(monkeypatc
 
 
 @pytest.mark.asyncio
-@_IDLE_REDRAW_XFAIL
+@_idle_redraw_xfail
 async def test_image_message_gets_inline_row_after_prep_and_toggle_cycles():
     app = _build_test_app()
     _configure_native_ready_console(app)
@@ -15196,38 +15323,70 @@ async def test_image_message_gets_inline_row_after_prep_and_toggle_cycles():
         )
         await console._sync_native_console_chat_ui()
         image_selector = f"#console-image-{message.id}"
+        transcript = console.query_one("#console-native-transcript", ConsoleTranscript)
 
-        def row_shown() -> bool:
-            return bool(console.query(image_selector))
+        def drawn_in(mode: str):
+            """The transcript last drew this message's image in ``mode``.
 
-        # Prep runs in a worker; wait for the image row to appear.
-        for _ in range(80):
-            if row_shown():
-                break
-            await pilot.pause(0.05)
-        await _assert_redrawn(console, pilot, row_shown, "image row never appeared")
+            TASK-42242 review: presence alone passed "graphics" against the
+            stale pixels row (both carry the same id), so check the spec the
+            transcript last drew as well as the row.
+            """
+
+            def check() -> bool:
+                spec = transcript._image_specs.get(message.id)
+                shown = bool(console.query(image_selector))
+                if mode == "hidden":
+                    return spec is None and not shown
+                return spec is not None and spec.mode == mode and shown
+
+            return check
+
+        async def assert_drawn_in(mode: str, describe: str) -> None:
+            # Prep runs in a worker, and every view-mode change re-keys the
+            # recovered-media lookup, which holds back each image row until
+            # that lookup resolves (b5251e9a6e, TASK-32628). Its resolving
+            # resync is idle, so the gate can skip it (TASK-42242.3), and a
+            # forced pass made while the selection is stale starts a fresh
+            # lookup and draws no row. So the forced redraw here projects,
+            # lets the lookup it started resolve, and projects again.
+            check = drawn_in(mode)
+            for _ in range(80):
+                if check():
+                    break
+                await pilot.pause(0.05)
+
+            async def redraw_after_lookup() -> None:
+                for _ in range(3):
+                    await console._sync_native_console_transcript(force=True)
+                    await pilot.pause()
+                    if check():
+                        return
+                    for _ in range(80):
+                        if not console._image._recovered_image_tasks:
+                            break
+                        await pilot.pause(0.05)
+
+            await _assert_redrawn(
+                console, pilot, check, describe, redraw=redraw_after_lookup
+            )
+
+        await assert_drawn_in("pixels", "image row never appeared")
 
         # Toggle: pixels -> graphics (widget swaps, still present)
         console._image._handle_console_toggle_image_view(message.id)
         await console._sync_native_console_chat_ui()
-        await pilot.pause()
-        await _assert_redrawn(
-            console, pilot, row_shown, "graphics mode lost the image row"
-        )
+        await assert_drawn_in("graphics", "graphics mode lost the image row")
 
         # Toggle: graphics -> hidden (row disappears)
         console._image._handle_console_toggle_image_view(message.id)
         await console._sync_native_console_chat_ui()
-        await pilot.pause()
-        await _assert_redrawn(
-            console, pilot, lambda: not row_shown(), "hidden mode kept the image row"
-        )
+        await assert_drawn_in("hidden", "hidden mode kept the image row")
 
         # Toggle: hidden -> pixels (row returns)
         console._image._handle_console_toggle_image_view(message.id)
         await console._sync_native_console_chat_ui()
-        await pilot.pause()
-        await _assert_redrawn(console, pilot, row_shown, "pixels mode lost the image row")
+        await assert_drawn_in("pixels", "pixels mode lost the image row")
 
 
 def test_image_view_modes_ride_screen_state_allowlist_and_prune_stale():
