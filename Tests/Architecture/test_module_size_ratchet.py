@@ -1188,7 +1188,12 @@ _BUDGETS: dict[str, int] = {
     # clear): +28 -> 14,311, exact measurement.
     # 2026-12-12 (TASK-46020): #4143 had taken it to 14,385; the centre header
     # moved to UI/Watchlists_Modules/watchlists_tab_strip.py.
-    "tldw_chatbook/UI/Screens/watchlists_collections_screen.py": 14223,
+    # 2026-12-13, owner decision 2026-10-04 (expand limits, never contort
+    # code): PR #4152 (TASK-45981, mount the daily-report banner only onto an
+    # attached screen) grew it 14,223 -> 14,227 (+4) and merged on a
+    # light-tier run that did not run this file. Dev 5f89b829c1's exact
+    # measurement.
+    "tldw_chatbook/UI/Screens/watchlists_collections_screen.py": 14227,
     # TASK-33921: 10,854 on dev 2026-10-03 (over by 450); the Voice step moved
     # to UI/Wizards/first_run_voice_step.py. TASK-34100.1: every other step
     # moved to its own module (9,866 -> 3,149), then the busy line and the
