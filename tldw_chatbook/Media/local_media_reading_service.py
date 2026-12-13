@@ -15,7 +15,7 @@ from pathlib import Path
 import uuid
 import zipfile
 from typing import Any, Callable, Mapping, Optional
-from urllib.parse import quote, unquote, urlparse
+from urllib.parse import quote
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 # Import chunking_service only in _chunk_text to keep its engine off the boot path.
