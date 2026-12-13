@@ -50,9 +50,19 @@ With the shell on screen first, as the owner then decided (ADR-385 Q8), its
 first frame is up 3 ms after it starts, where it used to come with the
 host's first report 16 to 22 s later. Nothing but the shell reached the
 terminal before the application's first show, and all 13 interrupted starts
-stopped. The application's first screen then takes about a second longer
-to appear, because its first paint moves to that moment
-([the shell on screen first](#the-shell-on-screen-first)).
+stopped. The application's first text then comes about a second later
+when its first show is asked for at once
+([the shell on screen first](#the-shell-on-screen-first)). That second is
+the rest of the application's own start, not the first paint. Tracing it
+found that a host hidden at its start uses one whole core until it is
+first shown, in either order: a Console section checks its size 10 to 16
+thousand times a second while updates are held, and the application's
+start-up work stands still meanwhile
+([a host hidden at its start spins](#a-host-hidden-at-its-start-spins)).
+A host that makes its first screen while hidden (behind a flag) does not
+spin and shows that screen in 15 to 58 ms once it is made, 2.3 to 5.2 s
+after its first report; asked at once it is no sooner than before
+([the first show](#the-first-show-after-a-quiet-start)).
 All of this was built and run under the pseudo-terminal on 2026-12-12 and
 2026-12-13. Steps for checking the handoff
 by hand in a real terminal window are in [HAND_CHECKS.md](HAND_CHECKS.md);
@@ -1459,15 +1469,15 @@ after 2.7 to 2.8 ms, the terminal's answer in 7.9 to 9.4 ms, the first show
   application raised in its main (1 run): the shell printed its line and 12
   of the 28 lines in the start log, the error among them, 7.5 s after
   launch; both exit codes were 1 and the console modes were as before.
-- **The first show now pays for the first paint.** The host's "shown"
+- **The application's first text comes about a second later at the first
+  show.** The host's "shown"
   report comes about as soon as before (table), but the application's
   first text is on the terminal about a second later than before. In the
   two runs of each order whose terminal output was kept, the first text
   came 765 and 850 ms after Textual started, against 84 and 105 ms before:
   there Textual had painted once at the start, and its first show was a
-  repaint. Which part of the first paint the time goes to was not traced.
-  ADR-385 rule 3 leaves open whether the host should draw once while
-  hidden.
+  repaint. Traced later the same day: the time is not the paint
+  ([the first show after a quiet start](#the-first-show-after-a-quiet-start)).
 - **Whether the start itself is slower or faster was not shown.** Launch to
   the host's first report was within the spread of the runs in both orders
   when the terminal answers. When it answers nothing the old order waits
@@ -1527,7 +1537,11 @@ one here is about the pseudo-terminal, not about the rule.
   window.
 - The quiet start covers Python's `stdout` and `stderr`. A write straight
   to the console by a library, or by a program the host starts, is not
-  stopped; none was seen in these runs.
+  stopped; none was seen in these runs. A later look found one:
+  `textual_image` writes a Kitty picture that way, and a first screen with
+  such a picture put it on the shell's screen in this build
+  ([the first show after a quiet start](#the-first-show-after-a-quiet-start),
+  which holds it back).
 - The start log also takes what the host prints after its first show. A
   fault in the spike's own first try showed what that means: its host
   crashed at the first show, Textual's traceback went into the log, the
@@ -1563,6 +1577,10 @@ The full application in a new profile, the shell first
 crash. "On screen" is two runs that crashed 2 s after the first show and two
 that crashed while the first show was being made; "hidden" is two that
 crashed 2 s after a return to the shell and two that were never shown.
+Found later: in the two never shown the crash, set for 2 s after the hide,
+came 28 and 42 s late, because a host hidden at its start spins
+([below](#a-host-hidden-at-its-start-spins)). The times in the table are
+from the crash and stand.
 
 | Action | Host on screen (4 runs) | Host hidden (4 runs) |
 | --- | --- | --- |
@@ -1692,7 +1710,9 @@ Full application, 16 runs with a crash; minimal child, 17.
   the 9 hidden runs).
 - **How long Textual keeps the terminal after a crash varies.** It was
   0.1 to 0.7 s in 13 of 14 runs of the full application and 5.75 s in one
-  that crashed while it started hidden (not traced). When the host is on
+  that crashed while it started hidden (not traced; that host was spinning,
+  see [a host hidden at its start spins](#a-host-hidden-at-its-start-spins)).
+  When the host is on
   screen the shell cannot draw before that, and the user sees Textual's
   last frame, as today.
 - **What one Ctrl+C does depends on where the host's shutdown is.** It is
@@ -1735,12 +1755,304 @@ Full application, 16 runs with a crash; minimal child, 17.
 - Linux: the messages are the same; the terminal modes and the signal are
   not. Part of the Linux check.
 
+## The first show after a quiet start
+
+The section above found the application's first text about a second later
+at its first show than in the earlier order, and did not trace it. Traced
+on 2026-12-13, with one thing built for it behind a flag: the host makes
+its first screen while it is hidden (`HANDOFF_FIRST_FRAME=settled`). The
+default is unchanged. The owner has not reviewed the design. Product code
+is unchanged.
+
+The trace found something larger than the second. **A host that is hidden
+at its start uses one whole core until it is first shown, in every build of
+this spike so far and in either order,** and its start-up work stands still
+meanwhile ([below](#a-host-hidden-at-its-start-spins)). The cause is in the
+application. The flag avoids it at the start.
+
+The full application ran in a new profile each time, under the
+pseudo-terminal with the harness playing a plain terminal unless a row says
+otherwise. The machine was busier than for the section above: 17 to 69% CPU
+at the host's first report (median 36, 58 runs), and launch to that report
+took 15.9 to 30.6 s (median 20.6, 53 runs with the shell first) where the
+section above had 15.5 to 20.2 s.
+
+### Times per action
+
+`l` was pressed at one of three moments after the host's first report
+(`results/live-firstshow-*.json`). "Drawn at the show" is the quiet start
+as the section above built it. Times are from the key.
+
+| Action | Drawn at the show | Made while hidden |
+| --- | --- | --- |
+| `l` at the host's first report, to the application's first text | 1170 to 1801 ms, median 1473 (9 runs) | 1061 to 2474 ms, median 1565 (8 runs) |
+| the same, to the host's report that it is shown | 639 to 1602 ms, median 1152 | 511 to 2187 ms, median 1428 |
+| `l` when the host says its first screen is made, to the first text | the host does not say | 15 to 56 ms in 12 of 14 runs; 812 and 941 ms in 2 |
+| the same with the application's screen pre-import off | | 19 to 24 ms (3 runs) |
+| `l` 6 s after the first report, to the first text | 74 to 176 ms, median 110 (6 runs) | 18 to 58 ms, median 22 (4 runs) |
+| the same, to the host's report that it is shown | 817 to 1291 ms, median 1051 (6 runs) | 18 to 307 ms, median 26 (4 runs) |
+| The second show, to the first text | 16 to 49 ms, median 26 (16 runs) | 16 to 62 ms, median 23 (37 runs) |
+| The host's first report to its first frame, made unseen | no frame before the show | 1.2 to 2.3 s, median 1.6 (24 runs) |
+| The host's first report to "the first screen is made" | the host does not say | 2.3 to 5.2 s, median 3.2 (14 runs) |
+| Host CPU from the first report to an `l` 6 s later | 6.4 to 6.6 CPU-s (6 runs) | 4.9 to 6.7 CPU-s (4 runs) |
+| Host CPU in the 3 s after that `l` | 3.2 to 4.1 CPU-s | 1.0 to 1.7 CPU-s |
+| Host CPU while hidden, from 2 s to 30 s after the hide | 29.0 CPU-s (1 run) | 6.3 CPU-s (1 run) |
+| of that, in the last 10 s | 10.4 CPU-s | 0.05 CPU-s |
+| Passes of Console's section size check in 30 s hidden | 327 thousand | 91 |
+
+The earlier order on the same day, in which the host starts on screen: `l`
+at its first report, first text after 225 to 262 ms (3 runs); `l` 6 s
+later, after 88 and 862 ms (2 runs).
+
+The minimal child (`results/firstshow-min-*.json`), whose first show was
+never slow: 18 to 30 ms to the first text drawn at the show, 13 to 62 ms
+made while hidden (4 and 7 runs).
+
+### A host hidden at its start spins
+
+Found when one of the earlier cases failed in the default mode: a test
+crash set for 2 s after a hidden start had not come after 62 s. Traced with
+a probe loaded into the host (`probe/sitecustomize.py`) and with `py-spy`
+(`results/firstshow-spin-summary.json`).
+
+- **What spins.** The Conversations section of Console's left rail
+  (`Widgets/Console/console_bounded_section.py`). Its list was laid out 14
+  lines high and then wanted 13. `_reconcile` sets the new height and asks
+  to run again after the next refresh (`_wait_for_reconcile_layout`,
+  `request_reconcile`, `call_after_refresh`). While updates are held,
+  Textual runs "after refresh" work without a layout (`Screen._on_idle`).
+  So at the next pass the height is still 14, and the pass repeats: 10 to
+  16 thousand times a second (4 runs), until a layout comes.
+- **When.** From about 1 s into the first hide of a start, in both orders.
+  With the shell first, as the section above built it: 59 thousand passes
+  in 5.8 s and 327 thousand in 30 s (2 runs; two more had 32 thousand
+  after 3.5 s and after 5 s). In the earlier order, where the host is on screen first and hides
+  at its first report: 74 and 75 thousand in 5.8 s (2 runs). It ended at
+  the first show (no pass from 2 s after it on, 4 runs) and did not come
+  back in a second hide (3 runs), nor in the five hides of a streamed reply
+  (2 runs: about 30 passes a second, as on screen).
+- **What it costs.** One core for as long as the host stays hidden (table).
+  The UI thread held the interpreter in 82 and 85% of samples and some
+  thread held it in 97% (2 runs of about 10 s); in the control some thread
+  held it in 4%.
+- **What it holds up.** The application's worker threads get the
+  interpreter rarely, and the file checks they make at the start crawl.
+  One such job reads the sizes of three database files
+  (`Utils/db_status_manager.py::update_db_sizes`). It had not finished 30 s
+  into the hide (1 run; not after 10 s in 2 more, nor after 5 s in a
+  fourth). The application's
+  message pump waits for that job, and what is queued through the pump
+  waits with it: timer callbacks and "after refresh" work. In 8 of 8 runs
+  hidden for 5.6 s or longer in this mode the count of "after refresh"
+  calls stood still from 1.8 to 2.5 s into the hide. With the first screen
+  made while hidden the job was done within 3 and 5 s of the hide (2 runs),
+  and the count ran on in 25 of 26 runs.
+- **What it explains above.** The "shown" report 0.8 to 1.3 s behind an
+  `l` pressed 6 s into the hide, and the 3.2 to 4.1 CPU-s after it: that is
+  start-up work the spin had held up. In the profiled run the first text
+  was up after 108 ms and the UI thread was then busy from 450 to 890 ms
+  after the key, in the build of the local skill trust service.
+- **What it changes in "A crash of Textual's UI".** The test crash of the
+  "never shown" runs is a timer callback set for 2 s. It came 10 to 46 s
+  late in all 8 such runs of that day's builds and was not noticed, because
+  that section's times are taken from the crash; they stand. The one wait
+  of 5.75 s for Textual to leave the terminal was one of those runs;
+  whether the spin made it was not checked. With the first screen made
+  while hidden the same crash came 0.1 to 0.8 s late (3 runs).
+- **What it does not touch.** Hides after a first show: the turn costs of
+  the earlier sections were all measured there. The minimal child, which
+  has no such section.
+- **Why the flag avoids it.** The hold begins when the first screen has
+  settled, so the section has its height by then (91 passes in all, none
+  after 5 s; 1 run).
+- **Not fixed.** The fault is in the application: a section that needs a
+  layout queues itself again at once when no layout can come. For a screen
+  covered by another screen the application already waits for the screen's
+  layout signal instead (`_wait_for_reconcile_layout`); held updates are
+  not treated that way. A section whose height changes during a later hide
+  would start the spin again. None did in these runs, so that is not
+  tested.
+
+### Where the second goes
+
+The section above guessed "the first paint". It is not the paint.
+
+- **Layout and paint are small.** At a first show that draws for the first
+  time, each layout took 20 to 70 ms and each paint 12 to 38 ms. Made while
+  hidden, the first screen took 116 to 218 ms of layout and 92 to 328 ms of
+  paint in all, over 6 to 17 frames (14 runs).
+- **The host's first report comes before the application's start is over.**
+  With the shell first the host reports as soon as Textual has mounted the
+  app. In the 10 s after that report the UI thread was busy for 2.0 to
+  2.8 s (8 runs with the first screen made while hidden, sampled every
+  5 ms). The application's own functions in those samples: the build of
+  the local skill trust service
+  (`app_skill_wiring.py::_build_local_skill_trust_service`), 0.21 to 0.65 s
+  in 8 of 8 runs; the deferred wiring of the collections capture services
+  (`app_collections_wiring.py`), 0.19 to 0.38 s in 8 of 8; the workspace
+  agent provisioning wiring, up to 0.3 s in 2 of 8. The rest is Textual
+  mounting and styling the first screen. No frame exists until 1.2 to 2.3 s
+  after the report, so an `l` pressed at the report cannot show text sooner
+  than that, whatever the host does while hidden.
+- **A background thread of the application keeps the interpreter.** The
+  application imports its other screens ahead of use on a thread
+  (`app.py::_preimport_screens`; TASK-21113 and TASK-22214 measured and
+  paced it). While one of those imports runs, no other thread of the host
+  runs. In 4 of 4 runs sampled for it there was one such stretch of 0.86 to
+  0.93 s, 3.7 to 4.5 s after the host's first report, and three or four
+  shorter ones of 0.06 to 0.42 s in the same 10 s. A show that lands on
+  the long one waits for it: the 2 of 14 above. A key typed at the
+  application in that stretch waits the same way today. With the
+  pre-import off (`TLDW_SCREEN_PREIMPORT=0`, 3 runs) the one stretch left
+  was 68 to 207 ms, and the three shows took 19 to 24 ms.
+- **In the earlier order the report came later.** There the host was on
+  screen from its own start and reported 27.3 to 37.1 s after it began (5
+  runs), against 15.2 to 29.7 s with the shell first (42 runs); 2.0 to
+  3.1 s of that was its read of the keys typed during the start. By then
+  the application's start was over and a frame existed, so its first show
+  was a repaint.
+
+### How it is built
+
+- **Made while hidden** (`HANDOFF_FIRST_FRAME=settled`). After a hidden
+  start the host does not hold updates at once. Textual lays out and
+  renders as it would on screen, and the driver drops every byte, as it
+  does for the whole hidden start. The host watches in 50 ms turns of its
+  event loop. When for 400 ms no frame was made, no worker of the
+  application started or ended and no turn came late, it holds updates as
+  in any hide and tells the shell `prepared`. The wait is bounded at 20 s.
+  A show asked for earlier is not held back: it goes ahead with what
+  exists.
+- **The shell** logs the message and shows `first_screen=preparing`,
+  `ready` or `shown` on its status line. It does nothing else with it.
+- **A library's own writes to the console are held.** `textual_image`
+  writes a Kitty picture's data and its placement to the console's stream
+  itself, past Textual's driver, the first time the picture is rendered
+  (`renderable/tgp.py::_send_tgp_message`). A hidden host that renders
+  would put that on the shell's screen. In a host that starts hidden a
+  stand-in takes the place of `sys.__stdout__`: Textual's driver writes
+  through it as before, and what any other code writes to it while the
+  host is hidden is kept, in order, up to 8 MiB. At the next show the
+  driver writes it out after Textual has switched to its own screen and
+  before its first frame. The host's own repair of the terminal after
+  shell loss writes to the real stream.
+- **The size** is the one the shell passed at the start. If the window
+  changed since, the first show lays out again.
+
+### What the runs show
+
+- **The gain is for a show asked for after the first screen is made.**
+  Then the first text was up in 15 to 58 ms in 16 of 18 runs, against 74
+  to 176 ms, and the host's "shown" report followed within 18 to 307 ms,
+  against 0.8 to 1.3 s. The other 2 landed on the screen pre-import
+  (above).
+- **A show asked for at the host's first report gained nothing.**
+  Four pairs run in turn: 1.06 to 1.63 s to the first text with the
+  screen made while hidden, 1.17 to 1.47 s drawn at the show. Over all
+  runs 1.06 to 2.47 s (8) against 1.17 to 1.80 s (9); the two of 2.4 s
+  were among the first four, on a busier machine. In all 8 the host got
+  to the request 0.63 to 1.12 s after its report, its UI thread being
+  busy, and no frame existed yet.
+- **A hidden host is idle.** Once its first screen was made the host used
+  0.05 CPU-s in 10 s, where the default mode used 10.4 (above).
+- **Nothing of it reached the terminal.** In the 35 runs that
+  watched the hidden stretch, typing all the while: no line on the screen
+  was another program's, the shell read all 447 keys, the console's
+  modes were the shell's in all 834 samples, no text of the
+  application was in the terminal's input stream, and Textual's driver had
+  not started. The driver dropped 64 to 102 thousand characters per start.
+- **A Kitty picture on the first screen, with the minimal child**
+  (`HANDOFF_TEST_IMAGE=tgp`, the harness answering as a terminal with Kitty
+  graphics). Held: nothing of the picture was in the terminal's input
+  stream before the show, and its data and placement came after Textual
+  had switched to its screen and before its first text (5 runs: 2 drawn
+  at the show, 2 held from the first frame, 1 held when the wait ended).
+  Passed through, as a control: the data and the placement were in the
+  stream while the host was hidden, and 3 and 15 lines of picture data
+  were on the shell's screen (2 runs). One of the two controls is the
+  quiet start as the section above built it: there Textual renders once
+  between its mount and the first hold, and the picture went out then. So
+  the hold closes a gap the section above had, for a first screen with a
+  Kitty picture.
+- **The full application's first screen draws no picture.** With the
+  harness answering as a Kitty, a Sixel and a silent terminal (1 run
+  each), nothing was written past the driver, and the first text came 15
+  to 23 ms after an `l` pressed at `prepared`.
+- **A window resized while the host was hidden** (120x40 to 100x30, 1 run
+  each): the first text came after 346 ms with the screen made while
+  hidden, since it was made for the old size, and after 110 ms, "shown"
+  after 708 ms, when drawn at the show. Both came up at the new size.
+- **Every first-show run ended clean.** In all 58 runs of the full
+  application for the table a turn typed after the shows was streamed and
+  saved with its last line, both exit codes were 0, and the console's
+  modes at the end were the start's. The 13 runs made for the trace of the
+  spin saved their turns and ended clean as well.
+- **The earlier cases, in both modes**
+  (`results/firstshow-regress-summary.json`). With the first screen made while hidden, all 82 passed: the full
+  application's 20 (two starts with keys typed, shell loss, a streamed
+  reply across hides, a late Enter, a Ctrl+C signal while hidden, Ctrl+C
+  floods, a start that fails, two starts stopped by Ctrl+C, six crashes
+  of the UI, three of them while the first screen was being made or
+  held, and four profiles started again after a stop or a crash) and the
+  minimal child's 62 (the helper's 20 kill, signal and Ctrl+C cases, 40
+  late-key cycles, 23 starts, stops and shell losses, 18 crashes). In
+  the default mode the minimal child's 82 passed (the same, and the
+  earlier order's 20 helper cases, 40 late-key cycles and 20 handoff
+  cycles), and 5 of the full application's 6. The sixth is the crash
+  that did not come within 62 s ([above](#a-host-hidden-at-its-start-spins)).
+
+### Limits
+
+- An `l` at the host's first report is not faster, and was not shown to be
+  as fast. What would make it faster is in the application: the work it
+  does on the UI thread after its first screen is mounted.
+- The default is unchanged. Every start of the spike in its default mode,
+  in either order, still spins until the first show. The flag works only
+  with the shell first.
+- The spin was counted in 6 runs and sampled with `py-spy` in 2, on this
+  machine. Its cause was read in the code and seen in the section's own
+  numbers (14 lines laid out, 13 wanted, the same at passes 2000 to 2002).
+  A fix was not tried. How the 14 became 13 was not looked at.
+- "The first screen is made" is a guess from outside: 400 ms without a
+  frame, a worker starting or ending, or a late turn. The application has
+  no signal for "my start is over". The screen pre-import was still
+  running at that moment in every run.
+- Made while hidden, the host renders 6 to 17 frames nobody sees.
+- After `prepared` updates are held as in any hide. What the application
+  changes after that is drawn at the first show, as at any later show.
+- The application's start-up work now runs while the host is hidden. A
+  notice it raises that goes away by itself after some seconds could be
+  gone before the first show. Which notices the application raises at its
+  start was not checked; one raised before the hold can time out unseen in
+  the quiet start as first built, too.
+- The stand-in covers writes to `sys.__stdout__`. A library that opens the
+  console itself, or a program the host starts, is not covered. What is
+  kept is replayed in order after Textual's switch to its screen; a write
+  that depends on where the cursor was then would land elsewhere.
+  `textual_image`'s do not: its placements are virtual. Over 8 MiB the
+  rest is dropped and counted.
+- No image was drawn: the harness played the terminal. Whether a real
+  terminal with Kitty graphics shows the held picture is a by-hand step
+  ([HAND_CHECKS.md](HAND_CHECKS.md), part 8).
+- One run each for the resized window, for each terminal kind and for the
+  30 s hidden. The 0.9 s stretch of the pre-import was seen in 4 of 4
+  sampled runs on this machine and not on another.
+- Windows, a pseudo-terminal. Linux is part of the Linux check.
+
 ## Not tested
 
 - The shell first in a real window: what a real terminal answers to the
   three questions, an image drawn with that answer, and a terminal that
   answers later than the shell's bound
   ([above](#the-shell-on-screen-first)).
+- The first screen made while hidden, in a real window: a held Kitty
+  picture drawn by a real terminal; timed notices the application raises
+  while hidden; an application screen with a picture on it
+  ([above](#the-first-show-after-a-quiet-start)).
+- The spin of a hidden host: a fix in the application; a Console section
+  whose height changes during a later hide; a hide of the earlier order
+  that begins after the first screen has settled; how long the
+  application's message pump stands still in the earlier order.
 - A UI crash in a real window; a host that crashes and never leaves the
   terminal; a crash during a streamed turn or with an approval waiting; an
   error with a rendering of its own, such as a stylesheet error
@@ -1788,9 +2100,9 @@ Full application, 16 runs with a crash; minimal child, 17.
 | `shell-rs/` | The ratatui shell (binary `shell-rs`). Spawns the child on the same console; loopback control channel with a per-launch token. Handles forwarded late keys before it reads the console. Ends the session and puts the terminal back when the host ends, and keeps Ctrl+C a key between the two programs. With `HANDOFF_SHELL_FIRST=1` it draws and reads before it starts the host, asks the terminal about images, starts the host hidden and quiet, and can stop a start. When the host reports a crash of its UI it shows the error while the host shuts down, then prints the error and the end of the host's log. Windows only. |
 | `shell-rs/src/console.rs` | A small ratatui Console view (binary `console`). Owns the terminal, starts `child_host.py` and draws what it streams. |
 | `shell_stub.py` | Python stand-in for the shell, written before Rust was installed. Same protocol and log format. It has neither the lifetime rule nor the Ctrl+C fix. |
-| `handoff_child.py` | The Textual side: suspend, hold, resume, guards, late-key capture, the read of the console's buffer at each switch, the watch on the shell and the stop when it is gone, the hidden start (Textual's driver does not start before the first show), the report of a UI crash to the shell and the plain traceback in the host's log, counters. A mixin. |
+| `handoff_child.py` | The Textual side: suspend, hold, resume, guards, late-key capture, the read of the console's buffer at each switch, the watch on the shell and the stop when it is gone, the hidden start (Textual's driver does not start before the first show), the first screen made while hidden (`HANDOFF_FIRST_FRAME`) and the stand-in for `sys.__stdout__` that holds a library's own writes to the console until the next show, the report of a UI crash to the shell and the plain traceback in the host's log, counters, and a sampler of the UI thread (`HANDOFF_HIDDEN_PROFILE_S`, `HANDOFF_SHOW_PROFILE_S`). A mixin. |
 | `quiet_start.py` | Imported first by a host: points Python's `stdout` and `stderr` at the start log the shell names, so the host's start lines stay off the terminal. |
-| `child_min.py` | Minimal Textual app using the mixin. Like the other children, its process ends with Textual's return code after a UI crash. |
+| `child_min.py` | Minimal Textual app using the mixin. Like the other children, its process ends with Textual's return code after a UI crash. `HANDOFF_TEST_IMAGE=tgp` or `halfcell` puts a small `textual_image` picture on its screen. |
 | `child_late.py` | `child_min.py` with a focused input field, so that a key reaching the Textual UI shows in the field. Test switches for a start: a delay, a failure, a slow or ignored Ctrl+C. |
 | `child_prod.py` | Production `TextualAppGuards`, full app CSS and `LogsScreen` in a private profile, isolated as `qa/windows-terminal-resize-2026-10-28/native_probe.py` is. |
 | `private_profile.py` | Puts a child in a private profile and saves the few settings the runs need. Refuses to go on if any profile path resolves outside that profile. |
@@ -1802,13 +2114,14 @@ Full application, 16 runs with a crash; minimal child, 17.
 | `profile_window.py` | CPU per thread for a stretch of a run, and py-spy for the stacks. Used by `live_turn.py` and `floor_turn.py`. |
 | `stack_summary.py` | Turns a profiled run into CPU-seconds per kind of work. Wrote `results/profile-*.json`. |
 | `stub_provider.py` | Loopback stand-in for a llama.cpp server: a paced streamed reply, or one tool call. Logs every request. `--chunked` streams with chunked transfer encoding; the runs before the trace did not use it. |
-| `live_turn.py` | Drives `child_full.py` through a streamed turn, an approval, a late Enter, the loss of the shell, a Ctrl+C signal, a Ctrl+C before the first screen, Ctrl+C floods at switches, a start with the shell first (watched, failed, or with the shell ended), or a crash of the UI, on top of `harness_conpty.py`. |
+| `live_turn.py` | Drives `child_full.py` through a streamed turn, an approval, a late Enter, the loss of the shell, a Ctrl+C signal, a Ctrl+C before the first screen, Ctrl+C floods at switches, a start with the shell first (watched, failed, or with the shell ended), a crash of the UI, or a first show asked for at a chosen moment (`--scenario firstshow`), on top of `harness_conpty.py`. |
 | `collect_live.py` | Copies a live run's summary into `results/` without local paths. |
 | `harness_conpty.py` | Drives everything under a Windows pseudo-terminal and measures. Can answer the questions programs ask the terminal, as a plain, a Sixel or a Kitty-graphics terminal would. |
 | `HAND_CHECKS.md` | Steps for checking the handoff by hand in a real terminal window. Not run yet. |
 | `hand_check.py` | Helper for those steps. Starts a run with the key logs on (`run --shell-first` for the shell on screen first), prints which program read each key and what the terminal answered the shell, ends one process at once or timed into a switch, sends the run's window a Ctrl+C signal, prints what the shell did about a crash of the UI, and prints the console modes. Standard library only. |
 | `hand_check_pty.py` | Tries `hand_check.py`, the kill cases, Ctrl+C at a switch and at boot, and a Ctrl+C sent as a signal, under the pseudo-terminal. Wrote `results/hand-pty-*.json`. |
 | `summarize.py` | Prints one result file compactly. |
+| `probe/sitecustomize.py` | Measurement only, for the full application: put the folder on the host's `PYTHONPATH` (`--env PYTHONPATH=<abs path>\probe --env HANDOFF_PROBE_OUT=<file> --env HANDOFF_PROBE_AT=2,5,10`) and it records, at those seconds after the first hide, the host's CPU, the passes of Console's section size check, what each asyncio task awaits and where each thread is. It changes no file. |
 | `results/*.json` | One summary per run; the full-application runs are `live-*.json`. Local paths are replaced. Raw per-run logs and screens were not kept. |
 
 ## Run it
@@ -1860,6 +2173,14 @@ C:\path\to\hvenv\Scripts\python.exe qa\ratatui-terminal-handoff-2026-12-11\harne
   HANDOFF_TEST_START_DELAY_S=3` stands in for the application's imports, and
   `--env HANDOFF_START_HIDDEN=0 --env HANDOFF_START_LOG=` is the control with
   the rule off.
+- The first show: `--scenario firstshow --shell-first --terminal-answers plain
+  --before-show 6` presses `l` that many seconds after the host's first
+  report, and `--env HANDOFF_FIRST_FRAME=settled` makes the first screen
+  while the host is hidden. With `live_turn.py`, `--until-prepared` presses
+  `l` when the host says that screen is made, `--env
+  HANDOFF_HIDDEN_PROFILE_S=10` and `--env HANDOFF_SHOW_PROFILE_S=2.5` sample
+  the UI thread, and the probe (Files) or `py-spy record --pid <host> --gil
+  --threads` shows a hidden host's spin.
 - A crash of the UI: `--scenario uicrash --shell-first --terminal-answers plain
   --env HANDOFF_TEST_UI_CRASH=shown:1` (or `first-show`, `hidden:1`,
   `never-shown:1`). `--env HANDOFF_TEST_SLOW_CRASH_EXIT_S=4` makes the

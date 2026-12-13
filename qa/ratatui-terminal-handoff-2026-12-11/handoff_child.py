@@ -40,6 +40,23 @@ Environment:
     HANDOFF_TERM_START_MODES  IN,OUT, the console modes the session began with;
                    the shell has changed them by the time the host starts
     HANDOFF_START_LOG  where Python's stdout and stderr go (see quiet_start.py)
+    HANDOFF_FIRST_FRAME  after a hidden start, when Textual lays out and renders
+                   its screen for the first time. "show" (default): at the
+                   first show, as the hidden start was first built. "settled":
+                   while hidden, with every write dropped, until for
+                   HANDOFF_FIRST_FRAME_QUIET_MS (default 400) no frame was
+                   made, no worker of the application started or ended and
+                   the event loop was on time, or HANDOFF_FIRST_FRAME_MAX_S
+                   (default 20) have passed; after that updates are held as
+                   in any hide. "frames": the same without the look at the
+                   workers.
+                   "first": held after the first frame. "open": never held before the
+                   first show (control: the most this can gain, and cost)
+    HANDOFF_CONSOLE_STREAM  hold (default) | pass. What a library writes to
+                   Python's console stream itself while the host is hidden
+                   (textual_image sends Kitty images that way when it renders)
+                   is held back and written at the next show; "pass" lets it
+                   through, as it was (control run)
     HANDOFF_UI_CRASH_REPORT  0 = say nothing to the shell when the UI crashes and
                    end with the code the entry point gives, as before (control
                    run). Otherwise the host tells the shell at the crash
@@ -120,6 +137,19 @@ _columns, _, _rows = os.environ.get("HANDOFF_TERM_SIZE", "").partition("x")
 START_SIZE = ((int(_columns), int(_rows))
               if _columns.isdigit() and _rows.isdigit() and int(_columns) and int(_rows)
               else None)
+# When the hidden host makes its first frame (ADR-385 rule 3, open point).
+FIRST_FRAME = os.environ.get("HANDOFF_FIRST_FRAME", "show")
+FIRST_FRAME_QUIET_S = float(os.environ.get("HANDOFF_FIRST_FRAME_QUIET_MS") or 400) / 1000.0
+FIRST_FRAME_MAX_S = float(os.environ.get("HANDOFF_FIRST_FRAME_MAX_S") or 20.0)
+MARKS_MAX = 600
+# A library that writes to the console's stream itself, past Textual's driver.
+CONSOLE_STREAM = os.environ.get("HANDOFF_CONSOLE_STREAM", "hold")
+CONSOLE_HOLD_MAX_CHARS = 8 * 1024 * 1024
+# Measurement only: sample the UI thread's stack for this many seconds from
+# each request to show, and log where the samples were.
+SHOW_PROFILE_S = float(os.environ.get("HANDOFF_SHOW_PROFILE_S") or 0.0)
+# The same from the host's first report, while it is hidden and never shown.
+HIDDEN_PROFILE_S = float(os.environ.get("HANDOFF_HIDDEN_PROFILE_S") or 0.0)
 EXIT_SIGINT = 130  # the application's exit code for SIGINT
 TEST_SLOW_SIGNAL_EXIT_S = float(os.environ.get("HANDOFF_TEST_SLOW_SIGNAL_EXIT_S", "0") or 0)
 SHELL_PID = int(os.environ.get("HANDOFF_SHELL_PID") or 0)
@@ -217,7 +247,10 @@ def restore_terminal_after_shell_loss(leave_screen: bool = True) -> bool:
     try:
         from textual.drivers import win32
 
-        out = sys.__stdout__
+        # The console's own stream: a hidden host's stand-in for it (see
+        # ConsoleStream) holds writes back, and this one must go out now.
+        stand_in = globals().get("CONSOLE")
+        out = stand_in._real if stand_in is not None else sys.__stdout__
         # The sequences are read only with this output mode on.
         win32.set_console_mode(
             out, START_MODES[1] | win32.ENABLE_VIRTUAL_TERMINAL_PROCESSING)
@@ -346,6 +379,150 @@ if START_HIDDEN and LIFETIME and SHELL_PID and sys.platform == "win32":
                      name="spike-shell-watch-start").start()
 
 
+class ConsoleStream:
+    """Stands in for ``sys.__stdout__`` in a host that starts hidden.
+
+    Textual's driver writes through this object too (it takes the stream when
+    it is made), so its own guard stays the driver's. What reaches ``write``
+    while the host is hidden did not come through the driver: a library wrote
+    to the console's stream itself. ``textual_image`` does that when it
+    renders a Kitty image for the first time, and a hidden host that prepares
+    its first screen renders. Those writes are held back, in order, and
+    written when the host is next shown, before its first frame.
+    """
+
+    def __init__(self, real) -> None:  # type: ignore[no-untyped-def]
+        self._real = real
+        self._lock = threading.Lock()
+        self.hidden = True
+        self.driver_thread: int | None = None
+        self.held: list[str] = []
+        self.held_chars = 0
+        self.held_writes = 0
+        self.released_writes = 0
+        self.released_chars = 0
+        self.lost_chars = 0
+        self.passed_while_hidden = 0
+        self.first = ""
+        self.first_from: list[str] = []
+
+    def write(self, data: str) -> int:
+        with self._lock:
+            if (not self.hidden or CONSOLE_STREAM == "pass"
+                    or threading.get_ident() == self.driver_thread):
+                if self.hidden:
+                    self.passed_while_hidden += 1
+                return self._real.write(data)
+            self.held_writes += 1
+            if not self.first:
+                self.first = data[:40]
+                # Who wrote past the driver: file and function, nearest first.
+                frame = sys._getframe(1)
+                while frame is not None and len(self.first_from) < 10:
+                    code = frame.f_code
+                    self.first_from.append(
+                        "/".join(code.co_filename.replace("\\", "/").split("/")[-2:])
+                        + ":" + code.co_name)
+                    frame = frame.f_back
+            if self.held_chars + len(data) > CONSOLE_HOLD_MAX_CHARS:
+                self.lost_chars += len(data)
+            else:
+                self.held.append(data)
+                self.held_chars += len(data)
+            return len(data)
+
+    def flush(self) -> None:
+        with self._lock:
+            if not self.hidden or CONSOLE_STREAM == "pass":
+                self._real.flush()
+
+    def show(self) -> list[str]:
+        """The host is being shown: from here writes pass. Returns what was
+        held back, in order, for the driver to write after it has started
+        (so that it follows Textual's switch to its own screen)."""
+        with self._lock:
+            held, self.held = self.held, []
+            self.released_writes += len(held)
+            self.released_chars += self.held_chars
+            self.held_chars = 0
+            self.hidden = False
+            return held
+
+    def hide(self) -> None:
+        with self._lock:
+            self.hidden = True
+
+    def facts(self) -> dict[str, object]:
+        return {"mode": CONSOLE_STREAM, "held_writes": self.held_writes,
+                "held_chars_now": self.held_chars, "released_writes": self.released_writes,
+                "released_chars": self.released_chars, "lost_chars": self.lost_chars,
+                "passed_while_hidden": self.passed_while_hidden, "first": self.first,
+                "first_from": self.first_from}
+
+    def __getattr__(self, name: str):  # type: ignore[no-untyped-def]
+        return getattr(self._real, name)
+
+
+CONSOLE: ConsoleStream | None = None
+if START_HIDDEN and sys.__stdout__ is not None:
+    CONSOLE = ConsoleStream(sys.__stdout__)
+    sys.__stdout__ = CONSOLE  # type: ignore[misc, assignment]
+
+
+def tell_image_answer() -> None:
+    """The shell asked the terminal about images (ADR-385 Q8). Hand its answer
+    to ``textual_image``, which asks at import, has no public way to be told,
+    and keeps its answer in one place: with that filled in it does not ask."""
+    if os.environ.get("HANDOFF_TERM_ANSWERED") is None:
+        return
+    try:
+        from textual_image import _terminal
+    except Exception as error:  # noqa: BLE001 - an optional dependency
+        log(kind="image_answer", told=False, error=repr(error)[:200])
+        return
+    width, _, height = (os.environ.get("HANDOFF_TERM_CELL") or "").partition("x")
+    known = width.isdigit() and height.isdigit() and int(width) > 0 and int(height) > 0
+    cell = _terminal.CellSize(int(width), int(height)) if known else _terminal.CellSize(10, 20)
+    answer = _terminal.TerminalCapabilities(
+        cell, sixel=os.environ.get("HANDOFF_TERM_SIXEL") == "1",
+        tgp=os.environ.get("HANDOFF_TERM_TGP") == "1")
+    _terminal.probe_terminal._result = answer  # type: ignore[attr-defined]
+    log(kind="image_answer", told=True,
+        terminal_answered=os.environ.get("HANDOFF_TERM_ANSWERED") == "1",
+        sixel=answer.sixel, tgp=answer.tgp, cell=list(cell), cell_from_terminal=known)
+
+
+def _time_layouts() -> None:
+    """Measurement only: how long each layout and each paint of a screen takes.
+
+    A paint is the compositor's update of the changed widgets and the
+    rendering of their lines; the write to the driver is inside it.
+    """
+    from textual.screen import Screen
+
+    if getattr(Screen._refresh_layout, "_handoff_timed", False):
+        return
+
+    def timed(original, kind: str):  # type: ignore[no-untyped-def]
+        def wrapper(self, *args, **kwargs):  # type: ignore[no-untyped-def]
+            started = time.perf_counter()
+            try:
+                return original(self, *args, **kwargs)
+            finally:
+                try:
+                    note = getattr(self.app, "_note_work", None)
+                except Exception:  # noqa: BLE001 - no active app: nothing to note
+                    note = None
+                if note is not None:
+                    note(kind, started, type(self).__name__)
+
+        wrapper._handoff_timed = True  # type: ignore[attr-defined]
+        return wrapper
+
+    Screen._refresh_layout = timed(Screen._refresh_layout, "layout")  # type: ignore[method-assign]
+    Screen._compositor_refresh = timed(Screen._compositor_refresh, "paint")  # type: ignore[method-assign]
+
+
 class LateKeysRead(events.Event, bubble=False):
     """Marks, in the app's queue, the end of the keys Textual's input thread read."""
 
@@ -413,6 +590,24 @@ class HandoffMixin:
         # until the first show. Everything it would write is dropped.
         self._skip_driver_start = START_HIDDEN
         self._dropped_before_first_show = 0
+        self._dropped_chars_before_first_show = 0
+        # Frames and layouts Textual made, and how long they took.
+        self._frames = 0
+        self._frame_ms = 0.0
+        self._layouts = 0
+        self._layout_ms = 0.0
+        self._paint_ms = 0.0
+        self._t_last_frame = 0.0
+        self._marks: list[list[object]] | None = None
+        self._marks_name = ""
+        self._t_marks = 0.0
+        self._marks_cpu = 0.0
+        self._marks_facts: dict[str, object] = {}
+        self._updates_held_early = False
+        # "at show": the first screen is made at the first show (as before);
+        # "preparing" / "ready": it is being made, or was made, while hidden.
+        self._first_screen = ("-" if not START_HIDDEN
+                              else "at show" if FIRST_FRAME == "show" else "preparing")
         # A crash of the UI: what was raised, and when. Once Textual's driver
         # has stopped after one, this UI writes nothing more to the terminal.
         self._ui_crash: str | None = None
@@ -440,6 +635,7 @@ class HandoffMixin:
                     return  # after a crash: the shell has been told it may draw
                 if app._skip_driver_start:
                     app._dropped_before_first_show += 1
+                    app._dropped_chars_before_first_show += len(data)
                     return  # no writer thread yet, and the terminal is the shell's
                 if app._handoff_suspended:
                     app._suspended_writes += 1
@@ -458,10 +654,19 @@ class HandoffMixin:
 
             def stop_application_mode(self) -> None:
                 super().stop_application_mode()
+                if CONSOLE is not None and not app._skip_driver_start:
+                    # Textual's last bytes of this show are still on their way
+                    # out through its writer thread; that thread stays let
+                    # through until close() has joined it.
+                    writer = getattr(self, "_writer_thread", None)
+                    CONSOLE.driver_thread = getattr(writer, "ident", None)
+                    CONSOLE.hide()
                 app._after_driver_stop(self)
 
             def close(self) -> None:
                 super().close()
+                if CONSOLE is not None:
+                    CONSOLE.driver_thread = None
                 app._note_mode_reset()
                 if app._ui_crash is not None and TEST_SLOW_CRASH_EXIT_S:
                     log(kind="test_slow_crash_exit", s=TEST_SLOW_CRASH_EXIT_S)
@@ -475,7 +680,18 @@ class HandoffMixin:
                 restore = None
                 if sys.platform == "win32":
                     restore = app._drain_at_start()
+                app._mark("driver_start")
+                held = CONSOLE.show() if CONSOLE is not None else []
                 super().start_application_mode()
+                if held:
+                    # What a library wrote to the console's stream while this
+                    # host was hidden: now, after Textual's switch to its own
+                    # screen and before its first frame, in the same order.
+                    for data in held:
+                        base.write(self, data)
+                    log(kind="console_stream_released", writes=len(held),
+                        chars=sum(len(data) for data in held))
+                app._mark("driver_started")
                 log(kind="driver_started")
                 if restore is not None:
                     # Textual would put back the modes it found, and it found
@@ -493,9 +709,235 @@ class HandoffMixin:
 
         return CountingDriver
 
+    # -- what Textual lays out and renders, and when (measurement)
+    def _open_marks(self, name: str, **facts: object) -> None:
+        self._close_marks("superseded")
+        self._marks, self._marks_name = [], name
+        self._t_marks, self._marks_cpu = time.perf_counter(), time.process_time()
+        self._marks_facts = {"frames_before": self._frames, "layouts_before": self._layouts,
+                             "frame_ms_before": round(self._frame_ms, 1),
+                             "layout_ms_before": round(self._layout_ms, 1), **facts}
+
+    def _mark(self, what: str, ms: float | None = None, detail: str = "") -> None:
+        marks = self._marks
+        if marks is None or len(marks) >= MARKS_MAX:
+            return
+        at = round((time.perf_counter() - self._t_marks) * 1000.0 - (ms or 0.0), 1)
+        marks.append([what, at] if ms is None else [what, at, round(ms, 1), detail])
+
+    def _close_marks(self, why: str) -> None:
+        marks = self._marks
+        if marks is None:
+            return
+        self._marks = None
+        frames = [m for m in marks if m[0] == "frame"]
+        layouts = [m for m in marks if m[0] == "layout"]
+        log(kind="marks", name=self._marks_name, closed=why,
+            ms=round((time.perf_counter() - self._t_marks) * 1000.0, 1),
+            cpu_ms=round((time.process_time() - self._marks_cpu) * 1000.0, 1),
+            frames=len(frames), frame_ms=round(sum(m[2] for m in frames), 1),  # type: ignore[misc]
+            layouts=len(layouts), layout_ms=round(sum(m[2] for m in layouts), 1),  # type: ignore[misc]
+            paint_ms=round(sum(m[2] for m in marks if m[0] == "paint"), 1),  # type: ignore[misc]
+            first_frame=FIRST_FRAME, skip_driver_start=self._skip_driver_start,
+            dropped_before_first_show=self._dropped_before_first_show,
+            dropped_chars_before_first_show=self._dropped_chars_before_first_show,
+            marks=marks, **self._marks_facts)
+
+    def _profile_show(self, seconds: float, name: str) -> None:
+        """Sample the UI thread every 5 ms and log where it was (inclusive counts)."""
+        main_id = threading.main_thread().ident
+        root = os.path.dirname(os.path.dirname(textual.__file__))
+
+        def where(code) -> str:  # type: ignore[no-untyped-def]
+            file = code.co_filename
+            if file.startswith(root):
+                file = file[len(root) + 1:]
+            else:
+                file = "/".join(file.replace("\\", "/").split("/")[-2:])
+            return f"{file.replace(chr(92), '/')}:{code.co_name}"
+
+        def run() -> None:
+            inclusive: dict[str, int] = {}
+            leaves: dict[str, int] = {}
+            handlers: dict[str, int] = {}
+            timeline: list[list[object]] = []
+            # Stretches in which the UI thread was not waiting in the event loop.
+            busy: list[list[object]] = []
+            stretch: list[object] | None = None
+            # Stretches in which this sampler itself did not get to run: some
+            # thread kept the interpreter, and the UI thread could not run either.
+            stalls: list[list[object]] = []
+            me = threading.get_ident()
+            idle = ("threading.py:wait", "queue.py:get", "windows_events.py:_poll",
+                    "selectors.py:select", "threading.py:_wait_for_tstate_lock",
+                    "thread.py:_worker", "socket.py:accept", "windows_events.py:recv")
+            last_at = 0.0
+            others_before: list[str] = []
+            samples = 0
+            started = time.perf_counter()
+            while time.perf_counter() - started < seconds:
+                all_frames = sys._current_frames()
+                thread_names = {t.ident: t.name for t in threading.enumerate()}
+                others: list[str] = []
+                for ident, other in all_frames.items():
+                    if ident in (main_id, me):
+                        continue
+                    leaf = where(other.f_code)
+                    if leaf.endswith(idle):
+                        continue
+                    own_frame, walk = "-", other
+                    while walk is not None:
+                        candidate = where(walk.f_code)
+                        if candidate.startswith("tldw_chatbook/"):
+                            own_frame = candidate
+                            break
+                        walk = walk.f_back
+                    others.append(f"{thread_names.get(ident, ident)}|{own_frame}|{leaf}"[:200])
+                now_ms = (time.perf_counter() - started) * 1000.0
+                if now_ms - last_at > 60.0 and samples and len(stalls) < 60:
+                    stalls.append([round(last_at), round(now_ms), others_before[:6], others[:6]])
+                last_at, others_before = now_ms, others
+                frame = all_frames.get(main_id)
+                names: list[str] = []
+                while frame is not None:
+                    names.append(where(frame.f_code))
+                    frame = frame.f_back
+                if names:
+                    samples += 1
+                    leaves[names[0]] = leaves.get(names[0], 0) + 1
+                    for name_ in set(names):
+                        inclusive[name_] = inclusive.get(name_, 0) + 1
+                    # The innermost frame of the application's own code, if any.
+                    own = next((n for n in names if n.startswith("tldw_chatbook/")
+                                or "ratatui-terminal-handoff" in n or n.startswith("qa/")), "-")
+                    handlers[own] = handlers.get(own, 0) + 1
+                    at = round((time.perf_counter() - started) * 1000.0)
+                    if not timeline or timeline[-1][1] != own:
+                        timeline.append([at, own, names[0]])
+                    waiting = names[0].endswith(("windows_events.py:_poll", "selectors.py:select"))
+                    if waiting and stretch is not None:
+                        stretch[1] = at
+                        frames_seen: dict[str, int] = stretch.pop()  # type: ignore[assignment]
+                        stretch.append(max(frames_seen, key=frames_seen.get))  # type: ignore[arg-type]
+                        if int(stretch[1]) - int(stretch[0]) >= 20:  # type: ignore[call-overload]
+                            busy.append(stretch)
+                        stretch = None
+                    elif not waiting:
+                        if stretch is None:
+                            stretch = [at, at, {}]
+                        seen_here: dict[str, int] = stretch[2]  # type: ignore[assignment]
+                        seen_here[own] = seen_here.get(own, 0) + 1
+                time.sleep(0.005)
+
+            def top(counts: dict[str, int], n: int) -> list[list[object]]:
+                return [[count, name_] for name_, count in
+                        sorted(counts.items(), key=lambda item: -item[1])[:n]]
+
+            log(kind="show_profile", name=name, samples=samples, seconds=seconds,
+                leaves=top(leaves, 25), inclusive=top(inclusive, 70),
+                own=top(handlers, 30), timeline=timeline[:200], busy=busy[:120],
+                stalls=stalls)
+
+        threading.Thread(target=run, daemon=True, name="spike-show-profile").start()
+
+    def _note_work(self, kind: str, started: float, detail: str) -> None:
+        now = time.perf_counter()
+        ms = (now - started) * 1000.0
+        if kind == "frame":
+            self._frames += 1
+            self._frame_ms += ms
+            self._t_last_frame = now
+        elif kind == "paint":
+            self._paint_ms += ms
+        else:
+            self._layouts += 1
+            self._layout_ms += ms
+        self._mark(kind, ms, detail)
+
+    def _display(self, screen, renderable) -> None:  # type: ignore[no-untyped-def]
+        if renderable is None or self._batch_count:  # type: ignore[attr-defined]
+            return super()._display(screen, renderable)  # type: ignore[misc]
+        started = time.perf_counter()
+        try:
+            return super()._display(screen, renderable)  # type: ignore[misc]
+        finally:
+            self._note_work("frame", started,
+                            f"{type(renderable).__name__} {type(screen).__name__}")
+
+    def _startup_workers(self) -> list[str]:
+        """Workers of the application that are running now (not this spike's)."""
+        names = []
+        for worker in list(self.workers):  # type: ignore[attr-defined]
+            if worker.is_running and worker.group not in ("channel", "handoff"):
+                names.append(f"{worker.group}:{worker.name}"[:80])
+        return sorted(names)
+
+    async def _prepare_first_frame(self) -> str:
+        """Hidden start: let Textual lay out and render its screen with every
+        write dropped, so that the first show is a repaint. Ends early when
+        the shell asks for this UI.
+
+        "Quiet" is counted in turns of the event loop that came on time and
+        found no new frame and the same workers of the application running
+        as the turn before: a UI thread that is busy makes no frame either,
+        and a start that is still handing work to workers is not over. A
+        worker that runs for the application's whole life does not count
+        against it, since it neither starts nor ends.
+        """
+        started = time.perf_counter()
+        frames = seen = self._frames
+        quiet_turns = 0
+        step_s = 0.05
+        why = "bound"
+        late_turns, worst_late_ms = 0, 0.0
+        workers_then: list[str] | None = None
+        worker_changes: list[list[object]] = []
+        while time.perf_counter() - started < FIRST_FRAME_MAX_S:
+            if self._show.is_set() or self._shell_gone:
+                why = "show asked" if self._show.is_set() else "shell gone"
+                break
+            workers = self._startup_workers()
+            workers_same = workers == workers_then
+            if not workers_same and len(worker_changes) < 60:
+                worker_changes.append([round((time.perf_counter() - started) * 1000.0), workers])
+            workers_then = workers
+            if FIRST_FRAME != "open" and self._frames > frames:
+                if FIRST_FRAME == "first":
+                    why = "first frame"
+                    break
+                quiet = self._frames == seen and (workers_same or FIRST_FRAME == "frames")
+                quiet_turns = quiet_turns + 1 if quiet else 0
+                if quiet_turns * step_s >= FIRST_FRAME_QUIET_S:
+                    why = "quiet"
+                    break
+            seen = self._frames
+            turn = time.perf_counter()
+            with contextlib.suppress(asyncio.TimeoutError):
+                await asyncio.wait_for(self._show.wait(), step_s)
+            late_ms = (time.perf_counter() - turn - step_s) * 1000.0
+            if late_ms > 50.0 and not self._show.is_set():
+                # The UI thread was busy: whatever was counted as quiet was not.
+                late_turns += 1
+                worst_late_ms = max(worst_late_ms, late_ms)
+                quiet_turns = 0
+        log(kind="first_frame_prepared", mode=FIRST_FRAME, ended=why,
+            ms=round((time.perf_counter() - started) * 1000.0, 1),
+            frames=self._frames - frames, frames_in_all=self._frames,
+            layouts_in_all=self._layouts, frame_ms=round(self._frame_ms, 1),
+            layout_ms=round(self._layout_ms, 1), paint_ms=round(self._paint_ms, 1),
+            dropped=self._dropped_before_first_show,
+            dropped_chars=self._dropped_chars_before_first_show,
+            late_turns=late_turns, worst_late_ms=round(worst_late_ms, 1),
+            workers_at_end=workers_then, worker_changes=worker_changes,
+            screen=type(self.screen).__name__,  # type: ignore[attr-defined]
+            console_stream=CONSOLE.facts() if CONSOLE is not None else None)
+        return why
+
     def handoff_start(self) -> None:
         """Call from on_mount."""
         self._loop = asyncio.get_running_loop()
+        _time_layouts()
+        self._open_marks("start")
         renderable = sys.modules.get("textual_image.renderable")
         image = getattr(renderable, "Image", None)
         log(kind="host_start_facts", start_hidden=START_HIDDEN,
@@ -829,6 +1271,7 @@ class HandoffMixin:
             "n": self._n,
             "suspended": self._handoff_suspended,
             "dropped_before_first_show": self._dropped_before_first_show,
+            "first_screen": self._first_screen,
             "keys": self._keys,
             "keys_while_suspended": self._keys_while_suspended,
             "swallowed": self._swallowed,
@@ -1129,6 +1572,11 @@ class HandoffMixin:
             self._returned_ids.add(id(event))
             self.post_message(event)  # type: ignore[attr-defined]
         self._returned += len(returned)
+        self._open_marks("show", never_shown=self._skip_driver_start,
+                         held_early=self._updates_held_early,
+                         screen=type(self.screen).__name__)  # type: ignore[attr-defined]
+        if SHOW_PROFILE_S:
+            self._profile_show(SHOW_PROFILE_S, "show")
         self._show.set()
 
     # -- control channel
@@ -1215,11 +1663,16 @@ class HandoffMixin:
             self._hold_running = False
             return  # the shell went while this hide was waiting to start
         self._show.clear()
-        guard = (self.batch_update() if GUARD in ("batch", "both")  # type: ignore[attr-defined]
-                 else contextlib.nullcontext())
-        t_resume = 0
         # Hidden start: Textual has read nothing, so there are no late keys.
         never_shown = self._skip_driver_start
+        # ...and it may make its first frame now, while nothing it writes
+        # reaches the terminal; updates are held after that (see FIRST_FRAME).
+        prepare = never_shown and FIRST_FRAME != "show"
+        holds = GUARD in ("batch", "both")
+        guard = (self.batch_update() if holds and not prepare  # type: ignore[attr-defined]
+                 else contextlib.nullcontext())
+        held_late = False
+        t_resume = 0
         try:
             with guard, self.suspend(), _quiet_streams():  # type: ignore[attr-defined]
                 self._handoff_suspended = True
@@ -1239,8 +1692,27 @@ class HandoffMixin:
                         "never-shown" if reason == "boot" else "hidden"):
                     self._arm_test_crash()
                 try:
+                    if never_shown and HIDDEN_PROFILE_S:
+                        self._profile_show(HIDDEN_PROFILE_S, "hidden")
+                    if prepare:
+                        self._mark("hold_begins")
+                        ended = await self._prepare_first_frame()
+                        self._close_marks(ended)
+                        if holds and FIRST_FRAME != "open":
+                            self._begin_batch()  # type: ignore[attr-defined]
+                            held_late = True
+                            self._updates_held_early = ended != "show asked"
+                        if ended in ("quiet", "first frame", "bound"):
+                            self._first_screen = "ready"
+                            self._send(event="prepared", ended=ended, frames=self._frames,
+                                       ms=round((time.time_ns() - self._t_hide_req) / 1e6, 1))
+                    else:
+                        self._close_marks("hold begins")
                     await self._show.wait()
                 finally:
+                    if held_late:
+                        self._end_batch()  # type: ignore[attr-defined]
+                    self._mark("hold_ends")
                     # With the shell gone this UI never draws again: its
                     # writes stay dropped until the process ends.
                     self._handoff_suspended = bool(self._shell_gone)
@@ -1272,6 +1744,7 @@ class HandoffMixin:
                 self.post_message(events.Resize(now, now))  # type: ignore[attr-defined]
         if TEST_UI_CRASH == "first-show" and not self._test_crash_set:
             self._arm_test_crash()
+        self._mark("resumed")
         self.refresh(layout=True)  # type: ignore[attr-defined]
         self.call_after_refresh(self._announce_shown, t_resume)  # type: ignore[attr-defined]
 
@@ -1282,7 +1755,11 @@ class HandoffMixin:
         """Hook: the app is about to be shown again. Not called for a quit."""
 
     def _announce_shown(self, t_resume: int) -> None:
+        self._mark("shown")
+        self._first_screen = "shown"
         self._send(event="shown", t_resume=t_resume, t=time.time_ns(), **self._stats())
+        # What follows the report still belongs to the show: keep counting.
+        self.set_timer(1.5, lambda: self._close_marks("1.5 s after shown"))  # type: ignore[attr-defined]
         size = self.size  # type: ignore[attr-defined]
         log(kind="shown", size=[size.width, size.height])
         if TEST_UI_CRASH == "shown" and not self._test_crash_set:

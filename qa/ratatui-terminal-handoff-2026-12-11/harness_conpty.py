@@ -72,6 +72,8 @@ class StepFailed(RuntimeError):
 # pseudo-terminal passed on without knowing it (the Kitty question), and it
 # holds all output for up to 0.5 s until the terminal has answered.
 QUESTION = re.compile(r"\x1b_Gi=(\d+)[^\x1b]*\x1b\\|\x1b\[16t|\x1b\[0?c|\x1b\[6n")
+# A Kitty graphics message: its control part, then (optionally) its payload.
+KITTY_MESSAGE = re.compile(r"\x1b_G([^;\x1b]*)(?:;[^\x1b]*)?\x1b\\")
 # The lines the ratatui shell draws while the host starts (shell first).
 SHELL_LINES = ("SHELL-STUB ratatui frame=", "host starting for ", "host stopping for ",
                "shell keys=", "keys: q or Ctrl+C = stop the start",
@@ -132,6 +134,11 @@ class Harness:
                                                 "cursor": []}
         self.answered = 0
         self._question_tail = ""
+        # Kitty graphics messages that are not questions: picture data,
+        # placements and deletions, each with the time it was written.
+        self.image_writes: list[tuple[int, str]] = []
+        self.entered_screen: list[int] = []  # when a program entered the alternate screen
+        self._kitty_tail = ""
         # --raw-out: every chunk the programs wrote to the terminal, with its time.
         self.raw_log = (open(self.dir / "terminal-out.jsonl", "w", encoding="utf-8",  # noqa: SIM115
                              buffering=1)
@@ -207,12 +214,39 @@ class Harness:
                     self.shell_text.append(now)
                 if "\x1b[?1049l" in data:
                     self.left_screen.append(now)
+                if "\x1b[?1049h" in data:
+                    self.entered_screen.append(now)
                 if "state=ENDING" in data:
                     self.ending_text.append(now)
                 # Parsed lazily in screen_text(): parsing here would slow the
                 # read loop and push back on the programs under test.
                 self.pending.append(data)
             self._terminal_part(data, now)
+            self._kitty_part(data, now)
+
+    def _kitty_part(self, data: str, now: int) -> None:
+        """Note the Kitty graphics messages that carry or place a picture."""
+        text = self._kitty_tail + data
+        end = 0
+        for match in KITTY_MESSAGE.finditer(text):
+            end = match.end()
+            control = match.group(1)
+            keys = dict(item.partition("=")[::2] for item in control.split(",") if item)
+            action = keys.get("a", "t")
+            if action == "q":
+                continue  # a question about support, counted elsewhere
+            kind = {"p": "placement", "d": "deletion"}.get(action, "data")
+            with self.lock:
+                self.image_writes.append((now, kind))
+        start = text.find("\x1b_G", end)
+        # An unfinished message is kept for the next chunk (a picture's part
+        # is up to 4096 characters of payload).
+        self._kitty_tail = text[start:][-16384:] if start >= 0 else text[-2:]
+
+    def image_writes_between(self, start: int, end: int) -> dict:
+        with self.lock:
+            found = [kind for stamp, kind in self.image_writes if start <= stamp <= end]
+        return {kind: found.count(kind) for kind in sorted(set(found))}
 
     def _terminal_part(self, data: str, now: int) -> None:
         """Count the questions programs ask the terminal, and answer them in
@@ -225,6 +259,8 @@ class Harness:
             if match.end() <= counted:
                 continue  # seen with the chunk before
             asked = match.group(0)
+            if asked.startswith("\x1b_G") and "a=q" not in asked:
+                continue  # a picture's data, not a question
             if asked.startswith("\x1b_G"):
                 kind = "kitty"
                 reply = f"\x1b_Gi={match.group(1)};OK\x1b\\" if self.answers == "kitty" else ""
@@ -353,6 +389,66 @@ class Harness:
                                   ("told", "terminal_answered", "sixel", "tgp", "cell",
                                    "cell_from_terminal")} if told else None,
             "start_log_lines": len(start_lines),
+        }
+
+    def watch_hidden(self, seconds: float, type_keys: bool = True, stop=None) -> dict:
+        """Shell first, the host attached and never shown: watch the terminal.
+
+        The host may be laying out and rendering its screen now (see
+        HANDOFF_FIRST_FRAME). Nothing of that may reach the terminal: every
+        line on screen is the shell's, every key typed is read by the shell,
+        and the console's modes stay the shell's. Ends after ``seconds``, or
+        sooner when ``stop`` says so.
+        """
+        every = float(getattr(self.args, "sample_every", 0.25) or 0.25)
+        cycle = ["x", "\x1b[A", "\r", "y", "\x1b[B", "\t"]
+        start = time.time_ns()
+        keys_before = self.shell_stats().get("keys") or 0
+        wire_before = self.first_after(self.legacy_text, 0)
+        samples, typed = 0, 0
+        foreign: dict[str, int] = {}
+        end = time.monotonic() + seconds
+        while (time.monotonic() < end and self.proc is not None and self.proc.isalive()
+               and not (stop and stop())):
+            samples += 1
+            for line in self.foreign_lines():
+                foreign.setdefault(no_paths(line)[:160], samples)
+            if type_keys:
+                self.proc.write(cycle[typed % len(cycle)])
+                typed += 1
+            # In short steps, so that a stop is seen soon after it holds.
+            step_end = time.monotonic() + every
+            while time.monotonic() < step_end and not (stop and stop()):
+                time.sleep(0.01)
+        stopped = time.time_ns()
+        read = 0
+        if type_keys:
+            try:
+                self.wait(lambda: (self.shell_stats().get("keys") or 0) - keys_before >= typed,
+                          5, "the shell to read every key typed while the host is hidden")
+            except StepFailed:
+                pass  # reported below as a count that does not add up
+            read = (self.shell_stats().get("keys") or 0) - keys_before
+        stats = [r for r in self.shell("stats")
+                 if r.get("state") == "SHELL" and start <= r["t"] <= stopped]
+        took = self.shell("took_terminal")[0]
+        shell_modes = [took["set_in"], took["set_out"]]
+        host = load(self.child_log)
+        return {
+            "seconds": round((stopped - start) / 1e9, 2), "screen_samples": samples,
+            # A library's own writes to the console's stream (Kitty pictures).
+            "image_writes_on_the_wire": self.image_writes_between(0, stopped),
+            "lines_not_the_shells": len(foreign),
+            "lines_not_the_shells_examples": list(foreign)[:8],
+            "keys_typed": typed, "keys_read_by_shell": read,
+            "all_keys_read": typed == read if type_keys else None,
+            "mode_samples": len(stats),
+            "mode_samples_not_the_shells": sorted({tuple(r["modes"]) for r in stats
+                                                   if r["modes"] != shell_modes}),
+            # The application's own text in the terminal output so far: none.
+            "application_text_on_the_wire": (wire_before is not None
+                                             or self.first_after(self.legacy_text, 0) is not None),
+            "textual_started": any(r.get("kind") == "driver_started" for r in host),
         }
 
     def screen_text(self) -> str:
@@ -1060,6 +1156,73 @@ class Harness:
         self.type("q", pace=0)
         self.finish()
 
+    def scenario_firstshow(self) -> None:
+        """Shell first, the minimal child: its first show, with the first
+        screen made while hidden or at the show (HANDOFF_FIRST_FRAME), and
+        what a library that writes to the console's stream itself does in the
+        meantime (HANDOFF_TEST_IMAGE). Then a hide and a second show."""
+        self.boot()
+        attached = time.time_ns()
+        before = float(getattr(self.args, "before_show", 0.0) or 0.0)
+        if before > 0:
+            self.results["while_hidden"] = self.watch_hidden(before)
+
+        def host(kind: str) -> list[dict]:
+            return [r for r in load(self.child_log) if r.get("kind") == kind]
+
+        asked = time.time_ns()
+        shown = self.to_legacy()
+        time.sleep(1.0)
+        screen = self.screen_text()
+        after_show = time.time_ns()
+        entered = self.first_after(self.entered_screen, asked)
+        first_text = self.first_after(self.legacy_text, asked)
+        prepared = (host("first_frame_prepared") or [None])[0]
+        released = (host("console_stream_released") or [None])[0]
+        with self.lock:
+            image_times = [stamp for stamp, kind in self.image_writes
+                           if kind != "deletion" and stamp >= asked]
+        self.results["first_show"] = {
+            "before_show_s": before,
+            "first_frame_mode": self.env_set("HANDOFF_FIRST_FRAME") or "show",
+            "console_stream_mode": self.env_set("HANDOFF_CONSOLE_STREAM") or "hold",
+            "test_image": self.env_set("HANDOFF_TEST_IMAGE"),
+            "internal_ms": shown["internal_ms"], "resume_ms": shown["resume_ms"],
+            "observed_ms": round(shown["observed_ms"], 1), "size": shown["size"],
+            "legacy_text_on_screen": "TEXTUAL-LEGACY" in screen,
+            "prepared": prepared and {k: prepared.get(k) for k in
+                                      ("mode", "ended", "ms", "frames", "frames_in_all",
+                                       "layout_ms", "paint_ms", "dropped", "dropped_chars",
+                                       "console_stream")},
+            "shell_heard_prepared": [{k: r.get(k) for k in ("ended", "ms", "state")}
+                                     for r in self.shell("host_prepared")],
+            # A library's own writes to the console's stream (Kitty pictures).
+            "image_writes_before_the_show": self.image_writes_between(0, asked),
+            "image_writes_after_the_show": self.image_writes_between(asked, after_show),
+            "image_data_after_textual_entered_its_screen": (
+                None if not image_times or entered is None else min(image_times) >= entered),
+            "image_data_before_first_text": (
+                None if not image_times or first_text is None
+                else min(image_times) <= first_text),
+            "console_stream_released": released and {k: released.get(k)
+                                                     for k in ("writes", "chars")},
+            "host_cpu_note": "minimal child: a 20 Hz ticker repaints all the time",
+        }
+        self.results["first_show"]["attach_to_key_s"] = round((asked - attached) / 1e9, 2)
+        back = self.to_shell()
+        time.sleep(0.5)
+        again = self.to_legacy()
+        time.sleep(0.5)
+        self.results["second_show"] = {"internal_ms": again["internal_ms"],
+                                       "observed_ms": round(again["observed_ms"], 1)}
+        back = self.to_shell()
+        stats = self.child_stats_after(back["t_took"])
+        self.results["first_show"]["host_writes_dropped_before"] = stats.get(
+            "dropped_before_first_show")
+        self.results["host_first_screen_then"] = stats.get("first_screen")
+        self.type("q", pace=0)
+        self.finish()
+
     def scenario_startstop(self) -> None:
         """Shell first: stop a start. A typed Ctrl+C or q is a key at the
         shell, which sends the host a Ctrl+C signal and waits for its exit."""
@@ -1434,7 +1597,10 @@ def main() -> int:
                         help="typed-twice: seconds between the two Ctrl+C")
     parser.add_argument("--scenario", default="main",
                         choices=["freeze", "main", "quitleg", "latekeys", "start",
-                                 "startstop", "startfail", "startloss", "uicrash"])
+                                 "startstop", "startfail", "startloss", "uicrash",
+                                 "firstshow"])
+    parser.add_argument("--before-show", type=float, default=0.0,
+                        help="firstshow: seconds between the host's first report and the l")
     parser.add_argument("--shown-for", type=float, default=1.0,
                         help="uicrash, hidden: seconds on screen before the hide")
     parser.add_argument("--end-keys", type=int, default=0,

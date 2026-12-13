@@ -13,18 +13,38 @@ from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.widgets import RichLog, Static
 
-from handoff_child import GUARD, QUIT_MODE, HandoffMixin, log, ui_crash_exit_code
+from handoff_child import (GUARD, QUIT_MODE, HandoffMixin, log, tell_image_answer,
+                           ui_crash_exit_code)
+
+# Test only: a picture on the first screen, drawn the named way ("tgp" is the
+# Kitty graphics protocol, "halfcell" plain characters). textual_image sends a
+# Kitty picture to the console's stream itself, past Textual's driver, the
+# first time it renders it.
+TEST_IMAGE = os.environ.get("HANDOFF_TEST_IMAGE", "")
+
+
+def test_image():  # type: ignore[no-untyped-def]
+    tell_image_answer()  # before the import below, which would ask the terminal
+    from PIL import Image as Picture
+    from textual_image import widget
+
+    picture = Picture.new("RGB", (160, 80), (200, 40, 40))
+    kind = {"tgp": widget.TGPImage, "halfcell": widget.HalfcellImage}[TEST_IMAGE]
+    return kind(picture, id="image")
 
 
 class LegacyApp(HandoffMixin, App):
     CSS = """
     #marker { height: 3; border: round green; }
     #log { height: 1fr; }
+    #image { height: 4; width: 16; }
     """
     BINDINGS = [Binding("ctrl+b", "to_shell", "Back to shell", priority=True)]
 
     def compose(self) -> ComposeResult:
         yield Static("TEXTUAL-LEGACY tick=0", id="marker")
+        if TEST_IMAGE:
+            yield test_image()
         yield RichLog(id="log", max_lines=200)
 
     def on_mount(self) -> None:

@@ -1,0 +1,1002 @@
+{
+  "note": "From the host's own sampler (HANDOFF_HIDDEN_PROFILE_S=10): the UI thread's stack every 5 ms for the 10 s after the hold began, and the stretches in which the sampler itself did not get to run. Times are sample counts times the run's mean sample interval.",
+  "runs": {
+    "fi-settled-ready-1": {
+      "samples": 1165,
+      "ms_per_sample": 8.6,
+      "ui_thread_busy_ms": 2495,
+      "ui_thread_busy_stretches_100ms_up": [
+        [
+          127,
+          1489,
+          "ratatui-terminal-handoff-2026-12-11/handoff_child.py:run"
+        ],
+        [
+          1790,
+          588,
+          "tldw_chatbook/app_skill_wiring.py:_build_local_skill_trust_service"
+        ],
+        [
+          8266,
+          114,
+          "ratatui-terminal-handoff-2026-12-11/handoff_child.py:disable_input"
+        ]
+      ],
+      "frames_made_unseen_ms_after_the_hold_began": [
+        1665,
+        1671,
+        1716,
+        1756,
+        1776,
+        1782,
+        2427,
+        2433,
+        2466,
+        2932,
+        3471,
+        4340,
+        4530
+      ]
+    },
+    "fi-settled-ready-2": {
+      "samples": 1138,
+      "ms_per_sample": 8.8,
+      "ui_thread_busy_ms": 2731,
+      "ui_thread_busy_stretches_100ms_up": [
+        [
+          110,
+          234,
+          "ratatui-terminal-handoff-2026-12-11/handoff_child.py:run"
+        ],
+        [
+          363,
+          1588,
+          "tldw_chatbook/app_service_wiring.py:_wire_workspace_agent_provisioning"
+        ],
+        [
+          2527,
+          164,
+          "ratatui-terminal-handoff-2026-12-11/handoff_child.py:run"
+        ],
+        [
+          2806,
+          236,
+          "tldw_chatbook/app_skill_wiring.py:_build_local_skill_trust_service"
+        ],
+        [
+          8706,
+          109,
+          "ratatui-terminal-handoff-2026-12-11/handoff_child.py:disable_input"
+        ]
+      ],
+      "frames_made_unseen_ms_after_the_hold_began": [
+        2012,
+        2019,
+        2072,
+        2109,
+        2163,
+        2189,
+        2677,
+        2713,
+        2744,
+        2771,
+        3033,
+        3040,
+        3560,
+        4067
+      ]
+    },
+    "fi-settled-ready-3": {
+      "samples": 1163,
+      "ms_per_sample": 8.6,
+      "ui_thread_busy_ms": 2552,
+      "ui_thread_busy_stretches_100ms_up": [
+        [
+          0,
+          100,
+          "ratatui-terminal-handoff-2026-12-11/handoff_child.py:run"
+        ],
+        [
+          115,
+          1014,
+          "ratatui-terminal-handoff-2026-12-11/handoff_child.py:run"
+        ],
+        [
+          1135,
+          437,
+          "tldw_chatbook/app_service_wiring.py:_wire_workspace_agent_provisioning"
+        ],
+        [
+          1729,
+          115,
+          "ratatui-terminal-handoff-2026-12-11/handoff_child.py:run"
+        ],
+        [
+          1852,
+          659,
+          "tldw_chatbook/app_skill_wiring.py:_build_local_skill_trust_service"
+        ],
+        [
+          8042,
+          111,
+          "ratatui-terminal-handoff-2026-12-11/handoff_child.py:disable_input"
+        ]
+      ],
+      "frames_made_unseen_ms_after_the_hold_began": [
+        1619,
+        1626,
+        1670,
+        1708,
+        1872,
+        2508,
+        2548,
+        2554,
+        2598,
+        2605,
+        3099,
+        4374
+      ]
+    },
+    "fi-settled-ready-4": {
+      "samples": 1189,
+      "ms_per_sample": 8.4,
+      "ui_thread_busy_ms": 2152,
+      "ui_thread_busy_stretches_100ms_up": [
+        [
+          0,
+          615,
+          "ratatui-terminal-handoff-2026-12-11/handoff_child.py:run"
+        ],
+        [
+          623,
+          738,
+          "tldw_chatbook/app_service_wiring.py:_wire_workspace_agent_provisioning"
+        ],
+        [
+          1751,
+          475,
+          "tldw_chatbook/app_skill_wiring.py:_build_local_skill_trust_service"
+        ],
+        [
+          5973,
+          111,
+          "ratatui-terminal-handoff-2026-12-11/handoff_child.py:disable_input"
+        ]
+      ],
+      "frames_made_unseen_ms_after_the_hold_began": [
+        1416,
+        1421,
+        1457,
+        1469,
+        1488,
+        1506,
+        1544,
+        1850,
+        2237,
+        2278,
+        2285,
+        2328
+      ]
+    },
+    "fj-settled-ready-1": {
+      "samples": 1173,
+      "ms_per_sample": 8.5,
+      "ui_thread_busy_ms": 1965,
+      "ui_thread_busy_stretches_100ms_up": [
+        [
+          0,
+          918,
+          "ratatui-terminal-handoff-2026-12-11/handoff_child.py:run"
+        ],
+        [
+          1649,
+          164,
+          "ratatui-terminal-handoff-2026-12-11/handoff_child.py:run"
+        ],
+        [
+          1834,
+          564,
+          "tldw_chatbook/app_skill_wiring.py:_build_local_skill_trust_service"
+        ],
+        [
+          8243,
+          119,
+          "ratatui-terminal-handoff-2026-12-11/handoff_child.py:disable_input"
+        ]
+      ],
+      "interpreter_kept_by_another_thread": [
+        {
+          "at_ms": 918,
+          "ms": 342,
+          "threads_before": [
+            "tldw-screen-preimport|tldw_chatbook/app.py:_preimport_screens|<frozen importlib._bootstrap_external>:get_data",
+            "asyncio_12|tldw_chatbook/app_collections_wiring.py:reconcile_in_worker|Utils/windows_files.py:_reopen_exact_pin",
+            "textual-timer_5|-|futures/thread.py:run",
+            "textual-timer_4|-|futures/thread.py:run",
+            "asyncio_11|-|Utils/text_selection_crash_guard.py:get",
+            "asyncio_10|-|Utils/text_selection_crash_guard.py:get"
+          ],
+          "threads_after": [
+            "tldw-screen-preimport|tldw_chatbook/app.py:_preimport_screens|<frozen importlib._bootstrap>:_call_with_frames_removed",
+            "asyncio_12|tldw_chatbook/app_collections_wiring.py:reconcile_in_worker|Utils/windows_files.py:info",
+            "textual-timer_5|-|futures/thread.py:run",
+            "textual-timer_4|-|futures/thread.py:run",
+            "asyncio_11|-|Utils/text_selection_crash_guard.py:get",
+            "asyncio_10|-|Utils/text_selection_crash_guard.py:get"
+          ]
+        },
+        {
+          "at_ms": 3728,
+          "ms": 930,
+          "threads_before": [
+            "textual-timer_14|-|futures/thread.py:run",
+            "tldw-screen-preimport|tldw_chatbook/app.py:_preimport_screens|<frozen importlib._bootstrap_external>:get_data",
+            "asyncio_12|-|Utils/text_selection_crash_guard.py:get",
+            "asyncio_11|-|Utils/text_selection_crash_guard.py:get",
+            "asyncio_10|-|Utils/text_selection_crash_guard.py:get",
+            "asyncio_9|-|Utils/text_selection_crash_guard.py:get"
+          ],
+          "threads_after": [
+            "textual-timer_14|-|asyncio/proactor_events.py:_write_to_self",
+            "tldw-screen-preimport|tldw_chatbook/app.py:_preimport_screens|<frozen importlib._bootstrap_external>:_path_stat",
+            "asyncio_12|-|Utils/text_selection_crash_guard.py:get",
+            "asyncio_11|-|Utils/text_selection_crash_guard.py:get",
+            "asyncio_10|-|Utils/text_selection_crash_guard.py:get",
+            "asyncio_9|tldw_chatbook/config.py:_current_config_file_stamp|tldw_chatbook/config.py:_current_config_file_stamp"
+          ]
+        },
+        {
+          "at_ms": 6318,
+          "ms": 174,
+          "threads_before": [
+            "textual-input|-|textual/drivers/win32.py:wait_for_handles",
+            "spike-show-profile|-|ratatui-terminal-handoff-2026-12-11/handoff_child.py:run",
+            "tldw-screen-preimport|tldw_chatbook/app.py:_pause_between_preimports|tldw_chatbook/app.py:_pause_between_preimports",
+            "asyncio_12|-|Utils/text_selection_crash_guard.py:get",
+            "asyncio_11|-|Utils/text_selection_crash_guard.py:get",
+            "asyncio_10|-|Utils/text_selection_crash_guard.py:get"
+          ],
+          "threads_after": [
+            "textual-input|-|textual/drivers/win32.py:wait_for_handles",
+            "spike-show-profile|-|ratatui-terminal-handoff-2026-12-11/handoff_child.py:run",
+            "tldw-screen-preimport|tldw_chatbook/app.py:_preimport_screens|Lib/_weakrefset.py:_remove",
+            "asyncio_12|-|Utils/text_selection_crash_guard.py:get",
+            "asyncio_11|-|Utils/text_selection_crash_guard.py:get",
+            "asyncio_10|-|Utils/text_selection_crash_guard.py:get"
+          ]
+        },
+        {
+          "at_ms": 8829,
+          "ms": 147,
+          "threads_before": [
+            "tldw-screen-preimport|tldw_chatbook/app.py:_pause_between_preimports|tldw_chatbook/app.py:_pause_between_preimports",
+            "asyncio_12|-|Utils/text_selection_crash_guard.py:get",
+            "textual-timer_4|-|futures/thread.py:run",
+            "asyncio_11|-|Utils/text_selection_crash_guard.py:get",
+            "asyncio_10|-|Utils/text_selection_crash_guard.py:get",
+            "asyncio_9|-|Utils/text_selection_crash_guard.py:get"
+          ],
+          "threads_after": [
+            "textual-timer_10|-|futures/thread.py:run",
+            "tldw-screen-preimport|tldw_chatbook/app.py:_preimport_screens|<frozen importlib._bootstrap_external>:_path_join",
+            "asyncio_12|-|Utils/text_selection_crash_guard.py:get",
+            "asyncio_11|-|Utils/text_selection_crash_guard.py:get",
+            "asyncio_10|-|Utils/text_selection_crash_guard.py:get",
+            "asyncio_9|tldw_chatbook/config.py:_current_config_file_stamp|tldw_chatbook/config.py:_current_config_file_stamp"
+          ]
+        }
+      ],
+      "frames_made_unseen_ms_after_the_hold_began": [
+        1318,
+        1325,
+        1376,
+        1415,
+        1429,
+        1438,
+        1521,
+        1659,
+        1807,
+        2446,
+        2451,
+        2932,
+        3481,
+        4656
+      ]
+    },
+    "fj-settled-ready-2": {
+      "samples": 1165,
+      "ms_per_sample": 8.6,
+      "ui_thread_busy_ms": 2371,
+      "ui_thread_busy_stretches_100ms_up": [
+        [
+          0,
+          320,
+          "ratatui-terminal-handoff-2026-12-11/handoff_child.py:run"
+        ],
+        [
+          329,
+          368,
+          "ratatui-terminal-handoff-2026-12-11/handoff_child.py:run"
+        ],
+        [
+          703,
+          1041,
+          "tldw_chatbook/config.py:get_library_collections_db_path"
+        ],
+        [
+          2278,
+          290,
+          "tldw_chatbook/app_skill_wiring.py:_build_local_skill_trust_service"
+        ],
+        [
+          8339,
+          108,
+          "ratatui-terminal-handoff-2026-12-11/handoff_child.py:disable_input"
+        ]
+      ],
+      "interpreter_kept_by_another_thread": [
+        {
+          "at_ms": 1105,
+          "ms": 424,
+          "threads_before": [
+            "tldw-screen-preimport|tldw_chatbook/app.py:_preimport_screens|<frozen importlib._bootstrap_external>:get_data",
+            "asyncio_13|-|Utils/text_selection_crash_guard.py:get",
+            "asyncio_12|-|Utils/text_selection_crash_guard.py:get",
+            "asyncio_11|-|Utils/text_selection_crash_guard.py:get",
+            "asyncio_10|-|Utils/text_selection_crash_guard.py:get",
+            "asyncio_9|tldw_chatbook/app_service_wiring.py:ensure_actor_pack_recovery|Utils/windows_files.py:_walk_stat"
+          ],
+          "threads_after": [
+            "tldw-screen-preimport|tldw_chatbook/app.py:_preimport_screens|<frozen importlib._bootstrap>:_call_with_frames_removed",
+            "asyncio_13|-|Utils/text_selection_crash_guard.py:get",
+            "asyncio_12|-|Utils/text_selection_crash_guard.py:get",
+            "asyncio_11|-|Utils/text_selection_crash_guard.py:get",
+            "asyncio_10|-|Utils/text_selection_crash_guard.py:get",
+            "asyncio_9|tldw_chatbook/app_service_wiring.py:ensure_actor_pack_recovery|Utils/windows_files.py:open_handle"
+          ]
+        },
+        {
+          "at_ms": 3770,
+          "ms": 856,
+          "threads_before": [
+            "textual-timer_14|-|futures/thread.py:run",
+            "tldw-screen-preimport|tldw_chatbook/app.py:_pause_between_preimports|tldw_chatbook/app.py:_pause_between_preimports",
+            "asyncio_13|-|Utils/text_selection_crash_guard.py:get",
+            "asyncio_12|-|Utils/text_selection_crash_guard.py:get",
+            "asyncio_11|-|Utils/text_selection_crash_guard.py:get",
+            "textual-timer_5|-|futures/thread.py:run"
+          ],
+          "threads_after": [
+            "textual-timer_14|-|asyncio/proactor_events.py:_write_to_self",
+            "tldw-screen-preimport|tldw_chatbook/app.py:_preimport_screens|Lib/_weakrefset.py:_remove",
+            "asyncio_13|-|Utils/text_selection_crash_guard.py:get",
+            "asyncio_12|-|Utils/text_selection_crash_guard.py:get",
+            "asyncio_11|-|Utils/text_selection_crash_guard.py:get",
+            "textual-timer_5|-|asyncio/proactor_events.py:_write_to_self"
+          ]
+        },
+        {
+          "at_ms": 6236,
+          "ms": 181,
+          "threads_before": [
+            "textual-input|-|textual/drivers/win32.py:wait_for_handles",
+            "spike-show-profile|-|ratatui-terminal-handoff-2026-12-11/handoff_child.py:run",
+            "tldw-screen-preimport|tldw_chatbook/app.py:_preimport_screens|<frozen importlib._bootstrap_external>:_path_stat",
+            "asyncio_13|-|Utils/text_selection_crash_guard.py:get",
+            "asyncio_12|-|Utils/text_selection_crash_guard.py:get",
+            "asyncio_11|-|Utils/text_selection_crash_guard.py:get"
+          ],
+          "threads_after": [
+            "textual-input|-|textual/drivers/win32.py:wait_for_handles",
+            "textual-output|-|ratatui-terminal-handoff-2026-12-11/handoff_child.py:write",
+            "spike-show-profile|-|ratatui-terminal-handoff-2026-12-11/handoff_child.py:run",
+            "tldw-screen-preimport|tldw_chatbook/app.py:_preimport_screens|<frozen importlib._bootstrap_external>:_path_stat",
+            "asyncio_13|-|Utils/text_selection_crash_guard.py:get",
+            "asyncio_12|-|Utils/text_selection_crash_guard.py:get"
+          ]
+        },
+        {
+          "at_ms": 8628,
+          "ms": 134,
+          "threads_before": [
+            "textual-timer_14|-|futures/thread.py:run",
+            "textual-timer_7|-|futures/thread.py:run",
+            "tldw-screen-preimport|tldw_chatbook/app.py:_pause_between_preimports|tldw_chatbook/app.py:_pause_between_preimports",
+            "asyncio_13|-|Utils/text_selection_crash_guard.py:get",
+            "asyncio_12|-|Utils/text_selection_crash_guard.py:get",
+            "asyncio_11|-|Utils/text_selection_crash_guard.py:get"
+          ],
+          "threads_after": [
+            "textual-timer_14|-|futures/thread.py:run",
+            "textual-timer_7|-|asyncio/proactor_events.py:_write_to_self",
+            "tldw-screen-preimport|tldw_chatbook/app.py:_preimport_screens|<frozen importlib._bootstrap>:_call_with_frames_removed",
+            "asyncio_13|-|Utils/text_selection_crash_guard.py:get",
+            "asyncio_12|-|Utils/text_selection_crash_guard.py:get",
+            "asyncio_11|-|Utils/text_selection_crash_guard.py:get"
+          ]
+        }
+      ],
+      "frames_made_unseen_ms_after_the_hold_began": [
+        1799,
+        1804,
+        1841,
+        1849,
+        1869,
+        1892,
+        1953,
+        2256,
+        2578,
+        2634,
+        2639,
+        2661,
+        2686,
+        3129,
+        3652,
+        4632,
+        4736
+      ]
+    },
+    "fj-settled-ready-3": {
+      "samples": 1161,
+      "ms_per_sample": 8.6,
+      "ui_thread_busy_ms": 2205,
+      "ui_thread_busy_stretches_100ms_up": [
+        [
+          85,
+          1527,
+          "ratatui-terminal-handoff-2026-12-11/handoff_child.py:run"
+        ],
+        [
+          2100,
+          113,
+          "ratatui-terminal-handoff-2026-12-11/handoff_child.py:run"
+        ],
+        [
+          2331,
+          236,
+          "tldw_chatbook/app_skill_wiring.py:_build_local_skill_trust_service"
+        ],
+        [
+          6232,
+          118,
+          "ratatui-terminal-handoff-2026-12-11/handoff_child.py:disable_input"
+        ]
+      ],
+      "interpreter_kept_by_another_thread": [
+        {
+          "at_ms": 1005,
+          "ms": 378,
+          "threads_before": [
+            "tldw-screen-preimport|tldw_chatbook/app.py:_preimport_screens|<frozen importlib._bootstrap_external>:get_data",
+            "asyncio_12|-|Utils/text_selection_crash_guard.py:get",
+            "asyncio_11|-|Utils/text_selection_crash_guard.py:get",
+            "asyncio_10|-|Utils/text_selection_crash_guard.py:get",
+            "asyncio_9|-|Utils/text_selection_crash_guard.py:get",
+            "asyncio_8|tldw_chatbook/app_collections_wiring.py:interrupt_in_worker|Utils/windows_files.py:info"
+          ],
+          "threads_after": [
+            "tldw-screen-preimport|tldw_chatbook/app.py:_preimport_screens|<frozen importlib._bootstrap>:_call_with_frames_removed",
+            "asyncio_12|-|Utils/text_selection_crash_guard.py:get",
+            "asyncio_11|-|Utils/text_selection_crash_guard.py:get",
+            "asyncio_10|-|Utils/text_selection_crash_guard.py:get",
+            "asyncio_9|-|Utils/text_selection_crash_guard.py:get",
+            "asyncio_8|tldw_chatbook/app_collections_wiring.py:interrupt_in_worker|Utils/windows_files.py:_walk_stat"
+          ]
+        },
+        {
+          "at_ms": 3890,
+          "ms": 883,
+          "threads_before": [
+            "textual-input|-|textual/drivers/win32.py:wait_for_handles",
+            "spike-show-profile|-|ratatui-terminal-handoff-2026-12-11/handoff_child.py:run",
+            "textual-timer_7|-|futures/thread.py:run",
+            "tldw-screen-preimport|tldw_chatbook/app.py:_pause_between_preimports|tldw_chatbook/app.py:_pause_between_preimports",
+            "asyncio_13|-|Utils/text_selection_crash_guard.py:get",
+            "asyncio_12|-|Utils/text_selection_crash_guard.py:get"
+          ],
+          "threads_after": [
+            "textual-input|-|textual/drivers/win32.py:wait_for_handles",
+            "spike-show-profile|-|ratatui-terminal-handoff-2026-12-11/handoff_child.py:run",
+            "textual-timer_7|-|asyncio/proactor_events.py:_write_to_self",
+            "tldw-screen-preimport|tldw_chatbook/app.py:_preimport_screens|<frozen importlib._bootstrap_external>:_path_stat",
+            "asyncio_13|-|Utils/text_selection_crash_guard.py:get",
+            "asyncio_12|-|Utils/text_selection_crash_guard.py:get"
+          ]
+        },
+        {
+          "at_ms": 6368,
+          "ms": 203,
+          "threads_before": [
+            "textual-timer_9|-|futures/thread.py:run",
+            "tldw-screen-preimport|tldw_chatbook/app.py:_preimport_screens|<frozen importlib._bootstrap_external>:_path_stat",
+            "asyncio_13|-|Utils/text_selection_crash_guard.py:get",
+            "asyncio_12|-|Utils/text_selection_crash_guard.py:get",
+            "textual-timer_4|-|futures/thread.py:run",
+            "asyncio_11|-|Utils/text_selection_crash_guard.py:get"
+          ],
+          "threads_after": [
+            "textual-timer_9|-|asyncio/proactor_events.py:_write_to_self",
+            "tldw-screen-preimport|tldw_chatbook/app.py:_preimport_screens|<frozen importlib._bootstrap>:_call_with_frames_removed",
+            "asyncio_13|-|Utils/text_selection_crash_guard.py:get",
+            "asyncio_12|-|Utils/text_selection_crash_guard.py:get",
+            "textual-timer_4|-|futures/thread.py:run",
+            "asyncio_11|-|Utils/text_selection_crash_guard.py:get"
+          ]
+        },
+        {
+          "at_ms": 7931,
+          "ms": 61,
+          "threads_before": [
+            "tldw-screen-preimport|tldw_chatbook/app.py:_preimport_screens|<frozen importlib._bootstrap_external>:_path_stat",
+            "asyncio_13|-|Utils/text_selection_crash_guard.py:get",
+            "asyncio_12|-|Utils/text_selection_crash_guard.py:get",
+            "textual-timer_5|-|asyncio/proactor_events.py:_write_to_self",
+            "asyncio_11|-|Utils/text_selection_crash_guard.py:get",
+            "asyncio_10|-|Utils/text_selection_crash_guard.py:get"
+          ],
+          "threads_after": [
+            "textual-timer_14|-|futures/thread.py:run",
+            "tldw-screen-preimport|tldw_chatbook/app.py:_preimport_screens|Lib/_weakrefset.py:_remove",
+            "asyncio_13|-|Utils/text_selection_crash_guard.py:get",
+            "asyncio_12|-|Utils/text_selection_crash_guard.py:get",
+            "asyncio_11|-|Utils/text_selection_crash_guard.py:get",
+            "asyncio_10|-|Utils/text_selection_crash_guard.py:get"
+          ]
+        },
+        {
+          "at_ms": 9261,
+          "ms": 139,
+          "threads_before": [
+            "textual-input|-|textual/drivers/win32.py:wait_for_handles",
+            "spike-show-profile|-|ratatui-terminal-handoff-2026-12-11/handoff_child.py:run",
+            "textual-timer_9|-|futures/thread.py:run",
+            "tldw-screen-preimport|tldw_chatbook/app.py:_pause_between_preimports|tldw_chatbook/app.py:_pause_between_preimports",
+            "asyncio_13|-|Utils/text_selection_crash_guard.py:get",
+            "asyncio_12|-|Utils/text_selection_crash_guard.py:get"
+          ],
+          "threads_after": [
+            "textual-input|-|textual/drivers/win32.py:wait_for_handles",
+            "spike-show-profile|-|ratatui-terminal-handoff-2026-12-11/handoff_child.py:run",
+            "textual-timer_9|-|futures/thread.py:run",
+            "tldw-screen-preimport|tldw_chatbook/app.py:_preimport_screens|<frozen importlib._bootstrap_external>:_path_stat",
+            "asyncio_13|-|Utils/text_selection_crash_guard.py:get",
+            "asyncio_12|-|Utils/text_selection_crash_guard.py:get"
+          ]
+        }
+      ],
+      "frames_made_unseen_ms_after_the_hold_began": [
+        1663,
+        1669,
+        1711,
+        1756,
+        1782,
+        1822,
+        2211,
+        2257,
+        2270,
+        2282,
+        2608,
+        2613,
+        2650
+      ]
+    },
+    "fj-settled-ready-4": {
+      "samples": 1103,
+      "ms_per_sample": 9.1,
+      "ui_thread_busy_ms": 2820,
+      "ui_thread_busy_stretches_100ms_up": [
+        [
+          66,
+          939,
+          "ratatui-terminal-handoff-2026-12-11/handoff_child.py:run"
+        ],
+        [
+          1013,
+          884,
+          "tldw_chatbook/config.py:get_library_collections_db_path"
+        ],
+        [
+          2371,
+          158,
+          "ratatui-terminal-handoff-2026-12-11/handoff_child.py:run"
+        ],
+        [
+          2701,
+          431,
+          "tldw_chatbook/app_skill_wiring.py:_build_local_skill_trust_service"
+        ],
+        [
+          5751,
+          127,
+          "tldw_chatbook/app_service_wiring.py:_wire_notes_sync_services"
+        ],
+        [
+          6793,
+          110,
+          "ratatui-terminal-handoff-2026-12-11/handoff_child.py:disable_input"
+        ]
+      ],
+      "interpreter_kept_by_another_thread": [
+        {
+          "at_ms": 546,
+          "ms": 103,
+          "threads_before": [
+            "asyncio_11|-|Utils/text_selection_crash_guard.py:get",
+            "asyncio_10|-|Utils/windows_files.py:flush_file",
+            "asyncio_9|tldw_chatbook/config.py:_user_data_dir_stamps|Utils/windows_files.py:close_handle",
+            "textual-timer_2|-|futures/thread.py:run",
+            "textual-timer_1|-|futures/thread.py:run",
+            "asyncio_8|-|DB/base_db.py:_tracked"
+          ],
+          "threads_after": [
+            "asyncio_11|-|Utils/text_selection_crash_guard.py:get",
+            "asyncio_10|-|Utils/windows_files.py:info",
+            "asyncio_9|tldw_chatbook/config.py:_user_data_dir_stamps|Utils/windows_files.py:info",
+            "textual-timer_2|-|asyncio/proactor_events.py:_write_to_self",
+            "textual-timer_1|-|asyncio/proactor_events.py:_write_to_self",
+            "asyncio_8|-|DB/base_db.py:_tracked"
+          ]
+        },
+        {
+          "at_ms": 1463,
+          "ms": 379,
+          "threads_before": [
+            "asyncio_13|-|Utils/text_selection_crash_guard.py:get",
+            "asyncio_12|-|Utils/text_selection_crash_guard.py:get",
+            "asyncio_10|tldw_chatbook/app_service_wiring.py:ensure_actor_pack_recovery|Utils/windows_files.py:info",
+            "asyncio_9|-|Utils/text_selection_crash_guard.py:get",
+            "asyncio_8|-|Utils/text_selection_crash_guard.py:get",
+            "asyncio_7|-|Utils/text_selection_crash_guard.py:get"
+          ],
+          "threads_after": [
+            "tldw-screen-preimport|tldw_chatbook/app.py:_preimport_screens|<frozen importlib._bootstrap>:_call_with_frames_removed",
+            "asyncio_13|-|Utils/text_selection_crash_guard.py:get",
+            "asyncio_12|tldw_chatbook/app.py:_discover_project_skills_for_startup|<frozen ntpath>:realpath",
+            "textual-timer_4|-|futures/thread.py:run",
+            "asyncio_11|-|DB/base_db.py:_tracked",
+            "asyncio_10|tldw_chatbook/app_service_wiring.py:ensure_actor_pack_recovery|Utils/windows_files.py:info"
+          ]
+        },
+        {
+          "at_ms": 4474,
+          "ms": 919,
+          "threads_before": [
+            "textual-input|-|textual/drivers/win32.py:wait_for_handles",
+            "spike-show-profile|-|ratatui-terminal-handoff-2026-12-11/handoff_child.py:run",
+            "textual-timer_8|-|futures/thread.py:run",
+            "tldw-screen-preimport|tldw_chatbook/app.py:_pause_between_preimports|tldw_chatbook/app.py:_pause_between_preimports",
+            "asyncio_13|-|Utils/text_selection_crash_guard.py:get",
+            "asyncio_12|-|Utils/text_selection_crash_guard.py:get"
+          ],
+          "threads_after": [
+            "textual-input|-|textual/drivers/win32.py:wait_for_handles",
+            "spike-show-profile|-|ratatui-terminal-handoff-2026-12-11/handoff_child.py:run",
+            "textual-timer_8|-|asyncio/proactor_events.py:_write_to_self",
+            "tldw-screen-preimport|tldw_chatbook/app.py:_preimport_screens|Lib/_weakrefset.py:_remove",
+            "asyncio_13|-|Utils/text_selection_crash_guard.py:get",
+            "asyncio_12|-|Utils/text_selection_crash_guard.py:get"
+          ]
+        },
+        {
+          "at_ms": 7245,
+          "ms": 300,
+          "threads_before": [
+            "tldw-screen-preimport|tldw_chatbook/app.py:_preimport_screens|<frozen importlib._bootstrap_external>:_path_stat",
+            "asyncio_13|-|Utils/text_selection_crash_guard.py:get",
+            "asyncio_12|-|Utils/text_selection_crash_guard.py:get",
+            "asyncio_11|-|Utils/text_selection_crash_guard.py:get",
+            "asyncio_10|-|Utils/text_selection_crash_guard.py:get",
+            "asyncio_9|-|Utils/text_selection_crash_guard.py:get"
+          ],
+          "threads_after": [
+            "textual-timer_11|-|futures/thread.py:run",
+            "tldw-screen-preimport|tldw_chatbook/app.py:_preimport_screens|<frozen importlib._bootstrap_external>:_path_stat",
+            "asyncio_13|-|Utils/text_selection_crash_guard.py:get",
+            "asyncio_12|-|Utils/text_selection_crash_guard.py:get",
+            "asyncio_11|-|Utils/text_selection_crash_guard.py:get",
+            "asyncio_10|-|Utils/text_selection_crash_guard.py:get"
+          ]
+        },
+        {
+          "at_ms": 9182,
+          "ms": 60,
+          "threads_before": [
+            "textual-input|-|textual/drivers/win32.py:wait_for_handles",
+            "spike-show-profile|-|ratatui-terminal-handoff-2026-12-11/handoff_child.py:run",
+            "textual-timer_11|-|futures/thread.py:run",
+            "tldw-screen-preimport|tldw_chatbook/app.py:_preimport_screens|<frozen importlib._bootstrap_external>:_path_stat",
+            "asyncio_13|-|Utils/text_selection_crash_guard.py:get",
+            "asyncio_12|-|Utils/text_selection_crash_guard.py:get"
+          ],
+          "threads_after": [
+            "textual-input|-|textual/drivers/win32.py:wait_for_handles",
+            "spike-show-profile|-|ratatui-terminal-handoff-2026-12-11/handoff_child.py:run",
+            "textual-timer_11|-|futures/thread.py:run",
+            "tldw-screen-preimport|tldw_chatbook/app.py:_preimport_screens|Lib/_weakrefset.py:_remove",
+            "asyncio_13|-|Utils/text_selection_crash_guard.py:get",
+            "asyncio_12|-|Utils/text_selection_crash_guard.py:get"
+          ]
+        }
+      ],
+      "frames_made_unseen_ms_after_the_hold_began": [
+        1935,
+        1941,
+        1992,
+        2028,
+        2038,
+        2060,
+        2071,
+        2098,
+        2361,
+        2519,
+        3112,
+        3117
+      ]
+    },
+    "fk-nopre-ready-1": {
+      "samples": 1573,
+      "ms_per_sample": 6.4,
+      "ui_thread_busy_ms": 1573,
+      "ui_thread_busy_stretches_100ms_up": [
+        [
+          48,
+          994,
+          "ratatui-terminal-handoff-2026-12-11/handoff_child.py:run"
+        ],
+        [
+          1202,
+          247,
+          "tldw_chatbook/app_skill_wiring.py:_build_local_skill_trust_service"
+        ],
+        [
+          6039,
+          115,
+          "ratatui-terminal-handoff-2026-12-11/handoff_child.py:disable_input"
+        ]
+      ],
+      "interpreter_kept_by_another_thread": [
+        {
+          "at_ms": 251,
+          "ms": 207,
+          "threads_before": [
+            "asyncio_10|-|<frozen ntpath>:realpath",
+            "asyncio_9|-|Utils/windows_files.py:_stat_handle",
+            "textual-timer_3|-|futures/thread.py:run",
+            "asyncio_6|-|<frozen importlib._bootstrap_external>:_path_stat",
+            "asyncio_5|-|Utils/windows_files.py:info",
+            "asyncio_4|-|Utils/private_paths.py:_native_close"
+          ],
+          "threads_after": [
+            "asyncio_10|-|Lib/pathlib.py:stat",
+            "asyncio_9|-|Utils/windows_files.py:open_handle",
+            "textual-timer_3|-|futures/thread.py:run",
+            "asyncio_6|-|<frozen importlib._bootstrap_external>:_path_stat",
+            "asyncio_5|-|Utils/windows_files.py:info",
+            "asyncio_4|-|Utils/private_paths.py:_native_close"
+          ]
+        }
+      ],
+      "frames_made_unseen_ms_after_the_hold_began": [
+        1373,
+        1379,
+        1436,
+        1443,
+        1491,
+        1497,
+        1520,
+        1531,
+        1550,
+        1935,
+        2485
+      ]
+    },
+    "fk-nopre-ready-2": {
+      "samples": 1558,
+      "ms_per_sample": 6.4,
+      "ui_thread_busy_ms": 1895,
+      "ui_thread_busy_stretches_100ms_up": [
+        [
+          0,
+          113,
+          "ratatui-terminal-handoff-2026-12-11/handoff_child.py:run"
+        ],
+        [
+          119,
+          1158,
+          "ratatui-terminal-handoff-2026-12-11/handoff_child.py:run"
+        ],
+        [
+          1420,
+          191,
+          "tldw_chatbook/app_skill_wiring.py:_build_local_skill_trust_service"
+        ],
+        [
+          1619,
+          158,
+          "tldw_chatbook/Logging_Config.py:emit"
+        ],
+        [
+          6433,
+          113,
+          "ratatui-terminal-handoff-2026-12-11/handoff_child.py:disable_input"
+        ]
+      ],
+      "interpreter_kept_by_another_thread": [
+        {
+          "at_ms": 485,
+          "ms": 71,
+          "threads_before": [
+            "asyncio_11|-|Utils/text_selection_crash_guard.py:get",
+            "asyncio_10|-|Utils/windows_files.py:flush_file",
+            "asyncio_9|tldw_chatbook/config.py:_user_data_dir_stamps|Utils/windows_files.py:security",
+            "textual-timer_3|-|asyncio/proactor_events.py:_write_to_self",
+            "asyncio_8|-|DB/base_db.py:fetchall",
+            "asyncio_6|-|tiktoken/load.py:load_tiktoken_bpe"
+          ],
+          "threads_after": [
+            "asyncio_11|-|Utils/text_selection_crash_guard.py:get",
+            "asyncio_10|-|Utils/windows_files.py:flush_file",
+            "asyncio_9|tldw_chatbook/config.py:_user_data_dir_stamps|Utils/windows_files.py:security",
+            "asyncio_8|-|DB/base_db.py:_tracked",
+            "asyncio_6|-|tiktoken/core.py:__init__",
+            "asyncio_5|-|Utils/text_selection_crash_guard.py:get"
+          ]
+        }
+      ],
+      "frames_made_unseen_ms_after_the_hold_began": [
+        1343,
+        1351,
+        1401,
+        1627,
+        1761,
+        1769,
+        1809,
+        1826,
+        2309,
+        2844
+      ]
+    },
+    "fk-nopre-ready-3": {
+      "samples": 1583,
+      "ms_per_sample": 6.3,
+      "ui_thread_busy_ms": 1636,
+      "ui_thread_busy_stretches_100ms_up": [
+        [
+          0,
+          122,
+          "ratatui-terminal-handoff-2026-12-11/handoff_child.py:run"
+        ],
+        [
+          142,
+          923,
+          "ratatui-terminal-handoff-2026-12-11/handoff_child.py:run"
+        ],
+        [
+          1291,
+          300,
+          "tldw_chatbook/app_skill_wiring.py:_build_local_skill_trust_service"
+        ],
+        [
+          6223,
+          108,
+          "ratatui-terminal-handoff-2026-12-11/handoff_child.py:disable_input"
+        ]
+      ],
+      "interpreter_kept_by_another_thread": [
+        {
+          "at_ms": 403,
+          "ms": 68,
+          "threads_before": [
+            "asyncio_11|-|Utils/text_selection_crash_guard.py:get",
+            "asyncio_10|-|Utils/windows_files.py:info",
+            "asyncio_9|tldw_chatbook/config.py:_user_data_dir_stamps|Utils/windows_files.py:info",
+            "textual-timer_3|-|futures/thread.py:run",
+            "textual-timer_1|-|futures/thread.py:run",
+            "asyncio_8|-|DB/base_db.py:_tracked"
+          ],
+          "threads_after": [
+            "asyncio_11|-|Utils/text_selection_crash_guard.py:get",
+            "asyncio_10|-|Utils/windows_files.py:info",
+            "asyncio_9|tldw_chatbook/config.py:_user_data_dir_stamps|Utils/windows_files.py:ntfs",
+            "textual-timer_3|-|futures/thread.py:run",
+            "textual-timer_1|-|futures/thread.py:run",
+            "asyncio_8|-|DB/base_db.py:_tracked"
+          ]
+        }
+      ],
+      "frames_made_unseen_ms_after_the_hold_began": [
+        1124,
+        1131,
+        1184,
+        1508,
+        1558,
+        1563,
+        1618,
+        1655,
+        1673,
+        2100,
+        2640
+      ]
+    }
+  },
+  "functions_of_the_application_on_the_ui_thread_ms": {
+    "tldw_chatbook/app_skill_wiring.py:_build_local_skill_trust_service": {
+      "median": 335,
+      "min": 127,
+      "max": 653,
+      "runs_seen_in": 11,
+      "runs": 11
+    },
+    "tldw_chatbook/app_service_wiring.py:local_skill_trust_service": {
+      "median": 335,
+      "min": 127,
+      "max": 653,
+      "runs_seen_in": 11,
+      "runs": 11
+    },
+    "tldw_chatbook/app_skill_wiring.py:<lambda>": {
+      "median": 335,
+      "min": 0,
+      "max": 653,
+      "runs_seen_in": 10,
+      "runs": 11
+    },
+    "tldw_chatbook/app_collections_wiring.py:_deferred_wire_collections_capture_services": {
+      "median": 220,
+      "min": 140,
+      "max": 381,
+      "runs_seen_in": 11,
+      "runs": 11
+    },
+    "tldw_chatbook/app_collections_wiring.py:ensure_collections_capture_services": {
+      "median": 141,
+      "min": 0,
+      "max": 335,
+      "runs_seen_in": 6,
+      "runs": 11
+    },
+    "tldw_chatbook/app_collections_wiring.py:_wire_collections_capture_services": {
+      "median": 141,
+      "min": 0,
+      "max": 335,
+      "runs_seen_in": 6,
+      "runs": 11
+    },
+    "tldw_chatbook/app_service_wiring.py:_deferred_wire_workspace_agent_provisioning": {
+      "median": 0,
+      "min": 0,
+      "max": 299,
+      "runs_seen_in": 2,
+      "runs": 11
+    },
+    "tldw_chatbook/app_service_wiring.py:_wire_workspace_agent_provisioning": {
+      "median": 0,
+      "min": 0,
+      "max": 290,
+      "runs_seen_in": 2,
+      "runs": 11
+    },
+    "tldw_chatbook/app.py:_post_mount_setup": {
+      "median": 0,
+      "min": 0,
+      "max": 220,
+      "runs_seen_in": 2,
+      "runs": 11
+    },
+    "tldw_chatbook/app.py:_run_no_splash_post_mount_setup": {
+      "median": 0,
+      "min": 0,
+      "max": 220,
+      "runs_seen_in": 2,
+      "runs": 11
+    },
+    "tldw_chatbook/config.py:get_library_collections_db_path": {
+      "median": 0,
+      "min": 0,
+      "max": 281,
+      "runs_seen_in": 3,
+      "runs": 11
+    }
+  },
+  "date": "2026-12-13"
+}

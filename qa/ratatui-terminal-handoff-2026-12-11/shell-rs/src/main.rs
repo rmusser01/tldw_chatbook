@@ -902,6 +902,15 @@ fn run() -> io::Result<i32> {
                         "child_resume_ms": ms(t_resume, t_child),
                         "size": message["size"], "cycle": cycles}));
                 }
+                "prepared" => {
+                    // A host that started hidden has laid out and rendered
+                    // its first screen, with every write dropped: its first
+                    // show is a repaint from here on.
+                    log.write(json!({"kind": "host_prepared", "state": state,
+                        "after_ms": spawned.elapsed().as_secs_f64() * 1000.0,
+                        "ended": message["ended"], "ms": message["ms"],
+                        "frames": message["frames"]}));
+                }
                 "ui_crashed" => {
                     // Textual prints the error when it has shut down. After a
                     // quiet start that print is in the host's log, and the
@@ -1419,8 +1428,12 @@ fn draw(
                 area.width, area.height
             )),
             Line::from(format!(
-                "child tick n={} suspended={} writer_queue={} dropped={}",
-                tick["n"], tick["suspended"], tick["writer_queue"], tick["dropped_writes"]
+                "child tick n={} suspended={} writer_queue={} dropped={} first_screen={}",
+                tick["n"],
+                tick["suspended"],
+                tick["writer_queue"],
+                tick["dropped_writes"],
+                tick["first_screen"].as_str().unwrap_or("-")
             )),
             Line::from(format!(
                 "shell keys={keys} forwarded={forwarded} mouse={mouse} resize={resize} cycles={cycles}"

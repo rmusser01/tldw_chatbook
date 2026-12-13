@@ -42,7 +42,8 @@ import private_profile
 private_profile.enter(args.profile)
 os.environ["HANDOFF_WINRESIZE"] = "0"  # the production driver adapter must do this itself
 
-from handoff_child import GUARD, QUIT_MODE, HandoffMixin, log, ui_crash_exit_code
+from handoff_child import (GUARD, QUIT_MODE, HandoffMixin, log, tell_image_answer,
+                           ui_crash_exit_code)
 
 log(kind="start", guard=GUARD, quit_mode=QUIT_MODE, pid=os.getpid(), app="full",
     main_thread=threading.main_thread().native_id)
@@ -126,29 +127,6 @@ class HandoffTldwCli(HandoffMixin, app_module.TldwCli):
             # if the run settled while the app was away.
             screen.call_later(timer._callback)
             COUNTS["catch_up"] += 1
-
-
-def tell_image_answer() -> None:
-    """The shell asked the terminal about images (ADR-385 Q8). Hand its answer
-    to ``textual_image``, which asks at import, has no public way to be told,
-    and keeps its answer in one place: with that filled in it does not ask."""
-    if os.environ.get("HANDOFF_TERM_ANSWERED") is None:
-        return
-    try:
-        from textual_image import _terminal
-    except Exception as error:  # noqa: BLE001 - an optional dependency
-        log(kind="image_answer", told=False, error=repr(error)[:200])
-        return
-    width, _, height = (os.environ.get("HANDOFF_TERM_CELL") or "").partition("x")
-    known = width.isdigit() and height.isdigit() and int(width) > 0 and int(height) > 0
-    cell = _terminal.CellSize(int(width), int(height)) if known else _terminal.CellSize(10, 20)
-    answer = _terminal.TerminalCapabilities(
-        cell, sixel=os.environ.get("HANDOFF_TERM_SIXEL") == "1",
-        tgp=os.environ.get("HANDOFF_TERM_TGP") == "1")
-    _terminal.probe_terminal._result = answer  # type: ignore[attr-defined]
-    log(kind="image_answer", told=True,
-        terminal_answered=os.environ.get("HANDOFF_TERM_ANSWERED") == "1",
-        sixel=answer.sixel, tgp=answer.tgp, cell=list(cell), cell_from_terminal=known)
 
 
 if __name__ == "__main__":

@@ -431,8 +431,29 @@ first").
    the host put the terminal back 9 to 14 ms after the shell was ended and
    was gone after 52 to 57 ms (3 runs).
 
+8. **The first screen made while hidden** (optional; README, "The first
+   show after a quiet start"). New run with
+   `--env HANDOFF_FIRST_FRAME=settled --env HANDOFF_FIRST_FRAME_MAX_S=3`
+   added. Once the count stops, the shell's status line ends with
+   `first_screen=preparing`, and with `first_screen=ready` about 3 s
+   later. Did window A show anything but the shell's lines in that time?
+   Then `l`: does Textual's screen come up whole, at the window's size?
+   If the window's terminal has Kitty graphics (step 3 says so), do the
+   same once more with `--env HANDOFF_TEST_IMAGE=tgp` added: the child
+   then has a small picture on its screen. Before `l`, is any piece of a
+   picture, or a run of letters and digits, on the shell's screen? After
+   `l`, is the picture drawn, in its place? No real terminal has drawn it
+   in any run.
+
 Steps 5 to 7 were tried once each with this helper under the
-pseudo-terminal, where the terminal answers nothing.
+pseudo-terminal, where the terminal answers nothing. Step 8's setting was
+on for the helper's 20 kill, signal and Ctrl+C cases there; its picture
+was run with the harness, not with this helper.
+
+These steps use the minimal child. The full application's host, hidden at
+its start without step 8's setting, uses a whole core until it is first
+shown (README, "A host hidden at its start spins"). The minimal child has
+no Console and does not.
 
 ## Part 9: a crash of Textual's UI
 

@@ -1,0 +1,379 @@
+{
+  "label": "live-firstshow-fd-old-6",
+  "scenario": "firstshow",
+  "guard": "both",
+  "quit_mode": "resume",
+  "child": "full-app",
+  "late": "forward",
+  "provider_chunked": false,
+  "provider_nodelay": false,
+  "boot_to_shell_ms": 28100.8,
+  "hello": {
+    "boot_ms": 25914.64,
+    "guard": "both",
+    "quit_mode": "resume",
+    "textual": "8.2.8",
+    "driver": "WindowsResizeDriver/WindowsDriver",
+    "app": "HandoffTldwCli",
+    "pid": 62272
+  },
+  "shell": "ratatui",
+  "console_modes": {
+    "orig_in": 503,
+    "orig_out": 7,
+    "between_in": 502,
+    "raw_in": 152,
+    "raw_out": 7
+  },
+  "machine_cpu_percent_at_boot": 37.6,
+  "first_show": {
+    "internal_ms": 1091.1985,
+    "resume_ms": 307.2707,
+    "observed_ms": 861.5,
+    "size": [
+      120,
+      40
+    ],
+    "before_show_s": 6.0,
+    "first_frame_mode": "show",
+    "textual_started_ms": -13351.9,
+    "host_cpu_s_report_to_key": 6.52,
+    "host_cpu_s_key_to_3s_after": 2.83,
+    "mount_to_key_s": 12.71,
+    "prepared": null,
+    "host_before": {
+      "closed": "hold begins",
+      "ms": 6692.5,
+      "cpu_ms": 6875.0,
+      "frames": 0,
+      "frame_ms": 0,
+      "layouts": 8,
+      "layout_ms": 37.2,
+      "paint_ms": 45.9,
+      "first_frame": "show",
+      "never_shown": null,
+      "held_early": null,
+      "screen": null,
+      "frames_before": 0,
+      "layouts_before": 0,
+      "frame_ms_before": 0.0,
+      "layout_ms_before": 0.0,
+      "dropped_before_first_show": 0,
+      "dropped_chars_before_first_show": 0,
+      "at_ms": {},
+      "first_frame_at_ms": null,
+      "longest": [
+        [
+          45.8,
+          "paint",
+          5035.6,
+          "ChatScreen"
+        ],
+        [
+          26.2,
+          "layout",
+          4968.4,
+          "ChatScreen"
+        ],
+        [
+          9.4,
+          "layout",
+          5025.4,
+          "ChatScreen"
+        ],
+        [
+          0.7,
+          "layout",
+          4697.7,
+          "Screen"
+        ],
+        [
+          0.5,
+          "layout",
+          5034.9,
+          "Screen"
+        ],
+        [
+          0.1,
+          "paint",
+          5106.2,
+          "Screen"
+        ]
+      ]
+    },
+    "host": {
+      "closed": "1.5 s after shown",
+      "ms": 1803.1,
+      "cpu_ms": 1468.8,
+      "frames": 6,
+      "frame_ms": 1.8,
+      "layouts": 7,
+      "layout_ms": 34.4,
+      "paint_ms": 35.2,
+      "first_frame": "show",
+      "never_shown": false,
+      "held_early": false,
+      "screen": "ChatScreen",
+      "frames_before": 0,
+      "layouts_before": 12,
+      "frame_ms_before": 0.0,
+      "layout_ms_before": 55.5,
+      "dropped_before_first_show": 0,
+      "dropped_chars_before_first_show": 0,
+      "at_ms": {
+        "shown": 311.7,
+        "resumed": 10.3,
+        "driver_started": 8.0,
+        "driver_start": 6.7,
+        "hold_ends": 4.8
+      },
+      "first_frame_at_ms": [
+        51.4,
+        0.6,
+        "ChopsUpdate ChatScreen"
+      ],
+      "longest": [
+        [
+          20.6,
+          "layout",
+          31.4,
+          "ChatScreen"
+        ],
+        [
+          13.3,
+          "paint",
+          38.6,
+          "ChatScreen"
+        ],
+        [
+          8.4,
+          "paint",
+          371.7,
+          "ChatScreen"
+        ],
+        [
+          8.4,
+          "layout",
+          97.0,
+          "ChatScreen"
+        ],
+        [
+          6.0,
+          "paint",
+          52.0,
+          "ChatScreen"
+        ],
+        [
+          5.1,
+          "paint",
+          100.1,
+          "ChatScreen"
+        ]
+      ]
+    }
+  },
+  "hide": {
+    "internal_ms": 115.6315,
+    "suspend_ms": 113.8332,
+    "observed_ms": 123.1343
+  },
+  "second_show": {
+    "internal_ms": 20.0914,
+    "resume_ms": 18.5644,
+    "observed_ms": 23.6,
+    "size": [
+      120,
+      40
+    ],
+    "host": {
+      "closed": "1.5 s after shown",
+      "ms": 1522.9,
+      "cpu_ms": 875.0,
+      "frames": 6,
+      "frame_ms": 1.0,
+      "layouts": 5,
+      "layout_ms": 10.6,
+      "paint_ms": 21.1,
+      "first_frame": "show",
+      "never_shown": false,
+      "held_early": false,
+      "screen": "ChatScreen",
+      "frames_before": 9,
+      "layouts_before": 19,
+      "frame_ms_before": 1.9,
+      "layout_ms_before": 89.8,
+      "dropped_before_first_show": 0,
+      "dropped_chars_before_first_show": 0,
+      "at_ms": {
+        "shown": 18.6,
+        "resumed": 4.2,
+        "driver_started": 3.0,
+        "driver_start": 1.8,
+        "hold_ends": 0.8
+      },
+      "first_frame_at_ms": [
+        10.7,
+        0.1,
+        "ChopsUpdate ChatScreen"
+      ],
+      "longest": [
+        [
+          7.5,
+          "paint",
+          42.3,
+          "ChatScreen"
+        ],
+        [
+          7.3,
+          "paint",
+          11.0,
+          "ChatScreen"
+        ],
+        [
+          5.7,
+          "layout",
+          5.2,
+          "ChatScreen"
+        ],
+        [
+          4.5,
+          "layout",
+          34.3,
+          "ChatScreen"
+        ],
+        [
+          2.2,
+          "paint",
+          8.7,
+          "ChatScreen"
+        ],
+        [
+          1.5,
+          "paint",
+          64.5,
+          "ChatScreen"
+        ]
+      ]
+    }
+  },
+  "send": {
+    "enter_to_request_ms": 2214.9,
+    "stream": true,
+    "tools": [],
+    "messages": 2
+  },
+  "sentinel_on_screen": true,
+  "hide_2": {
+    "internal_ms": 5.218,
+    "suspend_ms": 1.9918,
+    "observed_ms": 22.4855
+  },
+  "exit": {
+    "shell_alive_after": false,
+    "shell_exit_status": 0,
+    "shell_code_logged": 0,
+    "child_code": 0,
+    "modes_after_child_exit": [
+      152,
+      7
+    ],
+    "final_modes": [
+      503,
+      7
+    ],
+    "final_modes_equal_original": true,
+    "child_exit_logged": true,
+    "child_process_left_running": false
+  },
+  "saved": {
+    "messages": 2,
+    "replies_with_last_line": 1,
+    "longest_reply_chars": 169,
+    "reply_has_needle": true,
+    "notes": []
+  },
+  "profile_after": {
+    "databases": [
+      {
+        "name": "agent_runs.db",
+        "bytes": 548864,
+        "integrity_check": "ok",
+        "tables": 39
+      },
+      {
+        "name": "evals.db",
+        "bytes": 229376,
+        "integrity_check": "ok",
+        "tables": 20
+      },
+      {
+        "name": "tldw_chatbook_ChaChaNotes.db",
+        "bytes": 4599808,
+        "wal_bytes": 0,
+        "integrity_check": "ok",
+        "tables": 200
+      },
+      {
+        "name": "tldw_chatbook_library_collections.db",
+        "bytes": 225280,
+        "integrity_check": "ok",
+        "tables": 19
+      },
+      {
+        "name": "tldw_chatbook_library_ingest_jobs.db",
+        "bytes": 24576,
+        "integrity_check": "ok",
+        "tables": 2
+      },
+      {
+        "name": "tldw_chatbook_media_v2.db",
+        "bytes": 413696,
+        "integrity_check": "ok",
+        "tables": 23
+      },
+      {
+        "name": "tldw_chatbook_prompts.db",
+        "bytes": 180224,
+        "integrity_check": "ok",
+        "tables": 17
+      },
+      {
+        "name": "tldw_chatbook_scheduled_tasks.db",
+        "bytes": 208896,
+        "integrity_check": "ok",
+        "tables": 15
+      },
+      {
+        "name": "tldw_chatbook_subscriptions.db",
+        "bytes": 229376,
+        "integrity_check": "ok",
+        "tables": 23
+      },
+      {
+        "name": "tldw_chatbook_workspaces.db",
+        "bytes": 135168,
+        "integrity_check": "ok",
+        "tables": 11
+      }
+    ],
+    "application_log_on_the_signal": [
+      "Full agent tools upgrade check: outcome=light signal=none"
+    ]
+  },
+  "session_end": {
+    "shell_code": 0,
+    "host_code": 0,
+    "shell_state_then": "SHELL",
+    "console_modes_after": [
+      503,
+      7
+    ],
+    "console_modes_as_at_start": true
+  },
+  "bytes_out": 185238,
+  "pyte_feed_errors": 0,
+  "shell_ticks_stopped_records": 0,
+  "shell_max_tick_gap_ms": 1776.4027,
+  "note": "made with the first build of the mode, in which 'made' meant 400 ms without a frame",
+  "date": "2026-12-13"
+}

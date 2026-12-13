@@ -969,6 +969,111 @@ class LiveHarness(Harness):
         self.results["profile_after"] = self._profile_after()
         self.results["session_end"] = self._session_end()
 
+    def _host_marks(self, name: str, index: int = 0) -> dict:
+        """What the host laid out and rendered in one stretch (its "marks")."""
+        found = [r for r in load(self.child_log)
+                 if r.get("kind") == "marks" and r.get("name") == name]
+        if len(found) <= index:
+            return {}
+        record = found[index]
+        marks = record.get("marks") or []
+        at = {m[0]: m[1] for m in reversed(marks) if len(m) == 2}
+        work = [m for m in marks if len(m) == 4]
+        first_frame = next((m for m in work if m[0] == "frame"), None)
+        return {
+            **{k: record.get(k) for k in
+               ("closed", "ms", "cpu_ms", "frames", "frame_ms", "layouts", "layout_ms",
+                "paint_ms", "first_frame", "never_shown", "held_early", "screen",
+                "frames_before", "layouts_before", "frame_ms_before", "layout_ms_before",
+                "dropped_before_first_show", "dropped_chars_before_first_show")},
+            "at_ms": at,
+            "first_frame_at_ms": first_frame and [first_frame[1], first_frame[2], first_frame[3]],
+            "longest": sorted(([m[2], m[0], m[1], m[3]] for m in work), reverse=True)[:6],
+        }
+
+    def scenario_firstshow(self) -> None:
+        """Shell first: the application's first show, and a second one.
+
+        ``--before-show`` seconds pass between the host's first report and the
+        ``l``; the terminal is watched for that long. Then a hide, a second
+        show (a repaint: the comparison), a turn that is saved, and a quit.
+        """
+        self.boot_app()
+        self.results["machine_cpu_percent_at_boot"] = psutil.cpu_percent(interval=None)
+        cpu_at_report = self.child_cpu()
+        reported = time.time_ns()
+        until_prepared = bool(self.args.until_prepared)
+        if self.shell_first and self.args.before_show > 0:
+            self.results["while_hidden"] = self.watch_hidden(
+                self.args.before_show,
+                stop=(lambda: self.shell("host_prepared")) if until_prepared else None)
+        elif self.args.before_show > 0:
+            time.sleep(self.args.before_show)
+        if self.args.resize_hidden:
+            # The window changes size while the host is hidden: the screen it
+            # prepared was laid out for the size the shell told it at the start.
+            columns, _, rows = self.args.resize_hidden.partition("x")
+            self.resize(int(rows), int(columns))
+            time.sleep(1.0)
+        cpu_before_show = self.child_cpu()
+        asked = time.time_ns()
+        first = self.show_app()
+        time.sleep(3.0)
+        cpu_after_show = self.child_cpu()
+        self.shot("shown")
+        records = load(self.child_log)
+        prepared = next((r for r in records if r.get("kind") == "first_frame_prepared"), None)
+        heard = next(iter(self.shell("host_prepared")), None)
+        released = next((r for r in records if r.get("kind") == "console_stream_released"), None)
+        started = next((r for r in records if r.get("kind") == "driver_started"), None)
+        hello = next((r for r in records if r.get("kind") == "host_start_facts"), None)
+        self.results["first_show"] = {
+            **first,
+            "before_show_s": self.args.before_show,
+            "first_frame_mode": self.env_set("HANDOFF_FIRST_FRAME") or "show",
+            # Textual's driver start, on the host's clock, after the key.
+            "textual_started_ms": started and round((started["t"] - asked) / 1e6, 1),
+            "host_cpu_s_report_to_key": (None if None in (cpu_at_report, cpu_before_show)
+                                         else round(cpu_before_show - cpu_at_report, 2)),
+            "host_cpu_s_key_to_3s_after": (None if None in (cpu_before_show, cpu_after_show)
+                                           else round(cpu_after_show - cpu_before_show, 2)),
+            "mount_to_key_s": hello and round((asked - hello["t"]) / 1e9, 2),
+            "report_to_key_s": round((asked - reported) / 1e9, 2),
+            "until_prepared": until_prepared,
+            # The host's first report to its word that the first screen is made.
+            "shell_heard_prepared_after_report_ms": heard and round(
+                (heard["t"] - self.shell("host_attached")[0]["t"]) / 1e6, 1),
+            "prepared_before_the_key": bool(heard) and heard["t"] <= asked,
+            "resized_while_hidden": self.args.resize_hidden or None,
+            "image_writes_before_the_show": self.image_writes_between(0, asked),
+            "console_stream": prepared and prepared.get("console_stream"),
+            "console_stream_released": released and {k: released.get(k)
+                                                     for k in ("writes", "chars")},
+            "screen_size_then": [self.cols, self.rows],
+            "prepared": prepared and {k: prepared.get(k) for k in
+                                      ("mode", "ended", "ms", "frames", "frames_in_all",
+                                       "layouts_in_all", "frame_ms", "layout_ms", "paint_ms",
+                                       "dropped",
+                                       "dropped_chars", "screen")},
+            "host_before": self._host_marks("start"),
+            "host": self._host_marks("show"),
+        }
+        self.results["hide"] = self.hide_app()
+        time.sleep(2.0)
+        second = self.show_app()
+        time.sleep(3.0)
+        self.results["second_show"] = {**second, "host": self._host_marks("show", 1)}
+        self.results["send"] = self.send_prompt("hello there")
+        self.wait(lambda: self.provider("done"), 120, "the provider to finish the stream")
+        time.sleep(2.0)
+        self.shot("after-stream")
+        self.results["sentinel_on_screen"] = SENTINEL in self.screen_text()
+        self.results["hide_2"] = self.hide_app()
+        self.quit_from_shell()
+        self.results["saved"] = self.check_database(SENTINEL)
+        self.results["profile_after"] = self._profile_after()
+        self.results["session_end"] = self._session_end()
+
     def scenario_ctrlcflood(self) -> None:
         self._start()
         self.args.allow_exit = True
@@ -1039,7 +1144,8 @@ def main() -> int:
     parser.add_argument("--scenario", default="look",
                         choices=["look", "idle", "visible", "stream", "approval", "lateenter",
                                  "sigint", "ctrlcflood", "bootsigint", "startagain",
-                                 "shellloss", "start", "startfail", "startloss", "uicrash"])
+                                 "shellloss", "start", "startfail", "startloss", "uicrash",
+                                 "firstshow"])
     parser.add_argument("--shown-for", type=float, default=1.0,
                         help="uicrash, hidden: seconds on screen before the hide")
     parser.add_argument("--end-keys", type=int, default=0,
@@ -1117,6 +1223,13 @@ def main() -> int:
     parser.add_argument("--sample-every", type=float, default=0.5)
     parser.add_argument("--no-root-wrapper", action="store_true",
                         help="shellloss: start the shell as the pseudo-terminal's first process")
+    parser.add_argument("--before-show", type=float, default=0.0,
+                        help="firstshow: seconds between the host's first report and the l")
+    parser.add_argument("--until-prepared", action="store_true",
+                        help="firstshow: press l as soon as the host says its first screen "
+                             "is made (--before-show is then the longest wait)")
+    parser.add_argument("--resize-hidden", default="",
+                        help="firstshow: COLSxROWS, resize the window before the first show")
     parser.add_argument("--settle", type=float, default=6.0)
     parser.add_argument("--boot-timeout", type=float, default=240.0)
     parser.add_argument("--step-timeout", type=float, default=60.0)
