@@ -1037,6 +1037,7 @@ async def test_the_failure_a_probe_sees_at_the_gateway_keeps_its_category(
         SetupProbeScope,
         probe_scope,
     )
+    from tldw_chatbook.Provider_Contract import ChatAPIError
 
     raw, provider = _probe_failure(case)
 
@@ -1056,7 +1057,7 @@ async def test_the_failure_a_probe_sees_at_the_gateway_keeps_its_category(
         session_id="s-probe", probe_parameters=frozenset({"reasoning_effort"})
     )
     try:
-        with probe_scope(scope), pytest.raises(Exception):
+        with probe_scope(scope), pytest.raises(ChatAPIError):
             _ = [
                 item
                 async for item in ConsoleProviderGateway(chat_api_call_fn=refuse).stream_chat(

@@ -340,7 +340,8 @@ async def run_setup_probe(
         provider: The provider key.
         model: The model id.
         prompt: The test prompt.
-        on_chunk: Called with each streamed chunk of visible reply text.
+        on_chunk: Called with each streamed chunk of visible reply text, on
+            the thread that appends it.
         first_token_timeout: Seconds to wait for the first chunk; ``None``
             uses Console's own first-token window, ``0`` waits forever.
 
@@ -407,12 +408,14 @@ async def run_setup_probe(
             conversation_id=session.persisted_conversation_id,
         )
         first_chunk = asyncio.Event()
+        loop = asyncio.get_running_loop()
 
         def observe(_message_id: str, chunk: str) -> None:
+            # Runs on the thread that appends the chunk.
             nonlocal first_at
             if first_at is None:
                 first_at = time.monotonic()
-                first_chunk.set()
+                loop.call_soon_threadsafe(first_chunk.set)
             if on_chunk is not None:
                 on_chunk(chunk)
 
@@ -438,6 +441,11 @@ async def run_setup_probe(
                         timeout=window,
                         return_when=asyncio.FIRST_COMPLETED,
                     )
+                except asyncio.CancelledError:
+                    # The caller went away: stop the turn it started.
+                    controller._signal_stop(session_id=session.id)
+                    task.cancel()
+                    raise
                 finally:
                     waiter.cancel()
                 if not done:

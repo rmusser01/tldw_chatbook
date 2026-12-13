@@ -409,3 +409,34 @@ async def test_a_local_server_that_does_not_answer_is_named(tmp_path, monkeypatc
         # A hosted provider refused before dispatch is not a local server.
         hosted = await run_setup_probe(app, "openai", "gpt-4.1-mini")
         assert hosted.category is SetupProbeCategory.OTHER
+
+
+async def test_stop_setup_probe_stops_the_turn_through_console(
+    tmp_path, monkeypatch
+) -> None:
+    """Skip test / Esc (spec D5): Console's own stop ends the probe."""
+    from tldw_chatbook.Chat.console_setup_probe import stop_setup_probe
+
+    async with _console(tmp_path, monkeypatch, response_mode="stream") as console:
+        app = _app_for(console)
+        entered = asyncio.Event()
+        hold = asyncio.Event()
+
+        async def silent(_resolution, _messages, **_kwargs):
+            entered.set()
+            await hold.wait()
+            yield "late"
+
+        monkeypatch.setattr(console.gateway, "stream_chat", silent)
+        probe = asyncio.ensure_future(
+            run_setup_probe(app, "llama_cpp", "qwen3.7-27b", first_token_timeout=0)
+        )
+        try:
+            await asyncio.wait_for(entered.wait(), timeout=10)
+            assert stop_setup_probe(app) is True
+            result = await asyncio.wait_for(probe, timeout=10)
+        finally:
+            hold.set()
+
+        assert result.category is SetupProbeCategory.STOPPED, result
+        assert stop_setup_probe(app) is False
