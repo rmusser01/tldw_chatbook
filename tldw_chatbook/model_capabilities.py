@@ -610,6 +610,38 @@ def openai_model_requires_max_completion_tokens(model: object) -> bool:
     )
 
 
+# The gpt-5.x pro family's effort floor. Probe-verified against
+# api.openai.com/v1/responses on 2026-12-13 (TASK-34100.28 review round r2,
+# V2-2): gpt-5.2-pro, gpt-5.4-pro and gpt-5.5-pro each answered
+# ``reasoning: {effort: low}`` with ``400 unsupported_value`` (param
+# ``reasoning.effort``): "Supported values are: 'medium', 'high', and
+# 'xhigh'." The pre-dotted ``gpt-5-pro`` was not on the probe key and is not
+# matched. ``-pro`` must sit at a token boundary (``gpt-5.2-professional``
+# never matches).
+_OPENAI_DOTTED_PRO_RE = re.compile(r"^gpt[-_.]5\.(?P<minor>\d+)-pro(?=$|[-_.@\[])")
+_OPENAI_DOTTED_PRO_MINOR_FLOOR = 2
+
+
+def openai_model_minimum_reasoning_effort(model: object) -> Optional[str]:
+    """Return the lowest ``reasoning_effort`` ``model`` accepts, when known.
+
+    Args:
+        model: An OpenAI model identifier (any prefixed or suffixed form).
+
+    Returns:
+        ``"medium"`` for the gpt-5.x pro family (gpt-5.2-pro and later),
+        which rejects ``"low"``. ``None`` when no floor above ``"low"`` is
+        known -- every other reasoning family takes ``"low"``.
+    """
+    if not isinstance(model, str):
+        return None
+    normalized = model.strip().lower().rsplit("/", 1)[-1]
+    match = _OPENAI_DOTTED_PRO_RE.match(normalized)
+    if match is None or int(match.group("minor")) < _OPENAI_DOTTED_PRO_MINOR_FLOOR:
+        return None
+    return "medium"
+
+
 #
 #######################################################################################################################
 #

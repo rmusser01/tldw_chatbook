@@ -49,9 +49,13 @@ def test_the_thinking_cap_is_the_minimum_budget_plus_the_ordinary_reply() -> Non
         # Ordinary models: 256, every reasoning field cleared.
         ("openai", "gpt-4.1-mini", 256, None, None),
         ("llama_cpp", "qwen2.5-0.5b-instruct", 256, None, None),
-        # OpenAI reasoning families: the one effort all of them accept.
+        # OpenAI reasoning families: the lowest effort the model accepts.
         ("openai", "gpt-5-mini", 1280, "low", None),
         ("openai", "o3-mini", 1280, "low", None),
+        # Review round r2 (V2-2): gpt-5.x-pro rejects "low" (a real 400:
+        # "Supported values are: 'medium', 'high', and 'xhigh'").
+        ("openai", "gpt-5.2-pro", 1280, "medium", None),
+        ("openai", "gpt-5.5-pro-2026-04-23", 1280, "medium", None),
         # Anthropic: thinking off where a request can turn it off ...
         ("anthropic", "claude-sonnet-4-5", 256, None, "off"),
         ("anthropic", "claude-sonnet-5", 256, None, "off"),
@@ -59,12 +63,20 @@ def test_the_thinking_cap_is_the_minimum_budget_plus_the_ordinary_reply() -> Non
         ("anthropic", "claude-mythos-5", 1280, None, "low"),
         # llama.cpp: "none" only where the model accepts it (Qwen3).
         ("llama_cpp", "qwen3-8b", 256, "none", None),
+        # Review round r2 (R2-3): gpt-oss's template has no "none", so it
+        # always reasons: its lowest effort, and the thinking cap.
+        ("llama_cpp", "gpt-oss-20b", 1280, "low", None),
+        ("llama_cpp", "ggml-org/gpt-oss-20b-GGUF", 1280, "low", None),
+        ("local_llamacpp", "gpt-oss-120b", 1280, "low", None),
         # Review round r1 (F5): a reasoning model behind another provider
         # sends no effort, so its thinking counts against the cap (the
         # TASK-21515 empty completion). The predicates normalize the prefix.
         ("openrouter", "deepseek/deepseek-v4-flash", 1280, None, None),
         ("openrouter", "moonshotai/kimi-k2-thinking", 1280, None, None),
         ("openrouter", "openai/gpt-5-mini", 1280, None, None),
+        # Review round r2 (R2-5): Z.ai's predicate too (GLM >= 5.2 reasons
+        # unless asked not to, and an aggregator sends no effort).
+        ("openrouter", "z-ai/glm-5.2", 1280, None, None),
         # Ollama's handler takes no effort: Qwen3 and gpt-oss think anyway.
         ("ollama", "qwen3:8b", 1280, None, None),
         ("groq", "openai/gpt-oss-20b", 1280, None, None),
@@ -82,6 +94,24 @@ def test_the_reply_plan_follows_the_model_capability_predicates(
     assert plan.reasoning_effort == reasoning
     assert plan.thinking_effort == thinking
     assert plan.thinking_budget_tokens is None
+
+
+@pytest.mark.parametrize(
+    ("provider", "model", "thinks"),
+    [
+        ("llama_cpp", "gpt-oss-20b", True),
+        ("llama_cpp", "qwen3-8b", False),
+        ("llama_cpp", "qwen2.5-0.5b-instruct", False),
+        ("openrouter", "z-ai/glm-5.2", True),
+        ("openai", "gpt-5.2-pro", True),
+    ],
+)
+def test_a_model_that_reasons_anyway_is_planned_as_thinking(
+    provider, model, thinks
+) -> None:
+    """Review round r2 (R2-3, R2-5): ``thinks_anyway`` says the cap holds the
+    minimum thinking budget because the model reasons whatever is sent."""
+    assert probe_reply_plan(provider, model).thinks_anyway is thinks
 
 
 def test_a_probe_parameter_is_one_the_probe_set_differently() -> None:

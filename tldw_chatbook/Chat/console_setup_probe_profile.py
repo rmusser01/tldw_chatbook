@@ -45,6 +45,8 @@ THINKING_REPLY_CAP = MIN_THINKING_BUDGET_TOKENS + ORDINARY_REPLY_CAP
 _LLAMA_CPP_FAMILY = frozenset(
     {"llama_cpp", "local_llamacpp", "local_llamafile", "local_llm"}
 )
+#: Effort values from least to most reasoning (the values Console validates).
+_EFFORT_ORDER = ("none", "minimal", "low", "medium", "high", "xhigh")
 
 #: Wire names a provider may use, in a 400, for each field the probe sets.
 _WIRE_NAMES: Mapping[str, tuple[str, ...]] = MappingProxyType(
@@ -143,10 +145,12 @@ def probe_reply_plan(provider: str | None, model: str | None) -> ProbeReplyPlan:
         # omits thinking elsewhere (LLM_API_Calls._anthropic_thinking_config).
         return ProbeReplyPlan(thinking_effort="off")
     if key == "openai" and caps.openai_model_rejects_sampling_params(model_id):
-        # "low" is the one effort every reasoning family this predicate
-        # admits accepts ("minimal" and "none" are family-specific).
+        # "low" is the lowest effort the reasoning families this predicate
+        # admits share ("minimal" and "none" are family-specific); a family
+        # with a higher floor says so (gpt-5.x-pro: "medium", review r2 V2-2).
+        effort = caps.openai_model_minimum_reasoning_effort(model_id) or "low"
         return ProbeReplyPlan(
-            max_tokens=THINKING_REPLY_CAP, reasoning_effort="low", thinks_anyway=True
+            max_tokens=THINKING_REPLY_CAP, reasoning_effort=effort, thinks_anyway=True
         )
     if key == "moonshot" and caps.moonshot_model_supports_reasoning_effort(model_id):
         return ProbeReplyPlan(
@@ -167,24 +171,44 @@ def probe_reply_plan(provider: str | None, model: str | None) -> ProbeReplyPlan:
 
     hint = reasoning_effort_hint_for_model(model_id)
     if key in _LLAMA_CPP_FAMILY:
+        if hint is None or "none" in hint:
+            # Thinking off where the template takes "none" (Qwen3).
+            return ProbeReplyPlan(reasoning_effort="none" if hint else None)
+        # Review round r2 (R2-3): a template with no "none" (gpt-oss) always
+        # reasons: send its lowest effort and budget for the thinking.
         return ProbeReplyPlan(
-            reasoning_effort="none" if hint is not None and "none" in hint else None
+            max_tokens=THINKING_REPLY_CAP,
+            reasoning_effort=_lowest_effort(hint),
+            thinks_anyway=True,
         )
     if (
         caps.openai_model_rejects_sampling_params(model_id)
         or caps.anthropic_model_thinks_by_default(model_id)
         or caps.deepseek_model_thinks_by_default(model_id)
         or caps.moonshot_model_returns_reasoning_content(model_id)
+        or caps.zai_model_supports_reasoning_effort(model_id)
         or hint is not None
     ):
         # A reasoning model behind another provider (OpenRouter, Groq) or a
         # local engine whose handler takes no effort (Ollama): no effort is
         # sent, but its thinking counts against the cap (TASK-21515's empty
-        # completion; review round r1, F5). Each predicate normalizes a
-        # provider prefix; the hint names the families whose chat template
-        # reasons (Qwen3, gpt-oss).
+        # completion; review round r1, F5; Z.ai's GLM, review round r2,
+        # R2-5). Each predicate normalizes a provider prefix; the hint names
+        # the families whose chat template reasons (Qwen3, gpt-oss). Gemini
+        # has no predicate here: model_capabilities names no Gemini thinking
+        # family and chat_with_google sends no thinking config.
         return ProbeReplyPlan(max_tokens=THINKING_REPLY_CAP, thinks_anyway=True)
     return ProbeReplyPlan()
+
+
+def _lowest_effort(values: frozenset[str]) -> str:
+    """The least reasoning of ``values`` (an unknown value sorts last)."""
+    return min(
+        sorted(values),
+        key=lambda value: (
+            _EFFORT_ORDER.index(value) if value in _EFFORT_ORDER else len(_EFFORT_ORDER)
+        ),
+    )
 
 
 def _reasoning_fields(plan: ProbeReplyPlan) -> dict[str, Any]:
