@@ -3131,6 +3131,7 @@ async def test_back_next_mashing_across_provider_model_does_not_double_advance(
             # including Provider/Model's real discovery workers, which can
             # block far longer than this settle needs.)
             await pilot.pause(0.5)
+            await _wait_until(pilot, lambda: not container._advancing)
             assert container.is_running
             current = container.steps[container.current_step]
             current_id = current.config.id if current.config else None
@@ -3151,8 +3152,10 @@ async def test_back_next_mashing_across_provider_model_does_not_double_advance(
                     seen_step_ids.append(step_id)
                 if step_id == STEP_SUMMARY:
                     break
+                previous_step = container.current_step
                 _press(app.screen, "#wizard-next")
-                await pilot.pause(0.2)
+                # A press during a commit is dropped, so wait for this one to land.
+                await _wait_until(pilot, lambda: container.current_step != previous_step)
             else:
                 raise AssertionError("mashing left the wizard unable to complete")
 
