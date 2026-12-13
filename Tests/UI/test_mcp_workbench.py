@@ -3530,6 +3530,35 @@ async def test_empty_diagnosis_no_servers_shows_add_server_and_button_opens_form
         await pilot.pause()
         form = app.query_one(MCPProfileForm)
         assert not form.is_edit
+        assert workbench.active_mode == "servers"
+        assert app.query_one(ContentSwitcher).current == "mcp-mode-canvas-servers"
+        assert form.region.width > 0
+        assert form.region.height > 0
+
+
+@pytest.mark.asyncio
+async def test_edit_config_hub_action_from_tools_mode_switches_to_servers_and_shows_form():
+    """Opening the local edit form from a non-Servers mode must switch the
+    ContentSwitcher to Servers so the mounted MCPProfileForm is actually visible."""
+    app = ProfileFormApp()
+    async with app.run_test(size=(120, 40)) as pilot:
+        await pilot.pause()
+        workbench = app.query_one(MCPWorkbench)
+        workbench.set_mode("tools")
+        await pilot.pause()
+        assert workbench.active_mode == "tools"
+
+        workbench.post_message(
+            MCPInspector.HubActionRequested(HubAction.EDIT_CONFIG, "local:docs")
+        )
+        await pilot.pause()
+
+        form = app.query_one(MCPProfileForm)
+        assert form.is_edit is True
+        assert workbench.active_mode == "servers"
+        assert app.query_one(ContentSwitcher).current == "mcp-mode-canvas-servers"
+        assert form.region.width > 0
+        assert form.region.height > 0
 
 
 @pytest.mark.asyncio
@@ -3592,6 +3621,10 @@ async def test_empty_diagnosis_omits_gate_breadcrumb_when_all_gates_are_on(monke
         await pilot.pause()
         form = app.query_one(MCPProfileForm)
         assert not form.is_edit
+        assert workbench.active_mode == "servers"
+        assert app.query_one(ContentSwitcher).current == "mcp-mode-canvas-servers"
+        assert form.region.width > 0
+        assert form.region.height > 0
 
 
 @pytest.mark.asyncio
