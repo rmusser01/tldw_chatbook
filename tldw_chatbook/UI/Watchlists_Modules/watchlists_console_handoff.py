@@ -106,7 +106,10 @@ class WatchlistsConsoleHandoff:
         # count of sources that are not known yet (TASK-46050).
         blocked, reason = screen._wc_attach_state()
         if blocked:
-            notify = getattr(self.app_instance, "notify", None)
+            try:
+                notify = self.app_instance.notify
+            except AttributeError:  # No app, or a double without one (TASK-46540).
+                notify = None
             if callable(notify):
                 notify(reason, severity="warning", markup=False)
             return
