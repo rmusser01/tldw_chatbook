@@ -222,6 +222,10 @@ async def test_sets_names_the_read_later_count_and_opens_those_items(tmp_path):
             )
             await pilot.press("enter")
             expected = db.list_read_it_later_media_ids()
+            # Newest saved first, written out: the lister is the one the set
+            # is built from, so comparing with it alone proves no order.
+            # Same-second saves tie-break by media_id DESC, and ids[2] > ids[0].
+            assert expected == [ids[2], ids[0]]
             await _wait_for_condition(
                 pilot,
                 lambda: _active_set(screen) is not None
