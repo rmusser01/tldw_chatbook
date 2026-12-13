@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-11 08:14'
-updated_date: '2026-12-13 10:50'
+updated_date: '2026-12-13 19:20'
 labels:
   - follow-up
   - flaky-test
@@ -35,7 +35,7 @@ It is not yet known whether the cause is state that a Console, Chat or MCP test 
 <!-- AC:BEGIN -->
 - [x] #1 The cause is named: either the earlier test and the state it leaves that the participant tests read, or load alone, shown by the same failures at the same load without the other files
 - [x] #2 If state leaks, the test or product that leaks it cleans up, or the participant tests stop depending on it, and the mixed 15-file run passes these three files under load
-- [x] #3 If load alone causes it, the timing the tests depend on is named and each test waits for its condition rather than a wall-clock bound
+- [x] #3 If load alone causes it, the timing the tests depend on is named and each test waits for its condition rather than a wall-clock bound (not applicable: load alone was disproved; see Implementation Notes)
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -56,7 +56,7 @@ Findings so far (dev 1d6794e3f4, before any change): the 15-file set (`_arch-sdd
 **Cause (AC #1): leaked SQLite handles from `Tests/Chat/test_console_chat_controller.py`, not load.** Every failing participant node fails at `assert pause.drain(...)`: a local pause drains every non-startup live lease in the process (`storage_admission._LocalPause.drain`). Twenty-one controller nodes left 25 such leases open for the rest of their xdist worker. Each lease is the storage lease of a SQLite handle on a store the test built under `tmp_path` and dropped. The store is collected, but `_live_leases` -> lease -> `resource_participant` -> `connections` keeps the handle alive, so its `__del__` close never runs. There were four shapes:
 - no close at all: `AgentRunsDB` in the two inactive-receipt tests and the two agent-bridge tests, and `WorkspaceDB` in `_two_workspace_registry`;
 - `close_connection()`, which closes only the calling thread's handle, after other threads had opened their own: the settle/writer threads in the three late-settlement nodes, and the `asyncio_0` and `console-agent-loop` threads in both durable-capture nodes;
-- a handle reopened after the test's closes: `shut_down_console_controllers` (Tests/Chat/conftest.py) shuts the controller down at teardown, and when the shutdown is refused for a pending dispatch, `_abandon_preparation` -> `_dispatch_branch_transaction` reopens `chat_db` on the main thread. This hit 9 nodes of `test_two_saved_turns_keep_history_references_through_production_trace` and its callers (`[changed-history]`, eight `-fresh`/cold retry nodes);
+- a handle reopened after the test's closes: `shut_down_console_controllers` (Tests/Chat/conftest.py) shuts the controller down at teardown. `_finish_begin_shutdown` abandons every PREPARING/READY/PAUSED preparation, and `_abandon_preparation` -> `_dispatch_branch_transaction` (`console_chat_store.py:22256-22271`) opens a write transaction for each, which reopens `chat_db` on the main thread whether or not the shutdown is then refused for a pending dispatch. This hit 9 nodes of `test_two_saved_turns_keep_history_references_through_production_trace` and its callers (`[changed-history]`, eight `-fresh`/cold retry nodes);
 - process-wide product state: the first `@`-reference expansion in a process builds `workspace_file_roots._default_registry_instance` (the session profile's `tldw_chatbook_workspaces.db`) on the loop's default-executor thread `asyncio_0`, and that handle outlived the thread and the test. This hit `test_reference_expansion_reaches_provider_but_echo_stays_raw` whenever it was the first in its worker to build it.
 
 No other file of the 15 changed the count. The probe was a read-only `-p` plugin outside the tree. It recorded the `storage_admission` counts before and after each test. A second probe recorded `participant.owner_id` and a `StorageLease.__init__` stack to name each handle's store and opener.
@@ -70,11 +70,11 @@ No other file of the 15 changed the count. The probe was a read-only `-p` plugin
 - Pinned order, serial: two leakers (`test_late_settlement_waits_for_terminal_writer_without_conflict`, `test_inactive_receipt_failure_preserves_compatibility_marker`, 3 leases) then the three files. Result: 29 failed, the task's exact 19/7/3 split (load 76-80). With the fix, the same order passed 129/129.
 - Bisect: the 14 files without the controller file at -n 4: 298 passed (load 35-57).
 
-**Fix (AC #2), all in `Tests/Chat/test_console_chat_controller.py`.** No product or participant-test change.
-- `owned_store` fixture: each test-built store is closed with `close()`, then `close_idle_connections()` (every same-file handle on any thread). It is used by the inactive-receipt, agent-bridge and review-hook tests, and `_two_workspace_registry` now takes it.
-- The `finally` blocks of the late-settlement and durable-capture tests assert `close_idle_connections()` after the threads have joined.
-- The two-turn test shuts its controller down in its own `finally`, tolerating exactly the pending-dispatch refusal as the conftest does, before its closes. `begin_shutdown` sets `_disposed` first, so the conftest then skips it.
-- `owned_workspace_registry` fixture on the three `@`-reference tests. It resets the process registry and closes every handle of the instance the test built, following `test_fleet_client_lifecycle.py`'s `owned_workspace_registry`, plus the cross-thread close.
+**Fix (AC #2), in `Tests/Chat/test_console_chat_controller.py` and `Tests/Chat/conftest.py`.** No product or participant-test change.
+- `owned_store` fixture: the test's controllers are shut down first, then each test-built store is closed with `close()` and `close_idle_connections()` (every same-file handle on any thread). It is used by the inactive-receipt, agent-bridge and review-hook tests, and `_two_workspace_registry` now takes it.
+- The late-settlement and durable-capture tests call `close_idle_connections()` in their `finally` blocks, after the threads have joined.
+- The durable-capture and two-turn tests shut their controller down in their own `finally`, through the conftest's `shut_down_controllers`, before their closes. `begin_shutdown` sets `_disposed` first, so the conftest then skips that controller.
+- The shared `owned_workspace_registry` fixture (Tests/Chat/conftest.py) is on the three `@`-reference tests. It resets the process registry and closes every handle of the instance the test built, on every thread.
 
 **Results after the fix.**
 - Mixed 15-file set at -n 4 with 36 spinners: 666/666 passed with the probe at zero leaked leases on all workers (load 17-87), and 666/666 in a plain run (load 59-82).
@@ -84,9 +84,22 @@ No other file of the 15 changed the count. The probe was a read-only `-p` plugin
 - Disabling every close above (`owned_store` teardown, the four `close_idle_connections()` asserts, the in-test shutdown, the registry fixture's close) brought back 26 leases on 22 nodes, each fix's own nodes.
 - The pinned order flips 29 failed -> 129 passed with the fix and nothing else changed.
 
-**AC #3** does not apply: load alone does not cause the failures (above), so the participant tests' wall-clock bounds were left alone.
+**AC #3** is not applicable: load alone does not cause the failures (above), so the participant tests' wall-clock bounds were left alone.
 
 **Checks.** `ruff check --select F` clean; `ruff_gate` rc 0 (RATCHET OK); preflight passed. No product code changed, so no Architecture inventories or ratchets apply.
 
-**Lesson** added to `backlog/docs/lessons-testing-evidence.md`.
+**Lesson** added to `backlog/docs/lessons-testing-evidence.md`, merged into the TASK-38759 entry.
+
+**Review round 1 (2026-12-13).** The independent review confirmed the cause and the fix and asked for the following.
+- **Shutdown before closes.** `--setup-plan` showed `owned_store` tearing down before `shut_down_console_controllers`, the order the two-turn fix undoes. The conftest's shutdown loop is now `shut_down_controllers(controllers)` in `Tests/Chat/conftest.py`; the fixture calls it at teardown.
+  - `owned_store` now depends on `shut_down_console_controllers` and calls the helper on its `built` list before closing its stores.
+  - The durable-capture and two-turn tests call it with their controller before `runs_db.close()` and the database closes. The two-turn copy of the pending-dispatch literal is gone, and the conftest's warning is kept.
+- **Asserts in `finally`.** A cleanup assert in a `finally` no longer buries the body's failure. The late-settlement and durable-capture tests assert the close after the `try`. The two-turn test, whose body returns early in some scenarios, asserts only when the body did not raise.
+- **One registry fixture.** `owned_workspace_registry` now lives once, in `Tests/Chat/conftest.py`, with the cross-thread close. It replaces the copies in this file and in `test_fleet_client_lifecycle.py`, which closed only the teardown thread's handle. `close_idle_handles` (`test_console_trace_action_calls.py`) was left alone: it tracks every store by patching their constructors, and a Tests/UI file imports it, so moving it would widen the diff.
+- **Verification on the review head.** No log had a refusal line.
+  - The controller file at -n 4 under `--storage-lease-guard`: 368 passed, 0 errors (114.8 s, load 21-25). Base 1d6794e3f4's copy of the file under the guard: 368 passed with 20 teardown errors, each "left N new live storage lease(s) open" on a leaker named above.
+  - Pinned order (serial): base copy 29 failed (19/7/3), review head 129 passed.
+  - The three files alone at -n 4 under 36 spinners: 127 passed (load 40-51). The mixed 15-file set: 666 passed (load 37-70).
+  - The other 14 files that use `shut_down_console_controllers` or `owned_workspace_registry`, at -n 4: 1226 passed, 2 failed. The 2 are `test_console_trace_surface_identity.py::test_legacy_artifact_history_remains_frozen_and_has_explicit_recovery[cancel|send_without_capture]` (`len(app.http_payloads)` 3, expected 2). They fail the same way serially with base 1d6794e3f4's `Tests/Chat/conftest.py`, so they are a dev red, not this change.
+  - `ruff check --select F` clean; `ruff_gate` rc 0; preflight passed.
 <!-- SECTION:NOTES:END -->
