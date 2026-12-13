@@ -1029,3 +1029,116 @@ async def test_a_reasoning_model_probe_goes_out_with_its_plan_on_the_wire(
             assert body[name] == value, (name, body)
         assert "tools" not in body
         assert result.category is SetupProbeCategory.REPLIED, result
+
+
+#: A config-backed OpenAI provider whose new-chat defaults differ from every
+#: probe field: another model, a large cap and sampling the probe drops.
+_OPENAI_CONFIG = {
+    "api_settings": {
+        "openai": {
+            "api_key": "sk-probetest" + "0" * 40,
+            "model": "gpt-4o-mini",
+            "max_tokens": 4096,
+            "temperature": 0.7,
+            "streaming": False,
+        }
+    }
+}
+
+#: Chat Completions' success reply (the ordinary model's endpoint).
+_CHAT_COMPLETIONS_REPLY = {
+    "id": "chatcmpl-probe",
+    "object": "chat.completion",
+    "model": "gpt-4.1-mini",
+    "choices": [
+        {
+            "index": 0,
+            "message": {"role": "assistant", "content": "Hi there, nice to meet!"},
+            "finish_reason": "stop",
+        }
+    ],
+    "usage": {"prompt_tokens": 20, "completion_tokens": 6, "total_tokens": 26},
+}
+
+
+@pytest.mark.parametrize(
+    ("model", "path", "reply", "expected", "absent"),
+    [
+        (
+            "gpt-5-mini",
+            "/responses",
+            _HOSTED_REPLIES["openai"],
+            {"reasoning": {"effort": "low"}, "max_output_tokens": 1280},
+            ("temperature", "max_tokens"),
+        ),
+        (
+            "gpt-4.1-mini",
+            "/chat/completions",
+            _CHAT_COMPLETIONS_REPLY,
+            {"max_tokens": 256},
+            ("reasoning_effort", "reasoning"),
+        ),
+    ],
+)
+async def test_the_real_resolver_sends_the_probe_plan_and_the_estimate_matches_it(
+    tmp_path, monkeypatch, model, path, reply, expected, absent
+) -> None:
+    """Review round r2 (R2-6): the probe's selection through the REAL
+    ``ConsoleProviderGateway.resolve_for_send`` over a config-backed provider
+    (only ``requests`` is faked). The resolver keeps the probe's explicit
+    model over the config's default, carries its cap and reasoning fields
+    (clamped as for any send), and the prepare-only estimate resolves the
+    same request the probe dispatches (AC#5)."""
+    import json
+
+    import requests
+
+    from tldw_chatbook.Chat.console_provider_gateway import ConsoleProviderGateway
+
+    bodies: list[tuple[str, dict]] = []
+
+    def post(_session, url, *_args, **kwargs):
+        bodies.append((url, json.loads(kwargs.get("data") or "null") or kwargs.get("json")))
+        response = requests.Response()
+        response.status_code = 200
+        response.url = url
+        response.headers["Content-Type"] = "application/json"
+        response._content = json.dumps(reply).encode()
+        return response
+
+    monkeypatch.setattr("requests.Session.post", post)
+    async with _project_console(tmp_path, monkeypatch, hosted=True) as console:
+        gateway = console.gateway
+        # Undo the harness's fixed resolution: the real resolver decides.
+        monkeypatch.setattr(
+            gateway,
+            "resolve_for_send",
+            ConsoleProviderGateway.resolve_for_send.__get__(gateway),
+        )
+        monkeypatch.setattr(gateway, "_config_provider", lambda: _OPENAI_CONFIG)
+        monkeypatch.setattr(console.controller, "_provider_config", lambda: _OPENAI_CONFIG)
+        app = _app_for(console)
+
+        estimate = await estimate_setup_probe(app, "openai", model)
+        assert estimate.ready, estimate.visible_copy
+        assert bodies == []  # the estimate sent nothing
+
+        result = await run_setup_probe(app, "openai", model)
+
+        assert result.category is SetupProbeCategory.REPLIED, result
+        assert len(bodies) == 1, bodies
+        url, body = bodies[0]
+        assert url.endswith(path), url
+        assert body["model"] == model
+        for name, value in expected.items():
+            assert body[name] == value, (name, body)
+        for name in absent:
+            assert name not in body, (name, body)
+        fields = result.dispatched_fields
+        assert (fields["provider"], fields["model"]) == ("openai", model)
+        assert fields["max_tokens"] == estimate.plan.max_tokens
+        assert fields["reasoning_effort"] == estimate.plan.reasoning_effort
+        # The estimate is the dispatched request's own accounting.
+        assert result.dispatched_reply_cap == estimate.reply_cap
+        assert result.dispatched_input_tokens is not None
+        assert result.dispatched_input_tokens <= estimate.input_tokens
