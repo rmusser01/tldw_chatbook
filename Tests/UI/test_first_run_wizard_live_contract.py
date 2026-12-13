@@ -149,26 +149,40 @@ async def _wait_until(
     raise AssertionError(f"condition was not met within {timeout_seconds:.1f}s")
 
 
-def _wizard_settled(app) -> bool:
-    """The wizard is up, every step has mounted, and Next accepts a press.
+def _wizard_composed(app) -> bool:
+    """The wizard is up and its container and every step have mounted.
 
     TASK-34100.71: the screen's class names the wizard before its steps have
     composed. A query made then raised ``NoMatches`` (``#setup-track-full``,
-    ``SetupWizardContainer``), a Next pressed then was dropped, and a test that
-    ended then tore down a ``ProviderStep`` mid-mount.
+    ``SetupWizardContainer``, ``#wizard-next``), and a test that ended then
+    tore down a ``ProviderStep`` mid-mount.
     """
     if type(app.screen).__name__ != "FirstRunSetupWizard":
         return False
     containers = app.screen.query(SetupWizardContainer)
-    if not containers:
+    if not containers or not app.screen.query("#wizard-next"):
         return False
-    container = containers.first()
+    steps = containers.first().steps
+    return bool(steps) and all(step.is_mounted for step in steps)
+
+
+def _wizard_settled(app) -> bool:
+    """A composed wizard whose Next accepts a press (fresh Welcome)."""
+    if not _wizard_composed(app):
+        return False
+    container = app.screen.query_one(SetupWizardContainer)
     return (
-        bool(container.steps)
-        and all(step.is_mounted for step in container.steps)
-        and container.can_proceed
+        container.can_proceed
         and not app.screen.query_one("#wizard-next", Button).disabled
     )
+
+
+def _screen_shows(app, screen_name: str, selector: str) -> bool:
+    """``screen_name`` is on top and ``selector`` inside it has mounted."""
+    if type(app.screen).__name__ != screen_name:
+        return False
+    found = app.screen.query(selector)
+    return bool(found) and found.first().is_mounted
 
 
 def _on_step(container, step_id: str) -> bool:
@@ -1016,12 +1030,14 @@ async def test_recovery_save_failure_reprompts_then_succeeds_once(
     with patch_app_global("get_cli_setting", side_effect=_test_cli_setting):
         async with app.run_test(size=(120, 40)) as pilot:
             await _wait_until(
-                pilot, lambda: type(app.screen).__name__ == "SetupRecoveryDialog"
+                pilot,
+                lambda: _screen_shows(app, "SetupRecoveryDialog", "#setup-recovery-resume"),
             )
             _press(app.screen, "#setup-recovery-resume")
             await _wait_until(pilot, lambda: save_attempts == 1)
             await _wait_until(
-                pilot, lambda: type(app.screen).__name__ == "SetupRecoveryDialog"
+                pilot,
+                lambda: _screen_shows(app, "SetupRecoveryDialog", "#setup-recovery-resume"),
             )
             assert save_attempts == 1
             assert (
@@ -1033,9 +1049,7 @@ async def test_recovery_save_failure_reprompts_then_succeeds_once(
             )
 
             _press(app.screen, "#setup-recovery-resume")
-            await _wait_until(
-                pilot, lambda: type(app.screen).__name__ == "FirstRunSetupWizard"
-            )
+            await _wait_until(pilot, lambda: _wizard_composed(app))
             await pilot.pause(0.2)
 
             assert save_attempts >= 2
@@ -1492,10 +1506,7 @@ async def test_failed_resumed_mount_leaves_attempt_and_next_launch_on_home(
                 pilot, lambda: getattr(app, "_initial_screen_pushed", False) is True
             )
             await app.push_screen(FirstRunSetupWizard(app, resume_draft=draft))
-            await _wait_until(
-                pilot,
-                lambda: type(app.screen).__name__ == "FirstRunSetupWizard",
-            )
+            await _wait_until(pilot, lambda: _wizard_composed(app))
             container = app.screen.query_one(SetupWizardContainer)
             model = container.steps[container._step_index_for_id(STEP_MODEL)]
             await _wait_until(pilot, lambda: model.compose_failed)
@@ -1532,9 +1543,7 @@ async def test_required_provider_failure_manual_setup_routes_with_checkpoint(
 
     with patch_app_global("get_cli_setting", side_effect=_test_cli_setting):
         async with app.run_test(size=(140, 40)) as pilot:
-            await _wait_until(
-                pilot, lambda: type(app.screen).__name__ == "FirstRunSetupWizard"
-            )
+            await _wait_until(pilot, lambda: _wizard_composed(app))
             await pilot.pause(0.2)
             container = app.screen.query_one(SetupWizardContainer)
             await pilot.press("ctrl+n")
@@ -1607,9 +1616,7 @@ async def test_tools_notes_failure_manual_setup_routes_to_advanced_config(
             app.app_config[WIZARD_STATE_SECTION][SETUP_COMPLETED_KEY] = False
             wizard = FirstRunSetupWizard(app, rerun=True)
             await app.push_screen(wizard, handle_result)
-            await _wait_until(
-                pilot, lambda: type(app.screen).__name__ == "FirstRunSetupWizard"
-            )
+            await _wait_until(pilot, lambda: _wizard_composed(app))
             container = app.screen.query_one(SetupWizardContainer)
             container.select_track(TRACK_FULL)
             container.wizard_data[STEP_WELCOME] = {"track": TRACK_FULL}
@@ -1910,7 +1917,7 @@ async def _open_rerun_wizard_from_settings(pilot):
     assert "Run Setup Wizard" in str(run_wizard_button.label)
 
     run_wizard_button.press()
-    await _wait_until(pilot, lambda: type(app.screen).__name__ == "FirstRunSetupWizard")
+    await _wait_until(pilot, lambda: _wizard_composed(app))
     wizard_screen = app.screen
     assert wizard_screen.rerun is True
     await pilot.pause(0.2)
@@ -1940,7 +1947,7 @@ async def _open_rerun_wizard_over_console(app, pilot) -> tuple[ChatScreen, objec
         FirstRunSetupWizard(app, rerun=True),
         app.handle_first_run_wizard_result,
     )
-    await _wait_until(pilot, lambda: type(app.screen).__name__ == "FirstRunSetupWizard")
+    await _wait_until(pilot, lambda: _wizard_composed(app))
     wizard_screen = app.screen
     await pilot.pause(0.2)
     await _walk_rerun_quick_track_to_summary(pilot, wizard_screen)
@@ -2279,9 +2286,7 @@ async def test_wizard_navigation_visible_at_80x24(
 
     with patch_app_global("get_cli_setting", side_effect=_test_cli_setting):
         async with app.run_test(size=(80, 24)) as pilot:
-            await _wait_until(
-                pilot, lambda: type(app.screen).__name__ == "FirstRunSetupWizard"
-            )
+            await _wait_until(pilot, lambda: _wizard_composed(app))
             await pilot.pause(0.2)
 
             nav_buttons = {
@@ -2519,9 +2524,7 @@ async def test_exact_draft_model_controls_remain_keyboard_visible_in_compact_vie
 
     with patch_app_global("get_cli_setting", side_effect=_test_cli_setting):
         async with app.run_test(size=size) as pilot:
-            await _wait_until(
-                pilot, lambda: type(app.screen).__name__ == "FirstRunSetupWizard"
-            )
+            await _wait_until(pilot, lambda: _wizard_composed(app))
             await pilot.pause(0.2)
             container = app.screen.query_one(SetupWizardContainer)
             draft = FirstRunProviderDraft(
@@ -2593,9 +2596,7 @@ async def test_summary_five_actions_visible_and_focused_on_full_track(
 
     with patch_app_global("get_cli_setting", side_effect=_test_cli_setting):
         async with app.run_test(size=size) as pilot:
-            await _wait_until(
-                pilot, lambda: type(app.screen).__name__ == "FirstRunSetupWizard"
-            )
+            await _wait_until(pilot, lambda: _wizard_composed(app))
             container = app.screen.query_one(SetupWizardContainer)
             await pilot.pause(0.2)
 
@@ -3225,9 +3226,7 @@ async def test_ctrl_n_ctrl_b_do_not_crash_and_move_one_step(
 
     with patch_app_global("get_cli_setting", side_effect=_test_cli_setting):
         async with app.run_test(size=(140, 40)) as pilot:
-            await _wait_until(
-                pilot, lambda: type(app.screen).__name__ == "FirstRunSetupWizard"
-            )
+            await _wait_until(pilot, lambda: _wizard_composed(app))
             container = app.screen.query_one(SetupWizardContainer)
             await pilot.pause(0.2)
             assert container.steps[container.current_step].config.id == STEP_WELCOME
@@ -3313,9 +3312,7 @@ async def test_cold_full_track_speech_entry_keeps_keyboard_alive(
 
     with patch_app_global("get_cli_setting", side_effect=_test_cli_setting):
         async with app.run_test(size=(140, 50)) as pilot:
-            await _wait_until(
-                pilot, lambda: type(app.screen).__name__ == "FirstRunSetupWizard"
-            )
+            await _wait_until(pilot, lambda: _wizard_composed(app))
             container = app.screen.query_one(SetupWizardContainer)
             app.screen.query_one("#setup-track-full", RadioButton).value = True
             await pilot.pause()
@@ -3361,9 +3358,7 @@ async def test_step_commit_failure_renders_on_pinned_strip_and_clears(
 
     with patch_app_global("get_cli_setting", side_effect=_test_cli_setting):
         async with app.run_test(size=(140, 40)) as pilot:
-            await _wait_until(
-                pilot, lambda: type(app.screen).__name__ == "FirstRunSetupWizard"
-            )
+            await _wait_until(pilot, lambda: _wizard_composed(app))
             container = app.screen.query_one(SetupWizardContainer)
             strip = app.screen.query_one("#setup-step-error-pinned", Static)
             assert strip.has_class("hidden"), "strip must start hidden (UAT W-1)"
@@ -3414,9 +3409,7 @@ async def test_password_dialog_failed_submit_keeps_buttons_visible_in_real_app(
     app = _build_fresh_wizard_app(monkeypatch, tmp_path)
     with patch_app_global("get_cli_setting", side_effect=_test_cli_setting):
         async with app.run_test(size=(140, 40)) as pilot:
-            await _wait_until(
-                pilot, lambda: type(app.screen).__name__ == "FirstRunSetupWizard"
-            )
+            await _wait_until(pilot, lambda: _wizard_composed(app))
             app.push_screen(PasswordDialog(mode="setup"))
             await _wait_until(
                 pilot,
@@ -3464,9 +3457,7 @@ async def test_arrow_selection_follows_highlight_on_track_radio(
     app = _build_fresh_wizard_app(monkeypatch, tmp_path)
     with patch_app_global("get_cli_setting", side_effect=_test_cli_setting):
         async with app.run_test(size=(140, 40)) as pilot:
-            await _wait_until(
-                pilot, lambda: type(app.screen).__name__ == "FirstRunSetupWizard"
-            )
+            await _wait_until(pilot, lambda: _wizard_composed(app))
             container = app.screen.query_one(SetupWizardContainer)
             radio = app.screen.query_one("#setup-track-choice")
             radio.focus()
@@ -3489,9 +3480,7 @@ async def test_enter_advances_from_track_radio(
     app = _build_fresh_wizard_app(monkeypatch, tmp_path)
     with patch_app_global("get_cli_setting", side_effect=_test_cli_setting):
         async with app.run_test(size=(140, 40)) as pilot:
-            await _wait_until(
-                pilot, lambda: type(app.screen).__name__ == "FirstRunSetupWizard"
-            )
+            await _wait_until(pilot, lambda: _wizard_composed(app))
             container = app.screen.query_one(SetupWizardContainer)
             await _wait_until(pilot, lambda: container.can_proceed)
             app.screen.query_one("#setup-track-choice").focus()
@@ -3509,9 +3498,7 @@ async def test_tab_from_step_content_reaches_next_before_cancel(
     app = _build_fresh_wizard_app(monkeypatch, tmp_path)
     with patch_app_global("get_cli_setting", side_effect=_test_cli_setting):
         async with app.run_test(size=(140, 40)) as pilot:
-            await _wait_until(
-                pilot, lambda: type(app.screen).__name__ == "FirstRunSetupWizard"
-            )
+            await _wait_until(pilot, lambda: _wizard_composed(app))
             next_button = app.screen.query_one("#wizard-next", Button)
             await _wait_until(pilot, lambda: not next_button.disabled)
             app.screen.query_one("#setup-track-choice").focus()
@@ -3533,9 +3520,7 @@ async def test_enter_in_model_fallback_input_advances(
     app = _build_fresh_wizard_app(monkeypatch, tmp_path)
     with patch_app_global("get_cli_setting", side_effect=_test_cli_setting):
         async with app.run_test(size=(140, 40)) as pilot:
-            await _wait_until(
-                pilot, lambda: type(app.screen).__name__ == "FirstRunSetupWizard"
-            )
+            await _wait_until(pilot, lambda: _wizard_composed(app))
             container = app.screen.query_one(SetupWizardContainer)
             await _wait_until(pilot, lambda: container.can_proceed)
             for expected in (STEP_PROVIDER, STEP_MODEL):
@@ -3571,9 +3556,7 @@ async def test_local_provider_probe_feedback_is_visible_and_adjacent(
     app = _build_fresh_wizard_app(monkeypatch, tmp_path)
     with patch_app_global("get_cli_setting", side_effect=_test_cli_setting):
         async with app.run_test(size=(140, 45)) as pilot:
-            await _wait_until(
-                pilot, lambda: type(app.screen).__name__ == "FirstRunSetupWizard"
-            )
+            await _wait_until(pilot, lambda: _wizard_composed(app))
             container = app.screen.query_one(SetupWizardContainer)
             await _wait_until(pilot, lambda: container.can_proceed)
             _press(app.screen, "#wizard-next")
@@ -3623,9 +3606,7 @@ async def test_run_setup_wizard_action_opens_once(
             await pilot.pause(0.3)
             assert type(app.screen).__name__ != "FirstRunSetupWizard"
             app.action_run_setup_wizard()
-            await _wait_until(
-                pilot, lambda: type(app.screen).__name__ == "FirstRunSetupWizard"
-            )
+            await _wait_until(pilot, lambda: _wizard_composed(app))
             app.action_run_setup_wizard()
             await pilot.pause(0.3)
             wizards = [
@@ -3724,9 +3705,7 @@ async def test_provider_test_button_requests_identity_encoding_from_a_real_peer(
         app = _build_fresh_wizard_app(monkeypatch, tmp_path)
         with patch_app_global("get_cli_setting", side_effect=_test_cli_setting):
             async with app.run_test(size=(140, 45)) as pilot:
-                await _wait_until(
-                    pilot, lambda: type(app.screen).__name__ == "FirstRunSetupWizard"
-                )
+                await _wait_until(pilot, lambda: _wizard_composed(app))
                 container = app.screen.query_one(SetupWizardContainer)
                 await _wait_until(pilot, lambda: container.can_proceed)
                 _press(app.screen, "#wizard-next")
@@ -4171,9 +4150,7 @@ async def test_escape_cannot_dismiss_an_exit_dialog_that_never_painted(
     )
     with patch_app_global("get_cli_setting", side_effect=_test_cli_setting):
         async with app.run_test(size=(140, 40)) as pilot:
-            await _wait_until(
-                pilot, lambda: type(app.screen).__name__ == "FirstRunSetupWizard"
-            )
+            await _wait_until(pilot, lambda: _wizard_composed(app))
             await pilot.press("escape")
             await _wait_until(
                 pilot,
