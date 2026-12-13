@@ -69,11 +69,23 @@ def build_library_note_import_controller(app) -> LibraryNoteImportController:
     )
 
 
+def _app_closing(app) -> bool:
+    try:
+        if app._exit:
+            return True
+    except AttributeError:
+        pass
+    try:
+        return bool(app._shutting_down)
+    except AttributeError:
+        return False
+
+
 def get_library_note_import_controller(app) -> LibraryNoteImportController:
     """Get the one app-owned import authority on the app thread."""
     owner = vars(app).get("_library_note_import_controller")
     if owner is None:
-        if getattr(app, "_exit", False) or getattr(app, "_shutting_down", False):
+        if _app_closing(app):
             raise RuntimeError("Notes import is closed.")
         owner = build_library_note_import_controller(app)
         app._library_note_import_controller = owner
