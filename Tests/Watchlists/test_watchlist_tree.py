@@ -1031,6 +1031,23 @@ async def test_a_press_queued_as_the_tree_recomposes_still_takes_effect_once():
 
 
 @pytest.mark.asyncio
+async def test_a_press_from_a_button_dropped_by_both_rebuilds_still_takes_effect():
+    """The tree's own recompose detached the button, then the screen replaced
+    the tree before the tree handled the press. The twin is found through the
+    tree, since the detached button no longer has a screen."""
+    app = _RailApp(_tree_data())
+    async with app.run_test() as pilot:
+        tree = app.query_one("#wl-tree", WatchlistTree)
+        old_button = tree.query_one("#wl-tree-node-watchlist-2", Button)
+        await tree.recompose()
+        assert not old_button.is_attached
+        app.rebuild(before=lambda: tree.post_message(Button.Pressed(old_button)))
+        await _settle(app, pilot, tree)
+
+        assert app.scopes == [TreeScope(kind="watchlist", watchlist_id=2)]
+
+
+@pytest.mark.asyncio
 async def test_a_queued_press_on_an_entry_the_rebuild_removed_does_nothing():
     app = _RailApp(_tree_data())
     async with app.run_test() as pilot:
