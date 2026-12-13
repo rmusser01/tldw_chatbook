@@ -1557,7 +1557,10 @@ _BUDGETS: dict[str, int] = {
     # exact: 9,357.
     # owner decision 2026-10-04 (expand limits): TASK-34700 review r2 +8 (the
     # config file is stamped before it is read), exact: 9,365.
-    "tldw_chatbook/config.py": 9365,
+    # owner decision 2026-10-04 (expand limits): TASK-34700 review r2 item 1b
+    # +18 (an external edit cut inside a character, or holding no settings
+    # yet, is refused like a parse failure), exact: 9,383.
+    "tldw_chatbook/config.py": 9383,
     # PR3295, 2026-10-31: user size waiver; exact integrated measurement.
     # PR3304, 2026-11-01: user size waiver; exact integration measurement.
     # 2026-11-07, TASK-36947.6 (owner rule 2026-10-04: raise by the change's own lines):

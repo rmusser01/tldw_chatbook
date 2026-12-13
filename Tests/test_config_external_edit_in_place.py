@@ -235,11 +235,18 @@ def attempt(read):
     except Exception as error:
         return f'raised {type(error).__name__}: {error}'
 
-# An editor's autosave stopped halfway: the file now ends inside a string.
-cut = good.replace('"fixture"', '"half-saved"')
-cut = cut[: cut.index('data_dir="') + len('data_dir="') + 3]
-with open(selected, 'r+', encoding='utf-8') as handle:
-    handle.write(cut)
+# A save read before it finished, written in place. The edit it was saving
+# renames the user and adds a value with a two-byte character.
+edit = (good.replace('"fixture"', '"half-saved"') + '[g20]\nnote = "Zo\u00eb"\n').encode('utf-8')
+unfinished = {
+    'truncated': edit[: edit.index(b'data_dir="') + len('data_dir="') + 3],  # inside a string
+    'cut_multibyte': edit[: edit.index('\u00eb'.encode('utf-8')) + 1],  # inside a character
+    'partial_bom': b'\xef\xbb',  # two of a byte order mark's three bytes
+    'empty': b'',  # truncated by the editor, nothing written yet
+    'header_only': b'# tldw_chatbook configuration\n',  # only the opening comment
+}['<<SAVE>>']
+with open(selected, 'r+b') as handle:
+    handle.write(unfinished)
     handle.truncate()
 time.sleep(WINDOW)
 seen = <<FIRST>>()  # the first read after the window re-reads the broken save
@@ -450,8 +457,11 @@ def test_a_mid_edit_break_keeps_the_last_good_config_until_it_is_repaired(tmp_pa
     _run(tmp_path, "throttle", "broken", script=_BROKEN_THEN_REPAIRED, timeout=60)
 
 
+@pytest.mark.parametrize(
+    "save", ["truncated", "cut_multibyte", "partial_bom", "empty", "header_only"]
+)
 @pytest.mark.parametrize("first", ["cli", "settings"])
-def test_a_broken_save_while_running_keeps_the_running_config(tmp_path, first):
+def test_a_broken_save_while_running_keeps_the_running_config(tmp_path, first, save):
     """Review r2 (g20-r2-F1): an invalid save made while the app runs, such
     as an editor's autosave half-way through an edit, must not empty the
     config cache. Raw-participant reads (``get_user_data_dir``,
@@ -462,8 +472,14 @@ def test_a_broken_save_while_running_keeps_the_running_config(tmp_path, first):
     file: the running config stays installed, the failure is recorded once
     (one error, one aside copy), and the repair is read when the file next
     changes. Read first by ``load_settings``, the settings rebuild sees the
-    save before this window's throttled check, and must refuse it too."""
-    script = _BROKEN_SAVE_WHILE_RUNNING.replace("<<FIRST>>", first)
+    save before this window's throttled check, and must refuse it too.
+
+    Item 1b: an unfinished save is refused the same way however it ends. Cut
+    inside a multi-byte character (or a byte order mark) it raises
+    ``UnicodeDecodeError``, not ``TOMLDecodeError``; empty, or holding only
+    the template's opening comment, it parses to no settings and installed
+    built-in defaults."""
+    script = _BROKEN_SAVE_WHILE_RUNNING.replace("<<FIRST>>", first).replace("<<SAVE>>", save)
     _run(tmp_path, "throttle", "broken-running", script=script, timeout=60)
 
 

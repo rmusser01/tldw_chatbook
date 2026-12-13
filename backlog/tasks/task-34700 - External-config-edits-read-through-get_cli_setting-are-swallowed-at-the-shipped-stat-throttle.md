@@ -12,7 +12,7 @@ labels:
   - bug
 dependencies: []
 priority: medium
-updated_date: '2026-12-12 05:35'
+updated_date: '2026-12-13 19:17'
 ---
 
 ## Description
@@ -111,12 +111,18 @@ In the 2026-11-28 burn-down plan, group g20 (config-read correctness) fixes this
     - Console opened again (11);
     - the log shows 1 load and 0 errors (12).
   - **The run.** The app ran throughout and exited 0 on Ctrl+Q.
-- **Filed, not fixed (TASK-34700.2).** Two routes still empty the running config:
-  - a forced read while the file is broken, such as the briefing's call-time read, Settings ▸ Web Search's discard or the wizard's protect and summary steps (the review kept forced semantics);
-  - a save cut inside a multi-byte character, which `tomllib` raises as `UnicodeDecodeError`, not `TOMLDecodeError`.
+- **Item 1b: a save that ends without a parse error (coordinator follow-up, same day).** An unfinished save need not raise `TOMLDecodeError`. Before this branch these files were never re-read while the app ran; with the re-read they took the "any other failure leaves config cold" branch, so F1's crash still happened.
+  - **Probed** (`tomllib`, Python 3.12):
+    - a save cut inside a multi-byte character, or holding one or two bytes of a byte order mark, raises `UnicodeDecodeError`;
+    - an empty file, or one holding only the template's opening comment lines (the shipped template starts with 3), parses to `{}`, so a re-read installed built-in defaults (`users_name` became `default_user`, and profile selection then refused with `config_directory_selection_changed`);
+    - every other truncation tried (inside a string, key, escape, date, datetime, array or inline table; a whole BOM) raises `TOMLDecodeError`, including the TOML layer's date `ValueError`. A bare `ValueError` only came from a >4,300-digit integer, which truncation cannot create.
+  - **Fix.** In the `external_edit` path only, both shapes raise a private `_UnfinishedConfigEdit(ValueError)`. It is caught with `TOMLDecodeError`, so the save is refused the same way: the cache stays installed, the failure is recorded once (one error, one aside) and the stamp moves. Launch-time and forced loads keep their handling, and the catch is not widened to `Exception`: strict decryption and other failures keep their contract.
+  - **Test.** `test_a_broken_save_while_running_keeps_the_running_config` now runs 5 save kinds × each reader first: `truncated`, `cut_multibyte`, `partial_bom`, `empty`, `header_only`. On e194e60589: 8 failed, 2 passed (only `truncated`). `cut_multibyte` and `partial_bom` served `default_user` while `get_user_data_dir` raised `RecoveryRequired: config_directory_selection_unavailable`; `empty` and `header_only` installed defaults and raised `config_directory_selection_changed`. GREEN after the fix: the external-edit, hot-reload and fast-path suites pass 43/43 with the AC#5 counts unchanged. Mutations: letting the decode error through turns exactly the 4 decode cases red; dropping the no-settings check turns exactly the 4 empty/header cases red (`.worktrees/setup-wizard-ux-qa/evidence/g20v6-r2fin-1b/`).
+  - **Gates on item 1b.** The cold-contract Console pins, protect-step fakes, participant lifetimes and the app test: 102 passed. CI-only list: 2,886 passed, with only the 2 inherited `test_app_string_lookup_census` reds. Preflight green; `ruff --select F` clean.
+- **Filed, not fixed (TASK-34700.2).** A forced read while the file is broken still empties the running config. Examples are the briefing's call-time read, Settings ▸ Web Search's discard and the wizard's protect and summary steps; the review kept forced semantics. The multi-byte case first filed there is fixed by item 1b.
 - **Lesson.** Added a review r2 follow-on to the TASK-34700 entry in `backlog/docs/lessons-testing-evidence.md`.
 - **Files:**
-  - `tldw_chatbook/config.py` (+39; size row 9,326 to 9,365, exact, in two steps);
+  - `tldw_chatbook/config.py` (+57; size row 9,326 to 9,383, exact, in three steps);
   - `tldw_chatbook/Backup_Recovery/config_participants.py`;
   - `Tests/test_config_external_edit_in_place.py`;
   - `Tests/App/test_console_after_a_broken_config_save.py` (new);

@@ -4470,6 +4470,17 @@ class _ConfigBootstrapResult(NamedTuple):
     succeeded: bool
 
 
+class _UnfinishedConfigEdit(ValueError):
+    """An external edit read before its save finished (TASK-34700 review r2).
+
+    Cut inside a multi-byte character or a byte order mark, the file raises
+    UnicodeDecodeError, not TOMLDecodeError; empty, or holding only the
+    template's opening comments, it parses to no settings and would install
+    built-in defaults. An external edit's re-read refuses both as it refuses
+    a parse failure; launch-time and forced loads handle them as before.
+    """
+
+
 @_config_participants.guarded
 def _load_cli_config_bootstrap_unlocked(
     force_reload: bool = False,
@@ -4550,7 +4561,14 @@ def _load_cli_config_bootstrap_unlocked(
     try:
         with open_private_binary(config_path) as opened:
             _report_config_path_posture(opened.result)
-            user_config_from_file = tomllib.load(opened.stream)
+            try:
+                user_config_from_file = tomllib.load(opened.stream)
+            except UnicodeDecodeError as error:
+                if not keep_running:
+                    raise
+                raise _UnfinishedConfigEdit(f"not UTF-8 text ({error})") from error
+        if keep_running and not user_config_from_file:
+            raise _UnfinishedConfigEdit("the file holds no settings")
         # TASK-26040: migrate the RAW file forward before the default merge --
         # an unversioned file must be seen as the baseline (0), not inherit the
         # default's current version and skip its migrations. A newer-than-code
@@ -4602,7 +4620,7 @@ def _load_cli_config_bootstrap_unlocked(
             raise
     except RecoveryRequired:
         raise
-    except tomllib.TOMLDecodeError as e:
+    except (tomllib.TOMLDecodeError, _UnfinishedConfigEdit) as e:
         logger.opt(exception=True).error(
             f"Error decoding CLI TOML config file {config_path}: {e}. Using internal defaults + any previous successful load."
         )
