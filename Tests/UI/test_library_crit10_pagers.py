@@ -88,20 +88,26 @@ def _capture(index: int) -> CaptureSummary:
     )
 
 
-def _pane(state: CollectionsCaptureControllerState) -> _ItemsApp:
-    return _ItemsApp(
-        CollectionsCaptureReaderPresentation(
-            state=state,
-            capabilities=_capabilities("browse", "capture"),
-        )
+def _presentation(
+    state: CollectionsCaptureControllerState,
+) -> CollectionsCaptureReaderPresentation:
+    return CollectionsCaptureReaderPresentation(
+        state=state,
+        capabilities=_capabilities("browse", "capture"),
     )
 
 
-def _collections_app(*, total: int, rows: int = 0, stale: bool = False, **scope):
-    """Build an Items pane over a page of ``rows`` items out of ``total``."""
+def _pane(state: CollectionsCaptureControllerState) -> _ItemsApp:
+    return _ItemsApp(_presentation(state))
+
+
+def _collections_presentation(
+    *, total: int, rows: int = 0, stale: bool = False, **scope
+) -> CollectionsCaptureReaderPresentation:
+    """The Items pane's input over a page of ``rows`` items out of ``total``."""
     request = CapturePageRequest(AUTHORITY, **scope)
     page = CapturePage(request, tuple(_capture(index) for index in range(rows)), total)
-    return _pane(
+    return _presentation(
         CollectionsCaptureControllerState(
             authority_key=AUTHORITY,
             requested_scope=request,
@@ -109,6 +115,13 @@ def _collections_app(*, total: int, rows: int = 0, stale: bool = False, **scope)
             page=page,
             page_stale=stale,
         )
+    )
+
+
+def _collections_app(*, total: int, rows: int = 0, stale: bool = False, **scope):
+    """Build an Items pane over a page of ``rows`` items out of ``total``."""
+    return _ItemsApp(
+        _collections_presentation(total=total, rows=rows, stale=stale, **scope)
     )
 
 
@@ -450,7 +463,7 @@ def _quick_capture_app() -> _ItemsApp:
 
 @pytest.mark.asyncio
 async def test_quick_capture_note_box_says_what_it_is():
-    """AC#5: the 4-row note box under Title and Tags had no label and no
+    """AC#5: the note box under Title and Tags had no label and no
     placeholder, so an empty box said nothing at all.
 
     RED on 5f89b829c1: the placeholder is "" and nothing paints in the box.
@@ -472,7 +485,7 @@ async def test_collections_empty_state_points_library_files_to_read_later():
 
     RED on 5f89b829c1: the sentence ends at "save a page by URL."
     """
-    app = _StyledItemsApp(_collections_app(total=0).presentation)
+    app = _StyledItemsApp(_collections_presentation(total=0))
     async with app.run_test(size=(80, 24)) as pilot:
         await pilot.pause()
         empty = app.query_one("#library-collections-items-empty", Static)

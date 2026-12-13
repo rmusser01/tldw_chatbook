@@ -86,7 +86,7 @@ right.
   The row you have loaded in the reader is prefixed `Loaded in Reader`; a
   row you just clicked whose detail is still arriving reads `Selected ·
   loading`.
-- **Empty state**, one of three sentences — never more than one, and never
+- **Empty state**, one of three messages — never more than one, and never
   the wrong one. Each names the control that narrowed the list and the way
   back out of it.
   - A filter is set (search text, domain, tags or a date bound): "No captures match these filters · clear them to see

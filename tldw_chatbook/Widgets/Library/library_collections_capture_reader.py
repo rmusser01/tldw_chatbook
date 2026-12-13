@@ -464,7 +464,7 @@ def collections_empty_state_copy(scope: CapturePageRequest) -> str:
             never the requested scope, which a retained stale page outlives.
 
     Returns:
-        One sentence, already in "reason · next step" form.
+        One message, already in "reason · next step" form.
     """
     if _collections_scope_filters(scope):
         return "No captures match these filters · clear them to see everything saved."
