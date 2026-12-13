@@ -33,7 +33,12 @@ from tldw_chatbook.Widgets.Library.library_notes_canvas import (
     library_note_property_block,
 )
 
-pytestmark = pytest.mark.asyncio
+# The mounting tests build the real Library screen, whose first config read
+# fails closed with ``RecoveryRequired("raw_source_selection_changed")`` under
+# the root conftest's per-test ``TLDW_CONFIG_PATH`` redirect (TASK-45911). Under
+# plain pytest, as CI's dev smoke runs it, 8 nodes failed that way on dev
+# 6a2430933f. Keep the bootstrap profile (TASK-34000.30.20).
+pytestmark = [pytest.mark.asyncio, pytest.mark.bootstrap_profile]
 
 #: The critique's own terminal sizes (task-32614 measured at these three).
 WIDE = (235, 52)
