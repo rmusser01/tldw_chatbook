@@ -312,13 +312,19 @@ class ReadingSyncControl:
                 raise ReadingUnavailable("The local workspace library is unavailable.")
             return "db.workspaces", "db.workspaces", db
         if feature == prompts_feature:
-            db = getattr(self.app, "prompts_db", None)
+            try:
+                db = self.app.prompts_db
+            except AttributeError:
+                db = None
             if db is None:
                 raise ReadingUnavailable("The local Prompt Library is unavailable.")
             return "db.prompts.primary", "db.prompts.primary", db
         if feature not in (FEATURE, collections_feature):
             raise ReadingUnavailable("This sync feature is unavailable.")
-        repo = getattr(self.app, "collections_capture_repository", None)
+        try:
+            repo = self.app.collections_capture_repository
+        except AttributeError:
+            repo = None
         if repo is None:
             raise ReadingUnavailable("The local Collections library is unavailable.")
         return "db.library_collections", repo.authority_key, repo.db
@@ -443,9 +449,17 @@ class ReadingSyncControl:
 
         app = self.app
         selection = action.selected
+        try:
+            notes_db = app.chachanotes_db
+        except AttributeError:
+            notes_db = None
+        try:
+            media_db = app.media_db
+        except AttributeError:
+            media_db = None
         targets = NativeReadingTargets(
-            getattr(app, "chachanotes_db", None),
-            getattr(app, "media_db", None),
+            notes_db,
+            media_db,
             server=action.server,
             principal=action.principal,
             dataset=selection["dataset"],
@@ -466,11 +480,15 @@ class ReadingSyncControl:
                 )
             )
         )
+        try:
+            copy_store = app.collections_offline_store
+        except AttributeError:
+            copy_store = None
         return ReadingContentOwner(
             bookmarks,
             key,
             targets=targets,
-            copy_store=getattr(app, "collections_offline_store", None),
+            copy_store=copy_store,
         )
 
     def capture_content(self, *, review: bool = False) -> ReadingContentAction:

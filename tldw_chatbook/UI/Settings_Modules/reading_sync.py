@@ -27,7 +27,10 @@ def _worker_connections(screen, *, content=False, prompts=False):
     from ..Screens.settings_screen import _workspace_worker_connection
     from ...DB.Library_Collections_DB import LibraryCollectionsDB
 
-    repo = getattr(screen.app_instance, "collections_capture_repository", None)
+    try:
+        repo = screen.app_instance.collections_capture_repository
+    except AttributeError:
+        repo = None
     db = getattr(repo, "db", None)
     owns_connection = (
         isinstance(db, LibraryCollectionsDB)
@@ -41,7 +44,10 @@ def _worker_connections(screen, *, content=False, prompts=False):
         if prompts:
             from ...DB.Prompts_DB import PromptsDatabase
 
-            prompt_db = getattr(screen.app_instance, "prompts_db", None)
+            try:
+                prompt_db = screen.app_instance.prompts_db
+            except AttributeError:
+                prompt_db = None
             if (isinstance(prompt_db, PromptsDatabase) and not prompt_db.is_memory_db
                     and getattr(prompt_db._local, "conn", None) is None):
                 stack.callback(prompt_db.close_connection)
@@ -49,11 +55,18 @@ def _worker_connections(screen, *, content=False, prompts=False):
             from ...DB.ChaChaNotes_DB import CharactersRAGDB
             from ...DB.Client_Media_DB_v2 import MediaDatabase
 
-            for name, cls in (
-                ("chachanotes_db", CharactersRAGDB),
-                ("media_db", MediaDatabase),
+            try:
+                notes_db = screen.app_instance.chachanotes_db
+            except AttributeError:
+                notes_db = None
+            try:
+                media_db = screen.app_instance.media_db
+            except AttributeError:
+                media_db = None
+            for target, cls in (
+                (notes_db, CharactersRAGDB),
+                (media_db, MediaDatabase),
             ):
-                target = getattr(screen.app_instance, name, None)
                 if (
                     isinstance(target, cls)
                     and not target.is_memory_db
@@ -264,9 +277,13 @@ async def open_reading_dialog(screen, purpose="bookmarks", *, retry_only=False):
         "personal-collections": "personal collection",
     }.get(purpose.removesuffix("-review"), "Reading List")
     try:
+        try:
+            capture_repo = screen.app_instance.collections_capture_repository
+        except AttributeError:
+            capture_repo = None
         if (
             not (automatic_research or prompts or workspaces or sources or quick_notes or chat or studio)
-            and getattr(screen.app_instance, "collections_capture_repository", None) is None
+            and capture_repo is None
         ):
             screen.app_instance.ensure_collections_capture_services()
         action = await asyncio.to_thread(_capture, screen, purpose)

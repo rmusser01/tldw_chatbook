@@ -6,7 +6,12 @@ from datetime import datetime
 from hashlib import sha256
 import json
 from urllib.parse import urlsplit
-from uuid import UUID
+
+from ..Utils.personal_collection_record import (
+    portable_id,
+    reading_text as _text,
+    reading_token as _token,
+)
 
 FEATURE = "reading_bookmarks_v1"
 ROUTE = "/api/v1/sync/reading"
@@ -34,28 +39,6 @@ class ReadingBookmarkHold(ValueError):
     def __init__(self, reason: str, *, portable_id: str | None = None) -> None:
         super().__init__(reason)
         self.portable_id = portable_id
-
-
-def portable_id(value: str) -> str:
-    if not isinstance(value, str) or str(UUID(value)) != value:
-        raise ValueError("Invalid portable bookmark identity")
-    return value
-
-
-def _text(value, limit):
-    if (
-        not isinstance(value, str)
-        or "\0" in value
-        or len(value.encode("utf-8")) > limit
-    ):
-        raise ValueError("Unsupported bookmark text")
-    return value
-
-
-def _token(value, limit):
-    if not _text(value, limit) or any(ord(ch) < 32 or ord(ch) == 127 for ch in value):
-        raise ValueError("Invalid Reading List token")
-    return value
 
 
 def validate_bookmark(record: dict) -> dict:

@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import json
 
-from tldw_chatbook.Sync_Interop.personal_collection_contract import (
+from tldw_chatbook.DB.personal_collection_identity import personal_library_namespace
+from tldw_chatbook.Utils.personal_collection_record import (
     MAX_BYTES,
     fingerprint,
+    portable_id,
+    validate_head_reference,
     validate_record,
 )
-from tldw_chatbook.DB.personal_collection_identity import personal_library_namespace
-from tldw_chatbook.Sync_Interop.reading_contract import portable_id, read_item
 
 
 def personal_collection_issues(conn, expired) -> tuple[str, ...]:
@@ -58,11 +59,11 @@ def personal_collection_issues(conn, expired) -> tuple[str, ...]:
             if mutation is not None:
                 portable_id(mutation)
             if required or head is not None:
-                read_item({"id": uid, "head": head, "record": None})
+                validate_head_reference(uid, head)
             if expected is not None:
                 if mutation is None:
                     return invalid
-                read_item({"id": uid, "head": expected, "record": None})
+                validate_head_reference(uid, expected)
         for uid, payload, digest in documents:
             if expired():
                 return ("sqlite_resource_limit",)

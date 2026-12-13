@@ -130,7 +130,10 @@ async def open_sync_recovery_dialog(screen) -> None:
 
 async def _compare_native(screen, family: str, title: str) -> None:
     app = screen.app
-    control = getattr(screen.app_instance, "manual_sync_control_service", None)
+    try:
+        control = screen.app_instance.manual_sync_control_service
+    except AttributeError:
+        control = None
     if not control or screen._manual_sync_run_in_flight:
         app.notify("Wait for sync to be ready and try again.", severity="warning")
         return

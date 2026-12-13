@@ -623,12 +623,20 @@ class ResearchWorkspaceScreen(BaseAppScreen):
         overlay_capture = self.controller.capture_request()
         self._set_overlay_ref(workspace.ref)
         self.query_one(ResearchQuickNotesSection).sync_workspace(workspace.ref)
+        try:
+            chachanotes_db = self.app_instance.chachanotes_db
+        except AttributeError:
+            chachanotes_db = None
+        try:
+            workspace_registry = self.app_instance.workspace_registry_service
+        except AttributeError:
+            workspace_registry = None
         self.query_one(ResearchChatRegion).sync_workspace(
-            workspace.ref, getattr(self.app_instance, "chachanotes_db", None)
+            workspace.ref, chachanotes_db
         )
         self.query_one(ResearchStudioRegion).sync_workspace(
             self.controller,
-            getattr(self.app_instance, "workspace_registry_service", None),
+            workspace_registry,
         )
         self._start_sources_refresh()
         self._start_quick_notes_refresh()

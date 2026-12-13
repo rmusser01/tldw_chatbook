@@ -22,11 +22,21 @@ from tldw_chatbook.Sync_Interop import (
 
 def poll_enrolled_notes_deletions(app: Any) -> None:
     """Poll confirmed deletions, then exchange independently approved libraries."""
-    if getattr(app, "_notes_deletion_poll_active", False):
+    try:
+        active = app._notes_deletion_poll_active
+    except AttributeError:
+        active = False
+    if active:
         return
-    service = getattr(app, "server_sync_service", None)
+    try:
+        service = app.server_sync_service
+    except AttributeError:
+        service = None
     receive = getattr(service, "reconcile_library_note_purges", None)
-    db = getattr(app, "chachanotes_db", None)
+    try:
+        db = app.chachanotes_db
+    except AttributeError:
+        db = None
     if db is None or service is None:
         return
     state = getattr(service, "state_repository", None)
@@ -53,11 +63,17 @@ def poll_enrolled_notes_deletions(app: Any) -> None:
     async def poll_libraries() -> None:
         try:
             await receive_deletions()
-            control = getattr(app, "manual_sync_control_service", None)
+            try:
+                control = app.manual_sync_control_service
+            except AttributeError:
+                control = None
             if control is None:
                 return
             changed = False
-            libraries = getattr(app, "reading_bookmark_sync", None)
+            try:
+                libraries = app.reading_bookmark_sync
+            except AttributeError:
+                libraries = None
             for poll in (
                 control.poll_automatic_notes,
                 control.poll_automatic_chat,

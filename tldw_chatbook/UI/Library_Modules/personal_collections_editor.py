@@ -465,3 +465,19 @@ class PersonalCollectionsEditor(SafeModalDismissMixin, ModalScreen[None]):
             await self._show_list()
         else:
             await super()._perform_safe_cancel(source=source)
+
+    async def confirm_quit(self) -> bool:
+        """Protect an in-flight collection action or unsaved collection edits on Ctrl+Q."""
+        if self._busy:
+            from ...Widgets.quit_while_working import refuse_quit_while_working
+
+            return await refuse_quit_while_working(
+                self, "Personal collections is still working."
+            )
+        if self._mode != "edit":
+            return True
+        from ...Widgets.confirmation_dialog import confirm_quit_discarding_edits
+
+        return await confirm_quit_discarding_edits(
+            self, "Quitting discards unsaved personal collection edits."
+        )

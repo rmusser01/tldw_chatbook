@@ -332,3 +332,30 @@ def test_mixed_database_written_by_the_other_archived_constructor_is_refused(
     with pytest.raises(SchemaError, match="unsupported installed catalog"):
         CharactersRAGDB(path, "reject-cross-open")
     assert path.read_bytes() == original
+
+
+def test_analyzed_current_database_reopens_and_rejects_tampered_sqlite_stat1(tmp_path):
+    path = tmp_path / "analyzed-v100.db"
+    db = CharactersRAGDB(path, "analyze-create")
+    db.close_connection()
+
+    with closing(sqlite3.connect(path)) as connection:
+        connection.execute("ANALYZE")
+        connection.commit()
+        assert connection.execute(
+            "SELECT 1 FROM sqlite_schema WHERE name='sqlite_stat1'"
+        ).fetchone()
+
+    reopened = CharactersRAGDB(path, "analyze-reopen")
+    reopened.close_connection()
+
+    with closing(sqlite3.connect(path)) as connection:
+        connection.execute("PRAGMA writable_schema=ON")
+        connection.execute(
+            "UPDATE sqlite_schema SET sql='CREATE TABLE sqlite_stat1(tbl,idx,stat,extra)' "
+            "WHERE name='sqlite_stat1'"
+        )
+        connection.commit()
+
+    with pytest.raises(SchemaError, match="unsupported installed catalog"):
+        CharactersRAGDB(path, "analyze-reject-tampered")

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import sqlite3
 
-from tldw_chatbook.Sync_Interop.personal_collection_contract import fingerprint
+from tldw_chatbook.Utils.sync_record_digest import fingerprint
 
 _FILE_NAMESPACE = "personal_collections_v1"
 

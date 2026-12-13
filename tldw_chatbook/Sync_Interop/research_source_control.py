@@ -24,9 +24,13 @@ def capture_research_sources(control, *, review: bool) -> ResearchSourceAction:
             "Enable and sync owned workspaces on this device first."
         )
     action = control._library_action(FEATURE, "Research workspace sources", review)
+    try:
+        media_db = control.app.media_db
+    except AttributeError:
+        media_db = None
     target = manual_media.preview(
         control.app.server_sync_service,
-        getattr(control.app, "media_db", None),
+        media_db,
         workspace.scope,
     )
     if not target.get("media_enabled"):

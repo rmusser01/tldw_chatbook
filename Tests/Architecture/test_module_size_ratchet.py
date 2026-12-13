@@ -2406,7 +2406,9 @@ _BUDGETS: dict[str, int] = {
     # on update_prompt_by_id's IMMEDIATE transaction.
     # 2026-11-06, TASK-36948.1 (owner rule: a size ratchet raises the row with a dated
     # comment): +2, the store's @declare_store backup-participant declaration and import.
-    "tldw_chatbook/DB/Prompts_DB.py": 4682,  # 2026-11-03: +3 shared store-error import (TASK-36949.5)
+    # 2026-12-13, PR #4140 rebase onto dev 823e885c35 (owner rule: expand limits,
+    # exact measurement): 4,682 -> 4,686 (portable prompt artifact sync hooks).
+    "tldw_chatbook/DB/Prompts_DB.py": 4686,  # 2026-11-03: +3 shared store-error import (TASK-36949.5)
     # 2026-11-06, TASK-33620.8.3 (owner rule "expand limits, don't contort
     # code"): 4717 -> 4724 (+7), set_canonical_writes_enabled applies the
     # one-time citation-records answer to the live policy.
@@ -2553,6 +2555,10 @@ _BUDGETS: dict[str, int] = {
     # PR #4103 shares the conversation projection with Chatbook export.
     # Removing redundant and content-bearing import logs reduced it to 4,167.
     "tldw_chatbook/Chatbooks/chatbook_importer.py": 4167,
+    # 2026-12-13, PR #4140 (owner rule: expand limits, exact measurement):
+    # sync_state_repository.py crossed the 4,000-line guard with seven-family
+    # portable sync state; pinned at exact measured size (4,172).
+    "tldw_chatbook/Sync_Interop/sync_state_repository.py": 4172,
 }
 
 #: Same tolerance as the Library controller ratchet: loose enough that

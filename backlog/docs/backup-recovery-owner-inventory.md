@@ -1393,7 +1393,7 @@ may infer production drain from fixture GC.
 
 ## Configuration and durable-file recovery census (TASK-31992)
 
-| tldw_chatbook/DB/recovery_core.py | _CoreAdapter.discover | connect_private_sqlite | 3 | generic_boundary | qualified-core-reference-discovery |
+| tldw_chatbook/DB/recovery_core.py | _CoreAdapter.discover | connect_private_sqlite | 2 | generic_boundary | qualified-core-reference-discovery |
 | tldw_chatbook/Persona_Visual/recovery.py | _Assets._references | connect_private_sqlite | 1 | generic_boundary | qualified-persona-reference-discovery |
 | tldw_chatbook/TTS/recovery.py | _Profiles.validate | connect_private_sqlite | 1 | generic_boundary | qualified-tts-schema-validation |
 | tldw_chatbook/TTS/recovery.py | _Profiles.capture | copy_private_sqlite | 1 | generic_boundary | qualified-tts-capture |
@@ -3730,8 +3730,7 @@ in b5251e9a6e). The seven `settings.*` owners left with the Tools settings windo
 | tldw_chatbook/Library/collections_offline_store.py | CollectionsOfflineStore._read_private_file | open_private_binary | 1 | unsupported | miscellaneous |
 | tldw_chatbook/Library/collections_offline_store.py | CollectionsOfflineStore._remove_empty_file_root | secure_private_directory | 1 | unsupported | miscellaneous |
 | tldw_chatbook/Library/collections_offline_store.py | CollectionsOfflineStore._remove_temporaries | secure_private_directory | 1 | unsupported | miscellaneous |
-| tldw_chatbook/Library/collections_offline_store.py | CollectionsOfflineStore._save_copy_locked | atomic_private_write_bytes | 1 | unsupported | miscellaneous |
-| tldw_chatbook/Library/collections_offline_store.py | CollectionsOfflineStore._save_copy_locked | secure_private_directory | 1 | unsupported | miscellaneous |
+| tldw_chatbook/Library/collections_offline_store.py | CollectionsOfflineStore._write_reserved | atomic_private_write_bytes | 1 | unsupported | miscellaneous |
 | tldw_chatbook/Library/ingest_preflight.py | _open_probe | open | 1 | unsupported | miscellaneous |
 | tldw_chatbook/Library/server_collections_capture_service.py | _mapping | dump | 1 | unsupported | miscellaneous |
 | tldw_chatbook/Local_Ingestion/Book_Ingestion_Lib.py | _validate_epub_archive | ZipFile | 1 | unsupported | miscellaneous |
@@ -4243,4 +4242,10 @@ Manual (inert) extraction never offers or writes credential material.
 | tldw_chatbook/Personal_Context/repository_keys.py | stored_restore_marker | connect_private_sqlite | 1 | qualified | personal_context.restore_marker; module-owned read-only marker access that avoids importing Backup_Recovery catalogs (TASK-40136) |
 | tldw_chatbook/Personal_Context/recovery.py | _names_account | connect_private_sqlite | 1 | qualified | personal_context.repository; read-only check whether a live database still names a kept account (TASK-41120) |
 | tldw_chatbook/Personal_Context/recovery.py | forget_kept_keys | os.unlink | 1 | generic_boundary | backup_control |
+| tldw_chatbook/Research_Workspace/studio_files.py | read_import | open | 1 | external_input | user-directed Research Studio file import read |
+| tldw_chatbook/Research_Workspace/studio_files.py | save_copy | open | 1 | external_input | user-directed Research Studio file export |
+| tldw_chatbook/Research_Workspace/studio_files.py | save_copy | write | 1 | external_input | user-directed Research Studio file export |
+| tldw_chatbook/Sync_Interop/native_review.py | review_notes | open | 1 | memory | NotesFirstLinkStore.open review workflow call; no-independent-file |
+| tldw_chatbook/Sync_Interop/research_studio_files.py | _presentation | ZipFile | 1 | memory | in-memory BytesIO ZIP directory inspection; no-independent-file |
+| tldw_chatbook/Workspaces/research_studio.py | _file_bytes | write | 1 | memory | in-memory BytesIO buffer assembly; no-independent-file |
 

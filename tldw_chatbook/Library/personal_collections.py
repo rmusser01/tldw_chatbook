@@ -218,25 +218,44 @@ def personal_collections_for_app(app) -> PersonalCollections:
         personal_collection_import_scope,
     )
 
-    repo = getattr(app, "collections_capture_repository", None)
+    try:
+        repo = app.collections_capture_repository
+    except AttributeError:
+        repo = None
     if repo is None:
         raise ValueError("The local personal collections library is unavailable.")
 
     def check():
-        if getattr(app, "collections_capture_repository", None) is not repo:
+        try:
+            current_repo = app.collections_capture_repository
+        except AttributeError:
+            current_repo = None
+        if current_repo is not repo:
             raise PersonalCollectionChanged(
                 "The local library changed. Reopen personal collections."
             )
 
     def import_scope():
-        if getattr(app, "reading_bookmark_sync", None) is None:
+        try:
+            bookmark_sync = app.reading_bookmark_sync
+        except AttributeError:
+            bookmark_sync = None
+        if bookmark_sync is None:
             return None
         return personal_collection_import_scope(app)
 
+    try:
+        chachanotes_db = app.chachanotes_db
+    except AttributeError:
+        chachanotes_db = None
+    try:
+        media_db = app.media_db
+    except AttributeError:
+        media_db = None
     targets = PersonalCollectionTargets(
         repo.authority_key,
         import_scope,
-        getattr(app, "chachanotes_db", None),
-        getattr(app, "media_db", None),
+        chachanotes_db,
+        media_db,
     )
     return PersonalCollections(repo, targets=targets, check=check)
