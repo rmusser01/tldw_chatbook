@@ -15,6 +15,13 @@ workflow's first step stamps in `JOB_START_ENV`. A stream still running
 process group (SIGINT, so pytest writes its junit and short summary, then
 TERM, then KILL) and reported (`::error::stream N timed out ...`).
 
+A stopped stream may never print its summary: a SIGINT that lands in an
+asyncio test cancels that test, which then fails, and pytest runs on until
+the TERM (TASK-46192). So each stream and re-run loads this module as a
+pytest plugin (`REPORT_FLAGS`), which prints every failure the moment it
+happens, and a stopped stream is judged only on what it printed before its
+stop: those failures are annotated and re-run, and nothing after the stop is.
+
 Every output line of stream N goes to this job's log as `[stream N] <line>`,
 so GitHub's timestamps time each stream as one sequence, and the shard replay
 and `scripts/ui_lane_durations.py` split the log back into streams.
@@ -56,6 +63,10 @@ PYTEST_FLAGS = ["--timeout=180", "--durations=0", "--durations-min=0", "--tb=sho
 #: Added for streams and re-runs only: four processes in one checkout would
 #: race on .pytest_cache (review minor 4). No Tests/UI test uses the cache.
 ISOLATION_FLAGS = ["-p", "no:cacheprovider"]
+#: Added for streams and re-runs: this module as a pytest plugin
+#: (`pytest_runtest_logreport` below). The streams run from the repository
+#: root, where `scripts.*` imports as the tests already import it.
+REPORT_FLAGS = ["-p", "scripts.ui_lane_hybrid_runner"]
 #: Inherited variables that would make concurrent streams share a config
 #: root: without them each stream's Tests/conftest.py makes its own.
 SHARED_ENV = ("TLDW_TEST_CONFIG_ROOT", "TLDW_TEST_CONFIG_ROOT_OWNER")
@@ -108,6 +119,29 @@ def failed_tests(lines: list[str]) -> dict[str, list[str]]:
             if name not in tests:
                 tests.append(name)
     return failed
+
+
+# The pytest plugin each stream and re-run loads (REPORT_FLAGS).
+_config = None
+
+
+def pytest_configure(config) -> None:
+    global _config
+    _config = config  # its terminal reporter registers after this hook runs
+
+
+def pytest_runtest_logreport(report) -> None:
+    """Print a failure as it happens: the line pytest's short summary would
+    print (which `failed_tests` reads) and its traceback."""
+    terminal = _config.pluginmanager.get_plugin("terminalreporter") if _config else None
+    if not report.failed or terminal is None:
+        return
+    crash = getattr(report.longrepr, "reprcrash", None)
+    message = crash.message.splitlines()[0] if crash is not None and crash.message else ""
+    word = "FAILED" if report.when == "call" else "ERROR"
+    terminal.write_line(f"{word} {report.nodeid}" + (f" - {message}" if message else ""))
+    terminal.write_line(report.longreprtext)
+    terminal.flush()
 
 
 def job_start(env: dict[str, str] | None = None) -> float:
@@ -228,9 +262,13 @@ def run_tagged(
     in all, never past `deadline`, so a grandchild that left its group
     holding a pipe open cannot hang the job.
 
+    A stopped command is judged on the lines it printed before its stop
+    (its later lines are still printed): a SIGINT can fail the test it
+    interrupts. The failures it had reported are annotated.
+
     Returns:
         Each command's exit code (`TIMEOUT_CODE` when killed) and its output
-        lines, in command order.
+        lines (for a stopped one, those before its stop), in command order.
     """
     lock = threading.Lock()
     outputs: list[list[str]] = [[] for _ in commands]
@@ -253,19 +291,32 @@ def run_tagged(
             codes.append(proc.wait(timeout=left))
         except subprocess.TimeoutExpired:
             codes.append(None)
+    names = [tag.strip(" []") for tag, _ in commands]
+
+    def say(line: str) -> None:  # whole lines only: the pumps may still be printing
+        with lock:
+            print(line, flush=True)
+
     late = [index for index, code in enumerate(codes) if code is None]
+    seen = {index: len(outputs[index]) for index in late}
+    for index in late:
+        say(f"{names[index]} passed its deadline; stopping it.")
     stop_groups([procs[index] for index in late], grace)
     for index in late:
-        name = commands[index][0].strip(" []")
-        print(f"::error::{name} timed out at its deadline; it was stopped with its process group.")
+        say(f"::error::{names[index]} timed out at its deadline; it was stopped with its process group.")
         codes[index] = TIMEOUT_CODE
     joined_by = time.monotonic() + join_timeout
     if deadline is not None:
         joined_by = min(joined_by, deadline)
-    for (tag, _), pump in zip(commands, pumps, strict=True):
+    for name, pump in zip(names, pumps, strict=True):
         pump.join(max(0.0, joined_by - time.monotonic()))
         if pump.is_alive():
-            print(f"::warning::{tag.strip(' []')} left its output open after exiting; not waiting for it.")
+            say(f"::warning::{name} left its output open after exiting; not waiting for it.")
+    for index in late:
+        outputs[index] = outputs[index][: seen[index]]  # a new list: a live pump keeps the old one
+        failed = [f"{path}::{test}" for path, tests in failed_tests(outputs[index]).items() for test in tests]
+        if failed:
+            say(f"::error::{names[index]} reported these failures before its deadline: {', '.join(failed)}")
     return codes, outputs
 
 
@@ -305,7 +356,7 @@ def main(argv: list[str] | None = None) -> int:
             (
                 STREAM_TAG.format(index),
                 [
-                    sys.executable, "-m", "pytest", *stream, *PYTEST_FLAGS, *ISOLATION_FLAGS,
+                    sys.executable, "-m", "pytest", *stream, *PYTEST_FLAGS, *ISOLATION_FLAGS, *REPORT_FLAGS,
                     f"--basetemp={args.work / f'pytest-stream-{index}'}",
                     f"--junitxml={args.work / f'ui-stream-{index}.xml'}",
                 ],
@@ -321,7 +372,7 @@ def main(argv: list[str] | None = None) -> int:
 
     def rerun(targets: list[str]) -> int:
         (code,), _ = run_tagged(
-            [(RERUN_TAG, [sys.executable, "-m", "pytest", *targets, *PYTEST_FLAGS, *ISOLATION_FLAGS,
+            [(RERUN_TAG, [sys.executable, "-m", "pytest", *targets, *PYTEST_FLAGS, *ISOLATION_FLAGS, *REPORT_FLAGS,
                           f"--basetemp={args.work / 'pytest-rerun'}"])],
             REPO_ROOT,
             [stream_env(args.work, "rerun")],
