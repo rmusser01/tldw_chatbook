@@ -798,3 +798,278 @@ def test_a_reason_without_final_punctuation_still_ends_its_sentence(
 
     assert joined in copy, copy
     assert ".”." not in copy
+
+
+# --- TASK-34100.28 AC#7: setup probe failure categories (spec D5) -------------
+
+#: REAL OpenAI 400 for a parameter the model does not take, recorded
+#: 2026-12-13 with the repo key (gpt-4.1-mini, ``reasoning_effort: low``; a
+#: 400 is not billed). Evidence: .worktrees/setup-wizard-ux-qa/evidence/
+#: g21v6-probe400/01-openai-400-reasoning-effort.json.
+OPENAI_UNSUPPORTED_PARAMETER_400 = json.dumps(
+    {
+        "error": {
+            "message": "Unrecognized request argument supplied: reasoning_effort",
+            "type": "invalid_request_error",
+            "param": None,
+            "code": None,
+        }
+    }
+)
+#: OpenAI's published ``insufficient_quota`` 429 (the repo key has credit, so
+#: this one is the documented body, not a live recording).
+OPENAI_INSUFFICIENT_QUOTA_429 = json.dumps(
+    {
+        "error": {
+            "message": (
+                "You exceeded your current quota, please check your plan and "
+                "billing details."
+            ),
+            "type": "insufficient_quota",
+            "param": None,
+            "code": "insufficient_quota",
+        }
+    }
+)
+#: Google's per-minute free-tier 429 says "exceeded your current quota" too,
+#: and is a rate limit (Tests/Chat/test_rate_limit_reads_as_rate_limit.py).
+GOOGLE_PER_MINUTE_429 = json.dumps(
+    {
+        "error": {
+            "code": 429,
+            "message": (
+                "You exceeded your current quota, please check your plan and "
+                "billing details. Quota exceeded for metric: generate_content_"
+                "free_tier_requests, limit: 5. Please retry in 59.3s."
+            ),
+            "status": "RESOURCE_EXHAUSTED",
+        }
+    }
+)
+#: Ollama's answer for a model it has not pulled (its documented shape).
+OLLAMA_MODEL_NOT_PULLED_404 = '{"error":"model \\"llama3.1:8b\\" not found, try pulling it first"}'
+
+
+def _probe_failure(case: str) -> tuple[Exception, str]:
+    import httpx
+
+    from tldw_chatbook.Chat.Chat_Deps import ChatRateLimitError
+    from tldw_chatbook.LLM_Calls.hosted_chat import _raise_http_error
+
+    if case == "openrouter-expired-401":
+        response = requests.models.Response()
+        response.status_code = 401
+        response._content = OPENROUTER_EXPIRED_KEY_401.encode()
+        try:
+            _raise_http_error("openrouter", 401, label="OpenRouter", response=response)
+        except ChatAuthenticationError as exc:
+            return exc, "openrouter"
+    if case == "openai-invalid-key-401":
+        return _raised_from_http(
+            ChatAuthenticationError(provider="openai", message="Auth failed."),
+            401,
+            OPENAI_INVALID_KEY_401,
+        ), "openai"
+    if case == "openai-insufficient-quota-429":
+        return _raised_from_http(
+            ChatRateLimitError(provider="openai", message="Rate limit."),
+            429,
+            OPENAI_INSUFFICIENT_QUOTA_429,
+        ), "openai"
+    if case == "google-per-minute-429":
+        return _raised_from_http(
+            ChatRateLimitError(provider="google", message="Rate limit."),
+            429,
+            GOOGLE_PER_MINUTE_429,
+        ), "google"
+    if case == "gemini-retired-404":
+        return _raised_from_http(
+            ChatProviderError(provider="google", message="Not found.", status_code=404),
+            404,
+            GEMINI_RETIRED_MODEL_404,
+        ), "google"
+    if case == "ollama-not-pulled-404":
+        return _raised_from_http(
+            ChatProviderError(provider="ollama", message="Not found.", status_code=404),
+            404,
+            OLLAMA_MODEL_NOT_PULLED_404,
+        ), "ollama"
+    if case in {"llamacpp-refused", "hosted-refused"}:
+        request = httpx.Request("POST", "http://127.0.0.1:9099/v1/chat/completions")
+        error = httpx.ConnectError("All connection attempts failed", request=request)
+        return error, "llama_cpp" if case == "llamacpp-refused" else "openai"
+    if case == "first-token-stall":
+        return StreamStallError(300.0, "llama_cpp", first_token=True), "llama_cpp"
+    if case == "llamacpp-context-overflow-400":
+        return _raised_from_http(
+            ChatBadRequestError(provider="llama_cpp", message="Bad request."),
+            400,
+            LLAMACPP_CONTEXT_OVERFLOW_400,
+        ), "llama_cpp"
+    if case == "openai-unsupported-parameter-400":
+        return _raised_from_http(
+            ChatBadRequestError(provider="openai", message="Bad request."),
+            400,
+            OPENAI_UNSUPPORTED_PARAMETER_400,
+        ), "openai"
+    raise AssertionError(case)
+
+
+@pytest.mark.parametrize(
+    ("case", "probe_parameters", "category"),
+    [
+        ("openrouter-expired-401", (), "key_rejected"),
+        ("openai-invalid-key-401", (), "key_rejected"),
+        ("openai-insufficient-quota-429", (), "no_credit"),
+        ("google-per-minute-429", (), "rate_limited"),
+        ("gemini-retired-404", (), "model_not_found"),
+        ("ollama-not-pulled-404", (), "local_model_not_downloaded"),
+        ("llamacpp-refused", (), "local_server_not_answering"),
+        ("hosted-refused", (), "other"),
+        ("first-token-stall", (), "first_token_too_slow"),
+        ("llamacpp-context-overflow-400", ("max_tokens",), "other"),
+        (
+            "openai-unsupported-parameter-400",
+            ("reasoning_effort", "max_tokens"),
+            "probe_parameter_rejected",
+        ),
+        # The session sends that parameter itself: not probe-only.
+        ("openai-unsupported-parameter-400", ("max_tokens",), "other"),
+    ],
+)
+def test_a_setup_probe_failure_maps_to_its_d5_category(
+    case, probe_parameters, category
+) -> None:
+    from tldw_chatbook.Chat.console_setup_probe_failures import categorize_failure
+
+    exc, provider = _probe_failure(case)
+
+    assert (
+        categorize_failure(exc, provider=provider, probe_parameters=probe_parameters)
+        == category
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("in_probe", [True, False], ids=["probe", "normal-send"])
+async def test_a_probe_only_400_leaves_no_reply_standing(in_probe) -> None:
+    """D5: a 400 naming a parameter only the probe set "says nothing about
+    your setup". ``record_status`` ends a model's 'no reply' on ANY status, so
+    the gateway skips it for that 400; a normal send's 400 still ends it."""
+    from contextlib import nullcontext
+
+    from tldw_chatbook.Chat.console_provider_gateway import (
+        ConsoleProviderGateway,
+        ConsoleProviderResolution,
+    )
+    from tldw_chatbook.Chat.console_session_settings import CONSOLE_SEND_OUTCOMES
+    from tldw_chatbook.Chat.console_setup_probe_scope import (
+        SetupProbeScope,
+        probe_scope,
+    )
+
+    def refuse(**_kwargs):
+        raise _probe_failure("openai-unsupported-parameter-400")[0]
+
+    resolution = ConsoleProviderResolution(
+        provider="openai",
+        base_url="https://api.openai.com/v1",
+        model="gpt-4.1-mini",
+        ready=True,
+        execution_key="openai",
+        api_key="synthetic-test-key",
+        streaming=False,
+    )
+    scope = SetupProbeScope(
+        session_id="s-probe", probe_parameters=frozenset({"reasoning_effort"})
+    )
+    CONSOLE_SEND_OUTCOMES.clear()
+    CONSOLE_SEND_OUTCOMES.record_no_reply("openai", "gpt-4.1-mini")
+    try:
+        with probe_scope(scope) if in_probe else nullcontext():
+            with pytest.raises(ChatBadRequestError):
+                _ = [
+                    item
+                    async for item in ConsoleProviderGateway(
+                        chat_api_call_fn=refuse
+                    ).stream_chat(resolution, [{"role": "user", "content": "q"}])
+                ]
+        standing = CONSOLE_SEND_OUTCOMES.outcome_for(
+            "openai", "gpt-4.1-mini", "synthetic-test-key"
+        )
+    finally:
+        CONSOLE_SEND_OUTCOMES.clear()
+
+    if in_probe:
+        assert standing == "no_reply"
+        assert scope.readiness_skipped is True
+        assert type(scope.failure) is ChatBadRequestError
+    else:
+        assert standing is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("case", "category"),
+    [
+        ("openrouter-expired-401", "key_rejected"),
+        ("openai-invalid-key-401", "key_rejected"),
+        ("openai-insufficient-quota-429", "no_credit"),
+        ("google-per-minute-429", "rate_limited"),
+        ("gemini-retired-404", "model_not_found"),
+        ("ollama-not-pulled-404", "local_model_not_downloaded"),
+        ("openai-unsupported-parameter-400", "probe_parameter_rejected"),
+    ],
+)
+async def test_the_failure_a_probe_sees_at_the_gateway_keeps_its_category(
+    case, category
+) -> None:
+    """The gateway re-raises a sanitized error that keeps only the provider's
+    message, in ``console_copy`` (TASK-34100.5 AC#4): the category is read
+    from what the probe scope actually records, not the raw body."""
+    from tldw_chatbook.Chat.console_provider_gateway import (
+        ConsoleProviderGateway,
+        ConsoleProviderResolution,
+    )
+    from tldw_chatbook.Chat.console_session_settings import CONSOLE_SEND_OUTCOMES
+    from tldw_chatbook.Chat.console_setup_probe_failures import categorize_failure
+    from tldw_chatbook.Chat.console_setup_probe_scope import (
+        SetupProbeScope,
+        probe_scope,
+    )
+
+    raw, provider = _probe_failure(case)
+
+    def refuse(**_kwargs):
+        raise raw
+
+    resolution = ConsoleProviderResolution(
+        provider=provider,
+        base_url="https://example.invalid/v1",
+        model="probe-model",
+        ready=True,
+        execution_key=provider,
+        api_key="synthetic-test-key",
+        streaming=False,
+    )
+    scope = SetupProbeScope(
+        session_id="s-probe", probe_parameters=frozenset({"reasoning_effort"})
+    )
+    try:
+        with probe_scope(scope), pytest.raises(Exception):
+            _ = [
+                item
+                async for item in ConsoleProviderGateway(chat_api_call_fn=refuse).stream_chat(
+                    resolution, [{"role": "user", "content": "q"}]
+                )
+            ]
+    finally:
+        CONSOLE_SEND_OUTCOMES.clear()
+
+    assert scope.failure is not None
+    assert (
+        categorize_failure(
+            scope.failure, provider=provider, probe_parameters=scope.probe_parameters
+        )
+        == category
+    )

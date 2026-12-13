@@ -1,0 +1,468 @@
+"""Setup's test message as a real Console turn (TASK-34100.28; spec D5).
+
+The setup probe is not a second request path. It is one ordinary Console
+turn, submitted through the app's Console runtime with
+``ConsoleSubmissionOrigin.SETUP_PROBE`` and a turn-scoped probe profile, so
+it passes Console's own admission, readiness, persistence and dispatch. The
+seams it needs live in this package:
+
+* ``console_setup_probe_profile`` -- the probe profile and reply cap (AC#3);
+* ``console_setup_probe_observer`` -- streaming with no view (AC#4);
+* ``console_setup_probe_conversation`` -- the reused saved conversation (AC#6);
+* ``console_setup_probe_failures`` -- D5's failure categories (AC#7);
+* ``console_setup_probe_scope`` -- what the gateway and the runtime see of a
+  probe in flight (the estimate check, the readiness skip and the
+  hidden-turn rule, AC#2/#5/#7).
+
+None of these is imported at boot or before ``_ui_ready`` (ADR-097): the
+gateway and the runtime look the scope module up in ``sys.modules``, the
+controller and the store reach the profile and observer only from a probe.
+
+API for TASK-34100.29 (Say hello). Every call takes the app; the runtime is
+``app.console_runtime``, which works with no Console view mounted::
+
+    estimate = await estimate_setup_probe(app, provider, model)
+    # estimate.input_tokens, estimate.reply_cap: for the cost line; nothing sent
+    result = await run_setup_probe(app, provider, model, on_chunk=show)
+    # result.category, result.reply, result.first_token_seconds,
+    # result.elapsed_seconds, result.conversation_id
+    stop_setup_probe(app)  # Skip test / Esc: Console's own stop
+
+Shared readiness changes only by Console's own rules (TASK-34100.2 AC#2): a
+probe's 401, 404 or reply is recorded as any send's would be, a first token
+that never came records "no reply" as Console's stall watchdog does, and a
+400 naming a parameter only the probe set records nothing.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import time
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field
+from typing import Any
+
+from loguru import logger
+
+from .console_setup_probe_failures import SetupProbeCategory
+from .console_setup_probe_profile import ProbeReplyPlan
+
+#: The prompt the test sends unless the user edits it (spec D5).
+DEFAULT_PROBE_PROMPT = "Say hi in five words."
+
+
+@dataclass(frozen=True)
+class SetupProbeEstimate:
+    """A prepare-only estimate of one probe request (AC#5).
+
+    Attributes:
+        ready: False when the provider is not ready to send.
+        provider: The provider key.
+        model: The model id.
+        input_tokens: ``accounting.total_input_tokens`` of the prepared probe
+            request; the dispatched request never exceeds it.
+        reply_cap: The reply cap the prepared request carries.
+        plan: The probe's cap and reasoning fields.
+        visible_copy: Why the provider is not ready, when it is not.
+    """
+
+    ready: bool
+    provider: str
+    model: str
+    input_tokens: int | None
+    reply_cap: int | None
+    plan: ProbeReplyPlan
+    visible_copy: str = ""
+
+
+@dataclass(frozen=True)
+class SetupProbeResult:
+    """How one probe ended.
+
+    Attributes:
+        category: The outcome (``REPLIED`` or one of D5's failures).
+        provider: The provider key.
+        model: The model id.
+        reply: The reply text the transcript kept ("" when none).
+        conversation_id: The saved "Setup test" conversation, if any.
+        first_token_seconds: Seconds to the first streamed chunk.
+        elapsed_seconds: Seconds from submit to the end of the turn.
+        visible_copy: Console's own copy for a refusal or failure.
+        readiness_skipped: True when a probe-only 400 left readiness alone.
+        dispatched_input_tokens: Input tokens of the request actually sent.
+        dispatched_reply_cap: The reply cap that request carried.
+        dispatched_fields: The resolution's cap and reasoning fields at dispatch.
+        failure: The provider exception, when one was seen.
+    """
+
+    category: SetupProbeCategory
+    provider: str
+    model: str
+    reply: str = ""
+    conversation_id: str | None = None
+    first_token_seconds: float | None = None
+    elapsed_seconds: float = 0.0
+    visible_copy: str = ""
+    readiness_skipped: bool = False
+    dispatched_input_tokens: int | None = None
+    dispatched_reply_cap: int | None = None
+    dispatched_fields: Mapping[str, Any] = field(default_factory=dict)
+    failure: BaseException | None = field(default=None, repr=False, compare=False)
+
+
+@dataclass(eq=False)
+class _Running:
+    session_id: str
+    task: asyncio.Task[Any]
+    stopped: bool = False
+
+
+#: The probe in flight, keyed by the app it runs in (one at a time per app);
+#: ``None`` while it is still opening its session.
+_RUNNING: dict[int, _Running | None] = {}
+
+
+def setup_probe_controller(app: Any) -> Any | None:
+    """Return the app's Console controller, building it with no view if needed.
+
+    Args:
+        app: The application.
+
+    Returns:
+        The ``ConsoleChatController``, or ``None`` when Console cannot start.
+    """
+    runtime = getattr(app, "console_runtime", None)
+    controller = getattr(runtime, "chat_controller", None)
+    if controller is not None:
+        return controller
+    from .console_launch_wake import _ensure_launch_runtime
+
+    return _ensure_launch_runtime(app)
+
+
+def _probe_settings_selection(controller: Any, provider: str, model: str) -> Any:
+    """The selection a new probe session's settings resolve to."""
+    from .console_chat_controller import build_console_provider_selection_from_settings
+    from .console_chat_models import ConsoleWorkspaceContext
+    from .console_setup_probe_conversation import _probe_settings
+
+    return build_console_provider_selection_from_settings(
+        _probe_settings(controller, provider, model),
+        app_config=controller._provider_config() if controller._provider_config else {},
+        workspace_context=ConsoleWorkspaceContext(),
+    )
+
+
+async def estimate_setup_probe(
+    app: Any, provider: str, model: str, prompt: str = DEFAULT_PROBE_PROMPT
+) -> SetupProbeEstimate:
+    """Prepare the probe request without sending it (AC#5).
+
+    Uses the gateway's own ``prepare_chat_request`` on the exact rows a probe
+    sends (``PLAIN_CHAT_SYSTEM_PROMPT`` and the prompt), with the probe's cap
+    and reasoning fields. No session, conversation or provider call is made.
+
+    Args:
+        app: The application.
+        provider: The provider key.
+        model: The model id.
+        prompt: The test prompt.
+
+    Returns:
+        The estimate; ``ready`` is False when the provider cannot send.
+    """
+    from .console_setup_probe_profile import (
+        probe_reply_plan,
+        probe_selection,
+        probe_wire_rows,
+    )
+
+    prompt = prompt.strip()
+    plan = probe_reply_plan(provider, model)
+    controller = setup_probe_controller(app)
+    if controller is None:
+        return SetupProbeEstimate(
+            False, provider, model, None, None, plan, "Console could not start."
+        )
+    gateway = controller.provider_gateway
+    selection = probe_selection(
+        _probe_settings_selection(controller, provider, model), plan, model=model
+    )
+    resolution = await gateway.resolve_for_send(selection)
+    if not resolution.ready or not resolution.model:
+        return SetupProbeEstimate(
+            False,
+            provider,
+            model,
+            None,
+            None,
+            plan,
+            str(getattr(resolution, "visible_copy", "") or ""),
+        )
+    prepared = gateway.prepare_chat_request(resolution, probe_wire_rows(prompt))
+    return SetupProbeEstimate(
+        True,
+        provider,
+        model,
+        prepared.accounting.total_input_tokens,
+        prepared.capacity.effective_response_tokens,
+        plan,
+    )
+
+
+def stop_setup_probe(app: Any) -> bool:
+    """Stop the probe in flight through Console's own stop (Skip test, Esc).
+
+    Args:
+        app: The application.
+
+    Returns:
+        True when a probe was running.
+    """
+    running = _RUNNING.get(id(app))
+    controller = getattr(getattr(app, "console_runtime", None), "chat_controller", None)
+    if running is None or running.task.done():
+        return False
+    running.stopped = True
+    if controller is not None:
+        controller._signal_stop(session_id=running.session_id)
+    running.task.cancel()
+    return True
+
+
+def _first_token_window(provider: str, override: float | None) -> float | None:
+    if override is not None:
+        return override if override > 0 else None
+    from .stream_stall_watchdog import (
+        _configured_stall_window,
+        first_token_timeout_seconds,
+    )
+
+    return first_token_timeout_seconds(provider, stall_timeout=_configured_stall_window())
+
+
+def _record_no_reply(provider: str, model: str) -> None:
+    """A first token that never came, as Console's stall watchdog records it."""
+    from .console_session_settings import CONSOLE_SEND_OUTCOMES
+
+    try:
+        CONSOLE_SEND_OUTCOMES.record_no_reply(provider, model)
+    except Exception:  # noqa: BLE001 - bookkeeping never masks the outcome
+        logger.debug("setup probe no-reply record failed")
+
+
+def _saved(store: Any, session: Any, assistant_id: str | None) -> tuple[bool, str]:
+    """Whether the reply is saved, and the text the transcript kept."""
+    if assistant_id is None:
+        return False, ""
+    try:
+        message = store.get_message(assistant_id)
+    except KeyError:
+        return False, ""
+    saved = bool(
+        session.persisted_conversation_id
+        and message.persisted_message_id
+        and message.status == "complete"
+    )
+    return saved, message.content or ""
+
+
+def _outcome(
+    result: Any,
+    scope: Any,
+    *,
+    provider: str,
+    timed_out: bool,
+    stopped: bool,
+    saved: bool,
+) -> SetupProbeCategory:
+    from .console_chat_models import ConsoleRunStatus
+    from .console_setup_probe_failures import categorize_failure
+
+    if timed_out:
+        return SetupProbeCategory.FIRST_TOKEN_TOO_SLOW
+    if scope.failure is not None:
+        return categorize_failure(
+            scope.failure, provider=provider, probe_parameters=scope.probe_parameters
+        )
+    if stopped:
+        return SetupProbeCategory.STOPPED
+    if result is None or not result.accepted:
+        return SetupProbeCategory.OTHER
+    status = result.terminal_status
+    if status is ConsoleRunStatus.STOPPED:
+        return SetupProbeCategory.STOPPED
+    if status is not ConsoleRunStatus.COMPLETED:
+        return SetupProbeCategory.OTHER
+    return SetupProbeCategory.REPLIED if saved else SetupProbeCategory.REPLY_NOT_SAVED
+
+
+async def run_setup_probe(
+    app: Any,
+    provider: str,
+    model: str,
+    prompt: str = DEFAULT_PROBE_PROMPT,
+    *,
+    on_chunk: Callable[[str], None] | None = None,
+    first_token_timeout: float | None = None,
+) -> SetupProbeResult:
+    """Send setup's test message as one real Console turn and report it.
+
+    The turn is saved to the "Setup test · <provider> · <model>"
+    conversation (reused for this provider and model), never becomes the
+    active Console tab, never clears a composer or enters prompt history,
+    and raises no hidden-turn toast or nav "!".
+
+    Args:
+        app: The application.
+        provider: The provider key.
+        model: The model id.
+        prompt: The test prompt.
+        on_chunk: Called with each streamed chunk of visible reply text.
+        first_token_timeout: Seconds to wait for the first chunk; ``None``
+            uses Console's own first-token window, ``0`` waits forever.
+
+    Returns:
+        The outcome.
+    """
+    from tldw_chatbook.Agents.agent_models import ConsoleSubmissionOrigin
+
+    from .console_setup_probe_conversation import (
+        close_probe_session,
+        open_probe_session,
+        remember_probe_conversation,
+    )
+    from .console_setup_probe_observer import subscribe_stream_chunks
+    from .console_setup_probe_profile import probe_configuration, probe_reply_plan
+    from .console_setup_probe_scope import (
+        SetupProbeScope,
+        acknowledge_probe_marks,
+        probe_scope,
+    )
+
+    prompt = prompt.strip()
+    controller = setup_probe_controller(app)
+    if controller is None:
+        return SetupProbeResult(
+            SetupProbeCategory.OTHER, provider, model, visible_copy="Console could not start."
+        )
+    if id(app) in _RUNNING:
+        return SetupProbeResult(
+            SetupProbeCategory.OTHER,
+            provider,
+            model,
+            visible_copy="A setup test is already running.",
+        )
+    _RUNNING[id(app)] = None
+    runtime = getattr(app, "console_runtime", None)
+    session = None
+    opened = False
+    result = None
+    timed_out = False
+    running: _Running | None = None
+    first_at: float | None = None
+    started = time.monotonic()
+    try:
+        session, opened = await open_probe_session(app, controller, provider, model)
+        plan = probe_reply_plan(provider, model)
+        base = controller.resolve_turn_configuration_snapshot(session.id)
+        configuration = probe_configuration(base, plan, model=model)
+        scope = SetupProbeScope(
+            session_id=session.id,
+            probe_parameters=plan.changed_parameters(base.session_settings),
+            conversation_id=session.persisted_conversation_id,
+        )
+        first_chunk = asyncio.Event()
+
+        def observe(_message_id: str, chunk: str) -> None:
+            nonlocal first_at
+            if first_at is None:
+                first_at = time.monotonic()
+                first_chunk.set()
+            if on_chunk is not None:
+                on_chunk(chunk)
+
+        unsubscribe = subscribe_stream_chunks(controller.store, session.id, observe)
+        try:
+            with probe_scope(scope):
+                started = time.monotonic()
+                task = asyncio.ensure_future(
+                    controller.submit_draft(
+                        prompt,
+                        session_id=session.id,
+                        origin=ConsoleSubmissionOrigin.SETUP_PROBE,
+                        preserve_composer=True,
+                        configuration=configuration,
+                    )
+                )
+                running = _RUNNING[id(app)] = _Running(session.id, task)
+                window = _first_token_window(provider, first_token_timeout)
+                waiter = asyncio.ensure_future(first_chunk.wait())
+                try:
+                    done, _pending = await asyncio.wait(
+                        {task, waiter},
+                        timeout=window,
+                        return_when=asyncio.FIRST_COMPLETED,
+                    )
+                finally:
+                    waiter.cancel()
+                if not done:
+                    timed_out = True
+                    controller._signal_stop(session_id=session.id)
+                    task.cancel()
+                try:
+                    result = await task
+                except asyncio.CancelledError:
+                    if not (timed_out or running.stopped):
+                        raise
+                scope.conversation_id = session.persisted_conversation_id
+                acknowledge_probe_marks(
+                    runtime._console_local_marks_service()
+                    if runtime is not None
+                    else None,
+                    scope.conversation_id,
+                )
+        finally:
+            unsubscribe()
+            if runtime is not None:
+                runtime.request_console_attention_refresh()
+        elapsed = time.monotonic() - started
+        if timed_out:
+            _record_no_reply(provider, model)
+        saved, reply = _saved(
+            controller.store, session, getattr(result, "assistant_message_id", None)
+        )
+        category = _outcome(
+            result,
+            scope,
+            provider=provider,
+            timed_out=timed_out,
+            stopped=bool(running and running.stopped),
+            saved=saved,
+        )
+        if scope.conversation_id:
+            try:
+                remember_probe_conversation(app, scope.conversation_id, provider, model)
+            except Exception as exc:  # noqa: BLE001 -- the next test opens a new one
+                logger.warning(
+                    "setup probe mark write failed ({})", type(exc).__name__
+                )
+    finally:
+        _RUNNING.pop(id(app), None)
+        if opened and session is not None:
+            await close_probe_session(app, controller, session.id)
+    return SetupProbeResult(
+        category,
+        provider,
+        model,
+        reply=reply,
+        conversation_id=scope.conversation_id,
+        first_token_seconds=None if first_at is None else first_at - started,
+        elapsed_seconds=elapsed,
+        visible_copy=str(getattr(result, "visible_copy", "") or ""),
+        readiness_skipped=scope.readiness_skipped,
+        dispatched_input_tokens=scope.dispatched_input_tokens,
+        dispatched_reply_cap=scope.dispatched_reply_cap,
+        dispatched_fields=dict(scope.dispatched_fields),
+        failure=scope.failure,
+    )

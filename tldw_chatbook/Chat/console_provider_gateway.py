@@ -1805,6 +1805,9 @@ def _tool_definition_rejection_copy(
     )
 
 
+_SETUP_PROBE_SCOPE = "tldw_chatbook.Chat.console_setup_probe_scope"  # TASK-34100.28: never imported here
+
+
 def _record_send_failure(resolution: object, exc: BaseException) -> None:
     """Record a failed send's HTTP status for readiness (TASK-34100.2 AC#2).
 
@@ -6110,6 +6113,8 @@ class ConsoleProviderGateway:
             )
             if automatic is not None:
                 prepared = _cap_automatic_prepared(prepared, resolution.max_tokens)
+            if probe := _copy_source_sys.modules.get(_SETUP_PROBE_SCOPE):  # TASK-34100.28 AC#5
+                probe.observe_dispatched_request(resolution, prepared)
             if isinstance(messages, PreparedProviderRequest) and tools is not None:
                 if thaw_json(messages.tools) != thaw_json(tuple(tools)):
                     raise ValueError(
@@ -6738,7 +6743,11 @@ class ConsoleProviderGateway:
             provider_failed = True
             # TASK-34100.2 AC#2: a 401 or 404 takes this key or model out of
             # Ready on every surface until something changes (never a 403).
-            _record_send_failure(resolution, exc)
+            # TASK-34100.28 AC#7: a setup probe's 400 naming a probe-only
+            # parameter says nothing about the setup, so it records nothing.
+            probe = _copy_source_sys.modules.get(_SETUP_PROBE_SCOPE)
+            if probe is None or not probe.observe_probe_failure(resolution, exc):
+                _record_send_failure(resolution, exc)
             await _settle_trace_response(
                 trace_call_boundary,
                 response_accumulator.items,
