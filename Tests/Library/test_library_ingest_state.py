@@ -1561,6 +1561,7 @@ def test_server_mode_plus_a_configured_server_offers_the_switch():
     assert "this machine" in state.server_quiet_line.lower()
 
 
+@pytest.mark.bootstrap_profile
 def test_a_page_source_offers_its_scope_settings_in_the_canvas_state():
     """AC#3: the clipper's scope settings survive the move into the canvas.
 

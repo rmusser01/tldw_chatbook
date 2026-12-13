@@ -227,11 +227,6 @@ from typing import Any, TYPE_CHECKING
 
 from loguru import logger
 from tldw_chatbook.Utils.input_validation import escape_markup
-from .library_safety_helpers import (
-    confirm_export_overwrite_if_needed,
-    remember_export_dialog_folder,
-    resolve_export_dialog_location,
-)
 from textual import on
 from textual.css.query import NoMatches, QueryError
 from textual.widgets import Button, Input, Static
@@ -957,6 +952,7 @@ class LibraryExportController:
                 self._screen, "export", then=_after_export_running_recompose
             )
 
+        from .library_safety_helpers import confirm_export_overwrite_if_needed
         confirm_export_overwrite_if_needed(
             getattr(self, "_screen", self), destination, _launch_export
         )
@@ -1387,6 +1383,7 @@ class LibraryExportController:
             ).rstrip()
             or "bundle"
         )
+        from .library_safety_helpers import resolve_export_dialog_location
         self.app.push_screen(
             FileSave(
                 location=resolve_export_dialog_location(
@@ -1448,6 +1445,7 @@ class LibraryExportController:
         self._library_export_form["destination"] = str(normalized_path)
         self._library_export_form["destination_error"] = ""
         self._library_export_form["destination_exists"] = normalized_path.exists()
+        from .library_safety_helpers import remember_export_dialog_folder
         remember_export_dialog_folder(getattr(self, "_screen", self), normalized_path)
         # TASK-21243: canvas-scoped -- only the export canvas's destination
         # row changes.
