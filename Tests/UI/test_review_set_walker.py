@@ -991,6 +991,7 @@ async def test_picker_worker_read_later_builds_a_set_in_saved_order(tmp_path):
         "_order_selected_review_pairs",
         "_review_read_later_pairs",
         "_create_and_open_review_set",
+        "_open_read_later_review_set",
     ):
         setattr(fake, name, MethodType(getattr(LibraryScreen, name), fake))
 
@@ -1015,6 +1016,7 @@ async def test_picker_worker_read_later_empty_notifies_without_a_set(tmp_path):
         "_order_selected_review_pairs",
         "_review_read_later_pairs",
         "_create_and_open_review_set",
+        "_open_read_later_review_set",
     ):
         setattr(fake, name, MethodType(getattr(LibraryScreen, name), fake))
 
@@ -1086,6 +1088,7 @@ async def test_read_later_pairs_run_against_the_real_media_db(tmp_path):
         "_order_selected_review_pairs",
         "_review_read_later_pairs",
         "_create_and_open_review_set",
+        "_open_read_later_review_set",
     ):
         setattr(fake, name, MethodType(getattr(LibraryScreen, name), fake))
 

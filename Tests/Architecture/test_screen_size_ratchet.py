@@ -1863,6 +1863,11 @@ _BUDGETS: dict[str, tuple[str, int, int]] = {
     #: contort code): the Sets picker is handed the read-later count
     #: (``_review_set_picker_worker`` and ``_push_review_set_picker``):
     #: 33648 -> 33665 lines, methods unchanged at 1318 (measured).
+    #: 2026-12-13, TASK-32910 (TASK-34000.36; owner decision: expand limits,
+    #: don't contort code): Home's read-it-later link lands on the Read later
+    #: set (``_open_read_later_review_set``, which the Sets picker now shares,
+    #: and ``_start_pending_library_read_later_review``):
+    #: 33665 -> 33695 lines, 1318 -> 1320 methods (measured).
     "tldw_chatbook/UI/Screens/library_screen.py": ("LibraryScreen", 33812, 1319),
 }
 

@@ -83,9 +83,9 @@ WATCHLISTS_SECTION_NOTIFICATIONS = "notifications"
 WATCHLISTS_SECTION_RUNS = "runs"
 
 # Media navigation-context contract keys and values.
-# Applied pre-mount by handle_screen_navigation; MediaScreen stashes the
-# subview and applies it to the freshly composed MediaWindow on mount
-# (mirroring its saved-view restore pattern).
+# Home's read-it-later suggestion writes this to the `media` route, which
+# resolves to LibraryScreen; the alias adds `mode: media`, and Library opens
+# the Read later review set in the Reader (TASK-32910).
 MEDIA_NAV_CONTEXT_BROWSE_SUBVIEW = "browse_subview"
 MEDIA_BROWSE_SUBVIEW_READ_IT_LATER = "read-it-later"
 
