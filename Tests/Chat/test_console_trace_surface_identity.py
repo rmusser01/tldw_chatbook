@@ -242,13 +242,24 @@ async def test_agent_thinking_history_retains_revision_after_closed_tool_suffix(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("action", ["send_without_capture", "cancel"])
+@pytest.mark.parametrize("action", ["capture", "send_without_capture", "cancel"])
 async def test_legacy_artifact_history_remains_frozen_and_has_explicit_recovery(
     tmp_path, monkeypatch, action
 ):
-    """Old wrong-owner ledgers are not migrated or implicitly trusted."""
+    """Old wrong-owner ledgers are not migrated or implicitly trusted.
+
+    The next message hangs off the stopped tool run's failed, empty reply,
+    over the last row of its history. Since owner decision 17 (ADR-337
+    amendment of 2026-12-06) a rewritten tail skips that reply, so the
+    message is captured: its call replaces the legacy row with the saved
+    revision and the legacy calls stay as they were (TASK-46527). The
+    recovery actions are the negative control: when the reply cannot be
+    skipped, as before decision 17, the same ledger refuses the message and
+    keeps its explicit recovery.
+    """
     from Tests.Chat.test_console_project_instruction_traces import _project_console
     from tldw_chatbook.Chat import console_agent_bridge as bridge_module
+    from tldw_chatbook.Chat import console_trace_action_calls
     from tldw_chatbook.Chat.console_agent_bridge import ConsoleAgentTraceRequestFactory
     from tldw_chatbook.Chat.console_chat_models import ConsoleMessageRole
     from tldw_chatbook.Chat.console_trace_native_reader import ConsoleTraceNativeReader
@@ -320,42 +331,70 @@ async def test_legacy_artifact_history_remains_frozen_and_has_explicit_recovery(
         first_id = app.store.get_message(first.user_message_id).persisted_message_id
         prior = reader.read_calls(first_id)
         assert len(prior) == 2
+        if action != "capture":
+            monkeypatch.setattr(
+                console_trace_action_calls,
+                "unanswered_reply",
+                lambda *args, **kwargs: None,
+            )
         refused = await app.controller.submit_draft(
             "Continue", session_id=app.session.id
         )
-        assert refused.accepted and len(app.http_payloads) == 2
-        preparation = app.controller.trace_call_recovery_preparation()
-        assert preparation is not None, (refused, app.reservation_errors)
         user_id = app.store.get_message(refused.user_message_id).persisted_message_id
-        # Retrying an unchanged legacy ledger refuses again, but keeps the
-        # same accepted turn and a fresh exact-live recovery opportunity.
-        retried = await app.controller.retry_library_preparation(
-            preparation.preparation_id
-        )
-        assert retried.accepted and len(app.http_payloads) == 2
-        preparation = app.controller.trace_call_recovery_preparation()
-        assert preparation is not None, (retried, app.reservation_errors)
-        assert (
-            app.store.get_message(retried.user_message_id).persisted_message_id
-            == user_id
-        )
-        with app.db.transaction() as cursor:
-            assert (
-                cursor.execute(
-                    "SELECT COUNT(*) FROM console_trace_calls WHERE turn_id = ?",
-                    (user_id,),
-                ).fetchone()[0]
-                == 0
-            )
-        if action == "send_without_capture":
-            recovered = await app.controller.send_without_capture(
+        if action == "capture":
+            assert refused.accepted and refused.provider_started, refused
+            assert len(app.http_payloads) == 3
+            (call,) = reader.read_calls(user_id)
+            assert call.verified
+            with app.db.transaction() as cursor:
+                nodes = cursor.execute(
+                    "SELECT sequence, component_kind, reference_kind "
+                    "FROM console_trace_surface_nodes"
+                ).fetchall()
+                (replaced,) = cursor.execute(
+                    "SELECT start_sequence, end_sequence "
+                    "FROM console_trace_surface_replacements"
+                ).fetchall()
+            # The legacy artifact and the stopped run's rows are replaced by
+            # saved revisions; the new call never reuses the legacy row.
+            legacy = [row[0] for row in nodes if row[1] == "active_request"]
+            assert legacy == [replaced[0]], (nodes, tuple(replaced))
+            assert {tuple(row[1:]) for row in nodes if row[0] > replaced[1]} == {
+                ("message", "revision")
+            }
+        else:
+            assert refused.accepted and len(app.http_payloads) == 2
+            preparation = app.controller.trace_call_recovery_preparation()
+            assert preparation is not None, (refused, app.reservation_errors)
+            # Retrying an unchanged legacy ledger refuses again, but keeps the
+            # same accepted turn and a fresh exact-live recovery opportunity.
+            retried = await app.controller.retry_library_preparation(
                 preparation.preparation_id
             )
-            assert recovered.accepted and recovered.provider_started
-            assert len(app.http_payloads) == 3
-        else:
-            app.controller.cancel_library_preparation(preparation.preparation_id)
-            assert len(app.http_payloads) == 2
+            assert retried.accepted and len(app.http_payloads) == 2
+            preparation = app.controller.trace_call_recovery_preparation()
+            assert preparation is not None, (retried, app.reservation_errors)
+            assert (
+                app.store.get_message(retried.user_message_id).persisted_message_id
+                == user_id
+            )
+            with app.db.transaction() as cursor:
+                assert (
+                    cursor.execute(
+                        "SELECT COUNT(*) FROM console_trace_calls WHERE turn_id = ?",
+                        (user_id,),
+                    ).fetchone()[0]
+                    == 0
+                )
+            if action == "send_without_capture":
+                recovered = await app.controller.send_without_capture(
+                    preparation.preparation_id
+                )
+                assert recovered.accepted and recovered.provider_started
+                assert len(app.http_payloads) == 3
+            else:
+                app.controller.cancel_library_preparation(preparation.preparation_id)
+                assert len(app.http_payloads) == 2
         assert app.controller.trace_call_recovery_preparation() is None
         with app.db.transaction() as cursor:
             rows = cursor.execute(
