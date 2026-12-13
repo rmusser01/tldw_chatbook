@@ -1620,8 +1620,12 @@ def test_a_rung_run_joins_no_existing_fleet_and_leaves_its_children_alone(
     ticker's fleet tokens and the "children still running" checks all went
     blank for the whole reply. Past the rung (a tool-less full send, which
     joins the fleet) the child showed. Here one child keeps running and a
-    second finishes mid-reply with its token count, which the cost total
-    then includes, as it does for a run that joined the fleet."""
+    second finishes mid-reply with its token count, which the fleet total
+    then includes. That matches what a fleet-on turn shows today; it is not
+    a claim that this is the right figure for the cost chip, which may also
+    count a real survivor's spend as unattributed (TASK-34100.5.3.1.4). These
+    children have no owning service and stream nothing, so they cannot show
+    that."""
     from tldw_chatbook.Agents.agent_models import RUN_DONE
     from tldw_chatbook.Agents.agent_service import AgentService
     from tldw_chatbook.UI.Console_Modules.agent import ConsoleAgentController
