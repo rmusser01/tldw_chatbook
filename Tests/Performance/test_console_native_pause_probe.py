@@ -37,6 +37,9 @@ MAX_SEND_UI_STALL_SECONDS = 1
 MAX_MAIN_SEND_ADMISSIONS = 200
 MAX_WINDOWS_SEND_NATIVE_OPENS = 40_000
 MAX_POSIX_SEND_HELPERS = 16
+#: Both launch routes of a private SQLite helper: one-shot per connect, and
+#: the process-shared one ordinary POSIX connects use (TASK-43480, ADR-125).
+HELPER_START_SEAMS = ("HelperLease.start", "SharedPrepareHelper._start")
 
 
 class Observation:
@@ -250,7 +253,7 @@ class Observation:
                 helpers = sum(
                     row[0]
                     for (p, _, seam, _), row in self.rows.items()
-                    if p == phase and seam == "HelperLease.start"
+                    if p == phase and seam in HELPER_START_SEAMS
                 )
                 assert helpers <= MAX_POSIX_SEND_HELPERS, (
                     phase,
@@ -357,9 +360,14 @@ async def test_native_console_pause_probe(monkeypatch, tmp_path, request):
         ConsoleMessageRole,
         ConsoleRunStatus,
     )
+    from tldw_chatbook.DB import private_sqlite_process
     from textual.pilot import Pilot
 
     _scratch_env(monkeypatch, tmp_path)
+    # Ordinary POSIX connects share one helper in the app (TASK-43480,
+    # ADR-125); pytest keeps the one-shot route unless a test pins it on.
+    # Pin the app's route so the helper budget measures what a Send starts.
+    monkeypatch.setattr(private_sqlite_process, "_SHARE_PREPARE_HELPER", True)
     original_wait = Pilot._wait_for_screen
 
     async def wait(self, timeout=180):
@@ -638,7 +646,10 @@ async def test_native_console_pause_probe(monkeypatch, tmp_path, request):
             try:
                 observed.stop_seams()
             finally:
-                observed.write(result)
+                try:
+                    observed.write(result)
+                finally:
+                    private_sqlite_process.SHARED_PREPARE_HELPER.retire()
 
 
 @pytest.mark.asyncio
@@ -727,14 +738,14 @@ async def test_cache_observer_preserves_checked_display_for_real_import_orders(
 
             with actual._actual_calls() as warm_calls:
                 for _ in range(6):
-                    assert actual.ChatScreen._run_console_config_sync(screen, render)
+                    assert actual.run_console_presentation_sync(screen, render)
 
             def nested_read():
                 before_nested.append(actual.raw.current_operation())
                 serialized.append(config.read_cli_config_serialized())
 
             with actual._actual_calls() as nested_calls:
-                assert actual.ChatScreen._run_console_config_sync(screen, nested_read)
+                assert actual.run_console_presentation_sync(screen, nested_read)
             record_property("import_order", order)
             record_property("main_config_entries", warm_calls["main_scopes"])
             record_property("main_native_opens", warm_calls["main_opens"])
@@ -773,10 +784,15 @@ async def test_cache_observer_preserves_checked_display_for_real_import_orders(
 
 @pytest.mark.asyncio
 @private_profile_test
-async def test_passive_probe_preserves_actual_stock_sensitive_bundle(
+async def test_passive_probe_preserves_actual_sensitive_path_inputs(
     monkeypatch, tmp_path, request, record_property
 ):
-    """The full observer must not select the preceding custom sensitive route."""
+    """The full observer must not move sensitive-path inputs off their memo route.
+
+    ``sensitive_paths._raw_inputs`` serves a memo while config, environment and
+    directories hold still, and rebuilds and republishes it otherwise. The
+    observer must leave both routes, and their result, as they are unobserved.
+    """
     from tldw_chatbook import config
     from tldw_chatbook.Backup_Recovery import config_participants as life
     from tldw_chatbook.Backup_Recovery import storage_admission as storage
@@ -784,17 +800,17 @@ async def test_passive_probe_preserves_actual_stock_sensitive_bundle(
 
     assert "tldw_chatbook.app" not in sys.modules
     originals = life.operation, storage._acquire_storage, config.load_settings
-    assert (
-        sensitive._stock_sensitive_config_bundle(sensitive._raw_inputs_key()[2])
-        is not None
-    )
+    config.load_settings()  # the memo key holds the loaded config's identity
+    control = sensitive._raw_inputs()
+    assert sensitive._raw_inputs() is control, "unobserved inputs never memoized"
     observed = Observation()
     try:
         observed.install(monkeypatch)
-        assert (
-            sensitive._stock_sensitive_config_bundle(sensitive._raw_inputs_key()[2])
-            is not None
-        )
+        assert sensitive._raw_inputs() is control, "observed call left the memo"
+        monkeypatch.setattr(sensitive, "_RAW_INPUTS_MEMO", None)
+        rebuilt = sensitive._raw_inputs()
+        assert rebuilt == control, "observed rebuild changed the inputs"
+        assert sensitive._raw_inputs() is rebuilt, "observed rebuild not memoized"
         assert life.operation is originals[0]
         assert storage._acquire_storage is originals[1]
         assert config.load_settings is originals[2]
@@ -814,10 +830,7 @@ async def test_passive_probe_preserves_actual_stock_sensitive_bundle(
     )
     assert receipt["original_bindings_and_bodies_unchanged"]
     assert receipt["overflow"] == 0
-    assert (
-        sensitive._stock_sensitive_config_bundle(sensitive._raw_inputs_key()[2])
-        is not None
-    )
+    assert sensitive._raw_inputs() is rebuilt
     assert "tldw_chatbook.app" not in sys.modules
     record_property("passive_observer", json.dumps(receipt, sort_keys=True))
 
