@@ -20,7 +20,14 @@ from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.screen import ModalScreen
 from textual.widgets import Button, Static
 
-from tldw_chatbook.Library.library_shell_state import LIBRARY_CHOICE_ACTIVE_MARKER
+from tldw_chatbook.Library.library_shell_state import (
+    LIBRARY_CHOICE_ACTIVE_MARKER,
+    library_disabled_action_label,
+)
+from tldw_chatbook.Library.review_set_state import (
+    READ_LATER_EMPTY_REASON,
+    read_later_entry_label,
+)
 from tldw_chatbook.Widgets.modal_dismissal import SafeModalDismissMixin
 
 PICKER_OPEN = "open"
@@ -59,16 +66,26 @@ class LibraryReviewSetPickerDialog(
     #library-review-set-picker-actions { height: auto; align-horizontal: right; }
     """
 
-    def __init__(self, rows: Sequence[tuple[str, str, str, bool]]) -> None:
+    def __init__(
+        self,
+        rows: Sequence[tuple[str, str, str, bool]],
+        *,
+        read_later_count: int | None = None,
+    ) -> None:
         """Hold the pre-computed picker rows for compose.
 
         Args:
             rows: ``(set_id, name, progress_label, active)`` per saved set, in
                 display order. Names derive from user input and are rendered
                 as literal text (never markup).
+            read_later_count: How many items are saved for later, shown on
+                the "Review read-later (N)" action (TASK-34000.36 L-34).
+                ``0`` disables the action and puts its reason above it;
+                ``None`` (no counter answered) keeps the plain label.
         """
         super().__init__()
         self._rows = tuple(rows)
+        self._read_later_count = read_later_count
 
     def compose(self) -> ComposeResult:
         """Render the title, the scrollable set rows, and the Close action.
@@ -116,11 +133,24 @@ class LibraryReviewSetPickerDialog(
                         )
                         dismiss_button.review_set_id = set_id
                         yield dismiss_button
+            read_later_empty = self._read_later_count == 0
+            if read_later_empty:
+                yield Static(
+                    READ_LATER_EMPTY_REASON,
+                    id="library-review-set-picker-read-later-reason",
+                    markup=False,
+                )
             with Horizontal(id="library-review-set-picker-actions"):
                 yield Button(
-                    "Review read-later",
+                    Text(
+                        library_disabled_action_label(
+                            read_later_entry_label(self._read_later_count),
+                            read_later_empty,
+                        )
+                    ),
                     id="library-review-set-picker-read-later",
                     compact=True,
+                    disabled=read_later_empty,
                     tooltip="Build a review set from your read-later queue.",
                 )
                 yield Button("Close", id="library-review-set-picker-close")

@@ -9,6 +9,8 @@ happens in the screen's worker, never here.
 
 from __future__ import annotations
 
+import time
+
 import pytest
 from textual.app import App, ComposeResult
 from textual.widgets import Button, Static
@@ -22,23 +24,46 @@ ROWS = [
     ("s2", "pdf items", "All 3 reviewed", False),
 ]
 
+_UNSET = object()
+"""``ModalHarness``'s "no count given" default (TASK-34000.36 L-34): the
+dialog is then built exactly as before the keyword existed, while an explicit
+``None`` still goes through the keyword."""
+
 
 class ModalHarness(App[None]):
     """Minimal host capturing the picker's typed dismissal result."""
 
-    def __init__(self, rows: list[tuple[str, str, str, bool]]) -> None:
+    def __init__(
+        self,
+        rows: list[tuple[str, str, str, bool]],
+        *,
+        read_later_count: object = _UNSET,
+    ) -> None:
         super().__init__()
         self.rows = rows
+        self.read_later_count = read_later_count
         self.results: list[tuple[str, str] | None] = []
 
     def compose(self) -> ComposeResult:
         yield Static("Library")
 
     def show(self) -> None:
-        self.push_screen(
-            LibraryReviewSetPickerDialog(self.rows),
-            callback=self.results.append,
-        )
+        if self.read_later_count is _UNSET:
+            dialog = LibraryReviewSetPickerDialog(self.rows)
+        else:
+            dialog = LibraryReviewSetPickerDialog(
+                self.rows, read_later_count=self.read_later_count
+            )
+        self.push_screen(dialog, callback=self.results.append)
+
+
+async def _until(pilot, predicate, message: str, seconds: float = 5.0) -> None:
+    """Poll ``predicate`` until true; no focus or result check rests on one pause."""
+    deadline = time.monotonic() + seconds
+    while not predicate():
+        if time.monotonic() > deadline:
+            raise AssertionError(message)
+        await pilot.pause(0.02)
 
 
 @pytest.mark.asyncio
@@ -166,3 +191,55 @@ async def test_markup_in_set_names_renders_literally() -> None:
         button = app.screen.query_one(".library-review-set-open", Button)
 
         assert "[red]evil[/red]" in str(button.label)
+
+
+# --- TASK-34000.36 (L-34): the entry point names the read-later count -----
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("count", "label"),
+    [(None, "Review read-later"), (3, "Review read-later (3)")],
+)
+async def test_read_later_action_names_the_queue_count(count, label) -> None:
+    """AC#6b. RED on 5f89b829c1: TypeError, no ``read_later_count``."""
+    app = ModalHarness([], read_later_count=count)
+    async with app.run_test(size=(80, 24)) as pilot:
+        app.show()
+        await pilot.pause()
+        button = app.screen.query_one("#library-review-set-picker-read-later", Button)
+        assert str(button.label) == label
+        assert not button.disabled
+        assert not app.screen.query("#library-review-set-picker-read-later-reason")
+
+
+@pytest.mark.asyncio
+async def test_read_later_action_is_disabled_with_a_reason_when_nothing_is_saved() -> None:
+    """Review Focus 1: an empty queue is a disabled "○" action with its reason
+    on screen, never a press that opens nothing."""
+    from tldw_chatbook.Library.review_set_state import READ_LATER_EMPTY_REASON
+
+    app = ModalHarness([], read_later_count=0)
+    async with app.run_test(size=(80, 24)) as pilot:
+        app.show()
+        await pilot.pause()
+        button = app.screen.query_one("#library-review-set-picker-read-later", Button)
+        assert str(button.label) == "○ Review read-later (0)"
+        assert button.disabled
+        reason = app.screen.query_one("#library-review-set-picker-read-later-reason", Static)
+        assert str(reason.renderable) == READ_LATER_EMPTY_REASON
+        assert reason.region.height > 0 and reason.region.bottom <= 24
+
+
+@pytest.mark.asyncio
+async def test_read_later_action_by_key_dismisses_with_read_later_decision() -> None:
+    """The user's Enter on the counted action resolves the same decision."""
+    app = ModalHarness([], read_later_count=2)
+    async with app.run_test(size=(80, 24)) as pilot:
+        app.show()
+        await pilot.pause()
+        button = app.screen.query_one("#library-review-set-picker-read-later", Button)
+        button.focus()
+        await _until(pilot, lambda: app.screen.focused is button, "the action never took focus")
+        await pilot.press("enter")
+        await _until(pilot, lambda: app.results == [("read_later", "")], f"no decision: {app.results!r}")
