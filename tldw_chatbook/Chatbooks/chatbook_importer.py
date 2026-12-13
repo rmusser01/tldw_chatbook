@@ -2633,15 +2633,59 @@ class ChatbookImporter:
         return conv_dir / fallback_filename
 
     @staticmethod
-    def _safe_manifest_relative_path(base_dir: Path, relative_path: str) -> Path:
+    def _safe_manifest_relative_path(
+        base_dir: Path, relative_path: str, *, strict_names: bool = True
+    ) -> Path:
+        """Resolve a manifest ``file_path`` inside the extracted bundle.
+
+        Args:
+            base_dir: The bundle's extraction directory.
+            relative_path: The manifest's ``file_path`` (untrusted bundle text).
+            strict_names: Run every component through ``validate_filename``.
+                Conversation and kept-briefing files are named from ids, so
+                that costs nothing there. A note file is named from its title
+                and that check refuses any ``..`` substring
+                (``Ideas... for later.md``), so notes pass ``False`` and keep
+                the ``..``-component and containment checks (TASK-46240).
+
+        Returns:
+            The resolved path, inside ``base_dir``.
+
+        Raises:
+            ValueError: The path has an anchor (a root, a drive, a UNC or
+                device prefix), has a ``..`` component (or, with
+                ``strict_names``, an unsafe name), or resolves outside
+                ``base_dir``. The containment message names neither the base
+                nor the resolved path; in strict mode, ``validate_filename``'s
+                reserved-name message quotes the offending component.
+        """
         path = Path(relative_path)
-        if path.is_absolute():
+        # Refuse any anchor before the filesystem is touched: ``resolve()``
+        # opens the target. ``is_absolute()`` alone let these reach it: a
+        # server-only ``\\host`` or ``\\?\UNC\host`` (an open sent to a
+        # host the bundle named), a ``\\?\C:`` or ``\\.\X`` device prefix,
+        # a rooted ``\x`` and a drive-relative ``D:x``. No real export writes
+        # an anchored path.
+        if path.is_absolute() or path.drive or path.root:
             raise ValueError("Chatbook manifest file paths must be relative")
         for part in path.parts:
-            validate_filename(part)
+            if strict_names:
+                validate_filename(part)
+            elif part == "..":
+                raise ValueError(
+                    "Chatbook manifest file paths cannot contain parent "
+                    "directory references"
+                )
         resolved_base = base_dir.resolve()
         resolved_path = (resolved_base / path).resolve()
-        resolved_path.relative_to(resolved_base)
+        try:
+            resolved_path.relative_to(resolved_base)
+        except ValueError:
+            # Fixed text: the default message names the profile path and the
+            # bundle-chosen target, and it lands in the import's errors.
+            raise ValueError(
+                "Chatbook manifest file path resolves outside the chatbook"
+            ) from None
         return resolved_path
 
     @staticmethod
@@ -2727,16 +2771,26 @@ class ChatbookImporter:
                     status.record_failure(ContentType.NOTE)
                     continue
 
-                # Load note file
-                note_file = extract_dir / note_item.file_path
+                # Load note file. The manifest path is bundle text: contain it
+                # in the extracted bundle as the conversation path does; an
+                # escaping path raises into this item's except (TASK-46240).
+                # The read below checks ``is_file()``, not ``exists()``: a
+                # Windows device name (``NUL``, ``CON``, ``COM1``) resolves
+                # inside the bundle and exists, but it is no file.
+                note_file = self._safe_manifest_relative_path(
+                    extract_dir, note_item.file_path, strict_names=False
+                )
                 logger.debug(
                     f"ChatbookImporter._import_notes: Loading note file from {note_file}"
                 )
-                if not note_file.exists():
+                if not note_file.is_file():
                     logger.warning(
                         f"ChatbookImporter._import_notes: Note file not found: {note_file}"
                     )
-                    status.add_warning(f"Note file not found: {note_file}")
+                    # The bundle's own path, as the conversation import
+                    # names only the file: the resolved one holds the
+                    # profile directory.
+                    status.add_warning(f"Note file not found: {note_item.file_path}")
                     status.record_failure(ContentType.NOTE)
                     continue
 
@@ -2818,7 +2872,9 @@ class ChatbookImporter:
 
             except Exception as e:
                 status.record_failure(ContentType.NOTE)
-                status.add_error(f"Error importing note {note_id}: {str(e)}")
+                status.add_error(
+                    f"Error importing note {note_id}: {_bounded_error_text(e)}"
+                )
                 logger.opt(exception=True).error(
                     "ChatbookImporter._import_notes: Error importing note {}",
                     note_id,
