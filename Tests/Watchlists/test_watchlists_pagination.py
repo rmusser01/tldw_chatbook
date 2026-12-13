@@ -9,6 +9,7 @@ from contextlib import asynccontextmanager
 from unittest.mock import AsyncMock, Mock
 
 import pytest
+from textual.widgets import Input
 
 from Tests.UI.app_factory import _build_test_app
 from Tests.UI.test_destination_shells import DestinationHarness, _static_text
@@ -627,6 +628,694 @@ async def test_refresh_preserves_search_authority_until_transactional_outcome(
         assert pane.search_results_authoritative is True
         expected_id = 9 if outcome == "success" else 4
         assert [row["item_id"] for row in pane._filtered_items()] == [expected_id]
+
+
+@pytest.mark.asyncio
+async def test_typed_search_never_presents_the_unfiltered_page_as_its_results():
+    """TASK-45982: typing a term drops the old page's search authority.
+
+    The committed page answers the empty query. Typing re-seeds the pane
+    from screen state twice before the debounced reload commits
+    (`_supersede_items_query_intent`, then the reload's own start), and both
+    pushes used to restore the old page's authority: the pane skipped its
+    client-side filter and showed every old row as the term's result. The
+    reload is held so the pane is read before it commits.
+    """
+    controller = AsyncMock()
+    controller.list_reader_items_page.return_value = _page(
+        [4, 3, 2], high_water=4, snapshot_count=3
+    )
+
+    async with _open_screen(controller) as (screen, pilot):
+        assert await screen._replace_items_snapshot(reason="initial") is True
+        pane = screen.query_one("#watchlists-items-pane", ArticleListPane)
+        assert pane.search_results_authoritative is True
+        entered = asyncio.Event()
+        release = asyncio.Event()
+
+        async def held_search(**_kwargs):
+            entered.set()
+            await release.wait()
+            return _page([3], high_water=4, snapshot_count=1)
+
+        controller.list_reader_items_page.side_effect = held_search
+        try:
+            pane.query_one("#items-search-input", Input).value = "Item 3"
+            await _wait_until(pilot, entered.is_set)
+
+            assert screen._items_search_query == "Item 3"
+            assert [row["item_id"] for row in screen._loaded_items] == [4, 3, 2], (
+                "precondition: the search reload has not committed"
+            )
+            assert pane.search_results_authoritative is False, (
+                "the unfiltered page must not be presented as the search result"
+            )
+            assert [row["item_id"] for row in pane.displayed_items()] == [3]
+        finally:
+            release.set()
+        await _wait_until(pilot, lambda: not screen._items_page_loading)
+
+        assert screen._items_search_results_authoritative is True
+        assert pane.search_results_authoritative is True
+        assert [row["item_id"] for row in pane.displayed_items()] == [3]
+
+
+@pytest.mark.asyncio
+async def test_superseded_presentation_rollback_keeps_a_typed_search_filtering():
+    """TASK-45982: a rollback restores the old rows, not their old authority.
+
+    A refresh is mounting its rows when a term is typed. The term supersedes
+    the refresh, so `_publish_items_rows` rolls back to the committed page,
+    and it used to restore the authority it read before the term existed:
+    the old page came back as the term's result until the debounced reload
+    landed. The debounce is stretched so nothing but the typed term
+    supersedes the refresh.
+    """
+    controller = AsyncMock()
+    controller.list_reader_items_page.return_value = _page(
+        [4, 3, 2], high_water=4, snapshot_count=3
+    )
+
+    async with _open_screen(controller) as (screen, pilot):
+        assert await screen._replace_items_snapshot(reason="initial") is True
+        pane = screen.query_one("#watchlists-items-pane", ArticleListPane)
+        assert pane.search_results_authoritative is True
+        screen._ITEMS_SEARCH_DEBOUNCE_SECONDS = 3600.0
+        real_apply = pane.apply_page_items
+        presenting = asyncio.Event()
+        release = asyncio.Event()
+        applied: list[list[object]] = []
+
+        async def held_apply(items, *, focus_first=False):
+            if not presenting.is_set():
+                presenting.set()
+                await release.wait()
+            await real_apply(items, focus_first=focus_first)
+            applied.append([row["item_id"] for row in items])
+
+        pane.apply_page_items = held_apply
+        controller.list_reader_items_page.return_value = _page(
+            [5, 4, 3, 2], high_water=5, snapshot_count=4
+        )
+        try:
+            screen.post_message(RefreshItemsRequested())
+            await _wait_until(pilot, presenting.is_set)
+            pane.query_one("#items-search-input", Input).value = "Item 3"
+            await _wait_until(pilot, lambda: screen._items_search_query == "Item 3")
+        finally:
+            release.set()
+        await _wait_until(pilot, lambda: len(applied) == 2)
+
+        assert applied == [[5, 4, 3, 2], [4, 3, 2]], (
+            "the refresh mounted, then rolled back"
+        )
+        assert [row["item_id"] for row in screen._loaded_items] == [4, 3, 2]
+        assert pane.search_results_authoritative is False, (
+            "the rollback must not restore the old page's authority over the new term"
+        )
+        assert [row["item_id"] for row in pane.displayed_items()] == [3]
+
+        del screen._ITEMS_SEARCH_DEBOUNCE_SECONDS
+        controller.list_reader_items_page.return_value = _page(
+            [3], high_water=5, snapshot_count=1
+        )
+        screen._request_items_search_reload()
+        await _wait_until(pilot, lambda: not screen._items_page_loading)
+        assert pane.search_results_authoritative is True
+        assert [row["item_id"] for row in pane.displayed_items()] == [3]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("held_at", ["fetch", "rollback"])
+async def test_status_then_search_ends_on_the_final_query_whichever_reload_runs(
+    held_at,
+):
+    """TASK-45984: a same-key reload never waits on the run it cancelled.
+
+    A status change, then a search edit, both handled before the status
+    reload's first step: that reload reads the final query, and the debounced
+    search reload asks for the same key. Starting the search reload as an
+    exclusive `wc_items` worker cancels the status reload. Parked in its
+    fetch, the cancelled run clears its in-flight entry at once (the usual
+    order). Parked in `_publish_items_rows`' rollback, it is still in flight
+    when the search reload starts; the dedupe used to await its completion,
+    which resolves False, so nothing committed the final query's page. The
+    debounce is stretched, then re-armed, so the search reload starts while
+    the status reload is parked.
+    """
+    controller = AsyncMock()
+    controller.list_reader_items_page.return_value = _page(
+        [4, 3, 2], high_water=4, snapshot_count=3
+    )
+
+    async with _open_screen(controller) as (screen, pilot):
+        assert await screen._replace_items_snapshot(reason="initial") is True
+        pane = screen.query_one("#watchlists-items-pane", ArticleListPane)
+        screen._ITEMS_SEARCH_DEBOUNCE_SECONDS = 3600.0
+        real_apply = pane.apply_page_items
+        parked = asyncio.Event()
+        rolling_back = asyncio.Event()
+        # Only cancellation ends the first park; this releases the rollback
+        # park, and every park at teardown.
+        release = asyncio.Event()
+        fetches = 0
+        applies = 0
+
+        async def list_page(**_kwargs):
+            nonlocal fetches
+            fetches += 1
+            if held_at == "fetch" and fetches == 1:
+                parked.set()
+                await release.wait()
+            return _page([3], high_water=4, snapshot_count=1)
+
+        async def apply(items, *, focus_first=False):
+            nonlocal applies
+            applies += 1
+            if held_at == "rollback" and applies == 1:
+                parked.set()
+                await release.wait()
+            elif held_at == "rollback" and applies == 2:
+                rolling_back.set()
+                await release.wait()
+            await real_apply(items, focus_first=focus_first)
+
+        def running_reloads() -> list:
+            return [
+                worker
+                for worker in list(screen.workers)
+                if worker.node is screen
+                and worker.group == "wc_items"
+                and not worker.is_finished
+            ]
+
+        controller.list_reader_items_page.side_effect = list_page
+        pane.apply_page_items = apply
+        try:
+            # No await between the two handlers, so the status reload's
+            # first step reads the final query.
+            pane.set_reactive(ArticleListPane.status_filter, "unread")
+            pane.set_reactive(ArticleListPane.search_query, "Item 3")
+            screen.handle_items_filter_changed(ItemsFilterChanged("unread", ""))
+            screen.handle_items_filter_changed(ItemsFilterChanged("unread", "Item 3"))
+            final_key = screen._reader_item_query().context_key
+            await _wait_until(pilot, parked.is_set)
+            status_reload = screen._items_inflight_replacement
+            assert status_reload is not None and status_reload[0] == final_key
+
+            # The search reload's debounce elapses now, through its own timer.
+            # The wrapper marks the search reload's first step; the test only
+            # resumes once that step has decided between joining and fetching.
+            real_replace = screen._replace_items_snapshot
+            search_started = asyncio.Event()
+
+            async def replace(**kwargs):
+                search_started.set()
+                return await real_replace(**kwargs)
+
+            screen._replace_items_snapshot = replace
+            screen._ITEMS_SEARCH_DEBOUNCE_SECONDS = 0.01
+            screen._request_items_search_reload()
+            if held_at == "rollback":
+                await _wait_until(pilot, rolling_back.is_set)
+                await _wait_until(pilot, search_started.is_set)
+                assert not status_reload[1].done(), (
+                    "forced order: the cancelled status reload is still in "
+                    "flight after the same-key search reload's first step"
+                )
+                inflight = screen._items_inflight_replacement
+                assert fetches == 2 and inflight is not None, (
+                    "the search reload must fetch for itself, not join the "
+                    "status reload its own start cancelled"
+                )
+                assert inflight[2] is not status_reload[2]
+        finally:
+            release.set()
+        await _wait_until(
+            pilot, lambda: not running_reloads() and not screen._items_page_loading
+        )
+
+        assert screen._items_snapshot.query.context_key == final_key, (
+            "the Read pane must end on the page for the final query"
+        )
+        assert [row["item_id"] for row in screen._loaded_items] == [3]
+        assert [row["item_id"] for row in pane.items] == [3]
+        assert screen._items_search_results_authoritative is True
+
+
+@pytest.mark.asyncio
+async def test_a_search_reload_joined_to_a_refresh_cancelled_later_still_commits():
+    """TASK-45984 review: a join that ends in a cancellation fetches after all.
+
+    Mark-all-read's refresh runs in its own worker group, so the debounced
+    search reload for the same key joins it rather than cancelling it. Then
+    `a`/`u` start an exclusive worker in that group, which cancels the
+    refresh after the join. The join used to resolve False, and nothing
+    committed the typed query's page.
+    """
+    controller = AsyncMock()
+    controller.list_reader_items_page.return_value = _page(
+        [4, 3, 2], high_water=4, snapshot_count=3
+    )
+
+    async with _open_screen(controller) as (screen, pilot):
+        assert await screen._replace_items_snapshot(reason="initial") is True
+        pane = screen.query_one("#watchlists-items-pane", ArticleListPane)
+        screen._ITEMS_SEARCH_DEBOUNCE_SECONDS = 3600.0
+        pane.set_reactive(ArticleListPane.search_query, "Item 3")
+        screen.handle_items_filter_changed(ItemsFilterChanged("all", "Item 3"))
+        final_key = screen._reader_item_query().context_key
+        parked = asyncio.Event()
+        release = asyncio.Event()
+        fetches = 0
+
+        async def list_page(**_kwargs):
+            nonlocal fetches
+            fetches += 1
+            if fetches == 1:
+                parked.set()
+                await release.wait()
+            return _page([3], high_water=4, snapshot_count=1)
+
+        real_replace = screen._replace_items_snapshot
+        search_started = asyncio.Event()
+
+        async def replace(**kwargs):
+            search_started.set()
+            return await real_replace(**kwargs)
+
+        def busy() -> bool:
+            return any(
+                worker.node is screen
+                and worker.group in {"wc_items", "wl-mark-all-read"}
+                and not worker.is_finished
+                for worker in list(screen.workers)
+            )
+
+        controller.list_reader_items_page.side_effect = list_page
+        try:
+            refresh = screen.run_worker(
+                screen._replace_items_snapshot(reason="refresh"),
+                exclusive=True,
+                group="wl-mark-all-read",
+            )
+            await _wait_until(pilot, parked.is_set)
+            refresh_entry = screen._items_inflight_replacement
+            assert refresh_entry is not None and refresh_entry[0] == final_key
+
+            screen._replace_items_snapshot = replace
+            screen._ITEMS_SEARCH_DEBOUNCE_SECONDS = 0.01
+            screen._request_items_search_reload()
+            await _wait_until(pilot, search_started.is_set)
+            assert fetches == 1, "precondition: the search reload joined the refresh"
+            assert screen._items_inflight_replacement is refresh_entry
+
+            # Every pager push from here records whether loading was shown.
+            real_push = screen._push_items_pager_state
+            loading_at_push: list[bool] = []
+
+            def record_push() -> None:
+                loading_at_push.append(screen._items_page_loading)
+                real_push()
+
+            screen._push_items_pager_state = record_push
+            # What `a` and `u` do to the group: an exclusive start cancels it.
+            screen.run_worker(
+                asyncio.sleep(0), exclusive=True, group="wl-mark-all-read"
+            )
+            await _wait_until(pilot, lambda: refresh.is_finished)
+        finally:
+            release.set()
+        await _wait_until(pilot, lambda: not busy() and not screen._items_page_loading)
+
+        assert screen._items_snapshot.query.context_key == final_key, (
+            "the typed query's page must commit once the joined refresh is cancelled"
+        )
+        assert [row["item_id"] for row in screen._loaded_items] == [3]
+        assert fetches == 2
+        assert loading_at_push and loading_at_push[0] is True, (
+            "loading must stay shown from the cancellation until the joiner's "
+            f"own fetch commits; pushes saw {loading_at_push}"
+        )
+
+
+@pytest.mark.asyncio
+async def test_a_cancelled_scope_reload_with_a_joiner_still_clears_its_pending_scope():
+    """TASK-45984 re-review: a joiner takes over loading, not the pending scope.
+
+    A scope reload for the current scope is parked in its fetch, and
+    mark-all-read's refresh joins it. The debounced search reload, a
+    `wc_items` start that does not supersede, then cancels it. The joiner
+    has no scope to apply and the new reload commits without one, so only
+    the cancelled run can clear the pending scope; it used to skip that
+    whenever a joiner was waiting.
+    """
+    controller = AsyncMock()
+    controller.list_reader_items_page.return_value = _page(
+        [4, 3, 2], high_water=4, snapshot_count=3
+    )
+
+    async with _open_screen(controller) as (screen, pilot):
+        assert await screen._replace_items_snapshot(reason="initial") is True
+        scope = screen.tree_scope
+        parked = asyncio.Event()
+        release = asyncio.Event()
+        fetches = 0
+
+        async def list_page(**_kwargs):
+            nonlocal fetches
+            fetches += 1
+            if fetches == 1:
+                parked.set()
+                await release.wait()
+            return _page([4, 3], high_water=4, snapshot_count=2)
+
+        real_replace = screen._replace_items_snapshot
+        refresh_started = asyncio.Event()
+
+        async def replace(**kwargs):
+            refresh_started.set()
+            return await real_replace(**kwargs)
+
+        def busy() -> bool:
+            return any(
+                worker.node is screen
+                and worker.group in {"wc_items", "wl-mark-all-read"}
+                and not worker.is_finished
+                for worker in list(screen.workers)
+            )
+
+        controller.list_reader_items_page.side_effect = list_page
+        try:
+            screen._request_tree_scope(scope)
+            await _wait_until(pilot, parked.is_set)
+            assert screen._pending_tree_scope == scope, "precondition"
+            scope_reload = screen._items_inflight_replacement
+            assert scope_reload is not None
+
+            screen._replace_items_snapshot = replace
+            screen.run_worker(
+                screen._replace_items_snapshot(reason="refresh"),
+                exclusive=True,
+                group="wl-mark-all-read",
+            )
+            screen._replace_items_snapshot = real_replace
+            await _wait_until(pilot, refresh_started.is_set)
+            assert scope_reload[1] in screen._items_inflight_joined, (
+                "precondition: the refresh joined the scope reload"
+            )
+
+            screen._ITEMS_SEARCH_DEBOUNCE_SECONDS = 0.01
+            screen._request_items_search_reload()
+            await _wait_until(pilot, lambda: fetches >= 2)
+        finally:
+            release.set()
+        await _wait_until(pilot, lambda: not busy() and not screen._items_page_loading)
+
+        assert screen._pending_tree_scope is None, (
+            "the cancelled scope reload must clear its pending scope"
+        )
+        assert [row["item_id"] for row in screen._loaded_items] == [4, 3]
+
+
+@pytest.mark.asyncio
+async def test_a_joined_reload_ended_by_a_stray_cancelled_error_still_ends_loading():
+    """TASK-45984 re-review: only a cancelled task hands loading to a joiner.
+
+    The joiner fetches for itself only when the run it waited on had its
+    task cancelled. A `CancelledError` that reaches the run some other way
+    (here its fetch raises one) leaves the joiner returning False, so the
+    run must end loading itself; it used to skip that whenever a joiner
+    was waiting, and loading stayed shown with no reload left.
+    """
+    controller = AsyncMock()
+    controller.list_reader_items_page.return_value = _page(
+        [4, 3, 2], high_water=4, snapshot_count=3
+    )
+
+    async with _open_screen(controller) as (screen, pilot):
+        assert await screen._replace_items_snapshot(reason="initial") is True
+        parked = asyncio.Event()
+        release = asyncio.Event()
+
+        async def list_page(**_kwargs):
+            parked.set()
+            await release.wait()
+            raise asyncio.CancelledError()
+
+        real_replace = screen._replace_items_snapshot
+        joiner_started = asyncio.Event()
+
+        async def replace(**kwargs):
+            joiner_started.set()
+            return await real_replace(**kwargs)
+
+        def busy() -> bool:
+            return any(
+                worker.node is screen
+                and worker.group in {"wc_items", "wl-mark-all-read"}
+                and not worker.is_finished
+                for worker in list(screen.workers)
+            )
+
+        controller.list_reader_items_page.side_effect = list_page
+        try:
+            screen.post_message(RefreshItemsRequested())
+            await _wait_until(pilot, parked.is_set)
+            reload = screen._items_inflight_replacement
+            assert reload is not None
+
+            screen._replace_items_snapshot = replace
+            screen.run_worker(
+                screen._replace_items_snapshot(reason="refresh"),
+                exclusive=True,
+                group="wl-mark-all-read",
+            )
+            screen._replace_items_snapshot = real_replace
+            await _wait_until(pilot, joiner_started.is_set)
+            assert reload[1] in screen._items_inflight_joined, (
+                "precondition: the second refresh joined the first"
+            )
+        finally:
+            release.set()
+        await _wait_until(pilot, lambda: not busy())
+
+        assert screen._items_page_loading is False, (
+            "no reload is left, so loading must not stay shown"
+        )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("direction", ["next", "previous"])
+async def test_paging_after_a_failed_search_reload_keeps_the_typed_term_filtering(
+    direction,
+):
+    """TASK-45982 review: paging grants authority only over the typed term.
+
+    The committed snapshot answers the empty query and has two pages. The
+    typed term's reload fails, so that snapshot stays committed under the
+    term. Paging it used to set authority again, and the pane showed the old
+    query's page unfiltered as the term's result.
+    """
+    controller = AsyncMock()
+    controller.list_reader_items_page.side_effect = [
+        _page([4, 3], high_water=4, snapshot_count=4, has_more=True),
+        _page([2, 1], high_water=4),
+    ]
+
+    async with _open_screen(controller) as (screen, pilot):
+        assert await screen._replace_items_snapshot(reason="initial") is True
+        if direction == "previous":
+            assert await screen._load_next_items_page() is True
+        pane = screen.query_one("#watchlists-items-pane", ArticleListPane)
+        searches: list[dict[str, object]] = []
+
+        async def list_page(**kwargs):
+            if "after" in kwargs:
+                return _page([2, 1], high_water=4)
+            searches.append(kwargs)
+            raise RuntimeError("search unavailable")
+
+        controller.list_reader_items_page.side_effect = list_page
+        pane.query_one("#items-search-input", Input).value = "Item 3"
+        await _wait_until(
+            pilot, lambda: len(searches) == 1 and not screen._items_page_loading
+        )
+        assert searches[0].get("search") == "Item 3"
+        assert screen._items_search_results_authoritative is False, (
+            "precondition: the failed reload left the old page parked"
+        )
+
+        if direction == "next":
+            screen.post_message(NextItemsPageRequested())
+            await _wait_until(pilot, lambda: screen._items_page_index == 1)
+            expected: list[int] = []
+        else:
+            screen.post_message(PreviousItemsPageRequested())
+            await _wait_until(pilot, lambda: screen._items_page_index == 0)
+            expected = [3]
+
+        assert screen._items_search_results_authoritative is False
+        assert pane.search_results_authoritative is False, (
+            "the old query's page must not be presented as the term's result"
+        )
+        assert [row["item_id"] for row in pane.displayed_items()] == expected
+
+
+@pytest.mark.asyncio
+async def test_a_whitespace_or_case_only_search_edit_keeps_the_committed_results():
+    """TASK-45982 review: the query's own normalisation decides a term change.
+
+    Backend search results can match on text the client-side filter does
+    not see. An edit that only adds whitespace or changes case leaves the
+    query, and those results, as they were: no re-query, and the authority
+    the pane dropped on the keystroke comes back.
+    """
+    controller = AsyncMock()
+    controller.list_reader_items_page.return_value = _page(
+        [4, 3, 2], high_water=4, snapshot_count=3
+    )
+
+    async with _open_screen(controller) as (screen, pilot):
+        assert await screen._replace_items_snapshot(reason="initial") is True
+        pane = screen.query_one("#watchlists-items-pane", ArticleListPane)
+        search = pane.query_one("#items-search-input", Input)
+        search.value = "Item Body"
+        await _wait_until(pilot, lambda: screen._items_search_query == "Item Body")
+        await _wait_until(pilot, lambda: not screen._items_page_loading)
+        assert pane.search_results_authoritative is True
+        assert [row["item_id"] for row in pane.displayed_items()] == [4, 3, 2], (
+            "precondition: the backend matched rows the substring filter would hide"
+        )
+
+        search.value = "item body "
+        await _wait_until(pilot, lambda: screen._items_search_query == "item body ")
+
+        assert screen._items_page_loading is False, "the query did not change"
+        assert screen._items_search_results_authoritative is True
+        assert pane.search_results_authoritative is True
+        assert [row["item_id"] for row in pane.displayed_items()] == [4, 3, 2]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("committed", "typed"), [("STRASSE", "straße"), ("ÉLAN", "élan")]
+)
+async def test_a_non_ascii_case_edit_is_a_new_query(committed, typed):
+    """TASK-45982 review: only what both search modes fold is one query.
+
+    FTS5's default tokenizer folds case but not `ß` to `ss`, and the LIKE
+    fallback folds ASCII case only, so each pair here can return different
+    rows. A casefolded comparison called them one query: no re-query, and
+    the committed page was pushed back as the new term's results.
+    """
+    controller = AsyncMock()
+    controller.list_reader_items_page.return_value = _page(
+        [4, 3, 2], high_water=4, snapshot_count=3
+    )
+
+    async with _open_screen(controller) as (screen, pilot):
+        assert await screen._replace_items_snapshot(reason="initial") is True
+        pane = screen.query_one("#watchlists-items-pane", ArticleListPane)
+        search = pane.query_one("#items-search-input", Input)
+        search.value = committed
+        await _wait_until(pilot, lambda: screen._items_search_query == committed)
+        await _wait_until(pilot, lambda: not screen._items_page_loading)
+        assert pane.search_results_authoritative is True
+        requested: list[object] = []
+        release = asyncio.Event()
+
+        async def held(**kwargs):
+            requested.append(kwargs.get("search"))
+            await release.wait()
+            return _page([3], high_water=4, snapshot_count=1)
+
+        controller.list_reader_items_page.side_effect = held
+        try:
+            search.value = typed
+            await _wait_until(pilot, lambda: screen._items_search_query == typed)
+            assert screen._items_page_loading is True, "a different query re-fetches"
+            assert pane.search_results_authoritative is False, (
+                "the committed page must not be presented as the new term's result"
+            )
+            assert [row["item_id"] for row in pane.displayed_items()] == []
+            await _wait_until(pilot, lambda: requested == [typed])
+        finally:
+            release.set()
+        await _wait_until(pilot, lambda: not screen._items_page_loading)
+        assert pane.search_results_authoritative is True
+        assert [row["item_id"] for row in pane.displayed_items()] == [3]
+
+
+@pytest.mark.asyncio
+async def test_a_rollback_before_the_keystrokes_filter_message_keeps_the_pane_reset():
+    """TASK-45982 review: a rollback keeps the reset the pane made on a keystroke.
+
+    `ArticleListPane.on_input_changed` drops authority at once and queues
+    `ItemsFilterChanged`; the screen drops its own only when that message
+    is handled. A refresh rolled back in between used to restore authority
+    from the screen's not-yet-updated flag. The refresh is cancelled and the
+    keystroke delivered with no await between them, so its rollback runs
+    before the screen handles the message.
+    """
+    controller = AsyncMock()
+    controller.list_reader_items_page.return_value = _page(
+        [4, 3, 2], high_water=4, snapshot_count=3
+    )
+
+    async with _open_screen(controller) as (screen, pilot):
+        assert await screen._replace_items_snapshot(reason="initial") is True
+        pane = screen.query_one("#watchlists-items-pane", ArticleListPane)
+        search = pane.query_one("#items-search-input", Input)
+        real_apply = pane.apply_page_items
+        presenting = asyncio.Event()
+        release = asyncio.Event()
+        at_rollback: list[tuple[bool, bool]] = []
+
+        async def held_apply(items, *, focus_first=False):
+            if not presenting.is_set():
+                presenting.set()
+                await release.wait()
+            else:
+                at_rollback.append(
+                    (
+                        screen._items_search_results_authoritative,
+                        pane.search_results_authoritative,
+                    )
+                )
+            await real_apply(items, focus_first=focus_first)
+
+        pane.apply_page_items = held_apply
+        controller.list_reader_items_page.return_value = _page(
+            [5, 4, 3, 2], high_water=5, snapshot_count=4
+        )
+        try:
+            screen.post_message(RefreshItemsRequested())
+            await _wait_until(pilot, presenting.is_set)
+            refresh = next(
+                worker
+                for worker in list(screen.workers)
+                if worker.node is screen
+                and worker.group == "wc_items"
+                and not worker.is_finished
+            )
+            refresh.cancel()
+            with search.prevent(Input.Changed):
+                search.value = "Item 3"
+            pane.on_input_changed(Input.Changed(search, "Item 3"))
+            await _wait_until(pilot, lambda: bool(at_rollback))
+        finally:
+            release.set()
+
+        screen_authority, pane_authority = at_rollback[0]
+        assert screen_authority is True, (
+            "forced order: the rollback ran before the screen handled the keystroke"
+        )
+        assert pane_authority is False, (
+            "the rollback must keep the pane's reset for the typed term"
+        )
+        await _wait_until(pilot, lambda: screen._items_search_query == "Item 3")
+        await _wait_until(pilot, lambda: not screen._items_page_loading)
 
 
 @pytest.mark.asyncio

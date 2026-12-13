@@ -12,6 +12,7 @@ import json
 import re
 import threading
 import webbrowser
+from collections import Counter
 from collections.abc import Callable, Collection, Coroutine, Mapping, Sequence
 from contextlib import nullcontext
 from dataclasses import dataclass, field
@@ -199,6 +200,11 @@ from ..Watchlists_Modules.region_layout_store import (
 from ..Watchlists_Modules.reader_item_snapshot import (
     ReaderItemQuery,
     ReaderItemSnapshot,
+    _ItemStatusIntent,
+    _normalize_items_search,
+    _normalize_items_status_filter,
+    _published_page_rows,
+    _snapshot_answers_search,
 )
 from ..Watchlists_Modules.rules_pane import (
     RefreshRulesRequested,
@@ -348,77 +354,6 @@ _UNREAD_CONTEXT_FILTER_REASON = "All Unread always shows unread items."
 _INDIVIDUAL_FEED_SELECTION_DISABLED = (
     "Individual feed selection is available in Read or the Local backend."
 )
-
-
-def _normalize_items_status_filter(value: Any) -> str:
-    """Map any stored items-filter value onto the reader's Unread/All pair.
-
-    TASK-3072. `ArticleListPane`'s Select only offers `unread`/`all`, but the
-    screen mirrors the filter across workbench rebuilds and the pre-reader
-    `ItemsPane` used per-status values (`new`, `reviewed`, `ignored`, ...).
-    Seeding one of those into the two-option Select would raise, so every
-    read of the mirrored value goes through here: legacy `new` is exactly
-    the reader's `unread`; everything else falls back to `all`.
-    """
-    text = str(value or "").strip().lower()
-    return "unread" if text in {"unread", "new"} else "all"
-
-
-@dataclass(frozen=True)
-class _ItemStatusIntent:
-    """One desired item-status write, captured at the moment it is dispatched.
-
-    TASK-1541 (Qodo redesign). `_dispatch_item_status` stores exactly one of
-    these per item id in `WatchlistsCollectionsScreen._item_status_desired`
-    -- a second dispatch for the same item before the first has been popped
-    OVERWRITES this dict entry rather than queuing a second one, which is
-    the whole of the "coalescing" scheme: at most one write is ever queued
-    per item, and the drainer (`_drain_item_status`) always acts on
-    whichever intent is current when it next looks.
-
-    Fields mirror exactly what `_update_item_status`'s four callers used to
-    pass directly (Ingest, Ignore, the unread toggle, mark-read-on-open) --
-    nothing new was invented, the dispatch-time context just now has to
-    travel through a dict entry instead of a function call.
-
-    Attributes:
-        status: The target `subscription_items.status` value.
-        notify_toast: Whether a successful (or refused/failed) write should
-            surface a toast. `False` only for the silent mark-read-on-open
-            path, matching `_update_item_status`'s previous default.
-        refresh: Whether a successful write should reload `ItemsPane.items`
-            and refresh the overview counts via `_refresh_overview_data()`.
-            `False` only for mark-read-on-open, which patches `patch_item`
-            in place instead -- see `_mark_item_read_on_open`'s docstring
-            for why a recompose on every item SELECTION was a CRITICAL
-            regression. (TASK-2200 removed the screen-level recompose that
-            made it one; `refresh=False` is kept because reloading every
-            item and re-querying the overview on every arrow key is still
-            work nobody asked for.)
-        patch_item: The live dict object (already held by `ItemsPane.items`/
-            `_selected_content_item`/`ContentPane.item`) to mutate in place
-            on a successful write, or `None` when the caller relies on
-            `refresh` instead. Passed by exactly two callers in the whole
-            app, `_mark_item_read_on_open` and `action_toggle_read_selected`
-            -- see `handle_unread_toggle_requested`'s docstring for why
-            that matters (guards must not read the dispatched item dict,
-            since the non-patching callers leave it stale).
-        gate: Whether the drainer must re-ask the backend
-            (`_blocking_status_for`) immediately before writing and refuse
-            if the item already holds a terminal status
-            (`_NON_READ_STATE_STATUSES`). `True` for the unread toggle and
-            mark-read-on-open, which can otherwise clobber an Ingest/Ignore
-            that neither of those two dispatch paths would ever see coming
-            (Ingest/Ignore pass no `patch_item=`, so nothing patches the
-            cache those two read from). `False` for Ingest/Ignore
-            themselves -- there is nothing to protect an ingest/ignore FROM.
-    """
-
-    status: str
-    notify_toast: bool = True
-    refresh: bool = True
-    patch_item: dict[str, Any] | None = None
-    gate: bool = False
 
 
 @dataclass(frozen=True)
@@ -807,9 +742,12 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         self._item_detail_generation = 0
         self._items_page_presentation_lock = asyncio.Lock()
         self._items_inflight_replacement: (
-            tuple[tuple[Any, ...], asyncio.Future[bool]] | None
+            tuple[tuple[Any, ...], asyncio.Future[bool], asyncio.Task[Any] | None]
+            | None
         ) = None
         self._items_inflight_continuation: asyncio.Future[bool] | None = None
+        # How many same-key reloads wait on each completion (TASK-45984).
+        self._items_inflight_joined: Counter[asyncio.Future[bool]] = Counter()
         self._selected_content_page_key: tuple[Any, ...] | None = None
         self._items_search_results_authoritative = False
         # The undo batch for `action_mark_all_read` (task-2513 Task 10): the
@@ -11583,7 +11521,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
             scope.watchlist_id,
             scope.source_id,
             _normalize_items_status_filter(status),
-            search.strip().casefold(),
+            _normalize_items_search(search),
         )
 
     def _items_scope_query(self, scope: TreeScope | None = None) -> dict[str, Any]:
@@ -11772,23 +11710,6 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         self._items_page_loading = True
         self._push_items_pager_state()
 
-    @staticmethod
-    def _published_page_rows(
-        page: tuple[Mapping[str, Any], ...]
-    ) -> list[dict[str, Any]]:
-        """Detach one cached page into the mutable dicts the reader shares.
-
-        Snapshot rows are frozen mappings shared structurally across page
-        turns (task 13), but the reader surfaces -- `ItemsPane.items`,
-        `_loaded_items`, `_selected_content_item`, `ContentPane.item` --
-        all deliberately share ONE mutable dict per row so the in-place
-        patches (TASK-15464 content backfill, `_mark_item_read_on_open`,
-        `_patch_item_queued_flag`) reach every surface at once. This is the
-        single boundary where a cached page enters that world: O(page)
-        shallow copies per page VIEW, never per page TURN.
-        """
-        return [dict(row) for row in page]
-
     async def _publish_items_rows(
         self,
         rows: list[dict[str, Any]],
@@ -11797,6 +11718,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         is_current: Callable[[], bool],
         commit: Callable[[], None],
         atomic_batch: bool = False,
+        authoritative: bool = True,
     ) -> bool:
         """Mount rows and commit their authority together, with rollback."""
         notify = getattr(self.app_instance, "notify", None)
@@ -11807,24 +11729,34 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
             with batch:
                 prior_rows = self._loaded_items
                 pane: ArticleListPane | None = None
-                prior_authority = self._items_search_results_authoritative
+
+                async def rollback(live_pane: ArticleListPane) -> None:
+                    # The old rows go back, but not authority revoked during
+                    # the await: by the screen for a new term, or by the pane
+                    # itself on the keystroke before the screen hears of it
+                    # (TASK-45982).
+                    live_pane.search_results_authoritative = (
+                        prior_authority
+                        and self._items_search_results_authoritative
+                        and live_pane.search_results_authoritative
+                    )
+                    await live_pane.apply_page_items(prior_rows, focus_first=False)
+
                 if self._dom_is_live:
                     try:
                         pane = self.query_one("#watchlists-items-pane", ArticleListPane)
                         prior_authority = pane.search_results_authoritative
-                        pane.search_results_authoritative = True
+                        pane.search_results_authoritative = authoritative
                         await pane.apply_page_items(rows, focus_first=focus_first)
                     except NoMatches:
                         pane = None
                     except asyncio.CancelledError:
                         if pane is not None:
-                            pane.search_results_authoritative = prior_authority
-                            await pane.apply_page_items(prior_rows, focus_first=False)
+                            await rollback(pane)
                         raise
                     except Exception as exc:
                         if pane is not None:
-                            pane.search_results_authoritative = prior_authority
-                            await pane.apply_page_items(prior_rows, focus_first=False)
+                            await rollback(pane)
                         logger.debug(
                             "Failed to present watchlist items (exception_type={}).",
                             type(exc).__name__,
@@ -11834,8 +11766,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
                         return False
                 if not is_current():
                     if pane is not None:
-                        pane.search_results_authoritative = prior_authority
-                        await pane.apply_page_items(prior_rows, focus_first=False)
+                        await rollback(pane)
                     return False
                 commit()
                 return True
@@ -11862,12 +11793,36 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
             return False
         query = self._reader_item_query(scope=scope)
         query_key = query.context_key
-        inflight = self._items_inflight_replacement
-        if inflight is not None and inflight[0] == query_key:
-            return await asyncio.shield(inflight[1])
+
+        def cancelling(run: tuple[Any, ...]) -> bool:
+            return run[2] is not None and run[2].cancelling() > 0
+
+        # TASK-45984: join a live reload for the same key instead of fetching
+        # twice. A run whose task is being cancelled can only resolve False:
+        # the exclusive `wc_items` start of this very reload cancels the one
+        # it would join, and another group's run (mark-all-read's refresh)
+        # can be cancelled after the join by its own group's next start. In
+        # both cases this reload fetches for itself while its key is still
+        # the one pending.
+        while True:
+            inflight = self._items_inflight_replacement
+            if inflight is None or inflight[0] != query_key or cancelling(inflight):
+                break
+            joined = Counter([inflight[1]])
+            self._items_inflight_joined += joined
+            try:
+                if await asyncio.shield(inflight[1]):
+                    return True
+            finally:
+                self._items_inflight_joined -= joined
+            if not (
+                cancelling(inflight) and self._items_pending_query_key == query_key
+            ):
+                return False
 
         completion = asyncio.get_running_loop().create_future()
-        self._items_inflight_replacement = (query_key, completion)
+        entry = (query_key, completion, asyncio.current_task())
+        self._items_inflight_replacement = entry
         self._items_snapshot_generation += 1
         generation = self._items_snapshot_generation
         self._items_pending_query_key = query_key
@@ -11907,7 +11862,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
             candidate = ReaderItemSnapshot.start(query, page)
             if displaced_rows:
                 candidate = candidate.with_pending_items(tuple(displaced_rows))
-            rows = self._published_page_rows(candidate.page(0))
+            rows = _published_page_rows(candidate.page(0))
 
             def commit() -> None:
                 had_retry_state = self._items_retry_message is not None
@@ -11969,8 +11924,12 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
             return result
         except asyncio.CancelledError:
             if self._items_request_is_current(generation, query_key):
-                self._items_page_loading = False
-                self._push_items_pager_state()
+                # A joiner fetches for itself when this run's task was
+                # cancelled (TASK-45984), so loading stays shown for it. It
+                # applies no scope, so the pending scope is cleared here.
+                if not (self._items_inflight_joined[completion] and cancelling(entry)):
+                    self._items_page_loading = False
+                    self._push_items_pager_state()
                 if self._pending_tree_scope == scope:
                     self._set_pending_tree_scope(None)
             raise
@@ -11996,7 +11955,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         finally:
             if not completion.done():
                 completion.set_result(result)
-            if self._items_inflight_replacement == (query_key, completion):
+            if self._items_inflight_replacement == entry:
                 self._items_inflight_replacement = None
             if result:
                 self._consume_pending_citation_item(
@@ -12012,7 +11971,8 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
             return False
         self._item_detail_generation += 1
         generation = self._items_snapshot_generation
-        rows = self._published_page_rows(snapshot.page(index))
+        rows = _published_page_rows(snapshot.page(index))
+        authoritative = _snapshot_answers_search(snapshot, self._items_search_query)
 
         def current() -> bool:
             return (
@@ -12024,13 +11984,17 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
             self._loaded_items = rows
             self._items_page_index = index
             self._items_has_next = snapshot.has_next(index)
-            self._items_search_results_authoritative = True
+            self._items_search_results_authoritative = authoritative
             self._items_page_loading = False
             self._push_items_pager_state()
             self._restore_items_view_state()
 
         return await self._publish_items_rows(
-            rows, focus_first=focus_first, is_current=current, commit=commit
+            rows,
+            focus_first=focus_first,
+            is_current=current,
+            commit=commit,
+            authoritative=authoritative,
         )
 
     _MAX_DUPLICATE_CONTINUATIONS = 100
@@ -12054,6 +12018,8 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         self._items_inflight_continuation = completion
         generation = self._items_snapshot_generation
         query = snapshot.query
+        # Continuations keep this query, so they all answer the same term.
+        authoritative = _snapshot_answers_search(snapshot, self._items_search_query)
         candidate = snapshot
         self._items_page_loading = True
         self._push_items_pager_state()
@@ -12098,16 +12064,14 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
                         self._push_items_pager_state()
                     result = True
                     return True
-                rows = self._published_page_rows(
-                    candidate.page(candidate.page_count - 1)
-                )
+                rows = _published_page_rows(candidate.page(candidate.page_count - 1))
 
                 def commit() -> None:
                     self._items_snapshot = candidate
                     self._loaded_items = rows
                     self._items_page_index = candidate.page_count - 1
                     self._items_has_next = candidate.has_next(self._items_page_index)
-                    self._items_search_results_authoritative = True
+                    self._items_search_results_authoritative = authoritative
                     self._items_page_loading = False
                     self._push_items_pager_state()
                     self._restore_items_view_state()
@@ -12117,6 +12081,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
                     focus_first=True,
                     is_current=current,
                     commit=commit,
+                    authoritative=authoritative,
                 )
                 return result
             if current():
@@ -12745,10 +12710,18 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         status_changed = not forced and incoming != _normalize_items_status_filter(
             self._items_status_filter
         )
-        query_changed = event.search_query != self._items_search_query
+        previous_search = self._items_search_query
+        query_changed = _normalize_items_search(
+            event.search_query
+        ) != _normalize_items_search(previous_search)
         if not forced:
             self._items_status_filter = incoming
         self._items_search_query = event.search_query
+        if query_changed:
+            # TASK-45982: the parked rows answered the old term. Their
+            # authority would let every pager push below re-assert it, and
+            # the pane would show them unfiltered as the new term's results.
+            self._items_search_results_authoritative = False
         if status_changed:
             self._supersede_items_query_intent()
             # Own group, as in `watch_tree_scope`: an exclusive reload in
@@ -12766,6 +12739,12 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
             # query per character is exactly what the debounce timer shape
             # (`_request_tree_counts_refresh`) already exists to avoid.
             self._request_items_search_reload()
+        elif event.search_query != previous_search:
+            # The term changed only in edge whitespace or ASCII case, which
+            # neither search mode tells apart: no re-query. Re-push the
+            # screen's authority, which the pane dropped on the keystroke; it
+            # is False while a search reload is pending or has failed.
+            self._push_items_pager_state()
 
     #: Debounce for the search-driven items reload (TASK-3791): one corpus
     #: query per typing pause, not one per keystroke.
