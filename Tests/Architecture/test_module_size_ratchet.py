@@ -2375,7 +2375,9 @@ _BUDGETS: dict[str, int] = {
     # item-id containment into chatbook_importer.py): combined archive-extraction
     # anchor guards + item-id containment cross the 4,000-line guard at exact
     # measured size 4,063.
-    "tldw_chatbook/Chatbooks/chatbook_importer.py": 4063,
+    # 2026-12-14, PR #4116 rebase onto dev c78dd88242 (owner rule: expand
+    # limits, exact measurement): #4162 (4,063) + #4116 (+132) = 4,195.
+    "tldw_chatbook/Chatbooks/chatbook_importer.py": 4195,
 }
 
 #: Same tolerance as the Library controller ratchet: loose enough that
