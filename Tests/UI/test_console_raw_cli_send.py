@@ -165,14 +165,20 @@ def _controller(
         append_store_marker=lambda *args, **kwargs: None,
         update_store_marker=lambda *args, **kwargs: None,
         agent_runs_db=lambda: runs_db,
-        # TASK-44940: the Raw CLI log binds only at the production root, so a
-        # test whose command must persist passes `_production_log_root` on a
-        # private profile; this stand-in leaves persistence incomplete.
-        run_log_access=run_log_access or (lambda: tmp_path / "app-data"),
+        run_log_access=run_log_access or (lambda: tmp_path / UNPROTECTED_LOG_ROOT),
         start_worker=start_worker,
         marshal_to_ui=marshal_to_ui,
     )
     return controller, restored, errors, workers, selected_reads, scratch_reads
+
+
+#: TASK-44940: the default run-log root is an unprotected stand-in. The Raw
+#: CLI refuses to log anywhere the agent rule does not protect, so a command
+#: that reaches persistence here reports ``PERSISTENCE_INCOMPLETE`` (and its
+#: durable row still lands). A test whose command must keep its log passes
+#: ``_production_log_root`` on a private profile instead.
+UNPROTECTED_LOG_ROOT = "unprotected-log-root"
+PERSISTENCE_INCOMPLETE = "Raw CLI persistence was incomplete."
 
 
 def _production_log_root() -> Path:
@@ -213,6 +219,7 @@ def test_raw_cli_controller_captures_one_submission_snapshot_and_named_worker(
     work()
 
     assert len(runtime.requests) == 1
+    assert errors == [("session-1", PERSISTENCE_INCOMPLETE)]
     request = runtime.requests[0]
     assert request.caller == "user"
     assert request.command == "printf ok"
@@ -396,10 +403,15 @@ def test_runtime_admission_refusal_marshals_restore_to_ui(
     assert "authority changed" in errors[0][1].lower()
 
 
-@pytest.mark.bootstrap_profile
+@pytest.mark.asyncio
+@pytest.mark.parametrize("log_root", ["unprotected", "production"])
+@private_profile_test
 def test_prelaunch_containment_unavailable_restores_draft_on_ui_thread(
     tmp_path: Path,
+    log_root: str,
+    request: pytest.FixtureRequest,
 ) -> None:
+    """The terminal path both with no kept log and with a live writer."""
     class ContainmentRefusingRuntime(_Runtime):
         def execute(
             self,
@@ -433,6 +445,7 @@ def test_prelaunch_containment_unavailable_restores_draft_on_ui_thread(
         tmp_path,
         runtime,
         marshal_to_ui=lambda callback, *args: marshalled.append((callback, args)),
+        run_log_access=_production_log_root if log_root == "production" else None,
     )
     stash = _stash("! pwd")
 
@@ -441,6 +454,27 @@ def test_prelaunch_containment_unavailable_restores_draft_on_ui_thread(
 
     assert restored == []
     assert errors == []
+    reports = [
+        args
+        for callback, args in marshalled
+        if callback.__name__ == "_append_execution_error"
+    ]
+    if log_root == "unprotected":
+        # The stand-in is refused before the launch, and that is reported.
+        assert marshalled[0][0].__name__ == "_append_execution_error"
+        assert reports == [("session-1", PERSISTENCE_INCOMPLETE)]
+    else:
+        from Tests.Chat.test_console_raw_cli_persistence import (
+            _local_command_records,
+        )
+
+        assert reports == []
+        container = _production_log_root() / ".local-command-runs"
+        (run_dir,) = (path for path in container.iterdir() if path.is_dir())
+        records = _local_command_records(run_dir)
+        assert [record.type for record in records] == ["tool_call", "tool_result"]
+        assert records[0].content == "pwd"
+        assert (run_dir / "MANIFEST").is_file()
     callback, args = marshalled.pop()
     callback(*args)
     assert restored == [("session-1", stash)]

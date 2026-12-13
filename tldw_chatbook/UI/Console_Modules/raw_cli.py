@@ -36,6 +36,7 @@ from ...Chat.console_raw_cli import (
     create_local_command_log_container,
     format_raw_cli_content,
     local_command_run_status,
+    protected_local_command_log_root,
     raw_cli_activity_presentation,
     raw_cli_authority,
     raw_cli_terminal_lifecycle,
@@ -675,7 +676,9 @@ class ConsoleRawCliController:
                 # the writer writes nothing, so nothing is created either: an
                 # empty container would read as retained run-log history.
                 if run_log_setting("run_log_enabled", True):
-                    create_local_command_log_container(Path(root))
+                    create_local_command_log_container(
+                        protected_local_command_log_root(Path(root))
+                    )
                 # The log binds only where agents are refused; anywhere else
                 # the bind fails and persistence reports incomplete
                 # (TASK-44940).

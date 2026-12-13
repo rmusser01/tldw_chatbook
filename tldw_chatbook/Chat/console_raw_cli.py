@@ -219,6 +219,35 @@ def local_command_run_status(result: RawCliResult) -> str:
     return "error"
 
 
+def protected_local_command_log_root(root: Path) -> Path:
+    """Return ``root`` only if its run-log directory is the protected one.
+
+    The Raw CLI custody observes its log root lexically on the UI thread, for
+    storage admission. Off that thread, before anything is created, the root
+    must name the directory the agent sensitive-path rule refuses:
+    ``config.get_local_command_run_log_dir()`` (TASK-44940). Anything else
+    would put the command's text and output where agents can read it.
+
+    Args:
+        root: The run-log root the writer would be bound to.
+
+    Returns:
+        ``root``, unchanged.
+
+    Raises:
+        RuntimeError: ``root`` does not hold the protected directory.
+    """
+    from tldw_chatbook import config
+    from tldw_chatbook.Backup_Recovery.profile_paths import (
+        LOCAL_COMMAND_RUN_LOG_CONTAINER,
+    )
+
+    protected = config.get_local_command_run_log_dir().resolve()
+    if (Path(root) / LOCAL_COMMAND_RUN_LOG_CONTAINER).resolve() != protected:
+        raise RuntimeError("local command run-log root is not the protected one")
+    return Path(root)
+
+
 def create_local_command_log_container(root: Path) -> Path:
     """Create the Raw CLI's own run-log directory under ``root`` before binding.
 
@@ -1063,6 +1092,7 @@ __all__ = [
     "format_raw_cli_content",
     "local_command_resume_marker",
     "local_command_run_status",
+    "protected_local_command_log_root",
     "raw_cli_activity_presentation",
     "raw_cli_terminal_lifecycle",
 ]

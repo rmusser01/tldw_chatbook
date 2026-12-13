@@ -18,9 +18,10 @@ the rule's and not a broken setup's.
 
 from __future__ import annotations
 
+from contextlib import asynccontextmanager
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, AsyncIterator
 
 import pytest
 
@@ -299,39 +300,17 @@ def test_a_workspace_root_cannot_reach_a_raw_cli_log(
         assert CONTROL_MARKER in control_grep, (label, control_grep)
 
 
-@pytest.mark.asyncio
-@private_profile_test
-async def test_the_native_custody_logs_where_the_rule_protects(
-    tmp_path: Path,
-    request: pytest.FixtureRequest,
-) -> None:
-    """Production roots the log at the Raw CLI custody's ``log_root``.
+@asynccontextmanager
+async def _native_custody_host(tmp_path: Path) -> AsyncIterator[SimpleNamespace]:
+    """A Console Raw CLI controller whose calls the native custody owns.
 
-    The custody read it lexically from the config cache, and from ``{}`` when
-    that cache was cold, as a config write leaves it until it is republished.
-    With a custom profile name that chose the default profile's directory,
-    which no rule protects. Here the cache reloads during the call, so the
-    custody's selection check refused the command instead. The custody now
-    reads the accessor the rule protects, and the command logs there.
+    As production wires it: the custody, not ``run_log_access``, supplies the
+    log root, and a real shell runs the command.
     """
-    import asyncio
-    import stat
-
     from Tests.console_provider_doubles import persisted_console_store
-    from tldw_chatbook import config
-    from tldw_chatbook.Backup_Recovery import profile_paths
     from tldw_chatbook.Chat.console_raw_cli import RawCliRuntime
     from tldw_chatbook.Chat.console_runtime import ConsoleRuntime
     from tldw_chatbook.UI.Console_Modules.raw_cli import ConsoleRawCliController
-    from tldw_chatbook.Utils.sensitive_paths import is_sensitive_path
-    from tldw_chatbook.Widgets.Console.console_composer_bar import (
-        ConsoleDraftStash,
-    )
-
-    assert config.save_setting_to_cli_config("general", "users_name", "custody_44940")
-    data = config.get_user_data_dir()
-    default = profile_paths.user_data_dir({})
-    assert data.name == "custody_44940" and default != data
 
     store = persisted_console_store(db_path=tmp_path / "chat.db")
     session = store.create_session()
@@ -372,23 +351,67 @@ async def test_the_native_custody_logs_where_the_rule_protects(
         marshal_to_ui=lambda callback, *args: callback(*args),
     )
     try:
-        config._invalidate_config_caches()
-        assert controller.start_user_command(
-            ConsoleDraftStash(
-                segments=[],
-                text=f"! printf {OUTPUT_MARKER}",
-                has_paste=False,
-                raw_cli_prefix_typed=True,
-            )
+        yield SimpleNamespace(
+            controller=controller,
+            runtime=runtime,
+            session=session,
+            workers=workers,
+            errors=errors,
         )
-        await asyncio.to_thread(workers.pop())
     finally:
         raw.shutdown()
         await runtime.dispose()
         store.persistence.db.close_connection()
 
-    assert errors == []
-    (run,) = runtime._agent_runs_db.list_runs(session.persisted_conversation_id)
+
+def _raw_stash() -> Any:
+    from tldw_chatbook.Widgets.Console.console_composer_bar import ConsoleDraftStash
+
+    return ConsoleDraftStash(
+        segments=[],
+        text=f"! printf {OUTPUT_MARKER}",
+        has_paste=False,
+        raw_cli_prefix_typed=True,
+    )
+
+
+@pytest.mark.asyncio
+@private_profile_test
+async def test_the_native_custody_logs_where_the_rule_protects(
+    tmp_path: Path,
+    request: pytest.FixtureRequest,
+) -> None:
+    """Production roots the log at the Raw CLI custody's ``log_root``.
+
+    The custody observes it lexically from the config cache, and from ``{}``
+    when that cache is cold, as a config write leaves it until it is
+    republished. With a custom profile name that is the default profile's
+    directory, which no rule protects; once the cache reloaded during the
+    call, the custody's selection check refused the command. The custody now
+    warms the cache first, and the worker checks the root against the
+    accessor the rule protects before creating anything.
+    """
+    import asyncio
+    import stat
+
+    from tldw_chatbook import config
+    from tldw_chatbook.Backup_Recovery import profile_paths
+    from tldw_chatbook.Utils.sensitive_paths import is_sensitive_path
+
+    assert config.save_setting_to_cli_config("general", "users_name", "custody_44940")
+    data = config.get_user_data_dir()
+    default = profile_paths.user_data_dir({})
+    assert data.name == "custody_44940" and default != data
+
+    async with _native_custody_host(tmp_path) as host:
+        config._invalidate_config_caches()
+        assert host.controller.start_user_command(_raw_stash())
+        await asyncio.to_thread(host.workers.pop())
+
+    assert host.errors == []
+    (run,) = host.runtime._agent_runs_db.list_runs(
+        host.session.persisted_conversation_id
+    )
     assert run["status"] == "done"
     log = data / LOCAL_COMMAND_RUN_LOG_CONTAINER / run["id"] / "logs.0001.txt"
     assert OUTPUT_MARKER in log.read_text("utf-8")
@@ -396,3 +419,49 @@ async def test_the_native_custody_logs_where_the_rule_protects(
     assert is_sensitive_path(log)
     elsewhere = default / LOCAL_COMMAND_RUN_LOG_CONTAINER
     assert not (elsewhere.exists() or elsewhere.is_symlink())
+
+
+@pytest.mark.asyncio
+@private_profile_test
+async def test_a_raw_cli_capture_never_waits_on_a_config_write(
+    tmp_path: Path,
+    request: pytest.FixtureRequest,
+) -> None:
+    """``start_user_command`` runs on the UI thread; the custody it builds there
+    must not wait while another thread holds the config-file lock (a config
+    write in progress). The log root is resolved where the worker binds."""
+    import asyncio
+    import threading
+    import time
+
+    from tldw_chatbook import config
+
+    hold_seconds = 2.0
+    async with _native_custody_host(tmp_path) as host:
+        config.load_cli_config_and_ensure_existence()  # warm, as in a running app
+        held, release = threading.Event(), threading.Event()
+
+        def hold_the_config_lock() -> None:
+            with config._config_file_lock():
+                held.set()
+                release.wait(hold_seconds)
+
+        holder = threading.Thread(target=hold_the_config_lock)
+        holder.start()
+        try:
+            assert held.wait(5)
+            started = time.monotonic()
+            assert host.controller.start_user_command(_raw_stash())
+            elapsed = time.monotonic() - started
+        finally:
+            release.set()
+            holder.join(5)
+        assert elapsed < hold_seconds / 2, f"the UI thread waited {elapsed:.2f}s"
+        await asyncio.to_thread(host.workers.pop())
+
+    assert host.errors == []
+    (run,) = host.runtime._agent_runs_db.list_runs(
+        host.session.persisted_conversation_id
+    )
+    log = config.get_local_command_run_log_dir() / run["id"] / "logs.0001.txt"
+    assert OUTPUT_MARKER in log.read_text("utf-8")

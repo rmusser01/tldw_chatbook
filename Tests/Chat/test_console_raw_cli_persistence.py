@@ -583,6 +583,10 @@ def test_local_command_creates_run_before_execution_and_persists_result(
     )
     assert "secret-command" not in metadata
     assert str(tmp_path) not in metadata
+    # TASK-44940: the log root is on the private profile, outside tmp_path.
+    log_root = str(_production_log_root())
+    assert log_root not in metadata
+    assert str(_production_log_root().resolve()) not in metadata
     assert "[stdout]" not in metadata
 
     run_dir = _production_log_root() / f".{LOCAL_COMMAND_RUN_LOG_DIR}" / run["id"]
@@ -601,6 +605,8 @@ def test_local_command_creates_run_before_execution_and_persists_result(
     manifest = (run_dir / "MANIFEST").read_bytes()
     assert b"secret-command" not in manifest
     assert str(tmp_path).encode("utf-8") not in manifest
+    assert log_root.encode("utf-8") not in manifest
+    assert str(_production_log_root().resolve()).encode("utf-8") not in manifest
     assert b"[stdout]" not in manifest
 
 
@@ -812,7 +818,7 @@ def test_local_command_logs_nowhere_the_agent_rule_does_not_protect(
 
     The writer would otherwise bind there with default modes, readable by any
     agent file tool. The durable row still lands; the private log is refused
-    with the existing persistence error.
+    with the existing persistence error, before even the directory is made.
     """
     from tldw_chatbook.config import get_user_data_dir
 
@@ -833,8 +839,8 @@ def test_local_command_logs_nowhere_the_agent_rule_does_not_protect(
     assert errors == ["Raw CLI persistence was incomplete."]
     (run,) = db.list_runs("durable-conversation-1", agent_kind="local_command")
     assert run["status"] == "done"
-    # The owner made its directory there; the writer put nothing in it.
-    assert list((elsewhere / f".{LOCAL_COMMAND_RUN_LOG_DIR}").iterdir()) == []
+    # Refused before anything is created, there or in the protected place.
+    assert not os.path.lexists(elsewhere / f".{LOCAL_COMMAND_RUN_LOG_DIR}")
     assert not os.path.lexists(get_user_data_dir() / f".{LOCAL_COMMAND_RUN_LOG_DIR}")
 
 
@@ -1046,9 +1052,12 @@ def test_local_command_terminalizes_created_row_when_initial_step_fails(
     ]
 
 
+@pytest.mark.asyncio
+@private_profile_test
 def test_local_command_closes_writer_when_initial_log_append_fails(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    request: pytest.FixtureRequest,
 ) -> None:
     db = AgentRunsDB(tmp_path / "agent-runs.db")
     runtime = _Runtime(tmp_path)
@@ -1077,7 +1086,7 @@ def test_local_command_closes_writer_when_initial_log_append_fails(
         tmp_path,
         runtime,
         agent_runs_db=lambda: db,
-        run_log_access=lambda: tmp_path,
+        run_log_access=_production_log_root,
         errors=errors,
         updates=updates,
     )
@@ -1092,11 +1101,14 @@ def test_local_command_closes_writer_when_initial_log_append_fails(
     assert errors == ["Raw CLI persistence was incomplete."]
 
 
+@pytest.mark.asyncio
 @pytest.mark.parametrize("failure_stage", ["bind", "append"])
+@private_profile_test
 def test_local_command_rejects_inactive_initial_writer_without_exception(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     failure_stage: str,
+    request: pytest.FixtureRequest,
 ) -> None:
     db = AgentRunsDB(tmp_path / "agent-runs.db")
     runtime = _Runtime(tmp_path)
@@ -1134,7 +1146,7 @@ def test_local_command_rejects_inactive_initial_writer_without_exception(
         tmp_path,
         runtime,
         agent_runs_db=lambda: db,
-        run_log_access=lambda: tmp_path,
+        run_log_access=_production_log_root,
         errors=errors,
         updates=updates,
     )
@@ -1150,9 +1162,12 @@ def test_local_command_rejects_inactive_initial_writer_without_exception(
     assert errors == ["Raw CLI persistence was incomplete."]
 
 
+@pytest.mark.asyncio
+@private_profile_test
 def test_local_command_reports_terminal_append_deactivation_without_exception(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    request: pytest.FixtureRequest,
 ) -> None:
     db = AgentRunsDB(tmp_path / "agent-runs.db")
     runtime = _Runtime(tmp_path)
@@ -1190,7 +1205,7 @@ def test_local_command_reports_terminal_append_deactivation_without_exception(
         tmp_path,
         runtime,
         agent_runs_db=lambda: db,
-        run_log_access=lambda: tmp_path,
+        run_log_access=_production_log_root,
         errors=errors,
         updates=updates,
     )
@@ -1207,9 +1222,12 @@ def test_local_command_reports_terminal_append_deactivation_without_exception(
     assert errors == ["Raw CLI persistence was incomplete."]
 
 
+@pytest.mark.asyncio
+@private_profile_test
 def test_local_command_terminal_persistence_failures_never_block_marker(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    request: pytest.FixtureRequest,
 ) -> None:
     db = AgentRunsDB(tmp_path / "agent-runs.db")
     runtime = _Runtime(tmp_path)
@@ -1256,7 +1274,7 @@ def test_local_command_terminal_persistence_failures_never_block_marker(
         tmp_path,
         runtime,
         agent_runs_db=lambda: db,
-        run_log_access=lambda: tmp_path,
+        run_log_access=_production_log_root,
         errors=errors,
         updates=updates,
     )

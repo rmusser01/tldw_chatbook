@@ -33,13 +33,19 @@ from .console_raw_cli import NativeRawCliSource as NativeRawCliSource
 class _UserRawCliCall:
     def __init__(self, issuer, session_id, invocation_id):
         from tldw_chatbook import config
+        from tldw_chatbook.Backup_Recovery import bootstrap, profile_paths
 
-        # TASK-44940: the Raw CLI's log root comes from the one accessor the
-        # agent sensitive-path rule protects (`config.get_local_command_run_
-        # log_dir()`). A lexical read of a cold config cache chose the default
-        # profile's directory instead, which nothing protects; when the cache
-        # reloaded during the call, the selection check refused the command.
-        self.log_root = config.get_user_data_dir()
+        # TASK-44940: this runs on the UI thread, so the log root is observed
+        # lexically (for storage admission) and the worker checks it against
+        # the accessor the agent rule protects before creating anything
+        # (`protected_local_command_log_root`). A cold cache made that
+        # observation the default profile's directory; warm it first, unless
+        # another thread holds the config locks (a warm hit takes none).
+        if not config.config_read_would_wait():
+            config.load_cli_config_and_ensure_existence()
+        selected = bootstrap.effective_config_path()
+        cached = config._CONFIG_CACHE if config._CONFIG_CACHE_SOURCE == selected else {}
+        self.log_root = profile_paths.user_data_dir(cached or {})
         self.issuer, self.runtime, self.app, self.raw = (
             issuer,
             issuer.runtime,
