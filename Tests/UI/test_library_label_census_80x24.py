@@ -506,7 +506,7 @@ LIBRARY_ROOTS = ("screen-content",)
 #: Subset semantics (coordinator ruling, 2026-12-12): a route fails on any cut
 #: its owned set does not name, but an owned cut that no longer appears passes
 #: -- its owner merged first. An exact match would fail this PR whenever the
-#: merge queue rebases it over #4085, #4026 or #4028. We prune a merged
+#: merge queue rebases it over #4085 or #4028. We prune a merged
 #: owner's entries at our own rebase; ``test_every_owned_cut_names_its_open_pr``
 #: keeps the sets from becoming an unattributed allowlist.
 #:
@@ -517,15 +517,12 @@ IMPORT_CUTS_OWNED_BY_PR_4085: dict[str, str] = {
     ),
 }
 
-#: The Starter landing. The open P1/P2 Library stack owns both widgets; the
-#: brief's R-grid on the hub steps is dropped because it would conflict.
-#: Measured 2026-12-12: #4026's ``library_rail.py`` hunk alone ("Collapse" ->
-#: "Hide") still paints 'Navigati…' at 80x24 Starter, so re-read this entry
-#: at our rebase rather than pruning it on #4026's merge alone.
-LANDING_CUTS_OWNED_BY_PR_4026_4028: dict[str, str] = {
-    "Static#library-rail-heading-label: 'Navigation' painted 'Navigati…'": (
-        "#4026 LIB-11: the rail's collapse button reads 'Hide' so 'Navigation' fits"
-    ),
+#: The Starter landing's Get started steps: #4028 owns them, and the brief's
+#: R-grid there is dropped because it would conflict. The rail heading's
+#: 'Navigati…' is not owned: #4026's "Collapse" -> "Hide" alone still paints
+#: it cut at 80x24 Starter (measured 2026-12-12), so this PR gives the
+#: heading its full text as a tooltip (coordinator ruling, 2026-12-12).
+LANDING_CUTS_OWNED_BY_PR_4028: dict[str, str] = {
     "Button#library-hub-step-use: 'Use it in Console' painted 'Use it in Consol'": (
         "#4028 LIB-22: #library-hub-steps.is-narrow stacks the steps below 52 cells"
     ),
@@ -548,7 +545,7 @@ def _unowned_cuts(found: dict[str, list[str]], owned_by_route) -> str:
 def test_every_owned_cut_names_its_open_pr():
     """An owned cut names the open PR (``#NNNN``) and the finding that owns
     it, and is a census line -- never a bare string a route may show."""
-    for owned in (IMPORT_CUTS_OWNED_BY_PR_4085, LANDING_CUTS_OWNED_BY_PR_4026_4028):
+    for owned in (IMPORT_CUTS_OWNED_BY_PR_4085, LANDING_CUTS_OWNED_BY_PR_4028):
         for cut, owner in owned.items():
             assert _OWNER.match(owner), (cut, owner)
             assert re.fullmatch(r"\w+#[\w-]+: '.+' painted '.*'", cut), cut
@@ -577,6 +574,10 @@ def _in_roots(widget, roots) -> bool:
 def census(screen, *, roots=LIBRARY_ROOTS) -> tuple[list[str], set[str]]:
     """Every single-line label painted short of its text without an ellipsis
     whose tooltip holds the full text (AC#8), plus what was examined.
+
+    An ellipsis passes only with the label's EXACT full text as its tooltip:
+    no tooltip, or a tooltip that describes instead of naming the text (the
+    Get started steps' kind), is a cut.
 
     Returns:
         ``(cuts, seen)``: one line per cut, and the ``#id`` and the text of
@@ -646,8 +647,8 @@ async def _route(screen, pilot, found: dict, name: str, *, must_see: str = "", r
 
 
 class _CutProbe(App[None]):
-    """A census that cannot fail proves nothing: these three must read
-    cut / ok / cut."""
+    """A census that cannot fail proves nothing: these four must read
+    cut / ok / cut / cut."""
 
     CSS = """
     #probe-row { width: 12; height: 1; }
@@ -662,6 +663,9 @@ class _CutProbe(App[None]):
         ok.tooltip = "A sentence too long for twelve cells"
         yield ok
         yield Static("Another sentence far too long", id="probe-bare", classes="probe-ellipsis")
+        described = Static("Navigation of the Library", id="probe-described", classes="probe-ellipsis")
+        described.tooltip = "Browse, create and import"  # a description, not the text
+        yield described
 
 
 async def test_the_census_sees_a_cut_and_accepts_an_honest_ellipsis():
@@ -670,9 +674,10 @@ async def test_the_census_sees_a_cut_and_accepts_an_honest_ellipsis():
         await _settle_paint(app.screen, pilot)
         cuts, seen = census(app.screen, roots=())
         found = "\n".join(cuts + offpane_buttons(app.screen, roots=()))
-    assert "#probe-ok" in seen and "#probe-bare" in seen, seen
+    assert {"#probe-ok", "#probe-bare", "#probe-described"} <= seen, seen
     assert "probe-cut" in found, found
     assert "probe-bare" in found, found  # an ellipsis with no tooltip is a cut
+    assert "probe-described" in found, found  # the tooltip must be the full text
     assert "probe-ok" not in found, found
 
 
@@ -765,7 +770,7 @@ async def test_landing_notes_folder_files_and_import_have_no_cut_label():
     # One assert over every route, so a failure names each route's unowned
     # cuts at once. Owned cuts pass whether or not they still appear.
     owned_by_route = {
-        "landing": LANDING_CUTS_OWNED_BY_PR_4026_4028,
+        "landing": LANDING_CUTS_OWNED_BY_PR_4028,
         "import": IMPORT_CUTS_OWNED_BY_PR_4085,
         "import, title in view": IMPORT_CUTS_OWNED_BY_PR_4085,
     }
