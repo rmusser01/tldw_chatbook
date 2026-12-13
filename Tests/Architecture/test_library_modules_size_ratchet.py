@@ -700,7 +700,11 @@ _BUDGETS: dict[str, int] = {
     # items -- a title lookup (page rows, then one read through Trash), an
     # async drop helper with literal toasts, and the refusal's names
     # (+74/-11): 11926 -> 11989 (measured).
-    "tldw_chatbook/UI/Library_Modules/library_media_controller.py": 11989,
+    # 2026-12-12, same task and owner decision, re-review N-1/N-2: Analyze
+    # runs only the ids still selected after its reads (a Done retires it),
+    # and Delete's arm re-checks after its title read (+15/-1): 11989 ->
+    # 12003 (measured).
+    "tldw_chatbook/UI/Library_Modules/library_media_controller.py": 12003,
     # 2026-09-08, wave-8 task 2 (notes controller PR, notes series 2/N):
     # born governed. 185 moved methods carrying 3,934 source lines of body,
     # plus the module docstring, imports, the constructor's 93 keyword-only

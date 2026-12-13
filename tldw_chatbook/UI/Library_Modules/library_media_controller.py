@@ -7170,7 +7170,13 @@ class LibraryMediaController:
         if not self._media_state.select_mode or self._media_state.bulk_delete_in_flight:
             return
         await self._drop_unresolved_library_media_selection(unresolved, action="Delete")
-        if not resolved or not self._media_state.row_selection.count:
+        # Re-review N-2: the drop's title read is one more moment for either.
+        if (
+            not resolved
+            or not self._media_state.select_mode
+            or self._media_state.bulk_delete_in_flight
+            or not self._media_state.row_selection.count
+        ):
             return
         self._media_state.confirming_bulk_delete = True
         # task-4022: a new confirmation supersedes any receipt still
@@ -10025,6 +10031,14 @@ class LibraryMediaController:
                 await self._drop_unresolved_library_media_selection(
                     unresolved, action="Analyze"
                 )
+                # Re-review N-1: the toolbar stayed live through those reads.
+                # A Done retires the press, as it does Delete's arm (a new
+                # session started since is left alone); a deselect is
+                # honoured -- only ids still selected run, in selection order.
+                if not self._media_state.select_mode:
+                    return
+                live = self._media_state.row_selection.ids
+                media_ids = tuple(c for c in media_ids if c in live)
                 if not media_ids:
                     return
                 # Fix round 1 (review I-1): the basket is consumed only now,

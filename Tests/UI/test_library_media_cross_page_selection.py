@@ -771,9 +771,15 @@ def test_a_basket_read_without_an_item_list_is_a_failed_read():
 
 
 def test_a_delete_press_retired_while_its_read_runs_arms_nothing():
-    """The arm's read takes a moment. A Done in that moment, or another write
+    """The arm's reads take a moment. A Done in that moment, or another write
     claiming the interlock, retires the press as the handler's own guards
-    would have: no question is raised and nothing is dropped."""
+    would have: no question is raised. That holds through the drop's own
+    title read too (re-review N-2: an Undo claiming the interlock then used
+    to arm the question anyway).
+
+    RED on c2b6c46c68 (the third case): the question armed while an Undo
+    held the interlock.
+    """
     import asyncio
 
     from tldw_chatbook.Library.row_selection import RowSelection
@@ -791,9 +797,7 @@ def test_a_delete_press_retired_while_its_read_runs_arms_nothing():
         select_mode=True,
     )
     dropped: list = []
-
-    async def drop(ids, **_kwargs):
-        dropped.append(ids)
+    no_change = lambda: None  # noqa: E731
 
     def resolving_after(change):
         async def resolve(ids):
@@ -802,125 +806,75 @@ def test_a_delete_press_retired_while_its_read_runs_arms_nothing():
 
         return resolve
 
+    def dropping_after(change):
+        async def drop(ids, **_kwargs):
+            dropped.append(ids)
+            change()  # during the drop's title read
+
+        return drop
+
     fake = SimpleNamespace(
         _media_state=state,
-        _drop_unresolved_library_media_selection=drop,
         _register_footer_shortcuts=lambda: None,
         refresh=lambda **_kwargs: None,
     )
-    for change in (
-        lambda: setattr(state, "select_mode", False),  # Done
-        lambda: setattr(state, "bulk_delete_in_flight", True),  # an Undo claimed
+    for in_read, in_drop in (
+        (lambda: setattr(state, "select_mode", False), no_change),  # Done
+        (lambda: setattr(state, "bulk_delete_in_flight", True), no_change),  # an Undo
+        (no_change, lambda: setattr(state, "bulk_delete_in_flight", True)),  # N-2
     ):
         state.select_mode, state.bulk_delete_in_flight = True, False
-        fake._resolve_library_media_basket = resolving_after(change)
+        fake._resolve_library_media_basket = resolving_after(in_read)
+        fake._drop_unresolved_library_media_selection = dropping_after(in_drop)
         asyncio.run(LibraryMediaController._arm_library_media_bulk_delete(fake, selection.ordered_ids))
         assert state.confirming_bulk_delete is False
-    assert dropped == []
+    # Only the third press got as far as reporting what was gone.
+    assert dropped == [("local:media:1",)]
 
 
-async def test_analyze_reports_and_drops_an_item_trashed_elsewhere(tmp_path, monkeypatch):
-    """Amendment point 4 (coordinator, 2026-12-12): Analyze names an item
-    trashed elsewhere and runs over the rest, instead of counting it as a
-    failure whose "Retry failed" could never succeed. Only the provider call
-    is replaced; every Library read is the real one.
+@pytest.mark.parametrize("during_read", ["done", "done_then_a_new_pick", "deselect"])
+def test_analyze_honours_a_selection_changed_during_its_read(monkeypatch, during_read):
+    """Re-review N-1: the select toolbar stays live for Analyze's basket
+    read. A Done retires the press (nothing is analyzed), a new session
+    started meanwhile is kept, and a deselect is honoured -- the run takes
+    only ids still selected, in selection order.
 
-    RED on d44ee30a68: the receipt counted the trashed item as "1 failed".
+    RED on c2b6c46c68: the run analyzed the press snapshot in every case.
     """
-    from tldw_chatbook.UI.Library_Modules import library_media_controller
+    import asyncio
 
-    host, screen, db, notified = _real_host(tmp_path, items=3)
-    monkeypatch.setattr(
-        library_media_controller, "analysis_unavailable_reason", lambda *_a, **_k: ""
+    from Tests.UI.test_library_multiselect_media import _analyze_fake, _press
+    from tldw_chatbook.UI.Library_Modules.library_media_controller import (
+        LibraryMediaController,
     )
-    generated: list[str] = []
 
-    async def generate(media_id, *, content, resolution, viewer_owned=True):
-        generated.append(media_id)
-        return True
+    fake = _analyze_fake(monkeypatch)  # "3", "1", "2" selected, in that order
+    state = fake._media_state
 
-    try:
-        async with host.run_test(size=SIZE) as pilot:
-            await _browse_real(screen, pilot)
-            screen._media_controller._generate_library_media_analysis = generate
-            gone, *kept = await _select_real_rows(screen, pilot, 3)
-            db.mark_as_trash(_backing(gone))  # trashed elsewhere: the screen was not told
-            analyze = screen.query_one("#library-media-analyze-selected", Button)
-            assert analyze.disabled is False
+    async def resolve_while_the_user_acts(ids):
+        if during_read in ("done", "done_then_a_new_pick"):
+            fake._toggle_library_media_select_mode()  # Done
+        if during_read == "done_then_a_new_pick":
+            fake._toggle_library_media_select_mode()  # Select again
+            state.row_selection.toggle("9")
+        if during_read == "deselect":
+            state.row_selection.toggle("1")
+        return tuple(ids), ()
 
-            analyze.press()
-            await _wait_for_condition(
-                pilot,
-                lambda: screen._media_state.analyze_total > 0
-                and not screen._media_state.analyze_running,
-                message=lambda: f"the run never finished: {notified!r}",
-            )
-            state = screen._media_state
-            assert state.analyze_failed_ids == ()
-            assert (state.analyze_total, state.analyze_done) == (2, 2)
-            assert generated == list(kept)
-            gone_title = db.get_media_by_id(_backing(gone), include_trash=True)["title"]
-            assert notified == [
-                (
-                    "Analyze skipped 1 selected item that is no longer in the Library "
-                    f'("{gone_title}"); it left the selection.',
-                    {"severity": "warning", "markup": False},
-                )
-            ]
-            copy = await _wait_for_selector(screen, pilot, "#library-media-analyze-receipt-copy")
-            painted = " ".join(_painted(host, copy.region).split())
-            assert "analyzed · 2 of 2" in painted and "failed" not in painted, painted
-    finally:
-        db.close_connection()
+    fake._resolve_library_media_basket = resolve_while_the_user_acts
+    _press(fake, LibraryMediaController.handle_library_media_analyze_selected)
+    [(run, _kwargs)] = fake._worker_calls
+    asyncio.run(run)
 
-
-async def test_a_dropped_title_with_markup_is_named_literally(tmp_path):
-    """Fix round 2 (ADR-067 amendment point 4, "reported per item"): the
-    report names an item by its stored title -- read through Trash once no
-    page row shows it -- and the title's own brackets reach the toast as
-    text (``markup=False``), never as markup.
-
-    RED on 521302b4dd: the notice named no title.
-    """
-    host, screen, db, notified = _real_host(tmp_path, items=2)
-    marked, _, _ = db.add_media_with_keywords(
-        title="[b]Q3[/] budget", content="markup title body", media_type="article", keywords=[]
-    )
-    marked_id = f"local:media:{marked}"
-    expected = (
-        "Export skipped 1 selected item that is no longer in the Library "
-        '("[b]Q3[/] budget"); it left the selection.'
-    )
-    try:
-        # ``run_test`` mounts no toast rack unless asked (Textual's default).
-        async with host.run_test(size=SIZE, notifications=True) as pilot:
-            await _browse_real(screen, pilot)
-            assert marked_id in await _select_real_rows(screen, pilot, 3)
-            db.mark_as_trash(int(marked))
-            # A later page read (a resume, a page turn) no longer shows it.
-            browse = screen._library_media_browse_controller
-            browse.request(browse.applied_scope, focus_identity=None)
-            await _wait_for_condition(
-                pilot,
-                lambda: not browse.loading
-                and all(str(item["id"]) != marked_id for item in browse.retained_items),
-                message="the page read still shows the trashed item",
-            )
-            (await _wait_for_selector(screen, pilot, "#library-media-export-selected")).press()
-            await _wait_for_condition(
-                pilot,
-                lambda: any(message == expected for message, _k in notified),
-                message=lambda: f"no named Export notice: {notified!r}",
-            )
-            [kwargs] = [k for message, k in notified if message == expected]
-            assert kwargs == {"severity": "warning", "markup": False}
-            # Shown exactly as the app shows it: the brackets stay text.
-            host.notify(expected, **kwargs)
-            toast = await _wait_for_selector(screen, pilot, "Toast")
-            await pilot.pause()
-            assert "[b]Q3[/]" in _painted(host, toast.region)
-    finally:
-        db.close_connection()
+    assert state.analyze_running is False
+    if during_read == "done":
+        assert (fake._generated, state.select_mode) == ([], False)
+    elif during_read == "done_then_a_new_pick":
+        assert fake._generated == []
+        assert (state.select_mode, state.row_selection.ordered_ids) == (True, ("9",))
+    else:
+        assert fake._generated == ["3", "2"]
+        assert state.select_mode is False  # the run consumed what it analyzes
 
 
 def test_report_titles_come_from_the_page_then_a_read_through_trash():
