@@ -2654,11 +2654,14 @@ async def test_analyze_selected_snapshots_browse_order_and_starts_one_worker(
     assert kwargs.get("group") == library_screen_module._ANALYZE_SELECTED_WORKER_GROUP
     assert kwargs.get("exclusive") is True
     assert kwargs.get("exit_on_error") is False
-    # Review-selected's precedent: the gesture leaves select mode.
-    assert fake._media_state.select_mode is False
+    # The run is claimed at the press; the basket, and select mode, go only
+    # once its read succeeds (TASK-34000.32 fix round 1, review I-1).
+    assert fake._media_state.select_mode is True
     assert fake._media_state.analyze_running is True
 
     await coro
+    # Review-selected's precedent: the gesture leaves select mode.
+    assert fake._media_state.select_mode is False
     assert fake._generated == ["3", "1", "2"]
     assert fake._media_state.analyze_total == 3
     assert fake._media_state.analyze_done == 3
@@ -2804,10 +2807,23 @@ def test_analyze_press_repaints_the_canvas_when_it_leaves_select_mode(monkeypatc
 
     _press(fake, LibraryMediaController.handle_library_media_analyze_selected)
 
-    assert fake._media_state.select_mode is False
-    assert fake._syncs, "leaving select mode must repaint the canvas at once"
+    # TASK-34000.32 fix round 1 (review I-1): the basket is consumed only
+    # once the run's basket read succeeds, so the press itself keeps it.
+    assert fake._media_state.select_mode is True
+    assert fake._syncs == []
     assert len(fake._worker_calls) == 1
-    fake._worker_calls[0][0].close()  # the captured coroutine is never run here
+    events = []
+    fake.refresh = lambda **k: events.append(("repaint", fake._media_state.select_mode))
+    partition = fake._library_media_unanalyzed_ids
+
+    async def _recorded_partition(media_ids):
+        events.append("partition")
+        return await partition(media_ids)
+
+    fake._library_media_unanalyzed_ids = _recorded_partition
+    asyncio.run(fake._worker_calls[0][0])
+    # Leaving select mode repaints at once -- before the partition pass.
+    assert events[:2] == [("repaint", False), "partition"], events
 
 
 @pytest.mark.asyncio

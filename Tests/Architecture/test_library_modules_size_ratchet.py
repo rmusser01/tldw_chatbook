@@ -689,7 +689,13 @@ _BUDGETS: dict[str, int] = {
     # basket before its first item, so an item trashed elsewhere is named,
     # not counted as a failure "Retry failed" can never fix (+38/-2):
     # 11861 -> 11897 (measured).
-    "tldw_chatbook/UI/Library_Modules/library_media_controller.py": 11897,
+    # 2026-12-12, same task and owner decision, review fix round 1: Analyze
+    # leaves select mode only once its read succeeds, the bulk-delete loop
+    # drops an item another writer trashed mid-run (``already_trashed``), a
+    # read with no item list fails instead of dropping the basket, and
+    # Review's failure copy matches the others (+46/-17): 11897 -> 11926
+    # (measured).
+    "tldw_chatbook/UI/Library_Modules/library_media_controller.py": 11926,
     # 2026-09-08, wave-8 task 2 (notes controller PR, notes series 2/N):
     # born governed. 185 moved methods carrying 3,934 source lines of body,
     # plus the module docstring, imports, the constructor's 93 keyword-only

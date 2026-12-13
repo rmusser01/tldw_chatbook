@@ -840,11 +840,13 @@ class LocalMediaReadingService:
         current = db.get_media_by_id(normalized_media_id, include_trash=True)
         if current is None:
             raise KeyError(f"Local media item not found: {media_id}")
-        if not current.get("is_trash"):
-            if not db.mark_as_trash(normalized_media_id):
-                raise ValueError(
-                    f"Local media item could not be moved to trash: {media_id}"
-                )
+        if current.get("is_trash"):
+            # TASK-34000.32 (ADR-067 amendment point 4): still ``ok`` (the
+            # item is in Trash), but said apart, so a bulk delete never counts
+            # another writer's trash as its own, or restores it on Undo.
+            return {"ok": True, "media_id": normalized_media_id, "already_trashed": True}
+        if not db.mark_as_trash(normalized_media_id):
+            raise ValueError(f"Local media item could not be moved to trash: {media_id}")
         return {"ok": True, "media_id": normalized_media_id}
 
     def restore_media_item(

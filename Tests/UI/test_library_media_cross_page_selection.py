@@ -553,24 +553,39 @@ def test_the_unresolved_notice_names_the_action_and_agrees_in_number():
     )
 
 
-def test_a_basket_read_that_fails_acts_on_nothing_and_drops_nothing():
+def test_a_basket_read_that_fails_acts_on_nothing_and_drops_nothing(monkeypatch):
     """Amendment point 4's limit: an unreadable Library is not a refusal.
-    Export, Delete's arm and Delete's confirm each say the read failed, keep
-    the whole basket and act on nothing; the arm raises no question, and the
-    confirm withdraws its own and releases the write interlock it claimed."""
+    Analyze, Review, Export, Delete's arm and Delete's confirm each say the
+    read failed, keep the whole basket and act on nothing; the arm raises no
+    question, and the confirm withdraws its own and releases the write
+    interlock it claimed. Analyze leaves select mode only once its read has
+    succeeded (fix round 1, review I-1: it used to clear the basket first).
+
+    RED on 5e8d022ccc: Analyze's failed read had already emptied the basket
+    and left select mode.
+    """
     import asyncio
     import types
 
     from tldw_chatbook.Library.row_selection import RowSelection
+    from tldw_chatbook.UI.Library_Modules import library_media_controller as controller_module
     from tldw_chatbook.UI.Library_Modules.library_media_controller import (
         LibraryMediaController,
     )
 
+    monkeypatch.setattr(
+        controller_module,
+        "resolve_ingest_analysis_provider",
+        lambda _config: SimpleNamespace(ready=True),
+    )
+    monkeypatch.setattr(controller_module, "analysis_unavailable_reason", lambda _r: "")
+    basket = ("local:media:4", "local:media:1")
     selection = RowSelection("media")
-    for canonical in ("local:media:4", "local:media:1"):
+    for canonical in basket:
         selection.toggle(canonical)
     notified: list = []
     released: list = []
+    workers: list = []
 
     async def unreadable(ids):
         raise OSError("database is locked")
@@ -578,45 +593,144 @@ def test_a_basket_read_that_fails_acts_on_nothing_and_drops_nothing():
     async def never(*_args, **_kwargs):
         raise AssertionError("acted on a basket nobody could read")
 
+    state = SimpleNamespace(
+        row_selection=selection,
+        bulk_delete_in_flight=False,
+        confirming_bulk_delete=False,
+        select_mode=True,
+        analyze_running=False,
+        analyze_total=0,
+        analyze_done=0,
+        analyze_failed_ids=(),
+        analyze_choice=None,
+        analyze_reason_cache=None,
+        analyze_origin=None,
+    )
     fake = SimpleNamespace(
         app_instance=SimpleNamespace(
-            notify=lambda message, **kwargs: notified.append((message, kwargs))
+            app_config={},
+            notify=lambda message, **kwargs: notified.append((message, kwargs)),
         ),
-        _media_state=SimpleNamespace(
-            row_selection=selection,
-            bulk_delete_in_flight=False,
-            confirming_bulk_delete=False,
-            select_mode=True,
-        ),
+        _media_state=state,
         _resolve_library_media_basket=unreadable,
         _open_library_export_canvas=never,
         _delete_library_media_selection=never,
+        _review_selected_worker=never,
         _complete_library_media_mutation=lambda **kwargs: released.append(kwargs),
         _register_footer_shortcuts=lambda: None,
+        run_worker=lambda work, **_kwargs: workers.append(work),
         refresh=lambda **_kwargs: None,
     )
     for seam in (
         "_notify_library_media_delete_warning",
         "_drop_unresolved_library_media_selection",
+        "_start_library_media_analyze",
+        "_analyze_library_media_selection",
+        "_clear_library_media_analyze_receipt",
+        "_exit_library_media_select_mode",
     ):
         setattr(fake, seam, types.MethodType(getattr(LibraryMediaController, seam), fake))
 
     press = SimpleNamespace(stop=lambda: None)
+    LibraryMediaController.handle_library_media_analyze_selected(fake, press)
+    [analyze] = workers
+    asyncio.run(analyze)
+    assert (selection.ordered_ids, state.select_mode, state.analyze_running) == (
+        basket,
+        True,
+        False,
+    )
+    asyncio.run(LibraryMediaController._review_library_media_basket(fake, basket))
     asyncio.run(LibraryMediaController.handle_library_media_export_selected(fake, press))
-    asyncio.run(LibraryMediaController._arm_library_media_bulk_delete(fake, selection.ordered_ids))
-    assert fake._media_state.confirming_bulk_delete is False
-    fake._media_state.confirming_bulk_delete = True  # armed before the read began failing
-    fake._media_state.bulk_delete_in_flight = True  # the confirm's claim
-    asyncio.run(LibraryMediaController._delete_library_media_basket(fake, selection.ordered_ids))
+    asyncio.run(LibraryMediaController._arm_library_media_bulk_delete(fake, basket))
+    assert state.confirming_bulk_delete is False
+    state.confirming_bulk_delete = True  # armed before the read began failing
+    state.bulk_delete_in_flight = True  # the confirm's claim
+    asyncio.run(LibraryMediaController._delete_library_media_basket(fake, basket))
 
+    unchecked = "Couldn't check the selected items; "
     assert notified == [
-        ("Couldn't check the selected items; nothing was exported.", {"severity": "warning"}),
-        ("Couldn't check the selected items; nothing was deleted.", {"severity": "warning"}),
-        ("Couldn't check the selected items; nothing was deleted.", {"severity": "warning"}),
+        (unchecked + "nothing was analyzed.", {"severity": "warning"}),
+        (unchecked + "no review set was built.", {"severity": "warning"}),
+        (unchecked + "nothing was exported.", {"severity": "warning"}),
+        (unchecked + "nothing was deleted.", {"severity": "warning"}),
+        (unchecked + "nothing was deleted.", {"severity": "warning"}),
     ]
-    assert selection.ordered_ids == ("local:media:4", "local:media:1")
-    assert fake._media_state.confirming_bulk_delete is False
+    assert selection.ordered_ids == basket
+    assert state.select_mode is True
+    assert state.confirming_bulk_delete is False
     assert released == [{}]
+
+
+def test_the_basket_read_chunks_by_200_and_keeps_selection_order():
+    """Guard (review minor 4): a 450-item basket is read in chunks of 200,
+    200 and 50, each in selection order; the read's own row order never
+    reorders the result, and an id a later chunk leaves out is unresolved."""
+    import asyncio
+
+    from tldw_chatbook.UI.Library_Modules.library_media_controller import (
+        LibraryMediaController,
+    )
+
+    basket = tuple(f"local:media:{n}" for n in range(450, 0, -1))
+    missing = 100  # in the second chunk (basket positions 200-399 hold 250..51)
+    reads: list[tuple[list[int], int]] = []
+
+    async def search(**kwargs):
+        chunk = list(kwargs["id_allowlist"])
+        reads.append((chunk, kwargs["limit"]))
+        rows = [{"backing_media_id": b} for b in reversed(chunk) if b != missing]
+        return {"items": rows}
+
+    async def passthrough(call, *args, isolate_in_worker=False, **kwargs):
+        return await call(*args, **kwargs)
+
+    fake = SimpleNamespace(
+        app_instance=SimpleNamespace(
+            media_reading_scope_service=SimpleNamespace(search_media=search)
+        ),
+        _run_library_service_call=passthrough,
+    )
+    resolved, unresolved = asyncio.run(
+        LibraryMediaController._resolve_library_media_basket(fake, basket)
+    )
+    assert [(len(chunk), limit) for chunk, limit in reads] == [(200, 200), (200, 200), (50, 50)]
+    assert [b for chunk, _ in reads for b in chunk] == list(range(450, 0, -1))
+    assert unresolved == ("local:media:100",)
+    assert resolved == tuple(c for c in basket if c != "local:media:100")
+
+
+def test_a_basket_read_without_an_item_list_is_a_failed_read():
+    """Review minor 3: a payload that is not an item list must not read as
+    "every selected item is gone" (that would drop the whole basket). It
+    raises, so every caller takes its drops-nothing path.
+
+    RED on 5e8d022ccc: each shape returned the whole basket as unresolved.
+    """
+    import asyncio
+
+    from tldw_chatbook.UI.Library_Modules.library_media_controller import (
+        LibraryMediaController,
+    )
+
+    async def passthrough(call, *args, isolate_in_worker=False, **kwargs):
+        return await call(*args, **kwargs)
+
+    for payload in (None, {}, {"items": None}, {"items": "rows"}):
+
+        async def search(payload=payload, **_kwargs):
+            return payload
+
+        fake = SimpleNamespace(
+            app_instance=SimpleNamespace(
+                media_reading_scope_service=SimpleNamespace(search_media=search)
+            ),
+            _run_library_service_call=passthrough,
+        )
+        with pytest.raises(RuntimeError, match="no item list"):
+            asyncio.run(
+                LibraryMediaController._resolve_library_media_basket(fake, ("local:media:4",))
+            )
 
 
 def test_a_delete_press_retired_while_its_read_runs_arms_nothing():

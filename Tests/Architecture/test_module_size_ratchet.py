@@ -1883,7 +1883,11 @@ _BUDGETS: dict[str, int] = {
     "tldw_chatbook/UI/Console_Modules/session.py": 6980,
     "tldw_chatbook/DB/Subscriptions_DB.py": 6996,
     # 2026-12-07, PR #3890 (RAG keyword evidence plumbing): +10 -> 6,849.
-    "tldw_chatbook/Media/local_media_reading_service.py": 6849,
+    # 2026-12-12, TASK-34000.32 L-19 fix round 1 (owner decision: expand
+    # limits, don't contort code): trashing an item already in Trash says
+    # so (``already_trashed``), so a bulk Delete never counts or restores
+    # another writer's trash (+7/-5): 6849 -> 6851 (measured).
+    "tldw_chatbook/Media/local_media_reading_service.py": 6851,
     # 2026-10-31: re-measured after rebasing onto dev 198eca8b93 (owner rule: exact, or dev's row + this branch's growth where dev exceeds it): 6686 -> 6701.
     # 2026-10-31: re-measured after rebasing onto dev 4d6764b132 (owner rule: exact, or dev's row + this branch's growth where dev exceeds it): 6751 -> 6766.
     # PR3295, 2026-10-31: user size waiver; exact integrated measurement.

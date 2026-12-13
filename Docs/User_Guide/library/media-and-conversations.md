@@ -409,9 +409,10 @@ Delete check the selection before they act, say how many items they skipped
 ("Delete skipped 1 selected item that is no longer in the Library; it left
 the selection."), and act on the rest: Analyze's receipt never counts it
 as failed, Delete's question counts only items still in the Library, and
-Delete's receipt and Undo cover only what it trashed.
-If that check cannot read the Library, nothing leaves the selection and the
-action does not run. A failed request keeps the last applied page
+Delete's receipt and Undo cover only what it trashed, even when another
+program trashes a selected item while Delete is running. If that check
+cannot read the Library, nothing leaves the selection (select mode stays
+on) and the action does not run. A failed request keeps the last applied page
 visible instead of silently replacing it with a partial or broad Library
 snapshot.
 

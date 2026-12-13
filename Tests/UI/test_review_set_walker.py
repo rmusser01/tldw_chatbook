@@ -1713,7 +1713,7 @@ def test_review_selected_handler_shares_the_one_id_coercion():
     assert fake.dropped == [(("media-9", "local:media:0"), "Review")]
 
 
-def test_review_selected_handler_starts_nothing_when_no_id_coerces():
+def test_review_selected_handler_builds_nothing_when_no_id_coerces():
     """All-junk selection: no set is built, rather than an empty review set.
 
     TASK-34000.32 (ADR-067 amendment point 4): the basket worker runs, finds

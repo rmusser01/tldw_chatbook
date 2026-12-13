@@ -638,3 +638,61 @@ async def test_bulk_delete_confirm_drops_an_item_trashed_after_it_armed(tmp_path
             assert notified == [(_DELETE_SKIPPED_ONE, {"severity": "warning"})]
     finally:
         db.close_connection()
+
+
+@pytest.mark.asyncio
+@pytest.mark.bootstrap_profile  # TASK-41772: _build_test_app reads config
+async def test_bulk_delete_never_claims_an_item_trashed_during_its_own_calls(
+    tmp_path, monkeypatch
+):
+    """Task 6b review, minor 1: the confirm's read cannot see an item another
+    writer trashes while the per-item calls run. The local trash call now
+    says so (``already_trashed``), and the loop treats that item as not
+    trashed by this delete: named, kept off the receipt and the rail
+    decrement, and left in Trash by Undo.
+
+    RED on 5e8d022ccc: the receipt named all three items.
+    """
+    host, screen, db, db_path = _real_media_host(tmp_path, items=4)
+    notified = host.app_instance.library_media_notifications
+    service = host.app_instance.media_reading_scope_service
+    real_delete = service.delete_media_item
+    try:
+        async with host.run_test(size=(235, 52)) as pilot:
+            await _browse_media(screen, pilot)
+            await _wait_for_painted_media_count(host, screen, pilot, 4)
+            first, gone, last = await _select_media_rows(screen, pilot, 3)
+            raced: list[int] = []
+
+            async def racing_delete(**kwargs):
+                # The other writer lands after the confirm's read, while this
+                # delete is still working through its calls.
+                if not raced:
+                    raced.append(_backing(gone))
+                    assert db.mark_as_trash(_backing(gone)) is True
+                return await real_delete(**kwargs)
+
+            monkeypatch.setattr(service, "delete_media_item", racing_delete)
+            screen.query_one("#library-media-delete-selected", Button).press()
+            await _wait_for_condition(
+                pilot,
+                lambda: bool(screen.query("#library-media-bulk-delete-confirm")),
+                message="The confirm never armed.",
+            )
+            await pilot.pause()
+            await _confirm_bulk_delete(screen, pilot)
+
+            assert raced == [_backing(gone)]
+            assert screen._media_state.delete_receipt_ids == (first, last)
+            receipt = _painted_copy(host, screen, "#library-media-bulk-delete-receipt-copy")
+            assert "deleted · 2 items · in Trash" in receipt, receipt
+            # The rail drops by what this delete trashed (4 - 2). The other
+            # writer's trash is the next snapshot read's to count.
+            await _wait_for_painted_media_count(host, screen, pilot, 2)
+            assert notified == [(_DELETE_SKIPPED_ONE, {"severity": "warning"})]
+
+            await _undo_bulk_delete(screen, pilot)
+            assert _fresh_is_trash(db_path, _backing(gone)) == 1
+            assert [_fresh_is_trash(db_path, _backing(k)) for k in (first, last)] == [0, 0]
+    finally:
+        db.close_connection()

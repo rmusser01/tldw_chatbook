@@ -6970,7 +6970,8 @@ class LibraryMediaController:
             ``(resolved, unresolved)``, each in selection order.
 
         Raises:
-            RuntimeError: The scope service has no ``search_media``.
+            RuntimeError: The scope service has no ``search_media``, or a
+                read returned no item list.
             Exception: Whatever the read raised. The caller reports it and
                 drops nothing: an unreadable Library is not a refusal.
         """
@@ -6996,7 +6997,11 @@ class LibraryMediaController:
                 limit=len(chunk),
                 offset=0,
             )
-            items = payload.get("items", []) if isinstance(payload, Mapping) else []
+            items = payload.get("items") if isinstance(payload, Mapping) else None
+            # Fix round 1 (review minor 3): a payload that is not an item list
+            # is a failed read, never "every selected item is gone".
+            if not isinstance(items, (list, tuple)):
+                raise RuntimeError("Media search returned no item list.")
             found.update(int(item["backing_media_id"]) for item in items)
         resolved = tuple(c for c in canonical_ids if backing[c] in found)
         unresolved = tuple(c for c in canonical_ids if backing[c] not in found)
@@ -7034,7 +7039,10 @@ class LibraryMediaController:
             )
             notify = getattr(self.app_instance, "notify", None)
             if callable(notify):
-                notify("Couldn't build the review set.", severity="error")
+                notify(
+                    "Couldn't check the selected items; no review set was built.",
+                    severity="warning",
+                )
             return
         self._drop_unresolved_library_media_selection(unresolved, action="Review")
         backing_ids = tuple(
@@ -7195,12 +7203,12 @@ class LibraryMediaController:
         """Mutation worker: resolve the confirmed basket again, then delete it.
 
         TASK-34000.32 (ADR-067 amendment point 4; Task 6 review I-1). The
-        arm counted the basket, but an item trashed elsewhere while the
-        question stood would still read as deleted (``delete_media_item``
-        answers ``ok`` for an id already in Trash). So the basket is
-        resolved right before the calls: what is gone is named and dropped,
-        and only the rest reach ``_delete_library_media_selection``, whose
-        receipt, rail count and Undo then cover only what it trashed. A
+        arm counted the basket, but an item may have been trashed elsewhere
+        while the question stood. So the basket is resolved right before the
+        calls: what is gone is named and dropped, and only the rest reach
+        ``_delete_library_media_selection``. An item trashed after this read
+        answers ``already_trashed``, and that loop drops it the same way, so
+        its receipt, rail count and Undo cover only what it trashed. A
         failed read deletes nothing and drops nothing. Every path that does
         not hand off releases the interlock the confirm claimed.
 
@@ -7252,7 +7260,9 @@ class LibraryMediaController:
         actually deleted (rail counts update in place, AC3). TASK-34000.32
         (ADR-067 amendment point 4): trashed and refused ids both leave the
         selection; a missing service refuses nothing, so the selection
-        stays. A full success exits select mode
+        stays. An id answered ``already_trashed`` was another writer's: it
+        is named and dropped, and kept off the receipt, the rail count and
+        Undo (fix round 1, review minor 1). A full success exits select mode
         entirely -- the action the toolbar was armed for is done; any
         failure keeps select mode active and surfaces a quiet warning
         naming the failure count, mirroring
@@ -7285,22 +7295,30 @@ class LibraryMediaController:
             delete_media_item = getattr(service, "delete_media_item", None)
             failed: list[str] = []
             refused: list[str] = []
+            gone: list[str] = []
             if callable(delete_media_item):
                 for media_id in media_ids:
                     try:
-                        await self._run_library_service_call(
+                        result = await self._run_library_service_call(
                             delete_media_item,
                             mode="local",
                             media_id=self._required_library_media_backing_id(media_id),
                             isolate_in_worker=True,
                         )
-                        succeeded.append(media_id)
                     except Exception:
                         logger.warning(
                             "Failed to delete Library media item in bulk delete."
                         )
                         failed.append(media_id)
                         refused.append(media_id)
+                        continue
+                    # TASK-34000.32 fix round 1 (review minor 1): already in
+                    # Trash means another writer trashed it after the
+                    # confirm's read -- not this delete's to count or undo.
+                    if isinstance(result, Mapping) and result.get("already_trashed"):
+                        gone.append(media_id)
+                    else:
+                        succeeded.append(media_id)
             else:
                 failed = list(media_ids)
             # TASK-34000.32 (ADR-067 amendment point 4, pre-flight P6): an
@@ -7308,6 +7326,8 @@ class LibraryMediaController:
             # leaves the basket. "Service unavailable" refuses nothing, so
             # that path keeps the selection.
             self._media_state.row_selection.discard_all(refused)
+            if gone:
+                self._drop_unresolved_library_media_selection(gone, action="Delete")
 
             if succeeded:
                 # task-31943: ``succeeded`` holds canvas row ids
@@ -7361,7 +7381,7 @@ class LibraryMediaController:
                     self._reset_library_media_reader_to_no_selection()
 
             # task-4022 AC2: the receipt for THIS action -- already cleared
-            # at arm-time (``handle_library_media_delete_selected``), so
+            # at arm-time (``_arm_library_media_bulk_delete``), so
             # this always reflects only what just happened, never a stale
             # earlier batch.
             self._media_state.delete_receipt_ids = tuple(succeeded)
@@ -7859,7 +7879,7 @@ class LibraryMediaController:
 
         task-14901 (ADR-055): arming also supersedes any receipt still
         showing from an earlier delete (bulk or single) -- mirroring
-        ``handle_library_media_delete_selected``'s arm-time clear, so a
+        ``_arm_library_media_bulk_delete``'s arm-time clear, so a
         completed receipt always reflects only what just happened.
 
         Args:
@@ -9836,7 +9856,8 @@ class LibraryMediaController:
             resolve_basket: Whether the run first resolves ``media_ids``
                 against the Library (TASK-34000.32, ADR-067 amendment point
                 4). Only the Select-mode gesture asks: its ids are a basket
-                that may hold items trashed or deleted elsewhere.
+                that may hold items trashed or deleted elsewhere. Leaving
+                select mode then waits for that read to succeed.
         """
         if self._media_state.analyze_running:
             notify = getattr(self.app_instance, "notify", None)
@@ -9855,7 +9876,7 @@ class LibraryMediaController:
             return
         self._media_state.analyze_reason_cache = None
         self._clear_library_media_analyze_receipt()
-        if self._media_state.select_mode:
+        if self._media_state.select_mode and not resolve_basket:
             # task-31233's precedent, including its canvas sync: a bulk
             # action that runs leaves select mode, and without the repaint
             # the checkbox toolbar stays on screen over an already-cleared
@@ -9863,6 +9884,7 @@ class LibraryMediaController:
             # pass (one DB read per selected id) later. A caller outside
             # select mode (the Import queue's run) never enters it, so this
             # block is a no-op there -- verified by test, not special-cased.
+            # A basket run leaves only once its read succeeds (the worker).
             self._exit_library_media_select_mode(announce_discard=False)
             _sync_library_canvas(self, "media")
         self._media_state.analyze_running = True
@@ -9918,7 +9940,7 @@ class LibraryMediaController:
             resolve_basket: See ``_start_library_media_analyze``. What is
                 gone is named and dropped with the shared sentence and never
                 enters the receipt, whose "Retry failed" could not fix it; a
-                read that fails analyzes nothing.
+                read that fails analyzes nothing and keeps the basket.
         """
         try:
             if resolve_basket:
@@ -9942,6 +9964,13 @@ class LibraryMediaController:
                 )
                 if not media_ids:
                     return
+                # Fix round 1 (review I-1): the basket is consumed only now,
+                # with the read done and a run to start -- a failed read
+                # above keeps it, and select mode, as the user built them.
+                # The repaint is task-31233's, one read after the press.
+                if self._media_state.select_mode:
+                    self._exit_library_media_select_mode(announce_discard=False)
+                    _sync_library_canvas(self, "media")
             if not overwrite:
                 unanalyzed = await self._library_media_unanalyzed_ids(media_ids)
                 if len(unanalyzed) != len(media_ids):
