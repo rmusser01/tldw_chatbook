@@ -31039,7 +31039,12 @@ class LibraryScreen(BaseAppScreen):
             rows = await self._run_library_service_call(
                 self._collect_review_set_picker_rows, isolate_in_worker=True
             )
-            decision = await self._push_review_set_picker(rows)
+            # TASK-34000.36 L-34: the picker's action shows the count Read
+            # later's confirmation quotes, from the one counter both read.
+            read_later_count = await self._media_controller._library_read_later_count()
+            decision = await self._push_review_set_picker(
+                rows, read_later_count=read_later_count
+            )
             if decision is None:
                 return
             from tldw_chatbook.Widgets.Library.library_review_set_picker import (
@@ -31200,13 +31205,23 @@ class LibraryScreen(BaseAppScreen):
         return build_picker_rows(sets, lambda candidate: candidate in live_ids)
 
     async def _push_review_set_picker(
-        self, rows: list[tuple[str, str, str, bool]]
+        self,
+        rows: list[tuple[str, str, str, bool]],
+        *,
+        read_later_count: int | None = None,
     ) -> tuple[str, str] | None:
         """Push the picker modal and await its decision.
 
+        Args:
+            rows: The pre-computed ``(set_id, name, progress, active)`` rows.
+            read_later_count: The read-later count for the picker's "Review
+                read-later (N)" action, or ``None`` to show no number
+                (TASK-34000.36 L-34).
+
         Returns:
-            ``("open", set_id)`` | ``("dismiss", set_id)``, or ``None`` on
-            cancel (or when the host cannot push modals).
+            ``("open", set_id)`` | ``("dismiss", set_id)`` |
+            ``("read_later", "")``, or ``None`` on cancel (or when the host
+            cannot push modals).
         """
         push_screen_wait = getattr(self.app, "push_screen_wait", None)
         if not callable(push_screen_wait):
@@ -31215,7 +31230,9 @@ class LibraryScreen(BaseAppScreen):
             LibraryReviewSetPickerDialog,
         )
 
-        return await push_screen_wait(LibraryReviewSetPickerDialog(rows))
+        return await push_screen_wait(
+            LibraryReviewSetPickerDialog(rows, read_later_count=read_later_count)
+        )
 
     def _activate_review_set(self, set_id: str) -> int | None:
         """Activate ``set_id`` and return its landing backing id (off-loop).

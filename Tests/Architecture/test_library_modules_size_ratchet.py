@@ -631,7 +631,11 @@ _BUDGETS: dict[str, int] = {
     # repaint instead of replacing it. The browse sync's one canvas call
     # says so (+5 lines) under a three-line comment: 11252 -> 11260
     # (+8, measured).
-    "tldw_chatbook/UI/Library_Modules/library_media_controller.py": 11260,
+    # 2026-12-13, TASK-34000.36 L-34 (owner decision: expand limits, don't
+    # contort code): Read later names where the item went; the one
+    # read-later counter (``_library_read_later_count``) the confirmation
+    # and the Sets picker both read: 11260 -> 11301 (+41, measured).
+    "tldw_chatbook/UI/Library_Modules/library_media_controller.py": 11301,
     # 2026-09-08, wave-8 task 2 (notes controller PR, notes series 2/N):
     # born governed. 185 moved methods carrying 3,934 source lines of body,
     # plus the module docstring, imports, the constructor's 93 keyword-only

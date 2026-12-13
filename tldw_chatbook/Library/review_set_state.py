@@ -402,3 +402,51 @@ def is_complete(items: tuple[ReviewSetItem, ...], is_live: IsLive) -> bool:
     """
     live = _live_items(items, is_live)
     return bool(live) and all(item.done for item in live)
+
+
+# TASK-34000.36 L-34 (owner ruling, 2026-12-13): Media ▸ Sets ▸ "Review
+# read-later (N)" is the one place items saved for later are found again.
+# Read later's confirmation names it, and the Sets picker's action shows the
+# same count, so the two read alike.
+
+READ_LATER_ENTRY: str = "Review read-later"
+"""The Sets picker's action that builds a set from the read-later queue."""
+
+READ_LATER_EMPTY_REASON: str = (
+    "Review read-later unavailable — nothing is saved for later. "
+    "Press Read later on an open Media item."
+)
+"""Why the picker's read-later action is disabled when the queue is empty."""
+
+
+def read_later_entry_label(count: int | None) -> str:
+    """Return the picker action's label, with the queue count when known.
+
+    Args:
+        count: How many items are saved for later, or ``None`` when no
+            counter could answer.
+
+    Returns:
+        ``"Review read-later"`` for ``None``, else ``"Review read-later (N)"``.
+    """
+    if count is None:
+        return READ_LATER_ENTRY
+    return f"{READ_LATER_ENTRY} ({count})"
+
+
+def read_later_saved_notice(count: int | None) -> str:
+    """Return Read later's confirmation, naming where the item can be found.
+
+    Args:
+        count: The read-later count after the save, or ``None`` to leave the
+            number out.
+
+    Returns:
+        ``"Saved for later · find it in Media ▸ Sets ▸ "`` plus the picker
+        action's label (:func:`read_later_entry_label`) and a full stop.
+    """
+    return (
+        "Saved for later · find it in Media ▸ Sets ▸ "
+        + read_later_entry_label(count)
+        + "."
+    )

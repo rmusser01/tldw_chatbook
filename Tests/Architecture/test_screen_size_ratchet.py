@@ -1805,7 +1805,18 @@ _BUDGETS: dict[str, tuple[str, int, int]] = {
     #: names what its Enter does ("ask <model>" on the Search canvas in RAG
     #: Answer, "run search" elsewhere): 33650 -> 33658 lines, methods
     #: unchanged at 1318 (measured).
-    "tldw_chatbook/UI/Screens/library_screen.py": ("LibraryScreen", 33658, 1318),
+    #: 2026-12-15, TASK-34000.36 rebase onto dev 042fd3b149 (owner decision:
+    #: expand limits, don't contort code; dev's row + this branch's growth):
+    #: dev's file measures 33676 lines / 1319 methods under dev's row
+    #: 33658/1318 (#4059, ec92d12f8e, grew it +18 lines / +1 method without a
+    #: re-pin). The TASK-34000.36 / TASK-32910 blocks below were measured on
+    #: base 5f89b829c1 (33648/1318); the row is dev's measured size plus this
+    #: branch's measured growth (+278 lines, +6 methods at 28f29dff57).
+    #: 2026-12-13, TASK-34000.36 L-34 (owner decision: expand limits, don't
+    #: contort code): the Sets picker is handed the read-later count
+    #: (``_review_set_picker_worker`` and ``_push_review_set_picker``):
+    #: 33648 -> 33665 lines, methods unchanged at 1318 (measured).
+    "tldw_chatbook/UI/Screens/library_screen.py": ("LibraryScreen", 33693, 1319),
 }
 
 # Retired 2026-09-19 (core-review TASK-32809.1). This was a one-time guard

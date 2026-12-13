@@ -690,13 +690,24 @@ def _picker_fake(service, *, decision, live_ids=None):
 
     fake._run_library_service_call = run_call
     pushed: list = []
+    pushed_kwargs: list[dict] = []
 
-    async def push(rows):
+    async def push(rows, **kwargs):
         pushed.append(rows)
+        pushed_kwargs.append(kwargs)
         return decision
 
     fake._push_review_set_picker = push
     fake._pushed = pushed
+    fake._pushed_kwargs = pushed_kwargs
+
+    # TASK-34000.36 L-34: the picker's read-later count is the media
+    # controller's real counter, reached at call time so the old nodes still
+    # run on code that never asks for it.
+    async def read_later_count():
+        return await LibraryMediaController._library_read_later_count(fake)
+
+    fake._media_controller = SimpleNamespace(_library_read_later_count=read_later_count)
     syncs: list[bool] = []
     fake._sync_library_media_viewer_or_recompose = lambda: syncs.append(True)
     fake._syncs = syncs
@@ -1693,3 +1704,39 @@ def test_review_selected_handler_starts_nothing_when_no_id_coerces():
     controller.handle_library_media_review_selected(SimpleNamespace(stop=lambda: None))
 
     assert started == []
+
+
+# --- TASK-34000.36 (L-34): the picker is handed the read-later count -------
+
+
+@pytest.mark.asyncio
+async def test_picker_worker_hands_the_picker_the_read_later_count(tmp_path):
+    """AC#6b: the count is Home's counter over the real Media DB, so a trashed
+    saved item is not counted. RED on 5f89b829c1: the push carries no keywords."""
+    from tldw_chatbook.DB.Client_Media_DB_v2 import MediaDatabase
+
+    media_db = MediaDatabase(db_path=str(tmp_path / "media.db"), client_id="t")
+    ids = []
+    for index in range(3):
+        media_id, _uuid, _msg = media_db.add_media_with_keywords(
+            title=f"Later {index}", media_type="document", content=f"c{index}"
+        )
+        ids.append(media_id)
+        media_db.save_media_to_read_it_later(media_id)
+    media_db.mark_as_trash(ids[1])
+    fake = _picker_fake(_service(tmp_path), decision=None)
+    fake.app_instance.media_db = media_db
+
+    await fake._review_set_picker_worker()
+
+    assert fake._pushed_kwargs == [{"read_later_count": 2}]
+
+
+@pytest.mark.asyncio
+async def test_picker_worker_passes_no_count_without_a_media_db(tmp_path):
+    """No counter, no number: the picker keeps its plain label."""
+    fake = _picker_fake(_service(tmp_path), decision=None)
+
+    await fake._review_set_picker_worker()
+
+    assert fake._pushed_kwargs == [{"read_later_count": None}]
