@@ -215,13 +215,16 @@ the pre-send Request estimate, stay a qualified estimate (TASK-34100.5.3.1.1).
 **When it fires.** Measured on 2026-12-11 on dev 647f3e6484 with
 `catalog_schema_tokens`, the planner's own measure (fenced: the Qwen2.5-0.5B GGUF id
 on llama.cpp; native: gpt-4 on OpenAI). `find_tools` lists the deferred catalog in
-its description, capped at 700 characters, so compact discovery has a range:
+its description, capped at 700 characters, so compact discovery has a range. The cap
+bounds characters, not tokens: the capped figures below are the production catalog's
+listing, and a listing of many short, distinct-prefix names packs more tokens into the
+same 700 characters.
 
 | Request part | Fenced | Native |
 |---|---|---|
 | Light set with ask_user | 780 | 483 |
 | Light set without ask_user | 271 | 131 |
-| Compact: find_tools (empty to capped listing) + load_tools + read_agent_messages | 338 to 617 | 181 to 460 |
+| Compact: find_tools (empty to the production catalog's capped listing) + load_tools + read_agent_messages | 338 to 617 | 181 to 460 |
 | Compact without the progress reader, empty listing | 264 | 119 |
 | Light "answer directly" line | 14 | 14 |
 | Compact discovery line, plus the progress instructions | 26, plus 51 | 26, plus 51 |
@@ -232,12 +235,17 @@ its description, capped at 700 characters, so compact discovery has a range:
   smaller than any compact request that carries the progress reader. This is the
   band the rung exists for: there, turning Full agent tools on used to leave fewer
   tools than light mode.
-- With ask_user on and fenced tools, the light set (794 with its line) is larger
-  than compact discovery at any listing (at most 694): wherever compact fails, the
-  rung fails too, and the send stays tool-less, as light mode would send it.
-- With ask_user on and native tools, a listing near the 700-character cap makes
-  compact (up to 537 with its lines) larger than the light set (497), so the rung
-  can fire in that band of at most about 40 tokens.
+- With ask_user on and fenced tools, for the catalogs measured, the light set (794
+  with its line) is larger than compact discovery at any of their listings (at most
+  694): wherever compact fails, the rung fails too, and the send stays tool-less, as
+  light mode would send it.
+- With ask_user on and native tools, for the catalogs measured, a listing near the
+  700-character cap makes compact (up to 537 with its lines) larger than the light
+  set (497), so the rung can fire in that band of about 40 tokens.
+- Neither bound is universal, because the cap bounds characters. In a code-review
+  probe (2026-12-12), 60 short tools with distinct prefixes filled the listing with
+  enough tokens that the rung, ask_user included, fired at 2,694-2,706 words fenced
+  and 2,848-3,000 native.
 
 These are measurements of today's schemas; re-measure after a schema change
 (lessons-live-verification.md, "Re-run size-sensitive live checks after a rebase").

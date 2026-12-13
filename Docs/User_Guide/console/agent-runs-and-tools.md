@@ -160,10 +160,13 @@ sub-agent reports. When even those do not fit beside a long conversation,
 the send carries the light set instead, if that fits — with plain chat's
 short prompt, and no sub-agents, skills or chat forks, so a model that names
 one anyway runs nothing — and otherwise no tools. With ask-you-a-question
-(`ask_user`) on, the light set is usually larger than that compact fallback
-(always when tools are written into the prompt; with native tool calls, all
-but a narrow band of about 40 tokens), so a send with no room for one rarely
-has room for the other: in practice the light set takes over when `ask_user`
+(`ask_user`) on, the light set is usually larger than that compact fallback.
+For the tool catalogs measured it always was when tools are written into the
+prompt, and with native tool calls in all but a narrow band of about 40
+tokens. The fallback's list of tool names is capped in characters, not
+tokens, so a catalog of many short tool names can make it larger. Either way,
+a send with no room for one rarely has room for the other: in practice the
+light set takes over when `ask_user`
 is off (its own `[tools] ask_user_enabled` switch, or switched off for the
 session). With Full agent tools off, the same model gets the light set
 directly. Leave Full agent tools off for such a model; the setup Summary says
