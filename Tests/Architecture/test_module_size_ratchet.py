@@ -1589,9 +1589,9 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-12, dev red at eea35844d4 (measured): +12 -> 7,789.
     # Grew on #4079 (a merge on the light tier, which skips this file).
     # owner decision 2026-10-04 (expand limits), 2026-12-11: TASK-34100.5.3.1
-    # +39 on dev 647f3e6484's 7,755 (the planner's light rung after compact
-    # discovery), 7,777 -> 7,794, exact measurement.
-    "tldw_chatbook/Agents/agent_service.py": 7789,
+    # +39 (the planner's light rung after compact discovery). Re-measured
+    # 2026-12-13 after rebasing onto dev 82fb2072c4: 7,789 -> 7,828, exact.
+    "tldw_chatbook/Agents/agent_service.py": 7828,
     # 2026-10-31, PR #3259: explicit user size-limit waiver. Pin the
     # actual current-base N-32 file-body F6 integration at 9,541 lines.
     # TASK-36513, 2026-11-03 (size waiver per the burn-down brief: re-pin at
