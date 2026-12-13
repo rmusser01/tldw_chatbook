@@ -8,7 +8,8 @@ subsequence (`stored_hybrid_deal` in check_ui_pr_gate_census.py), with the
 lane's flags, its own `--basetemp`, `--junitxml` and TMPDIR, and no inherited
 TLDW_TEST_CONFIG_ROOT, so each stream's conftest makes its own config root.
 No pytest-xdist: inside a stream the order is the serial lane's and the
-plugin set is too, less the cache provider (TASK-32908). Each stream runs in
+plugin set is too, less the cache provider (TASK-32908) and plus the report
+plugin below (`REPORT_FLAGS`). Each stream runs in
 its own session. The deadlines count from the job's start, which the
 workflow's first step stamps in `JOB_START_ENV`. A stream still running
 `STOP_BUDGET_SECONDS` before `STREAM_DEADLINE_MINUTES` is stopped with its
@@ -90,13 +91,16 @@ STOP_GRACE_SECONDS = 10.0
 JOIN_SECONDS = 30.0
 #: What a stop can take: both graces, then the pumps (`run_tagged`).
 STOP_BUDGET_SECONDS = 2 * STOP_GRACE_SECONDS + JOIN_SECONDS
+#: How long the pumps get, before a stop, to read lines already in a pipe:
+#: those were printed before the stop. Taken out of the pumps' join time.
+SETTLE_SECONDS = 0.5
 #: Every stream has been stopped and its output read this long after the
 #: job's start. One still running `STOP_BUDGET_SECONDS` earlier is stopped
-#: with its process group (`stop_groups`): SIGINT first, so pytest still
-#: writes its junit and its short summary's FAILED lines, which the serial
-#: re-runs read. The job then reports which stream hung and uploads its junit
-#: instead of dying at the job cap (Tests/CI pins "Set up job" + this <=
-#: cap - 4).
+#: with its process group (`stop_groups`): SIGINT first, so pytest can still
+#: write its junit. The serial re-runs read the FAILED lines the report
+#: plugin printed before the stop (`run_tagged`). The job then reports which
+#: stream hung and uploads its junit instead of dying at the job cap
+#: (Tests/CI pins "Set up job" + this <= cap - 4).
 STREAM_DEADLINE_MINUTES = 39
 #: Every serial re-run has returned this long after the job's start: none
 #: starts in the last `STOP_BUDGET_SECONDS` before it (Tests/CI pins "Set up
@@ -108,8 +112,9 @@ _FAILED = re.compile(r"^(?:FAILED|ERROR) (Tests/UI/[^\s:]+\.py)(?:::(\S+))?")
 
 
 def failed_tests(lines: list[str]) -> dict[str, list[str]]:
-    """Test files and test names pytest's short summary reports as failed or
-    errored, in the order reported."""
+    """Test files and test names reported as failed or errored, in the order
+    reported, from `FAILED`/`ERROR` lines: the report plugin's, printed as
+    each failure happens, and pytest's short summary's."""
     failed: dict[str, list[str]] = {}
     for line in lines:
         match = _FAILED.match(line)
@@ -139,9 +144,10 @@ def pytest_runtest_logreport(report) -> None:
     crash = getattr(report.longrepr, "reprcrash", None)
     message = crash.message.splitlines()[0] if crash is not None and crash.message else ""
     word = "FAILED" if report.when == "call" else "ERROR"
-    terminal.write_line(f"{word} {report.nodeid}" + (f" - {message}" if message else ""))
-    terminal.write_line(report.longreprtext)
-    terminal.flush()
+    headline = f"{word} {report.nodeid}" + (f" - {message}" if message else "")
+    # `write`, not `write_line`: the reporter keeps its current file, so the
+    # file's next results continue below without a repeated header.
+    terminal.write(f"\n{headline}\n{report.longreprtext}\n", flush=True)
 
 
 def job_start(env: dict[str, str] | None = None) -> float:
@@ -219,9 +225,10 @@ def stop_groups(procs: list[subprocess.Popen], grace: float = STOP_GRACE_SECONDS
     """Stop each process with its whole group (pytest and its children), all
     at once, within about `2 * grace` seconds.
 
-    SIGINT first: pytest stops at the running test and still writes its junit
-    and its short summary (exit 2). Then SIGTERM to the groups still led by a
-    live process. Then SIGKILL to every group, always: a child that ignores
+    SIGINT first: pytest usually stops at the running test and still writes
+    its junit and its summary (exit 2), though an asyncio test may instead
+    fail and let pytest run on (TASK-46192). Then SIGTERM to the groups still
+    led by a live process. Then SIGKILL to every group, always: a child that ignores
     the signals, or that its leader left behind, would otherwise outlive the
     stream and could hold its output open (review of 2026-11-30, minor 1).
     """
@@ -251,6 +258,7 @@ def run_tagged(
     deadline: float | None = None,
     join_timeout: float = JOIN_SECONDS,
     grace: float = STOP_GRACE_SECONDS,
+    settle: float = SETTLE_SECONDS,
 ) -> tuple[list[int], list[list[str]]]:
     """Run each (tag, argv) at once, each in its own session; print every
     output line with its tag.
@@ -264,7 +272,9 @@ def run_tagged(
 
     A stopped command is judged on the lines it printed before its stop
     (its later lines are still printed): a SIGINT can fail the test it
-    interrupts. The failures it had reported are annotated.
+    interrupts. Before the stop the pumps get `settle` seconds (out of their
+    join time) to read lines already in a pipe. The failures it had reported
+    are annotated.
 
     Returns:
         Each command's exit code (`TIMEOUT_CODE` when killed) and its output
@@ -298,6 +308,9 @@ def run_tagged(
             print(line, flush=True)
 
     late = [index for index, code in enumerate(codes) if code is None]
+    if late:  # lines still in a pipe were printed before the stop: read them first
+        left = settle if deadline is None else min(settle, deadline - 2 * grace - time.monotonic())
+        time.sleep(max(0.0, left))
     seen = {index: len(outputs[index]) for index in late}
     for index in late:
         say(f"{names[index]} passed its deadline; stopping it.")
@@ -392,8 +405,9 @@ def main(argv: list[str] | None = None) -> int:
 def serial_candidates(streams, codes, outputs, rerun, on_candidate=None, deadline=None, clock=time.monotonic):
     """The files that failed in a stream and passed alone, re-run serially.
 
-    For each red stream (a timed-out one too), each test file its summary
-    reports failed runs again through `rerun` with that stream's entries of
+    For each red stream (a timed-out one too, judged on the lines it printed
+    before its stop), each test file its output reports failed (`failed_tests`)
+    runs again through `rerun` with that stream's entries of
     the file, at most `MAX_RERUN_FILES` files in all, and none once `deadline`
     (a `clock()` value) has passed. Each candidate is reported through
     `on_candidate` as soon as its re-run passes. Never changes whether the
