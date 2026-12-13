@@ -12,7 +12,7 @@ labels:
   - bug
 dependencies: []
 priority: medium
-updated_date: '2026-12-13 20:47'
+updated_date: '2026-12-13 21:11'
 ---
 
 ## Description
@@ -139,7 +139,7 @@ In the 2026-11-28 burn-down plan, group g20 (config-read correctness) fixes this
 
   Both fixes from the ruling are in:
   - **(a) Refuse a profile move (6228e53fb2).** An external edit's re-read compares `_storage_selection` (the user data directory, every `profile_paths.DATABASE_PATHS` database and the embedding model cache) for the edited and the running config. If they differ, or either raises `ValueError` (a non-string name or path), the edit is refused: the running config stays, the stamp moves, and the failure reads "... profile and storage changes apply on next launch, so the running settings were kept until then", matching Settings' storage rule ("Changes apply on next launch"). A deliberate rename of `users_name` or `data_dir` is refused the same way.
-  - **(b) Re-read only a file that holds still (39f2214d62).** The re-read stats the file again right after reading it, in the parse's `finally`, so a failed parse is covered too. If the stamp moved, nothing is installed, recorded or logged, and the stamp is left. The window's verdict becomes "no edit" for the current stamp, so the rest of the window reads nothing and the next window retries. This adds one stat per re-read only; a warm read's AC#5 counts are unchanged (`in_window=0 first_after_window=1 warm_settings=one lstat per path component`).
+  - **(b) Re-read only a file that holds still (39f2214d62).** The re-read stats the file again right after reading it, in the parse's `finally`, so a failed parse is covered too. If the stamp moved, nothing is installed, recorded or logged, and the stamp is left. The window's verdict becomes "no edit" for the current stamp, so through `get_cli_setting` the rest of the window reads nothing and the next window retries. A settings rebuild does not consult that verdict, so it re-reads on each `load_settings` until the file holds still (corrected in the re-review below). This adds one stat per re-read only; a warm read's AC#5 counts are unchanged (`in_window=0 first_after_window=1 warm_settings=one lstat per path component`).
   - **User-visible notice.** There is none for a refused external edit while the app runs. `get_config_load_failure()`, the parse-failure channel, is read:
     - by app.py once at boot;
     - by `doctor` in a fresh process;
@@ -188,4 +188,15 @@ In the 2026-11-28 burn-down plan, group g20 (config-read correctness) fixes this
   - `Tests/Architecture/test_module_size_ratchet.py`;
   - `backlog/docs/lessons-testing-evidence.md`;
   - new `backlog/tasks/task-34700.3`.
+**Code review re-review (2026-12-13).** The re-review of 59adc89783..386a912c23 said "Ready to merge: Yes".
+- **Withdrawn.** It confirmed that (a) and (b) each go red without their fix, and that no secret reaches the refusal logs. It withdrew Minors 2 and 6.
+- **The 16% figure.** It came from the raw `Config_Files/default_config.toml`, which does not parse past line 411 (checked: `Invalid value (at line 411, column 12)`; 117,055 bytes give the review's 16,723 cuts). The 68% on `CONFIG_TOML_CONTENT` stands.
+
+Its last items, fixed RED first:
+- **The Workflows and vector stores were not compared (7a5e1e3404).** An external edit of `[database] workflows_db_path` was installed mid-run while every other database path was refused. It is read through `_get_custom_database_path` but is not in `profile_paths.DATABASE_PATHS`. A sweep found it is the only such name. The Chroma vector store's persist directory (`[AppRAGSearchConfig.rag.vector_store|chroma].persist_directory`) is the other config-selected store. Both are now compared as raw values. The rest of the backup system's `CONFIG_LOCATION_KEYS` are working or asset folders read per use (notes sync, Console workspace root, model download, TTS voices), so they stay live settings. RED on 386a912c23: `running_config_lost` (the Workflows path moved) and `cache_not_kept`.
+- **An OSError while working out the selection was not caught (43e80db9b8).** It fell to `except Exception`, which emptied the cache. `_moves_the_profile` now catches `(ValueError, OSError)`. RED on 7a5e1e3404, with a `PermissionError` or `NotADirectoryError` injected into the default data-folder lookup: `get_user_data_dir()` raised `config_directory_selection_unavailable` and no failure was recorded.
+- **The settings route re-reads an unsettled file (nit).** Consulting the verdict there is not clean. A rebuild that skipped the re-read would install settings built from the old config under the new file's posture, and those settings would stay stale after the bootstrap's next re-read. So only the comment and this note are corrected: each such re-read is one parse while the editor is still writing.
+- **TASK-34700.3** now also records that a profile-move refusal keeps `get_config_load_failure()` set for the session. The config participant's drain readiness therefore stays false, and later saves that keep the moved value are refused whole.
+- **Lesson.** It gains the cause of the review's 16%.
+- **Gates.** The touched test files plus the config suites, the protect-step fakes and the participant lifetimes: 582 passed, 0 failed. CI's dev-smoke selection (`ci_selection.sh`, plain pytest, scratch HOME): 21 targets, 579 passed, 0 failed. Preflight green. `ruff check tldw_chatbook --select F` is clean. The optional-imports check finds 0 unguarded imports.
 <!-- SECTION:NOTES:END -->

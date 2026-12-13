@@ -4711,7 +4711,11 @@ def _load_cli_config_bootstrap_unlocked(
             loaded_config = _CONFIG_CACHE
             if not settled:
                 # Nothing installed or recorded and the stamp left, so the next
-                # window reads the file again; the rest of this one does not.
+                # window reads the file again; the rest of this one does not,
+                # through get_cli_setting. A settings rebuild compares the
+                # file's posture with the stamp and re-reads on each
+                # load_settings until the file holds still: built from this
+                # config under the new posture, its settings would stay stale.
                 _CONFIG_EDIT_VERDICT = (_CONFIG_FILE_STAMP, False)
                 _CONFIG_STAT_CHECKED_MONOTONIC = time.monotonic()
                 return _ConfigBootstrapResult(loaded_config, False)
