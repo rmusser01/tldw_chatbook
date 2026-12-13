@@ -199,8 +199,10 @@ _BUDGETS: dict[str, int] = {
     "tldw_chatbook/UI/Library_Modules/library_conversation_reader_controller.py": 991,
     # 2026-12-13, TASK-34000.35 L-09 (owner decision 2026-10-04: expand limits,
     # don't contort code): a filter that drops the loaded conversation loads its
-    # first match or fences its actions: 1800 -> 1830 (measured).
-    "tldw_chatbook/UI/Library_Modules/library_conversations_controller.py": 1830,
+    # first match or fences its actions: 1800 -> 1830 (measured). Review fix
+    # round 1 (I-1): the filter settles on the reader's target, a pick still
+    # loading, else the loaded one: 1830 -> 1838 (measured).
+    "tldw_chatbook/UI/Library_Modules/library_conversations_controller.py": 1838,
     # 2026-10-21, TASK-34000.22 fix round 1 (owner decision 2026-10-04: raise
     # the row to the measured value): 1453 -> 1492. Dev itself was already
     # over this row at 1484 (one of dev's own pre-existing ratchet reds);

@@ -503,7 +503,7 @@ class LibraryConversationReaderController:
                 bulk_selected_count=0,
                 bulk_loaded_preview_selected=None,
                 outside_results=state.outside_results
-                and conversation_id == state.loaded_id,
+                and conversation_id in (state.loaded_id, state.selected_id),
             )
             if hand_stage:
                 self._hand_the_list_stage_to_the_reader()

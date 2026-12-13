@@ -138,8 +138,10 @@ def select_conversation(
             bulk_active=False,
             bulk_selected_count=0,
             bulk_loaded_preview_selected=None,
+            # PF5: only a different conversation clears the flag; the target
+            # still loading (bootstrap, retry) is not a different one (I-1).
             outside_results=state.outside_results
-            and conversation_id == state.loaded_id,
+            and conversation_id in (state.loaded_id, state.selected_id),
         ),
         request,
     )
@@ -160,7 +162,8 @@ def conversation_filter_settle(
     filter, or without one, keeps today's behaviour.
 
     Args:
-        loaded_id: The reader's loaded conversation, if any.
+        loaded_id: The reader's target: the conversation it is loading, else
+            the loaded one (a pick still in flight is what the user opened).
         previous_query: The query the list applied before this page.
         applied_query: The query this page applied.
         page_ids: The conversation ids on the applied page, in list order.
@@ -191,10 +194,13 @@ def project_conversation_outside_results(
         outside: Whether the applied results leave the loaded conversation out.
 
     Returns:
-        ``state`` itself when nothing is loaded or the flag already has that
-        value, else a copy with ``outside_results`` set.
+        ``state`` itself when nothing is loaded or selected, or the flag
+        already has that value, else a copy with ``outside_results`` set (a
+        first selection still loading is fenced too; its page carries it).
     """
-    if state.loaded_id is None or state.outside_results == outside:
+    if (state.loaded_id or state.selected_id) is None or (
+        state.outside_results == outside
+    ):
         return state
     return replace(state, outside_results=outside)
 

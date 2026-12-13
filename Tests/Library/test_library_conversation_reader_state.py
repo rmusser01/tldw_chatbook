@@ -1065,3 +1065,33 @@ def test_outside_results_without_a_loaded_conversation_is_a_no_op() -> None:
 
     empty = ConversationReaderState()
     assert project_conversation_outside_results(empty, outside=True) is empty
+
+
+def test_outside_results_fences_a_first_selection_still_loading() -> None:
+    """Review fix round 1 (I-1): a filter settles on the reader's TARGET, so
+    the flag must land on a first selection whose read is still in flight
+    (nothing loaded yet); the page that settles it carries the flag."""
+    from tldw_chatbook.Library.library_conversation_reader_state import (
+        project_conversation_outside_results,
+    )
+
+    in_flight, _request = select_conversation(
+        ConversationReaderState(), "conversation-a", version=1
+    )
+    assert in_flight.loaded_id is None and in_flight.loading
+    fenced = project_conversation_outside_results(in_flight, outside=True)
+    assert fenced.outside_results is True
+
+
+def test_reselecting_the_same_target_keeps_outside_results() -> None:
+    """Review fix round 1 (I-1, PF5): only a DIFFERENT conversation clears the
+    flag. Re-selecting the target still loading (the version bootstrap's
+    second select, a retry) keeps it, or the pick lands with live actions."""
+    in_flight, _request = select_conversation(
+        ConversationReaderState(), "conversation-a", version=1
+    )
+    fenced = replace(in_flight, outside_results=True)
+    reselected, _request = select_conversation(fenced, "conversation-a", version=4)
+    assert reselected.outside_results is True, "the same target keeps it"
+    other, _request = select_conversation(fenced, "conversation-b", version=1)
+    assert other.outside_results is False, "a different pick clears it"
