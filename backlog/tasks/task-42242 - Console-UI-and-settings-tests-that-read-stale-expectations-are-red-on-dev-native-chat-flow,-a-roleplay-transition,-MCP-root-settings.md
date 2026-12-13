@@ -1,11 +1,11 @@
 ---
 id: TASK-42242
 title: "Console UI and settings tests that read stale expectations are red on dev: native chat flow, a roleplay transition, MCP root settings"
-status: Done
+status: In Progress
 assignee:
 - '@claude'
 created_date: 2026-11-22 00:17
-updated_date: 2026-12-11 20:30
+updated_date: 2026-12-12 19:30
 labels:
 - follow-up
 - tests
@@ -30,7 +30,7 @@ Found by the providers2 stream (round 19), which reported about 47 red nodes in 
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 The cause of each red node is named and fixed for every red node in `test_console_native_chat_flow.py`, the roleplay transition test (identified by name in the task's notes) and the two `test_mcp_root_settings.py` nodes
+- [x] #1 The cause of each red node is named and fixed for every red node in `test_console_native_chat_flow.py`, the roleplay transition test (identified by name in the task's notes) and the two `test_mcp_root_settings.py` nodes
 - [x] #2 A node whose expectation was stale is updated to the current behaviour; a node that exposes a product defect has its own task filed
 - [ ] #3 Each file named here passes through the scratch wrapper at `-n 4` apart from nodes that fail only with the local `RecoveryRequired` trap, which are listed
 <!-- AC:END -->
@@ -69,21 +69,23 @@ Re-measured on origin/dev 647f3e6484 with the light job's per-file command (`pyt
 - **Whole-file-only, TASK-33628.28's race (11 nodes in the first whole run):** `select_message` ignores a row the transcript does not hold yet (3 of 8 `-k save_as` probes, each a failure). All 31 selects that follow an append now go through `_select_when_held`; the deliberate stale select is left as it was. The overlap is TASK-33628.28's AC #2 for this file; that task lives on `fix/task-33628.3-delete-scope-db-rows` and still owns the shared delete helper in `test_console_message_delete_undo.py`.
 - **Whole-file-only, other:** the delete double-activation test queried the More button before the action bar's refresh; the sync-skip test counted refreshes on a transcript the deferred publication had not reached; the tab-title test read the tab before the rename reached it. All three now wait for the state they assert.
 - **Product defect fixed here, TASK-42242.4 (1):** `test_warm_console_resume_consumes_staged_chat_handoff` crashed at teardown with `MountError` from the live-work card swap (2 of 5 whole or subset runs). Fixed in `chat_screen.py` with its own test and a mutation check.
-- **Open, TASK-42242.5 (flaky, no cause proven):** five nodes failed only in whole-file runs. Rates over the 7 whole-file runs: `test_console_workspace_conversation_resume_uses_persisted_workspace` 3 of 7 (its new diagnostic shows the open never ran and the saved row was gone from the rail), `test_console_inspector_setup_state_explains_blocked_send_without_selection` 2 of 7 (Inspector rail stayed closed), `test_console_workspace_conversation_resume_uses_real_local_services`, `test_conversation_settings_return_transient_cleanup_preserves_new_session_selection` and `test_console_selected_message_copy_action_works_from_keyboard` 1 of 7 each.
+- **Whole-file-only reds, TASK-42242.5 (Done there, each with its cause):** a probe of what every test leaves in the bootstrap profile ruled out cross-test pollution (config is restored, `ui_state.toml` is written once, the shared data folder is used only by the send-app tests on purpose). The reds were timing races in the tests (the Inspector rail helper raced the Console's first rail sync; the workspace helper's Enter key reached the composer; selects, presses and asserts ran before the row, control or sync they needed) plus two product defects, filed with precise non-strict xfails: **TASK-42242.6** (the mount-time focus restore focuses the setup modal before it hides, leaving no focus) and **TASK-42242.7** (a settle timer restarts a failed Chat settings return and switches the user's session).
 
 **`test_mcp_root_settings.py`, both params of `test_local_config_shutdown_drains_and_fences_both_config_owners`:** since 8e83a474a5 shutdown closes the project index first, on a worker thread, so the config fences close a few loop turns in, not on the first. Confirmed by neutralizing that close (passed 2 of 2 unchanged). The test now waits, bounded, for the fence while the admitted write is still held. Negative control: with the fence assignment mutated, both params fail. 17 of 17 passed in each of 3 whole-file runs.
 
-**Roleplay transition test (identified):** `test_console_session_settings.py::test_roleplay_writer_startup_failure_releases_fork_transition[constructor]` and `[start]`, also listed in TASK-41962. Two causes: the test patches the process-wide `threading.Thread`, which outlives the body into the app-owner teardown, so the run ends in INTERNALERROR; scoped to the call, both params then fail on a product defect, **TASK-42242.1** (a writer that raises keeps its fork transition lease). Not changed here: editing that 452-test file would put it whole into this change's light plan, where TASK-41962's other reds are; TASK-42242.1 carries both fixes.
+**Roleplay transition test (identified):** `test_console_session_settings.py::test_roleplay_writer_startup_failure_releases_fork_transition[constructor]` and `[start]`, also listed in TASK-41962. Two causes: the test patches the process-wide `threading.Thread`, which outlives the body into the app-owner teardown, so the run ends in INTERNALERROR; scoped to the call, both params then fail on a product defect, **TASK-42242.1** (a writer that raises keeps its fork transition lease). Not changed here: editing that 452-test file would put it whole into this change's light plan, where TASK-41962's other reds are; TASK-42242.1 carries both fixes (its AC #2 is the patch scope), and TASK-41962, which lists both nodes, now records that in its notes.
 
-**Runs.** Whole file, the light job's per-file command, locally (macOS, 14 cores, other sessions loading it; load averages given):
-- dev 647f3e6484: 288 failed, 82 passed, 701 s (load about 40).
-- module marker only: 78 failed, 292 passed, 2,508 s (load 40-60).
-- intermediate revisions, each round's reds named above: 15 failed (1,204 s), 2 (1,182 s), 2 (1,354 s), 3 (1,006 s, inside the light-plan run).
-- final tree (tested on dev 647f3e6484, then rebased unchanged onto 3a9adfec6a as f7554987c9, whose 20 new dev commits touch none of the files these tests drive): 367 passed and 4 xfailed in 1,128 s (load 17-28); 367 passed and 4 xfailed in 1,505 s (load 28-56); through `run_light.py` itself, 2 failed (the TASK-42242.5 nodes above), 365 passed, 4 xfailed, 1,262 s for the file and 1,508 s with `Tests/CI` first.
+**Runs.** Whole file, run_light's per-file command, locally (macOS, 14 cores, shared with other sessions; load averages given):
+- dev 647f3e6484: 288 failed, 82 passed, 701 s (load about 40). Module marker only: 78 failed, 2,508 s (load 40-60).
+- Intermediate trees, each round's new reds named above or in TASK-42242.5: 15, 2, 2 and 3 failed, then rounds of concurrent runs that each surfaced one or two more.
+- Final test tree 02c7183db3 (rebased on dev eea35844d4): 4 of 4 serial runs clean (1,125-1,127 s each, four at once, load 17-21) and 4 of 4 `-n 4` runs clean (264-276 s). The 10-run bar was not reached: the machine's data volume filled (`ENOSPC`, under 300 MB free of 926 GB, none of it this task's output) and every later run failed on it, so the count stopped at 4 of 10 for each.
 
-Whole-file runtime when green: 19-25 min here, against the light job's 30-minute budget for its selected files and the dev-light job's 40-minute timeout; this diff's whole light plan took 2,543 s (42 min) locally. Not added to `HEAVY_TEST_FILES`. Since this branch's base, dev (2ea33145bc) gives `run_light.py` a per-file worker map (`PARALLEL_SUITES`), another way to fit the file if CI is as slow.
+**CI runtime.** Serially the file takes 19-25 min here when green, too close to the light job's 30-minute file budget and the dev-light job's 40-minute timeout. `scripts/ci/run_light.py` now runs it on four xdist workers (`PARALLEL_SUITES`): each worker gets its own bootstrap profile (`Tests/conftest.py` names the root by `PYTEST_XDIST_WORKER`), so the shared-profile surface each test sees is smaller, not larger; 4-9 min here. `select_changes` for this diff: light tier (`full: false`), 19 files and 73 targets, with one broad input noted, "CI, build or test configuration: scripts/ci/run_light.py".
 
-**Verification method.** AC #3 names the scratch wrapper at `-n 4`; this used the light job's serial per-file command, which is what CI runs. Light plan for the diff (`tier_policy.select_changes`, 19 files, under `run_light.py`): every file passed except this one (3 nodes, above), 2,543 s in all locally. `./scripts/preflight.sh` passed.
+**What remains (why this task is not Done).**
+- AC #3 for `test_mcp_root_settings.py` at `-n 4`: two runs passed 17 of 17, but runs made while the disk was filling failed, so its parallel result is unverified.
+- The owner's bar of 10 clean whole-file runs in a row, serial and `-n 4`, stands at 4 of 10 each.
+- The final light plan under `run_light.py` and `./scripts/preflight.sh` for this diff were not run after the last changes (both passed on the earlier tree).
 
-**Files.** `Tests/UI/test_console_native_chat_flow.py`, `Tests/UI/test_mcp_root_settings.py`, `tldw_chatbook/UI/Screens/chat_screen.py` (TASK-42242.4), subtasks TASK-42242.1 to .5, one lesson in `backlog/docs/lessons-testing-evidence.md`.
+**Files.** `Tests/UI/test_console_native_chat_flow.py`, `Tests/UI/test_mcp_root_settings.py`, `tldw_chatbook/UI/Screens/chat_screen.py` (TASK-42242.4), `scripts/ci/run_light.py`, subtasks TASK-42242.1 to .7, TASK-41962's notes, one lesson in `backlog/docs/lessons-testing-evidence.md`.
 <!-- SECTION:NOTES:END -->
