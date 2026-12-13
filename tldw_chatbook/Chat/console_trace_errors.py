@@ -15,7 +15,7 @@ working with the SAME class object (identity preserved for except clauses).
 
 from __future__ import annotations
 
-from typing import Literal, TypeAlias
+from typing import Any, Literal, TypeAlias
 
 TraceCallReservationStatus: TypeAlias = Literal[
     "not_established", "established", "unknown"
@@ -44,8 +44,45 @@ class TraceCallPersistenceError(RuntimeError):
 class TraceSurfaceChangeRefused(ValueError):
     """A surface fence refused construction before any call was reserved."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, kind: str | None = None, prefix: int | None = None) -> None:
         super().__init__("unsupported_surface_change")
+        #: TASK-45922: the planner's refusal kind (``count_or_span`` or
+        #: ``sequence_gap``) and how many leading surface entries still
+        #: matched; None when the refusal did not say.
+        self.kind = kind
+        self.prefix = prefix
+
+
+def trimmed_history(error: BaseException, request: Any) -> int:
+    """How many messages a refused request's safety window left out.
+
+    TASK-45922: only a front drop counts. The planner refused the request as
+    ``count_or_span``, and nothing past its leading system and memory rows
+    still matched, so the change starts at the oldest history row. Those rows
+    are surface entries only on a ``distinct_roles`` wire; a single-preamble
+    wire sends them as the system message. Any other refusal, even of a
+    trimmed request, keeps the generic trace card.
+
+    Args:
+        error: The reservation failure.
+        request: The ``PreparedProviderRequest`` it refused.
+
+    Returns:
+        The request's dropped message count, or 0.
+    """
+    leading = (
+        len(request.semantic.system) + len(request.semantic.memory)
+        if request.wire_style == "distinct_roles"
+        else 0
+    )
+    if (
+        type(error) is not TraceSurfaceChangeRefused
+        or error.kind != "count_or_span"
+        or error.prefix is None
+        or error.prefix > leading
+    ):
+        return 0
+    return request.dropped_messages
 
 
 class TraceReservationRefused(ValueError):

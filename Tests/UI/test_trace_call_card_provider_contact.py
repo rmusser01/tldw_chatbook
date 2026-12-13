@@ -173,10 +173,12 @@ async def test_a_trimmed_history_names_the_trim_and_leads_with_send_without_capt
                 "request that drops history it already recorded."
             )
             assert impact == (
-                "Impact: The provider was not contacted. While Capture is on, "
-                "later messages in this chat stop here too. Choose Send "
-                "without capture for this one, or turn Capture off for this "
-                "chat."
+                "Impact: The provider was not contacted. Later messages stop "
+                "here too until the chat is compacted. Choose Send without "
+                "capture for this one. To keep capturing, run /compact (or "
+                "Compact now in Chat settings ▸ Context and memory, Ctrl+O) "
+                "before your next message; to keep sending without a trace, "
+                "turn Capture off for this chat."
             )
         else:
             assert problem == "Problem: Trace capture could not be saved."

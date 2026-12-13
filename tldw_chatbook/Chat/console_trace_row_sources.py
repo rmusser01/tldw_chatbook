@@ -18,14 +18,20 @@ projects the image too.
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from dataclasses import replace
 from typing import Any
 
 from tldw_chatbook.Chat.console_chat_models import ConsoleMessageRole
 from tldw_chatbook.Chat.console_prepared_request import (
     MEMORY_OWNER_KEY,
     MEMORY_OWNER_VALUE,
+    PreparedConsoleRequest,
+    freeze_json,
 )
-from tldw_chatbook.Chat.console_trace_provenance import TraceProvenanceSource
+from tldw_chatbook.Chat.console_trace_provenance import (
+    ProviderArtifactTraceProvenance,
+    TraceProvenanceSource,
+)
 from tldw_chatbook.Provider_Contract.provider_continuation import (
     EPHEMERAL_ORIGIN_KEY,
     RUN_HOOK_CONTEXT_ORIGIN,
@@ -164,10 +170,91 @@ def saved_message_id(message: object, row: Mapping[str, Any]) -> str | None:
     return getattr(message, "persisted_message_id", None)
 
 
+def with_conversation_memory(
+    request: PreparedConsoleRequest | None, sent: Sequence[Mapping[str, Any]]
+) -> PreparedConsoleRequest | None:
+    """Carry a compaction memory into a frozen Capture-On request (TASK-46519).
+
+    The plain provider path freezes its traced request when the turn commits;
+    the memory preflight runs later and replaces the oldest whole units with
+    memory rows. This drops those units from ``request`` and joins the memory
+    to the leading rendered-system row, the way a single-preamble provider
+    receives it (``_serialize_messages``) and the agent path sends it. The
+    trace then records the row as its rendered-system value and the kept
+    history as a rewritten tail that hangs off the memory's boundary
+    (ADR-337, 2026-10-27 amendment).
+
+    Args:
+        request: The request frozen at commit; None for a Capture-Off send.
+        sent: The rows the memory preflight produced for the same turn.
+
+    Returns:
+        The request with the memory, or ``request`` unchanged when ``sent``
+        carries no text memory, the request leads with anything but at most
+        one rendered-system row, or the kept history is not exactly the
+        newest units of ``request`` followed by its current user row.
+    """
+    memory = [row for row in sent if row.get(MEMORY_OWNER_KEY) == MEMORY_OWNER_VALUE]
+    provenance = None if request is None else request.provenance
+    if (
+        request is None
+        or provenance is None
+        or not memory
+        or request.memory
+        or len(request.system) > 1
+        or any(type(row.get("content")) is not str for row in (*request.system, *memory))
+        or any(
+            type(item) is not ProviderArtifactTraceProvenance
+            or item.source is not TraceProvenanceSource.RENDERED_SYSTEM
+            for item in provenance.system
+        )
+    ):
+        return request
+
+    def shape(rows: Sequence[Mapping[str, Any]]) -> list[tuple[Any, Any]]:
+        return [(row.get("role"), freeze_json(row.get("content"))) for row in rows]
+
+    leading = 0
+    while leading < len(sent) and sent[leading].get("role") == "system":
+        leading += 1
+    kept = shape(sent[leading:])
+    for dropped in range(1, len(request.compactable) + 1):
+        tail = shape(
+            [row for unit in request.compactable[dropped:] for row in unit.messages]
+            + list(request.active_request[:1])
+        )
+        if kept[: len(tail)] == tail:
+            projected = request.without_oldest_units(dropped)
+            assert projected.provenance is not None
+            parts = [
+                text
+                for row in (*projected.system, *memory)
+                if (text := str(row["content"]).strip())
+            ]
+            system = {**(projected.system or ({"role": "system"},))[0]}
+            system["content"] = "\n\n".join(parts)
+            return replace(
+                projected,
+                system=(system,),
+                provenance=replace(
+                    projected.provenance,
+                    system=projected.provenance.system
+                    or (
+                        ProviderArtifactTraceProvenance(
+                            TraceProvenanceSource.RENDERED_SYSTEM,
+                            projected.provenance.capture_policy,
+                        ),
+                    ),
+                ),
+            )
+    return request
+
+
 __all__ = [
     "is_run_hook_context_row",
     "run_hook_context_row",
     "saved_message_id",
     "unsaved_row_sources",
     "unsaved_trace_artifact_source",
+    "with_conversation_memory",
 ]

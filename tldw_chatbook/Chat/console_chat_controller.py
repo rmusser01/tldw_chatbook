@@ -11910,10 +11910,9 @@ class ConsoleChatController:
                         ),
                     )
                     if paused is not None:
-                        visible_copy = (
-                            "Trace capture could not start. Retry, Send without "
-                            "capture, or Cancel."
-                        )
+                        from .console_trace_call_recovery import TRACE_CALL_PAUSE_COPY
+
+                        visible_copy = TRACE_CALL_PAUSE_COPY
                         self._set_run_state(
                             ConsoleRunState.blocked(visible_copy),
                             session_id=session.id,
@@ -13166,7 +13165,7 @@ class ConsoleChatController:
                 raise asyncio.CancelledError
 
         stopped_before_stream = False
-        held_gate = None
+        held_gate, answered = None, False
         try:
 
             async def publish_identity_and_settings() -> None:
@@ -13356,6 +13355,7 @@ class ConsoleChatController:
                         else None
                     ),
                 )
+            answered = self._consume_compaction_hold_answer(preparation_id)
             stream_result = await self._run_durable_postcommit_effect(
                 preparation_id,
                 "provider_entry",
@@ -13377,9 +13377,7 @@ class ConsoleChatController:
                     preparation_id=None,
                     stream_signals=continuation.stream_signals,
                     before_provider_dispatch=start,
-                    compaction_ask_bypassed=self._consume_compaction_hold_answer(
-                        preparation_id
-                    ),
+                    compaction_ask_bypassed=answered,
                     capture_mode_override=effective_capture_mode,
                     trace_request=(
                         mark_redispatch(
@@ -13622,18 +13620,17 @@ class ConsoleChatController:
                     self._trace_call_boundaries_by_preparation[preparation_id] = (
                         exc.boundary if exc.boundary is not None else exc
                     )
-                    from .console_trace_call_recovery import (
-                        provider_contact_for_pause,
-                        trace_call_pause_copy,
-                    )
+                    from . import console_trace_call_recovery as trace_recovery
 
-                    contact = provider_contact_for_pause(
+                    contact = trace_recovery.provider_contact_for_pause(
                         self.provider_gateway,
                         continuation.stream_signals,
                         dispatch_started=any_provider_started,
                         failure=exc,  # TASK-45922: its trimmed history
                     )
                     self._trace_call_provider_contacts[preparation_id] = contact
+                    if answered:  # TASK-46520: its resend keeps the hold's answer
+                        self._compaction_hold_answered.add(preparation_id)
                     current = self._preparation_by_id(preparation_id)
                     if current is not None and current.state in {
                         ConsoleTurnPreparationState.ACCEPTED,
@@ -13651,7 +13648,7 @@ class ConsoleChatController:
                             ),
                         )
                         if paused is not None:
-                            visible_copy = trace_call_pause_copy(contact)
+                            visible_copy = trace_recovery.trace_call_pause_copy(contact)
                             self._set_run_state(
                                 ConsoleRunState.blocked(visible_copy),
                                 session_id=session_id,
@@ -26193,6 +26190,9 @@ class ConsoleChatController:
             provider_messages,
             prefill,
         )
+        from .console_trace_row_sources import with_conversation_memory  # TASK-46519
+
+        trace_request = with_conversation_memory(trace_request, provider_messages)
         dispatch_request: Any = provider_messages
         capture_mode = capture_mode_override or ConsoleTraceCaptureMode.CAPTURE_OFF
         if capture_mode_override is None and preparation_id is not None:

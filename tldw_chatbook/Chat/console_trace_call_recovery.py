@@ -94,15 +94,20 @@ def provider_contact_for_pause(
     return TraceCallProviderContact("yes", contact[1], history_trimmed=history_trimmed)
 
 
+#: The run line for a send that paused on the trace card.
+TRACE_CALL_PAUSE_COPY = (
+    "Trace capture could not start. Retry, Send without capture, or Cancel."
+)
 #: TASK-45922: the run line for a send refused because its request left out
 #: earlier messages to fit the model's context window. The trace cannot record
 #: that (ADR-337 admits a rewritten history only behind a conversation memory),
-#: so Retry stops at the same card, and so does every later message of the chat
-#: while capture is on. (A captured plain-path request also ignores a
-#: compaction memory today, so the copy does not offer /compact.)
+#: so Retry stops at the same card. Compacting gives the next message that
+#: memory (TASK-46519). Turning Capture off does not release this send: its
+#: capture mode was frozen when it was prepared.
 TRIMMED_HISTORY_RUN_COPY = (
     "Trace capture cannot record a chat trimmed to fit the model's context "
-    "window. Send without capture, or turn Capture off for this chat."
+    "window. Send without capture; to keep capturing, run /compact before your "
+    "next message."
 )
 
 
@@ -110,33 +115,7 @@ def trace_call_pause_copy(contact: TraceCallProviderContact) -> str:
     """The run line for a send that just paused on the trace card."""
     if contact.history_trimmed:
         return TRIMMED_HISTORY_RUN_COPY
-    return "Trace capture could not start. Retry, Send without capture, or Cancel."
-
-
-def trimmed_history_copy(dropped: int, contacted: str) -> tuple[str, str, str]:
-    """The card's Problem and Impact for a send refused for a trimmed history.
-
-    Args:
-        dropped: How many earlier messages the request left out.
-        contacted: The send's provider-contacted fact ("yes", "no", "unknown").
-
-    Returns:
-        ``("", problem, impact)``; the card keeps its own title.
-    """
-    reached = {
-        "yes": "The provider was contacted earlier in this send; this request "
-        "was not sent.",
-        "unknown": "It is not known whether the provider was contacted.",
-    }.get(contacted, "The provider was not contacted.")
-    return (
-        "",
-        "Problem: Earlier messages were left out to fit the model's context "
-        f"window ({dropped} dropped), and trace capture cannot record a request "
-        "that drops history it already recorded.",
-        f"Impact: {reached} While Capture is on, later messages in this chat "
-        "stop here too. Choose Send without capture for this one, or turn "
-        "Capture off for this chat.",
-    )
+    return TRACE_CALL_PAUSE_COPY
 
 
 #: The card's status line when Capture On cannot be retried.
@@ -189,6 +168,7 @@ def repause_unconfirmed_trace_call(
 
 
 __all__ = [
+    "TRACE_CALL_PAUSE_COPY",
     "TRIMMED_HISTORY_RUN_COPY",
     "UNCONFIRMED_RESERVATION_COPY",
     "TraceCallProviderContact",
@@ -196,5 +176,4 @@ __all__ = [
     "provider_contact_for_pause",
     "repause_unconfirmed_trace_call",
     "trace_call_pause_copy",
-    "trimmed_history_copy",
 ]
