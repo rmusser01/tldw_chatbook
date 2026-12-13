@@ -91,7 +91,7 @@ Found by TASK-45920 (2026-12-11), not yet verified. Since 0077b872f1 (2026-09-16
 
 **Labelling (owner-visible, unchanged).** The trace shows a captured plain-path chat's memory as part of the leading system row, a `RENDERED_SYSTEM` value, not as a `CONVERSATION_MEMORY` row. The agent path already does this for every captured compacted request. A separate memory row is what the planner refuses on a `distinct_roles` wire (TASK-46519). Showing the memory under its own label would need a planner or reader change; that is the owner's call.
 
-**Review round 1 (2026-12-13; commits fcf0952672 and 13068f99cc). An independent review of 83cb4ad7c1 found two Important issues, three Minor ones and some nits. All are fixed in this branch.
+**Review round 1 (2026-12-13; commits fcf0952672 and 13068f99cc).** An independent review of 83cb4ad7c1 found two Important issues, three Minor ones and some nits. All are fixed in this branch.
 - **Important 1 → TASK-46519**: a compacted captured plain-path chat now carries its memory, including a range memory.
 - **Important 2 → TASK-46520**: Send without capture after "Send without compacting" now sends.
 - **Minor 3**: run line reworded, above.
@@ -143,5 +143,16 @@ Verification this round:
   - `ruff check --select F` passes on all 12 changed Python files, and `ruff_gate` exits 0. Preflight passes on the committed tree.
   - The controller is at 29,247 and the trace service at 7,191, both exactly at budget.
 
-Files: `tldw_chatbook/Chat/console_trace_errors.py`, `tldw_chatbook/Chat/console_provider_gateway.py`, `tldw_chatbook/Chat/console_trace_call_recovery.py`, `tldw_chatbook/Chat/console_chat_controller.py`, `tldw_chatbook/Chat/console_trace_row_sources.py`, `tldw_chatbook/Chat/console_trace_runtime.py`, `tldw_chatbook/Chat/console_trace_service.py`, `tldw_chatbook/UI/Console_Modules/provider_continuation_recovery.py`, `Tests/Chat/test_console_trace_history_trim.py` (new), `Tests/Chat/test_console_trace_plain_path_memory.py` (new), `Tests/UI/test_trace_call_card_provider_contact.py`, `Tests/Architecture/test_module_size_ratchet.py`, `Docs/User_Guide/console/semantic-trace-capture.md`, `backlog/docs/lessons-testing-evidence.md`.
+**Review round 3 (2026-12-13; commit 0a31e0c654).** Clean apart from one minor and some nits, all fixed except the pre-existing restart copy, which is reported as a follow-up.
+- **Minor:** TASK-46520's restart note now gives the review's plain-path measurement. A kill during the pause, then rehydrate, reconciles as `accepted`. Retry response then stops at the threshold copy, Compact now succeeds, Retry response sends with the memory and is captured, and the next message is captured. The agent path still reads as an unknown delivery (TASK-34100.3.1.3).
+- **Layering:** `NATIVE_MESSAGE_ID_KEY` is defined once in `console_prepared_request` (beside `MEMORY_OWNER_KEY`) and imported by the controller, the compaction gate and the trace row sources. The literal is gone from `_serialize_messages` and its neighbours.
+- **Runs on every resume:** the rows the preflight kept are held with their ids (`projected_rows`), and `with_memory` runs only in the plain path's direct call. The agent path neither pays for it nor can be stopped by it. Behaviour is unchanged, so no test was added; the memory, trim and action-call files pin both paths.
+- **Formatting:** the round-1 heading's bold is closed.
+- **Size:** the controller is at 29,243 lines, 4 under its 29,247 row; the row is left as it is.
+- **Verification**, with no "Operation not permitted" in any counted run:
+  - `-n 4` over the memory, trim, action-calls, card and ratchet files, plus `test_console_prepared_request.py`, `test_console_compaction_gate.py` and three files that import the moved key: 810 passed, 27 failed.
+  - The 27 are in three of the extra files: 23 in `Tests/UI/test_console_resume_active_path.py` (`raw_source_selection_changed`), 3 in `Tests/integration/test_console_rewind_e2e.py`, and 1 in `test_console_trace_current_turn_transforms.py` (a known dev red). All 27 fail identically on c2b4bfb836's product code.
+  - `ruff check --select F` passes on all 14 changed Python files, `ruff_gate` exits 0, and preflight passes on the final tree.
+
+Files: `tldw_chatbook/Chat/console_trace_errors.py`, `tldw_chatbook/Chat/console_provider_gateway.py`, `tldw_chatbook/Chat/console_trace_call_recovery.py`, `tldw_chatbook/Chat/console_chat_controller.py`, `tldw_chatbook/Chat/console_trace_row_sources.py`, `tldw_chatbook/Chat/console_prepared_request.py`, `tldw_chatbook/Chat/console_compaction_gate.py`, `tldw_chatbook/Chat/console_trace_runtime.py`, `tldw_chatbook/Chat/console_trace_service.py`, `tldw_chatbook/UI/Console_Modules/provider_continuation_recovery.py`, `Tests/Chat/test_console_trace_history_trim.py` (new), `Tests/Chat/test_console_trace_plain_path_memory.py` (new), `Tests/UI/test_trace_call_card_provider_contact.py`, `Tests/Architecture/test_module_size_ratchet.py`, `Docs/User_Guide/console/semantic-trace-capture.md`, `backlog/docs/lessons-testing-evidence.md`.
 <!-- SECTION:NOTES:END -->
