@@ -1569,7 +1569,10 @@ _BUDGETS: dict[str, int] = {
     # owner decision 2026-10-04 (expand limits): TASK-34700 code review
     # Important 1b +15 (an external edit is taken only once it holds still),
     # exact: 9,458.
-    "tldw_chatbook/config.py": 9458,
+    # owner decision 2026-10-04 (expand limits): TASK-34700 code review
+    # Minor 2 +6 (a reader queued on one edit takes the installed config),
+    # exact: 9,464.
+    "tldw_chatbook/config.py": 9464,
     # PR3295, 2026-10-31: user size waiver; exact integrated measurement.
     # PR3304, 2026-11-01: user size waiver; exact integration measurement.
     # 2026-11-07, TASK-36947.6 (owner rule 2026-10-04: raise by the change's own lines):

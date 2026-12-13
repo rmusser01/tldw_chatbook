@@ -4570,6 +4570,12 @@ def _load_cli_config_bootstrap_unlocked(
         return _ConfigBootstrapResult(failed[2], False)
 
     warm = _CONFIG_CACHE is not None and _CONFIG_CACHE_SOURCE == config_path
+    if external_edit and warm and _CONFIG_FILE_STAMP == read_stamp:
+        # Code review (Minor 2): another reader re-read this file while this
+        # one waited for the lock. Today the guarded operation's locks are
+        # taken before the edit check, so the check itself sees the re-stamp;
+        # this keeps one read per edit if that order ever changes.
+        return _ConfigBootstrapResult(_CONFIG_CACHE, True)
     # TASK-34700 review r2: an external edit's re-read parses before it gives
     # up the installed config, which stays if the file does not parse (an
     # editor's autosave half-way through an edit). Raw-participant profile

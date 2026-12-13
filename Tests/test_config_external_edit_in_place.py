@@ -439,6 +439,50 @@ assert loads_in_window == 1, 'reread_inside_the_window: ' + report
 assert later == ['saved-while-parsed'] * 2, 'settled_save_not_read: ' + report
 """ + _DONE
 
+_QUEUED_READERS = _PROFILE + r"""
+import threading
+edit_in_place('edited-in-place')
+merges, saw_the_edit = [], set()
+real_merge = config._merge_user_config_over_shipped_defaults
+real_detect = config._external_edit_detected
+
+def slow_merge(raw):
+    merges.append(1)
+    time.sleep(0.3)  # the first re-read holds the lock; the others queue on it
+    return real_merge(raw)
+
+def detect(path):
+    seen = real_detect(path)
+    if seen:
+        saw_the_edit.add(threading.get_ident())
+    return seen
+
+config._merge_user_config_over_shipped_defaults = slow_merge
+config._external_edit_detected = detect
+installs = config._CONFIG_CACHE_INSTALLS
+time.sleep(WINDOW)
+barrier, results = threading.Barrier(8), []
+
+def reader():
+    barrier.wait()
+    results.append(cli())
+
+threads = [threading.Thread(target=reader) for _ in range(8)]
+for thread in threads:
+    thread.start()
+for thread in threads:
+    thread.join()
+installed = config._CONFIG_CACHE_INSTALLS - installs
+report = (
+    f'results={sorted(set(results))} readers={len(results)} queued={len(saw_the_edit)} '
+    f'merges={len(merges)} installs={installed}'
+)
+print(report)
+assert len(saw_the_edit) >= 2, 'not_queued (inconclusive): ' + report
+assert results == ['edited-in-place'] * 8, 'edit_not_read: ' + report
+assert (len(merges), installed) == (1, 1), 'queued_readers_reread: ' + report
+""" + _DONE
+
 _NO_NEW_STATS = _PROFILE + r"""
 settings()
 counts = {'stat': 0}
@@ -623,6 +667,17 @@ def test_a_file_still_being_written_is_read_once_it_holds_still(tmp_path, start)
     save once it holds still. This adds one stat to a re-read only."""
     script = _SAVED_WHILE_IT_WAS_PARSED.replace("<<START>>", start)
     _run(tmp_path, "throttle", "unsettled", script=script, timeout=60)
+
+
+def test_readers_queued_on_one_edit_read_it_once(tmp_path):
+    """Code review (Minor 2): readers that saw the same edit in one window
+    queue on the config lock. Each used to re-read, re-parse and re-install
+    the file the first one had already read (one install each, which ends a
+    Console cold-read episode each time); a queued reader now finds the stamp
+    already matches the file and takes the installed config."""
+    _run(tmp_path, "throttle", "queued", script=_QUEUED_READERS, timeout=60)
+    log = (tmp_path / "restart-output.log").read_text(encoding="utf-8")
+    print(next(line for line in log.splitlines() if line.startswith("results=")))
 
 
 def test_an_in_app_save_is_not_read_back_as_an_external_edit(tmp_path, monkeypatch):
