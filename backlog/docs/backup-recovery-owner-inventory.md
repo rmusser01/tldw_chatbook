@@ -246,7 +246,9 @@ blocker. New calls in an existing symbol also change the expected count and fail
 | tldw_chatbook/Agents/run_log.py | RunLogWriter._write_bytes | open | 1 | qualified | agents.history |
 | tldw_chatbook/Agents/run_log.py | RunLogWriter._write_bytes | write | 1 | qualified | agents.history |
 | tldw_chatbook/Agents/run_log.py | RunLogWriter._bind_under_scope | mkdir | 2 | qualified | agents.history |
-| tldw_chatbook/Agents/run_log.py | RunLogWriter._bind_under_scope | write_text | 1 | qualified | agents.history |
+| tldw_chatbook/Agents/run_log.py | RunLogWriter._bind_under_scope | open | 1 | qualified | agents.history; .gitignore, owner-only in the Raw CLI run-log directory (TASK-44940) |
+| tldw_chatbook/Agents/run_log.py | RunLogWriter._bind_under_scope | write | 1 | qualified | agents.history |
+| tldw_chatbook/Agents/run_log.py | _owner_only_opener | open | 1 | qualified | agents.history; opener creating the writer's files 0600 in the Raw CLI run-log directory (TASK-44940) |
 | tldw_chatbook/Audio/recording_service.py | AudioRecordingService._pyaudio_recording_loop | open | 1 | process_artifact | process |
 | tldw_chatbook/Audio/recording_service.py | AudioRecordingService._save_audio_file | open | 1 | process_artifact | process |
 | tldw_chatbook/Audio/streaming_sink.py | StreamingPcmSink._open | open | 1 | process_artifact | process; sounddevice/PortAudio output stream; no file locator |

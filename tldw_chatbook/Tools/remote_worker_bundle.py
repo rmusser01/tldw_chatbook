@@ -767,7 +767,12 @@ The skill trust/grant store gets a DIFFERENT treatment: the WHOLE
 its direct children, because ``skills`` itself is one of the exempted
 container directories above and everything nested under it would otherwise
 inherit that exemption -- see ``_sensitive_skill_trust_dir`` for why that
-one subtree needs an explicit carve-out.
+one subtree needs an explicit carve-out. The Raw CLI's run-log directory
+(``config.get_local_command_run_log_dir()``, ADR-094) is refused the same
+way: it is an existing container directly in the user data directory, and
+it holds every command's exact text and output (TASK-44940). The run-log
+writer, which checks its own paths with this rule, binds there through
+``app_private_run_log_context``.
 
 A directory can also be CREATED to collide with a not-yet-existing state
 file at one of these locations (e.g. an agent asking ``write_file`` to
@@ -961,6 +966,27 @@ def _sensitive_skill_trust_dir() -> Path | None:
     local_skills_store_dir = default_local_skills_store_dir(user_data_dir)
     return default_trust_store_dir(local_skills_store_dir)
 
+def _sensitive_local_command_run_log_dir() -> Path | None:
+    """Resolve the Raw CLI's run-log directory, lazily (TASK-44940).
+
+    The Raw CLI owner creates this directory in the user data directory and
+    writes every command's exact text and output under it. Once it exists,
+    the direct-child-file rule exempts it like any other existing container,
+    so -- as with the skill trust store -- the WHOLE subtree is refused by
+    ancestry. The app's own run-log writer binds there through
+    :func:`app_private_run_log_context` instead of the agent rule.
+
+    Returns:
+        ``config.get_local_command_run_log_dir()``, or ``None`` if it could
+        not be resolved.
+    """
+    raise ImportError("'..' (importing config) is not available inside the remote worker bundle")
+    try:
+        return _config.get_local_command_run_log_dir()
+    except Exception as exc:
+        _debug(f'sensitive_paths: could not resolve Raw CLI run-log dir: {exc}')
+        return None
+
 def _direct_child_rule_container_dirs() -> tuple[Path, ...]:
     """Resolve every directory whose direct (non-recursive) child FILES are refused, lazily.
 
@@ -1077,7 +1103,7 @@ def _raw_inputs() -> tuple:
 
     Returns:
         ``(user_data_dir, single_files, skill_trust_dir, db_paths,
-        container_dirs)``, unresolved.
+        container_dirs, local_command_run_log_dir)``, unresolved.
     """
     global _RAW_INPUTS_MEMO
     user_data_dir, config_path, key = _raw_inputs_key()
@@ -1086,7 +1112,7 @@ def _raw_inputs() -> tuple:
     if memo is not None and _same_key(memo[0], key):
         return memo[1]
     failures = getattr(_failures, 'count', 0)
-    inputs = (user_data_dir, _sensitive_single_file_paths(), _sensitive_skill_trust_dir(), _sensitive_db_paths(), _direct_child_rule_container_dirs())
+    inputs = (user_data_dir, _sensitive_single_file_paths(), _sensitive_skill_trust_dir(), _sensitive_db_paths(), _direct_child_rule_container_dirs(), _sensitive_local_command_run_log_dir())
     if user_data_dir is not None and config_path is not None and (getattr(_failures, 'count', 0) == failures) and _same_key(key, _raw_inputs_key()[2]):
         with _RAW_INPUTS_LOCK:
             _RAW_INPUTS_MEMO = (key, inputs)
@@ -1147,9 +1173,9 @@ def resolve_sensitive_context() -> SensitivePathContext:
         directory (entries that failed to resolve are dropped; the user
         data directory is ``None`` if it could not be resolved).
     """
-    raw_user_dir, single_files, skill_trust_dir, db_paths, containers = _raw_inputs()
+    raw_user_dir, single_files, skill_trust_dir, db_paths, containers, run_logs = _raw_inputs()
     user_data_dir = _resolved(str(raw_user_dir)) if raw_user_dir is not None else None
-    dynamic_dirs = (skill_trust_dir,) if skill_trust_dir is not None else ()
+    dynamic_dirs = tuple((entry for entry in (skill_trust_dir, run_logs) if entry is not None))
     return SensitivePathContext(files=tuple((p for p in (_resolved(str(raw)) for raw in single_files) if p is not None)), dirs=tuple((p for p in (_resolved(str(entry)) for entry in _SENSITIVE_DIRS + dynamic_dirs) if p is not None)), db_paths=tuple((p for p in (_resolved(str(raw)) for raw in db_paths) if p is not None)), user_data_dir=user_data_dir, direct_child_denied_dirs=tuple((p for p in (_resolved(str(raw)) for raw in containers) if p is not None)))
 _RESOLVE_SENSITIVE_CONTEXT_ORIGINAL = (resolve_sensitive_context, resolve_sensitive_context.__code__, resolve_sensitive_context.__defaults__)
 
@@ -1197,6 +1223,40 @@ def merge_sensitive_context(base: SensitivePathContext, *, extra_files: Iterable
             seen_dirs.add(key)
             dirs.append(resolved)
     return base._replace(files=tuple(files), dirs=tuple(dirs))
+
+def app_private_run_log_context(base: Path, context: SensitivePathContext | None=None) -> SensitivePathContext | None:
+    """The deny context the app's own run-log writer checks ``base`` against.
+
+    ``RunLogWriter`` checks its own paths with the agent rule, so it never
+    writes where an agent tool may not. The Raw CLI's run-log directory is
+    the one place that rule refuses as a whole subtree and the app itself
+    must write (TASK-44940), so the writer binds there with that one entry
+    removed. Every other rule still applies, including the direct-child rule
+    that refuses the directory until the Raw CLI owner has created it. Only
+    ``dirs`` entries equal to the directory are dropped, so for any path
+    outside it the result decides exactly as ``context`` does.
+
+    Args:
+        base: The directory the writer is about to bind its runs under.
+        context: The writer's shared context, or ``None`` to resolve one.
+
+    Returns:
+        The context without that entry when ``base`` is exactly the Raw CLI
+        run-log directory and not a link; otherwise ``None``.
+    """
+    try:
+        if base.is_symlink():
+            return None
+    except OSError:
+        return None
+    resolved_base = _resolved(str(base))
+    if resolved_base is None or (context is not None and resolved_base.parent != context.user_data_dir):
+        return None
+    raw = _raw_inputs()[5]
+    if raw is None or resolved_base != _resolved(str(raw)):
+        return None
+    ctx = context if context is not None else resolve_sensitive_context()
+    return ctx._replace(dirs=tuple((entry for entry in ctx.dirs if entry != resolved_base)))
 
 def _compare_key(path: Path) -> tuple[str, ...]:
     """The form two paths are compared in by the denylist (TASK-19800).
@@ -5872,4 +5932,4 @@ REMOTE_SENSITIVE_PATHS: tuple[str, ...] = (
 #: ``build_remote_worker_bundle.expected_bundle_stamp``. The remote
 #: worker's ``ping`` echoes it so callers can confirm which bundle the
 #: remote actually executed.
-BUNDLE_SHA256 = _enter_worker_exchange("b8ec812282c3cf81c9a970a9dd0ec8a21d01aa7103766debae4889fe88e89c57")
+BUNDLE_SHA256 = _enter_worker_exchange("6c5cf21725bd4e22dd8c4f4f4622376fed216e93c859cbf6db88f2b6e9b83a2a")

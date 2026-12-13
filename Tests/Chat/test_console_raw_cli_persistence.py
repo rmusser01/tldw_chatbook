@@ -653,6 +653,14 @@ def _local_command_records(run_dir: Path) -> list[Any]:
     ]
 
 
+def _modes_under(root: Path) -> dict[str, int]:
+    """Permission bits of every entry under ``root``, by relative POSIX path."""
+    return {
+        path.relative_to(root).as_posix(): stat.S_IMODE(path.lstat().st_mode)
+        for path in sorted(root.rglob("*"))
+    }
+
+
 @pytest.mark.asyncio
 @private_profile_test
 def test_local_command_keeps_its_run_log_in_a_fresh_user_data_directory(
@@ -701,6 +709,80 @@ def test_local_command_keeps_its_run_log_in_a_fresh_user_data_directory(
     # App-private: owner-only, and a real directory rather than a link.
     assert not container.is_symlink()
     assert stat.S_IMODE(container.stat().st_mode) == 0o700
+    # TASK-44940: so is everything the writer creates under it.
+    assert _modes_under(container) == {
+        ".gitignore": 0o600,
+        **{
+            name: mode
+            for run in runs
+            for name, mode in (
+                (run["id"], 0o700),
+                (f"{run['id']}/logs.0001.txt", 0o600),
+                (f"{run['id']}/MANIFEST", 0o600),
+            )
+        },
+    }
+
+
+@pytest.mark.asyncio
+@private_profile_test
+def test_local_command_keeps_logging_on_a_profile_that_already_has_run_logs(
+    tmp_path: Path,
+    request: pytest.FixtureRequest,
+) -> None:
+    """TASK-44940: a profile upgraded from TASK-44900 already has the directory.
+
+    Agent tools are now refused the whole directory; the Raw CLI's own writer
+    must still bind there, and must create the new run owner-only. Logs from
+    before the upgrade were written 0644 in 0755 run directories inside the
+    0700 directory. They are left exactly as they were, and are refused to
+    agents like every other entry there.
+    """
+    from tldw_chatbook.config import get_user_data_dir
+    from tldw_chatbook.UI.Console_Modules.wiring import _raw_cli_run_log_root
+    from tldw_chatbook.Utils.sensitive_paths import is_sensitive_path
+
+    container = get_user_data_dir() / f".{LOCAL_COMMAND_RUN_LOG_DIR}"
+    container.mkdir(mode=0o700)
+    (container / ".gitignore").write_text("*\n", encoding="utf-8")
+    old_run = container / "upgraded-run"
+    old_run.mkdir(mode=0o755)
+    old_log = old_run / "logs.0001.txt"
+    old_log.write_bytes(b"older command and output")
+    for path, mode in (
+        (container / ".gitignore", 0o644),
+        (old_run, 0o755),
+        (old_log, 0o644),
+    ):
+        path.chmod(mode)
+    before = _modes_under(container)
+    db = AgentRunsDB(tmp_path / "agent-runs.db")
+    errors: list[str] = []
+    controller, workers = _controller(
+        tmp_path,
+        _Runtime(tmp_path),
+        agent_runs_db=lambda: db,
+        run_log_access=_raw_cli_run_log_root,
+        errors=errors,
+    )
+
+    assert controller.start_user_command(_stash())
+    workers.pop()()
+
+    assert errors == []
+    (run,) = db.list_runs("durable-conversation-1", agent_kind="local_command")
+    records = _local_command_records(container / run["id"])
+    assert [record.type for record in records] == ["tool_call", "tool_result"]
+    assert records[0].content == "printf secret-command"
+    assert _modes_under(container) == {
+        **before,
+        run["id"]: 0o700,
+        f"{run['id']}/logs.0001.txt": 0o600,
+        f"{run['id']}/MANIFEST": 0o600,
+    }
+    assert old_log.read_bytes() == b"older command and output"
+    for path in (container, old_log, container / run["id"] / "logs.0001.txt"):
+        assert is_sensitive_path(path), path
 
 
 @pytest.mark.asyncio

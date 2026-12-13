@@ -8842,6 +8842,16 @@ def get_cli_data_dir() -> Path:
     return get_user_data_dir()
 
 
+def get_local_command_run_log_dir() -> Path:
+    """Return the Raw CLI's app-private run-log directory (ADR-094).
+
+    The directory the Raw CLI owner creates in the user data directory. Agent
+    file tools are refused the whole of it (``Utils/sensitive_paths``,
+    TASK-44940), which resolves it here rather than spelling the name again.
+    """
+    return get_user_data_dir() / profile_paths.LOCAL_COMMAND_RUN_LOG_CONTAINER
+
+
 @_config_participants.guarded
 def get_model_cache_dir() -> Path:
     """Get the user-specific model cache directory for embeddings."""

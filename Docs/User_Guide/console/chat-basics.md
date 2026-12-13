@@ -559,7 +559,9 @@ or other user data. Command text and bounded output are saved locally in a
 `local_command` run and a private Chatbook run log so the Tool marker can return
 after restart. They are excluded from model/provider history, token and cost
 accounting, agent/fleet state, and model-facing run-log search, slice, and
-statistics tools.
+statistics tools. Agent file tools cannot read, list or search the run log,
+whatever folder or sandbox they point at, and the log is kept in a folder only
+your OS user account can open.
 
 ### Sending, streaming, and stopping
 

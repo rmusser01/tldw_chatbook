@@ -727,3 +727,163 @@ def test_plugin_authority_artifacts_use_protected_production_accessor():
     ):
         assert is_sensitive_path(root / relative), relative
     assert is_sensitive_path(root.parent / "plugins-reset-archive" / "metadata.json")
+
+
+# ---------------------------------------------------------------------------
+# TASK-44940: the Raw CLI's run-log directory, once it exists. The direct-child
+# rule exempts every EXISTING directory in the user data directory, so once the
+# Raw CLI owner created ``.local-command-runs`` nothing refused it or the
+# command text and output logged under it.
+# ---------------------------------------------------------------------------
+
+RAW_CLI_LOG_MARKER = "RAW-CLI-LOG-SECRET-44940"
+
+
+@pytest.fixture
+def raw_cli_run_log():
+    """Write one Raw CLI run log the way the Raw CLI controller does.
+
+    The owner creates its directory in the user data directory, then a
+    ``RunLogWriter`` rooted there binds, appends and closes (see
+    ``UI/Console_Modules/raw_cli.py``). This module's profile is shared, so
+    the tree and anything planted beside it are removed afterwards.
+
+    Yields:
+        ``(container, run_dir)``.
+    """
+    import os
+    import shutil
+
+    from tldw_chatbook import config as app_config
+    from tldw_chatbook.Agents.run_log import RunLogWriter
+    from tldw_chatbook.Chat.console_raw_cli import (
+        LOCAL_COMMAND_RUN_LOG_DIR,
+        create_local_command_log_container,
+    )
+
+    root = app_config.get_user_data_dir()
+    link = root / "linked-runs"
+    assert root.resolve().is_relative_to(Path(os.environ["HOME"]).resolve())
+    container = create_local_command_log_container(root)
+    try:
+        writer = RunLogWriter(root=root, dir_name=LOCAL_COMMAND_RUN_LOG_DIR)
+        writer.bind("raw-cli-run")
+        assert writer.is_active, "the Raw CLI writer must still bind its own directory"
+        writer.append(
+            run_id="raw-cli-run",
+            kind="local_command",
+            type="tool_result",
+            content=RAW_CLI_LOG_MARKER,
+            tool="raw_cli",
+            status="done",
+        )
+        writer.write_manifest({"status": "done"})
+        writer.close()
+        assert writer.log_dir == container / "raw-cli-run"
+        yield container, writer.log_dir
+    finally:
+        if link.is_symlink():
+            link.unlink()
+        shutil.rmtree(container)
+
+
+def test_the_raw_cli_run_log_tree_is_refused_once_it_exists(raw_cli_run_log):
+    from tldw_chatbook import config as app_config
+
+    container, run_dir = raw_cli_run_log
+
+    # One accessor, the owner's directory and the writer's dotted name agree.
+    assert container == app_config.get_local_command_run_log_dir()
+    assert container.is_dir()
+    assert RAW_CLI_LOG_MARKER in (run_dir / "logs.0001.txt").read_text("utf-8")
+    for path in (
+        container,
+        container / ".gitignore",
+        run_dir,
+        run_dir / "logs.0001.txt",
+        run_dir / "MANIFEST",
+        run_dir / "not-yet" / "deeper.txt",
+    ):
+        assert is_sensitive_path(path), path
+    # The carve-out is this one directory, not the user data directory's
+    # other containers.
+    sandbox = app_config.get_user_data_dir() / "tool_sandbox"
+    sandbox.mkdir(exist_ok=True)
+    assert not is_sensitive_path(sandbox / "note.txt")
+
+
+def test_every_consumer_of_the_rule_refuses_the_raw_cli_run_log_tree(raw_cli_run_log):
+    from tldw_chatbook import config as app_config
+
+    container, run_dir = raw_cli_run_log
+    user_data_dir = app_config.get_user_data_dir()
+
+    # git_* pathspecs, the workspace worker and the project-index scans.
+    assert SensitiveExclusion(
+        "subtree", f"{user_data_dir.name}/{container.name}"
+    ) in sensitive_exclusions_under(user_data_dir.parent)
+    assert SensitiveExclusion("subtree", "") in sensitive_exclusions_under(container)
+    # Folder binding and notes sync name the directory itself.
+    assert find_root_binding_conflict(run_dir) == container.resolve()
+    # write_file/fs_mkdir's new-directory guard, though the container exists.
+    assert refuses_new_directory_chain(container / "agent-planted" / "nested")
+
+
+def test_the_writer_context_drops_only_the_raw_cli_directory(raw_cli_run_log):
+    from tldw_chatbook import config as app_config
+    from tldw_chatbook.Utils.sensitive_paths import app_private_run_log_context
+
+    container, run_dir = raw_cli_run_log
+    user_data_dir = app_config.get_user_data_dir()
+    agent = resolve_sensitive_context()
+
+    private = app_private_run_log_context(container, agent)
+
+    assert private is not None
+    assert container.resolve() in agent.dirs
+    assert container.resolve() not in private.dirs
+    assert is_sensitive_path(run_dir / "logs.0001.txt", context=agent)
+    assert not is_sensitive_path(run_dir / "logs.0001.txt", context=private)
+    # Outside the directory the two contexts decide every path the same way.
+    for path in (
+        Path("~/.ssh/id_rsa").expanduser(),
+        app_config._get_effective_config_path(),
+        app_config.get_chachanotes_db_path(),
+        user_data_dir / "mcp_permissions.json",
+        user_data_dir / "new-state.json",
+        user_data_dir / "local-command-runs",
+        user_data_dir / "tool_sandbox" / "note.txt",
+        user_data_dir / "skills" / "trust" / "skill_script_grants.json",
+    ):
+        assert is_sensitive_path(path, context=private) == is_sensitive_path(
+            path, context=agent
+        ), path
+    # Only the directory itself gets it: not a path inside it, a sibling, or
+    # a link to it.
+    link = user_data_dir / "linked-runs"
+    link.symlink_to(container, target_is_directory=True)
+    for base in (run_dir, user_data_dir / "tool_sandbox", link):
+        assert app_private_run_log_context(base, agent) is None, base
+
+
+def test_the_writer_still_cannot_create_the_raw_cli_directory_itself():
+    """The owner creates the directory (TASK-44900); the writer's context does
+    not lift the direct-child rule that refuses a new name there."""
+    from tldw_chatbook import config as app_config
+    from tldw_chatbook.Agents.run_log import RunLogWriter
+    from tldw_chatbook.Chat.console_raw_cli import LOCAL_COMMAND_RUN_LOG_DIR
+    from tldw_chatbook.Utils.sensitive_paths import app_private_run_log_context
+
+    container = app_config.get_local_command_run_log_dir()
+    assert not container.exists()
+
+    private = app_private_run_log_context(container)
+    assert private is not None
+    assert is_sensitive_path(container, context=private)
+
+    writer = RunLogWriter(
+        root=app_config.get_user_data_dir(), dir_name=LOCAL_COMMAND_RUN_LOG_DIR
+    )
+    writer.bind("raw-cli-run")
+    assert not writer.is_active
+    assert not container.exists()

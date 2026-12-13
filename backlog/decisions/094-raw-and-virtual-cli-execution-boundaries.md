@@ -57,7 +57,9 @@ column, anchored to the current persisted transcript leaf where available.
 Their tool-style transcript markers are rebuilt on resume. Existing agent
 counts and agent rails exclude this kind. Their run logs live under a dedicated
 app-private root that model-facing run-log search/slice/statistics providers do
-not register. This requires no database migration.
+not register. This requires no database migration. Agent file tools are refused
+that whole directory whatever their root, and the run-log writer creates its
+run directories and files there owner-only (TASK-44940).
 
 The future persistent PTY/ConPTY terminal is a separate backlog task. It is not
 part of this decision's first implementation phase.

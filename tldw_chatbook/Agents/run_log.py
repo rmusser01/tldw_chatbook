@@ -3,7 +3,10 @@
 Impure by design (filesystem + config). Path resolution reuses the file
 tools' own chain -- ``allowed_file_roots`` -> ``is_within`` ->
 ``is_sensitive_path`` -- so this writer can never become a path-validation
-bypass. See the design spec §3.3, §7, §8, §9.2.
+bypass. See the design spec §3.3, §7, §8, §9.2. The one exception is the Raw
+CLI's own run-log directory, which agent tools are refused entirely: the
+writer checks that directory without that one refusal
+(``sensitive_paths.app_private_run_log_context``, TASK-44940).
 """
 
 from __future__ import annotations
@@ -530,6 +533,9 @@ class RunLogWriter:
         self._counter = 0
         self._segment_index = 1
         self._segment_size = 0
+        # TASK-44940: set by bind() for the Raw CLI's app-private directory,
+        # whose run directories and files are created owner-only.
+        self._owner_only = False
         self._active = False
         self._bind_attempted = (
             False  # Track whether bind() was called, success or failure
@@ -657,12 +663,24 @@ class RunLogWriter:
                 {"context": resolve_sensitive_context()} if can_share_context() else {}
             )
             base = root / dir_name
+            # TASK-44940: agent tools are refused the whole Raw CLI run-log
+            # directory. This writer is the app itself, so it checks that one
+            # directory against the agent rule without that carve-out; any
+            # other base keeps the agent rule unchanged.
+            private_context = sensitive_paths.app_private_run_log_context(
+                base, context_kwargs.get("context")
+            )
+            self._owner_only = private_context is not None
+
+            def check_kwargs():
+                if private_context is not None:
+                    return {"context": private_context}
+                return context_kwargs if can_share_context() else {}
+
             # Verify containment before creating any directories. `is_within`
             # resolves links, so a linked `base` inside the root would pass
             # it; never create or write anything through a link.
-            if base.is_symlink() or not is_within(
-                base, root, **(context_kwargs if can_share_context() else {})
-            ):
+            if base.is_symlink() or not is_within(base, root, **check_kwargs()):
                 logger.warning("run log: base directory escapes root; logging disabled")
                 self._active = False
                 return
@@ -671,20 +689,24 @@ class RunLogWriter:
                 # `_migrate_legacy_dir` for the full upgrade-safety policy.
                 self._migrate_legacy_dir(root, legacy_dir_name, base)
             base.mkdir(parents=True, exist_ok=True)
+            # Owner-only for the Raw CLI's directory (TASK-44940): its runs
+            # hold exact command text and output.
+            opener = _owner_only_opener if self._owner_only else None
             gitignore = base / ".gitignore"
             if not os.path.lexists(gitignore):
                 # Created only if absent: writing into a user's repository
                 # is itself a mutation.
-                gitignore.write_text("*\n", encoding="utf-8")
+                with open(gitignore, "w", encoding="utf-8", opener=opener) as handle:
+                    handle.write("*\n")
             run_dir = base / run_id
             # Verify containment of run_dir before creating it.
-            if run_dir.is_symlink() or not is_within(
-                run_dir, root, **(context_kwargs if can_share_context() else {})
-            ):
+            if run_dir.is_symlink() or not is_within(run_dir, root, **check_kwargs()):
                 logger.warning("run log: run directory escapes root; logging disabled")
                 self._active = False
                 return
-            run_dir.mkdir(parents=True, exist_ok=True)
+            run_dir.mkdir(
+                mode=0o700 if self._owner_only else 0o777, parents=True, exist_ok=True
+            )
             from .native_source_storage import console_writer_source
 
             source = console_writer_source(self)
@@ -828,7 +850,8 @@ class RunLogWriter:
         with acquire_storage(path):
             import os
 
-            with open(path, "ab") as handle:
+            opener = _owner_only_opener if self._owner_only else None
+            with open(path, "ab", opener=opener) as handle:
                 handle.write(payload)
                 handle.flush()
                 if sync:
@@ -1081,6 +1104,11 @@ def _now_iso() -> str:
     from datetime import datetime, timezone
 
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+
+
+def _owner_only_opener(path, flags: int) -> int:
+    """``open()`` opener that creates a file owner-only (0600, TASK-44940)."""
+    return os.open(path, flags, 0o600)
 
 
 # Definition-time originals for the finite stock run-log availability read.

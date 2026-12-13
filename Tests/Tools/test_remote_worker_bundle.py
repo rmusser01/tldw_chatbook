@@ -459,6 +459,9 @@ _STUB_RAISE_ALLOWED = frozenset(
         "_sensitive_db_paths",
         "_sensitive_single_file_paths",
         "_sensitive_skill_trust_dir",
+        # TASK-44940: the Raw CLI run-log directory, read from laptop config
+        # exactly like the skill trust directory above.
+        "_sensitive_local_command_run_log_dir",
         "_direct_child_rule_container_dirs",
         "resolve_sensitive_context",
         # PERF-07: the memo key of resolve_sensitive_context's raw inputs
