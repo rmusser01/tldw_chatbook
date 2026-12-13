@@ -840,9 +840,46 @@ class LibraryRagSearchController:
             run_button = self.query_one("#library-rag-run-query", Button)
         except (NoMatches, QueryError):
             return
-        self._sync_library_rag_query_gate_widgets(
-            self._library_rag_panel_state(), run_button
-        )
+        panel_state = self._library_rag_panel_state()
+        self._sync_library_rag_query_gate_widgets(panel_state, run_button)
+        if changes_run:
+            self._reveal_library_rag_paid_line(panel_state, run_button)
+
+    def _reveal_library_rag_paid_line(
+        self, panel_state: LibraryRagPanelState, run_button: Button
+    ) -> None:
+        """Bring the paid line and Run into view, once per rail edit session.
+
+        TASK-34000.34 L-13 fix round 1 (review I1): after an answer, the
+        Evidence reveal scrolls the line above Run off screen and focus is
+        back in the rail, outside the panel, so a follow-up typed there
+        would spend with no destination in sight. The first real edit that
+        leaves RAG Answer ready to ask scrolls the panel just enough to paint
+        "To <provider> · <model>: question + evidence" and Run: only when
+        either is off screen, never moving focus, and once per session (an
+        admitted run starts the next), so a reader who scrolls away while
+        typing is not pulled back.
+        """
+        query_state = panel_state.query_state
+        if self._library_rag_rail_paid_line_revealed:
+            return
+        if query_state.mode != "rag" or not query_state.run_action.enabled:
+            return
+        try:
+            panel = self.query_one("#library-search-rag-panel", LibrarySearchRagPanel)
+            line = panel.query_one("#library-rag-query-quiet-line", Static)
+        except (NoMatches, QueryError):
+            return
+        viewport = panel.scrollable_content_region
+        if viewport.contains_region(line.region) and viewport.contains_region(
+            run_button.region
+        ):
+            return
+        # Run first, then the line above it: the two minimal scrolls leave
+        # both painted (they share the query controls, a few rows apart).
+        panel.scroll_to_widget(run_button, animate=False, immediate=True)
+        panel.scroll_to_widget(line, animate=False, immediate=True)
+        self._library_rag_rail_paid_line_revealed = True
 
     @on(Input.Submitted, "#library-search-input")
     async def handle_library_search_submitted(self, event: Input.Submitted) -> None:
@@ -866,7 +903,9 @@ class LibraryRagSearchController:
         """
         event.stop()
         query = self._safe_text(event.value, max_length=LIBRARY_RAG_QUERY_MAX_LENGTH)
+        changes_run = library_rag_query_changes_run(self._library_rag_query, query)
         self._library_rag_query = query
+        remembered_mode = self._library_rag_mode
         ran_as_search_from_rail = False
         if self._library_selected_row_id != LIBRARY_ROW_BROWSE_SEARCH:
             ran_as_search_from_rail = self._library_rag_mode != "search"
@@ -878,7 +917,18 @@ class LibraryRagSearchController:
             # early without moving `_library_selected_row_id`) -- the rail
             # submit must not run a query against a canvas the user never
             # actually reached, and must not record a history entry for it.
+            # TASK-34000.34 L-13 fix round 1 (review Minor 4): nothing ran,
+            # so a remembered RAG Answer was not overridden.
+            self._library_rag_mode = remembered_mode
             return
+        if changes_run or ran_as_search_from_rail:
+            # Fix round 1 (review Minor 3): the shared rule typing uses. A
+            # new question, or the forced Search replacing a RAG run (whose
+            # outcome the mode guard discards), must not be refused by that
+            # older run's "Searching…"/"Answering…" gate and leave it stuck.
+            # After the veto check, so a vetoed switch resets nothing.
+            self._reset_library_rag_in_flight_status()
+            self._sync_library_rag_scope_toggle_and_run_gate_widgets()
         if query.strip():
             await self._start_library_rag_query(
                 ran_as_search_from_rail=ran_as_search_from_rail
@@ -1319,9 +1369,6 @@ class LibraryRagSearchController:
     async def _start_library_rag_query(
         self, *, ran_as_search_from_rail: bool = False
     ) -> None:
-        # TASK-34000.34 L-13 (AC#3): only the newest start decides whether
-        # the outcome carries the rail's "ran as Search" note.
-        self._library_rag_rail_forced_search = ran_as_search_from_rail
         panel_state = self._library_rag_panel_state()
         run_action = panel_state.query_state.run_action
         if not run_action.enabled:
@@ -1329,6 +1376,13 @@ class LibraryRagSearchController:
             if callable(notify):
                 notify(run_action.disabled_reason, severity="warning")
             return
+        # TASK-34000.34 L-13 (AC#3): only the newest ADMITTED start decides
+        # whether the outcome carries the rail's "ran as Search" note -- a
+        # refused one (a second Enter while the forced Search still runs)
+        # leaves the in-flight run's note alone (fix round 1, review I2). It
+        # also begins the next rail edit session (review I1).
+        self._library_rag_rail_forced_search = ran_as_search_from_rail
+        self._library_rag_rail_paid_line_revealed = False
         # TASK-34000.34 (R2, pre-flight PF3; AC#5, AC#7): Run disables itself
         # in place while a run is in flight, and Textual blurs a focused
         # control that disables; `Screen._reset_focus` then fell back to

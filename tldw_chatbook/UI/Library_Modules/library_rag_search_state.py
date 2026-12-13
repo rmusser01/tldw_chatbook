@@ -212,9 +212,15 @@ class LibraryRagSearchState:
     # TASK-34000.34 L-13 (AC#3): True while the newest run is a rail-box
     # submit from another canvas that overrode a remembered RAG Answer, so
     # its outcome carries LIBRARY_RAG_RAIL_RAN_AS_SEARCH_NOTE. Set by every
-    # `_start_library_rag_query` (False for any other start) and consumed by
-    # `_apply_library_rag_search_outcome`. Never persisted by `save_state`.
+    # admitted `_start_library_rag_query` (False for any other start; a
+    # refused start leaves the in-flight run's flag alone, fix round 1 I2)
+    # and consumed by `_apply_library_rag_search_outcome`. Never persisted.
     rail_forced_search: bool = False
+    # TASK-34000.34 L-13 fix round 1 (review I1): True once this rail edit
+    # session has scrolled the "To <provider> · <model>" line and Run into
+    # view, so later keystrokes never scroll again; an admitted run starts
+    # the next session. Never persisted.
+    rail_paid_line_revealed: bool = False
 
     # Placeholder default only -- see module docstring: the original
     # `__init__` line's `self._load_library_search_history()` call still

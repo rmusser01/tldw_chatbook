@@ -18,7 +18,10 @@ import pytest
 from textual.widgets import Button, Input, Static
 
 from Tests.UI.app_factory import _build_test_app
-from Tests.UI.test_library_rag_history_keyboard import _terminal_click
+from Tests.UI.test_library_rag_history_keyboard import (
+    _record_focus_writes,
+    _terminal_click,
+)
 from Tests.UI.test_library_rag_result_focus import _assert_painted
 from Tests.UI.test_library_shell import (
     LibraryProductionCSSHarness,
@@ -83,6 +86,24 @@ def _painted(screen) -> str:
     return " ".join(strip.text for strip in screen._compositor.render_strips())
 
 
+def _footer(screen) -> tuple[tuple[str, str], ...]:
+    return screen._library_footer_shortcuts_for_current_state()
+
+
+def _row_text(screen, widget) -> str:
+    """The text painted on `widget`'s first row, cropped to its region."""
+    strips = list(screen._compositor.render_strips())
+    return strips[widget.region.y].crop(widget.region.x, widget.region.right).text
+
+
+def _is_painted(screen, widget) -> bool:
+    geometry = screen._compositor.visible_widgets.get(widget)
+    if geometry is None:
+        return False
+    region, clip = geometry
+    return region.intersection(clip) == region
+
+
 async def _open_search_in_rag(host, pilot):
     screen = _active_library_screen(host)
     await _wait_for_library_shell(screen, pilot)
@@ -119,6 +140,10 @@ async def test_rail_enter_on_the_search_canvas_keeps_rag_answer_and_names_the_mo
         assert PAID_LINE in _painted(screen)
         # Typing named the model and spent nothing.
         assert (len(service.calls), len(answers)) == (0, 0)
+        # Fix round 1 (review I1b): the rail's Enter asks here, and the
+        # footer says so with the model.
+        assert screen.focused is rail
+        assert ("enter", "ask gpt-4.1-mini") in _footer(screen)
         await pilot.press("enter")
         await _until(pilot, lambda: len(answers) == 1, "the rail Enter never asked")
         await _settle(screen, pilot)
@@ -142,6 +167,8 @@ async def _rail_enter_from_media(screen, pilot, text: str) -> None:
     rail.value = text
     rail.focus()
     await pilot.pause()
+    # Fix round 1 (review I1b): from here the rail's Enter runs Search.
+    assert ("enter", "run search") in _footer(screen)
     await pilot.press("enter")
     await _until(
         pilot,
@@ -167,6 +194,9 @@ async def test_rail_enter_from_another_canvas_runs_search_and_says_so():
         assert "Ran as Search from the rail box" in _painted(screen)
         # The forced Search is one free retrieval and no paid call.
         assert (len(service.calls), len(answers)) == (1, 0)
+        # Back on this canvas in Search mode, the rail's Enter runs Search.
+        await _rail_focused(screen, pilot)
+        assert ("enter", "run search") in _footer(screen)
         # Non-vacuity: back in RAG Answer on this canvas, the same rail
         # Enter asks exactly once, and the note does not follow that run.
         await _switch_to_rag_mode(screen, pilot)
@@ -175,6 +205,7 @@ async def test_rail_enter_from_another_canvas_runs_search_and_says_so():
         assert rail.value == "incident"
         rail.focus()
         await pilot.pause()
+        assert ("enter", "ask gpt-4.1-mini") in _footer(screen)
         await pilot.press("enter")
         await _until(pilot, lambda: len(answers) == 1, "the rail Enter never asked")
         await _settle(screen, pilot)
@@ -194,6 +225,8 @@ async def test_rail_enter_from_another_canvas_in_search_mode_adds_no_note():
         assert not screen.query("#library-rag-coverage-note")
         assert answers == []
         assert len(service.calls) == 1
+        await _rail_focused(screen, pilot)
+        assert ("enter", "run search") in _footer(screen)
 
 
 # --- Spend pins (coordinator, 2026-12-11) ------------------------------------
@@ -531,3 +564,243 @@ async def test_rail_edits_mid_answer_never_bill_twice_and_the_line_fits_80x24(
             chat.release_event.set()
         await _settle(screen, pilot)
         assert (len(service.calls), len(chat.calls)) == (2, 2)
+
+
+# --- Fix round 1 (review I1, I2, Minor 3) ------------------------------------
+
+
+@pytest.mark.parametrize("size", [(80, 24), (100, 30)])
+async def test_a_follow_up_rail_question_shows_the_destination_before_it_spends(
+    monkeypatch, size
+):
+    """Review I1. After an answer, the Evidence reveal takes the line above
+    Run off screen at these sizes, and focus is back in the rail, outside the
+    panel. The first real edit of a follow-up that will ask scrolls the panel
+    once, without moving focus, so "To openai · gpt-4.1-mini: question +
+    evidence" and Run are painted when the rail Enter spends again. Once per
+    edit session: a reader who scrolls away while typing is not pulled back,
+    and the next spend starts a new session."""
+    host, service, answers = _host()
+    async with host.run_test(size=size) as pilot:
+        screen = await _open_search_in_rag(host, pilot)
+        rail = screen.query_one("#library-search-input", Input)
+        rail.focus()
+        await pilot.pause()
+        rail.value = QUESTION
+        await _until(pilot, lambda: _quiet(screen) == PAID_LINE, "no paid line")
+        # Only when the line is off screen: here it is painted, so the first
+        # question's edits reveal nothing.
+        assert getattr(screen._rag_search_state, "rail_paid_line_revealed", None) is False
+        await pilot.press("enter")
+        await _until(pilot, lambda: len(answers) == 1, "the first rail Enter never asked")
+        await _settle(screen, pilot)
+
+        def line() -> Static:
+            return screen.query_one("#library-rag-query-quiet-line", Static)
+
+        # Non-vacuity: the answer's Evidence reveal took the line off screen.
+        assert not _is_painted(screen, line()), line().region
+        rail = await _rail_focused(screen, pilot)
+        writes = _record_focus_writes(monkeypatch, screen)
+        await pilot.press("end", "space", "n", "o", "w")
+        await _until(
+            pilot,
+            lambda: _words(screen._rag_search_state.query) == _words(NEW_QUESTION),
+            lambda: f"the edit never reached the query: {screen._rag_search_state.query!r}",
+        )
+        await _until(
+            pilot,
+            lambda: not _run_button(screen).disabled and _quiet(screen) == PAID_LINE,
+            "the follow-up never re-armed Run",
+        )
+        await pilot.wait_for_scheduled_animations()
+        await pilot.pause()
+        # The moment of the second spend: the destination is painted, with
+        # Run, and focus never moved.
+        _assert_painted(screen, line())
+        _assert_painted(screen, _run_button(screen))
+        assert _row_text(screen, line()).strip() == PAID_LINE
+        assert screen.focused is rail and writes == [], writes
+        assert ("enter", "ask gpt-4.1-mini") in _footer(screen)
+        await pilot.press("enter")
+        await _until(pilot, lambda: len(answers) == 2, "the follow-up never asked")
+        await _settle(screen, pilot)
+        assert (len(service.calls), len(answers)) == (2, 2)
+        # The spend began a new session: its first real edit reveals again.
+        assert not _is_painted(screen, line()), line().region
+        await _rail_focused(screen, pilot)
+        await pilot.press("end", "question_mark")
+        await _until(
+            pilot,
+            lambda: _is_painted(screen, line()),
+            "a new edit session never revealed the line",
+        )
+        # The reader scrolls away while typing; more edits leave them there.
+        panel = screen.query_one("#library-search-rag-panel")
+        panel.scroll_end(animate=False, immediate=True)
+        await pilot.wait_for_scheduled_animations()
+        await pilot.pause()
+        offset = panel.scroll_offset
+        await pilot.press("exclamation_mark")
+        await _until(
+            pilot,
+            lambda: screen._rag_search_state.query.endswith("!"),
+            lambda: f"the edit never reached the query: {screen._rag_search_state.query!r}",
+        )
+        for _ in range(5):
+            await pilot.pause(0.02)
+        assert panel.scroll_offset == offset
+        assert (len(service.calls), len(answers)) == (2, 2)
+
+
+async def test_a_second_enter_during_the_forced_search_keeps_its_note(monkeypatch):
+    """Review I2. From another canvas, the rail's forced Search is still
+    retrieving when the user presses Enter again in the rail, then in the
+    query box. Both are refused ("Search in progress.") and spend nothing --
+    and a refused start must not erase the forced run's "Ran as Search from
+    the rail box" note."""
+    from tldw_chatbook.Library.library_rag_state import LIBRARY_RAG_SEARCHING_LABEL
+
+    host, _static, answers = _host()
+    service = _GatedLibraryRagSearchService(_rag_result_fixture())
+    host.app_instance.library_rag_search_service = service
+    notices = _record_notices(monkeypatch, host)
+
+    def counts():
+        return (len(service.calls), len(answers))
+
+    async with host.run_test(size=(160, 45)) as pilot:
+        screen = await _open_search_in_rag(host, pilot)
+        screen.query_one("#library-row-browse-media").press()
+        await _until(
+            pilot,
+            lambda: screen._library_selected_row_id == "browse-media",
+            "Media never opened",
+        )
+        await _settle(screen, pilot)
+        rail = screen.query_one("#library-search-input", Input)
+        rail.value = "incident"
+        rail.focus()
+        await pilot.pause()
+        try:
+            await pilot.press("enter")
+            await _until(
+                pilot,
+                lambda: counts() == (1, 0)
+                and screen._library_selected_row_id == "browse-search"
+                and str(_run_button(screen).label) == LIBRARY_RAG_SEARCHING_LABEL,
+                "the forced Search never went in flight",
+            )
+            assert service.calls[-1]["mode"] == "search"
+            await _rail_focused(screen, pilot)
+            await _refused_enter(pilot, counts, (1, 0), notices, "Search in progress.")
+            field = screen.query_one("#library-rag-query-input", Input)
+            field.focus()
+            await pilot.pause()
+            await _refused_enter(pilot, counts, (1, 0), notices, "Search in progress.")
+        finally:
+            service.release_event.set()
+        await _until(
+            pilot,
+            lambda: screen._rag_search_state.retrieval_status in {"ready", "empty"},
+            "the forced Search never settled",
+        )
+        await _settle(screen, pilot)
+        assert counts() == (1, 0)
+        assert screen._rag_search_state.mode == "search"
+        note = screen.query_one("#library-rag-coverage-note", Static)
+        assert "Ran as Search from the rail box" in str(note.render())
+        _assert_painted(screen, note)
+
+
+async def test_a_rail_submit_from_another_canvas_mid_run_is_never_stuck(monkeypatch):
+    """Review Minor 3. A rail submit from another canvas used to store its
+    question without the shared helper, so with a run still in flight it was
+    refused, the old run's outcome landed stale, and Run sat on "Searching…".
+    The submit now resets the in-flight gate when it changes what Run sends:
+    a new question, or the forced Search that replaces a RAG run (whose
+    outcome the mode guard would discard). Admitted retrievals are
+    serialized under the Library's execution lock, so a superseded one never
+    reaches the service: the counts settle only after the release."""
+    from tldw_chatbook.Library.library_rag_state import LIBRARY_RAG_SEARCHING_LABEL
+
+    host, _static, answers = _host()
+    service = _GatedLibraryRagSearchService(_rag_result_fixture())
+    host.app_instance.library_rag_search_service = service
+    notices = _record_notices(monkeypatch, host)
+
+    def counts():
+        return (len(service.calls), len(answers))
+
+    def where() -> str:
+        state = screen._rag_search_state
+        return (
+            f"{counts()} row={screen._library_selected_row_id} mode={state.mode} "
+            f"status={state.retrieval_status!r} query={state.query!r} "
+            f"notices={notices!r}"
+        )
+
+    async def submit_from_media(text: str) -> None:
+        screen.query_one("#library-row-browse-media").press()
+        await _until(
+            pilot,
+            lambda: screen._library_selected_row_id == "browse-media",
+            "Media never opened",
+        )
+        rail = screen.query_one("#library-search-input", Input)
+        rail.value = text
+        rail.focus()
+        await pilot.pause()
+        before = len(notices)
+        await pilot.press("enter")
+        await _until(
+            pilot,
+            lambda: screen._library_selected_row_id == "browse-search",
+            lambda: f"the rail submit never reached Search: {where()}",
+        )
+        for _ in range(10):
+            await pilot.pause(0.02)
+        # Admitted, not refused by the older run's gate.
+        assert not [n for n in notices[before:] if "in progress" in n], where()
+
+    async with host.run_test(size=(160, 45)) as pilot:
+        screen = await _open_search_in_rag(host, pilot)
+        rail = screen.query_one("#library-search-input", Input)
+        rail.focus()
+        await pilot.pause()
+        rail.value = "alpha"
+        await _until(pilot, lambda: _quiet(screen) == PAID_LINE, "no paid line")
+        try:
+            await pilot.press("enter")
+            await _until(
+                pilot,
+                lambda: counts() == (1, 0)
+                and str(_run_button(screen).label) == LIBRARY_RAG_SEARCHING_LABEL,
+                "the RAG retrieval never went in flight",
+            )
+            assert service.calls[-1]["mode"] == "rag"
+            # 1. The same question from Media: the forced Search starts.
+            await submit_from_media("alpha")
+            assert screen._rag_search_state.mode == "search"
+            # 2. A new question from Media, still mid-run: it starts too.
+            await submit_from_media("beta")
+            assert counts() == (1, 0)  # both wait behind the held retrieval
+        finally:
+            service.release_event.set()
+        await _until(
+            pilot,
+            lambda: screen._rag_search_state.retrieval_status in {"ready", "empty"},
+            lambda: f"Run never settled: {str(_run_button(screen).label)!r}",
+        )
+        await _settle(screen, pilot)
+        assert str(_run_button(screen).label) != LIBRARY_RAG_SEARCHING_LABEL
+        assert not _run_button(screen).disabled
+        assert screen._rag_search_state.searched_query == "beta"
+        # The held RAG retrieval, then only the newest admitted Search: the
+        # superseded "alpha" Search never reached the service, and nothing
+        # was asked of the provider.
+        assert counts() == (2, 0), where()
+        assert (service.calls[-1]["query"], service.calls[-1]["mode"]) == (
+            "beta",
+            "search",
+        )

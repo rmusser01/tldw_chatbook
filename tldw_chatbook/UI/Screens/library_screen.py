@@ -305,6 +305,7 @@ from ...Library.library_rag_state import (
     LIBRARY_SEARCH_HISTORY_ENTRY_MAX_CHARS,
     LIBRARY_SEARCH_HISTORY_LIMIT,
     LibraryRagPanelState,
+    library_rag_enter_label,
 )
 from ...Library.library_rail_state import (
     LIBRARY_RAIL_SECTION_IDS,
@@ -4576,6 +4577,13 @@ class LibraryScreen(BaseAppScreen):
         if widget_id in ("library-rag-query-input", "library-rag-run-query"):
             # TASK-34000.34 L-13 fix round 1: "ask <model>" in RAG Answer.
             return self._library_rag_panel_state().query_state.enter_label
+        if widget_id == "library-search-input":
+            # TASK-34000.34 L-13 rail fix round 1 (review I1b): on the Search
+            # canvas the rail's Enter runs in its mode ("ask <model>" in RAG
+            # Answer); from any other canvas it runs Search.
+            if self._library_selected_row_id == LIBRARY_ROW_BROWSE_SEARCH:
+                return self._library_rag_panel_state().query_state.enter_label
+            return library_rag_enter_label("search")
         if widget_id == "library-rag-mode-toggle":
             return "switch mode"
         if widget_id.startswith("library-rag-scope-toggle-"):

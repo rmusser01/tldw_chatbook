@@ -619,15 +619,23 @@ source choices and does not run another search or provider call.
 To edit the next RAG question, use **Shift+Tab** from the evidence card or
 its actions, back through the enabled source controls and Run to the query
 box. This keeps RAG Answer mode selected. The rail search shares the query
-text, and submitting there runs in RAG Answer while you are on this canvas. Resizing the
-terminal, or results and answers arriving, keeps the control you have
+text, and submitting there runs in RAG Answer while you are on this canvas.
+A follow-up typed in the rail box after an answer brings the "To \<provider>
+· \<model>: question + evidence" line and **Run** back into view on its
+first real edit, without moving focus; it does this once per question, so
+if you scroll away while typing, the panel stays where you put it.
+Submitting a new question from the rail while an older search or answer is
+still running starts the new one rather than waiting behind it. Resizing
+the terminal, or results and answers arriving, keeps the control you have
 focused in view.
 
 The footer's **enter** hint names what Enter does on the control you are
 actually on: in the query box and on **Run**, "run search" in Search and
 "ask \<model>" in RAG Answer (just "ask" when the model's name is too long
 for the hint or no model can be named yet), because there Enter spends a
-model call; "toggle
+model call. The rail's **Search Library…** box says the same while you are
+on this canvas, and "run search" from any other canvas, where its Enter
+always runs Search; "toggle
 Notes"/"toggle Media"/… on a source button, "switch mode" on the
 Search ⇄ RAG Answer toggle, and "select evidence" on a card. It used to
 read "select evidence" everywhere, including in the query box.

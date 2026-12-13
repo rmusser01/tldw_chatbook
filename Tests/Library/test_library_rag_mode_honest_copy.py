@@ -526,3 +526,45 @@ def test_rail_route_note_renders_as_one_sentence_at_zero_rows():
         "Ran as Search from the rail box; switch to RAG Answer to ask it as "
         "a question."
     )
+
+
+def test_an_aborted_rail_submit_keeps_the_remembered_rag_answer():
+    """Review Minor 4 (TASK-34000.34 L-13 fix round 1). A rail submit from
+    another canvas composes the Search canvas in Search mode, but a dirty
+    note in an unresolved save conflict vetoes the row switch. Nothing ran,
+    so nothing was overridden: the remembered RAG Answer comes back, and no
+    "ran as Search" note is armed. Driven with no app at all."""
+    import asyncio
+
+    from tldw_chatbook.Library.library_shell_state import LIBRARY_ROW_BROWSE_SEARCH
+    from tldw_chatbook.UI.Library_Modules.library_rag_search_controller import (
+        LibraryRagSearchController,
+    )
+    from tldw_chatbook.UI.Library_Modules.library_rag_search_state import (
+        LibraryRagSearchState,
+    )
+
+    state = LibraryRagSearchState(mode="rag")
+    selects: list[tuple[str, str]] = []
+
+    async def vetoed_select(row_id: str) -> None:
+        # The veto leaves the selected row where it was.
+        selects.append((row_id, state.mode))
+
+    controller = object.__new__(LibraryRagSearchController)
+    controller._rag_search_state_accessor = lambda: state
+    controller._library_selected_row_id_accessor = lambda: "browse-notes"
+    controller._safe_text_fn = lambda value, max_length=500: str(value).strip()
+    controller._select_library_rail_row_fn = vetoed_select
+
+    class _Submitted:
+        value = "incident"
+
+        def stop(self) -> None:
+            pass
+
+    asyncio.run(controller.handle_library_search_submitted(_Submitted()))
+    # Non-vacuity: the switch was asked for with the canvas in Search mode.
+    assert selects == [(LIBRARY_ROW_BROWSE_SEARCH, "search")]
+    assert state.mode == "rag"
+    assert state.rail_forced_search is False
