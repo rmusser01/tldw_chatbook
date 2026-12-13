@@ -16,21 +16,34 @@ Opening the Reader is setup, not the subject, and keeps ``press()``.
 from __future__ import annotations
 
 import re
+from dataclasses import replace
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from textual.widgets import Button
+from textual.app import App, ComposeResult
+from textual.containers import Horizontal
+from textual.widgets import Button, Input, Static
 
 from Tests.UI.test_library_media_editor_dirty_escape import _terminal_click
 from Tests.UI.test_library_shell import (
     LibraryProductionCSSHarness,
     _active_library_screen,
     _build_test_app,
+    _LibraryEvidenceGates,
+    _new_library_onboarding_app,
     _seed_conversations,
     _two_media_items,
     _wait_for_condition,
+    _wait_for_evidence_round,
     _wait_for_library_shell,
     _wait_for_selector,
+)
+from tldw_chatbook.Library.library_content_evidence import LibraryEvidenceStatus
+from tldw_chatbook.Library.library_rail_state import LibraryLifecycle
+from tldw_chatbook.Library.library_shell_state import (
+    LIBRARY_ROW_BROWSE_NOTES,
+    LIBRARY_ROW_INGEST_MEDIA,
 )
 
 pytestmark = pytest.mark.bootstrap_profile
@@ -474,3 +487,374 @@ async def test_the_active_mode_reads_at_aa_when_focused_or_hovered(theme):
         await _settle_paint(screen, pilot)
         style = _painted_style(host, highlights, "Highlights")
         assert style is not None and not style.underline, (theme, style)
+
+
+# --- TASK-34000.32 (S-16, AC#8): the 80x24 label census ---------------------
+
+#: The Library surfaces the census reads: the Library screen's content.
+#: Not only the rail and canvas: a Reader route replaces both with the
+#: browse-reader shell (``#library-browse-reader-shell``), and the Notes
+#: source strip ("Library notes | Folder files") sits beside the shell grid.
+#: The nav bar's clip-ghosts are intentional (task-3200) and the footer is
+#: not a Library label; both sit outside ``#screen-content``.
+LIBRARY_ROOTS = ("screen-content",)
+
+#: Cuts the census found (Step 2, 2026-12-12, on 0590ba068b) in widgets an
+#: open PR owns. Each entry maps the census line, verbatim, to its owner: the
+#: PR number and its finding. They are filed as follow-ups, not fixed here.
+#:
+#: Subset semantics (coordinator ruling, 2026-12-12): a route fails on any cut
+#: its owned set does not name, but an owned cut that no longer appears passes
+#: -- its owner merged first. An exact match would fail this PR whenever the
+#: merge queue rebases it over #4085, #4026 or #4028. We prune a merged
+#: owner's entries at our own rebase; ``test_every_owned_cut_names_its_open_pr``
+#: keeps the sets from becoming an unattributed allowlist.
+#:
+#: Pre-flight ruling P8: open PR #4085 owns the Import view.
+IMPORT_CUTS_OWNED_BY_PR_4085: dict[str, str] = {
+    "Input#library-ingest-title: 'Defaults to source name' painted 'Defaults to source'": (
+        "#4085 TASK-34000.33 (polish-2a): owns the Import view and pins this placeholder"
+    ),
+}
+
+#: The Starter landing. The open P1/P2 Library stack owns both widgets; the
+#: brief's R-grid on the hub steps is dropped because it would conflict.
+#: Measured 2026-12-12: #4026's ``library_rail.py`` hunk alone ("Collapse" ->
+#: "Hide") still paints 'Navigati…' at 80x24 Starter, so re-read this entry
+#: at our rebase rather than pruning it on #4026's merge alone.
+LANDING_CUTS_OWNED_BY_PR_4026_4028: dict[str, str] = {
+    "Static#library-rail-heading-label: 'Navigation' painted 'Navigati…'": (
+        "#4026 LIB-11: the rail's collapse button reads 'Hide' so 'Navigation' fits"
+    ),
+    "Button#library-hub-step-use: 'Use it in Console' painted 'Use it in Consol'": (
+        "#4028 LIB-22: #library-hub-steps.is-narrow stacks the steps below 52 cells"
+    ),
+}
+
+_OWNER = re.compile(r"#\d{4,} \S")
+
+
+def _unowned_cuts(found: dict[str, list[str]], owned_by_route) -> str:
+    """Each route's cuts that its owned set does not name (subset semantics),
+    one ``route: cut`` line each; empty when every cut is owned."""
+    return "\n".join(
+        f"{route}: {cut}"
+        for route, cuts in found.items()
+        for cut in cuts
+        if cut not in owned_by_route.get(route, {})
+    )
+
+
+def test_every_owned_cut_names_its_open_pr():
+    """An owned cut names the open PR (``#NNNN``) and the finding that owns
+    it, and is a census line -- never a bare string a route may show."""
+    for owned in (IMPORT_CUTS_OWNED_BY_PR_4085, LANDING_CUTS_OWNED_BY_PR_4026_4028):
+        for cut, owner in owned.items():
+            assert _OWNER.match(owner), (cut, owner)
+            assert re.fullmatch(r"\w+#[\w-]+: '.+' painted '.*'", cut), cut
+    assert not _OWNER.match("TASK-34000.33 owns the Import view")
+    assert not _OWNER.match("#4085")  # a number with no finding
+
+
+def _full_text(widget) -> str:
+    if isinstance(widget, Input):
+        return "" if widget.value else str(widget.placeholder or "")
+    if isinstance(widget, Button):
+        return str(widget.label)
+    return str(getattr(getattr(widget, "visual", None), "plain", "") or "")
+
+
+def _norm(text: str) -> str:
+    return " ".join(str(text).split())
+
+
+def _in_roots(widget, roots) -> bool:
+    if not roots:
+        return True
+    return any(str(node.id or "") in roots for node in widget.ancestors_with_self)
+
+
+def census(screen, *, roots=LIBRARY_ROOTS) -> tuple[list[str], set[str]]:
+    """Every single-line label painted short of its text without an ellipsis
+    whose tooltip holds the full text (AC#8), plus what was examined.
+
+    Returns:
+        ``(cuts, seen)``: one line per cut, and the ``#id`` and the text of
+        every label examined -- so a route test can prove the census looked
+        at something (a census of nothing passes vacuously).
+    """
+    from tldw_chatbook.UI.Navigation.main_navigation import MainNavigationBar
+
+    strips = list(screen._compositor.render_strips())
+    cuts: list[str] = []
+    seen: set[str] = set()
+    for widget, (_region, clip) in screen._compositor.visible_widgets.items():
+        if not isinstance(widget, (Button, Input, Static)) or not _in_roots(widget, roots):
+            continue
+        if any(isinstance(node, MainNavigationBar) for node in widget.ancestors_with_self):
+            continue
+        content = widget.content_region
+        if content.height != 1:
+            continue  # a wrapping block, not a single-line label
+        full = _norm(_full_text(widget))
+        box = content.intersection(clip)
+        if not full or box.height != 1 or box.width <= 0:
+            continue
+        seen.add(full)
+        if widget.id:
+            seen.add(f"#{widget.id}")
+        painted = _norm(strips[box.y].crop(box.x, box.right).text)
+        if painted == full:
+            continue
+        if painted.endswith("…") and _norm(str(widget.tooltip or "")) == full:
+            continue
+        stem = painted.rstrip("…").rstrip()
+        if stem and full.startswith(stem):
+            cuts.append(
+                f"{type(widget).__name__}#{widget.id or '?'}: {full!r} painted {painted!r}"
+            )
+    return cuts, seen
+
+
+def offpane_buttons(screen, *, roots=LIBRARY_ROOTS) -> list[str]:
+    """Buttons laid out wholly past their row's right edge: not painted at
+    all, so ``census`` cannot see them (the S-16 "Info and More
+    off-screen" shape). A row below the fold is not this; a row is."""
+    visible = screen._compositor.visible_widgets
+    off: list[str] = []
+    for button in screen.query(Button):
+        parent = button.parent
+        if button in visible or parent not in visible or not _in_roots(button, roots):
+            continue
+        if not button.display or button.styles.visibility == "hidden":
+            continue
+        row, pane = button.region, parent.content_region
+        if row.y >= pane.y and row.bottom <= pane.bottom and row.x >= pane.right:
+            off.append(f"Button#{button.id or '?'}: {str(button.label)!r} off its row")
+    return off
+
+
+async def _route(screen, pilot, found: dict, name: str, *, must_see: str = "", roots=LIBRARY_ROOTS) -> None:
+    """Census one settled route; prove it examined ``must_see`` (or five labels)."""
+    await _settle_paint(screen, pilot)
+    cuts, seen = census(screen, roots=roots)
+    if must_see:
+        assert must_see in seen, f"{name}: the census never examined {must_see} ({sorted(seen)[:12]})"
+    else:
+        assert len(seen) >= 5, f"{name}: the census examined only {sorted(seen)}"
+    found[name] = cuts + offpane_buttons(screen, roots=roots)
+
+
+class _CutProbe(App[None]):
+    """A census that cannot fail proves nothing: these three must read
+    cut / ok / cut."""
+
+    CSS = """
+    #probe-row { width: 12; height: 1; }
+    #probe-row Button { width: auto; min-width: 0; }
+    .probe-ellipsis { width: 12; text-wrap: nowrap; text-overflow: ellipsis; }
+    """
+
+    def compose(self) -> ComposeResult:
+        with Horizontal(id="probe-row"):
+            yield Button("Use it in Console", id="probe-cut", compact=True)
+        ok = Static("A sentence too long for twelve cells", id="probe-ok", classes="probe-ellipsis")
+        ok.tooltip = "A sentence too long for twelve cells"
+        yield ok
+        yield Static("Another sentence far too long", id="probe-bare", classes="probe-ellipsis")
+
+
+async def test_the_census_sees_a_cut_and_accepts_an_honest_ellipsis():
+    app = _CutProbe()
+    async with app.run_test(size=(40, 8)) as pilot:
+        await _settle_paint(app.screen, pilot)
+        cuts, seen = census(app.screen, roots=())
+        found = "\n".join(cuts + offpane_buttons(app.screen, roots=()))
+    assert "#probe-ok" in seen and "#probe-bare" in seen, seen
+    assert "probe-cut" in found, found
+    assert "probe-bare" in found, found  # an ellipsis with no tooltip is a cut
+    assert "probe-ok" not in found, found
+
+
+def _census_host(*, media=None):
+    app = _build_test_app()
+    app.library_new_profile_admission = False
+    _seed_conversations(app, [], media=media if media is not None else _two_media_items())
+    return LibraryProductionCSSHarness(app)
+
+
+async def test_media_list_reader_and_select_have_no_cut_label():
+    host = _census_host()
+    found: dict[str, list[str]] = {}
+    async with host.run_test(size=(80, 24)) as pilot:
+        screen = _active_library_screen(host)
+        await _wait_for_library_shell(screen, pilot)
+        screen.query_one("#library-row-browse-media", Button).press()
+        await _wait_for_selector(screen, pilot, "#library-media-row-1")
+        await _route(screen, pilot, found, "media list", must_see="#library-media-select-toggle")
+        await _open_reader(screen, pilot)
+        for mode, _label in MODES:
+            screen.query_one(f"#library-media-reader-select-{mode}", Button).press()
+            await _wait_for_condition(
+                pilot,
+                lambda mode=mode: screen._media_state.reader_session.mode == mode,
+                message=f"{mode} never selected",
+            )
+            await _route(screen, pilot, found, f"reader {mode}", must_see="#library-media-reader-find")
+        screen.query_one("#library-media-reader-more", Button).press()
+        await _wait_for_selector(screen, pilot, "#library-media-reader-more-actions")
+        await _route(screen, pilot, found, "reader More", must_see="#library-media-edit")
+        screen.query_one("#library-media-back", Button).press()
+        await _wait_for_selector(screen, pilot, "#library-media-select-toggle")
+        screen.query_one("#library-media-select-toggle", Button).press()
+        await _wait_for_selector(screen, pilot, "#library-media-select-all")
+        screen.query_one("#library-media-row-0", Button).press()
+        await _wait_for_condition(
+            pilot,
+            lambda: screen._media_state.row_selection.count == 1,
+            message="the row never joined the selection",
+        )
+        await _route(screen, pilot, found, "media select", must_see="#library-media-select-all")
+    unowned = _unowned_cuts(found, {})
+    assert not unowned, unowned
+
+
+async def test_landing_notes_folder_files_and_import_have_no_cut_label():
+    found: dict[str, list[str]] = {}
+    # Get started shows only for a Starter profile: six empty evidence
+    # owners settle it, as ``test_library_starter_production_geometry_and_
+    # focus_order`` reaches it. A seeded profile with no rail lifecycle opens
+    # GRADUATED, with a counts line instead of the steps.
+    gates = _LibraryEvidenceGates()
+    starter = LibraryProductionCSSHarness(_new_library_onboarding_app(gates))
+    try:
+        async with starter.run_test(size=(80, 24)) as pilot:
+            screen = starter.screen_stack[-1]
+            await _wait_for_evidence_round(pilot, gates)
+            gates.release_round(0)
+            await _wait_for_condition(
+                pilot,
+                lambda: screen._library_lifecycle is LibraryLifecycle.STARTER
+                and screen._library_onboarding_status is LibraryEvidenceStatus.SETTLED,
+                message="six empty evidence owners did not settle Starter",
+            )
+            await _wait_for_selector(screen, pilot, "#library-hub-step-use")
+            await _route(screen, pilot, found, "landing", must_see="#library-hub-step-use")
+    finally:
+        gates.release_all()
+
+    host = _census_host(media=[])
+    async with host.run_test(size=(80, 24)) as pilot:
+        screen = _active_library_screen(host)
+        await _wait_for_library_shell(screen, pilot)
+        await screen._select_library_rail_row(LIBRARY_ROW_BROWSE_NOTES)
+        await _wait_for_selector(screen, pilot, "#library-notes-source-files")
+        await _route(screen, pilot, found, "notes list", must_see="#library-notes-source-files")
+        screen.query_one("#library-notes-source-files", Button).press()
+        await _wait_for_condition(
+            pilot, lambda: screen._file_notes_active(), message="Folder files never opened"
+        )
+        await _route(screen, pilot, found, "folder files")
+        await screen._select_library_rail_row(LIBRARY_ROW_INGEST_MEDIA)
+        title = await _wait_for_selector(screen, pilot, "#library-ingest-title")
+        await _route(screen, pilot, found, "import", must_see="#library-ingest-path")
+        # The metadata row sits below the fold at 80x24; the census reads
+        # only what is painted, so bring the title into view (setup).
+        title.scroll_visible(animate=False, immediate=True)
+        await _route(screen, pilot, found, "import, title in view", must_see="#library-ingest-title")
+    # One assert over every route, so a failure names each route's unowned
+    # cuts at once. Owned cuts pass whether or not they still appear.
+    owned_by_route = {
+        "landing": LANDING_CUTS_OWNED_BY_PR_4026_4028,
+        "import": IMPORT_CUTS_OWNED_BY_PR_4085,
+        "import, title in view": IMPORT_CUTS_OWNED_BY_PR_4085,
+    }
+    unowned = _unowned_cuts(found, owned_by_route)
+    assert not unowned, unowned
+
+
+#: The sync setup canvas's width at 80x24, measured in-app by
+#: ``test_sync_setup_canvas_width_at_80x24_is_the_hosted_width``. The
+#: configure census hosts the canvas at this width because the in-app path to
+#: its configure phase needs a live sync runtime. At 80x24 the setup paints
+#: in the note work pane, not in ``#library-canvas`` (hidden, 0x0, then);
+#: "Add from files…" opens the same canvas in its chooser phase, at the same
+#: width.
+SYNC_SETUP_CANVAS_WIDTH_80 = 70
+
+
+async def test_sync_setup_canvas_width_at_80x24_is_the_hosted_width():
+    host = _census_host()
+    async with host.run_test(size=(80, 24)) as pilot:
+        screen = _active_library_screen(host)
+        await _wait_for_library_shell(screen, pilot)
+        await screen._select_library_rail_row(LIBRARY_ROW_BROWSE_NOTES)
+        add = await _wait_for_selector(screen, pilot, "#library-notes-add-from-files")
+        await _terminal_click(host, pilot, add)
+        await _wait_for_selector(screen, pilot, "#library-notes-lasting-add-canvas")
+        await _settle_paint(screen, pilot)
+        width = screen.query_one("#library-notes-lasting-add-canvas").content_region.width
+    assert width == SYNC_SETUP_CANVAS_WIDTH_80, width
+
+
+async def test_sync_setup_configure_has_no_cut_label_at_the_80x24_canvas_width():
+    from tldw_chatbook.Library.library_notes_lasting_sync_state import (
+        initial_lasting_sync_snapshot,
+    )
+    from tldw_chatbook.UI.Screens.library_screen import LibraryScreen
+    from tldw_chatbook.Widgets.Library.library_notes_add_from_files_canvas import (
+        LibraryNotesAddFromFilesCanvas,
+    )
+    from tldw_chatbook.app import TldwCli
+
+    snapshot = replace(initial_lasting_sync_snapshot(lasting_available=True), phase="configure")
+
+    class _Host(App[None]):
+        CSS_PATH = [*TldwCli.CSS_PATH, *LibraryScreen.CSS_PATH]
+
+        def compose(self) -> ComposeResult:
+            yield LibraryNotesAddFromFilesCanvas(snapshot)
+
+    app = _Host()
+    found: dict[str, list[str]] = {}
+    async with app.run_test(size=(SYNC_SETUP_CANVAS_WIDTH_80, 24)) as pilot:
+        await _wait_for_condition(
+            pilot,
+            lambda: bool(app.screen.query("#notes-sync-destination-server")),
+            message="the configure phase never composed",
+        )
+        await _route(app.screen, pilot, found, "sync setup", must_see="#notes-sync-destination-server", roots=())
+    assert found == {"sync setup": []}, found
+
+
+async def test_the_recovery_dialog_has_no_cut_label_at_60x24():
+    """The review caught "Review recovered pa" at 60x24 (Folder files)."""
+    from tldw_chatbook.Notes.recovery_review import NotesRecoveryReview
+    from tldw_chatbook.UI.Screens.library_screen import LibraryScreen
+    from tldw_chatbook.Widgets.Library.notes_recovery_dialog import NotesRecoveryDialog
+    from tldw_chatbook.app import TldwCli
+
+    async def approve(_review: object) -> None:
+        raise AssertionError("approval was not requested")
+
+    review = NotesRecoveryReview("file_notes", "fixture", Path("/tmp"), (("note.md", "retained"),), (), ())
+
+    class _Host(App[None]):
+        CSS_PATH = [*TldwCli.CSS_PATH, *LibraryScreen.CSS_PATH]
+
+        def on_mount(self) -> None:
+            self.push_screen(NotesRecoveryDialog(review, current=lambda: True, approve=approve))
+
+    app = _Host()
+    found: dict[str, list[str]] = {}
+    async with app.run_test(size=(60, 24)) as pilot:
+        await _wait_for_condition(
+            pilot,
+            lambda: bool(app.screen.query("#notes-recovery-dialog")),
+            message="the recovery dialog never opened",
+        )
+        await _route(
+            app.screen, pilot, found, "recovery dialog",
+            must_see="#notes-recovery-close", roots=("notes-recovery-dialog",),
+        )
+    assert found == {"recovery dialog": []}, found
