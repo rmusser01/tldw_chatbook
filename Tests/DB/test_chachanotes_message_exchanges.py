@@ -23,6 +23,7 @@ from Tests.ChaChaNotesDB.historical_bootstrap import (
 )
 
 from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
+from tldw_chatbook.DB.transaction_observer import semantic_coordinator_for
 from tldw_chatbook.Chat.console_exchange_capture import (
     CaptureDetail,
     ExchangeCapture,
@@ -374,9 +375,16 @@ def test_hard_delete_cascades(db):
             }
         ],
     )
-    with db.transaction() as cursor:
-        cursor.execute("DELETE FROM messages WHERE id = ?", (mid,))
+    # Since v57 a raw DELETE of a message with a live semantic revision is
+    # refused; the coordinator is the product's delete route, and its own
+    # DELETE still cascades to message_exchanges.
+    with db.transaction(immediate=True) as cursor:
+        before = cursor.execute("SELECT COUNT(*) FROM message_exchanges").fetchone()[0]
+        semantic_coordinator_for(db).mutate_message(
+            cursor, message_id=mid, creation_reason="hard_delete", hard_delete=True
+        )
         count = cursor.execute("SELECT COUNT(*) FROM message_exchanges").fetchone()[0]
+    assert before == 1
     assert count == 0
 
 
