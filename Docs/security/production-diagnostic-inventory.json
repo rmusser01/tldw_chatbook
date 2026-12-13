@@ -10585,7 +10585,7 @@
           "path_expressions": [
             "path"
           ],
-          "scope": "LibraryScreen._run_library_ingest_preflight",
+          "scope": "LibraryScreen._run_library_ingest_preflight_sync",
           "status": "legacy_unreviewed"
         },
         {
