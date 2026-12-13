@@ -21,7 +21,7 @@ With defaults that read gives the right paths. For a user with a non-default `[g
 
 Not yet known: whether a run admitted on the default profile's paths leaves the active profile's paths without an admission lease while a restore runs, which would let a restore and the run touch the same files.
 
-Found in the TASK-44940 review (2026-12-13), where the Raw CLI custody had the same read and now warms the cache first.
+Found in the TASK-44940 review (2026-12-13). The Raw CLI custody had the same read; TASK-44940 fixed its own refusal by warming the cache unconditionally before observing (a warm hit takes no lock, and in a write's cold window the capture waited anyway), so it does not count here. What remains is agent and MCP admission.
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
