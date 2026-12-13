@@ -268,6 +268,27 @@ def _saved(store: Any, session: Any, assistant_id: str | None) -> tuple[bool, st
     return saved, message.content or ""
 
 
+async def _local_server_down(controller: Any, provider: str, model: str) -> bool:
+    """Whether a self-hosted provider's server refused the probe by not answering.
+
+    Console's readiness refuses a send to an unreachable llama.cpp server
+    before dispatch, with copy and no structured cause. The probe asks the
+    gateway's own reachability check of the endpoint that send resolved.
+    """
+    from .provider_readiness import is_self_hosted_provider
+
+    if not is_self_hosted_provider(provider):
+        return False
+    gateway = controller.provider_gateway
+    resolution = await gateway.resolve_for_send(
+        _probe_settings_selection(controller, provider, model)
+    )
+    base_url = resolution.base_url
+    if resolution.ready or not base_url:
+        return False
+    return not await gateway._is_reachable(base_url, api_key=resolution.api_key)
+
+
 def _outcome(
     result: Any,
     scope: Any,
@@ -453,6 +474,14 @@ async def run_setup_probe(
             stopped=bool(running and running.stopped),
             saved=saved,
         )
+        if (
+            category is SetupProbeCategory.OTHER
+            and result is not None
+            and not result.accepted
+            and scope.dispatched_input_tokens is None
+            and await _local_server_down(controller, provider, model)
+        ):
+            category = SetupProbeCategory.LOCAL_SERVER_NOT_ANSWERING
         if scope.conversation_id:
             try:
                 remember_probe_conversation(app, scope.conversation_id, provider, model)

@@ -371,3 +371,41 @@ async def test_a_probe_raises_no_background_finish_toast_or_tab_marker(
         manual = await console.controller.submit_draft("Hello", session_id=other.id)
         assert manual.accepted, manual.visible_copy
         assert [sid for sid, _status in outcomes] == [other.id]
+
+
+async def test_a_local_server_that_does_not_answer_is_named(tmp_path, monkeypatch) -> None:
+    """Console's readiness refuses a send to an unreachable llama.cpp server
+    before dispatch; the probe names it 'local server not answering'."""
+    async with _console(tmp_path, monkeypatch) as console:
+        from tldw_chatbook.Chat.console_chat_models import ConsoleProviderSelection
+
+        app = _app_for(console)
+        fixed = await console.gateway.resolve_for_send(
+            ConsoleProviderSelection(provider="llama_cpp")
+        )
+        probes: list[str] = []
+
+        async def unreachable(_selection):
+            return replace(
+                fixed,
+                ready=False,
+                base_url="http://127.0.0.1:9099",
+                visible_copy="Provider blocked: llama.cpp server is not reachable.",
+            )
+
+        async def is_reachable(base_url, *, api_key=None):
+            probes.append(base_url)
+            return False
+
+        monkeypatch.setattr(console.gateway, "resolve_for_send", unreachable)
+        monkeypatch.setattr(console.gateway, "_is_reachable", is_reachable)
+        sent = len(console.http_payloads)
+
+        result = await run_setup_probe(app, "llama_cpp", "qwen3.7-27b")
+
+        assert result.category is SetupProbeCategory.LOCAL_SERVER_NOT_ANSWERING, result
+        assert probes == ["http://127.0.0.1:9099"]
+        assert len(console.http_payloads) == sent
+        # A hosted provider refused before dispatch is not a local server.
+        hosted = await run_setup_probe(app, "openai", "gpt-4.1-mini")
+        assert hosted.category is SetupProbeCategory.OTHER
