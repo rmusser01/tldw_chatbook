@@ -770,9 +770,9 @@ each other's starting point, and neither borrows the Library ingest browser's.
 The first use of either — or a remembered folder that has since been moved or
 deleted — opens at your home directory; Keep a folder synced then reopens at
 the folder you chose to sync. The legacy `[notes] sync_directory` key is no
-longer a starting point: the cutover turns it into a paused sync folder under
-**Manage sync folders**. **Folder files** keeps its own separate memory,
-see [File notes](file-notes.md). In all three Notes folder pickers, folders
+longer a starting point: the cutover migrates that folder into **Manage sync
+folders**, where it waits for your review. **Folder files** keeps its own
+separate memory, see [File notes](file-notes.md). In all three Notes folder pickers, folders
 list first, a folder row shows how many notes sit directly inside it
 ("12 notes") and marks an Obsidian vault "· vault", and **Ctrl+R** offers the
 folders that picker chose before — see [File picker](../file-picker.md).
