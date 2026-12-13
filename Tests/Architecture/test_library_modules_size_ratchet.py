@@ -207,8 +207,9 @@ _BUDGETS: dict[str, int] = {
     # row press the current page no longer lists is refused: 1838 -> 1859
     # (measured). AC#2: Use as source runs every refusal that needs no link
     # first, then links, and takes back the link a refused stage leaves:
-    # 1859 -> 1900 (measured).
-    "tldw_chatbook/UI/Library_Modules/library_conversations_controller.py": 1900,
+    # 1859 -> 1900 (measured). Fix round 0: an opener that raises takes the
+    # link back too and says so: 1900 -> 1917 (measured).
+    "tldw_chatbook/UI/Library_Modules/library_conversations_controller.py": 1917,
     # 2026-10-21, TASK-34000.22 fix round 1 (owner decision 2026-10-04: raise
     # the row to the measured value): 1453 -> 1492. Dev itself was already
     # over this row at 1484 (one of dev's own pre-existing ratchet reds);

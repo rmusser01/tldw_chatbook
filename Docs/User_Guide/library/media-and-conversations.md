@@ -944,11 +944,11 @@ Global navigation keys live in the [guide index](../index.md).
   **"Undo link"** beside it, which removes exactly that membership. The link
   is written only when the hand-off can go ahead: a refusal that does not
   need the link (a stale list, a conversation that is not open, Console
-  unavailable) writes nothing, and if Console then refuses the stage, the
-  link and its receipt are taken back. Switching workspaces hides the receipt
-  and Undo. Returning to the named workspace while the same conversation
-  stays loaded restores them, provided the conversation can still be used
-  there. An old Undo press cannot remove a
+  unavailable) writes nothing, and if Console then refuses the stage or fails
+  to take it, the link and its receipt are taken back. Switching workspaces
+  hides the receipt and Undo. Returning to the named workspace while the same
+  conversation stays loaded restores them, provided the conversation can
+  still be used there. An old Undo press cannot remove a
   link after the workspace changes or the list becomes stale. The separate
   **"Link to workspace"** button is still there for taking on the
   membership without a hand-off. (The action name is painted once, on the

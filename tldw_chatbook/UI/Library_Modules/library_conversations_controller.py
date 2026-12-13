@@ -1747,10 +1747,11 @@ class LibraryConversationsController:
         link runs first (freshness, the in-results fence, the payload, an
         opener), so none of them leaves a membership behind. Only then is
         ``link`` called; the item-eligibility check reads the depth state
-        after it, and a refusal from there on (eligibility, or the opener
-        returning ``False``) takes back exactly what this press inserted --
-        directly, not through the visible-receipt Undo. ``None`` from the
-        opener counts as staged (a caller that does not report).
+        after it, and a refusal from there on (eligibility, the opener
+        returning ``False``, or the opener raising) takes back exactly what
+        this press inserted -- directly, not through the visible-receipt
+        Undo. ``None`` from the opener counts as staged (a caller that does
+        not report).
 
         Args:
             link: Writes the workspace link this press needs and returns its
@@ -1809,7 +1810,23 @@ class LibraryConversationsController:
             if callable(notify):
                 notify(item_reason, severity="warning")
             return
-        staged = open_chat_with_handoff(payload, action_label="Use in Console")
+        try:
+            staged = open_chat_with_handoff(payload, action_label="Use in Console")
+        except Exception:
+            # A stage that raised did not happen (fix round 0): take the link
+            # back first, then say so -- Media's sentence for the same case.
+            logger.opt(exception=True).warning(
+                "Library conversation Console handoff failed."
+            )
+            if take_back is not None:
+                take_back()
+            if callable(notify):
+                notify(
+                    "Can't use this conversation in Console — Console could not "
+                    "take it. Next: try again.",
+                    severity="warning",
+                )
+            return
         if staged is False and take_back is not None:
             take_back()
 
