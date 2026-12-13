@@ -1130,3 +1130,69 @@ async def test_the_loader_reads_the_stored_source_not_a_sanitized_copy(
             pilot, lambda: bool(revealed), message="the reveal never ran"
         )
         assert revealed == [named]
+
+
+@pytest.mark.parametrize("starts", [True, False], ids=["thread", "no-thread"])
+def test_the_reveal_press_runs_on_its_own_daemon_thread(monkeypatch, tmp_path, starts):
+    """Final review M-1, the load probe's rule (fix round 2, N-1) at the press:
+    the re-check is an unbounded ``stat`` and the launch waits up to 5 s, so
+    a mount that died since the Reader loaded must not hold one of the shared
+    default executor's workers (Textual's thread workers run there) or quit.
+    The whole reveal runs on its own daemon thread, and a process that cannot
+    start one says so instead of raising out of the press.
+
+    RED on 923dff90f0: the press started a thread worker and no thread ran.
+    """
+    from tldw_chatbook.Library.library_media_viewer_state import (
+        MEDIA_ORIGINAL_REVEAL_LABEL_KEY,
+        MEDIA_ORIGINAL_REVEAL_PATH_KEY,
+    )
+    from tldw_chatbook.UI.Library_Modules import library_media_controller as module
+    from tldw_chatbook.Utils import file_manager_reveal
+
+    original = tmp_path / "paper.pdf"
+    original.write_bytes(b"%PDF-1.4\n")
+    done = threading.Event()
+    ran_on: list[threading.Thread] = []
+
+    def checked(_candidates):
+        ran_on.append(threading.current_thread())
+        return str(original)
+
+    def revealed(_path):
+        ran_on.append(threading.current_thread())
+        done.set()
+        return True
+
+    monkeypatch.setattr(file_manager_reveal, "existing_regular_file", checked)
+    monkeypatch.setattr(file_manager_reveal, "reveal_in_file_manager", revealed)
+    monkeypatch.setattr(file_manager_reveal, "reveal_opens_folder_instead", lambda _p: False)
+    if not starts:
+
+        class NoThread(threading.Thread):
+            def start(self):
+                raise RuntimeError("can't start new thread")
+
+        # m-10: the module's own ``threading`` name, never the global class.
+        monkeypatch.setattr(module, "threading", SimpleNamespace(Thread=NoThread))
+    detail = {
+        "url": f"file://{original}",
+        MEDIA_ORIGINAL_REVEAL_PATH_KEY: str(original),
+        MEDIA_ORIGINAL_REVEAL_LABEL_KEY: "Show in folder",
+    }
+    fake, toasts, workers = _stand_in(detail)
+
+    module.LibraryMediaController.handle_library_media_open_original(
+        fake, SimpleNamespace(stop=lambda: None)
+    )
+
+    assert workers == []
+    if starts:
+        assert done.wait(10), "the reveal never ran"
+        assert [(t.name, t.daemon) for t in ran_on] == [
+            ("library-original-reveal", True)
+        ] * 2
+        assert toasts == []
+    else:
+        assert ran_on == []
+        assert toasts == [("Couldn't open your file manager.", {"severity": "warning"})]

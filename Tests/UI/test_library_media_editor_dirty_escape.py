@@ -731,7 +731,7 @@ async def test_cancel_and_save_return_focus_to_the_opener(monkeypatch, size):
 
         # Analysis ▸ Cancel.
         await _show_analysis_tab(screen, pilot)
-        area = await _open_form_by_key(
+        await _open_form_by_key(
             host, screen, pilot, "#library-media-analysis-edit", "#library-media-analysis-edit-text"
         )
         writes = _record_focus_writes(monkeypatch, screen)
@@ -747,7 +747,7 @@ async def test_cancel_and_save_return_focus_to_the_opener(monkeypatch, size):
         assert _row_writes(writes) == [], writes
 
         # Analysis ▸ Save.
-        area = await _open_form_by_key(
+        await _open_form_by_key(
             host, screen, pilot, "#library-media-analysis-edit", "#library-media-analysis-edit-text"
         )
         await _type(pilot, "Key points")
@@ -767,7 +767,7 @@ async def test_cancel_and_save_return_focus_to_the_opener(monkeypatch, size):
 
         # Edit metadata ▸ Cancel, then Save.
         await _show_more(screen, pilot)
-        title = await _open_form_by_key(
+        await _open_form_by_key(
             host, screen, pilot, "#library-media-edit", "#library-media-edit-title"
         )
         # Tab ▸ Enter, not a click: at 80x24 the metadata form's Save/Cancel
@@ -785,7 +785,7 @@ async def test_cancel_and_save_return_focus_to_the_opener(monkeypatch, size):
         )
         assert _row_writes(writes) == [], writes
 
-        title = await _open_form_by_key(
+        await _open_form_by_key(
             host, screen, pilot, "#library-media-edit", "#library-media-edit-title"
         )
         await pilot.press("end")
@@ -815,7 +815,7 @@ async def test_after_a_save_the_next_reader_rebuild_restores_focus_normally(monk
         await _wait_for_library_shell(screen, pilot)
         await _open_row_1(screen, pilot)
         await _show_analysis_tab(screen, pilot)
-        area = await _open_form_by_key(
+        await _open_form_by_key(
             host, screen, pilot, "#library-media-analysis-edit", "#library-media-analysis-edit-text"
         )
         await _type(pilot, "Key points")
@@ -869,7 +869,7 @@ async def test_a_save_that_lands_after_the_user_moved_leaves_their_focus(
             await _wait_for_library_shell(screen, pilot)
             await _open_row_1(screen, pilot)
             await _show_analysis_tab(screen, pilot)
-            area = await _open_form_by_key(
+            await _open_form_by_key(
                 host, screen, pilot, "#library-media-analysis-edit", "#library-media-analysis-edit-text"
             )
             await _type(pilot, "Key points")

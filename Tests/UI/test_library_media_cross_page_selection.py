@@ -1211,8 +1211,8 @@ async def test_a_keyword_write_never_parks_focus_on_the_pane_grip(tmp_path, monk
     and the claim's repaint used to leave focus on the Library pane grip --
     where Enter collapses the pane -- for the whole write. Every change of
     ``Screen.focused`` is recorded (a watcher, so Textual's own resets count
-    too) from the moment the write parks focus: no grip, nothing focused while
-    the write is held, then Keywords… when it settles.
+    too): from the moment the write parks focus until it is released, nothing
+    is focused (no grip), and Keywords… holds focus once it settles.
 
     RED on f491d07cc4: focus held on ``library-browse-library-grip``.
     """
@@ -1252,6 +1252,7 @@ async def test_a_keyword_write_never_parks_focus_on_the_pane_grip(tmp_path, monk
             )
             parked = len(changes) - 1
             assert changes[parked] is None, changes
+            held = len(changes)
             release.set()
             await _wait_for_condition(
                 pilot,
@@ -1260,7 +1261,10 @@ async def test_a_keyword_write_never_parks_focus_on_the_pane_grip(tmp_path, monk
                 and getattr(screen.focused, "id", None) == "library-media-keywords-selected",
                 message=lambda: f"after the write: focus {screen.focused!r}, {notified!r}",
             )
-            assert "library-browse-library-grip" not in changes[parked:], changes
+            # The write's whole run, parking to release: nothing but None. The
+            # repaints after it go through the shared canvas-sync restore,
+            # whose one-frame grip is that seam's (final-review fix round).
+            assert changes[parked:held] == [None], changes
     finally:
         release.set()
         db.close_connection()
@@ -1595,7 +1599,10 @@ def _keyword_run_fake(basket, *, resolve, refuse=(), unchanged=()):
         _resolve_library_media_basket=resolve,
         _library_media_item_titles=titles,
         _required_library_media_backing_id=_backing,
-        _refresh_library_media_detail=refresh_detail,
+        # The open item is re-read through the form-carrying seam (final
+        # review I-1); focus is still parked (nothing focused) at the end.
+        _refresh_open_library_media_detail=refresh_detail,
+        focused=None,
         _complete_library_media_mutation=lambda **kwargs: released.append(kwargs),
         refresh=lambda **_kwargs: None,
     )
@@ -1904,3 +1911,257 @@ def test_the_keyword_dialog_title_names_what_is_off_the_page():
     callback(None)
     callback("x")
     assert asked == ["deferred", (basket, "x", True)]
+
+
+# --- Final review I-1: a bulk write under the Reader's open, untouched form --
+
+
+def _analysis_of(db, canonical: str) -> str:
+    """The analysis the Reader would show, read over a NEW connection."""
+    from tldw_chatbook.DB.Client_Media_DB_v2 import MediaDatabase
+    from tldw_chatbook.Library.library_media_viewer_state import detail_analysis_text
+
+    fresh = MediaDatabase(db_path=db.db_path_str, client_id="task-34000-32-oracle")
+    try:
+        detail = LocalMediaReadingService(fresh).get_media_item(
+            _backing(canonical), include_version_content=True
+        )
+        return detail_analysis_text(detail)
+    finally:
+        fresh.close_connection()
+
+
+async def _open_reader_row_0(screen, pilot) -> str:
+    """Setup: the Reader opens row 0 (``press()``, as the editor file does)."""
+    from Tests.UI.test_library_media_bulk_delete_real_db import screen_media_ids
+
+    first = screen_media_ids(screen)[0]
+    screen.query_one("#library-media-row-0", Button).press()
+    await _wait_for_condition(
+        pilot,
+        lambda: screen._media_state.reader_session.loaded_id == first
+        and screen._media_state.reader_session.pending_request is None
+        and screen._media_state.detail is not None,
+        message="row 0 never loaded",
+    )
+    return first
+
+
+def _keyword_set(value: str) -> list[str]:
+    return sorted(part.strip() for part in value.split(",") if part.strip())
+
+
+async def test_keywords_carries_an_open_untouched_metadata_form_along(tmp_path):
+    """Final review I-1: Edit metadata open on the Reader's item, untouched; a
+    bulk Keywords… change on that item. The form follows the new saved
+    keywords and stays clean ("Cancel", not "Discard changes"), so its Save
+    keeps the bulk keyword and Escape closes it without a veto.
+
+    RED on 923dff90f0: the form kept ``bulk`` and read dirty, and its Save
+    wrote ``['bulk']`` back over the bulk change.
+    """
+    host, screen, db, notified = _real_host(tmp_path, items=3)
+    try:
+        async with host.run_test(size=SIZE) as pilot:
+            await _browse_real(screen, pilot)
+            first = await _open_reader_row_0(screen, pilot)
+            controller = screen._media_controller
+
+            async def open_metadata_form() -> Input:
+                # The Reader may still be rebuilding after a Save: wait for it.
+                await _wait_for_selector(
+                    screen, pilot, "#library-media-edit, #library-media-reader-more"
+                )
+                if not screen.query("#library-media-edit"):
+                    screen.query_one("#library-media-reader-more", Button).press()
+                (await _wait_for_selector(screen, pilot, "#library-media-edit")).press()
+                return await _wait_for_selector(screen, pilot, "#library-media-edit-keywords")
+
+            async def form_follows(expected: list[str]) -> None:
+                await _wait_for_condition(
+                    pilot,
+                    lambda: _keyword_set(
+                        screen.query_one("#library-media-edit-keywords", Input).value
+                    )
+                    == expected
+                    and controller._library_media_editor_dirty() == "",
+                    message=lambda: "form "
+                    f"{screen.query_one('#library-media-edit-keywords', Input).value!r}, "
+                    f"dirty {controller._library_media_editor_dirty()!r}",
+                )
+                cancel = screen.query_one("#library-media-edit-cancel", Button)
+                assert str(cancel.label) == "Cancel"
+
+            field = await open_metadata_form()
+            assert field.value == "bulk"
+            picked = await _select_real_rows(screen, pilot, 2)
+            assert first in picked and screen._media_state.editing is True
+
+            await _apply_keyword(host, screen, pilot, "x", remove=False)
+            await _wait_for_condition(
+                pilot,
+                lambda: _receipt('Added "x" to 2 items.') in notified
+                and not screen._media_state.bulk_delete_in_flight,
+                message=lambda: f"no receipt: {notified!r}",
+            )
+            await form_follows(["bulk", "x"])
+            save = screen.query_one("#library-media-edit-save", Button)
+            await _terminal_click(host, pilot, save)
+            await _wait_for_condition(
+                pilot,
+                lambda: not screen._media_state.editing
+                and not screen._media_state.bulk_delete_in_flight,
+                message="the metadata Save never completed",
+            )
+            assert _keywords_of(db, first) == ["bulk", "x"]
+
+            await open_metadata_form()
+            await _apply_keyword(host, screen, pilot, "bulk", remove=True)
+            await _wait_for_condition(
+                pilot,
+                lambda: _receipt('Removed "bulk" from 2 items.') in notified
+                and not screen._media_state.bulk_delete_in_flight,
+                message=lambda: f"no Remove receipt: {notified!r}",
+            )
+            await form_follows(["x"])
+            await pilot.press("escape")
+            await _wait_for_condition(
+                pilot,
+                lambda: not screen._media_state.editing,
+                message=lambda: f"Escape never closed the form: {notified[-2:]!r}",
+            )
+            assert not any("Unsaved" in message for message, _k in notified), notified
+            assert _keywords_of(db, first) == ["x"]
+    finally:
+        db.close_connection()
+
+
+async def test_bulk_analyze_carries_an_open_untouched_analysis_form_along(
+    tmp_path, monkeypatch
+):
+    """Final review I-1, the same shape on Analyze: "Add analysis" open and
+    untouched on the Reader's item, then a bulk Analyze over it. The form
+    follows the new analysis and stays clean, and its Save keeps it. Only the
+    provider call is replaced; every Library read and write is real.
+
+    RED on 923dff90f0: the form kept "" and read dirty ("Discard changes").
+    """
+    from textual.widgets import TextArea
+
+    from tldw_chatbook.UI.Library_Modules import library_media_controller
+
+    monkeypatch.setattr(
+        library_media_controller, "analysis_unavailable_reason", lambda *_a, **_k: ""
+    )
+    host, screen, db, notified = _real_host(tmp_path, items=3)
+    try:
+        async with host.run_test(size=SIZE) as pilot:
+            await _browse_real(screen, pilot)
+            controller = screen._media_controller
+            controller._dispatch_library_media_analysis = (
+                lambda content, resolution: "Generated analysis."
+            )
+            first = await _open_reader_row_0(screen, pilot)
+            (await _wait_for_selector(screen, pilot, "#library-media-reader-select-analysis")).press()
+            (await _wait_for_selector(screen, pilot, "#library-media-analysis-edit")).press()
+            area = await _wait_for_selector(screen, pilot, "#library-media-analysis-edit-text")
+            assert isinstance(area, TextArea) and area.text == ""
+            picked = await _select_real_rows(screen, pilot, 2)
+            assert first in picked
+
+            analyze = screen.query_one("#library-media-analyze-selected", Button)
+            await _terminal_click(host, pilot, analyze)
+            await _wait_for_condition(
+                pilot,
+                lambda: screen._media_state.analyze_total > 0
+                and not screen._media_state.analyze_running,
+                message=lambda: f"the run never finished: {notified!r}",
+            )
+            assert _analysis_of(db, first) == "Generated analysis."
+            await _wait_for_condition(
+                pilot,
+                lambda: screen.query_one("#library-media-analysis-edit-text", TextArea).text
+                == "Generated analysis."
+                and controller._library_media_editor_dirty() == "",
+                message=lambda: "form "
+                f"{screen.query_one('#library-media-analysis-edit-text', TextArea).text!r}, "
+                f"dirty {controller._library_media_editor_dirty()!r}",
+            )
+            cancel = screen.query_one("#library-media-analysis-cancel", Button)
+            assert str(cancel.label) == "Cancel"
+    finally:
+        db.close_connection()
+
+
+async def test_a_focus_moved_during_the_write_stays_where_the_user_put_it(
+    tmp_path, monkeypatch
+):
+    """Final review M-4 (Task 1's I1 rule): the write ends by landing
+    Keywords… only while focus is still parked. A user who clicked into the
+    rail search box while it ran is left there.
+
+    RED on 923dff90f0: focus moved to Keywords… when the write ended.
+    """
+    import threading
+
+    host, screen, db, notified = _real_host(tmp_path, items=3)
+    service = screen.app_instance.media_reading_scope_service
+    real_update = service.update_media_keywords
+    release = threading.Event()
+
+    async def held(**kwargs):
+        release.wait(30)
+        return await real_update(**kwargs)
+
+    monkeypatch.setattr(service, "update_media_keywords", held)
+    try:
+        async with host.run_test(size=SIZE) as pilot:
+            await _browse_real(screen, pilot)
+            await _select_real_rows(screen, pilot, 2)
+            await _apply_keyword(host, screen, pilot, "x", remove=False)
+            await _wait_for_condition(
+                pilot,
+                lambda: screen._media_state.bulk_delete_in_flight and screen.focused is None,
+                message=lambda: f"the write never parked focus: {screen.focused!r}",
+            )
+            search = screen.query_one("#library-search-input")
+            await _terminal_click(host, pilot, search)
+            await _wait_for_condition(
+                pilot,
+                lambda: screen.focused is search,
+                message=lambda: f"the click never focused search: {screen.focused!r}",
+            )
+            moves: list = []
+            screen.watch(
+                screen,
+                "focused",
+                lambda _old, new: moves.append(getattr(new, "id", None)),
+                init=False,
+            )
+            gated = screen.query_one("#library-media-keywords-selected")
+            release.set()
+            browse = screen._library_media_browse_controller
+            canvas = screen.query_one("#library-media-canvas")
+
+            def follow_up_ran() -> bool:
+                # The completion's repaint (a new Keywords…) and the focus
+                # follow-up it queued have both run -- the moment a late
+                # landing would happen.
+                fresh = screen.query("#library-media-keywords-selected")
+                return bool(
+                    _receipt('Added "x" to 2 items.') in notified
+                    and not screen._media_state.bulk_delete_in_flight
+                    and not browse.loading
+                    and fresh
+                    and fresh.first() is not gated
+                    and not fresh.first().disabled
+                    and not canvas.has_pending_recompose_callback
+                )
+
+            await _wait_for_condition(
+                pilot, follow_up_ran, message=lambda: f"the write never settled: {notified!r}"
+            )
+            assert moves == [] and screen.focused is search, (moves, screen.focused)
+    finally:
+        release.set()
+        db.close_connection()

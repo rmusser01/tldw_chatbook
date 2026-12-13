@@ -716,7 +716,13 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-13, same task, re-review nit (same owner decision): the
     # focus-parking comment names exactly which keys are safe (+2):
     # 12322 -> 12324 (measured).
-    "tldw_chatbook/UI/Library_Modules/library_media_controller.py": 12324,
+    # 2026-12-13, same task, final whole-branch review fix round (same owner
+    # decision): a bulk write carries the Reader's open, untouched forms
+    # onto the new saved values (I-1), the write's end leaves focus a user
+    # moved (M-4), the reveal runs on its own daemon thread (M-1), and the
+    # analysis Save reprojects its row after returning the form's focus
+    # (+81/-10): 12324 -> 12395 (measured).
+    "tldw_chatbook/UI/Library_Modules/library_media_controller.py": 12395,
     # 2026-09-08, wave-8 task 2 (notes controller PR, notes series 2/N):
     # born governed. 185 moved methods carrying 3,934 source lines of body,
     # plus the module docstring, imports, the constructor's 93 keyword-only

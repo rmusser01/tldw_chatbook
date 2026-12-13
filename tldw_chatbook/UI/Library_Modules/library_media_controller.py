@@ -5112,12 +5112,22 @@ class LibraryMediaController:
             )
             return
         if kind == "reveal":
-            self.run_worker(
-                partial(self._reveal_library_media_original, target),
-                thread=True,
-                exit_on_error=False,
-                name="reveal-original",
+            # Final review M-1: its own daemon thread, never the shared
+            # default executor Textual's thread workers run on -- the re-check
+            # is an unbounded ``stat`` and the launch waits up to 5 s, so a
+            # mount that died since the Reader loaded must not hold a shared
+            # worker or quit (the load probe's rule, ``_probe_original_file``).
+            reveal = threading.Thread(
+                target=partial(self._reveal_library_media_original, target),
+                name="library-original-reveal",
+                daemon=True,
             )
+            try:
+                reveal.start()
+            except Exception:
+                notify = getattr(self.app_instance, "notify", None)
+                if callable(notify):
+                    notify("Couldn't open your file manager.", severity="warning")
             return
         notify = getattr(self.app_instance, "notify", None)
         if callable(notify):
@@ -9577,14 +9587,6 @@ class LibraryMediaController:
             self._notify_library_media_analysis_warning(
                 "Analysis editing is unavailable."
             )
-        if saved:
-            # Qodo on #2475: the list row learns about the analysis the app
-            # just made durable, instead of waiting for the next page fetch.
-            # One seam covers both producers -- the Reader's Generate/Save
-            # and the bulk Analyze run -- because both persist through here.
-            # Outside the try above on purpose: this is a READ, and a read
-            # that fails must not be reported as a failed save.
-            await self._reproject_library_media_analysis_row(media_id)
         if viewer_owned:
             self._media_state.editing_analysis = False
             # TASK-34000.22: the Reader's form closes on every outcome.
@@ -9593,11 +9595,23 @@ class LibraryMediaController:
             # A bulk item nobody is reading needs no detail re-fetch (that
             # call pulls the whole document and then discards it for any id
             # that is not the open selection); the OPEN item still refreshes
-            # so the Reader never shows a stale analysis.
-            await self._refresh_library_media_detail(media_id)
+            # so the Reader never shows a stale analysis -- and an untouched
+            # form open on it follows the new analysis (final review I-1).
+            await self._refresh_open_library_media_detail(media_id)
         if viewer_owned:
             # TASK-34000.32 (L-07, AC#2): see the metadata twin (review M2).
             self._return_library_media_form_focus_after_save("analysis", media_id)
+        if saved:
+            # Qodo on #2475: the list row learns about the analysis the app
+            # just made durable, instead of waiting for the next page fetch.
+            # One seam covers both producers -- the Reader's Generate/Save
+            # and the bulk Analyze run -- because both persist through here.
+            # Outside the try above on purpose: this is a READ, and a read
+            # that fails must not be reported as a failed save. After the
+            # form's focus return (TASK-34000.32 final-review fix round): its
+            # row repaint used to run while the Reader rebuild had focus
+            # parked, so the canvas's restore landed the first row first.
+            await self._reproject_library_media_analysis_row(media_id)
         return saved
 
     async def _reproject_library_media_analysis_row(self, media_id: str) -> None:
@@ -10125,20 +10139,77 @@ class LibraryMediaController:
                 and loaded_id in changed
                 and isinstance(self._media_state.detail, Mapping)
             ):
-                await self._refresh_library_media_detail(loaded_id)
+                await self._refresh_open_library_media_detail(loaded_id)
         finally:
             # The completion refresh recomposes the canvas and would strand
             # focus on the pane grip; it lands back on Keywords… while the
-            # basket still holds items (the bulk delete's Undo precedent).
+            # basket still holds items (the bulk delete's Undo precedent) --
+            # but only while focus is still parked where the claim put it
+            # (final review M-4, Task 1's I1 rule): a control the user moved
+            # to during the write keeps it.
+            focused = self.focused
+            parked = (
+                focused is None
+                or not focused.is_attached
+                or focused.has_class(LIBRARY_ADAPTIVE_READER_GRIP_CLASS)
+            )
             self._complete_library_media_mutation(
                 committed=bool(changed),
                 focus_identity=(
                     "#library-media-keywords-selected"
-                    if self._media_state.select_mode
+                    if parked
+                    and self._media_state.select_mode
                     and self._media_state.row_selection.count
                     else ""
                 ),
             )
+
+    async def _refresh_open_library_media_detail(self, media_id: str) -> None:
+        """Re-read the Reader's item after a bulk write, carrying its forms along.
+
+        Final review I-1 (TASK-34000.32): an authoring form's draft is seeded
+        from the saved values when it opens and is not a compose input, so a
+        bulk write (Keywords…, Analyze) under an open, untouched form left it
+        holding the old values -- dirty though nobody typed, and its Save
+        wrote them back over the bulk change. After the re-read, every field
+        the user has not touched follows the new saved values, in the draft
+        and in the mounted field; a typed field keeps the typed text.
+
+        Args:
+            media_id: The Reader's item a bulk write just changed.
+        """
+        edit_before, analysis_before = self._library_media_editor_baseline()
+        await self._refresh_library_media_detail(media_id)
+        state = self._media_state
+        if state.reader_session.loaded_id != media_id:
+            return
+        edit_after, analysis_after = self._library_media_editor_baseline()
+        carried = False
+        draft = state.edit_draft
+        if state.editing and draft is not None:
+            rebased = {
+                field: edit_after.get(field, "") if value == edit_before.get(field) else value
+                for field, value in draft.items()
+            }
+            if rebased != draft:
+                state.edit_draft = rebased
+                carried = True
+                for field, value in rebased.items():
+                    if value != draft.get(field):
+                        for widget in self.query(f"#library-media-edit-{field}").results(Input):
+                            widget.value = value
+        if (
+            state.editing_analysis
+            and state.analysis_draft == analysis_before
+            and analysis_after != analysis_before
+        ):
+            state.analysis_draft = analysis_after
+            carried = True
+            for area in self.query("#library-media-analysis-edit-text").results(TextArea):
+                area.text = analysis_after
+        if carried:
+            # Relabels "Discard changes" back to "Cancel" and the footer chip.
+            self._sync_library_media_viewer_or_recompose()
 
     @on(Button.Pressed, "#library-media-analyze-skip")
     def handle_library_media_analyze_skip(self, event: Button.Pressed) -> None:

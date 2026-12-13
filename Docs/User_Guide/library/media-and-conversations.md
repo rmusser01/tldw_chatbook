@@ -221,7 +221,8 @@ verbatim).
   it (see **Media's "Analyze"** below).
 
 **Media's "Analyze"** (Media only) generates an analysis for every checked
-item in one run, in list order, on its own row under Clear/Export/Review:
+item in one run, in the order you selected them, on its own row under
+Clear/Export/Review:
 
 - Pressing it leaves select mode and reports progress **in the list**:
   "Analyzing 3 of 40 · 2 failed" while it runs, then "✓ analyzed · 38 of 40
@@ -270,7 +271,11 @@ overflow menu):
 - It runs on every checked item, including those on other pages, in the
   order you checked them, and the selection stays so you can run another.
   While it runs nothing is focused, so a stray key cannot collapse a pane;
-  focus returns to Keywords… when it finishes. A notice names the result
+  focus returns to Keywords… when it finishes, unless you moved it
+  meanwhile. If the Reader's item is one of them and its Edit metadata form
+  is open, fields you have not changed follow the new keywords, so saving
+  the form keeps them (bulk **Analyze** does the same for an open analysis
+  form). A notice names the result
   and counts only the items it changed — "Added "reading" to 3 items; 2
   already had it." (or "…; 2 did not have it." for Remove); an item that
   already had the keyword, or lacked it, is left untouched. Any item that
@@ -583,8 +588,8 @@ them one by one, with your place and progress saved between visits.
 
 - **Create** — **Review these** on the media list pins the whole filtered
   result (in the current sort order, capped at 500 items with a notice when
-  trimmed); in Select mode, **Review** pins just the checked items in
-  list order and leaves Select mode. Creating a set activates it and opens its
+  trimmed); in Select mode, **Review** pins just the checked items in the
+  order you selected them and leaves Select mode. Creating a set activates it and opens its
   first item in the Reader. If another set was mid-walk, a notice names it and
   its progress ("Paused 'Read later' at 1 of 2 · 0 reviewed. Resume from
   Sets.") — creating never silently strands a walk. A set made with
@@ -906,7 +911,9 @@ Global navigation keys live in the [guide index](../index.md).
   source in your browser. A local import's original is offered as **Show in
   Finder** / **Show in folder** only while its file exists on this computer
   and answers within about a second, so a file on an unreachable mount shows
-  no button; on Windows a `\\server\share` path is never offered. On Windows a
+  no button; on Windows a `\\server\share` path is never offered. That check
+  looks for the file when the item opens, so on a system that automounts
+  `/net/<host>/…` paths, a source there makes it contact that host. On Windows a
   path that contains a comma opens its folder instead of selecting the file,
   and the Reader says so. A web address with control characters is not
   opened, and the Reader says why.
