@@ -592,10 +592,14 @@ service=plane();store=service.permission_store
 assert store.path.parent==fresh,'the permission store did not select the unbound fresh root'
 assert service.selected_source=='local','foreign unbound context selected remote mode'
 assert store.get_global_default()=='ask' and store.load()['profiles']['default']['global_default']=='ask'
-# Workflow effects, session approvals and Tool Packs decide on the strict readers.
+# Workflow effects, session approvals and Tool Packs decide on the strict
+# readers: they refuse, never answer "missing" (receipt reconciliation would
+# delete what the unreviewed profiles reference).
+from tldw_chatbook.MCP.permission_store import PermissionStoreSnapshotError
 for name in ('read_snapshot_strict','read_profile_inventory_snapshot'):
- snapshot=getattr(store,name)()
- assert not snapshot.file_exists and snapshot.payload['profiles']['default']['global_default']=='ask',name
+ try:getattr(store,name)()
+ except PermissionStoreSnapshotError as error:assert error.category=='unavailable',name
+ else:raise AssertionError(name)
 assert (fresh/'unified_mcp_context.json').exists()
 assert all((user/name).read_bytes()==value for name,value in history.items())
 assert not blocked_attempts()
