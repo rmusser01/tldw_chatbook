@@ -587,7 +587,10 @@ class LibraryNoteImportCanvas(PostRecomposeCallback, Vertical):
         if snapshot.phase in {"select", "destination"}:
             self._sync_destination_controls(snapshot)
             return
-        if snapshot == previous and self.compact == self._composed_compact:
+        if snapshot == previous and (
+            # ``compact`` shapes only the review rows (their destination line).
+            snapshot.phase != "review" or self.compact == self._composed_compact
+        ):
             # TASK-46511: Library refreshes (tree pages, trash, entry state)
             # re-sync this canvas with an unchanged snapshot. Recomposing then
             # replaced Import, Cancel, Retry or View under the pointer, and

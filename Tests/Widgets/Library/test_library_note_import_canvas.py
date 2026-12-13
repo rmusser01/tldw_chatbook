@@ -656,17 +656,39 @@ async def test_a_click_survives_an_unchanged_receipt_resync() -> None:
         assert viewed(), "the click between MouseDown and MouseUp was lost"
         assert app.query_one("#note-import-view-notes", Button) is view
 
-        # A compact change still re-renders the unchanged receipt.
+        # ``compact`` does not shape the receipt: a flip keeps View in place.
         canvas.compact = not canvas.compact
         canvas.sync_state(replace(canvas.snapshot))
         await pilot.pause()
-        assert app.query_one("#note-import-view-notes", Button) is not view
+        assert app.query_one("#note-import-view-notes", Button) is view
 
         # A real change still re-renders the receipt.
         canvas.sync_state(replace(canvas.snapshot, notes_written=11))
         await pilot.pause()
         changed = app.query_one("#note-import-view-notes", Button)
         assert changed.label.plain == "View 11 imported notes"
+
+
+async def test_a_compact_flip_re_renders_an_unchanged_review() -> None:
+    """An unchanged review still picks up the compact destination line."""
+    app = _CanvasApp(
+        _snapshot(
+            phase="review",
+            status_line="Review the plan.",
+            preview_items=(_item(membership_summary="→ Notes/Drafts"),),
+            can_import=True,
+            import_disabled_reason="",
+        )
+    )
+
+    async with app.run_test(size=(80, 24)) as pilot:
+        await pilot.pause()
+        canvas = app.query_one("#import-canvas", LibraryNoteImportCanvas)
+        assert not app.query(".note-import-row-destination")
+        canvas.compact = True
+        canvas.sync_state(replace(canvas.snapshot))
+        await pilot.pause()
+        assert app.query(".note-import-row-destination")
 
 
 async def test_dynamic_user_names_are_plain_text_not_markup() -> None:
