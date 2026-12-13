@@ -16,6 +16,14 @@ from tldw_chatbook.UI.Navigation.main_navigation import (
 from tldw_chatbook.UI.Screens.chat_screen import ChatScreen
 from tldw_chatbook.Widgets.AppFooterStatus import AppFooterStatus
 
+# The mounting classes build the real app, whose first config read fails closed
+# with ``RecoveryRequired("raw_source_selection_changed")`` under the root
+# conftest's per-test ``TLDW_CONFIG_PATH`` redirect (TASK-45911). Under plain
+# pytest, as CI's dev smoke runs it, 8 nodes failed that way on dev 1c853e3a99.
+# Keep the bootstrap profile; the shared ``config.toml`` is restored after
+# each test.
+pytestmark = pytest.mark.bootstrap_profile
+
 
 class TestFocusCliAndConfig:
     def test_arg_parser_accepts_focus_flag(self):
