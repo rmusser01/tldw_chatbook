@@ -62,12 +62,20 @@ _QUOTA_WORDS = re.compile(
 #: limit, with "Please retry in 59s".
 _EXCEEDED_QUOTA = re.compile(r"exceeded your current quota", re.IGNORECASE)
 _RETRY_HINT = re.compile(r"retry in|try again in|retry after", re.IGNORECASE)
-#: Words a local engine uses when it is up but lacks the model.
+#: What a local engine says when it is up but lacks the model: Ollama's
+#: ``model "x" not found, try pulling it first`` (older and newer forms).
+#: Only these phrases (review round r1, F3): a bare "not found" is in every
+#: local 404's copy -- Console's own "model or endpoint not found" and the
+#: generic "Not found." -- including a llama.cpp server reached on the wrong
+#: path and a vLLM served-model-name mismatch, which are not "run ollama pull".
 _NOT_DOWNLOADED_WORDS = re.compile(
-    r"not found|no such model|try pulling|pull it first|not downloaded|"
-    r"model .* does not exist|failed to load model|unknown model",
+    r"try pulling|pull it first|not downloaded|no such model|"
+    r"model [\"'][^\"']+[\"'] not found",
     re.IGNORECASE,
 )
+#: llama.cpp's 404 for a path it does not serve (a base URL that doubles or
+#: drops ``/v1``): the server answered, but not about any model.
+_PATH_NOT_FOUND = re.compile(r"\bfile not found\b", re.IGNORECASE)
 
 
 def _chain(exc: BaseException) -> Iterator[BaseException]:
@@ -228,6 +236,8 @@ def categorize_failure(
         return SetupProbeCategory.LOCAL_SERVER_NOT_ANSWERING
     if local and status in {400, 404, 500} and _NOT_DOWNLOADED_WORDS.search(words):
         return SetupProbeCategory.LOCAL_MODEL_NOT_DOWNLOADED
+    if local and status == 404 and _PATH_NOT_FOUND.search(words):
+        return SetupProbeCategory.OTHER
     if provider_error_category(exc) == "model or endpoint not found":
         return SetupProbeCategory.MODEL_NOT_FOUND
     return SetupProbeCategory.OTHER

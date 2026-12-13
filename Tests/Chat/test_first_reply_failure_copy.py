@@ -846,8 +846,64 @@ GOOGLE_PER_MINUTE_429 = json.dumps(
         }
     }
 )
-#: Ollama's answer for a model it has not pulled (its documented shape).
-OLLAMA_MODEL_NOT_PULLED_404 = '{"error":"model \\"llama3.1:8b\\" not found, try pulling it first"}'
+#: Ollama's answer for a model it has not pulled, from the OpenAI-compatible
+#: endpoint ``chat_with_ollama`` calls (``/v1/chat/completions``): Ollama's
+#: openai middleware wraps the message as ``error.message``, so it survives
+#: into Console's copy. Its documented shape, not a live recording (no
+#: Ollama here). Review round r1: the native ``/api/chat`` string shape this
+#: row used before never reaches Console.
+OLLAMA_MODEL_NOT_PULLED_404 = json.dumps(
+    {
+        "error": {
+            "message": 'model "llama3.1:8b" not found, try pulling it first',
+            "type": "not_found_error",
+            "param": None,
+            "code": None,
+        }
+    }
+)
+#: Review round r1 (F3): a self-hosted 404 is "not downloaded" only when the
+#: engine says so. REAL llama.cpp 404 for a path it does not serve (a base URL
+#: that doubles /v1: POST /v1/v1/chat/completions), recorded 2026-12-13 from
+#: llama-server b11146-7fe450e19 with Qwen2.5-0.5B (evidence:
+#: .worktrees/setup-wizard-ux-qa/evidence/g21v6-fx1-llama/
+#: 01-llamacpp-wrong-path-404.json).
+LLAMACPP_WRONG_PATH_404 = (
+    '{"error":{"message":"File Not Found","type":"not_found_error","code":404}}'
+)
+#: vLLM's 404 for a name its --served-model-name does not list (the shape
+#: vLLM's OpenAI server returns; no vLLM server here to record it).
+VLLM_UNKNOWN_MODEL_404 = json.dumps(
+    {
+        "object": "error",
+        "message": "The model `qwen-typo` does not exist.",
+        "type": "NotFoundError",
+        "param": None,
+        "code": 404,
+    }
+)
+#: Review round r1 (TE-5): a status other than 400 that names a parameter the
+#: probe set is not a probe-only rejection (a constructed OpenAI-compatible
+#: 422, and a 429 whose message names the cap).
+COMPATIBLE_422_NAMING_MAX_TOKENS = json.dumps(
+    {
+        "error": {
+            "message": "max_tokens must be less than or equal to 4096",
+            "type": "invalid_request_error",
+            "param": "max_tokens",
+        }
+    }
+)
+RATE_LIMIT_429_NAMING_MAX_TOKENS = json.dumps(
+    {
+        "error": {
+            "message": "Rate limit reached for max_tokens per minute. "
+            "Please try again in 20s.",
+            "type": "requests",
+            "code": "rate_limit_exceeded",
+        }
+    }
+)
 
 
 def _probe_failure(case: str) -> tuple[Exception, str]:
@@ -894,6 +950,32 @@ def _probe_failure(case: str) -> tuple[Exception, str]:
             404,
             OLLAMA_MODEL_NOT_PULLED_404,
         ), "ollama"
+    local_404 = {
+        "llamacpp-wrong-path-404": ("llama_cpp", LLAMACPP_WRONG_PATH_404),
+        "llamacpp-empty-404": ("llama_cpp", ""),
+        "vllm-unknown-model-404": ("vllm", VLLM_UNKNOWN_MODEL_404),
+    }
+    if case in local_404:
+        provider, body = local_404[case]
+        return _raised_from_http(
+            ChatProviderError(provider=provider, message="Not found.", status_code=404),
+            404,
+            body,
+        ), provider
+    if case == "compatible-422-names-max-tokens":
+        return _raised_from_http(
+            ChatProviderError(
+                provider="openai", message="Unprocessable.", status_code=422
+            ),
+            422,
+            COMPATIBLE_422_NAMING_MAX_TOKENS,
+        ), "openai"
+    if case == "rate-limit-429-names-max-tokens":
+        return _raised_from_http(
+            ChatRateLimitError(provider="openai", message="Rate limit."),
+            429,
+            RATE_LIMIT_429_NAMING_MAX_TOKENS,
+        ), "openai"
     if case in {"llamacpp-refused", "hosted-refused"}:
         request = httpx.Request("POST", "http://127.0.0.1:9099/v1/chat/completions")
         error = httpx.ConnectError("All connection attempts failed", request=request)
@@ -924,6 +1006,14 @@ def _probe_failure(case: str) -> tuple[Exception, str]:
         ("google-per-minute-429", (), "rate_limited"),
         ("gemini-retired-404", (), "model_not_found"),
         ("ollama-not-pulled-404", (), "local_model_not_downloaded"),
+        # Review round r1 (F3): any other local 404 is not "run ollama pull".
+        ("vllm-unknown-model-404", (), "model_not_found"),
+        ("llamacpp-empty-404", (), "model_not_found"),
+        # A path the server does not serve is not a model problem.
+        ("llamacpp-wrong-path-404", (), "other"),
+        # Review round r1 (TE-5): only a 400 is a probe-only rejection.
+        ("compatible-422-names-max-tokens", ("max_tokens",), "other"),
+        ("rate-limit-429-names-max-tokens", ("max_tokens",), "rate_limited"),
         ("llamacpp-refused", (), "local_server_not_answering"),
         ("hosted-refused", (), "other"),
         ("first-token-stall", (), "first_token_too_slow"),
@@ -1010,23 +1100,32 @@ async def test_a_probe_only_400_leaves_no_reply_standing(in_probe) -> None:
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("case", "category"),
+    ("case", "category", "standing"),
     [
-        ("openrouter-expired-401", "key_rejected"),
-        ("openai-invalid-key-401", "key_rejected"),
-        ("openai-insufficient-quota-429", "no_credit"),
-        ("google-per-minute-429", "rate_limited"),
-        ("gemini-retired-404", "model_not_found"),
-        ("ollama-not-pulled-404", "local_model_not_downloaded"),
-        ("openai-unsupported-parameter-400", "probe_parameter_rejected"),
+        # Review round r1 (TE-1): a probe's 401 and 404 still update the
+        # shared ledger, as any send's would (TASK-34100.2 AC#2) ...
+        ("openrouter-expired-401", "key_rejected", "unauthorized"),
+        ("openai-invalid-key-401", "key_rejected", "unauthorized"),
+        ("openai-insufficient-quota-429", "no_credit", None),
+        ("google-per-minute-429", "rate_limited", None),
+        ("gemini-retired-404", "model_not_found", "not_found"),
+        ("ollama-not-pulled-404", "local_model_not_downloaded", "not_found"),
+        ("vllm-unknown-model-404", "model_not_found", "not_found"),
+        # ... (TE-5) a non-400 naming a parameter the probe set still ends
+        # 'no reply' as any status does ...
+        ("compatible-422-names-max-tokens", "other", None),
+        # ... and only the probe-only 400 leaves 'no reply' standing.
+        ("openai-unsupported-parameter-400", "probe_parameter_rejected", "no_reply"),
     ],
 )
 async def test_the_failure_a_probe_sees_at_the_gateway_keeps_its_category(
-    case, category
+    case, category, standing
 ) -> None:
     """The gateway re-raises a sanitized error that keeps only the provider's
     message, in ``console_copy`` (TASK-34100.5 AC#4): the category is read
-    from what the probe scope actually records, not the raw body."""
+    from what the probe scope actually records, not the raw body. The ledger
+    changes exactly as a normal send's failure would change it, except for a
+    400 naming a parameter only the probe set."""
     from tldw_chatbook.Chat.console_provider_gateway import (
         ConsoleProviderGateway,
         ConsoleProviderResolution,
@@ -1054,8 +1153,13 @@ async def test_the_failure_a_probe_sees_at_the_gateway_keeps_its_category(
         streaming=False,
     )
     scope = SetupProbeScope(
-        session_id="s-probe", probe_parameters=frozenset({"reasoning_effort"})
+        session_id="s-probe",
+        probe_parameters=frozenset({"reasoning_effort", "max_tokens"}),
     )
+    CONSOLE_SEND_OUTCOMES.clear()
+    # A first token that never came, earlier: any status but a probe-only
+    # 400 ends it (record_status), so the ledger shows the rule either way.
+    CONSOLE_SEND_OUTCOMES.record_no_reply(provider, "probe-model")
     try:
         with probe_scope(scope), pytest.raises(ChatAPIError):
             _ = [
@@ -1064,9 +1168,14 @@ async def test_the_failure_a_probe_sees_at_the_gateway_keeps_its_category(
                     resolution, [{"role": "user", "content": "q"}]
                 )
             ]
+        after = CONSOLE_SEND_OUTCOMES.outcome_for(
+            provider, "probe-model", "synthetic-test-key"
+        )
     finally:
         CONSOLE_SEND_OUTCOMES.clear()
 
+    assert after == standing
+    assert scope.readiness_skipped is (category == "probe_parameter_rejected")
     assert scope.failure is not None
     assert (
         categorize_failure(

@@ -59,6 +59,18 @@ def test_the_thinking_cap_is_the_minimum_budget_plus_the_ordinary_reply() -> Non
         ("anthropic", "claude-mythos-5", 1280, None, "low"),
         # llama.cpp: "none" only where the model accepts it (Qwen3).
         ("llama_cpp", "qwen3-8b", 256, "none", None),
+        # Review round r1 (F5): a reasoning model behind another provider
+        # sends no effort, so its thinking counts against the cap (the
+        # TASK-21515 empty completion). The predicates normalize the prefix.
+        ("openrouter", "deepseek/deepseek-v4-flash", 1280, None, None),
+        ("openrouter", "moonshotai/kimi-k2-thinking", 1280, None, None),
+        ("openrouter", "openai/gpt-5-mini", 1280, None, None),
+        # Ollama's handler takes no effort: Qwen3 and gpt-oss think anyway.
+        ("ollama", "qwen3:8b", 1280, None, None),
+        ("groq", "openai/gpt-oss-20b", 1280, None, None),
+        # ... and an ordinary model there keeps 256.
+        ("ollama", "llama3.1:8b", 256, None, None),
+        ("openrouter", "deepseek/deepseek-chat", 256, None, None),
     ],
 )
 def test_the_reply_plan_follows_the_model_capability_predicates(

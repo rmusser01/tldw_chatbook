@@ -163,18 +163,26 @@ def probe_reply_plan(provider: str | None, model: str | None) -> ProbeReplyPlan:
             ),
             thinks_anyway=thinks,
         )
-    if key in _LLAMA_CPP_FAMILY:
-        from .console_session_settings import reasoning_effort_hint_for_model
+    from .console_session_settings import reasoning_effort_hint_for_model
 
-        hint = reasoning_effort_hint_for_model(model_id)
+    hint = reasoning_effort_hint_for_model(model_id)
+    if key in _LLAMA_CPP_FAMILY:
         return ProbeReplyPlan(
             reasoning_effort="none" if hint is not None and "none" in hint else None
         )
-    if caps.openai_model_rejects_sampling_params(model_id) or (
-        caps.anthropic_model_thinks_by_default(model_id)
+    if (
+        caps.openai_model_rejects_sampling_params(model_id)
+        or caps.anthropic_model_thinks_by_default(model_id)
+        or caps.deepseek_model_thinks_by_default(model_id)
+        or caps.moonshot_model_returns_reasoning_content(model_id)
+        or hint is not None
     ):
-        # A reasoning model behind another provider (OpenRouter): no effort
-        # is sent, but its thinking counts against the cap.
+        # A reasoning model behind another provider (OpenRouter, Groq) or a
+        # local engine whose handler takes no effort (Ollama): no effort is
+        # sent, but its thinking counts against the cap (TASK-21515's empty
+        # completion; review round r1, F5). Each predicate normalizes a
+        # provider prefix; the hint names the families whose chat template
+        # reasons (Qwen3, gpt-oss).
         return ProbeReplyPlan(max_tokens=THINKING_REPLY_CAP, thinks_anyway=True)
     return ProbeReplyPlan()
 
