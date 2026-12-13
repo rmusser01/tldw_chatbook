@@ -7,7 +7,7 @@ status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-13 01:13'
-updated_date: '2026-12-13 14:20'
+updated_date: '2026-12-13 13:02'
 labels:
   - architecture-review-2026-10-25
   - ci
@@ -78,7 +78,7 @@ Each test's message names the fix: move the shared piece below Chat; reach the a
 9. Added 2026-12-13 (coordinator): fork census (#4071 e16c8a117b) - read the census docstring and `iter_read_only_messages_newest_first`; it writes only onto `_read_only_snapshot`'s detached copies, like the already-classified `read_only_messages_for_session`, so classify it as a safe non-transition.
 10. Added 2026-12-13 (coordinator): config template pin (#4079 7119659e0d) - confirm the pin matches the template before #4079 and that #4079's two lines are the only change since; they are intended (the code defaults `external_folder_access_enabled` to true and the feature plan specifies the line), so re-pin with a dated comment.
 11. Added 2026-12-13 12:30Z (coordinator), after #4177 was evicted on a conflict with dev, which had taken #4176 (9 of #4177's 10 rows, same values) and #4165 (the inventory row): drop the stack on #4177, restack onto #4129's queue head `18d6490421` on dev `5f89b829c1`, take dev's inventory row for red 5, and raise the Watchlists collections row to its measured size (red 9) with a dated owner-decision comment.
-12. Added 2026-12-13 13:20Z (coordinator), from the restacked head's `Tests/Architecture` run: read the blocked-Stage notice's `app.notify` by attribute with the quiet fallback (red 10), pin both sides of it in a pure test, and mutation-check it.
+12. Added 2026-12-13 12:55Z (coordinator), from the restacked head's `Tests/Architecture` run: read the blocked-Stage notice's `app.notify` by attribute with the quiet fallback (red 10), pin both sides of it in a pure test, and mutation-check it.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
