@@ -1366,8 +1366,16 @@ class LibraryConversationsController:
                 self._conversation_record_id(record, index)
                 for index, record in enumerate(records)
             )
+            # Review fix round 1 (I-1): settle on the reader's target, a
+            # pick still loading, else the loaded conversation.
+            reader = self._library_conversation_reader_state
+            target = (
+                reader.selected_id
+                if reader.loading and reader.selected_id
+                else reader.loaded_id
+            )
             settle = conversation_filter_settle(
-                loaded_id=self._library_conversation_reader_state.loaded_id,
+                loaded_id=target,
                 previous_query=previous_query,
                 applied_query=normalized_query,
                 page_ids=page_ids,

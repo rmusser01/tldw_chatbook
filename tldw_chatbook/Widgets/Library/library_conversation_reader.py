@@ -50,6 +50,13 @@ def _open_console_disabled_tooltip(state: ConversationReaderState) -> str | None
     return "Wait for the complete selected transcript before opening it in Console."
 
 
+def _outside_results_tooltip(state: ConversationReaderState) -> str | None:
+    """Why a fenced Archive/Restore or Undo is off (TASK-34000.35 C3)."""
+    if state.outside_results and state.loaded_id:
+        return CONVERSATION_OUTSIDE_RESULTS_SENTENCE
+    return None
+
+
 def library_conversation_link_would_unblock(
     state: ConversationReaderState,
     loaded_metadata: Mapping[str, Any],
@@ -343,6 +350,7 @@ class LibraryConversationReader(Vertical):
                     action == "restore"
                 )
                 button.disabled = not self.state.loaded_actions_in_results
+                button.tooltip = _outside_results_tooltip(self.state)
                 yield button
             link = Button(
                 "Link to workspace",
@@ -374,6 +382,7 @@ class LibraryConversationReader(Vertical):
             )
             undo.display = bool(receipt_workspace)
             undo.disabled = not self.state.loaded_actions_in_results
+            undo.tooltip = _outside_results_tooltip(self.state)
             yield undo
             retry = Button(
                 "Try again",
@@ -711,6 +720,7 @@ class LibraryConversationReader(Vertical):
                 action == "restore"
             )
             button.disabled = not state.loaded_actions_in_results
+            button.tooltip = _outside_results_tooltip(state)
         blocked_reason.update(self._blocked_reason_line())
         blocked_reason.display = bool(self._blocked_reason_line())
         link.display = self._workspace_link_offered()
@@ -723,6 +733,7 @@ class LibraryConversationReader(Vertical):
         undo.display = bool(receipt_workspace)
         retry.display = bool(state.error or state.unavailable)
         undo.disabled = not state.loaded_actions_in_results
+        undo.tooltip = _outside_results_tooltip(state)
 
         self._message_sync_generation += 1
         self.call_later(self._sync_messages, self._message_sync_generation)

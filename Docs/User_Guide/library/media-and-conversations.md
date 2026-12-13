@@ -682,11 +682,12 @@ reads again — when you reopen Conversations after Console, page, or filter —
 the open conversation's saved transcript is checked. If messages were deleted
 (or brought back with Undo), edited, or added in Console since the reader
 loaded it, the reader reloads it in place, so its message count matches the
-list. Read/Info and your Find text are kept. A filter whose results leave out
-the open conversation loads its first match into the reader (behind the list,
-without moving your cursor). When nothing matches, the reader keeps the
-transcript under **Not in current results**: Resume, Use as source, Archive
-and `c` stay off until you pick a listed conversation or clear the filter.
+list. Read/Info and your Find text are kept. A filter whose first page of
+results leaves out the open conversation loads its first match into the reader
+(behind the list, without moving your cursor). When nothing matches, the
+reader keeps the transcript under **Not in current results**: Resume, Use as
+source, Archive and `c` stay off until you pick a listed conversation or clear
+the filter.
 Paging inside a filter, or without one, keeps the open conversation as before.
 
 Empty state: "No conversations yet. Chat in Console and it appears here."

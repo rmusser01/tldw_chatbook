@@ -9,6 +9,8 @@ workspace registry (an active workspace the conversations are not in, so
 
 from __future__ import annotations
 
+import threading
+
 import pytest
 from textual import events
 from textual.pilot import _get_mouse_message_arguments
@@ -325,3 +327,233 @@ async def test_a_page_turn_keeps_the_reader_and_its_actions():
             message=lambda: f"page 2 / reader not settled: {_status(screen)!r}",
         )
         assert screen._conversations_state.reader_state.loaded_id == first
+
+
+# --- L-09 review fix round 1: a pick still loading is the reader's target ---
+
+
+def _gate(app, held_id: str) -> tuple[threading.Event, threading.Event]:
+    """Hold ``held_id``'s reader reads until the first event is set; the
+    second is set once a held read has returned (review probe ``_gate``)."""
+    service = app.local_chat_conversation_service
+    real = service.get_library_conversation_messages
+    release, returned = threading.Event(), threading.Event()
+
+    def gated(conversation_id, **kwargs):
+        held = str(conversation_id) == held_id and not release.is_set()
+        if held:
+            release.wait(20)
+        try:
+            return real(conversation_id, **kwargs)
+        finally:
+            if held:
+                returned.set()
+
+    service.get_library_conversation_messages = gated
+    return release, returned
+
+
+async def _press_row(screen, pilot, conversation_id: str) -> None:
+    """Pick a list row with Enter and wait until its read is in flight."""
+    row = next(
+        b for b in screen.query(".library-conversation-row")
+        if getattr(b, "conversation_id", "") == conversation_id
+    )
+    await _focus(screen, pilot, row)
+    await pilot.press("enter")
+    await _wait_for_condition(
+        pilot,
+        lambda: screen._conversations_state.reader_state.selected_id == conversation_id
+        and screen._conversations_state.reader_state.loading,
+        message=lambda: f"pick never started: {screen._conversations_state.reader_state}",
+    )
+
+
+def _rows(screen) -> list[str]:
+    return [b.conversation_id for b in screen.query(".library-conversation-row")]
+
+
+def _reader_settled(screen) -> bool:
+    rs = screen._conversations_state.reader_state
+    return (
+        not rs.loading and rs.complete and rs.loaded_id is not None
+        and rs.selected_id == rs.loaded_id
+    )
+
+
+async def test_a_listed_pick_still_loading_survives_the_filter():
+    """I-1 (review probe A). A row pick whose read is still in flight when a
+    new filter applies, and which that filter lists (not first), is the
+    reader's target: the first match must not replace it. RED on 38430aee0c:
+    the reader settles on chat-02, the filter's first match."""
+    app, host = _host()
+    async with host.run_test(size=(160, 45)) as pilot:
+        screen = _active_library_screen(host)
+        await _wait_loaded(screen, pilot)
+        release, returned = _gate(app, "chat-06")
+        try:
+            await _press_row(screen, pilot, "chat-06")
+            await _open_filter(screen, pilot)
+            await _submit_filter(screen, pilot, "ing")
+            assert "chat-06" in _rows(screen)[1:], _rows(screen)
+        finally:
+            release.set()
+        await _wait_for_condition(
+            pilot, lambda: returned.is_set() and _reader_settled(screen),
+            timeout=30.0,
+            message=lambda: f"reader never settled: {screen._conversations_state.reader_state}",
+        )
+        rs = screen._conversations_state.reader_state
+        assert rs.loaded_id == "chat-06", f"the listed pick was replaced by {rs.loaded_id}"
+        await _wait_for_condition(
+            pilot,
+            lambda: screen._conversations_state.reader_state.loaded_actions_in_results
+            and _status(screen).startswith("Loaded Trip planning: Lisbon"),
+            message=lambda: f"pick not live: {_status(screen)!r}",
+        )
+
+
+async def test_an_unlisted_pick_still_loading_never_gets_live_actions():
+    """I-1 (review probe B). A pick still loading that a new filter leaves out
+    is the reader's target: the filter's first match replaces it, so a
+    conversation the list does not show never lands with live actions and
+    ``c`` never resumes it. RED on 38430aee0c: the old loaded chat-00 is
+    listed, so the rule cleared; Budget review Q3 (chat-08) landed live."""
+    app, host = _host()
+    resumed: list[str] = []
+    app.resume_console_conversation = resumed.append
+    async with host.run_test(size=(160, 45)) as pilot:
+        screen = _active_library_screen(host)
+        await _wait_loaded(screen, pilot)
+        release, returned = _gate(app, "chat-08")
+        try:
+            await _press_row(screen, pilot, "chat-08")
+            await _open_filter(screen, pilot)
+            await _submit_filter(screen, pilot, "thesis")
+            assert _rows(screen) == ["chat-00"], _rows(screen)
+        finally:
+            release.set()
+        await _wait_for_condition(
+            pilot, lambda: returned.is_set() and _reader_settled(screen),
+            timeout=30.0,
+            message=lambda: f"reader never settled: {screen._conversations_state.reader_state}",
+        )
+        rs = screen._conversations_state.reader_state
+        assert rs.loaded_id == "chat-00" and rs.loaded_actions_in_results, (
+            f"a conversation the list does not show landed: {rs.loaded_id} "
+            f"in_results={rs.loaded_actions_in_results}"
+        )
+        await _wait_for_condition(
+            pilot,
+            lambda: _status(screen).startswith("Loaded Thesis: chapter 2 structure"),
+            message=lambda: f"reader not on the first match: {_status(screen)!r}",
+        )
+        read = screen.query_one("#library-conversation-reader-read", Button)
+        await _focus(screen, pilot, read)
+        await pilot.press("c")
+        await _wait_for_condition(pilot, lambda: bool(resumed), message="c resumed nothing")
+        assert resumed == ["chat-00"]
+
+
+async def test_a_first_load_still_in_flight_is_fenced_by_a_filter_with_no_match():
+    """I-1 (the review's ``loaded_id is None`` hole). Nothing is loaded yet
+    and the first conversation's read is in flight when a filter with no
+    match applies: it lands under "Not in current results", every action
+    fenced, and ``c`` resumes nothing. RED on 38430aee0c: with no loaded id
+    the rule kept, so chat-00 landed live."""
+    app, host = _host()
+    resumed: list[str] = []
+    notices: list[str] = []
+    app.resume_console_conversation = resumed.append
+    release, returned = _gate(app, "chat-00")
+    try:
+        async with host.run_test(size=(160, 45)) as pilot:
+            screen = _active_library_screen(host)
+            await _wait_for_library_shell(screen, pilot)
+            await _wait_for_selector(screen, pilot, "#library-conversation-reader")
+            await _wait_for_condition(
+                pilot,
+                lambda: screen._conversations_state.reader_state.selected_id == "chat-00"
+                and screen._conversations_state.reader_state.loading
+                and screen._conversations_state.reader_state.loaded_id is None,
+                timeout=30.0,
+                message=lambda: f"first load never in flight: {screen._conversations_state.reader_state}",
+            )
+            app.notify = lambda message, **kwargs: notices.append(str(message))
+            await _open_filter(screen, pilot)
+            await _submit_filter(screen, pilot, "zzz")
+            release.set()
+            actions = (
+                "#library-conversation-open-console",
+                "#library-conversation-use-source",
+                "#library-conversation-archive",
+            )
+
+            def fenced() -> bool:
+                rs = screen._conversations_state.reader_state
+                return (
+                    returned.is_set() and rs.loaded_id == "chat-00" and rs.complete
+                    and _status(screen).startswith("Not in current results")
+                    and all(screen.query_one(s, Button).disabled for s in actions)
+                )
+
+            await _wait_for_condition(
+                pilot, fenced, timeout=30.0,
+                message=lambda: f"not fenced: {_status(screen)!r} "
+                f"{[(s, screen.query_one(s, Button).disabled) for s in actions]}",
+            )
+            read = screen.query_one("#library-conversation-reader-read", Button)
+            await _focus(screen, pilot, read)
+            await pilot.press("c")
+            await _wait_for_condition(pilot, lambda: bool(notices), message="c said nothing")
+            assert resumed == []
+            assert any("Not in current results" in n for n in notices), notices
+    finally:
+        release.set()
+
+
+async def test_a_fenced_archive_and_undo_say_why():
+    """C3 (review minor b): every disabled action says why. After "Use as
+    source" links the open conversation (receipt and Undo show), a filter
+    with no match fences Undo and Archive, and each carries the "Not in
+    current results" sentence as its tooltip. RED on 38430aee0c: neither
+    has a tooltip."""
+    from tldw_chatbook.Library.library_conversation_reader_state import (
+        CONVERSATION_OUTSIDE_RESULTS_SENTENCE as SENTENCE,
+    )
+
+    app, host = _host()
+    staged: list = []
+    app.open_chat_with_handoff = lambda payload, **kwargs: staged.append(payload)
+    async with host.run_test(size=(160, 45)) as pilot:
+        screen = _active_library_screen(host)
+        await _wait_loaded(screen, pilot)
+        source = screen.query_one("#library-conversation-use-source", Button)
+        await _focus(screen, pilot, source)
+        await pilot.press("enter")
+
+        def undo() -> Button:
+            return screen.query_one("#library-conversation-link-undo", Button)
+
+        await _wait_for_condition(
+            pilot, lambda: bool(_memberships(app, "chat-00")) and undo().display,
+            message=lambda: f"never linked: {_memberships(app, 'chat-00')} staged={staged}",
+        )
+        await _open_filter(screen, pilot)
+        await _submit_filter(screen, pilot, "zzz")
+
+        def fenced() -> bool:
+            archive = screen.query_one("#library-conversation-archive", Button)
+            return (
+                _status(screen).startswith("Not in current results")
+                and undo().display and undo().disabled and archive.disabled
+                and undo().tooltip == SENTENCE and archive.tooltip == SENTENCE
+            )
+
+        await _wait_for_condition(
+            pilot, fenced,
+            message=lambda: f"not fenced with its reason: {_status(screen)!r} "
+            f"undo=(display={undo().display}, disabled={undo().disabled}, "
+            f"tooltip={undo().tooltip!r}) archive.tooltip="
+            f"{screen.query_one('#library-conversation-archive', Button).tooltip!r}",
+        )
