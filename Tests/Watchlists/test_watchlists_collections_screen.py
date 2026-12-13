@@ -3718,20 +3718,16 @@ async def _wait_for_dialog(host, dialog_type, pilot):
 
 
 async def _press_rail(screen, pilot, selector: str) -> None:
-    """Press a rail button once it is enabled and no rail rebuild is pending.
+    """Press a rail button once it is there and enabled.
 
     Tree loads and scope moves rebuild the rail, so a button read in between
-    was missing, or was pressed just before it was replaced (TASK-46080).
+    can be missing (TASK-46080). A press made while a rebuild is pending is
+    no longer lost (TASK-46250), so this no longer waits the rebuild out.
     """
 
     def ready() -> bool:
         found = screen.query(selector)
-        return (
-            bool(found)
-            and found.first().is_mounted
-            and not found.first().disabled
-            and not screen._surface_refresh_draining
-        )
+        return bool(found) and found.first().is_mounted and not found.first().disabled
 
     assert await _wait_until(pilot, ready), f"{selector} never became pressable"
     screen.query_one(selector, Button).press()
@@ -3843,6 +3839,80 @@ async def test_creating_a_watchlist_from_the_tree_shows_it_without_a_refresh():
         assert await _wait_until(
             pilot, lambda: bool(screen.query(f"#wl-tree-node-watchlist-{watchlist_id}"))
         ), "the new watchlist must appear in the rail with no manual refresh"
+
+
+@pytest.mark.asyncio
+async def test_a_rail_press_queued_ahead_of_a_rail_reload_still_opens_its_dialog():
+    """TASK-46250 AC#1. Every tree reload replaces the whole rail, and `New`
+    pressed just before one opened nothing: the user had to press again."""
+    app = _build_test_app()
+    host = DestinationHarness(app, "watchlists_collections")
+    async with host.run_test(size=(180, 50)) as pilot:
+        await pilot.pause(0.1)
+        screen = host.screen_stack[-1]
+        assert await _wait_until(
+            pilot,
+            lambda: bool(screen.query("#wl-tree-new"))
+            and not screen._surface_refresh_draining,
+        )
+        old = screen.query_one("#wl-tree", WatchlistTree)
+
+        screen._request_surface_refresh(screen._SURFACE_RAIL)
+        old.query_one("#wl-tree-new", Button).press()
+
+        await _wait_for_dialog(host, WatchlistNameDialog, pilot)
+        assert screen.query_one("#wl-tree", WatchlistTree) is not old
+
+
+@pytest.mark.asyncio
+async def test_a_tree_reload_keeps_the_rail_view_and_focus_on_its_entry():
+    """TASK-46250 AC#2. The rebuilt rail is seeded with the expansion, tag
+    filter and selection the user had; focus fell back to the rail body."""
+    app = _build_test_app()
+    service = app.watchlist_bundle_service
+    first = service.create("Morning AI Brief", tags=["ai"])
+    second = service.create("Security", tags=["ai"])
+    host = DestinationHarness(app, "watchlists_collections")
+    async with host.run_test(size=(180, 50)) as pilot:
+        await pilot.pause(0.1)
+        screen = host.screen_stack[-1]
+        node = f"#wl-tree-node-watchlist-{second['id']}"
+        await _press_rail(screen, pilot, node)
+        await _press_rail(screen, pilot, f"#wl-tree-expand-{first['id']}")
+        await _press_rail(screen, pilot, "#wl-tree-tag-0")
+
+        def tree() -> WatchlistTree:
+            return screen.query_one("#wl-tree", WatchlistTree)
+
+        def view_applied() -> bool:
+            found = screen.query("#wl-tree")
+            return (
+                bool(found)
+                and found.first().active_scope
+                == TreeScope(kind="watchlist", watchlist_id=second["id"])
+                and first["id"] in found.first().expanded
+                and found.first().active_tag == "ai"
+                and bool(screen.query(node))
+                and not screen._surface_refresh_draining
+            )
+
+        assert await _wait_until(pilot, view_applied), "the rail view never settled"
+        tree().query_one(node, Button).focus()
+        await pilot.pause()
+        old = tree()
+
+        screen._load_tree_data()
+        assert await _wait_until(
+            pilot,
+            lambda: bool(screen.query("#wl-tree"))
+            and tree() is not old
+            and not screen._surface_refresh_draining,
+        ), "the reload never rebuilt the rail"
+        for _ in range(3):
+            await pilot.pause()
+
+        assert view_applied()
+        assert screen.focused is tree().query_one(node, Button)
 
 
 @pytest.mark.asyncio

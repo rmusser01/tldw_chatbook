@@ -1,7 +1,10 @@
 import pytest
 from textual.app import App, ComposeResult
+from textual.containers import Vertical
 from textual.message import Message
 from textual.widgets import Button, Static
+
+from Tests.Watchlists.waits import until
 
 from tldw_chatbook.UI.Watchlists_Modules.watchlist_tree import (
     STARRED_BUCKET,
@@ -938,3 +941,177 @@ async def test_active_scope_today_marks_the_today_root_active():
     async with app.run_test():
         assert app.query_one("#wl-tree-node-today", Button).has_class("is-active")
         assert not app.query_one("#wl-tree-node-unread", Button).has_class("is-active")
+
+
+# --- TASK-46250: a press or focus made while the rail rebuilds ---------------
+
+
+class _RailApp(_TreeApp):
+    """The tree inside a focusable rail body that swaps it the way the screen does.
+
+    The Watchlists screen replaces the whole tree on every reload, from a
+    callback on the screen's own message queue
+    (`_drain_surface_refresh` -> `refresh_region_content`). `rebuild` does the
+    same here: `before` runs first, then the old tree is removed and a new one
+    mounted, with no await in between `before` and the removal.
+    """
+
+    def compose(self) -> ComposeResult:
+        rail = Vertical(*_TreeApp.compose(self), id="rail")
+        rail.can_focus = True
+        yield rail
+        yield Button("Elsewhere", id="elsewhere")
+
+    def rebuild(self, before=lambda: None, during=lambda: None, **changes) -> None:
+        async def run() -> None:
+            before()
+            for name, value in changes.items():
+                setattr(self, f"_{name}", value)
+            await self.query_one("#wl-tree", WatchlistTree).remove()
+            during()
+            await self.query_one("#rail").mount(*_TreeApp.compose(self))
+
+        self.screen.call_next(run)
+
+
+async def _settle(app: _RailApp, pilot, old_tree: WatchlistTree) -> WatchlistTree:
+    """Wait until the rebuilt tree is in place, then let queued work finish."""
+    await until(
+        pilot,
+        lambda: (
+            bool(app.query("#wl-tree")) and app.query_one("#wl-tree") is not old_tree
+        ),
+        "the rebuilt tree",
+    )
+    for _ in range(3):
+        await pilot.pause()
+    return app.query_one("#wl-tree", WatchlistTree)
+
+
+@pytest.mark.asyncio
+async def test_a_press_queued_as_the_tree_is_replaced_still_takes_effect_once():
+    """AC#1. `Button.press` posts `Pressed` to the button, and a rebuild that
+    removes the tree first dropped it with the old button (TASK-46250)."""
+    app = _RailApp(_tree_data())
+    async with app.run_test() as pilot:
+        old = app.query_one("#wl-tree", WatchlistTree)
+        app.rebuild(before=lambda: app.query_one("#wl-tree-new", Button).press())
+        await _settle(app, pilot, old)
+
+        assert [type(m) for m in app.write_requests] == [CreateWatchlistRequested]
+
+
+@pytest.mark.asyncio
+async def test_a_press_queued_as_the_tree_recomposes_still_takes_effect_once():
+    """The tree's own recompose (expand, tag filter, write switch) removes
+    every button too. A queued press got through before this task only
+    because the old button's row passed it on before closing; the press now
+    goes straight to the tree, which outlives its recompose."""
+    app = _RailApp(_tree_data())
+    async with app.run_test() as pilot:
+        tree = app.query_one("#wl-tree", WatchlistTree)
+
+        async def press_then_recompose() -> None:
+            app.query_one("#wl-tree-node-watchlist-2", Button).press()
+            await tree.recompose()
+
+        app.screen.call_next(press_then_recompose)
+        await until(pilot, lambda: bool(app.scopes), "the scope message")
+        for _ in range(3):
+            await pilot.pause()
+
+        assert app.scopes == [TreeScope(kind="watchlist", watchlist_id=2)]
+
+
+@pytest.mark.asyncio
+async def test_a_queued_press_on_an_entry_the_rebuild_removed_does_nothing():
+    app = _RailApp(_tree_data())
+    async with app.run_test() as pilot:
+        old = app.query_one("#wl-tree", WatchlistTree)
+        data = _tree_data()
+        data["watchlists"] = data["watchlists"][:1]
+        app.rebuild(
+            before=lambda: app.query_one("#wl-tree-node-watchlist-2", Button).press(),
+            data=data,
+        )
+        await _settle(app, pilot, old)
+
+        assert app.scopes == []
+
+
+@pytest.mark.asyncio
+async def test_a_queued_press_on_a_verb_the_rebuild_disabled_does_nothing():
+    app = _RailApp(
+        _tree_data(), active_scope=TreeScope(kind="watchlist", watchlist_id=2)
+    )
+    async with app.run_test() as pilot:
+        old = app.query_one("#wl-tree", WatchlistTree)
+        app.rebuild(
+            before=lambda: app.query_one("#wl-tree-rename", Button).press(),
+            write_disabled_reason="Writes are off.",
+        )
+        await _settle(app, pilot, old)
+
+        assert app.write_requests == []
+
+
+@pytest.mark.asyncio
+async def test_a_queued_tag_press_follows_its_tag_not_its_position():
+    """Tag ids are list positions: a new tag listed in front moves `#ai` from
+    `wl-tree-tag-0` to `wl-tree-tag-1`, and the press must still mean `#ai`."""
+    app = _RailApp(_tree_data())
+    async with app.run_test() as pilot:
+        assert str(app.query_one("#wl-tree-tag-0", Button).label) == "#ai"
+        old = app.query_one("#wl-tree", WatchlistTree)
+        data = _tree_data()
+        data["watchlists"].insert(0, {"id": 3, "name": "Early", "tags": ["aaa"]})
+        app.rebuild(
+            before=lambda: app.query_one("#wl-tree-tag-0", Button).press(), data=data
+        )
+        tree = await _settle(app, pilot, old)
+
+        assert tree.active_tag == "ai"
+
+
+@pytest.mark.asyncio
+async def test_focus_stays_on_its_entry_when_the_tree_is_replaced():
+    """AC#2. It used to fall back to the rail body."""
+    app = _RailApp(_tree_data())
+    async with app.run_test() as pilot:
+        old = app.query_one("#wl-tree", WatchlistTree)
+        old.query_one("#wl-tree-node-watchlist-2", Button).focus()
+        await pilot.pause()
+        app.rebuild()
+        tree = await _settle(app, pilot, old)
+
+        assert app.focused is tree.query_one("#wl-tree-node-watchlist-2", Button)
+
+
+@pytest.mark.asyncio
+async def test_a_rebuild_leaves_focus_alone_once_the_user_has_moved_it():
+    app = _RailApp(_tree_data())
+    async with app.run_test() as pilot:
+        old = app.query_one("#wl-tree", WatchlistTree)
+        old.query_one("#wl-tree-node-watchlist-2", Button).focus()
+        await pilot.pause()
+        app.rebuild(during=lambda: app.query_one("#elsewhere", Button).focus())
+        await _settle(app, pilot, old)
+
+        assert app.focused is app.query_one("#elsewhere", Button)
+
+
+@pytest.mark.asyncio
+async def test_an_expander_keeps_focus_when_its_toggle_recomposes_the_tree():
+    app = _RailApp(_tree_data(), source_rows={1: [{"id": 10, "name": "Feed"}]})
+    async with app.run_test() as pilot:
+        app.query_one("#wl-tree-expand-1", Button).focus()
+        await pilot.press("enter")
+        await until(
+            pilot,
+            lambda: bool(app.query("#wl-tree-node-source-1-10")),
+            "the expanded source",
+        )
+        for _ in range(3):
+            await pilot.pause()
+
+        assert app.focused is app.query_one("#wl-tree-expand-1", Button)
