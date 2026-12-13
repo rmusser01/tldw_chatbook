@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-12-11 09:18'
-updated_date: '2026-12-12 21:27'
+updated_date: '2026-12-13 00:37'
 labels:
   - follow-up
   - architecture-review-2026-10-25
@@ -130,7 +130,7 @@ In the 13 sweep chunks that had finished, 38 unlaned files failed on dev with th
 
 ### Continuation (2026-12-11/12, branch `arch/unlaned-config-reds-2`, base dev 647f3e6484)
 
-Scope: the 55 directories left by the first half. Done: 37 directories and three files directly under `Tests/` (commit ed56988a8e), then 7 more whole directories and the files of 5 more directories (commit d38c20be62). The review rounds below revised both. **Not done: `Tests/Chat`.** Its before-run was stopped at 36% (load near 50, over two hours to go) and nothing in it was edited.
+Scope: the 55 directories left by the first half. Done: 37 directories and three files directly under `Tests/` (commit bb14d9256a), then 7 more whole directories and the files of 5 more directories (commit c57ec124cd). The review rounds below revised both. **Not done: `Tests/Chat`.** Its before-run was stopped at 36% (load near 50, over two hours to go) and nothing in it was edited.
 
 **Enrollment.** One block sits above `isolate_test_environment` in `Tests/conftest.py` (from line 1607), `keep_bootstrap_profile` gains one predicate line, and `pytest_runtest_teardown` (line 345) runs the block's profile restore.
 - 43 directories enroll whole, matched on the first path component under `Tests/`.
@@ -138,8 +138,12 @@ Scope: the 55 directories left by the first half. Done: 37 directories and three
 - 13 files in enrolled directories stay out (`_T45911_NOT_ENROLLED`), each with its reason on its line.
 - `_t45911_restore_profile_state` records eight kinds of shared-profile state file and three directory trees before each enrolled test. `pytest_runtest_teardown` puts them back after the test's fixtures are torn down (finding 2 below and review round 2).
 
-**Shared profile.** Enrolled tests share their xdist worker's bootstrap profile (config, HOME, data directory). The rule: no enrolled test may leave state there that can change another test's outcome. `_restore_bootstrap_profile_config` (TASK-36478) restores the config bytes. A scratch pytest plugin (never committed) snapshots the worker's bootstrap root around every test. The first version of this paragraph said every other kind it reported had been fixed; the second review reproduced leftovers it had missed (review round 2, I1). Since the round-2 fixes, a probe over every enrolled entry, re-run on the entries fixed after it, finds only these left, on purpose:
-- app databases created with their real schema;
+**Shared profile.** Enrolled tests share their xdist worker's bootstrap profile (config, HOME, data directory). The guarantee: after every enrolled test, the config bytes and the state files and trees the block lists are handed back, and test-side writes elsewhere go to the test's own tmp path or are removed. Rows in the shared databases are not restored (see below). `_restore_bootstrap_profile_config` (TASK-36478) restores the config bytes. A scratch pytest plugin (never committed) snapshots the worker's bootstrap root around every test. The first version of this paragraph said every other kind it reported had been fixed; the second review reproduced leftovers it had missed (review round 2, I1). Since the round-2 fixes, a probe over every enrolled entry, re-run on the entries fixed after it, finds only these left, on purpose:
+- rows in the profile's shared databases. Full-app tests create those databases and write to them. The second re-review's probe saw these change:
+  - `tldw_chatbook_subscriptions.db` 25 times, library collections 20, `agent_runs.db` 17, ChaChaNotes 4 and prompts 3;
+  - workspaces, media and RAG indexing once each.
+
+  Most of the writes come from `ProductionApp/test_chat_composition_retirement.py`, `ProductionApp/test_app_unhandled_exception_keepalive.py`, `RuntimePolicy/test_runtime_policy_full_app.py` and `ProductionApp/test_personas_library_root_state.py`. They are left on purpose: every bootstrap_profile test already writes them, and swapping a SQLite file back under connections the app may still hold is not safe. A test here cannot rely on those tables starting empty;
 - lock files (`config.toml.lock`, and the flock `.instance.lock`: the lock is the flock, not the file);
 - the app log;
 - empty directories the app creates on first use. These are `rag_profiles`, `research_paste_staging`, `actor_pack_imports`, `llamacpp_snapshots`, `models/managed`, `models/embeddings`, `temp/chatbooks`, `temp/imports`, `chromadb`, `projection-dependencies` and `tool_sandbox`, and they hold no data.
@@ -357,7 +361,7 @@ Neither the RuntimePolicy cache red nor any profile-state red recurred in the fi
   - `TTS/test_tts_app_ownership.py::test_app_captures_profile_repository_path_without_constructing_owner`: the captured repository path is the bootstrap profile's, not the path the test expects.
   - `integration/test_first_run_pocket_tts_flow.py`: `_VoiceFlowApp` has no `audio_output`.
 
-**Different cause (AC #4 still open).** 1037 node entries are listed in `.worktrees/_arch-sdd/unlaned2-different-cause.md`: 353 from the 41 directories and root files, 637 from the 12 later directories, and 47 in Tools. Each entry gives the E line, whether the node failed alone, and a cause marked EVIDENCE or GUESS. That list was made against the shuffled runs; the same-order run above is the current count. None were filed or fixed here. The list itself is not in the repo: it is a scratch file in the local `.worktrees/_arch-sdd/` directory, outside any branch, and was never committed. The counts in this paragraph are the only part of it recorded here.
+**Different cause (AC #4 still open).** 1037 node entries are listed in `.worktrees/_arch-sdd/unlaned2-different-cause.md`: 353 from the first enrollment commit's 37 directories and three root files, 637 from the 12 later directories, and 47 in Tools. Each entry gives the E line, whether the node failed alone, and a cause marked EVIDENCE or GUESS. That list was made against the shuffled runs; the same-order run above is the current count. None were filed or fixed here. The list itself is not in the repo: it is a scratch file in the local `.worktrees/_arch-sdd/` directory, outside any branch, and was never committed. The counts in this paragraph are the only part of it recorded here.
 
 **Negative control (first pass).** I deleted the `RAG_Admin` line from `_T45911_DIRECTORIES` and ran `Tests/RAG_Admin` at `-n 4`: 21 failed and 68 passed, and all 21 had the signature (21 before). With the line restored, 89 passed.
 
@@ -381,16 +385,16 @@ Neither the RuntimePolicy cache red nor any profile-state red recurred in the fi
 
 ### Rebase and PR smoke round (2026-12-12)
 
-**Rebases.** The branch was rebased three times, onto dev 87e7233194, cc43a46197 and then 02768d14b8, with no conflicts. The only file both sides changed is `Tests/conftest.py`: dev added `_REAL_SQLITE_CONNECT` (TASK-45923), which is outside this block. The commits named above are from before the rebases. Their new SHAs:
+**Rebases.** The branch was rebased four times, onto dev 87e7233194, cc43a46197, 02768d14b8 and then e3a25ae404, with no conflicts. The only file both sides changed is `Tests/conftest.py`: dev added `_REAL_SQLITE_CONNECT` (TASK-45923), which is outside this block. The commits named above are from before the rebases. Their new SHAs:
 
 | Before | Now |
 |---|---|
-| 1f92c5fa1f | ed56988a8e |
-| fdc3570e43 | d38c20be62 |
-| c69329db2b | e9578da337 |
-| 459226abd7 | b31b954d47 |
-| 7d25484947 | c179654367 |
-| b02b43138d | 6ea57aef5a |
+| 1f92c5fa1f | bb14d9256a |
+| fdc3570e43 | c57ec124cd |
+| c69329db2b | 8f66c1e62c |
+| 459226abd7 | 3a6aef04c0 |
+| 7d25484947 | d813d4c94c |
+| b02b43138d | 3fcca615ad |
 
 **What dev changed, and the block.** Most of dev's new tests are in directories that are not enrolled: Watchlists, Backup_Recovery, Chat, UI, DB, Wizards and CI. `Tests/QA`, `Tests/Watchlists` and `Tests/UI` stay out (#4134 and #4153 own them).
 - The tests of dev's changed Subscriptions briefing code are the 21 enrolled Subscriptions files plus `Scheduling/test_briefing_handler.py`. After the first rebase, all 484 of their nodes gave the same outcome as in the final same-order run.
@@ -428,23 +432,23 @@ Not fixed here, and needs an owner's call: `[console] workspace_root` is still e
 
 ### Review round 2 (2026-12-12)
 
-A second independent review raised three Important and nine Minor findings. All twelve are fixed, and the branch is rebased onto dev 02768d14b8. Commits a7a2f48f80 to 9e44b619f7, then this notes commit.
+A second independent review raised three Important and nine Minor findings. All twelve are fixed, and the branch is rebased onto dev 02768d14b8. Commits 87874aaeb6 to cbba5feb7e, then this notes commit.
 
 **I1. Leftovers in the shared profile.** The reviewer's probe plugin, with its snapshot narrowed to the running worker's own bootstrap root, ran over every enrolled entry at `-n 4`: 27,493 nodes in 41 minutes. It was run again on the entries fixed after it.
-- Test-side fixes (commit 9bc7e55ca2):
+- Test-side fixes (commit 6c52e83e17):
   - `_own_tool_sandbox` keeps agent run logs and script output out of the profile's tool sandbox. Files: `Skills/test_skill_remote_fetch.py:37`, `MCP/test_character_tool_permission_rows.py:40` and `Workspaces/test_native_change_review_ownership.py:19`.
-  - `Skills/test_e2e_run_skill_script.py` got the same fixture at first, but commit 9e44b619f7 dropped it again:
+  - `Skills/test_e2e_run_skill_script.py` got the same fixture at first, but commit cbba5feb7e dropped it again:
     - The file's only leftover was an empty `tool_sandbox/skill_script_output/`, which the app creates on first use.
     - The fixture put the file into the PR smoke selection, and with it `test_console_run_registers_private_in_memory_run_log_authority`. That test was red before this round: it fails at `run_log_available` on the branch and at the signature on dev. It is an open item.
   - `Utils/test_sensitive_paths.py` removes every directory it creates, pass or fail, through `_directory_for_this_test` (`:22`): `~/.ssh`, `themes`, `chromadb` and its collection, `rag_profiles`, `some_subdir` and `tool_sandbox`.
   - `Workspaces/test_workspace_folder_bindings.py` removes its `some_subdir`.
   - The deep-search config tests in `Tools/test_web_deep_search.py` and `Web_Scraping/test_deep_search_pipeline.py` no longer set `users_name = 'test'`, which made the app create a data folder for that user. Neither asserts on it.
-- Restore extended (commit a7a2f48f80), for full-app and native-runtime writes that no single patch can redirect:
+- Restore extended (commit 87874aaeb6), for full-app and native-runtime writes that no single patch can redirect:
   - `config/ui_state.toml` and the crash-forensics `faulthandler.log` join `_T45911_PROFILE_STATE` (`Tests/conftest.py:1807`).
   - New `_T45911_PROFILE_TREES` (`:1823`) removes whatever a test adds under `persona_visual` (the coordinator-store-failure test's 60+ PNG pack), `collections_archives` (each full app's offline archive) and `change_review` (native change review's shadow git repositories). The `change_review` root reaches the data directory through `change_tracking.py:367` and `:408` and `recovery.py:12`.
 - What is left after the fixes: app databases, lock files, the app log, and empty directories the app creates on first use. The block header (`Tests/conftest.py:1607`) and the "Shared profile" paragraph above now say exactly this.
 
-**I2. The TTS re-pin had lost its discriminating case** (commit 826cfb2847).
+**I2. The TTS re-pin had lost its discriminating case** (commit 7b5360b584).
 - `TTS/test_stts_settings_reconfiguration.py:888` sets `HIGGS_MODEL_PATH` and saves a new Higgs model path. The environment outranks the saved path in `legacy_bridge`, so Higgs must stay at revision 1 with its host open.
 - The ElevenLabs and Kokoro checks now read the config the save handed the registry (`registry._slots[...].config`), not a projection the test computed itself.
 - Negative controls:
@@ -452,12 +456,12 @@ A second independent review raised three Important and nine Minor findings. All 
   - The reviewer's env-first ElevenLabs mutation fails with `assert 1 == 2`.
   - The unmutated test passes.
 
-**I3. The Live geometry helper accepted a hidden reader at every size** (commit 9a85a14a42).
+**I3. The Live geometry helper accepted a hidden reader at every size** (commit b0f2d8a3ad).
 - `_assert_media_reader_geometry` takes the size, and `LIST_STAGE_SIZES` (`:279`) allows a hidden reader only at 80x24, the one walk size in 92540a6542's band.
 - `test_reader_geometry_rejects_a_hidden_reader_outside_the_list_stage_band` (`:373`) pins this. With a hidden reader allowed at every size (the first fix), that test fails with DID NOT RAISE.
 - The same commit makes the committed-delete wait cover the painted status line, a race one run hit (see TASK-31971). It also makes the Trash page wait report the controller state on a timeout.
 
-**M1. The restore ran while the test's monkeypatches were still active** (commit a7a2f48f80).
+**M1. The restore ran while the test's monkeypatches were still active** (commit 87874aaeb6).
 - The fixture (`:1916`) now only records the state at setup. `pytest_runtest_teardown` (`:345`) restores it after every fixture has been torn down, using `glob`/`open`/`os`, not `Path` methods.
 - Editing that hook is the one change outside the block; the review asked for it.
 - `MCP/test_permission_store.py` stays excluded: its `Path.read_bytes` patch still reaches `_restore_bootstrap_profile_config`, which runs in `isolate_test_environment`'s teardown.
@@ -473,25 +477,25 @@ A second independent review raised three Important and nine Minor findings. All 
 
   The old conftest gave 4 failed and 1 error; the new one passed all 8. The old one left the created file, unlinked the once-unreadable one, raised `FileNotFoundError` on the missing directory, and recreated the last file at 0o644.
 
-**M3. The RuntimePolicy cache clear** (commit 72dfd2f09b).
+**M3. The RuntimePolicy cache clear** (commit ee3e09454a).
 - `test_runtime_policy_bootstrap.py:104` patches inside `monkeypatch.context()` and clears the cache inside it and again in a `finally` after it.
 - A scratch plugin recorded whether `DEFAULT_CONFIG_PATH` was back to its original value at each clear. The old version gave `[False, False]`; this one gives `[False, True]`.
 
-**M4. The QA decoy root** (commit 67d1071e3a).
+**M4. The QA decoy root** (commit 2bb54457de).
 - `QA/test_console_notes_workspace_uat.py:139` now requires `_compose_local_provider()` to return `(None, None)` with the decoy configured and no folder selected. The two vacuous checks are gone.
 - The module docstring, `SEED_LINE`, the test name (now `test_console_agent_reads_then_updates_selected_folder_note`) and its docstring say "selected folder".
 - Negative control: a composition that roots the tools at the configured `workspace_root` (the pre-180fefc29d behaviour) fails the new check. The unmutated test passes.
 
-**M5. TASK-31971** (commit 82e543eba1).
+**M5. TASK-31971** (commit 279c12e68a).
 - What timed out in September at 45706ae57 is stated as unknown, with which causes existed then.
 - The chronology claim is gone, and the base is 02768d14b8.
 - Done still holds. After the round-2 fixes, the walk passed 8 of 9 serial runs. The ninth failed at 80x24 with `HelperUnavailableError` (`private_sqlite_helper_unavailable`, discounted on this Mac).
 
 **M6. Stale references.**
 - Line numbers in this file now point at the current tree: `Tests/conftest.py:1916`/`:1807`, `Tools/test_file_tool_sandbox.py:319-320` and `Live/...:1484`.
-- The SHA table above maps to the commits on 02768d14b8.
-- TASK-45985 cites b31b954d47.
-- The scope line now says 37 directories and three root files (commit ed56988a8e), then 7 whole directories and 5 file-by-file ones (commit d38c20be62).
+- The SHA table above maps to the commits on e3a25ae404 (updated again in round 3).
+- TASK-45985 cites the branch commit by its current SHA.
+- The scope line now says 37 directories and three root files (commit bb14d9256a), then 7 whole directories and 5 file-by-file ones (commit c57ec124cd).
 
 **M7.** The note about `_drop_settings_caches` now says it drops the caches of the module captured at setup, at setup and at teardown.
 
@@ -518,4 +522,54 @@ The 16 Architecture reds dev has:
 - `test_agents_chat_boundary`, `test_backup_owner_inventory` and `test_recovery_entrypoints`: 1 each.
 
 The selection no longer holds `Tools/test_web_deep_search.py` and `Tools/test_web_tool_impls.py`: the light job's 20-file cap now picks other changed files. Both passed in the edited-files run (43 passed) and the earlier smoke runs respectively.
+
+### Review round 3 (2026-12-13)
+
+The re-review at the round-2 head found no Critical or Important issues and five Minor ones. All five are fixed, and the branch is rebased onto dev e3a25ae404 with no conflicts. The commits are 52f21aa31a, 417db118a5 and 9e2119af08, then this notes commit.
+
+1. **The consumer restore now always runs** (52f21aa31a).
+   - `pytest_runtest_teardown` runs `_t45911_restore_after_teardown` in a `try` and `restore_config_source_consumers()` in its `finally`. A restore that raises still fails the teardown, and the consumers are still restored.
+   - Control: a scratch test selected a config source, then turned a recorded state file into a directory, so the restore's `os.replace` raised `IsADirectoryError`. A second test checked that the config-source installs had been drained.
+     - With the old hook, the second test failed.
+     - With the new one it passes.
+     - In both, the first test shows the restore's error as a teardown error.
+2. **The shared-profile guarantee no longer overclaims** (52f21aa31a and this commit).
+   - The block header and the "Shared profile" paragraph now list what is restored.
+   - They state that rows in the shared databases are left on purpose, with the probe's counts and the reason.
+   - The header's stray line breaks are fixed.
+3. **Scope counts agree.** The different-cause paragraph now says 353 from the first enrollment commit's 37 directories and three root files, matching the scope line.
+4. **The Skills e2e red is fixed** (417db118a5).
+   - `Skills/test_e2e_run_skill_script.py::test_console_run_registers_private_in_memory_run_log_authority` was red with or without a private tool sandbox. Traced once:
+     - 1ad2b49d7d (2026-09-07, editable bulk-reader preset) reads `resolution.model` on every model turn. The fixture's `resolution=object()` failed the scripted plain turn with `'object' object has no attribute 'model'` before it logged anything: the MANIFEST said status `error`, `record_count` 0, and `logs.0001.txt` was empty.
+     - 75945d049d (2026-09-12, bounded run-log pages) counts a run log as available only once it holds a complete record. Before, an empty segment file was enough.
+   - The fixture now passes a real `ConsoleProviderResolution`. The file's 8 tests pass.
+   - Negative control: with `RunLogWriter.append` patched to a no-op, the test fails with `run_log_available(...) is False`.
+   - No new task was needed; AC #4 counts this node as fixed.
+5. **The band test matches its own message** (9e2119af08).
+   - The geometry helper's reader checks carry `reader hidden at {size}` and `reader has no area at {size}`, and the band test matches `reader hidden at \(100, 30\)`.
+   - Control: allowing a hidden reader at every size still gives DID NOT RAISE; unmutated, the test passes.
+
+**Verification (tree on dev e3a25ae404).**
+This was a heavy EPERM window, with machine load up to 50. Every red that came with EPERM (or with a conftest `ImportError`, or a census that read files as empty) was re-run serially until a clean run; the table gives the clean result. One run showed `private_sqlite_helper_unavailable`: a `test_backup_owner_inventory.py` run that was also hit by EPERM. Its clean re-run has only dev's 1 red.
+
+| Check | Branch | Dev e3a25ae404 |
+|---|---|---|
+| PR smoke (`select_changes`, 23 files, now with `Skills/test_e2e_run_skill_script.py`), one process per file, `-n 4` | 21 files green on the first run. `Chat/test_console_approval_scope_journeys.py` and `test_smoke.py` hit EPERM and passed serially. 662 passed | |
+| PR smoke, serial like the light job | 21 files green on the first run. The Chat file (EPERM on migration reads) and `Chatbooks/test_chatbook_export_directory_default.py` (EPERM at import) passed on clean serial re-runs. 662 passed | |
+| `Tests/CI` `-n 4` | 2454 passed, 2 skipped; 5 failed with EPERM, and all 5 passed serially | |
+| `Tests/Architecture`, serial | 16 reds after clean re-runs, all also red on dev | the same 16 after clean re-runs |
+| `ruff check --select F`, changed files | 8 | the same 8 |
+| `ruff_gate.py` | RATCHET OK, 1065 (baseline 1099) | |
+| preflight | all checks pass | |
+
+The 16 Architecture reds:
+- `test_module_size_ratchet`: 10;
+- `test_app_string_lookup_census`: 3;
+- `test_agents_chat_boundary`, `test_backup_owner_inventory` and `test_recovery_entrypoints`: 1 each.
+
+Two branch reds were environmental, and both checks pass when run cleanly:
+- `test_profile_owned_path_inventory`'s CLI test failed when its subprocess hit EPERM on a different source file each time. The CLI itself passed 3 of 3 when run directly on the branch.
+- A census run that read many files as empty gave 12 reds. A clean re-run gave dev's 3.
+
+Dev has since moved to abf3c256bf (#4166, TASK-46140, the helper entry-script retry). It touches no file this branch changes.
 <!-- SECTION:NOTES:END -->
