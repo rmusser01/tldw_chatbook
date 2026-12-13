@@ -31150,14 +31150,32 @@ class LibraryScreen(BaseAppScreen):
         finally:
             self._review_dismiss_undo_in_flight = False
 
-    async def _open_read_later_review_set(self) -> None:
+    async def _open_read_later_review_set(self, *, land_focus: bool = False) -> None:
         """Open the Read later review set in the Reader.
 
         Sets' "Review read-later (N)" and Home's read-it-later link (TASK-32910)
-        both land here, so both build the same set. A failure is said out loud.
+        both land here, so both open the same set: an active, unfinished Read
+        later set resumes where it stands, and only otherwise is one built
+        (TASK-34000.36 fix round 1). A failure is said out loud.
+
+        Args:
+            land_focus: Land focus in the opened item once it shows, as a pick
+                from a stage-holding list does (TASK-38981). Home's link sets
+                it: it arrives with focus outside the Reader.
         """
         try:
-            pairs = await self._review_read_later_pairs()
+            resumed = await self._run_library_service_call(
+                self._resolve_active_review_set_landing,
+                isolate_in_worker=True,
+                unfinished_origin="read_later",
+            )
+            pairs = [] if resumed else await self._review_read_later_pairs()
+            opening = resumed[1] if resumed else (pairs[0][0] if pairs else None)
+            if land_focus and opening is not None:
+                self._arm_stage_pick_landing("media", f"local:media:{opening}")
+            if resumed is not None:
+                self._open_library_media_viewer(f"local:media:{opening}")
+                return
             self._create_and_open_review_set("Read later", "read_later", pairs)
         except Exception:
             logger.opt(exception=True).warning("read-later review set failed")
@@ -31171,7 +31189,7 @@ class LibraryScreen(BaseAppScreen):
             return
         self._pending_library_read_later_review = False
         self.run_worker(
-            self._open_read_later_review_set(),
+            self._open_read_later_review_set(land_focus=True),
             exclusive=True,
             group="library_review_set",
             exit_on_error=False,
@@ -31392,8 +31410,15 @@ class LibraryScreen(BaseAppScreen):
                 severity="error",
             )
 
-    def _resolve_active_review_set_landing(self) -> tuple[str, int] | None:
+    def _resolve_active_review_set_landing(
+        self, *, unfinished_origin: str | None = None
+    ) -> tuple[str, int] | None:
         """Resolve the active set's live cursor item (runs off the loop).
+
+        Args:
+            unfinished_origin: When given, only an active set of this origin
+                that is not completed resolves (TASK-34000.36 fix round 1:
+                the Read later doors resume their set rather than stack one).
 
         Returns:
             ``(set_id, backing_media_id)`` for the item the Reader should
@@ -31407,6 +31432,11 @@ class LibraryScreen(BaseAppScreen):
             return None
         review_set = service.get_active_review_set()
         if review_set is None:
+            return None
+        if unfinished_origin is not None and (
+            review_set.origin != unfinished_origin
+            or review_set.completed_at is not None
+        ):
             return None
         live_ids = self._review_set_live_ids(
             item.backing_media_id for item in review_set.items

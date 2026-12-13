@@ -105,6 +105,29 @@ async def _open_by_link(screen, pilot, backing_id: int) -> None:
     )
 
 
+async def _open_media_list(screen, pilot) -> None:
+    """Open Media from the rail and wait until the list has finished arriving.
+
+    P6: the first page's recompose replaces Sets, so nothing is pressed
+    before it applies. And the rail press owes the list its first-row
+    landing (TASK-43528) until real input withdraws it. A programmatic
+    ``focus()`` is not input, so the landing would take focus back from
+    Sets after the repaint (seen once in five whole-file runs). The user
+    meets the list with row 0 focused, so wait for that too.
+    """
+    screen.query_one("#library-row-browse-media", Button).press()
+    await _wait_for_condition(
+        pilot,
+        lambda: screen._library_media_browse_controller.applied_result is not None
+        and getattr(screen.focused, "id", None) == "library-media-row-0",
+        message=lambda: (
+            "the Media list never arrived with row 0 focused: "
+            f"applied={screen._library_media_browse_controller.applied_result is not None} "
+            f"focused={screen.focused!r}"
+        ),
+    )
+
+
 def _active_set(screen):
     return screen._review_set_service().get_active_review_set()
 
@@ -197,12 +220,7 @@ async def test_sets_names_the_read_later_count_and_opens_those_items(tmp_path):
     try:
         async with host.run_test(size=SIZE) as pilot:
             await _wait_for_library_shell(screen, pilot)
-            screen.query_one("#library-row-browse-media", Button).press()  # setup
-            await _wait_for_condition(  # P6: a first-page recompose replaces Sets
-                pilot,
-                lambda: screen._library_media_browse_controller.applied_result is not None,
-                message="the Media page never applied",
-            )
+            await _open_media_list(screen, pilot)  # setup
             await _press_by_key(screen, pilot, "#library-media-review-sets")
             await _wait_for_condition(
                 pilot,
@@ -362,5 +380,324 @@ async def test_home_read_it_later_link_says_so_when_the_set_cannot_open(tmp_path
             assert screen._library_selected_row_id == LIBRARY_ROW_BROWSE_MEDIA
             assert _active_set(screen) is None
             assert screen._media_state.reader_session.loaded_id is None
+    finally:
+        db.close_connection()
+
+
+# --- TASK-34000.36 fix round 1 ----------------------------------------------
+
+
+async def _wait_for_reader(screen, pilot, backing_id: int) -> None:
+    """Wait until the Reader has loaded ``backing_id`` with nothing pending."""
+    canonical = f"local:media:{backing_id}"
+    await _wait_for_condition(
+        pilot,
+        lambda: screen._media_state.reader_session.loaded_id == canonical
+        and screen._media_state.reader_session.pending_request is None,
+        message=lambda: (
+            f"the Reader never showed {canonical}: "
+            f"{screen._media_state.reader_session!r}"
+        ),
+    )
+
+
+def _review_work_settled(screen) -> bool:
+    """No Home-link flag left and no navigation or review-set worker running."""
+    return not screen._pending_library_read_later_review and not any(
+        worker.group in {"library_nav_context", "library_review_set"}
+        and not worker.is_finished
+        for worker in screen.workers
+    )
+
+
+async def _apply_while_suspended(host, screen, pilot, context) -> None:
+    """Deliver ``context`` as the app does to a retained Library: applied
+    while another screen is on top (``app_navigation.py:1048``), then the
+    switch back (``:1088``).
+
+    Waits for ``on_screen_suspend`` itself, not only the stack change: in the
+    app Library was suspended long before Home's link, and the handler
+    withdraws pending focus landings, so applying ahead of it is a race the
+    app never runs.
+    """
+    from textual.screen import Screen
+
+    await host.push_screen(Screen())
+    await _wait_for_condition(
+        pilot,
+        lambda: host.screen is not screen and screen._library_screen_suspended,
+        message="Library never suspended",
+    )
+    screen.apply_navigation_context(context)
+    await host.pop_screen()
+    await _wait_for_condition(
+        pilot,
+        lambda: host.screen is screen and not screen._library_screen_suspended,
+        message="Library never resumed",
+    )
+
+
+def _read_later_sets(screen) -> list:
+    return [
+        review_set
+        for review_set in screen._review_set_service().list_review_sets()
+        if review_set.origin == "read_later"
+    ]
+
+
+async def test_a_second_home_visit_resumes_the_read_later_set_where_you_left_it(
+    tmp_path,
+):
+    """Review M2: Home's count stays on Home, so a second visit must resume
+    the active, unfinished Read later set at the item reached -- not stack a
+    second "Read later" set in Sets and restart at item 1.
+
+    RED on c9052a643c: the second visit builds a new set, pauses the first
+    ("Paused 'Read later' …") and reopens item 1.
+    """
+    host, app, screen, db, ids, notices = _real_library(tmp_path, saved=(1, 3))
+    try:
+        async with host.run_test(size=SIZE) as pilot:
+            await _wait_for_library_shell(screen, pilot)
+            expected = db.list_read_it_later_media_ids()
+            assert expected == [ids[3], ids[1]]
+            screen.apply_navigation_context(_home_read_later_context())
+            await _wait_for_reader(screen, pilot, expected[0])
+            first = _active_set(screen)
+            assert first is not None and first.origin == "read_later"
+            screen.action_library_media_next_item()  # setup: the Reader's "]"
+            await _wait_for_reader(screen, pilot, expected[1])
+            await _wait_for_condition(
+                pilot,
+                lambda: _active_set(screen).cursor == 1,
+                message=lambda: f"the walk never moved the cursor: {_active_set(screen)!r}",
+            )
+
+            await _apply_while_suspended(host, screen, pilot, _home_read_later_context())
+            await _wait_for_condition(
+                pilot,
+                lambda: _review_work_settled(screen),
+                message="the second visit never settled",
+            )
+            assert [s.set_id for s in _read_later_sets(screen)] == [first.set_id]
+            assert _active_set(screen).set_id == first.set_id
+            assert not [t for t, _ in notices if t.startswith("Paused")]
+            await _wait_for_reader(screen, pilot, expected[1])
+            await _wait_for_condition(
+                pilot,
+                lambda: "2 of 2"
+                in _painted(host, screen.query_one("#library-media-review-banner").region),
+                message=lambda: "the banner never painted 2 of 2: "
+                + repr(screen._active_review_set_banner()),
+            )
+    finally:
+        db.close_connection()
+
+
+async def test_sets_read_later_resumes_the_active_read_later_set(tmp_path):
+    """Review M2, the Sets door: "Review read-later (N)" pressed again while
+    its set is active and unfinished resumes that set where it stands.
+
+    RED on c9052a643c: the second press builds a second "Read later" set and
+    reopens item 1.
+    """
+    from tldw_chatbook.Widgets.Library.library_review_set_picker import (
+        LibraryReviewSetPickerDialog,
+    )
+
+    host, app, screen, db, ids, notices = _real_library(tmp_path, saved=(0, 2))
+
+    async def review_read_later_from_sets() -> None:
+        await _press_by_key(screen, pilot, "#library-media-review-sets")
+        await _wait_for_condition(
+            pilot,
+            lambda: isinstance(host.screen, LibraryReviewSetPickerDialog),
+            message="the Sets picker never opened",
+        )
+        picker = host.screen
+        selector = "#library-review-set-picker-read-later"
+        await _wait_for_condition(  # a pushed modal composes a frame later
+            pilot,
+            lambda: picker.query_one(selector, Button).region.height > 0,
+            message="the picker's read-later action never laid out",
+        )
+        button = picker.query_one(selector, Button)
+        button.focus()
+        await _wait_for_condition(
+            pilot, lambda: picker.focused is button, message="action never focused"
+        )
+        await pilot.press("enter")
+        await _wait_for_condition(
+            pilot,
+            lambda: host.screen is screen and _review_work_settled(screen),
+            message="the Sets press never settled",
+        )
+
+    try:
+        async with host.run_test(size=SIZE) as pilot:
+            await _wait_for_library_shell(screen, pilot)
+            await _open_media_list(screen, pilot)  # setup
+            expected = db.list_read_it_later_media_ids()
+            assert expected == [ids[2], ids[0]]
+            await review_read_later_from_sets()
+            await _wait_for_reader(screen, pilot, expected[0])
+            first = _active_set(screen)
+            assert first is not None and first.origin == "read_later"
+            screen.action_library_media_next_item()  # setup: the Reader's "]"
+            await _wait_for_reader(screen, pilot, expected[1])
+
+            await review_read_later_from_sets()
+            assert [s.set_id for s in _read_later_sets(screen)] == [first.set_id]
+            assert _active_set(screen).set_id == first.set_id
+            assert not [t for t, _ in notices if t.startswith("Paused")]
+            await _wait_for_reader(screen, pilot, expected[1])
+    finally:
+        db.close_connection()
+
+
+async def test_a_character_navigation_clears_a_pending_read_later_landing():
+    """Review M1 (ruling P2): the Home-link flag is re-decided BEFORE the
+    character-admission branch, which returns early. Placed after it, a
+    character navigation would leave a stale flag for the next
+    after-recompose consumption to open over the character route.
+    """
+    from tldw_chatbook.UI.Library_Modules.library_unavailable_navigation import (
+        _LibraryCharacterNavigationAdmission,
+    )
+
+    app = _build_test_app()
+    app.library_new_profile_admission = False
+    _seed_conversations(app, [], media=[])
+    screen = LibraryScreen(app)
+    screen._pending_library_read_later_review = True
+    stale = _LibraryCharacterNavigationAdmission(  # another profile's admission
+        route=None, database=object(), generation=0
+    )
+    screen._apply_navigation_context_state({}, character_admission=stale)
+    assert screen._pending_library_character_navigation is stale  # took the branch
+    assert screen._pending_library_read_later_review is False
+
+
+@pytest.mark.parametrize("active", ["another-origin", "finished-read-later"])
+async def test_home_link_builds_a_fresh_set_unless_read_later_is_active_and_unfinished(
+    tmp_path, active
+):
+    """Review M2, the other half of the rule: only an ACTIVE, UNFINISHED
+    Read later set is resumed. Another origin's active set, or a Read later
+    set already finished, gives way to a freshly built Read later set.
+
+    Guard on c9052a643c (which always builds); live once resuming exists.
+    """
+    host, app, screen, db, ids, _notices = _real_library(tmp_path, saved=(1, 3))
+    try:
+        async with host.run_test(size=SIZE) as pilot:
+            await _wait_for_library_shell(screen, pilot)
+            expected = db.list_read_it_later_media_ids()
+            service = screen._review_set_service()
+            if active == "another-origin":  # setup: a "Review these" set
+                prior = service.create_review_set(
+                    "Handbook", "browse", [(ids[0], TITLES[0])]
+                )
+            else:  # setup: a Read later set walked to the end
+                prior = service.create_review_set(
+                    "Read later",
+                    "read_later",
+                    [(i, dict(zip(ids, TITLES, strict=True))[i]) for i in expected],
+                )
+                for backing_id in expected:
+                    service.mark_item_done(prior, backing_id, True)
+                assert service.refresh_completion(prior, lambda _bid: True)
+            assert service.get_active_review_set().set_id == prior
+
+            screen.apply_navigation_context(_home_read_later_context())
+            await _wait_for_condition(
+                pilot,
+                lambda: _active_set(screen).set_id != prior,
+                message=lambda: f"the prior set was resumed: {_active_set(screen)!r}",
+            )
+            await _wait_for_reader(screen, pilot, expected[0])
+            fresh = _active_set(screen)
+            assert fresh.origin == "read_later"
+            assert [item.backing_media_id for item in fresh.items] == expected
+    finally:
+        db.close_connection()
+
+
+@pytest.mark.parametrize("origin", ["nav-home", "notes"])
+async def test_home_link_puts_focus_in_the_reader(tmp_path, monkeypatch, origin):
+    """Review M3: once the Read later set opens, focus is in the Reader --
+    its first control, where a pick from a stage-holding list lands
+    (TASK-38981) -- so Enter acts there instead of on ``nav-home`` (which
+    leaves Library) or on a list control the recompose left behind.
+
+    Every focus write is recorded, not only where focus ends (lesson "A
+    focus test that checks only where focus ends passes a moment on a hidden
+    control", TASK-41601).
+
+    RED on c9052a643c: focus stays on ``nav-home`` (nav-home origin) or lands
+    on ``#library-media-type-filter`` in the list (Notes origin).
+    """
+    from tldw_chatbook.Library.library_shell_state import (
+        LIBRARY_ROW_BROWSE_MEDIA,
+        LIBRARY_ROW_BROWSE_NOTES,
+    )
+    from tldw_chatbook.Widgets.Library.library_adaptive_reader_shell import (
+        LibraryAdaptiveReaderShell,
+    )
+
+    host, app, screen, db, ids, _notices = _real_library(tmp_path, saved=(1, 3))
+    try:
+        async with host.run_test(size=SIZE) as pilot:
+            await _wait_for_library_shell(screen, pilot)
+            if origin == "notes":
+                screen.query_one("#library-row-browse-notes", Button).press()  # setup
+                await _wait_for_condition(
+                    pilot,
+                    lambda: screen._library_selected_row_id == LIBRARY_ROW_BROWSE_NOTES,
+                    message="Notes never opened",
+                )
+            else:
+                nav_home = screen.query_one("#nav-home")
+                nav_home.focus()
+                await _wait_for_condition(
+                    pilot, lambda: screen.focused is nav_home, message="nav-home never focused"
+                )
+            writes: list = []
+            set_focus = screen.set_focus
+
+            def record(widget, *args, **kwargs):
+                writes.append(widget)
+                return set_focus(widget, *args, **kwargs)
+
+            monkeypatch.setattr(screen, "set_focus", record)
+            expected = db.list_read_it_later_media_ids()
+            await _apply_while_suspended(host, screen, pilot, _home_read_later_context())
+            await _wait_for_reader(screen, pilot, expected[0])
+
+            def written() -> list:
+                return [getattr(widget, "id", None) for widget in writes]
+
+            await _wait_for_condition(
+                pilot,
+                lambda: _review_work_settled(screen)
+                and getattr(screen.focused, "id", None) == "library-media-reader-find",
+                message=lambda: (
+                    f"focus never reached the Reader: focused={screen.focused!r} "
+                    f"writes={written()}"
+                ),
+            )
+            reader = screen.query_one(".library-media-route", LibraryAdaptiveReaderShell)
+            assert reader.work in screen.focused.ancestors_with_self
+            assert writes[-1] is screen.focused, written()
+            assert sum(1 for widget in writes if widget is screen.focused) == 1, written()
+
+            await pilot.press("enter")  # Enter acts in the Reader
+            await _wait_for_condition(
+                pilot,
+                lambda: screen._media_controller._library_media_find_state()[0],
+                message=lambda: f"Enter never opened Find; focused={screen.focused!r}",
+            )
+            assert host.screen is screen
+            assert screen._library_selected_row_id == LIBRARY_ROW_BROWSE_MEDIA
     finally:
         db.close_connection()
