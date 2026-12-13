@@ -281,7 +281,10 @@ os._exit(0)
         os.close(write_fd)
     # The test-owned child exits through its pipe, never by signalling a stale PID.
     deadline = time.monotonic() + 10
-    while not finished.exists() and time.monotonic() < deadline:
+    # write_text() creates the file before it writes, so wait for the content, not the name.
+    while time.monotonic() < deadline and not (
+        finished.exists() and finished.read_text() == "stopped"
+    ):
         time.sleep(0.01)
     assert finished.read_text() == "stopped"
 
