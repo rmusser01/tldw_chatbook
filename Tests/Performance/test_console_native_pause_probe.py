@@ -29,7 +29,9 @@ import pytest
 
 from Tests.Performance.console_native_pause_seams import (
     HELPER_PREPARATION,
+    NATIVE_OPEN,
     SHARED_HELPER_START,
+    STORAGE_ACQUISITION,
 )
 from Tests.private_profile import private_profile_test
 
@@ -260,12 +262,12 @@ class Observation:
             if resumed >= started and expected <= ended
         ]
 
-    def count(self, phase, label):
-        """Calls of ``label`` in ``phase``, on any thread."""
+    def count(self, phase, label, thread=None):
+        """Calls of ``label`` in ``phase``, on ``thread`` ("main"/"worker") or any."""
         return sum(
             row[0]
-            for (p, _, seam, _), row in self.rows.items()
-            if p == phase and seam == label
+            for (p, t, seam, _), row in self.rows.items()
+            if p == phase and seam == label and thread in (None, t)
         )
 
     def assert_send_budgets(self):
@@ -277,24 +279,14 @@ class Observation:
             )
             lag = max(self.phase_lags(phase), default=0)
             assert lag <= MAX_SEND_UI_STALL_SECONDS, (phase, "UI stall", lag)
-            admissions = sum(
-                row[0]
-                for (p, thread, seam, _), row in self.rows.items()
-                if p == phase
-                and thread == "main"
-                and seam.endswith("._acquire_storage")
-            )
+            admissions = self.count(phase, STORAGE_ACQUISITION, "main")
             assert admissions <= MAX_MAIN_SEND_ADMISSIONS, (
                 phase,
                 "UI storage acquisitions",
                 admissions,
             )
             if os.name == "nt":
-                native_opens = sum(
-                    row[0]
-                    for (p, _, seam, _), row in self.rows.items()
-                    if p == phase and seam == "_Native.open_handle"
-                )
+                native_opens = self.count(phase, NATIVE_OPEN)
                 assert native_opens <= MAX_WINDOWS_SEND_NATIVE_OPENS, (
                     phase,
                     "native file opens",
@@ -313,11 +305,19 @@ class Observation:
                     "private SQLite preparations",
                     preparations,
                 )
-        if os.name != "nt":
-            # A label that stopped matching would sum to 0 and pass every
-            # budget above: startup must have recorded each one.
-            for label in (HELPER_LAUNCH, SHARED_HELPER_START, HELPER_PREPARATION):
-                assert self.count("startup", label) >= 1, ("never recorded", label)
+        # A label that stopped matching would sum to 0 and pass its budget
+        # above: startup must have recorded each one the budgets read.
+        recorded = [(STORAGE_ACQUISITION, "main")]
+        if os.name == "nt":
+            recorded.append((NATIVE_OPEN, None))
+        else:
+            recorded += [
+                (HELPER_LAUNCH, None),
+                (SHARED_HELPER_START, None),
+                (HELPER_PREPARATION, None),
+            ]
+        for label, thread in recorded:
+            assert self.count("startup", label, thread) >= 1, ("never recorded", label)
 
     def write(self, result):
         requested = os.environ.get("TLDW_PAUSE_PROBE_RESULT")
@@ -871,7 +871,7 @@ async def test_passive_probe_preserves_actual_sensitive_path_inputs(
         # config operations, 1 vs 40 storage admissions).
         for label in (
             life.__name__ + ".operation.enter",
-            storage.__name__ + "._acquire_storage",
+            STORAGE_ACQUISITION,
         ):
             memo = observed.count("sensitive_memo", label)
             rebuild = observed.count("sensitive_rebuild", label)
@@ -965,11 +965,11 @@ async def test_passive_probe_counts_original_finite_storage_acquisition(
                 sys.setprofile(previous_profile)
         assert independent["acquisition"] == 1
         assert (
-            count(storage.__name__ + "._acquire_storage") == independent["acquisition"]
+            count(STORAGE_ACQUISITION) == independent["acquisition"]
         )
         if os.name == "nt":
             assert independent["native"] > 0
-            assert count("_Native.open_handle") == independent["native"]
+            assert count(NATIVE_OPEN) == independent["native"]
         assert census() == before
         assert storage._acquire_storage is acquisition
         assert observed.passive_seams.bindings_current()
