@@ -342,15 +342,17 @@ def pytest_runtest_teardown(
         selected-source consumer bindings are restored.
     """
     yield
-    from Tests.Backup_Recovery.config_test_support import (
-        restore_config_source_consumers,
-    )
-
-    # The TASK-45911 profile restore may raise; the consumer restore must
-    # still run, and the restore's error still fails the teardown.
+    # The TASK-45911 profile restore runs first; the consumer restore runs in
+    # the finally, after it, even if it raised (its error still fails the
+    # teardown). The import sits in the finally too, so an import failure
+    # cannot skip the profile restore.
     try:
         _t45911_restore_after_teardown(item)
     finally:
+        from Tests.Backup_Recovery.config_test_support import (
+            restore_config_source_consumers,
+        )
+
         restore_config_source_consumers()
 
 
@@ -1617,14 +1619,16 @@ def refuse_real_profile_writes():
 # not enrolled. Enrolled tests share the worker's bootstrap profile. What
 # this block guarantees: _restore_bootstrap_profile_config hands the config
 # bytes back after each test; _t45911_restore_profile_state records the files
-# in _T45911_PROFILE_STATE and the trees in _T45911_PROFILE_TREES, and
-# pytest_runtest_teardown puts them back once the test's fixtures are torn
-# down; a test that writes elsewhere in the profile (HOME, the tool sandbox,
-# a data directory) points that write at its own tmp_path or removes it, or
-# stays in _T45911_NOT_ENROLLED. Not covered, on purpose: rows in the
-# profile's shared databases. Full-app tests write them (subscriptions,
-# library collections, agent runs, ChaChaNotes, prompts and others), as every
-# bootstrap_profile test already does, and swapping a SQLite file back under
+# in _T45911_PROFILE_STATE and the paths under the _T45911_PROFILE_TREES, and
+# once the test's fixtures are torn down pytest_runtest_teardown puts those
+# files back and removes every path the test added under the trees (a file
+# under a tree that a test changes or deletes is not restored); a test that
+# writes elsewhere in the profile (HOME, the tool sandbox, a data directory)
+# points that write at its own tmp_path or removes it, or stays in
+# _T45911_NOT_ENROLLED. Not covered, on purpose: rows in the profile's shared
+# databases. Full-app tests write them (subscriptions,
+# library collections, agent runs, ChaChaNotes, prompts and others), as many
+# bootstrap_profile tests already do, and swapping a SQLite file back under
 # connections the app may still hold is not safe. So a test here cannot rely
 # on those tables starting empty. A scratch probe hashed the worker's
 # bootstrap root around every test of every entry (-n 4, 2026-12-12) and
