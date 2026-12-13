@@ -365,6 +365,40 @@ async def test_a_probe_is_saved_and_reused_for_the_same_provider_and_model(
         assert "".join(chunks) == "Fixture reply"
 
 
+@pytest.mark.parametrize(
+    ("model", "shown"),
+    [
+        # Review round r2 (V2-5): after setup, a llama.cpp model id is the
+        # GGUF's absolute path; the title keeps its file name only, so the
+        # home folder never lands in a conversation title.
+        (
+            "/Users/someone/models/qwen2.5-0.5b-instruct-q4_k_m.gguf",
+            "qwen2.5-0.5b-instruct-q4_k_m.gguf",
+        ),
+        ("~/models/gpt-oss-20b.gguf", "gpt-oss-20b.gguf"),
+        (r"C:\Users\someone\models\qwen.gguf", "qwen.gguf"),
+        # A model id with a slash is not a path.
+        ("ggml-org/gpt-oss-20b-GGUF", "ggml-org/gpt-oss-20b-GGUF"),
+        ("openai/gpt-oss-20b", "openai/gpt-oss-20b"),
+        ("gpt-4.1-mini", "gpt-4.1-mini"),
+    ],
+)
+def test_a_probe_title_names_a_model_file_by_its_name(model, shown) -> None:
+    from tldw_chatbook.Chat.console_setup_probe_conversation import (
+        probe_conversation_title,
+        probe_mark_type,
+    )
+
+    assert probe_conversation_title("llama_cpp", model) == (
+        f"Setup test · llama.cpp · {shown}"
+    )
+    # The reuse key still holds the full id, not the name shown.
+    if shown != model:
+        assert probe_mark_type("llama_cpp", model) != probe_mark_type(
+            "llama_cpp", shown
+        )
+
+
 async def test_a_renamed_probe_conversation_is_still_reused(tmp_path, monkeypatch) -> None:
     async with _console(tmp_path, monkeypatch) as console:
         app = _app_for(console)

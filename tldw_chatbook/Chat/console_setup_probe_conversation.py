@@ -41,19 +41,38 @@ def _key(provider: str, model: str) -> tuple[str, str]:
     ).strip()
 
 
+def _shown_model(model: str) -> str:
+    """A model file's name when the id is a path; any other id as it is.
+
+    After setup, a llama.cpp model id is the GGUF's absolute path (review
+    round r2, V2-5): the title keeps the file name, so it stays short and
+    never carries the home folder. ``org/model`` ids are not paths.
+    """
+    from pathlib import PurePosixPath, PureWindowsPath
+
+    text = str(model).strip()
+    if text.startswith(("/", "~", "./", "../")):
+        return PurePosixPath(text).name or text
+    windows = PureWindowsPath(text)
+    if windows.drive or text.startswith("\\\\"):
+        return windows.name or text
+    return text
+
+
 def probe_conversation_title(provider: str, model: str) -> str:
     """The title a new probe conversation gets.
 
     Args:
         provider: The provider key.
-        model: The model id.
+        model: The model id; a path shows as its file name (the reuse mark
+            still keys on the full id).
 
     Returns:
         "Setup test · <provider display name> · <model>".
     """
     from .provider_catalog import provider_display_name
 
-    return f"Setup test · {provider_display_name(provider)} · {str(model).strip()}"
+    return f"Setup test · {provider_display_name(provider)} · {_shown_model(model)}"
 
 
 def probe_mark_type(provider: str, model: str) -> str:
