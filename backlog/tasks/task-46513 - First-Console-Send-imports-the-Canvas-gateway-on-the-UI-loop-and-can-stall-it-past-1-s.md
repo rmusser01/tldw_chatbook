@@ -20,7 +20,7 @@ A user's first Send in a session pays that import on the UI loop, and under load
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 The first Send no longer imports the Canvas native-authority modules (`native_authority`, `compiler`, `gateway`) on the UI loop (it is imported off the loop or before the first Send, without raising the screen pre-import payload budget)
+- [ ] #1 The first Send no longer imports the Canvas native-authority modules (`native_authority`, `compiler`, `gateway`) on the UI loop (they are imported off the loop or before the first Send, without raising the screen pre-import payload budget)
 - [ ] #2 The native pause probe's send_1 UI stall stays under its 1 s budget at host load ~35 in 5 consecutive runs
-- [ ] #3 A test fails when the gateway import returns to the UI loop on the first Send
+- [ ] #3 A test fails when any of the native-authority imports returns to the UI loop on the first Send
 <!-- AC:END -->
