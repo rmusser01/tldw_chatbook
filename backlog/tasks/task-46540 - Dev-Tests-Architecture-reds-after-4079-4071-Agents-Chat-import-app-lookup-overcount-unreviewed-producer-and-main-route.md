@@ -95,7 +95,7 @@ Fixes the eight reds listed above, which exist on dev today. Base: #4129's head 
 **Negative controls.** Each fix's old shape was restored by Edit on a clean tree. All seven tests went red with dev's own messages, and Edit restored them to a clean `git status`.
 
 **Verification** (2026-12-13, plain pytest with config isolation; scripts and logs in `.b3-fu/devred-arch/`):
-- `Tests/Architecture` whole: 1600 passed, 4 skipped, 10 failed. The 10 are exactly #4177's module-size rows and nothing else; measured against #4177's values, only `console_interrupt_rounds.py` (+1) would stay red.
+- `Tests/Architecture` whole: before stacking on #4177, 1600 passed, 4 skipped, 10 failed (exactly #4177's module-size rows). On the stacked head with the 6,623 row: 1610 passed, 4 skipped, 0 failed.
 - The eight reds' tests, plus the services-bundle test, on the final head: 154 passed.
 - Each changed test file, run whole, passes.
 - Behaviour, every test file that references a moved or changed module (126 files), run one directory per process: red only where base is red too. Base was run under the same options with git-archived `76e663bbb1`. The exceptions were three ids, each green when re-run alone (load-shaped), and three teardown errors that came from the `tmp_path_retention_policy=failed` option and are green without it.
@@ -108,7 +108,12 @@ Fixes the eight reds listed above, which exist on dev today. Base: #4129's head 
 - `Tests/Chat/test_console_owner_live_bindings.py::test_interrupt_remount_reads_replaced_sink_and_controller_state[hook_review]`.
 - The other behaviour reds the base comparison lists (`.b3-fu/devred-arch/base_failed_ids.txt`). Locally they look environment- or key-shaped: the Google native-tool tests, `RecoveryRequired` private-profile children, MCP schema tests, and the search-backend and wrong-file-hazard tests.
 
-**Files:** `Agents/local_tool_provider.py`, `Chat/console_external_file_search.py`, `Chat/console_interrupt_rounds.py`, `Tools/external_file_scan.py`, `UI/Console_Modules/side_chat_retention.py`, `app_services.py`, `backlog/docs/backup-recovery-owner-inventory.md`, `Tests/Architecture/test_recovery_entrypoints.py`, `Tests/Chat/test_console_external_worker_reviews.py`, `Tests/Chat/test_console_fork_transition_census.py`, `Tests/test_config_load_settings_table_guard.py`.
+**Files:** `Agents/local_tool_provider.py`, `Chat/console_external_file_search.py`, `Chat/console_interrupt_rounds.py`, `Tools/external_file_scan.py`, `UI/Console_Modules/side_chat_retention.py`, `app_services.py`, `backlog/docs/backup-recovery-owner-inventory.md`, `Tests/Architecture/test_recovery_entrypoints.py`, `Tests/Chat/test_console_external_worker_reviews.py`, `Tests/Architecture/test_module_size_ratchet.py`, `Tests/Chat/test_console_external_served_mode_gate.py` (new), `Tests/Chat/test_console_fork_transition_census.py`, `Tests/test_config_load_settings_table_guard.py`.
 
-**Ratchets.** `console_interrupt_rounds.py` grows +1 (the lazy `app_services` import): 6623 against #4177's row 6622. Per the brief this is reported, not edited. `local_tool_provider.py` stays at 5658. The other touched modules have no row. The preimport payload, first-send warm-up and ui-ready census measured identically on base and head (559/559 modules and 425,390 LOC; 202/203; 1041/1042), so no boot budget moved and no ADR-097 row is needed.
+**Ratchets.** `console_interrupt_rounds.py` grows +1 (the lazy `app_services` import): 6622 (#4177's row, dev's exact measurement) -> 6623. After the branch was stacked on #4177's head (a merge under #4129's head), the row was raised by that one line with the owner's dated "expand limits, never contort code" comment. `local_tool_provider.py` stays at 5658. The other touched modules have no row. The preimport payload, first-send warm-up and ui-ready census measured identically on base and head (559/559 modules and 425,390 LOC; 202/203; 1041/1042), so no boot budget moved and no ADR-097 row is needed.
+
+**Review.** An independent Opus review of the range (Qodo is out of credits) found no Critical or Important issues. Two of its Minor items are done here:
+- These notes were updated after the row raise.
+- `Tests/Chat/test_console_external_served_mode_gate.py` pins the rewritten served-mode check: the accessor's four app shapes, and no external-folder tools from a served child. The gap predates this PR (#4079) and exists on dev; this change fixes it. Mutation: an accessor that always answers None turns the served cases red, 2 failed of 6.
+Two cosmetic items stay as they are, a prose cohort cell and literal tool-name copies in other modules; both predate this PR.
 <!-- SECTION:NOTES:END -->
