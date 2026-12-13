@@ -1,6 +1,6 @@
 # ADR-393 — Automatic sync for owned Research workspaces
 
-Accepted December 11, 2026 for TASK-1602.16.12. Extends [workspace ownership](382-owned-workspace-sync.md), [Studio history](390-studio-artifact-history.md) and the [device timer](387-background-database-notes.md).
+Accepted December 11, 2026 for TASK-1602.16.12. Extends [workspace ownership](400-owned-workspace-sync.md), [Studio history](390-studio-artifact-history.md) and the [device timer](387-background-database-notes.md).
 
 ## Decision
 

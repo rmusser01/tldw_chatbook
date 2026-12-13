@@ -1,6 +1,6 @@
 # ADR-383 — Saved Research Studio outputs
 
-Accepted December 11, 2026 for TASK-1602.16.5. Amends section 4 of [ADR-322](322-research-workspace-authority-and-screen-boundaries.md) for saved Studio snapshots and extends [ADR-382](382-owned-workspace-sync.md). The companion server decision is ADR-160.
+Accepted December 11, 2026 for TASK-1602.16.5. Amends section 4 of [ADR-322](322-research-workspace-authority-and-screen-boundaries.md) for saved Studio snapshots and extends [ADR-400](400-owned-workspace-sync.md). The companion server decision is ADR-160.
 
 ## Decision
 

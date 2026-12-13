@@ -1,4 +1,6 @@
-# ADR-382 — Owned named workspaces in personal sync
+# ADR-400 — Owned named workspaces in personal sync
+
+Renumbered from ADR-382 on 2026-12-12 because the earlier Console folder access decision on dev uses ADR-382.
 
 Accepted December 11, 2026 for TASK-1602.16. The home server's corresponding decision is ADR-160. [Personal sync ownership](377-production-sync-owner-transactions.md) · [Research Workspace authority](322-research-workspace-authority-and-screen-boundaries.md)
 

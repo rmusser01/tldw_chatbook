@@ -1,7 +1,7 @@
 # Owned workspace delivery
 
 ADR required: yes
-ADR path: backlog/decisions/382-owned-workspace-sync.md
+ADR path: backlog/decisions/400-owned-workspace-sync.md
 Reason: workspace identity, owner transactions and shared visibility cross two native libraries.
 
 1. Reconcile the qualified personal libraries with current dev and retest the colliding schema histories.
@@ -18,7 +18,7 @@ TASK-1602.16.1 and TASK-12464.16.1 extend that exchange to ordered Research sour
 Chatbook was based on dev `4d58c6e4b7` and the home server on dev `7b70e9f861`. The corresponding server commits are `8f90343c48` for the native workspace exchange and `27c0347d61` for keeping an unconfirmed browser edit available to retry.
 
 - Two independently populated Chatbook installations and an authenticated home each started with the same native workspace ID. Settings exchanged all three workspaces, including rename, description, archive and restore. A reopened offline Research reader saw the agreed fields and identity. A lost write reply, concurrent revisions and a missing server workspace exercised replay and review. [Paired tests](../../../Tests/Sync_Interop/test_owned_workspaces_live.py)
-- The owner's Chatbook edit reached the original server workspace through a live share. A second account kept its own same-ID record and existing access. The native server tests also ran on SQLite and PostgreSQL using its restricted runtime role. [Native ownership decision](../../../backlog/decisions/382-owned-workspace-sync.md)
+- The owner's Chatbook edit reached the original server workspace through a live share. A second account kept its own same-ID record and existing access. The native server tests also ran on SQLite and PostgreSQL using its restricted runtime role. [Native ownership decision](../../../backlog/decisions/400-owned-workspace-sync.md)
 - In Chromium, the server Workspaces manager opened a workspace created in Chatbook, renamed it, edited its description, and retained both values across reload. Clearing the description in that editor survived another reload and an offline Chatbook reopen. The manager's component tests also cover a server that cannot confirm a submitted description and a lost create reply.
 
 ## Research source verification
@@ -31,7 +31,7 @@ In Chromium, moving Granite below Basalt saved the change on the native server a
 
 ## Research Quick Notes delivery
 
-TASK-1602.16.2 and TASK-12464.16.2 extend ADR-382 and the server's ADR-160. Use the existing personal Notes transport for content and the owned workspace exchange for explicit membership. Bind native server workspace notes and the browser's canonical Notes editor through the original workspace identity. Verify first link, edits from both products, restart, two workspaces sharing one Note, and unlink without deleting its canonical text. Check purge and concurrent edits in the owning stores before advertising the capability.
+TASK-1602.16.2 and TASK-12464.16.2 extend ADR-400 and the server's ADR-160. Use the existing personal Notes transport for content and the owned workspace exchange for explicit membership. Bind native server workspace notes and the browser's canonical Notes editor through the original workspace identity. Verify first link, edits from both products, restart, two workspaces sharing one Note, and unlink without deleting its canonical text. Check purge and concurrent edits in the owning stores before advertising the capability.
 
 ## Research Quick Notes verification
 
@@ -43,7 +43,7 @@ In Chromium, Research opened a tagged Note created in Chatbook. A browser body e
 
 ## Research workspace Chat delivery
 
-TASK-1602.16.3 and TASK-12464.16.3 implement the next child exchange under ADR-382 and ADR-160. Test the native text graph, conditional receipts and provenance guards in isolation. Enroll through Settings, exchange existing threads, continue and edit them on the other product, and re-open linked Quick Notes. Verify conflicts, deletion and cross-workspace refusal with disposable libraries.
+TASK-1602.16.3 and TASK-12464.16.3 implement the next child exchange under ADR-400 and ADR-160. Test the native text graph, conditional receipts and provenance guards in isolation. Enroll through Settings, exchange existing threads, continue and edit them on the other product, and re-open linked Quick Notes. Verify conflicts, deletion and cross-workspace refusal with disposable libraries.
 
 ## Research workspace Chat verification
 
@@ -54,8 +54,8 @@ TASK-1602.16.3 and TASK-12464.16.3 implement the next child exchange under ADR-3
 ## Research Chat details delivery
 
 ADR required: yes
-ADR path: backlog/decisions/382-owned-workspace-sync.md
-Reason: Extend the [owned workspace contract](../../../backlog/decisions/382-owned-workspace-sync.md) and server ADR-160 for separately enrolled message data.
+ADR path: backlog/decisions/400-owned-workspace-sync.md
+Reason: Extend the [owned workspace contract](../../../backlog/decisions/400-owned-workspace-sync.md) and server ADR-160 for separately enrolled message data.
 
 TASK-1602.16.4 and TASK-12464.16.4 cover native attachment integrity and ordered transfer, passive completed tool history, workspace citation snapshots and their conditional installation. Verify text-only isolation, wrong targets, retry and authenticated edits in both directions with Quick Note references.
 
@@ -63,7 +63,7 @@ TASK-1602.16.4 and TASK-12464.16.4 cover native attachment integrity and ordered
 
 The [authenticated two-device test](../../../Tests/Sync_Interop/test_research_chat_details_live.py) first confirmed text-only enrollment left both populated threads untouched. After consent through Settings, the server and Chatbook exchanged PNGs and multi-chunk binary originals in opposite orders. Both native readers returned the expected bytes. A file request without the workspace scope failed. Identically titled Media records with different IDs resolved to the correct citation target, including a Chatbook edit to the server answer. A server edit reached the desktop thread and a Quick Note linked to both answers. A fresh installation downloaded both histories with successful and failed tool calls and no provider checkpoint. The following sync reported zero changes.
 
-[Owner tests](../../../Tests/Workspaces/test_research_chat_details.py) cover interrupted file writes, retries after local edits, conflict review, stale slots, empty files and the detached v99 upgrade. Server SQLite and PostgreSQL tests also exercised native tool persistence, staging, original replacement, tenant isolation and replay. ADR-382 and ADR-160 retain the protected local trace boundary.
+[Owner tests](../../../Tests/Workspaces/test_research_chat_details.py) cover interrupted file writes, retries after local edits, conflict review, stale slots, empty files and the detached v99 upgrade. Server SQLite and PostgreSQL tests also exercised native tool persistence, staging, original replacement, tenant isolation and replay. ADR-400 and ADR-160 retain the protected local trace boundary.
 
 ## Research Studio artifacts delivery
 
