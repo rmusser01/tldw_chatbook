@@ -30,6 +30,9 @@ PARALLEL_SUITES = {
     "Tests/Chat/test_workflow_native_journeys.py": CONTRACT_WORKERS,
     "Tests/Chat/test_workflow_phase_wave_native.py": CONTRACT_WORKERS,
     "Tests/UI/test_console_trace_recovery_after_provider_error.py": CONTRACT_WORKERS,
+    # TASK-42242: 371 Console tests took 19-25 min serially. Each worker gets
+    # its own bootstrap profile (Tests/conftest.py names it by worker).
+    "Tests/UI/test_console_native_chat_flow.py": CONTRACT_WORKERS,
     "Tests/UI/test_console_workflow_controls.py": CONTRACT_WORKERS,
     "Tests/UI/test_console_workflow_navigation.py": CONTRACT_WORKERS,
 }
