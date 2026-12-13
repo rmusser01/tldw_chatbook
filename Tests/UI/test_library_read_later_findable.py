@@ -14,6 +14,9 @@ the picker shows and the set it builds all read the same file.
 
 from __future__ import annotations
 
+import sqlite3
+from types import SimpleNamespace
+
 import pytest
 from textual.widgets import Button
 
@@ -243,5 +246,121 @@ async def test_sets_names_the_read_later_count_and_opens_those_items(tmp_path):
                 message=lambda: "the review banner never painted 1 of 2: "
                 + repr(screen._active_review_set_banner()),
             )
+    finally:
+        db.close_connection()
+
+
+# --- TASK-32910: Home's read-it-later link ----------------------------------
+
+
+def _home_read_later_context() -> dict:
+    """The context the app actually delivers for Home's suggestion (P1): the
+    ``media`` alias default laid under Home's own key, as
+    ``app_navigation.py:1011`` merges them."""
+    from tldw_chatbook.Constants import TAB_MEDIA
+    from tldw_chatbook.UI.Navigation.shell_destinations import LEGACY_ROUTE_NAV_CONTEXTS
+    from tldw_chatbook.UI.Screens.home_screen import _home_primary_action_context
+
+    home = _home_primary_action_context(SimpleNamespace(action_id="review_read_later"))
+    return {**LEGACY_ROUTE_NAV_CONTEXTS[TAB_MEDIA], **home}
+
+
+@pytest.mark.parametrize("arm", ["mounted", "before-mount", "reused-suspended"])
+async def test_home_read_it_later_link_lands_on_the_read_later_set(tmp_path, arm):
+    """TASK-32910 AC#1/#2, asserting the landing view, not that navigation
+    happened. Three ways the app delivers the context: to a mounted
+    Library, before Library mounts, and to a reused Library while it is
+    suspended (the app applies context before ``switch_screen``).
+
+    RED on 5f89b829c1: the merged context's mode lands Library on the Media
+    list, and nothing reads ``browse_subview``, so no review set opens.
+    """
+    from textual.screen import Screen
+
+    from tldw_chatbook.Constants import TAB_MEDIA
+    from tldw_chatbook.Library.library_shell_state import LIBRARY_ROW_BROWSE_MEDIA
+    from tldw_chatbook.UI.Navigation.screen_registry import resolve_screen_route
+
+    context = _home_read_later_context()
+    assert context == {"mode": "media", "browse_subview": "read-it-later"}
+    assert resolve_screen_route(TAB_MEDIA).class_name == "LibraryScreen"
+    host, app, screen, db, ids, _notices = _real_library(tmp_path, saved=(1, 3))
+    try:
+        if arm == "before-mount":
+            screen.apply_navigation_context(context)
+        async with host.run_test(size=SIZE) as pilot:
+            await _wait_for_library_shell(screen, pilot)
+            if arm == "mounted":
+                screen.apply_navigation_context(context)
+            elif arm == "reused-suspended":
+                await host.push_screen(Screen())
+                await _wait_for_condition(
+                    pilot, lambda: host.screen is not screen, message="Library never suspended"
+                )
+                screen.apply_navigation_context(context)  # app_navigation.py:1048
+                await host.pop_screen()                   # ... then the switch, :1088
+                await _wait_for_condition(
+                    pilot, lambda: host.screen is screen, message="Library never resumed"
+                )
+            expected = db.list_read_it_later_media_ids()
+            # Newest saved first; same-second saves tie-break by media_id DESC.
+            assert expected == [ids[3], ids[1]]
+            await _wait_for_condition(
+                pilot,
+                lambda: _active_set(screen) is not None
+                and screen._media_state.reader_session.loaded_id
+                == f"local:media:{expected[0]}"
+                and screen._media_state.reader_session.pending_request is None,
+                message=lambda: (
+                    f"never landed: row={screen._library_selected_row_id!r} "
+                    f"set={_active_set(screen)!r} "
+                    f"session={screen._media_state.reader_session!r}"
+                ),
+            )
+            assert screen._library_selected_row_id == LIBRARY_ROW_BROWSE_MEDIA
+            assert _active_set(screen).origin == "read_later"
+            assert [i.backing_media_id for i in _active_set(screen).items] == expected
+            # P6: the banner paints a frame after the Reader opens -- poll it.
+            await _wait_for_condition(
+                pilot,
+                lambda: "Read later"
+                in _painted(host, screen.query_one("#library-media-review-banner").region)
+                and "1 of 2"
+                in _painted(host, screen.query_one("#library-media-review-banner").region),
+                message=lambda: "the review banner never painted Read later 1 of 2: "
+                + repr(screen._active_review_set_banner()),
+            )
+    finally:
+        db.close_connection()
+
+
+async def test_home_read_it_later_link_says_so_when_the_set_cannot_open(tmp_path):
+    """TASK-32910: Home's link builds the Read later set with no picker
+    wrapped around it, so a failure says so out loud and opens nothing.
+
+    Without ``_open_read_later_review_set``'s handler the worker (run with
+    ``exit_on_error=False``) dies without a word.
+    """
+    from tldw_chatbook.Library.library_shell_state import LIBRARY_ROW_BROWSE_MEDIA
+
+    host, app, screen, db, ids, notices = _real_library(tmp_path, saved=(1, 3))
+
+    def locked_lister(**_kwargs):
+        raise sqlite3.OperationalError("database is locked")
+
+    db.list_read_it_later_media_ids = locked_lister
+    try:
+        async with host.run_test(size=SIZE) as pilot:
+            await _wait_for_library_shell(screen, pilot)
+            screen.apply_navigation_context(_home_read_later_context())
+            await _wait_for_condition(
+                pilot,
+                lambda: ("Couldn't open your read-later items.", {"severity": "error"})
+                in notices,
+                message=lambda: f"no failure notice; notices={notices!r}",
+            )
+            assert screen._library_selected_row_id == LIBRARY_ROW_BROWSE_MEDIA
+            assert _active_set(screen) is None
+            assert screen._media_state.reader_session.loaded_id is None
     finally:
         db.close_connection()

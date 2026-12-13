@@ -1381,7 +1381,12 @@ _SLACK_TOLERANCE_LINES = 50
 # 2026-10-04, expand-the-limits rule): the unmounted note deep link is a plain
 # open, so it clears ``link_origin`` like every other (I-1): 840 -> 841
 # (measured).
-_BUDGETS["tldw_chatbook/UI/Library_Modules/library_unavailable_navigation.py"] = 841
+#
+# 2026-12-13, TASK-32910 (TASK-34000.36; owner decision: expand limits, don't
+# contort code): Home's read-it-later link lands on the Read later set --
+# ``_apply_navigation_context_state`` reads ``browse_subview`` into
+# ``_pending_library_read_later_review``: 841 -> 848 (measured).
+_BUDGETS["tldw_chatbook/UI/Library_Modules/library_unavailable_navigation.py"] = 848
 
 
 # ADR-172 / TASK-32870–32872: initial exact pins for the new artifact owners.

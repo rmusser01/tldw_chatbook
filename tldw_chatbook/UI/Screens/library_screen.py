@@ -1699,6 +1699,8 @@ class LibraryScreen(BaseAppScreen):
     _library_notes_filter_row_handoff: tuple[str, bool] | None = None
     #: TASK-38981: ``(destination, item id)`` of a stage pick still to land.
     _library_stage_pick_landing: tuple[str, str] | None = None
+    #: TASK-32910: Home's read-it-later link, still to open the Read later set.
+    _pending_library_read_later_review: bool = False
 
     # Baseline workbench geometry so the screen renders correctly even without
     # the app stylesheet (e.g. harness tests). The agentic-terminal TCSS uses
@@ -9703,6 +9705,7 @@ class LibraryScreen(BaseAppScreen):
                 exclusive=True,
                 group="library_nav_open_source",
             )
+        self._start_pending_library_read_later_review()
         if self._pending_library_character_navigation is not None:
             self.run_worker(
                 self._unavailable_navigation._open_pending_library_character_navigation(
@@ -11715,6 +11718,7 @@ class LibraryScreen(BaseAppScreen):
         # task-32245: a deep link owes its destination the same entry focus a
         # rail-row press does.
         self._arm_library_row_entry_focus(target_row_id)
+        self._start_pending_library_read_later_review()
         if character_admission is not None:
             await (
                 self._unavailable_navigation._open_pending_library_character_navigation(
@@ -31055,8 +31059,7 @@ class LibraryScreen(BaseAppScreen):
 
             action, set_id = decision
             if action == PICKER_READ_LATER:
-                pairs = await self._review_read_later_pairs()
-                self._create_and_open_review_set("Read later", "read_later", pairs)
+                await self._open_read_later_review_set()
                 return
             if action == PICKER_DISMISS:
                 dismissed_row = next((row for row in rows if row[0] == set_id), None)
@@ -31146,6 +31149,33 @@ class LibraryScreen(BaseAppScreen):
             )
         finally:
             self._review_dismiss_undo_in_flight = False
+
+    async def _open_read_later_review_set(self) -> None:
+        """Open the Read later review set in the Reader.
+
+        Sets' "Review read-later (N)" and Home's read-it-later link (TASK-32910)
+        both land here, so both build the same set. A failure is said out loud.
+        """
+        try:
+            pairs = await self._review_read_later_pairs()
+            self._create_and_open_review_set("Read later", "read_later", pairs)
+        except Exception:
+            logger.opt(exception=True).warning("read-later review set failed")
+            self._notify_review_set(
+                "Couldn't open your read-later items.", severity="error"
+            )
+
+    def _start_pending_library_read_later_review(self) -> None:
+        """Consume Home's read-it-later link once the Library can open a set."""
+        if not self._pending_library_read_later_review:
+            return
+        self._pending_library_read_later_review = False
+        self.run_worker(
+            self._open_read_later_review_set(),
+            exclusive=True,
+            group="library_review_set",
+            exit_on_error=False,
+        )
 
     async def _review_read_later_pairs(self) -> list[tuple[int, str]]:
         """Build ordered (backing_id, title) pairs from the read-later queue.
