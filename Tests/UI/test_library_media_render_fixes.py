@@ -105,6 +105,19 @@ def _painted(host, region) -> str:
     )
 
 
+def _painted_or_absent(host, screen, selector: str, *, limit: int = 600) -> str:
+    """A wait message's view of ``selector``: its painted text, or that it is gone.
+
+    TASK-34000.32 fix round 1 (review M-5): a message that ``query_one``s a
+    node the screen dropped raises NoMatches, and that hides the
+    diagnostic it was written to give.
+    """
+    nodes = list(screen.query(selector))
+    if not nodes:
+        return f"{selector} is not mounted"
+    return repr(_painted(host, nodes[0].region)[:limit])
+
+
 @pytest.mark.asyncio
 async def test_type_chooser_paints_every_option():
     """Every option's TEXT is painted in the opened chooser (task-31221).
@@ -1729,7 +1742,7 @@ async def _wait_for_plain_body_painted(host, screen, pilot) -> None:
         in _painted(host, screen.query_one("#library-media-viewer-content-text").region),
         message=lambda: (
             "the Raw body never painted its first line: "
-            f"{_painted(host, screen.query_one('#library-media-viewer').region)[:600]!r}"
+            f"{_painted_or_absent(host, screen, '#library-media-viewer')}"
         ),
     )
 
@@ -2666,7 +2679,14 @@ async def test_more_reads_as_an_open_disclosure_while_it_is_open():
             return "More" in painted and "More ▴" not in painted
 
         await _wait_for_condition(
-            pilot, closed_and_repainted, message="More never closed."
+            pilot,
+            closed_and_repainted,
+            message=lambda: (
+                "More never read as closed: strip mounted="
+                f"{bool(screen.query('#library-media-reader-more-actions'))}, "
+                "primary row "
+                f"{_painted_or_absent(host, screen, '#library-media-reader-primary-toolbar')}"
+            ),
         )
         primary = screen.query_one("#library-media-reader-primary-toolbar")
         assert "More ▴" not in _painted(host, primary.region)
