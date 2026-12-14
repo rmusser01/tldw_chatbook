@@ -13,7 +13,7 @@ from contextlib import nullcontext
 from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 from enum import Enum
-from typing import Any
+from typing import Any, Mapping
 
 from tldw_chatbook.Backup_Recovery.runtime_producer_lifetime import (
     ProducerLifetime,
@@ -1692,6 +1692,126 @@ class WritingScopeService:
                     project_id,
                     entity_type,
                     items,
+                )
+            )
+        )
+
+    def _local_helper_service(self) -> Any:
+        if self.local_service is None:
+            raise RuntimeError("Local writing service is unavailable")
+        return _ThreadOffloadedBackend(
+            self.local_service,
+            lifetime=self._producer_lifetime,
+            pending=self._pending_backend_work,
+        )
+
+    @producer_call
+    async def create_helper_job(
+        self,
+        *,
+        source: str,
+        project_id: str,
+        kind: str,
+        title: str,
+        prompt: str,
+        origin_scene_id: str | None = None,
+        origin_scene_title: str | None = None,
+        options: Mapping[str, Any] | None = None,
+        context_snapshot: Mapping[str, Any] | None = None,
+        provider_label: str | None = None,
+        status: str = "queued",
+        job_id: str | None = None,
+    ) -> dict[str, Any]:
+        return await self._maybe_await(
+            self._local_helper_service().create_helper_job(
+                source=source,
+                project_id=project_id,
+                kind=kind,
+                title=title,
+                prompt=prompt,
+                origin_scene_id=origin_scene_id,
+                origin_scene_title=origin_scene_title,
+                options=options,
+                context_snapshot=context_snapshot,
+                provider_label=provider_label,
+                status=status,
+                job_id=job_id,
+            )
+        )
+
+    @producer_call
+    async def get_helper_job(self, job_id: str) -> dict[str, Any] | None:
+        return await self._maybe_await(
+            self._local_helper_service().get_helper_job(job_id)
+        )
+
+    @producer_call
+    async def list_helper_jobs(
+        self,
+        *,
+        source: str,
+        project_id: str,
+        include_discarded: bool = False,
+    ) -> list[dict[str, Any]]:
+        return await self._maybe_await(
+            self._local_helper_service().list_helper_jobs(
+                source=source,
+                project_id=project_id,
+                include_discarded=include_discarded,
+            )
+        )
+
+    @producer_call
+    async def update_helper_job(
+        self, job_id: str, **fields: Any
+    ) -> dict[str, Any] | None:
+        return await self._maybe_await(
+            self._local_helper_service().update_helper_job(job_id, **fields)
+        )
+
+    @producer_call
+    async def delete_helper_job(self, job_id: str) -> bool:
+        return bool(
+            await self._maybe_await(
+                self._local_helper_service().delete_helper_job(job_id)
+            )
+        )
+
+    @producer_call
+    async def recover_interrupted_helper_jobs(
+        self,
+        *,
+        reason: str = "Interrupted when app closed — click Retry to run again",
+    ) -> int:
+        return int(
+            await self._maybe_await(
+                self._local_helper_service().recover_interrupted_helper_jobs(
+                    reason=reason
+                )
+            )
+        )
+
+    @producer_call
+    async def prune_discarded_helper_jobs(
+        self, *, older_than_days: int = 30
+    ) -> int:
+        return int(
+            await self._maybe_await(
+                self._local_helper_service().prune_discarded_helper_jobs(
+                    older_than_days=older_than_days
+                )
+            )
+        )
+
+    @producer_call
+    async def purge_helper_jobs_for_project(
+        self, *, source: str, project_id: str
+    ) -> int:
+        return int(
+            await self._maybe_await(
+                self._local_helper_service().purge_helper_jobs_for_project(
+                    source=source,
+                    project_id=project_id,
                 )
             )
         )

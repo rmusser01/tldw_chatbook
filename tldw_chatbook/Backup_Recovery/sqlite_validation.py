@@ -982,6 +982,35 @@ class _Restrictions:
                 and second == "research_runs"
             ):
                 return sqlite3.SQLITE_OK
+            # ADR-383: writing.local v0 -> v1 creates writing_helper_jobs and its scope index.
+            if (
+                self.migration_owner == "writing.local"
+                and database == "main"
+                and source is None
+            ):
+                if (
+                    action == sqlite3.SQLITE_CREATE_TABLE
+                    and first == "writing_helper_jobs"
+                    or action == sqlite3.SQLITE_CREATE_INDEX
+                    and first
+                    in {
+                        "idx_writing_helper_jobs_scope",
+                        "sqlite_autoindex_writing_helper_jobs_1",
+                    }
+                    and second == "writing_helper_jobs"
+                    or action == sqlite3.SQLITE_REINDEX
+                    and first
+                    in {
+                        "idx_writing_helper_jobs_scope",
+                        "sqlite_autoindex_writing_helper_jobs_1",
+                    }
+                    or action == sqlite3.SQLITE_INSERT
+                    and first == "sqlite_master"
+                    or action == sqlite3.SQLITE_UPDATE
+                    and first == "sqlite_master"
+                    and second in {"type", "name", "tbl_name", "rootpage", "sql"}
+                ):
+                    return sqlite3.SQLITE_OK
             if self.migration_owner == "db.agent_runs":
                 if (
                     database == "main"
