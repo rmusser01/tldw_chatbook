@@ -1320,9 +1320,8 @@ class EvalsScreen(LabScreen):
         ):
             return
         self._sample_bench_launch_selection = self._selection
-        self.run_worker(
+        self.run_exclusive_worker(
             self._create_sample_bench_worker,
-            exclusive=True,
             group="evals-sample-bench",
         )
 
@@ -1620,17 +1619,15 @@ class EvalsScreen(LabScreen):
         selection = self._selection
         if selection.kind == "bench" and selection.id:
             self._bench_run_task_id = selection.id
-            self.run_worker(
+            self.run_exclusive_worker(
                 self._run_bench_worker,
-                exclusive=True,
                 group="evals-run-bench",
             )
             return
         if selection.kind == "character_bench" and selection.id:
             self._character_bench_run_task_id = selection.id
-            self.run_worker(
+            self.run_exclusive_worker(
                 self._run_character_bench_worker,
-                exclusive=True,
                 group="evals-run-character-bench",
             )
             return
@@ -2121,9 +2118,8 @@ class EvalsScreen(LabScreen):
         # never wedges the guard closed.
         self._skill_eval_run_running = True
         try:
-            self.run_worker(
+            self.run_exclusive_worker(
                 self._run_skill_eval_worker,
-                exclusive=True,
                 group="evals-run-skill-eval",
             )
         except Exception:
@@ -2180,9 +2176,8 @@ class EvalsScreen(LabScreen):
         self._skill_eval_judge_target_id = config.judge_target_id
         self._skill_eval_run_running = True
         try:
-            self.run_worker(
+            self.run_exclusive_worker(
                 self._run_skill_eval_worker,
-                exclusive=True,
                 group="evals-run-skill-eval",
             )
         except Exception:

@@ -50,8 +50,7 @@ Reason: Establishes the cross-module run_test eager-factory contract, pit-of-suc
 ## Task 2: Add Pit-of-Success Primitives (`run_exclusive_worker` & `repaint_static`), Update AST Guards, and Drain Safe Call Sites (AC #2)
 
 **Files:**
-- Create: `tldw_chatbook/UI/Navigation/static_repaint.py`
-- Modify: `tldw_chatbook/UI/Navigation/base_app_screen.py`
+- Modify: `tldw_chatbook/UI/Navigation/base_app_screen.py` (adds `repaint_static`, `_static_content_unchanged`, `run_exclusive_worker`, and `run_worker` exclusive-group guard with 0 new boot-path modules per ADR-097)
 - Create: `Tests/UI/test_pit_of_success_primitives.py`
 - Modify: `Tests/Architecture/test_worker_exclusive_group_inventory.py`
 - Modify: `Tests/Architecture/test_timer_path_static_update_inventory.py`
@@ -81,8 +80,7 @@ Reason: Establishes the cross-module run_test eager-factory contract, pit-of-suc
    - `BaseAppScreen.run_exclusive_worker` requires `group=` keyword-only, rejects empty/whitespace/`"default"` with `ValueError`, and forwards `exclusive=True, group=...`.
    - `BaseAppScreen.run_worker(..., exclusive=True)` without an explicit non-`"default"` `group` raises `ValueError`; non-exclusive `run_worker(...)` and grouped `run_worker(..., exclusive=True, group="load")` succeed.
 2. **Implement primitives:**
-   - Create `tldw_chatbook/UI/Navigation/static_repaint.py` with `repaint_static(...)` and style-preserving `_static_content_unchanged(...)`.
-   - Add `run_exclusive_worker`, `run_worker` exclusive-group guard, and `repaint_static = staticmethod(repaint_static)` on `BaseAppScreen`.
+   - Add `repaint_static(...)`, style-preserving `_static_content_unchanged(...)`, `run_exclusive_worker`, `run_worker` exclusive-group guard, and `repaint_static = staticmethod(repaint_static)` to `tldw_chatbook/UI/Navigation/base_app_screen.py`.
 3. **Update AST guards:**
    - Update `Tests/Architecture/test_worker_exclusive_group_inventory.py` to also scan `run_exclusive_worker` calls (must pass explicit non-empty non-`"default"` `group=`) and add a unit test confirming `run_exclusive_worker(..., group="default")` is flagged.
    - Update `Tests/Architecture/test_timer_path_static_update_inventory.py` to flag clock-reachable `repaint_static(..., layout=True, skip_unchanged=False)` calls while allowing safe `repaint_static(...)` calls without manual `CLASSIFIED_SITES` rows; remove the drained rows (`BackupRestoreScreen._refresh_status`, `SchedulesWorkbench._update_static_content`) and add a unit test proving un-gated `repaint_static(..., layout=True, skip_unchanged=False)` is flagged.

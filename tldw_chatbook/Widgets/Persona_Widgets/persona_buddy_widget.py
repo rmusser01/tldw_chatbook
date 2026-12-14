@@ -25,6 +25,7 @@ from tldw_chatbook.Persona_Buddy.preferences import (
     PersonaBuddyGeometry,
     PersonaBuddyPreferences,
 )
+from tldw_chatbook.UI.Navigation.base_app_screen import repaint_static
 
 _DEFAULT_WIDTH = 28
 _DEFAULT_HEIGHT = 12
@@ -763,21 +764,21 @@ class PersonaBuddyWidget(Widget, can_focus=True):
         target = self.query_one("#persona-buddy-frame", Static)
         if self.has_class("persona-buddy-compact"):
             target.set_class(False, "persona-buddy-alert")
-            target.update("", layout=False)
+            repaint_static(target, "")
             return
         alert = _ACTIONABLE_ALERTS.get(getattr(self._snapshot, "state", None))
         target.set_class(alert is not None, "persona-buddy-alert")
         if alert is not None:
-            target.update(alert, layout=False)
+            repaint_static(target, alert)
             return
         accepted = self._accepted_render_for_paint()
         visual = accepted.visual if accepted is not None else None
         frames = getattr(visual, "frames", ()) if visual is not None else ()
         if frames:
             self.frame_index = min(self.frame_index, len(frames) - 1)
-            target.update(frames[self.frame_index].renderable, layout=False)
+            repaint_static(target, frames[self.frame_index].renderable)
             return
-        target.update("", layout=False)
+        repaint_static(target, "")
 
     def _sync_compact_state(self, collapsed: bool) -> None:
         compact = self._compact_presentation_for_geometry(

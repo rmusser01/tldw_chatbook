@@ -18,7 +18,7 @@ from textual.message import Message
 from textual.timer import Timer
 from textual.widgets import Button, DataTable, Input, Static
 
-from ...Navigation.base_app_screen import BaseAppScreen
+from ...Navigation.base_app_screen import BaseAppScreen, repaint_static
 from ...Navigation.screen_state_store import RuntimeIdentity
 from ...Workbench.workbench_state import (
     RecoveryState,
@@ -627,8 +627,7 @@ class SchedulesWorkbench(BaseAppScreen):
     @staticmethod
     def _update_static_content(target: Static, content: str) -> None:
         """Preserve layout-aware updates while skipping identical timer copy."""
-        if target.content != content:
-            target.update(content)
+        repaint_static(target, content, layout=True)
 
     def compose_content(self) -> ComposeResult:
         """Build the three-pane scheduling workbench layout."""

@@ -1364,14 +1364,13 @@ class StudyScreen(BaseAppScreen):
         )
 
     def _start_initial_load(self) -> None:
-        self.run_worker(
+        self.run_exclusive_worker(
             self._load_after_mount(),
             group="study_initial_load",
             # A load failure is a broken screen, never a dead app. Textual
             # defaults this to True, so deferring mount work into a worker would
             # otherwise turn a failed scoped read into an app exit.
             exit_on_error=False,
-            exclusive=True,
         )
 
     async def _load_after_mount(self) -> None:
@@ -1532,11 +1531,10 @@ class StudyScreen(BaseAppScreen):
             except Exception:
                 study_window = None
             if study_window is not None:
-                self.run_worker(
+                self.run_exclusive_worker(
                     self._apply_scope_context_and_refresh(
                         scope_context, study_window=study_window
                     ),
-                    exclusive=True,
                     group="study-apply-scope-context",
                 )
                 return
@@ -1568,11 +1566,10 @@ class StudyScreen(BaseAppScreen):
             except Exception:
                 study_window = None
             if study_window is not None:
-                self.run_worker(
+                self.run_exclusive_worker(
                     self._apply_scope_context_and_refresh(
                         scope_context, study_window=study_window
                     ),
-                    exclusive=True,
                     group="study-apply-scope-context",
                 )
                 return
@@ -1622,9 +1619,8 @@ class StudyScreen(BaseAppScreen):
 
     @on(Button.Pressed, "#study-generate-source-pack")
     def handle_generate_source_pack(self) -> None:
-        self.run_worker(
+        self.run_exclusive_worker(
             self._generate_source_study_pack(),
-            exclusive=True,
             group="study-generate-source-pack",
         )
 

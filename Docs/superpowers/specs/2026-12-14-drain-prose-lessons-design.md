@@ -77,12 +77,12 @@ ADR: [ADR-386](../../../backlog/decisions/386-harness-defaults-pit-of-success-an
      - `backup_restore_screen.py` (4), `plugins_screen.py` (3), `evals_screen.py` (5), `study_screen.py` (4), `llm_screen.py` (8).
 
 2. **Timer-Path Static Repaint (`repaint_static`):**
-   - `tldw_chatbook/UI/Navigation/static_repaint.py`:
+   - `tldw_chatbook/UI/Navigation/base_app_screen.py` (already on the boot path, adding 0 boot-path modules per ADR-097):
      - `repaint_static(widget: Static, content: Any, *, layout: bool = False, skip_unchanged: bool = True) -> bool`:
        - Style-preserving equality helper `_static_content_unchanged(current: Any, new: Any) -> bool`:
          - `type(current) is str and type(new) is str`: `current == new`.
-         - `isinstance(current, Content) and isinstance(new, Content)`: `current.plain == new.plain and current.spans == new.spans`.
-         - `isinstance(current, Text) and isinstance(new, Text)`: `current.plain == new.plain and current.spans == new.spans and current.style == new.style`.
+         - `type(current) is Content and type(new) is Content`: `current.plain == new.plain and current.spans == new.spans`.
+         - `type(current) is Text and type(new) is Text`: `current.plain == new.plain and current.spans == new.spans and current.style == new.style`.
          - Everything else: `False` (never skip).
        - Reads current content from `getattr(widget, "content", None)` (with safe fallback if unavailable).
        - If `skip_unchanged and _static_content_unchanged(current, content)`: returns `False` without calling `widget.update(...)`.
@@ -122,7 +122,7 @@ ADR: [ADR-386](../../../backlog/decisions/386-harness-defaults-pit-of-success-an
 - `Tests/Backup_Recovery/test_config_test_support.py`
 - `Tests/UI/test_console_hook_review_send_freeze.py`
 - `Tests/UI/test_timer_path_layout_cost.py`
-- `Tests/UI/test_static_repaint.py` (new unit tests for `repaint_static` + `BaseAppScreen.run_exclusive_worker`)
+- `Tests/UI/test_pit_of_success_primitives.py` (new unit tests for `repaint_static` + `BaseAppScreen.run_exclusive_worker`)
 - `Tests/Architecture/test_worker_exclusive_group_inventory.py`
 - `Tests/Architecture/test_timer_path_static_update_inventory.py`
 - `Tests/Architecture/test_lessons_docs_hygiene.py`
