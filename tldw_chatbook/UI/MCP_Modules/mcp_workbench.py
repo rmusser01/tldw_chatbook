@@ -1373,7 +1373,7 @@ class MCPWorkbench(Container):
         else:
             identity = None
         key = (id(service) if service is not None else None, self._source, identity)
-        if key == self._advanced_rebind_key:
+        if key == self._advanced_rebind_key or self._pruning or self._closing:
             return
         self._advanced_rebind_key = key
         self.query_one(MCPInspector).set_service_context(
@@ -1668,8 +1668,7 @@ class MCPWorkbench(Container):
 
         # A recovery receipt owns only its original view; ordinary sync callers
         # retain their existing behavior. Recheck after each rendering suspension.
-        # Every caller stops once a removal (a Settings category switch) began:
-        # it drops the canvases before Unmount cancels the callers (TASK-47106).
+        # It also stops once the hub's removal began (TASK-47106).
         def stale() -> bool:
             if self._pruning or self._closing:
                 return True
@@ -1766,9 +1765,10 @@ class MCPWorkbench(Container):
         service = self._service()
         findings = await self._server_findings(service)
         self._last_audit_findings = findings or []
-        await self.query_one(MCPAuditMode).update_findings(
-            findings, source=self._source
-        )
+        if not (self._pruning or self._closing):  # The fetch can outlive the hub.
+            await self.query_one(MCPAuditMode).update_findings(
+                findings, source=self._source
+            )
 
     async def _sync_audit_log_entries(self) -> None:
         """Push the current execution-log window into `MCPAuditMode`.
@@ -2959,9 +2959,12 @@ class MCPWorkbench(Container):
         canvas.set_profile_hint(
             _PROFILE_HINT_TEXT if self._tool_policy_profile_id != "default" else None
         )
-        await self.query_one(MCPPermissionsMode).update_server_profiles(
-            await self._server_governance_profiles(service, refresh=refresh_governance)
+        profiles = await self._server_governance_profiles(
+            service, refresh=refresh_governance
         )
+        if self._pruning or self._closing:  # TASK-47106: the fetch outlived the hub.
+            return
+        await self.query_one(MCPPermissionsMode).update_server_profiles(profiles)
         # TASK-18928: keep the suggestion-review section coherent with the
         # same pass (one bounded execution-log read; the report's own
         # effective-state resolution is the engine's, not this pass's
@@ -4806,8 +4809,7 @@ class MCPWorkbench(Container):
         except Exception:  # noqa: BLE001 - presentation cannot reverse an admitted save
             owner = getattr(self.app_instance, "_mcp_local_config_saves", None)
             if (
-                self.is_attached
-                and not (self._pruning or self._closing)  # TASK-47106
+                not (self._pruning or self._closing or not self.is_attached)
                 and owner is not None
                 and owner.state_for("workspace_root") == outcome
                 and outcome.request.config_path == get_cli_config_path()
@@ -5440,10 +5442,8 @@ class MCPWorkbench(Container):
         # Catalog identities are published before their destination rows.
         # Wait for the complete publication before deciding a row is missing.
         async with self._sync_children_lock:
-            if self._pruning or self._closing:  # TASK-47106: see _sync_children.
-                return
             context = self._validate_profile_context(context)
-            if context is None:
+            if context is None or self._pruning or self._closing:  # TASK-47106
                 return
             # Clearing and lock acquisition may outlive the captured definition.
             current = self._tool_for(tool.server_key, tool.name)
