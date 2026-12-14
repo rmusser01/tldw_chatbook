@@ -1519,20 +1519,26 @@ async def test_a_failed_capped_build_leaves_the_next_resume_its_cap_notice(
 # --- TASK-34000.36 Task 4: L-34 AC#7, one store end to end -------------------
 
 
-async def test_home_count_and_the_read_later_set_agree_when_a_saved_item_is_trashed(tmp_path):
+@pytest.mark.parametrize("delivery", ["before-mount", "reused"])
+async def test_home_count_and_the_read_later_set_agree_when_a_saved_item_is_trashed(
+    tmp_path, delivery
+):
     """AC#7: Home's "Read-it-later: N items", the set its link opens, and the
     Sets entry count one store and show the same items -- with a saved item
     trashed after it was saved.
 
-    The context reaches Library before it mounts, as on its first visit.
-    P6 presses Sets only after the first Media page applies, and only that
-    delivery loads it: a Library already mounted (current or suspended) that
-    receives a Media context, even a plain ``{"mode": "media"}``, does not
-    request the page until Back to list (pre-existing, on 5f89b829c1 too).
+    Two deliveries of Home's context:
+    - before-mount: Library's first visit;
+    - reused: Library was visited (its hub, so Media never loaded a page),
+      then left, and the context reaches it while suspended
+      (``app_navigation.py:1048``, then the switch at ``:1088``). The Media
+      list beside the opened set must load its page too, with rows, not
+      read "No page loaded" (AC#7, controller ruling 2026-12-14).
 
-    RED on 5f89b829c1: the link opens no set (TASK-32910). After Task 3 it
-    passes; counting the trashed item in the Sets entry
-    (``_library_read_later_count`` with ``include_trash=True``) fails it.
+    RED on 5f89b829c1: the link opens no set (TASK-32910). RED on
+    6a85637281 (reused): the Media page is never requested. Counting the
+    trashed item in the Sets entry (``_library_read_later_count`` with
+    ``include_trash=True``) fails both.
     """
     from tldw_chatbook.Constants import TAB_MEDIA
     from tldw_chatbook.Home.dashboard_state import HomeDashboardInput, choose_next_best_action
@@ -1559,9 +1565,13 @@ async def test_home_count_and_the_read_later_set_agree_when_a_saved_item_is_tras
             **LEGACY_ROUTE_NAV_CONTEXTS[action.target_route],
             **_home_primary_action_context(action),
         }
-        screen.apply_navigation_context(context)  # before Library mounts
+        if delivery == "before-mount":
+            screen.apply_navigation_context(context)
         async with host.run_test(size=SIZE) as pilot:
             await _wait_for_library_shell(screen, pilot)
+            if delivery == "reused":
+                assert screen._library_media_browse_controller.freshness == "uninitialized"
+                await _apply_while_suspended(host, screen, pilot, context)
             await _wait_for_condition(
                 pilot, lambda: _active_set(screen) is not None,
                 message="Home's link opened no set",
@@ -1570,10 +1580,25 @@ async def test_home_count_and_the_read_later_set_agree_when_a_saved_item_is_tras
             assert len(live) == home_count
             assert live == db.list_read_it_later_media_ids()
             assert ids[1] not in live
+            browse = screen._library_media_browse_controller
             await _wait_for_condition(  # P6: Sets only after the Media page applied
                 pilot,
-                lambda: screen._library_media_browse_controller.applied_result is not None,
-                message="the Media page never applied",
+                lambda: browse.applied_result is not None,
+                message=lambda: (
+                    f"the Media page never applied: freshness={browse.freshness!r} "
+                    f"loading={browse.loading}"
+                ),
+            )
+            # The list beside the Reader shows the page's rows: the live items,
+            # trashed one excluded.
+            assert browse.freshness == "fresh"
+            assert len(browse.retained_items) == len(ids) - 1
+            await _wait_for_condition(
+                pilot,
+                lambda: len(screen.query(".library-media-row")) == len(ids) - 1,
+                message=lambda: (
+                    f"the list painted {len(screen.query('.library-media-row'))} rows"
+                ),
             )
             # The link lands focus on the Reader's Find once its item loads;
             # let that settle first, or it can take focus back from Sets.
@@ -1597,5 +1622,242 @@ async def test_home_count_and_the_read_later_set_agree_when_a_saved_item_is_tras
             )
             label = str(picker.query_one(selector, Button).label)
             assert label == f"Review read-later ({home_count})"
+    finally:
+        db.close_connection()
+
+
+# --- TASK-34000.36 Task 4 fix round 1: a Media context loads Media's page once -
+
+
+def _record_page_fetches(monkeypatch, app, gate=None) -> list:
+    """Record each Media list page fetch (the browse page alone passes
+    ``match_reasons=True``); with ``gate``, a fetch waits until it is set."""
+    fetches: list = []
+    scope = app.media_reading_scope_service
+    search = scope.search_media
+
+    def recording(*args, **kwargs):
+        if kwargs.get("match_reasons"):
+            fetches.append(kwargs.get("offset"))
+            if gate is not None:
+                gate.wait(10)
+        return search(*args, **kwargs)
+
+    monkeypatch.setattr(scope, "search_media", recording)
+    return fetches
+
+
+def _media_page_idle(screen) -> bool:
+    """No navigation-context worker or Media page load is still running."""
+    return not screen._library_media_browse_controller.loading and not any(
+        worker.group in {"library_nav_context", "library-media-browse"}
+        and not worker.is_finished
+        for worker in screen.workers
+    )
+
+
+@pytest.mark.parametrize(
+    "route", ["current", "suspended", "worker-first", "current-after-notes"]
+)
+async def test_a_media_context_loads_a_never_requested_media_page_once(
+    tmp_path, monkeypatch, route
+):
+    """AC#7 (controller ruling 2026-12-14): a plain ``{"mode": "media"}``
+    context reaching a Library that never loaded Media requests the first
+    page once, as Library's first visit does:
+    - current: Library is on screen (no resume follows);
+    - suspended: applied while suspended, then switched back at once (the
+      resume runs before the context lands);
+    - worker-first: the context lands while still suspended, then the switch
+      (the resume's own kick reads Media and owns the request);
+    - current-after-notes: a Notes context lands first and must request no
+      Media page (Media is not the list on screen), so none is left pending.
+
+    RED on 6a85637281 (current, suspended, current-after-notes): no page is ever requested ("No
+    page loaded"). worker-first is a guard there (the resume's kick already
+    loads it); it pins that the context adds no second fetch.
+    """
+    host, app, screen, db, ids, _notices = _real_library(tmp_path, trashed=(1,))
+    fetches = _record_page_fetches(monkeypatch, app)
+    try:
+        async with host.run_test(size=SIZE) as pilot:
+            await _wait_for_library_shell(screen, pilot)
+            browse = screen._library_media_browse_controller
+            assert browse.freshness == "uninitialized" and fetches == []
+            context = {"mode": "media"}
+            if route == "current-after-notes":
+                screen.apply_navigation_context({"mode": "notes"})
+                await _wait_for_condition(
+                    pilot,
+                    lambda: _media_page_idle(screen)
+                    and screen._library_selected_row_id == "browse-notes",
+                    message=lambda: (
+                        f"the Notes context never settled: row={screen._library_selected_row_id!r} "
+                        f"media loading={browse.loading} fetches={fetches}"
+                    ),
+                )
+                assert fetches == [] and not browse.loading
+            if route.startswith("current"):
+                screen.apply_navigation_context(context)
+            elif route == "suspended":
+                await _apply_while_suspended(host, screen, pilot, context)
+            else:
+                from textual.screen import Screen
+
+                await host.push_screen(Screen())
+                await _wait_for_condition(
+                    pilot,
+                    lambda: host.screen is not screen and screen._library_screen_suspended,
+                    message="Library never suspended",
+                )
+                screen.apply_navigation_context(context)
+                await _wait_for_condition(
+                    pilot,
+                    lambda: _media_page_idle(screen)
+                    and screen._library_selected_row_id == "browse-media",
+                    message="the context never landed while suspended",
+                )
+                await host.pop_screen()
+            await _wait_for_condition(
+                pilot,
+                lambda: browse.applied_result is not None and _media_page_idle(screen),
+                message=lambda: (
+                    f"the Media page never applied: freshness={browse.freshness!r} "
+                    f"fetches={fetches}"
+                ),
+            )
+            assert screen._library_selected_row_id == "browse-media"
+            assert len(browse.retained_items) == len(ids) - 1
+            await _wait_for_condition(
+                pilot,
+                lambda: len(screen.query(".library-media-row")) == len(ids) - 1,
+                message=lambda: f"the list painted {len(screen.query('.library-media-row'))} rows",
+            )
+            assert len(fetches) == 1, fetches  # one request: no second fetch
+    finally:
+        db.close_connection()
+
+
+@pytest.mark.parametrize("page", ["loaded", "loading"])
+async def test_a_media_context_leaves_a_loaded_or_loading_media_page_alone(
+    tmp_path, monkeypatch, page
+):
+    """The fix's two guards (guards: both pass on 6a85637281):
+    - loaded: a Media page already applied is not fetched again when a Media
+      context arrives (the screen's cached page is reused);
+    - loading: a context arriving while the rail's first fetch is still in
+      flight does not start a second one.
+    """
+    import threading
+
+    host, app, screen, db, ids, _notices = _real_library(tmp_path, trashed=(1,))
+    gate = threading.Event()
+    if page == "loaded":
+        gate.set()
+    fetches = _record_page_fetches(monkeypatch, app, gate)
+    try:
+        async with host.run_test(size=SIZE) as pilot:
+            await _wait_for_library_shell(screen, pilot)
+            browse = screen._library_media_browse_controller
+            if page == "loaded":
+                await _open_media_list(screen, pilot)  # setup: the page applied
+                await _wait_for_condition(
+                    pilot, lambda: _media_page_idle(screen), message="never idle"
+                )
+                assert fetches == [0]
+            else:
+                screen.query_one("#library-row-browse-media", Button).press()  # setup
+                await _wait_for_condition(
+                    pilot,
+                    lambda: fetches == [0] and browse.loading,
+                    message=lambda: f"the rail's fetch never started: {fetches}",
+                )
+                assert browse.freshness == "uninitialized"
+            screen.apply_navigation_context({"mode": "media"})
+            await _wait_for_condition(
+                pilot,
+                lambda: not any(
+                    w.group == "library_nav_context" and not w.is_finished
+                    for w in screen.workers
+                ),
+                message="the context never landed",
+            )
+            gate.set()
+            await _wait_for_condition(
+                pilot,
+                lambda: browse.applied_result is not None and _media_page_idle(screen),
+                message=lambda: f"the page never settled: fetches={fetches}",
+            )
+            assert fetches == [0]
+    finally:
+        gate.set()
+        db.close_connection()
+
+
+@pytest.mark.parametrize("first_build", ["browse-capped", "read-later-uncapped"])
+async def test_only_a_capped_read_later_build_latches_the_cap_notice(
+    tmp_path, monkeypatch, first_build
+):
+    """Re-review minor 3: the session's Read later cap notice is latched only
+    by a capped build OF Read later (cap 2). Guards: both pass on
+    6a85637281, and each bites a plausible mutation of the latch.
+
+    - browse-capped: a capped "Review these" build says its own cap notice;
+      the next Read later resume past the cap must still say "Showing N of
+      M" (bites: the latch set for any origin).
+    - read-later-uncapped: an uncapped Read later build says no cap notice;
+      when later saves push its resume past the cap, that resume must say it
+      (bites: the latch set outside ``if truncated``).
+    """
+    from tldw_chatbook.Library import review_set_state
+
+    host, app, screen, db, ids, notices = _real_library(tmp_path, saved=(0, 1))
+    titles = dict(zip(ids, TITLES, strict=True))
+    try:
+        async with host.run_test(size=SIZE) as pilot:
+            await _wait_for_library_shell(screen, pilot)
+            monkeypatch.setattr(review_set_state, "REVIEW_SET_CAP", 2)
+            if first_build == "browse-capped":
+                service = screen._review_set_service()  # setup: Read later waits
+                waiting = service.create_review_set(
+                    "Read later", "read_later",
+                    [(bid, titles[bid]) for bid in db.list_read_it_later_media_ids()],
+                )
+                db.save_media_to_read_it_later(ids[2])
+                screen._create_and_open_review_set(  # a capped Review these build
+                    "All media", "browse", [(bid, titles[bid]) for bid in ids[:3]]
+                )
+                assert [t for t, _ in notices if t.startswith("Review set capped")] == [
+                    "Review set capped at the first 2 items."
+                ]
+                await _wait_for_condition(
+                    pilot,
+                    lambda: _active_set(screen).origin == "browse",
+                    message="the browse set never became active",
+                )
+            else:
+                screen.apply_navigation_context(_home_read_later_context())  # builds
+                await _wait_for_condition(
+                    pilot,
+                    lambda: _review_work_settled(screen) and _active_set(screen) is not None,
+                    message="never built",
+                )
+                waiting = _active_set(screen).set_id
+                assert len(_active_set(screen).items) == 2
+                assert not [t for t, _ in notices if t.startswith(("Review set capped", "Showing"))]
+                for index in (2, 3):
+                    db.save_media_to_read_it_later(ids[index])
+
+            await _apply_while_suspended(host, screen, pilot, _home_read_later_context())
+            await _wait_for_condition(
+                pilot, lambda: _review_work_settled(screen), message="never resumed"
+            )
+            assert _active_set(screen).set_id == waiting
+            assert [(t, k) for t, k in notices if t.startswith("Showing")] == [
+                (
+                    f"Showing 2 of {db.count_read_it_later_media()} saved items.",
+                    {"severity": "information"},
+                )
+            ]
     finally:
         db.close_connection()

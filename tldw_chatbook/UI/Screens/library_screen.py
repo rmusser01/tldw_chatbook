@@ -11715,6 +11715,24 @@ class LibraryScreen(BaseAppScreen):
                     self, character_admission
                 )
                 return
+        # TASK-34000.36 AC#7: a first visit's Media page is requested by the
+        # resume kick (``_refresh_library_visit_surfaces``), which may have
+        # read the row before this worker switched it, or never runs (Library
+        # was current). Request a page never requested, once, as that kick
+        # would. While suspended the coming resume kick reads Media itself,
+        # and a loaded or loading page is left alone.
+        browse = self._library_media_browse_controller
+        if (
+            not self._library_screen_suspended
+            and self._pending_library_source_open is None
+            and browse.freshness == "uninitialized"
+            and not browse.loading
+            and self._library_media_list_surface_active(require_focus=False)
+        ):
+            self._request_library_media_browse(
+                browse.mutation_refresh_scope, focus_identity=None
+            )
+            self._request_library_media_facets()
         # task-32245: a deep link owes its destination the same entry focus a
         # rail-row press does.
         self._arm_library_row_entry_focus(target_row_id)
