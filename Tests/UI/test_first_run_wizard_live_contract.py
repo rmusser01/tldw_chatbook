@@ -195,6 +195,65 @@ def _on_step(container, step_id: str) -> bool:
     return step.config is not None and step.config.id == step_id
 
 
+# The worker groups the Console starts when it arrives (ChatScreen's mount and
+# first sync; the skill-trust setup in app_skill_wiring.py runs on the app).
+# Recorded from a full-track walk on 2026-12-14; which ones run varies by state.
+_CONSOLE_ARRIVAL_WORKER_GROUPS = frozenset(
+    {
+        "console-attach-reconciliation",
+        "console-context-presentation",
+        "console-hook-refresh",
+        "console-local-server-discovery",
+        "console-prompt-history",
+        "console-readiness-config",
+        "console-skill-discovery",
+        "console-skill-trust-setup",
+        "console-sync",
+        "sidebar-state-persist",
+    }
+)
+
+
+async def _wait_for_console_arrival_workers(
+    pilot, app, *, quiet_seconds: float = 0.3
+) -> None:
+    """Wait until the Console's arrival workers have ended.
+
+    Some start when another ends (attach reconciliation, then skill
+    discovery), so one idle poll is not enough. The wait keeps every arrival
+    worker it has seen and returns after ``quiet_seconds`` with none running
+    and none new. It names the arrival groups rather than every non-app
+    worker, so unrelated long-lived work cannot hold a test open
+    (TASK-34100.71 r2).
+    """
+    seen: dict[int, object] = {}
+    quiet_since: float | None = None
+    deadline = time.monotonic() + _SETTLE_TIMEOUT_SECONDS
+    while time.monotonic() < deadline:
+        new = False
+        for worker in list(app.workers):
+            if worker.group in _CONSOLE_ARRIVAL_WORKER_GROUPS and id(worker) not in seen:
+                seen[id(worker)] = worker
+                new = True
+        now = time.monotonic()
+        if new or any(not worker.is_finished for worker in seen.values()):
+            quiet_since = None
+        elif quiet_since is None:
+            quiet_since = now
+        elif now - quiet_since >= quiet_seconds:
+            return
+        await pilot.pause(0.05)
+    running = sorted(
+        f"{worker.group}:{worker.name}"
+        for worker in seen.values()
+        if not worker.is_finished
+    )
+    raise AssertionError(
+        f"Console arrival workers still running after "
+        f"{_SETTLE_TIMEOUT_SECONDS:.0f}s: {running}"
+    )
+
+
 def _press(screen, selector: str) -> None:
     """Press a Button by selector -- posts Button.Pressed exactly like a
     real click, without depending on the widget's cached screen region.
@@ -1905,14 +1964,13 @@ async def test_full_track_skip_everything_leaves_app_usable(
             _press(refreshed_home, "#nav-console")
             await _wait_until(pilot, lambda: app.current_tab == TAB_CHAT)
             assert app.current_tab == TAB_CHAT
-            # Leave once the Console's arrival work has ended: under load its
-            # executor jobs outlived teardown's 3 s join, and the run errored
-            # with "Native app workers remain uncertain" (TASK-34100.71 r1).
-            await _wait_until(
-                pilot,
-                lambda: isinstance(app.screen, ChatScreen)
-                and not any(w.is_running and w.node is not app for w in app.workers),
-            )
+            # Leave once the Console's arrival work has ended, so teardown
+            # never cancels it mid-job (TASK-34100.71 r1). A precaution: the
+            # reproduced "Native app workers remain uncertain" came from the
+            # Summary's model resolve (waited for above); a 15 s local-server
+            # discovery left running did not trip teardown's join (r2).
+            await _wait_until(pilot, lambda: isinstance(app.screen, ChatScreen))
+            await _wait_for_console_arrival_workers(pilot, app)
 
 
 # ---------------------------------------------------------------------------
@@ -3037,11 +3095,12 @@ async def test_focus_scrolls_offscreen_widget_into_view_when_step_overflows(
     app = _build_fresh_wizard_app(monkeypatch, tmp_path)
 
     with patch_app_global("get_cli_setting", side_effect=_test_cli_setting):
-        # TASK-21148 (7209a6e6c9) moved this to 100x18 to keep the overflow.
-        # Dev's frame now gives the step 2 rows at 18, too few to hold the
-        # 3-row Input at all (the short-height frame is TASK-34100.12's), so
-        # this runs at 100x24, where Provider still overflows (TASK-34100.71).
-        # When TASK-34100.12's short tier lands, restore 100x18 and the bounds.
+        # Moved from 100x18 to 100x24 (TASK-34100.71): dev's frame gives the
+        # step only 2 rows at 100x18, too few for the 3-row key Input, so the
+        # focus-scroll check cannot run there. Provider still overflows at 24.
+        # TASK-34100.12 (PR #4105) fixes that short-height tier and restores
+        # 100x18 here, with the 24-row bounds below, when it rebases over this.
+        # TASK-21148 (7209a6e6c9) had moved this test to 18 rows.
         async with app.run_test(size=(100, 24)) as pilot:
             await _wait_until(pilot, lambda: _wizard_settled(app))
 
@@ -3077,8 +3136,8 @@ async def test_focus_scrolls_offscreen_widget_into_view_when_step_overflows(
             # Textual's Collapsible scrolls itself into view once expanded,
             # which at 100x24 already shows the key Input. Start from the
             # top, as a user arriving on the step does (TASK-34100.71).
-            # TASK-34100.12's short tier also adds a scroll_home here: keep one,
-            # and put this test back at 100x18 when that tier lands.
+            # TASK-34100.12 (PR #4105) adds its own scroll_home here: on its
+            # rebase keep one, and put this test back at 100x18.
             await pilot.pause()
             provider_step.scroll_home(animate=False, immediate=True)
             await pilot.pause()
