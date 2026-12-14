@@ -47,7 +47,7 @@ This may account for some of TASK-45972's intermittent failures in this file; th
 
 ## Review round 1 (2026-12-14)
 
-On arch/bl-snapshot-paint-2 at 719b02dd3c (dev b11544bd2a). Controls are temporary source edits, restored and `cmp`-checked after each run.
+Round 1 reviewed def204a2d7 (the fix rebuilt on dev b11544bd2a); the fixes below landed on arch/bl-snapshot-paint-2 after 719b02dd3c. Controls are temporary source edits, restored and `cmp`-checked after each run.
 
 **Minor 1, `_save_preferences` still raised during removal.** Its three guards used `is_mounted`. Apply or Reload, followed by leaving Models while the preferences thread ran, resumed the worker into the window and raised `NoMatches`; `exit_on_error=False` only logged it. Fix: the three guards use `_paintable()`. Control: with all three reverted, the three apply nodes fail. `saved` reports `NoMatches('#snapshot-enabled')`; `conflict` and `failed` report `NoMatches('#snapshot-preferences-result')`. With each guard reverted alone, only its own node fails (1 failed, 2 passed, three times).
 
@@ -85,4 +85,14 @@ Out of scope, already filed:
 - TASK-47106: four sibling widgets have the same removal-window bug.
 - TASK-47107: the service's `_notify` does not isolate a raising listener.
 - TASK-47108: the mount-time `request_refresh()` never runs, because `is_mounted` is False inside `on_mount`.
+
+## Review round 2 (2026-12-14)
+
+Clean: no Important or Minor findings. The reviewer reproduced every control in the table above, and confirmed that dropping `is_mounted` is safe (nothing suspends between `on_mount` and `_is_mounted=True`) and that `_closing` is set only on a closing pump. Four nits, all fixed:
+- The preferences test's `try` now starts right after Apply is pressed, so a failure before the removal releases the parked save thread at once instead of after its 10 s bound.
+- The `_paintable()` comment states that `_closing` covers `App._close_all`'s no-prune loop only when the manager closes before its children.
+- TASK-47108's text names the two other refresh paths.
+- This section's round-1 heading names the commit that round reviewed.
+
+Runs: full file serially 3 of 3 (25 passed each, load 7 to 50). At -n 4, one run at load 52 had 8 pre-existing reds and none in the six new nodes. An alternating A/B on the 19 pre-existing nodes at load 44-58 failed 2 then 0 with this widget and 6 then 8 with dev's, all of kinds TASK-45972 already lists.
 <!-- SECTION:NOTES:END -->

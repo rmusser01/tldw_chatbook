@@ -356,22 +356,24 @@ async def test_preferences_apply_resuming_during_removal_does_nothing(
         await settle_ui(pilot, h.service)
         manager.query_one(Collapsible).collapsed = False
         await pilot.pause()
+        hold = asyncio.Event()
         manager.query_one("#snapshot-apply", Button).press()
-        async with asyncio.timeout(5):
-            while not entered.is_set():
-                await pilot.pause(0.01)
-        (worker,) = [w for w in h.app.workers if w.group == "snapshot-preferences"]
-        # Hold one sibling's exit so the window (inputs dropped, manager not
-        # yet unmounted) stays open until the worker has resumed in it.
-        sibling, hold = manager.children[0], asyncio.Event()
-        sibling_exit = sibling._message_loop_exit
-
-        async def held_exit():
-            await hold.wait()
-            await sibling_exit()
-
-        sibling._message_loop_exit = held_exit
+        # From here the save thread may be parked: every exit releases it.
         try:
+            async with asyncio.timeout(5):
+                while not entered.is_set():
+                    await pilot.pause(0.01)
+            (worker,) = [w for w in h.app.workers if w.group == "snapshot-preferences"]
+            # Hold one sibling's exit so the window (inputs dropped, manager
+            # not yet unmounted) stays open until the worker has resumed in it.
+            sibling = manager.children[0]
+            sibling_exit = sibling._message_loop_exit
+
+            async def held_exit():
+                await hold.wait()
+                await sibling_exit()
+
+            sibling._message_loop_exit = held_exit
             removal = manager.remove()
             async with asyncio.timeout(5):
                 while list(manager.children) != [sibling]:

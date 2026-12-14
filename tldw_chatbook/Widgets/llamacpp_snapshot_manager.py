@@ -201,13 +201,15 @@ class LlamaCppSnapshotManager(Vertical):
 
     def _paintable(self) -> bool:
         # TASK-45983: Textual drops this widget's tables only after it closes
-        # its message queue (`_closing`, also App._close_all's no-prune path),
-        # and removal marks it `_pruning` even earlier; `_attachment` clears
-        # only at unmount. Its own timers and handlers stop with the queue, so
-        # only outside callers reach that window: the service listener and the
-        # app-owned `_refresh` / `_save_preferences` workers. `is_mounted` is
-        # not checked: it never resets, and it is False with `_attachment` set
-        # only inside `on_mount`, where no outside caller can run.
+        # its message queue (`_closing`), and a removal marks it `_pruning`
+        # even earlier; `_attachment` clears only at unmount. Its own timers
+        # and handlers stop with the queue, so only outside callers reach that
+        # window: the service listener and the app-owned `_refresh` /
+        # `_save_preferences` workers. `_closing` also covers App._close_all's
+        # no-prune loop when it closes the manager before its children; that
+        # loop's order is arbitrary, and the other order is unreachable today.
+        # `is_mounted` is not checked: it never resets, and it is False with
+        # `_attachment` set only inside `on_mount`, where no outside caller runs.
         return self._attachment is not None and not (self._pruning or self._closing)
 
     def _paint_elapsed(self) -> None:
