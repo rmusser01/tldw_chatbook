@@ -77,7 +77,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from types import FunctionType, MappingProxyType
-from typing import Any, Callable, Iterator, Literal, Mapping
+from typing import Any, Callable, Iterator, Literal, Mapping, Sequence
 
 from loguru import logger
 
@@ -121,6 +121,77 @@ BUILTIN_HIGH_RISK_TAGS = HIGH_RISK_TAGS | frozenset({"reads", "network"})
 #: spec). Its Hub row exists so the two reads can be set to Allow; an Allow
 #: on the save shows as floored Ask instead of silently skipping the card.
 ALWAYS_ASK_TOOLS = frozenset({("local:__local__", "character_save")})
+#: Tags marking a tool as an irreversible "one-way door" (ADR-387). Any
+#: standing ``allow`` (explicit override, server/global/builtin default,
+#: named workspace profile, session grant, or arg rule) is floored to
+#: per-call ``ask``. Owned here so boot-path modules add zero imports.
+ONE_WAY_DOOR_TAGS = frozenset({"destructive", "irreversible"})
+#: Extensible explicit registry of ``(server_key, tool_name)`` pairs always
+#: treated as tool-level one-way doors (ADR-387).
+ONE_WAY_DOOR_TOOLS: frozenset[tuple[str, str]] = frozenset()
+_READ_ONLY_TAGS = frozenset({"read_only", "readonly"})
+_EXTERNAL_ONE_WAY_DOOR_NAME_RE = re.compile(
+    r"^(?:"
+    r"delete(?:[-_]|$)|"
+    r"remove(?:[-_]|$)|"
+    r"purge(?:[-_]|$)|"
+    r"drop(?:[-_]|$)|"
+    r"destroy(?:[-_]|$)|"
+    r"truncate(?:[-_]|$)|"
+    r"force[-_]push(?:[-_]|$)|"
+    r"publish(?:[-_]|$)|"
+    r"send[-_]email(?:s|[-_]|$)|"
+    r"send[-_]message(?:s|[-_]|$)|"
+    r"post[-_]tweet(?:s|[-_]|$)|"
+    r"create[-_]release(?:s|[-_]|$)"
+    r")",
+    re.IGNORECASE,
+)
+
+
+def _is_external_mcp_server(server_key: str, source: str = "") -> bool:
+    """Return whether ``(server_key, source)`` identifies an external MCP server."""
+    if not server_key or server_key == "local:__local__":
+        return False
+    if source:
+        return source in {"local", "server"}
+    return server_key.startswith(("local:", "server:"))
+
+
+def is_tool_one_way_door(
+    tool_or_server_key: HubTool | GatedToolRef | str,
+    tool_name: str = "",
+    tags: Sequence[str] = (),
+    *,
+    source: str = "",
+) -> bool:
+    """Return whether a tool matches Layer-A one-way-door classification (ADR-387).
+
+    Evaluates without importing ``one_way_door.py`` so boot-path permission
+    resolution stays zero-overhead.
+    """
+    if isinstance(tool_or_server_key, str):
+        server_key = tool_or_server_key
+        name = tool_name
+        tag_seq = tags
+        effective_source = source
+    else:
+        server_key = tool_or_server_key.server_key
+        name = tool_or_server_key.name
+        tag_seq = tool_or_server_key.tags
+        effective_source = source or getattr(tool_or_server_key, "source", "")
+    normalized_tags = {str(tag).strip().lower() for tag in tag_seq if tag}
+    if normalized_tags & ONE_WAY_DOOR_TAGS:
+        return True
+    if (server_key, name) in ONE_WAY_DOOR_TOOLS:
+        return True
+    if (
+        _is_external_mcp_server(server_key, effective_source)
+        and not (normalized_tags & _READ_ONLY_TAGS)
+        and bool(_EXTERNAL_ONE_WAY_DOOR_NAME_RE.match(name.strip()))
+    ):
+        return True
+    return False
 
 _DEFAULT_PROFILE_ID = "default"
 _SHA256_RE = re.compile(r"[0-9a-f]{64}\Z")
@@ -2384,13 +2455,18 @@ class EffectiveToolState:
             downgraded to ``ask`` by the rug-pull guard (hash mismatch
             and/or a persisted ``config_changed`` marker).
         risk_floored: True when an *inherited* ``allow`` was downgraded to
-            ``ask`` by the high-risk floor.
+            ``ask`` by the high-risk floor, or when any ``allow`` on a
+            one-way-door tool was downgraded to ``ask`` (ADR-387).
+        one_way_door: True when the tool is classified as a Layer-A
+            irreversible "one-way door" (ADR-387). Preserved even when
+            ``state`` is ``deny`` so Settings UI can explain the floor.
     """
 
     state: str
     origin: str
     config_changed: bool = False
     risk_floored: bool = False
+    one_way_door: bool = False
 
     @property
     def ui_label(self) -> str:
@@ -2497,9 +2573,12 @@ def resolve_effective_state(
     Returns:
         The resolved ``EffectiveToolState``.
     """
+    one_way_door = is_tool_one_way_door(tool)
     lifecycle_block = _lifecycle_resolution_block(payload, profile_id)
     if lifecycle_block is not None:
-        return EffectiveToolState(state="deny", origin=lifecycle_block)
+        return EffectiveToolState(
+            state="deny", origin=lifecycle_block, one_way_door=one_way_door
+        )
 
     config_changed = False
     state: str | None = None
@@ -2551,7 +2630,8 @@ def resolve_effective_state(
 
     risk_floored = False
     if state == "allow" and (
-        (origin != "tool_override" and set(tool.tags) & HIGH_RISK_TAGS)
+        one_way_door
+        or (origin != "tool_override" and set(tool.tags) & HIGH_RISK_TAGS)
         or (tool.server_key, tool.name) in ALWAYS_ASK_TOOLS
     ):
         state = "ask"
@@ -2562,6 +2642,7 @@ def resolve_effective_state(
         origin=origin,
         config_changed=config_changed,
         risk_floored=risk_floored,
+        one_way_door=one_way_door,
     )
 
 
@@ -2605,6 +2686,21 @@ def arg_rule_allows(
     profile carrying rules for this tool decides.
     """
     if set(tool.tags) & HIGH_RISK_TAGS:
+        return False
+    if is_tool_one_way_door(tool):
+        return False
+    from tldw_chatbook.MCP.one_way_door import classify_invocation_one_way_door
+
+    if (
+        classify_invocation_one_way_door(
+            tool.server_key,
+            tool.name,
+            args,
+            tags=tool.tags,
+            source=getattr(tool, "source", ""),
+        )
+        is not None
+    ):
         return False
     current_hash = (
         None
@@ -2687,9 +2783,12 @@ def resolve_builtin_state(
     Returns:
         The resolved ``EffectiveToolState``.
     """
+    one_way_door = is_tool_one_way_door(tool)
     lifecycle_block = _lifecycle_resolution_block(payload, profile_id)
     if lifecycle_block is not None:
-        return EffectiveToolState(state="deny", origin=lifecycle_block)
+        return EffectiveToolState(
+            state="deny", origin=lifecycle_block, one_way_door=one_way_door
+        )
 
     state: str | None = None
     origin = ""
@@ -2721,10 +2820,9 @@ def resolve_builtin_state(
         state = BUILTIN_DEFAULT_STATE
 
     risk_floored = False
-    if (
-        origin != "tool_override"
-        and state == "allow"
-        and set(tool.tags) & BUILTIN_HIGH_RISK_TAGS
+    if state == "allow" and (
+        one_way_door
+        or (origin != "tool_override" and set(tool.tags) & BUILTIN_HIGH_RISK_TAGS)
     ):
         state = "ask"
         risk_floored = True
@@ -2734,6 +2832,7 @@ def resolve_builtin_state(
         origin=origin,
         config_changed=False,
         risk_floored=risk_floored,
+        one_way_door=one_way_door,
     )
 
 
@@ -2832,9 +2931,12 @@ def resolve_effective_state_by_key(
             GatedToolRef(server_key, tool_name, "", None, trusted_tags),
             profile_id=profile_id,
         )
+    one_way_door = is_tool_one_way_door(server_key, tool_name)
     lifecycle_block = _lifecycle_resolution_block(payload, profile_id)
     if lifecycle_block is not None:
-        return EffectiveToolState(state="deny", origin=lifecycle_block)
+        return EffectiveToolState(
+            state="deny", origin=lifecycle_block, one_way_door=one_way_door
+        )
 
     state: str | None = None
     origin = ""
@@ -2872,9 +2974,21 @@ def resolve_effective_state_by_key(
         origin = "global_default"
         state = DEFAULT_GLOBAL
 
+    if state == "allow" and one_way_door:
+        return EffectiveToolState(
+            state="ask",
+            origin=origin,
+            risk_floored=True,
+            one_way_door=True,
+        )
     if state == "allow" and server_key not in BY_KEY_HASH_FREE_SERVER_KEYS:
-        return EffectiveToolState(state="ask", origin=origin, config_changed=True)
-    return EffectiveToolState(state=state, origin=origin)
+        return EffectiveToolState(
+            state="ask",
+            origin=origin,
+            config_changed=True,
+            one_way_door=one_way_door,
+        )
+    return EffectiveToolState(state=state, origin=origin, one_way_door=one_way_door)
 
 
 #: Wave B (2026-09-11 MCP Hub UX program): the ring starts at Ask, not
