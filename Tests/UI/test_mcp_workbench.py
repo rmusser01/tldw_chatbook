@@ -12266,3 +12266,75 @@ async def test_root_save_refresh_failing_after_the_hub_left_paints_nothing(
         await done
         assert worker.state is WorkerState.SUCCESS, repr(worker.error)
         assert app.is_running
+
+
+@pytest.mark.asyncio
+async def test_recovery_review_finishing_while_the_hub_leaves_records_and_paints_nothing():
+    """TASK-47110: an accepted recovery review records the approval, then
+    reads the saved catalog before it repaints the hub. A Settings category
+    switch that removed the hub during that read left the token current
+    (``is_mounted`` stays True while the hub leaves), so the review queried
+    the dropped inspector and the worker's ``NoMatches`` was logged. The
+    approval must still be recorded; nothing may paint or toast."""
+    from textual.worker import WorkerState
+
+    from Tests.UI.removal_window import hold_exit, until
+    from tldw_chatbook.UI.MCP_Modules.mcp_recovery_review import (
+        MCPRecoveryReviewDialog,
+    )
+
+    started, release, hold = asyncio.Event(), asyncio.Event(), asyncio.Event()
+    review = SimpleNamespace(workspace="/restored", sources=())
+    approved: list[object] = []
+
+    class RecoveryService(FakeHubService):
+        held = False
+
+        def capture_recovery_review(self):
+            return review
+
+        def approve_recovery_review(self, value):
+            approved.append(value)
+
+        async def local_external_catalog(self):
+            if self.held:
+                started.set()
+                await release.wait()
+            return []
+
+    app = WorkbenchApp()
+    app.unified_mcp_service = RecoveryService()
+    async with app.run_test(size=(120, 40)) as pilot:
+        await pilot.pause()
+        await app.workers.wait_for_complete()
+        workbench = app.query_one(MCPWorkbench)
+        workbench.set_mode("permissions")
+        await app.workers.wait_for_complete()
+        await pilot.pause()
+        workbench.post_message(MCPPermissionsMode.RecoveryReviewRequested())
+        await until(
+            lambda: isinstance(app.screen, MCPRecoveryReviewDialog)
+            and app.screen.query("#confirm-button"),
+            "the review dialog never opened",
+        )
+        notices = _capture_notifications(app)
+        app.unified_mcp_service.held = True
+        app.screen.query_one("#confirm-button", Button).press()
+        try:
+            await asyncio.wait_for(started.wait(), timeout=5)
+            (worker,) = [w for w in app.workers if w.group == "mcp-recovery-confirm"]
+            hold_exit(workbench.query_one(MCPRail), hold)
+            done = workbench.remove()
+            await until(
+                lambda: not workbench.query(MCPInspector), "the inspector never left"
+            )
+            release.set()
+            await until(lambda: worker.is_finished, "the review never finished")
+        finally:
+            release.set()
+            hold.set()
+        await done
+        assert worker.state is WorkerState.SUCCESS, repr(worker.error)
+        assert approved == [review]
+        assert notices == []
+        assert app.is_running

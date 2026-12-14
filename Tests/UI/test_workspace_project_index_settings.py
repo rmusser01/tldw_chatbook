@@ -784,3 +784,75 @@ async def test_card_clear_shutdown_drains_physical_cleanup_and_outer_scope(
             except asyncio.CancelledError:
                 pass
         await rig.close()
+
+
+@private_profile_test
+async def test_action_finishing_while_the_card_leaves_paints_nothing(
+    request, monkeypatch, tmp_path
+):
+    """TASK-47110: leaving the folder's Settings detail removes the card;
+    removal drops its rows before ``on_unmount`` bumps the visit token, so an
+    action that returned in between passed the token and ``is_mounted``
+    checks, repainted the dropped choice inputs, and the worker's
+    ``NoMatches`` was logged. The action itself still lands."""
+    import asyncio
+    import threading
+
+    from textual.worker import WorkerState
+
+    from Tests.UI.removal_window import hold_exit, until
+
+    mod = card_module()
+    rig = Rig(tmp_path)
+    monkeypatch.setattr(mod, "get_project_index_service", lambda app: rig.service)
+    monkeypatch.setattr(mod, "project_index_key", lambda *args: rig.key)
+    status = rig.service.status(rig.key)
+    card = mod.ProjectIndexBindingCard(
+        rig.key.binding_id,
+        workspace_id=rig.key.workspace_id,
+        root=str(rig.root),
+        status=status,
+    )
+    monkeypatch.setattr(card, "reload_status", lambda: None)
+    entered, release = threading.Event(), threading.Event()
+    execute = card._execute
+
+    def held(*args):
+        entered.set()
+        assert release.wait(5)
+        return execute(*args)
+
+    monkeypatch.setattr(card, "_execute", held)
+    host = CardApp(card)
+    hold = asyncio.Event()
+    try:
+        async with host.run_test(size=(100, 35)) as pilot:
+            await pilot.pause()
+            card.post_message(
+                card.ActionRequested(
+                    card.binding_id, card.workspace_id, status, "enable", POLICY
+                )
+            )
+            try:
+                assert await asyncio.to_thread(entered.wait, 5)
+                (worker,) = [
+                    w for w in host.workers if w.group == "project-index-action"
+                ]
+                reload = next(b for b in card.query(Button) if b.name == "reload")
+                hold_exit(reload, hold)
+                done = card.remove()
+                await until(
+                    lambda: not card.query(".project-index-prefixes"),
+                    "the choice inputs never left",
+                )
+                release.set()
+                await until(lambda: worker.is_finished, "the action never finished")
+            finally:
+                release.set()
+                hold.set()
+            await done
+            assert worker.state is WorkerState.SUCCESS, repr(worker.error)
+            assert rig.service.status(rig.key).state != status.state
+            assert host.is_running
+    finally:
+        await rig.close()

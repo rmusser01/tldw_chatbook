@@ -1252,29 +1252,12 @@ class ProviderStep(provider_check.ProviderCheckStep):
             self.wizard._first_run_selected_provider_outcomes = dict(
                 self._selected_provider_outcomes
             )
-            discovered_server = next(
-                (
-                    item
-                    for item in provider_result
-                    if getattr(item, "provider_key", None) == provider_key
-                    and getattr(item, "base_url", None)
-                ),
-                None,
-            )
-            if discovered_server is not None:
-                self._apply_discovered_server(discovered_server)
-
             self._selected_discovery_state = "failed" if failed else "complete"
             self._listed_after_test = bool(models)
-            from tldw_chatbook.Chat.provider_catalog import provider_display_name
-
-            self._sync_check_again(failed=failed and not models)
-            self._render_discovery_outcome(
-                provider_display_name(provider_key), models, failed=failed,
+            self._paint_selected_discovery(
+                provider_key, provider_result, models, failed=failed,
                 attempted=attempted, outcome=model_outcome, draft=provider_draft,
             )
-            if callable(rebuild := getattr(self.wizard, "_rebuild_progress", None)):
-                rebuild()  # provider-03: a failure flips the tracker at once
         finally:
             done = self._selected_discovery_done
             if done is not None and generation == self.probe_generation:

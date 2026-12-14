@@ -1320,7 +1320,9 @@ _BUDGETS: dict[str, int] = {
     # 2026-10-31 PR3294 review repair: exact 1690 lines under user size waiver.
     # 2026-11-06, TASK-38964 (owner waiver): 1690 -> 1691, the route check
     # imports Provider_Contract's rule.
-    "tldw_chatbook/UI/Wizards/first_run_provider_step.py": 1691,
+    # 2026-12-14, TASK-47110: 1691 -> 1674, the selected check's paint tail
+    # moved to first_run_provider_check._paint_selected_discovery.
+    "tldw_chatbook/UI/Wizards/first_run_provider_step.py": 1674,
     # owner decision 2026-10-04 (expand limits): TASK-34100.14 +60 -- the
     # download's cancel switch, its live status line and the cancelled
     # outcome are wired on the step (its @on handlers must stay on the
