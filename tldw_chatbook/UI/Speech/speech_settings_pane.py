@@ -15,7 +15,7 @@ from typing import Any, Literal
 
 from loguru import logger
 from textual import on
-from textual.app import ComposeResult
+from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.css.query import QueryError
@@ -146,6 +146,9 @@ class StudioPreferencesSaved(Message):
 
 
 _NOT_STORED = frozenset({StudioTTSWriteStatus.CONFLICT, StudioTTSWriteStatus.FAILED})
+_SAVE_FAILED = "Studio preferences were not saved."
+_SAVE_CONFLICT = "Studio preferences changed elsewhere; Revert and try again."
+_RESET_FAILED = "Studio preferences were not reset."
 
 
 def _report_stored(
@@ -170,6 +173,41 @@ def _report_stored(
         owner.post_message(
             StudioPreferencesSaved(result.snapshot, reset_to_global=reset_to_global)
         )
+
+
+def _report_after_unmount(
+    owner: DOMNode | None,
+    app: App,
+    stored: asyncio.Future,
+    *,
+    reset_to_global: bool = False,
+) -> None:
+    """Report a Studio write that finished after Unmount cancelled its worker.
+
+    TASK-47110: the write runs on in its thread. A stored snapshot goes to the
+    owning window (``_report_stored``); a failure toasts as the live path
+    would. The pane is gone, so nothing here touches the DOM.
+
+    Args:
+        owner: The pane's parent when the write started.
+        app: The app the pane ran in.
+        stored: The finished store call.
+        reset_to_global: Whether the write was a reset to Global defaults.
+    """
+    if stored.cancelled():
+        return
+    result = None if stored.exception() is not None else stored.result()
+    if result is not None and result.snapshot is not None:
+        if result.status not in _NOT_STORED:
+            _report_stored(owner, stored, reset_to_global=reset_to_global)
+            return
+    if reset_to_global:
+        copy = _RESET_FAILED
+    elif result is not None and result.status is StudioTTSWriteStatus.CONFLICT:
+        copy = _SAVE_CONFLICT
+    else:
+        copy = _SAVE_FAILED
+    app.notify(copy, severity="error", markup=False)
 
 
 class SpeechDestinationRequested(Message):
@@ -1357,14 +1395,11 @@ class SpeechSettingsPane(SpeechSettingsMixin, Vertical):
             result = await asyncio.shield(stored)
         except asyncio.CancelledError:
             # TASK-47110: Unmount cancels this worker, not the write.
-            stored.add_done_callback(partial(_report_stored, owner))
+            stored.add_done_callback(partial(_report_after_unmount, owner, self.app))
             raise
         except Exception:
             logger.warning("Studio TTS preference save failed")
-            self._set_status(
-                "Studio preferences were not saved.",
-                severity="error",
-            )
+            self._set_status(_SAVE_FAILED, severity="error")
             return False
         finally:
             self._set_busy(False)
@@ -1372,9 +1407,9 @@ class SpeechSettingsPane(SpeechSettingsMixin, Vertical):
 
         if result.snapshot is None or result.status in _NOT_STORED:
             copy = (
-                "Studio preferences changed elsewhere; Revert and try again."
+                _SAVE_CONFLICT
                 if result.status is StudioTTSWriteStatus.CONFLICT
-                else "Studio preferences were not saved."
+                else _SAVE_FAILED
             )
             self._set_status(copy, severity="error")
             return False
@@ -1461,23 +1496,19 @@ class SpeechSettingsPane(SpeechSettingsMixin, Vertical):
             result = await asyncio.shield(stored)
         except asyncio.CancelledError:
             # TASK-47110: as in save_preferences.
-            stored.add_done_callback(partial(_report_stored, owner, reset_to_global=True))
+            stored.add_done_callback(
+                partial(_report_after_unmount, owner, self.app, reset_to_global=True)
+            )
             raise
         except Exception:
             logger.warning("Studio TTS preference reset failed")
-            self._set_status(
-                "Studio preferences were not reset.",
-                severity="error",
-            )
+            self._set_status(_RESET_FAILED, severity="error")
             return False
         finally:
             self._set_busy(False)
             self._restore_focus(focus_id)
         if result.snapshot is None or result.status in _NOT_STORED:
-            self._set_status(
-                "Studio preferences were not reset.",
-                severity="error",
-            )
+            self._set_status(_RESET_FAILED, severity="error")
             return False
         self._corrupt = False
         self._saved_snapshot = result.snapshot
