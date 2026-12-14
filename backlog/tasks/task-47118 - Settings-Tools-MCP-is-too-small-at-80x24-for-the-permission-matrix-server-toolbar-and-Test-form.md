@@ -4,7 +4,7 @@ title: Settings Tools & MCP is too small at 80x24 for the permission matrix, ser
 status: To Do
 assignee: []
 created_date: '2026-12-14 05:58'
-updated_date: '2026-12-14 06:13'
+updated_date: '2026-12-14 06:51'
 labels:
   - mcp
   - ui
@@ -32,7 +32,15 @@ At 100x30 the workbench gets 58x15 (the retired screen gave 100x22) and the insp
 
 Fifteen nodes in five files pin these sizes and fail for this reason. TASK-47114 marked them `xfail(strict=True)` (each bound to its own failure by `raises=` with `match=`), and its notes list them.
 
-Whoever reworks the compact pane should also delete the retired screen's dead `#mcp-purpose` rules at `tldw_chatbook/css/components/_agentic_terminal.tcss` lines 375 and 1052. Their copies in the generated `tldw_cli_modular.tcss` go away when `build_css.py` regenerates it.
+Each marked node stops at its first 80x24 check, so its later sizes and its non-layout checks do not run while the mark is there. Examples:
+- `permission_store.load() == before` and `reload_observer.assert_not_called()` (the matrix nodes: a resize must not write permissions or reload);
+- the purpose line and both Source labels at 100x30, 120x40 and 170x48;
+- the server toolbar's Tab order, its delete confirmation, Escape disarming it, and `delete_calls == []`;
+- the inspector's Test form: typed arguments surviving resizes to 170x48 and 100x30, the run (`test_calls`, `decision_calls == ["approved"]`) and Close.
+
+Removing the marks re-arms all of these. They have not run since #3140, apart from one uncommitted TASK-47114 run with 80x24 swapped for 100x30, in which every node passed except the four inspector nodes.
+
+Whoever reworks the compact pane should also delete the retired screen's dead `#mcp-purpose` CSS from `tldw_chatbook/css/components/_agentic_terminal.tcss`: the `#mcp-purpose { height: … }` rule, and the `#mcp-purpose` entry in the grouped `#artifacts-purpose, #mcp-purpose, #console-status-row, …` selector. Their copies in the generated `tldw_cli_modular.tcss` go away when `build_css.py` regenerates it.
 
 Which layout Tools & MCP should have at these sizes is the owner's call. Options include:
 - show one pane at a time, as Settings already does at 70 columns and below (TASK-38953);
@@ -44,6 +52,6 @@ Which layout Tools & MCP should have at these sizes is the owner's call. Options
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
 - [ ] #1 The owner's decision on how Settings ▸ Tools & MCP behaves at 80x24 and 100x30 is recorded, as an ADR-240 amendment or in this task's notes
-- [ ] #2 At the decided sizes, these are painted whole when focused: the permission matrix rows, the server toolbar and its delete confirmation, the rail's Source select, the Tools empty-state action and the inspector's Test form
+- [ ] #2 At the decided sizes, these are painted whole when focused: the permission matrix rows, the server toolbar and its delete confirmation, the rail's Source select, the Tools empty-state action and the inspector's Test form. The canvas is not cut off at its right edge (today the stacked row's 40-cell minimum overflows a 38-cell grid), and the mode strip shows all four chips
 - [ ] #3 The strict xfail marks TASK-47114 put on the 15 nodes are removed, and those nodes pass on macOS and in a CI-like Linux run, at the sizes they name or at the sizes the decision records
 <!-- AC:END -->

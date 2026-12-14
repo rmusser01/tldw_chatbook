@@ -4,8 +4,8 @@ title: Five MCP UI files still reach the workbench through the retired MCP scree
 status: In Progress
 assignee:
   - '@claude'
-created_date: '2026-12-14 09:51'
-updated_date: '2026-12-14 06:30'
+created_date: '2026-12-14 01:55'
+updated_date: '2026-12-14 06:51'
 labels:
   - tests
   - mcp
@@ -80,7 +80,7 @@ At 80x24 the category list, the State banner (3 rows), the purpose line (3 rows)
 
 **Changes**
 - 9c69c2a3e2: `_hub_workbench(pilot)` sits beside `_open` in `test_mcp_compact_readability.py`. It navigates the bare `mcp` route, waits for `SettingsScreen` with a mounted `MCPWorkbench`, and returns it, the TASK-47113 shape. The six call sites in the five files use it. The purpose check reads `#tools-hub-purpose`.
-- bb6a2a9680 and 05ba5a9753: strict xfails on the 15 nodes, from one helper, `_too_small(raises, match)`, in `test_mcp_compact_readability.py`. Each mark is `xfail(strict=True, raises=pytest.RaisesExc(<type>, match=<its own failure>))`, with the reason naming TASK-47118. Type alone would also accept any other assertion in the node (lessons, TASK-42659), so each mark also matches the message:
+- bb6a2a9680 and 05ba5a9753: strict xfails on the 15 nodes, from one helper, `too_small(raises, match)`. Since round 3 it lives in the light module `Tests/UI/tools_hub_layout_marks.py`, so `test_mcp_server_action_ownership.py` can mark a parameter without importing a full-app test module at collection. Each mark is `xfail(strict=True, raises=pytest.RaisesExc(<type>, match=<its own failure>))`, with the reason naming TASK-47118. Type alone would also accept any other assertion in the node (lessons, TASK-42659), so each mark also matches the message:
   - the purpose node: `AssertionError`, `assert '(Server|Local)' in`, the Source select's label check;
   - the matrix nodes: `KeyError`, `mcp-perm-table`, the paint lookup of the unpainted table;
   - the empty-state node: `AssertionError`, `assert Region\(`;
@@ -88,6 +88,12 @@ At 80x24 the category list, the State banner (3 rows), the purpose line (3 rows)
   - the inspector node: `AssertionError`, `Size\(width=80, height=24\)`.
   Only the server toolbar test has a size parameter, so its mark sits on `pytest.param((80, 24), ...)` and `[size1]` stays unmarked. The other tests size themselves in a loop, and every one of their nodes fails, so their mark sits on the function. The four inspector nodes fail at 80x24 first; 100x30 is in the reason. No assertion, size or theme changed.
 - bb6a2a9680 also fixes the harness, `Tests/private_profile.py`. The child applies a case's xfail mark itself, so `raises=` and `strict` are checked against the real failure. The parent, though, turned the child's expected failure into a SKIP: the first marked run reported `1 skipped`. It now reports an xfail when the case carries an xfail mark, and an unmarked child xfail stays a skip, as the storage-census case pins. The pin is `test_a_marked_xfail_reports_the_childs_own_outcome[expected|unrelated|passes]` in `Tests/CI/test_private_profile_child_deadline.py`, with a real child under a strict mark. With the parent change reverted, `[expected]` fails (`Skipped is not XFailed`) and the other two pass.
+- Round 3 (review), so that a strict mark is actually enforced:
+  - The parent carries the same mark and calls `pytest.fail` when its child fails or XPASSes. A mark whose `raises=` is unset or accepts `Failed` therefore turned either outcome into the parent's XFAIL. This was true before this branch too.
+  - `Tests/private_profile.py` now has a `pytest_collection_modifyitems(items)`, which `Tests/conftest.py` calls from its own hook. It raises `pytest.UsageError` for any `@private_profile_test` case whose xfail mark's `raises=` is unset, or could match `Failed`: `BaseException`, `Failed` itself, or an untyped `RaisesExc`. It works at collection because a check inside the call would be swallowed by the same mark.
+  - The parent passes `--runxfail` to the child. Under `--runxfail` it used to report the marked node as SKIPPED, because the child still xfailed and `pytest.xfail` is a no-op in the parent.
+  - The harness's xfail check is now `get_closest_marker("xfail") is not None`, and the `_as_parent` fake answers by marker name.
+  - `pytest>=8.4` is required in the `dev` and `all-tools` extras and in `requirements-test.txt`. The suite already used `pytest.RaisesExc` (8.4+), and there is no lockfile. These are UI dependency manifests, so this commit (kept separate) sends a PR to the full UI lane.
 - No product code changed.
 
 **Negative controls**
@@ -98,6 +104,9 @@ At 80x24 the category list, the State banner (3 rows), the purpose line (3 rows)
 - XPASS(strict): with the marked toolbar param run at 170x48, both `[size0]` nodes fail with `[XPASS(strict)] TASK-47118: ...` (macOS, on both bb6a2a9680 and 05ba5a9753).
 - An unrelated error: with `_hub_workbench` waiting for the retired screen, all 15 marked nodes fail with `TimeoutError` (0 XFAIL).
 - Another assertion in the same node: with the purpose-copy check made to fail, both purpose nodes fail with its own `AssertionError` instead of xfailing.
+- Collection refusal: `test_an_xfail_that_could_hide_the_childs_outcome_is_a_usage_error` runs a real `pytest --collect-only` on a generated module. It has 8 cases: unset, `BaseException`, `Failed` and untyped `RaisesExc` are refused (exit 4), while `AssertionError`, a tuple, a typed `RaisesExc` and an unmarked plain test collect. With the refusal disabled, the 4 refused cases fail.
+- In the real suite: with `too_small` built with `raises=None`, collecting `test_mcp_server_action_ownership.py` stops with exit 4 and names both `[size0]` nodes. Restored, it collects 17.
+- `--runxfail`: `test_parent_runxfail_reaches_child_command[True-1]` fails with the passthrough removed. On the real node `test_server_toolbar_and_confirmation_are_fully_visible[size0-textual-dark]`, `--runxfail` now reports FAILED with the child's `KeyError: Button(id='mcp-detail-edit', …)`. With the passthrough removed, it reported `1 skipped`.
 
 **Counts**
 
@@ -106,52 +115,28 @@ At 80x24 the category list, the State banner (3 rows), the purpose line (3 rows)
 | Base 4c3b1cedac | 21 failed, 31 passed | 21 failed, 31 passed (17 `TimeoutError`, 4 `AttributeError`) |
 | 9c69c2a3e2 (drift fix) | 15 failed, 37 passed (also serial, 340 s) | 15 failed, 37 passed, the same 15 node ids as macOS |
 | 05ba5a9753 (strict xfails) | 37 passed, 15 xfailed | 37 passed, 15 xfailed |
+| 119d58588c (round 3) | 37 passed, 15 xfailed | 37 passed, 15 xfailed |
 
-The harness suites (`Tests/CI/test_private_profile_child_deadline.py`, `Tests/test_private_profile_failure_report.py`, `Tests/test_private_profile_coverage.py`) give 32 passed and 3 skipped on macOS. The skips are the child-only nodes. On Linux the CI pin file and the failure-report file give 28 passed and 3 skipped (the same run as the five files: 65 passed, 3 skipped, 15 xfailed). `Tests/test_private_profile_coverage.py` cannot run in this container: at base 4c3b1cedac all 4 nodes fail alone (`FileNotFoundError` under `-p no:cacheprovider`), and beside other files 3 fail on `No module named 'pytest_cov'`.
+Round 3 ran the five files together with the harness suites: `Tests/CI/test_private_profile_child_deadline.py` (now 37 nodes, 3 of them child-only skips), `Tests/test_private_profile_failure_report.py`, `Tests/test_private_profile_coverage.py` and `Tests/CI/test_pytest_timeout_rearm.py`.
+- macOS: 86 passed, 3 skipped, 15 xfailed.
+- Linux, the five files plus the CI pin and failure-report files: 75 passed, 3 skipped, 15 xfailed.
+- `Tests/test_private_profile_coverage.py` cannot run in the Linux container. At base 4c3b1cedac all 4 of its nodes fail when run alone (`FileNotFoundError` under `-p no:cacheprovider`), and beside other files 3 fail on `No module named 'pytest_cov'`.
+- A `--collect-only` of the whole `Tests/` tree collects 148,880 tests with exit 0, so no existing private-profile test carries a mark the new check refuses.
 
-**Lanes.** No PR lane runs any of the five files: no path in `.github/workflows` or `scripts/` names them, and `ui_pr_gate_census.txt` lists none of them. Proposed, not applied, for the UI Fast Lane census: the 37 green nodes by node id. Serial on macOS at the lane's `--timeout=180` they take 191 s. The 15 xfailed nodes join after TASK-47118, and the inspector file then joins whole.
+**Lanes.** No PR lane runs any of the five files: no path in `.github/workflows` or `scripts/` names them, and `ui_pr_gate_census.txt` lists none of them. Proposed, not applied, for the UI Fast Lane census: the 37 green nodes and the 15 strict-xfail nodes, which is every node of the five files, so the entries are the five files whole.
+- The xfail nodes are on the lane for their XPASS(strict) tripwire, and so that any unrelated breakage (for example a `TimeoutError` at the navigation wait) fails the PR. They stop at their first 80x24 check and cost about 9 s each, mostly the private-profile child's start-up.
+- Serial on macOS at the lane's `--timeout=180`, the 52 nodes take 331 s: 191 s green, 140 s xfail. This was measured when the 15 failed outright; they stop at the same line under the mark.
 ```
 # TASK-47114 (2026-12-14): red on dev since #3140 (the retired MCP route) and on
-# no PR lane. The 37 green nodes; serial, macOS: 191 s (audit catalog freshness
-# 77 s, server action ownership 67 s, permission reflow 36 s, compact
-# readability 11 s). The 15 strict-xfail nodes join after TASK-47118.
-Tests/UI/test_mcp_audit_catalog_freshness.py::test_audit_resolves_catalog_published_while_clearing[disconnected-permissions]
-Tests/UI/test_mcp_audit_catalog_freshness.py::test_audit_resolves_catalog_published_while_clearing[disconnected-tools]
-Tests/UI/test_mcp_audit_catalog_freshness.py::test_audit_resolves_catalog_published_while_clearing[removed-permissions]
-Tests/UI/test_mcp_audit_catalog_freshness.py::test_audit_resolves_catalog_published_while_clearing[removed-tools]
-Tests/UI/test_mcp_audit_catalog_freshness.py::test_audit_resolves_catalog_published_while_clearing[replaced-permissions]
-Tests/UI/test_mcp_audit_catalog_freshness.py::test_audit_resolves_catalog_published_while_clearing[replaced-tools]
-Tests/UI/test_mcp_audit_catalog_freshness.py::test_audit_waits_for_in_progress_catalog_publication[permissions]
-Tests/UI/test_mcp_audit_catalog_freshness.py::test_audit_waits_for_in_progress_catalog_publication[tools]
-Tests/UI/test_mcp_audit_catalog_freshness.py::test_catalog_navigation_rejects_profile_change_during_row_selection[permissions]
-Tests/UI/test_mcp_audit_catalog_freshness.py::test_catalog_navigation_rejects_profile_change_during_row_selection[tools]
-Tests/UI/test_mcp_audit_catalog_freshness.py::test_real_app_audit_action_renders_refreshed_definition[textual-dark-permissions]
-Tests/UI/test_mcp_audit_catalog_freshness.py::test_real_app_audit_action_renders_refreshed_definition[textual-dark-tools]
-Tests/UI/test_mcp_audit_catalog_freshness.py::test_real_app_audit_action_renders_refreshed_definition[textual-light-permissions]
-Tests/UI/test_mcp_audit_catalog_freshness.py::test_real_app_audit_action_renders_refreshed_definition[textual-light-tools]
-Tests/UI/test_mcp_compact_readability.py::test_wrapped_unicode_rows_keep_filter_and_exact_action_context[False]
-Tests/UI/test_mcp_compact_readability.py::test_wrapped_unicode_rows_keep_filter_and_exact_action_context[True]
-Tests/UI/test_mcp_permission_reflow.py::test_child_height_change_reveals_selected_row_without_rebuilding
-Tests/UI/test_mcp_permission_reflow.py::test_child_viewport_change_reflows_without_outer_resize[1]
-Tests/UI/test_mcp_permission_reflow.py::test_child_viewport_change_reflows_without_outer_resize[60]
-Tests/UI/test_mcp_permission_reflow.py::test_matrix_count_resize_and_filter_keep_exact_visible_action[False]
-Tests/UI/test_mcp_permission_reflow.py::test_matrix_count_resize_and_filter_keep_exact_visible_action[True]
-Tests/UI/test_mcp_permission_reflow.py::test_reflow_does_not_swallow_new_enter_on_retained_permission_row
-Tests/UI/test_mcp_server_action_ownership.py::test_accepted_delete_keeps_its_target_across_toolbar_rebuild
-Tests/UI/test_mcp_server_action_ownership.py::test_hidden_server_toolbar_cannot_dispatch_while_edit_form_is_open
-Tests/UI/test_mcp_server_action_ownership.py::test_old_server_action_is_retired_before_first_detail_refresh_await
-Tests/UI/test_mcp_server_action_ownership.py::test_queued_action_cannot_run_in_hidden_mode_while_disarm_waits[delete-confirm]
-Tests/UI/test_mcp_server_action_ownership.py::test_queued_action_cannot_run_in_hidden_mode_while_disarm_waits[delete]
-Tests/UI/test_mcp_server_action_ownership.py::test_queued_action_cannot_run_in_hidden_mode_while_disarm_waits[disconnect]
-Tests/UI/test_mcp_server_action_ownership.py::test_queued_server_action_is_rejected_after_detail_replacement[connect]
-Tests/UI/test_mcp_server_action_ownership.py::test_queued_server_action_is_rejected_after_detail_replacement[delete-cancel]
-Tests/UI/test_mcp_server_action_ownership.py::test_queued_server_action_is_rejected_after_detail_replacement[delete-confirm]
-Tests/UI/test_mcp_server_action_ownership.py::test_queued_server_action_is_rejected_after_detail_replacement[delete]
-Tests/UI/test_mcp_server_action_ownership.py::test_queued_server_action_is_rejected_after_detail_replacement[disconnect]
-Tests/UI/test_mcp_server_action_ownership.py::test_queued_server_action_is_rejected_after_detail_replacement[edit]
-Tests/UI/test_mcp_server_action_ownership.py::test_queued_server_action_is_rejected_after_detail_replacement[refresh]
-Tests/UI/test_mcp_server_action_ownership.py::test_server_toolbar_and_confirmation_are_fully_visible[size1-textual-dark]
-Tests/UI/test_mcp_server_action_ownership.py::test_server_toolbar_and_confirmation_are_fully_visible[size1-textual-light]
+# no PR lane. All 52 nodes: 37 green and 15 strict xfails pending TASK-47118,
+# kept for their XPASS tripwire. Serial, macOS: 331 s (server action ownership
+# 84 s, audit catalog freshness 77 s, permission reflow 67 s, compact
+# readability 61 s, inspector compact access 42 s).
+Tests/UI/test_mcp_audit_catalog_freshness.py
+Tests/UI/test_mcp_compact_readability.py
+Tests/UI/test_mcp_permission_reflow.py
+Tests/UI/test_mcp_server_action_ownership.py
+Tests/UI/test_mcp_inspector_compact_access.py
 ```
 
 **The 15 strict-xfail nodes** (TASK-47118):
@@ -163,7 +148,8 @@ Tests/UI/test_mcp_server_action_ownership.py::test_server_toolbar_and_confirmati
 **Verification**
 - `ruff --select F`: clean on the five files, `Tests/private_profile.py` and the CI pin file.
 - `Tests/lint/ruff_gate.py`: RATCHET OK (1065 ≤ 1099).
-- Preflight: passed on the final tree.
+- Preflight: passed on the final tree (round 3 included).
+- `ruff format`: the touched lines are in its shape. `Tests/conftest.py` has older lines ruff would reflow, and they were left alone.
 - Size ratchets: no product code changed, so they do not apply.
 - Lessons: one entry beside TASK-36952.3.2's in `lessons-testing-evidence.md`. TASK-35151's verification had filed these files' failures as "pre-existing env blocks" with "IDENTICAL failure lists"; at its base they were the stale wait (Linux, fd4df0a534: 17 `TimeoutError`, 4 `AttributeError`).
 <!-- SECTION:NOTES:END -->
