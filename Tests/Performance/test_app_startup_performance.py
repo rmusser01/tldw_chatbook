@@ -988,8 +988,8 @@ async def test_startup_db_size_update_leaves_the_app_message_pump_free(
             assert manager._maintenance_calls == 1
 
             app.call_later(lambda: ran.append("app callback"))
-            # Start-up work still holds the App pump for up to 1.5 s at a
-            # time on a loaded machine; the stat thread is held for 30 s.
+            # Other start-up work can still hold the App pump for a while on
+            # a loaded machine; the stat thread is held for 30 s.
             await _wait_until(lambda: ran, pause=asyncio.sleep, timeout_seconds=10.0)
             # The callback ran while the update was still waiting on its thread.
             assert manager._maintenance_calls == 1
