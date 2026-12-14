@@ -2286,7 +2286,6 @@ asset reads here do not authorize arbitrary renderer/generation callbacks.
 | tldw_chatbook/UI/Screens/personas_screen.py | PersonasScreen._dictionary_export_worker | write_text | 1 | unsupported | miscellaneous |
 | tldw_chatbook/UI/Screens/personas_screen.py | PersonasScreen._export_expression_set | mkdir | 1 | unsupported | miscellaneous |
 | tldw_chatbook/UI/Screens/personas_screen.py | PersonasScreen._export_expression_set | write_bytes | 1 | unsupported | miscellaneous |
-| tldw_chatbook/UI/Screens/personas_screen.py | PersonasScreen._write_text_file | write_text | 1 | unsupported | miscellaneous |
 | tldw_chatbook/Utils/private_paths.py | _MCPAppendStream.write | write | 1 | generic_boundary | exact MCP history append native lifetime; other sources ordinary |
 | tldw_chatbook/Utils/private_paths.py | _native_mkdir | mkdir | 2 | generic_boundary | private helper; exact visual secure-directory native bridge; other sources ordinary |
 | tldw_chatbook/Utils/private_paths.py | _allocate_native_descriptor | open | 1 | generic_boundary | private helper; exact active runtime source adoption only; other sources ordinary |
@@ -3831,6 +3830,7 @@ in b5251e9a6e). The seven `settings.*` owners left with the Tools settings windo
 | tldw_chatbook/UI/Library_Modules/library_file_export.py | write_export_text | atomic_write_text | 1 | unsupported | miscellaneous |
 | tldw_chatbook/UI/Library_Modules/library_media_controller.py | LibraryMediaController._record_library_media_editor_draft | write | 1 | unsupported | miscellaneous |
 | tldw_chatbook/UI/Navigation/buddy_management.py | BuddyManagementCoordinator._review_petdex | write_bytes | 1 | unsupported | miscellaneous |
+| tldw_chatbook/UI/Persona_Modules/character_avatar_helpers.py | _write_text_to_chosen_path | write_text | 1 | unsupported | miscellaneous |
 | tldw_chatbook/UI/Persona_Modules/portrait_performance.py | PortraitPerformanceController.handle.read | open | 1 | unsupported | miscellaneous |
 | tldw_chatbook/UI/Persona_Modules/roleplay_import_sniff.py | sniff_import_file | open | 1 | unsupported | miscellaneous |
 | tldw_chatbook/UI/Screens/artifacts_dreams_modal.py | DreamsStoryModal.action_export._write_story_export | mkdir | 1 | unsupported | miscellaneous |

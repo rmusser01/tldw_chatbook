@@ -12,7 +12,7 @@ from tldw_chatbook.UI.Persona_Modules.character_avatar_helpers import _visual_id
 from tldw_chatbook.UI.Persona_Modules.character_avatar_helpers import _visual_identity_direction
 from tldw_chatbook.UI.Persona_Modules.character_avatar_helpers import _canonical_visual_identity_assets
 from tldw_chatbook.UI.Persona_Modules.character_avatar_helpers import _actor_pack_portrait_name, _eligible_actor_pack_portraits
-from tldw_chatbook.UI.Persona_Modules.character_avatar_helpers import _actor_pack_export_filename, _actor_pack_import_error_copy, _normalize_actor_pack_destination, write_text_to_chosen_path
+from tldw_chatbook.UI.Persona_Modules.character_avatar_helpers import _actor_pack_export_filename, _actor_pack_import_error_copy, _normalize_actor_pack_destination, _write_text_to_chosen_path
 from tldw_chatbook.Widgets.Persona_Widgets.personas_state import (
     _CharacterTTSControlSnapshot,
     _ActorPackExportUIAuthority,
@@ -15397,7 +15397,7 @@ class PersonasScreen(BaseAppScreen):
                 "check the log for details."
             )
 
-    _write_text_file = staticmethod(write_text_to_chosen_path)
+    _write_text_file = staticmethod(_write_text_to_chosen_path)
 
     # ===== Duplicate and Delete =====
 
@@ -15488,32 +15488,32 @@ class PersonasScreen(BaseAppScreen):
                     self._notify(f"Deleted {done}.", "information")
 
             # TASK-47109: leaving Personas removes it, and its Unmount cancels this
-            # worker; the deletes still finish first, and each path reports once.
+            # worker; the deletes still finish first, and every path reports once.
             deleting = asyncio.create_task(delete_marked())
             try:
-                await asyncio.shield(deleting)
-            except asyncio.CancelledError:
-                await deleting
-                report()
-                raise
-            if self._pruning or self._closing:
-                report()  # Left mid-delete: nothing on screen to repaint.
-                return
-            # Selection cleanup when the selection was among the deleted.
-            if str(self.state.selected_entity_id or "") in deleted_ids:
-                self._advance_persona_buddy_session()
-                self.state.clear_selection()
-                self.state.has_unsaved_changes = False
                 try:
-                    await self.query_one(PersonasInspectorPane).clear_selection()
-                except QueryError:
-                    pass
-                self._show_center(None)
-            # Deleted ids leave the marks; a failed one stays marked.
-            self._forget_deleted_marks(kind, deleted_ids)
-            await self._refresh_rows_after_delete(kind)
-            self._sync_title_and_console_actions()
-            report()  # After the repaint: the rows are gone when it says so.
+                    await asyncio.shield(deleting)
+                except asyncio.CancelledError:
+                    await deleting
+                    raise
+                if self._pruning or self._closing:
+                    return  # Left mid-delete: nothing on screen to repaint.
+                # Selection cleanup when the selection was among the deleted.
+                if str(self.state.selected_entity_id or "") in deleted_ids:
+                    self._advance_persona_buddy_session()
+                    self.state.clear_selection()
+                    self.state.has_unsaved_changes = False
+                    try:
+                        await self.query_one(PersonasInspectorPane).clear_selection()
+                    except QueryError:
+                        pass
+                    self._show_center(None)
+                # Deleted ids leave the marks; a failed one stays marked.
+                self._forget_deleted_marks(kind, deleted_ids)
+                await self._refresh_rows_after_delete(kind)
+                self._sync_title_and_console_actions()
+            finally:
+                report()  # After the repaint, or as the user leaves (even mid-repaint).
         finally:
             self._delete_dialog_active = False
 

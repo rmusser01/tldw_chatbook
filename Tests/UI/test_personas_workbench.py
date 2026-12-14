@@ -12499,6 +12499,62 @@ class TestBulkLibraryActions:
             assert notifications.count(report) == 1  # Once, whichever way it left.
             assert app.is_running
 
+    async def test_leaving_while_the_rows_refresh_still_reports_the_bulk_delete(
+        self, mock_app_instance, stub_characters, stub_conversations, monkeypatch
+    ):
+        """TASK-47109 review r4: both deletes are done and the user leaves
+        Personas while the row refresh reads the list. Unmount cancelled the
+        worker inside the refresh, and the result toast, posted only after the
+        refresh, was lost (a failure toast would have been lost the same way)."""
+        from textual.worker import WorkerState
+
+        from Tests.UI.removal_window import until
+
+        deleted: list[str] = []
+        entered, release = threading.Event(), threading.Event()
+
+        def _delete(_db, character_id, expected_version):
+            deleted.append(str(character_id))
+            return True
+
+        def _fetch_all(_db):
+            if len(deleted) == 2 and not entered.is_set():  # The refresh's read.
+                entered.set()
+                release.wait(5)
+            return [dict(c) for c in CHARACTERS if str(c["id"]) not in deleted]
+
+        monkeypatch.setattr(character_handler_module, "delete_character", _delete)
+
+        async def _confirm(copy) -> bool:
+            return True
+
+        app = PersonasTestApp(mock_app_instance)
+        notifications = self._capture_notifications(app)
+        async with app.run_test(size=(160, 50)) as pilot:
+            screen = await self._mount_with_marks(pilot, (0, 1))
+            monkeypatch.setattr(
+                character_handler_module, "fetch_all_characters", _fetch_all
+            )
+            screen._confirm_delete = _confirm
+            screen.query_one("#personas-library-marks-delete", Button).press()
+            # From here the refresh's read may be parked: every exit releases it.
+            try:
+                assert await asyncio.to_thread(entered.wait, 5)
+                (worker,) = [
+                    w for w in app.workers if "_delete_marked_worker" in w.description
+                ]
+                app.pop_screen()
+                await until(lambda: not screen.is_attached, "Personas never left")
+                release.set()
+                await until(lambda: worker.is_finished, "the delete never finished")
+            finally:
+                release.set()
+            assert sorted(deleted) == ["1", "2"]
+            assert worker.state is WorkerState.CANCELLED, repr(worker.error)
+            report = ("Deleted 2 characters.", "information")
+            assert notifications.count(report) == 1
+            assert app.is_running
+
     async def test_a_bulk_delete_reports_only_after_its_rows_are_repainted(
         self, mock_app_instance, stub_characters, stub_conversations, monkeypatch
     ):
