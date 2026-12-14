@@ -160,3 +160,26 @@ def toggle_conversation_find(screen: Any) -> None:
     readers = screen.query("#library-conversation-reader")
     if readers:
         readers.first(LibraryConversationReader).toggle_find_bar()
+
+
+def library_skill_preview_active(screen: Any) -> bool:
+    """True while the built-in skill preview is the live Skills view (LIB-14)."""
+    skills_state = getattr(screen, "_skills_state", None)
+    return (
+        getattr(screen, "_library_selected_row_id", "") == LIBRARY_ROW_BROWSE_SKILLS
+        and getattr(skills_state, "view", None) == "preview"
+    )
+
+
+def focus_library_artifact_entry(screen: Any) -> bool:
+    """Focus the first available Artifacts canvas entry control (LIB-07)."""
+    for selector in (
+        ".library-artifact-row",
+        "#library-artifacts-search",
+        "#library-artifacts-primary-action",
+    ):
+        matches = screen.query(selector)
+        if matches:
+            matches.first().focus()
+            return True
+    return False

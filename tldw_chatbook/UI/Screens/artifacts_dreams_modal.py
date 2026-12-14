@@ -631,57 +631,69 @@ class DreamsStoryModal(SafeModalDismissMixin, ModalScreen[None]):
                 markup=False,
             )
 
-        try:
+        def _prepare_export():
             export_dir = _dreams_export_dir()
             export_dir.mkdir(parents=True, exist_ok=True)
             filename = validate_filename(
                 f"{_slugify(str(self._story.get('title') or ''))}-{story_id}.md"
             )
             picked = validate_path_simple(export_dir / filename, require_exists=False)
-            destination = resolve_export_destination(picked)
-        except (OSError, ValueError) as exc:
-            _report_export_error(exc)
-            return
+            return picked, resolve_export_destination(picked)
 
         content = _export_markdown(self._story)
 
-        def _start_write(*, overwrite: bool) -> None:
-            async def _write_story_export() -> None:
-                try:
-                    await asyncio.to_thread(
-                        write_export_text,
-                        destination,
-                        content,
-                        overwrite=overwrite,
+        async def _prepare_and_request_export() -> None:
+            try:
+                picked, destination = await asyncio.to_thread(_prepare_export)
+            except (OSError, ValueError) as exc:
+                _report_export_error(exc)
+                return
+            if not self.is_mounted:
+                return
+
+            def _start_write(*, overwrite: bool) -> None:
+                async def _write_story_export() -> None:
+                    try:
+                        await asyncio.to_thread(
+                            write_export_text,
+                            destination,
+                            content,
+                            overwrite=overwrite,
+                        )
+                    except (OSError, ValueError) as exc:
+                        _report_export_error(exc)
+                        return
+                    remember_export_directory(self.app, picked)
+                    if not self._record_feedback("exported"):
+                        return
+                    self.notify(
+                        f"Exported to {describe_export_destination(picked)}",
+                        markup=False,
                     )
-                except (OSError, ValueError) as exc:
-                    _report_export_error(exc)
-                    return
-                remember_export_directory(self.app, picked)
-                if not self._record_feedback("exported"):
-                    return
-                self.notify(
-                    f"Exported to {describe_export_destination(picked)}",
-                    markup=False,
+                    self._changed()
+
+                self.run_worker(
+                    _write_story_export,
+                    exclusive=True,
+                    group="dreams-story-export-write",
                 )
-                self._changed()
 
-            self.run_worker(
-                _write_story_export,
-                exclusive=True,
-                group="dreams-story-export",
-            )
+            try:
+                request_export_write(
+                    self.app,
+                    destination,
+                    on_replace=_start_write,
+                    on_cancel=lambda: self.notify("Export cancelled.", markup=False),
+                    picked=picked,
+                )
+            except (OSError, ValueError) as exc:
+                _report_export_error(exc)
 
-        try:
-            request_export_write(
-                self.app,
-                destination,
-                on_replace=_start_write,
-                on_cancel=lambda: self.notify("Export cancelled.", markup=False),
-                picked=picked,
-            )
-        except (OSError, ValueError) as exc:
-            _report_export_error(exc)
+        self.run_worker(
+            _prepare_and_request_export,
+            exclusive=True,
+            group="dreams-story-export",
+        )
 
     async def action_ingest(self) -> None:
         """Submit the story URL to read-it-later, then record feedback.

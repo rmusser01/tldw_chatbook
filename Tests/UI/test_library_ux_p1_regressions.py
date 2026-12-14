@@ -480,51 +480,43 @@ async def test_lib14_skill_preview_escape_scoped_to_skills_route() -> None:
     async def _fake_exit() -> None:
         exited.append(True)
 
-    fake_screen = SimpleNamespace(
-        _library_selected_row_id=LIBRARY_ROW_BROWSE_SKILLS,
-        _skills_state=SimpleNamespace(view="preview", more_actions_open=False),
-        _exit_library_skill_editor_guarded=_fake_exit,
-    )
-    fake_screen._library_skill_editor_active = (
-        lambda: LibraryScreen._library_skill_editor_active(fake_screen)
-    )
-    fake_screen._library_skill_preview_active = (
-        lambda: LibraryScreen._library_skill_preview_active(fake_screen)
-    )
-    assert LibraryScreen.check_action(fake_screen, "library_skill_back", ()) is True
-    await LibraryScreen.action_library_skill_back(fake_screen)
+    screen = object.__new__(LibraryScreen)
+    screen._library_selected_row_id = LIBRARY_ROW_BROWSE_SKILLS
+    screen._skills_state = SimpleNamespace(view="preview", more_actions_open=False)
+    screen._exit_library_skill_editor_guarded = _fake_exit
+    assert screen.check_action("library_skill_back", ()) is True
+    await screen.action_library_skill_back()
     assert exited == [True]
 
-    fake_screen._library_selected_row_id = LIBRARY_ROW_BROWSE_MEDIA
-    assert LibraryScreen.check_action(fake_screen, "library_skill_back", ()) is False
+    screen._library_selected_row_id = LIBRARY_ROW_BROWSE_MEDIA
+    assert screen.check_action("library_skill_back", ()) is False
 
 
 def test_lib09_ctrl_s_targets_prompt_inside_block_editor() -> None:
     """PR #4026 #4: Ctrl+S targets prompt even when focus sits inside #library-prompt-block-editor."""
-    fake_screen = SimpleNamespace(
-        _media_state=SimpleNamespace(editing_analysis=False, editing=False),
-        _file_notes_active=lambda: False,
-        _library_skill_editor_active=lambda: False,
-        _library_prompt_editor_active=lambda: True,
-        _library_focus_within=lambda cid: cid in (
-            "library-prompt-work-pane",
-            "library-prompt-block-editor",
-        ),
-        check_action=lambda *_args: False,
+    screen = object.__new__(LibraryScreen)
+    screen._media_state = SimpleNamespace(editing_analysis=False, editing=False)
+    screen._file_notes_active = lambda: False
+    screen._library_skill_editor_active = lambda: False
+    screen._library_prompt_editor_active = lambda: True
+    screen._library_focus_within = lambda cid: cid in (
+        "library-prompt-work-pane",
+        "library-prompt-block-editor",
     )
-    assert LibraryScreen._library_editor_save_target(fake_screen) == "prompt"
+    screen.check_action = lambda *_args: False
+    assert screen._library_editor_save_target() == "prompt"
 
 
 def test_lib15_search_rag_input_footer_keeps_enter_run_search() -> None:
     """PR #4026 #18: Search/RAG query input retains enter shortcut in footer."""
     from tldw_chatbook.Library.library_shell_state import LIBRARY_ROW_BROWSE_SEARCH
 
-    fake_screen = SimpleNamespace(
-        _library_selected_row_id=LIBRARY_ROW_BROWSE_SEARCH,
-        focused=Input(),
-        LIBRARY_SHORTCUTS=LibraryScreen.LIBRARY_SHORTCUTS,
-    )
-    shortcuts = LibraryScreen._library_route_shortcuts_for_current_state(fake_screen)
+    class _FocusedLibraryScreen(LibraryScreen):
+        focused = Input()
+
+    screen = object.__new__(_FocusedLibraryScreen)
+    screen._library_selected_row_id = LIBRARY_ROW_BROWSE_SEARCH
+    shortcuts = screen._library_route_shortcuts_for_current_state()
     assert any(key == "enter" for key, _ in shortcuts)
 
 

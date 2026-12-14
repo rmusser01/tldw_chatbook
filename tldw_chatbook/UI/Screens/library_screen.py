@@ -23998,13 +23998,6 @@ class LibraryScreen(BaseAppScreen):
             and self._skills_state.view == "editor"
         )
 
-    def _library_skill_preview_active(self) -> bool:
-        """True while the built-in skill preview is the live Skills view."""
-        return (
-            self._library_selected_row_id == LIBRARY_ROW_BROWSE_SKILLS
-            and self._skills_state.view == "preview"
-        )
-
     def _library_skill_save_available(self) -> bool:
         """Return whether the lifecycle currently exposes a Skill save."""
         return bool(
@@ -24152,10 +24145,8 @@ class LibraryScreen(BaseAppScreen):
             # TASK-34000.40 (N-33): bound only while an editor holds focus.
             return self._library_editor_save_target() is not None
         if action == "library_skill_back":
-            preview_check = getattr(self, "_library_skill_preview_active", None)
-            return self._library_skill_editor_active() or (
-                callable(preview_check) and bool(preview_check())
-            )
+            from ..Library_Modules.library_keyboard_focus import library_skill_preview_active
+            return self._library_skill_editor_active() or library_skill_preview_active(self)
         if action == "library_note_preview_follow_link":
             # TASK-34000.11: only with the Preview REGION itself focused and
             # the open note carrying at least one stored note link. The
@@ -24436,12 +24427,8 @@ class LibraryScreen(BaseAppScreen):
                 return True
             direction = 1 if action == "library_media_next_item" else -1
             return self._library_media_adjacent_row(direction) is not None
-        if (
-            action == "library_media_reader_find"
-            and self._library_selected_row_id == LIBRARY_ROW_BROWSE_CONVERSATIONS
-        ):
+        if action == "library_media_reader_find" and self._library_selected_row_id == LIBRARY_ROW_BROWSE_CONVERSATIONS:
             from ..Library_Modules.library_keyboard_focus import conversation_find_available
-
             return conversation_find_available(self)
         if action in (
             "library_media_read_later",
@@ -24698,11 +24685,8 @@ class LibraryScreen(BaseAppScreen):
 
     async def action_library_skill_back(self) -> None:
         """Escape: leave the editor or built-in preview (task-424, LIB-14)."""
-        preview_check = getattr(self, "_library_skill_preview_active", None)
-        if not (
-            self._library_skill_editor_active()
-            or (callable(preview_check) and bool(preview_check()))
-        ):
+        from ..Library_Modules.library_keyboard_focus import library_skill_preview_active
+        if not (self._library_skill_editor_active() or library_skill_preview_active(self)):
             return
         if self._skills_state.more_actions_open:
             self._skills_state.more_actions_open = False
@@ -24774,15 +24758,9 @@ class LibraryScreen(BaseAppScreen):
                 self.query_one(selector, Widget).focus()
                 return
             if self._library_selected_row_id.startswith("artifacts-"):
-                for artifact_sel in (
-                    ".library-artifact-row",
-                    "#library-artifacts-search",
-                    "#library-artifacts-primary-action",
-                ):
-                    matches = self.query(artifact_sel)
-                    if matches:
-                        matches.first().focus()
-                        return
+                from ..Library_Modules.library_keyboard_focus import focus_library_artifact_entry
+                if focus_library_artifact_entry(self):
+                    return
             if self._library_selected_row_id in LIBRARY_STUDY_HANDOFF_ROW_IDS:
                 self.query_one("#library-study-handoff-actions Button", Button).focus()
                 return
@@ -32045,6 +32023,7 @@ class LibraryScreen(BaseAppScreen):
     @on(Button.Pressed, "#library-rag-mode-toggle")
     @on(Button.Pressed, "#library-rag-ask-as-answer")
     @on(Button.Pressed, "#library-rag-switch-to-search")
+    @on(Button.Pressed, "#library-rag-results-switch-to-search")
     def cycle_library_rag_mode(self, event: Button.Pressed) -> None:
         return self._rag_search_controller.cycle_library_rag_mode(event)
 

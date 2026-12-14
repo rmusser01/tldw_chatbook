@@ -1659,7 +1659,7 @@ def library_rag_results_body_children(state: LibraryRagPanelState) -> list[Widge
             recovery_widgets.append(
                 Button(
                     "Switch to Search",
-                    id="library-rag-switch-to-search",
+                    id="library-rag-results-switch-to-search",
                     classes="library-canvas-action",
                     compact=True,
                 )
